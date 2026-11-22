@@ -29,9 +29,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
+<<<<<<< HEAD
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
+||||||| parent of 935bdb466 (fix(backend): park an auto apply refused while transcoding is off)
+from arm_backend.config import settings
+=======
+from arm_backend.config import effective_transcode_capable, settings
+>>>>>>> 935bdb466 (fix(backend): park an auto apply refused while transcoding is off)
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
 from arm_backend.session_routing import (

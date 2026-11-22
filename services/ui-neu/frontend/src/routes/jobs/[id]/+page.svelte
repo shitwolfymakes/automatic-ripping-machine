@@ -30,8 +30,13 @@
 	import { applyNote, identifyNote } from '$lib/jobs/action-notes';
 	import { fetchSessions } from '$lib/api/sessions';
 	import { buildMetadataFields } from '$lib/jobs/fields';
+<<<<<<< HEAD
 	import { transcodeRuntimeEnabled } from '$lib/stores/config';
 	import { cdIdentityMissing } from '$lib/music/identity-gaps';
+||||||| parent of 935bdb466 (fix(backend): park an auto apply refused while transcoding is off)
+=======
+	import { transcodeRuntimeEnabled } from '$lib/stores/config';
+>>>>>>> 935bdb466 (fix(backend): park an auto apply refused while transcoding is off)
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
