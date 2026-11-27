@@ -26,7 +26,7 @@ from arm_backend.identity.apply import apply_identity_result, suggest_identity
 from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.hints import hint_is_tv, hint_title
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints
-from arm_backend.identity.proposals import put_source, record_preset
+from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
 from arm_backend.identity.sources.registry import auto_apply_for, enabled_hint_sources
 from arm_backend.identity.sources.thediscdb import (
@@ -98,12 +98,18 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
 
 async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -> None:
     """Persist the scan's titles as Track rows for the timed review gate."""
-    await _persist_tracks(db, job, lambda preset: select_tracks_for_review(job.id, scan, preset))
+    await _persist_tracks(
+        db, job, lambda preset: select_tracks_for_review(job.id, scan, preset, preferred=preferred_titles(job))
+    )
 
 
 async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, titles_kept: MissTitlesKept) -> None:
     """Persist the scan's titles as Track rows for a disc that missed identification."""
-    await _persist_tracks(db, job, lambda preset: select_tracks_on_miss(job.id, scan, preset, titles_kept))
+    await _persist_tracks(
+        db,
+        job,
+        lambda preset: select_tracks_on_miss(job.id, scan, preset, titles_kept, preferred=preferred_titles(job)),
+    )
 
 
 def _blocked_miss_outcome(cfg: Config) -> str:
