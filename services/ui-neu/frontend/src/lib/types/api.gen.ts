@@ -2753,6 +2753,10 @@ export type JobMetadata = {
         [key: string]: unknown;
     }> | null;
     /**
+     * Default Album Index
+     */
+    default_album_index?: number | null;
+    /**
      * Provider Raw
      */
     provider_raw?: {

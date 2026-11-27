@@ -13007,6 +13007,17 @@
             ],
             "title": "Identify Attempts"
           },
+          "default_album_index": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Album Index"
+          },
           "provider_raw": {
             "additionalProperties": {
               "additionalProperties": true,

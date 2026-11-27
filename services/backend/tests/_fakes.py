@@ -4,13 +4,14 @@ Routes mostly do `select(Model).where(col(Model.id) == X)` then `scalar_one_or_n
 sometimes `select(Model.id, Model.field)` with `.all()`. This fake keys rows by
 `(table_name, id)` and matches `where(col(Field) == value)` clauses recorded on
 the SQLAlchemy `Select` AST. It also evaluates `.is_(None)` / `.is_not(None)`
-(and `== False` style boolean constants), `.limit(n)`, and `func.count()` with
+(and `== False` style boolean constants), `startswith(...)`, `.limit(n)`, and `func.count()` with
 an optional `group_by(...)`, so routes can push those filters into SQL instead
 of scanning whole tables in Python.
 """
 
 from __future__ import annotations
 
+import re
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -55,6 +56,13 @@ def _extract_values(right: Any) -> list[Any] | None:
     return None
 
 
+def _unescape_like(pattern: str, escape: str | None) -> str:
+    """Undo `startswith(..., autoescape=True)`: drop each escape character."""
+    if not escape:
+        return pattern
+    return re.sub(re.escape(escape) + "(.)", r"\1", pattern)
+
+
 def _matches(row: Any, filters: list[BinaryExpression]) -> bool:
     for clause in filters:
         col_name = getattr(getattr(clause, "left", None), "name", None)
@@ -75,6 +83,11 @@ def _matches(row: Any, filters: list[BinaryExpression]) -> bool:
         elif op_repr in ("is_", "is_not"):
             values = _extract_values(right)
             if values is None or (actual is values[0]) != (op_repr == "is_"):
+                return False
+        elif op_repr == "startswith_op":
+            values = _extract_values(right)
+            prefix = _unescape_like(values[0], clause.modifiers.get("escape")) if values else None
+            if not isinstance(actual, str) or prefix is None or not actual.startswith(prefix):
                 return False
         elif op_repr == "lt":
             values = _extract_values(right)
