@@ -33,6 +33,7 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
+from arm_backend.rip_settings import resolve_end_on_completion
 from arm_backend.rip_snapshot import skip_unticked
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
 from arm_backend.ws import WSHub
@@ -459,6 +460,14 @@ async def _title_length_floor(session: AsyncSession, job: Job) -> int:
     return env_min_title_length_seconds() if cfg is None else min_title_length_seconds(cfg)
 
 
+async def _end_on_completion(session: AsyncSession, job: Job) -> bool:
+    """The job's end-on-completion setting: its drive's override, else the global. Resolved on every rip-start and
+    resume, so turning it off reaches the next resume of a job that misbehaves."""
+    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    drive = (await session.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    return resolve_end_on_completion(cfg, drive)
+
+
 async def _rip_start_response(
     session: AsyncSession, job: Job, preset_id: str, tracks: Sequence[Track], min_length_seconds: int | None
 ) -> RipStartResponse:
@@ -469,6 +478,7 @@ async def _rip_start_response(
         min_length_seconds=min_length_seconds,
         min_title_length_seconds=await _title_length_floor(session, job),
         rip_invocation=settings.ARM_RIP_INVOCATION,
+        end_on_completion_message=await _end_on_completion(session, job),
     )
 
 
