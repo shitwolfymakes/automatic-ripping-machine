@@ -13,7 +13,7 @@ from arm_backend.transcode_access_message import (
 )
 
 _WRITE = "FATAL: /logs is not writable by arm (PUID:PGID=1000:1000); dir owner is 1001:1001."
-_READ = "FATAL: /raw is not readable by arm (read-only mount) (PUID:PGID=1000:1000); dir owner is 1001:1001."
+_READ = "FATAL: /staging is not readable by arm (read-only mount) (PUID:PGID=1000:1000); dir owner is 1001:1001."
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -33,7 +33,7 @@ def test_parses_the_not_writable_line() -> None:
 
 
 def test_parses_the_read_only_line() -> None:
-    assert parse_access_failure(_READ) == AccessFailure("/raw", "read", "1000:1000", "1001:1001")
+    assert parse_access_failure(_READ) == AccessFailure("/staging", "read", "1000:1000", "1001:1001")
 
 
 def test_finds_the_line_among_the_entrypoints_other_output_and_bytes() -> None:
@@ -64,11 +64,11 @@ def test_remote_write_message_names_the_host_and_its_folder() -> None:
     assert "Set ARM_TRANSCODE_PUID=1003 and ARM_TRANSCODE_PGID=1003 in .env" in msg
 
 
-def test_read_message_for_the_raw_folder() -> None:
+def test_read_message_for_the_staging_folder() -> None:
     msg = access_failure_message(parse_access_failure(_READ), _settings())  # type: ignore[arg-type]
     assert msg == (
-        "Transcodes will fail: the transcoder runs as user 1000:1000 and cannot read its raw rips folder "
-        "/home/nue_arm/arm/raw on this machine, which is owned by 1001:1001. Set ARM_TRANSCODE_PUID=1001 "
+        "Transcodes will fail: the transcoder runs as user 1000:1000 and cannot read its staging folder "
+        "/home/nue_arm/arm/raw/.staging on this machine, which is owned by 1001:1001. Set ARM_TRANSCODE_PUID=1001 "
         "and ARM_TRANSCODE_PGID=1001 in .env, or make the folder readable by 1000:1000. Then re-probe the GPU in Settings > Transcoding, or restart ARM."
     )
 
