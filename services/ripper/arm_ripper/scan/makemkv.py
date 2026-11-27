@@ -5,6 +5,7 @@ from typing import NamedTuple
 from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common import DiscType
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
+from arm_ripper.scan.bd_playlists import scan_playlists
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
 from arm_ripper.source import makemkv_source_url
@@ -170,6 +171,9 @@ async def scan_disc(
     device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
 ) -> ScanResult:
     """Scan the disc with `makemkvcon info`, listing titles down to `min_title_length_seconds`, within `timeout_seconds`."""
+    # Before makemkvcon: the playlist read is the early track list, and its
+    # logged elapsed_ms is the measurement of how early that list can arrive.
+    playlists = await scan_playlists(device_path)
     run = await _run_info(device_path, min_title_length_seconds, timeout_seconds)
 
     _raise_for_failure(run)
@@ -195,4 +199,5 @@ async def scan_disc(
         fingerprints=_fingerprints(probe),
         bd_meta=probe.bd_meta,
         min_title_length_seconds=min_title_length_seconds,
+        playlists=playlists,
     )
