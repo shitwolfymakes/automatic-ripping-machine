@@ -690,20 +690,34 @@ def test_resolve_ripped_placeholder_promotes_to_ripped_and_runs_after_rip(signin
     assert any(e["event_type"] == "session.queued" for e in hub.events)
 
 
-@pytest.mark.parametrize(("flags", "expect_after_rip"), [({"unidentified": True}, True), ({}, False)])
+@pytest.mark.parametrize(
+    ("disc_type", "flags", "expect_after_rip"),
+    [
+        (DiscType.DVD, {"unidentified": True}, True),
+        (DiscType.DVD, {}, False),
+        (DiscType.CD, {"unidentified": True}, False),
+    ],
+)
 def test_resolve_unidentified_partial_rip_runs_after_rip(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: dict, expect_after_rip: bool
+    signing_key: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    disc_type: DiscType,
+    flags: dict,
+    expect_after_rip: bool,
 ) -> None:
     """Rip-complete skips after_rip for an unidentified RIPPED_PARTIAL
-    job, so resolve must run it (auto-apply of the pending/default session as
-    well as the drain), not only the parked-application fan-out. An
-    identified partial rip already had after_rip at rip-complete."""
+    video job, so resolve must run it (auto-apply of the pending/default
+    session as well as the drain), not only the parked-application fan-out.
+    An identified partial rip, or an unidentified CD's (applied at once),
+    already had after_rip at rip-complete."""
     import arm_backend.identity.resolve_service as resolve_service
 
     db = FakeSession()
     hub = _CapturingHub()
     _seed(db, job_status=JobStatus.RIPPED_PARTIAL)
     db.rows["jobs"][0].metadata_json = {"flags": flags}
+    db.rows["jobs"][0].disc_type = disc_type
     calls: list[str] = []
 
     async def fake_after_rip(_session, job, _hub):  # type: ignore[no-untyped-def]
@@ -728,15 +742,12 @@ def test_resolve_unidentified_partial_rip_runs_after_rip(
     assert calls == (["after_rip"] if expect_after_rip else ["fan_out"])
 
 
-# --- A CD counts as identified only once its identity is complete ---------
+# --- A CD resolve identifies it whatever it sends ---------------------------
 #
-# Album and artist; track titles may stay blank. A partial resolve on a
-# CD not yet identified stores what was sent and leaves the job where it is:
-# no promote, no fan-out or after-rip, no identify.resolved (so the ripper's
-# identify wait is not woken). The resolve that completes it does all of it once.
+# The dashboard card's Start rip sends a title-only resolve for a CD still
+# parked for identity: it identifies the CD and wakes the ripper.
 
 _CD_SCAN = {"disc_type": "cd", "titles": [{"index": 1, "duration_seconds": 60}, {"index": 2, "duration_seconds": 61}]}
-_CD_FULL = {"artist": "Lali", "album": "Two Windows", "tracks": [{"title": "A"}, {"title": "B"}]}
 
 
 def _seed_cd(db: FakeSession, status: JobStatus, flags: dict[str, bool] | None = None) -> Job:
@@ -745,24 +756,6 @@ def _seed_cd(db: FakeSession, status: JobStatus, flags: dict[str, bool] | None =
     job.disc_type = DiscType.CD
     job.metadata_json = {"scan_result": _CD_SCAN, "flags": flags or {}}
     return job
-
-
-def _spy_post_resolve(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    import arm_backend.identity.resolve_service as resolve_service
-
-    calls: list[str] = []
-
-    async def fake_after_rip(_session, job, _hub):  # type: ignore[no-untyped-def]
-        calls.append("after_rip")
-        return []
-
-    async def fake_fan_out(_session, *, job, hub):  # type: ignore[no-untyped-def]
-        calls.append("fan_out")
-        return []
-
-    monkeypatch.setattr(resolve_service, "after_rip", fake_after_rip)
-    monkeypatch.setattr(resolve_service, "fan_out_waiting_identify_applications", fake_fan_out)
-    return calls
 
 
 def _resolve(client: TestClient, token: str, body: dict[str, object]) -> dict[str, object]:
@@ -775,69 +768,15 @@ def _identify_events(hub: _CapturingHub) -> list[object]:
     return [e["event_type"] for e in hub.events if e["event_type"] in ("identify.resolved", "rip.identify_resolved")]
 
 
-@pytest.mark.parametrize(
-    ("status", "flags"),
-    [
-        (JobStatus.AWAITING_USER_ID, {}),
-        (JobStatus.RIPPED_AWAITING_IDENTIFY, {"unidentified": True}),
-        (JobStatus.RIPPED_PARTIAL, {"unidentified": True}),
-    ],
-)
-def test_resolve_partial_cd_stores_music_but_stays_unidentified(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: JobStatus, flags: dict[str, bool]
-) -> None:
+def test_title_only_resolve_identifies_a_parked_cd(signing_key: bytes, tmp_path: Path) -> None:
     db = FakeSession()
     hub = _CapturingHub()
-    _seed_cd(db, status, flags)
-    calls = _spy_post_resolve(monkeypatch)
+    _seed_cd(db, JobStatus.AWAITING_USER_ID)
     app, token = _make_app(signing_key, db, tmp_path, hub)
+    body = {"title": "AUDIO_CD", "year": None, "disc_number": None, "disc_total": None}
     with TestClient(app) as client:
-        job = _resolve(client, token, {"title": "AUDIO_CD", "year": None, "music": {**_CD_FULL, "artist": ""}})
-    assert job["status"] == status.value
-    assert job["metadata_json"]["music"]["album"] == "Two Windows"
-    assert job["metadata_json"]["flags"]["unidentified"] is flags.get("unidentified", False)
-    assert job["cd_identity_gaps"] == {"album": False, "artist": True}
-    assert calls == []
-    assert _identify_events(hub) == []
-    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
-
-
-def test_resolve_partial_cd_keeps_the_miss_markers(signing_key: bytes, tmp_path: Path) -> None:
-    db = FakeSession()
-    hub = _CapturingHub()
-    job_row = _seed_cd(db, JobStatus.AWAITING_USER_ID)
-    job_row.metadata_json = {**job_row.metadata_json, "identify_attempts": [{"outcome": "miss"}]}
-    app, token = _make_app(signing_key, db, tmp_path, hub)
-    with TestClient(app) as client:
-        job = _resolve(client, token, {"title": "AUDIO_CD", "year": None, "music": {"album": "Two Windows"}})
-    assert job["metadata_json"]["identify_attempts"] == [{"outcome": "miss"}]
-
-
-def test_iterative_cd_saves_promote_once_on_the_save_that_completes_it(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = FakeSession()
-    hub = _CapturingHub()
-    _seed_cd(db, JobStatus.RIPPED_AWAITING_IDENTIFY, {"unidentified": True})
-    calls = _spy_post_resolve(monkeypatch)
-    app, token = _make_app(signing_key, db, tmp_path, hub)
-    steps = [
-        {"artist": "", "album": "", "tracks": [{"title": "A"}, {"title": ""}]},
-        {"artist": "Lali", "album": "", "tracks": [{"title": "A"}, {"title": ""}]},
-    ]
-    with TestClient(app) as client:
-        for music in steps:
-            job = _resolve(client, token, {"title": music["album"] or "AUDIO_CD", "year": None, "music": music})
-            assert job["status"] == "ripped_awaiting_identify"
-        assert calls == []
-        assert job["cd_identity_gaps"] == {"album": True, "artist": False}
-        # Track 2 stays untitled: album and artist are enough.
-        music = {**_CD_FULL, "tracks": [{"title": "A"}, {"title": ""}]}
-        job = _resolve(client, token, {"title": "Two Windows", "year": None, "music": music})
-    assert job["status"] == "ripped"
-    assert job["cd_identity_gaps"] is None
-    assert job["metadata_json"]["flags"]["unidentified"] is False
-    assert calls == ["after_rip"]
+        job = _resolve(client, token, body)
+    assert job["status"] == "identified"
     assert _identify_events(hub) == ["identify.resolved", "rip.identify_resolved"]
 
 
@@ -863,32 +802,5 @@ def test_match_cd_panel_resolve_with_the_whole_release_identifies_at_once(signin
     with TestClient(app) as client:
         job = _resolve(client, token, body)
     assert job["status"] == "identified"
-    assert _identify_events(hub) == ["identify.resolved", "rip.identify_resolved"]
-
-
-def test_match_cd_panel_release_shorter_than_the_disc_still_identifies(signing_key: bytes, tmp_path: Path) -> None:
-    db = FakeSession()
-    hub = _CapturingHub()
-    _seed_cd(db, JobStatus.AWAITING_USER_ID)
-    app, token = _make_app(signing_key, db, tmp_path, hub)
-    music = {"artist": "Lali", "album": "Two Windows", "tracks": [{"position": 1, "title": "A"}]}
-    with TestClient(app) as client:
-        job = _resolve(client, token, {"title": "Two Windows", "year": 2017, "music": music})
-    assert job["status"] == "identified"
-    assert job["cd_identity_gaps"] is None
-
-
-def test_resolve_correction_on_an_identified_cd_is_not_gated(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    db = FakeSession()
-    hub = _CapturingHub()
-    _seed_cd(db, JobStatus.RIPPED)
-    calls = _spy_post_resolve(monkeypatch)
-    app, token = _make_app(signing_key, db, tmp_path, hub)
-    with TestClient(app) as client:
-        job = _resolve(client, token, {"title": "Two Windows", "year": None, "music": {**_CD_FULL, "artist": ""}})
-    assert job["status"] == "ripped"
-    assert job["cd_identity_gaps"] is None
-    assert calls == ["fan_out"]
+    assert job["metadata_json"]["music"]["album"] == "Two Windows"
     assert _identify_events(hub) == ["identify.resolved", "rip.identify_resolved"]

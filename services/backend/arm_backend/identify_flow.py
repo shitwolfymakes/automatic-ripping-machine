@@ -48,7 +48,7 @@ from arm_common import (
     MediaType,
     Session,
 )
-from arm_common.enums import DriveKind, PreviouslyRippedAction
+from arm_common.enums import DiscType, DriveKind, PreviouslyRippedAction
 from arm_common.models import Track
 from arm_common.schemas import (
     flag_is_set,
@@ -505,10 +505,11 @@ class IdentifyFlow:
             "several releases fit the track layout" if ambiguous_toc else "auto-apply off",
         )
 
+    def _miss_diagnostic(self) -> dict[str, bool]:
+        return {"dispatch_timeout": True} if self.timed_out else {}
+
     def _apply_miss(self, job: Job, cfg: Config, miss_title: str | None) -> None:
-        diagnostic: dict[str, bool] = {}
-        if self.timed_out:
-            diagnostic["dispatch_timeout"] = True
+        diagnostic = self._miss_diagnostic()
         if cfg.block_on_miss:
             job.status = JobStatus.AWAITING_USER_ID
             job.title = miss_title
@@ -518,6 +519,15 @@ class IdentifyFlow:
             job.status = JobStatus.IDENTIFIED
             job.title = miss_title
             job.metadata_json = with_flags(job.metadata_json, unidentified=True, **diagnostic)
+
+    def _apply_cd_miss(self, job: Job, miss_title: str | None) -> None:
+        # A CD MusicBrainz doesn't know never parks for identity, whatever
+        # block_on_miss says (that setting is for video discs): it rips
+        # flagged unidentified, and its files are named at apply time with
+        # what is known (defaults for anything blank).
+        job.status = JobStatus.IDENTIFIED
+        job.title = miss_title
+        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
 
     async def _hold_previously_ripped(self, job: Job, scan: ScanResult, previous: Job) -> None:
         # on_previously_ripped=hold: whatever identify concluded, the disc
@@ -544,6 +554,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif job.disc_type == DiscType.CD:
+            self._apply_cd_miss(job, miss_title)
         else:
             self._apply_miss(job, cfg, miss_title)
 

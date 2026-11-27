@@ -47,10 +47,10 @@ from arm_common import (
 from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
+from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
     IsoPrepareReport,
-    flag_is_set,
     identity_suggestion_of,
     previously_ripped_job_id,
     HeldJobView,
@@ -905,14 +905,15 @@ async def rip_complete(
         # Nothing was ripped, so nothing will ever drain a parked application.
         await cancel_parked_applications(session, job)
     elif failed == 0:
-        # A placeholder rip (identify missed, block_on_miss=false) parks at
-        # RIPPED_AWAITING_IDENTIFY: transcode is gated on identity, so the
+        # A video placeholder rip (identify missed, block_on_miss=false) parks
+        # at RIPPED_AWAITING_IDENTIFY: transcode is gated on identity, so the
         # after-rip hooks wait for resolve
-        # (see docs/developers/architecture/02, placeholder rips). A PARTIAL
-        # unidentified rip stays RIPPED_PARTIAL — the enum
-        # has no partial+unidentified value and losing partiality would hide
-        # failed tracks; it remains resolvable (PRESERVE) either way.
-        if flag_is_set(job.metadata_json, "unidentified"):
+        # (see docs/developers/architecture/02, placeholder rips). An
+        # unidentified CD does not wait: it is applied at once, named with
+        # what is known. A PARTIAL unidentified rip stays RIPPED_PARTIAL — the
+        # enum has no partial+unidentified value and losing partiality would
+        # hide failed tracks; it remains resolvable (PRESERVE) either way.
+        if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
             job.status = JobStatus.RIPPED_AWAITING_IDENTIFY
         else:
             job.status = JobStatus.RIPPED
@@ -954,13 +955,14 @@ async def rip_complete(
     await session.commit()
 
     # The unidentified-flag gate covers both ripped outcomes, not just RIPPED:
-    # a RIPPED_PARTIAL placeholder (identify missed, block_on_miss=false) must
-    # not reach after_rip, or transcodes would fan out with paths built from
-    # the raw volume label under the wrong identity. Status handling is
+    # a RIPPED_PARTIAL video placeholder (identify missed, block_on_miss=false)
+    # must not reach after_rip, or transcodes would fan out with paths built
+    # from the raw volume label under the wrong identity. Status handling is
     # unchanged (partial stays RIPPED_PARTIAL either way); only after_rip is
-    # gated, and a parked application still drains once resolve runs.
-    if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not flag_is_set(
-        job.metadata_json, "unidentified"
+    # gated, and a parked application still drains once resolve runs. An
+    # unidentified CD is not gated (see waits_for_identity_after_rip).
+    if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not waits_for_identity_after_rip(
+        job.disc_type, job.metadata_json
     ):
         # Rip done, identity known: drain parked applications (an explicit
         # operator choice wins over the drive default), then auto-apply.
