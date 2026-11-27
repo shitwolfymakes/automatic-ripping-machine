@@ -1,7 +1,8 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
 // each attribute `{...}` below compiles to `(...) ?? ''`, and none can be
-// nullish. The class prop in the input's class list (defaulting to '') and
-// the label in the button's `Edit {label}` name (a required string).
+// nullish. The class prop (defaulting to '') in the input's class list and
+// in the button's `class="inline-field-value {className}"`, and the label in
+// the button's `Edit {label}` name (a required string).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
 import InlineField from '../InlineField.svelte';
