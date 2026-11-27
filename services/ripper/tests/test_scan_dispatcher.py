@@ -16,7 +16,8 @@ os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 import arm_ripper.scan.dispatcher as scan_dispatcher  # noqa: E402
 from arm_common import DiscType  # noqa: E402
 from arm_common.schemas import ScanResult, ScanTitle  # noqa: E402
-from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError, ScanFailureReason  # noqa: E402
+from arm_common.enums import ScanFailureReason  # noqa: E402
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError  # noqa: E402
 
 _TITLE = ScanTitle(index=0, duration_seconds=3600)
 
