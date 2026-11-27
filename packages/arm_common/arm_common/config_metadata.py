@@ -292,7 +292,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Block on metadata miss",
-        help="Hold a job for manual ID when no metadata match is found.",
+        help="Hold a video disc (DVD, Blu-ray) for manual ID when no metadata match is found. "
+        "A CD MusicBrainz doesn't know always rips, unidentified.",
         type="bool",
         editable=True,
     ),

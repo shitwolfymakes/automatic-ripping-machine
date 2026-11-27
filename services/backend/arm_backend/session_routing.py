@@ -20,7 +20,7 @@ from arm_common import (
     SessionRoute,
 )
 from arm_common.enums import VIDEO_MEDIA_TYPES
-from arm_common.schemas.job_metadata import flag_is_set
+from arm_common.schemas.jobs import waits_for_identity_after_rip
 
 logger = logging.getLogger("arm_backend.session_routing")
 
@@ -162,15 +162,16 @@ async def auto_apply_held_back(db: AsyncSession, job: Job) -> str | None:
     application: a session the operator applied is their choice, and
     auto-apply adds nothing next to it. Otherwise an explicit per-rip choice
     is the user opting in for that one rip and bypasses the flag; everything
-    else (drive default or a route) needs a disc that is no longer
+    else (drive default or a route) needs a video disc that is no longer
     `unidentified`, so nothing is filed under the volume label unattended,
-    and `auto_transcode_on_idle`.
+    and `auto_transcode_on_idle`. An unidentified CD is not held: its files
+    are named with what is known (see waits_for_identity_after_rip).
     """
     if await _has_live_application(db, job):
         return "a session is already applied"
     if _pending_session_id(job) is not None:
         return None
-    if flag_is_set(job.metadata_json, "unidentified"):
+    if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
         return "waiting for the disc to be identified"
     config_row = (await db.execute(select(Config).where(col(Config.id) == 1))).scalar_one_or_none()
     if config_row is None or not config_row.auto_transcode_on_idle:

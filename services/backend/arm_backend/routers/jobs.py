@@ -1008,7 +1008,6 @@ async def accept_identity_suggestion(
         stage_runner=stage_runner,
         before_identity=before_identity,
         keep_match=True,
-        gate_incomplete_cd=False,
     )
 
 

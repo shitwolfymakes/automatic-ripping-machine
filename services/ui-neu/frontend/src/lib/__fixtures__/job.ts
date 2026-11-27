@@ -34,8 +34,7 @@ const jobDefaults: JobView = {
 	rip_progress: null,
 	looks_episodic: false,
 	has_series: false,
-	episodes_unsure: false,
-	cd_identity_gaps: null
+	episodes_unsure: false
 };
 
 export function createJob(overrides: Partial<JobView> = {}): JobView {
