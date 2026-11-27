@@ -56,3 +56,8 @@ def job_log() -> LineCapture:
     root.addHandler(capture)
     root.setLevel(logging.INFO)
     return capture
+
+
+# The staging tests' database fixture (real aiosqlite, a recording hub); imported last so the
+# environment above is in place before `arm_backend` loads.
+from tests._stage_env import env  # noqa: E402, F401
