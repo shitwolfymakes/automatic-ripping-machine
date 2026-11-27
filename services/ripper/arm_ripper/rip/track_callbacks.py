@@ -3,7 +3,7 @@ the adapter that turns a byte count into a track's progress."""
 
 import time
 from collections.abc import Awaitable, Callable, Collection, Sequence
-from typing import NotRequired, Protocol, TypedDict
+from typing import Protocol, TypedDict
 
 from arm_common.schemas import TrackView
 
@@ -19,8 +19,6 @@ class TransferStats(TypedDict):
     bytes_done: int
     bytes_total: int | None
     rate_bps: float | None
-    # "verifying" while the ripped files are hashed after makemkvcon exits.
-    phase: NotRequired[str]
 
 
 class OnTrackProgress(Protocol):
