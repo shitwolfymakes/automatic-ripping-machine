@@ -30,7 +30,6 @@
 	import { fetchSessions } from '$lib/api/sessions';
 	import { buildMetadataFields } from '$lib/jobs/fields';
 	import { transcodeRuntimeEnabled } from '$lib/stores/config';
-	import { cdIdentityMissing } from '$lib/music/identity-gaps';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
@@ -202,14 +201,15 @@
 					</div>
 				{/if}
 
-				<!-- A CD not yet identified: it counts as identified once nothing is missing. -->
-				{#if job.cd_identity_gaps}
+				<!-- A CD MusicBrainz missed rips unidentified; its files are named when the rip is applied. -->
+				{#if jobDetail.isCdDisc && job.metadata_json?.flags?.unidentified === true}
 					<div class="job-detail-suggestion">
-						<div class="alert alert-info" data-testid="cd-identity-missing">
-							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not identified yet</p>
+						<div class="alert alert-info" data-testid="cd-unidentified-note">
+							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not found in MusicBrainz</p>
 							<p class="alert-body">
-								ARM counts this CD as identified once it has an album and an artist; track titles are optional. Still
-								missing: {cdIdentityMissing(job.cd_identity_gaps)}.
+								This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known
+								when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after
+								that don't rename files already written.
 							</p>
 						</div>
 					</div>

@@ -1,5 +1,5 @@
 """Pure-function coverage for transcode_apply: media→kind mapping, the
-music track-title context branch, compute_outputs (no candidates +
+music token defaults, compute_outputs (no candidates +
 empty-token raise), find_collisions (empty / existing-task / on-disk /
 duplicate-in-request), and stat_exists.
 """
@@ -20,6 +20,7 @@ from arm_backend.transcode_apply import (
     is_passthrough_preset,
     stat_exists,
     transcode_enabled_now,
+    uses_default_music_identity,
 )
 from arm_common import (
     Config,
@@ -117,7 +118,42 @@ def test_build_track_ctx_untitled_audio_track_falls_back_to_its_number(tracks: l
 
 
 def test_build_track_ctx_untitled_video_track_stays_blank() -> None:
-    assert _build_track_ctx(_job({"tracks": []}), _track(kind=TrackKind.VIDEO_TITLE), None)["track_title"] == ""
+    ctx = _build_track_ctx(_job({"tracks": []}), _track(kind=TrackKind.VIDEO_TITLE), None)
+    assert (ctx["artist"], ctx["album"], ctx["track_title"]) == ("", "", "")
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [{}, {"music": {"artist": "", "album": "   "}}, {"artist": " / ", "album": None}],
+    ids=["absent", "blank", "sanitised-away"],
+)
+def test_build_track_ctx_blank_music_identity_falls_back_to_defaults(meta: dict) -> None:
+    ctx = _build_track_ctx(_job(meta), _track(index=3), None)
+    assert (ctx["artist"], ctx["album"], ctx["track_title"]) == ("Unknown Artist", "Unknown Album", "Track 03")
+
+
+def test_compute_outputs_cd_with_no_identity_uses_the_defaults() -> None:
+    from arm_backend.seeders import SESSIONS
+
+    template = next(s["output_path_template"] for s in SESSIONS if s["id"] == "ses_builtin_music_flac")
+    out = compute_outputs(_job(), [_track(index=1)], _session(template), _tp())
+    assert [o.output_path for o in out] == ["Unknown Artist/Unknown Album/01 - Track 01 - plex-1080p.flac"]
+
+
+@pytest.mark.parametrize(
+    ("disc_type", "music", "expected"),
+    [
+        (DiscType.CD, {"artist": "Band", "album": "LP"}, False),
+        (DiscType.CD, {"artist": "", "album": "LP"}, True),
+        (DiscType.CD, {"artist": "Band", "album": " "}, True),
+        (DiscType.CD, None, True),
+        (DiscType.DVD, None, False),
+    ],
+)
+def test_uses_default_music_identity(disc_type: DiscType, music: dict | None, expected: bool) -> None:
+    job = _job({"music": music} if music is not None else None)
+    job.disc_type = disc_type
+    assert uses_default_music_identity(job) is expected
 
 
 def test_compute_outputs_no_relevant_tracks() -> None:
@@ -134,9 +170,10 @@ def test_compute_outputs_resolves_path() -> None:
 
 
 def test_compute_outputs_empty_token_raises() -> None:
-    job = _job({"tracks": [{"title": "Song One"}]})  # no artist: {artist} resolves empty
+    # A video title gets no music defaults: {artist} resolves empty.
+    track = _track(kind=TrackKind.VIDEO_TITLE, index=1)
     with pytest.raises(TemplateValidationError, match="resolved empty"):
-        compute_outputs(job, [_track(index=1)], _session("{artist}.{ext}"), _tp())
+        compute_outputs(_job(), [track], _session("{artist}.{ext}", MediaType.MOVIE), _tp())
 
 
 def test_compute_outputs_cd_with_untitled_tracks_applies_with_track_numbers() -> None:

@@ -55,9 +55,9 @@ function storedMusic(job: JobView): { artist: string; album: string; tracks: Mus
  * track (each keeping its other keys) with the one trimmed change, padding the
  * track list with blank titles up to the scan's track count and the edited
  * track. The album is the title; until one is stored the job's title stays,
- * so a CD's identity can be entered a field at a time, in any order (the
- * Backend counts it as identified once nothing is missing). A blank album
- * edit throws before anything is sent.
+ * so a CD's identity can be entered a field at a time, in any order (each
+ * save identifies it with what is known). A blank album edit throws before
+ * anything is sent.
  */
 export function cdEditBody(job: JobView, edit: CdEdit, raw: string, trackCount: number): ResolveBody {
 	const music = storedMusic(job);

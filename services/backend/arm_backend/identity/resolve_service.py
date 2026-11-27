@@ -23,7 +23,6 @@ from arm_common import Job, JobStatus, MediaType, with_log_context
 from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES
 from arm_common.schemas import JobView, ResolveFanOutOutcomeView, ResolveMatch, ResolveRequest, ResolveResponse
 from arm_common.schemas.job_metadata import ExternalIds, JobIdentity, JobMetadata, flag_is_set, without_flags
-from arm_common.schemas.jobs import pending_cd_identity
 
 logger = logging.getLogger(__name__)
 
@@ -273,14 +272,9 @@ def _resolve_response(job: Job, fan_out_outcomes: list[ResolveFanOutOutcome]) ->
     )
 
 
-def _apply_resolve(job: Job, req: ResolveRequest, *, gate_incomplete_cd: bool) -> tuple[bool, bool]:
-    """Write the resolve onto the job (not yet committed). Returns whether the
-    job is now identified and whether its rip had waited for that identity.
-
-    A CD not yet identified stays unidentified until it has an album and an
-    artist (track titles may stay blank; see pending_cd_identity): such
-    a resolve stores what was sent but keeps the status and the miss markers,
-    so the operator can enter the identity a field at a time."""
+def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
+    """Write the resolve onto the job (not yet committed). Returns whether its
+    rip had waited for this identity."""
     new_metadata, show_changed = _merge_identity_metadata(job, req)
 
     job.title = req.title
@@ -294,25 +288,21 @@ def _apply_resolve(job: Job, req: ResolveRequest, *, gate_incomplete_cd: bool) -
     # collapse to req.media_type is None.
     if "media_type" in req.model_fields_set:
         job.media_type = req.media_type
-    identified = not (
-        gate_incomplete_cd and pending_cd_identity(job.disc_type, job.status, JobMetadata.model_validate(new_metadata))
-    )
     was_ripped_placeholder = job.status == JobStatus.RIPPED_AWAITING_IDENTIFY
     # Read before the flag is cleared just below.
     rip_waited_for_identity = _rip_waited_for_identity(job)
-    if identified:
-        new_metadata = _clear_spent_markers(new_metadata)
-        if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
-            # A placeholder whose rip already finished becomes RIPPED, not
-            # IDENTIFIED — its rip is done.
-            job.status = JobStatus.RIPPED if was_ripped_placeholder else JobStatus.IDENTIFIED
+    new_metadata = _clear_spent_markers(new_metadata)
+    if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
+        # A placeholder whose rip already finished becomes RIPPED, not
+        # IDENTIFIED — its rip is done.
+        job.status = JobStatus.RIPPED if was_ripped_placeholder else JobStatus.IDENTIFIED
     job.metadata_json = new_metadata
     if show_changed:
         # The stored episode entries were matched against the previous
         # show; forgetting their show id means no keep-path can hold them.
         forget_episode_show_ids(job)
     _record_manual_disc_fields(job, req)
-    return identified, rip_waited_for_identity
+    return rip_waited_for_identity
 
 
 async def _run_identified_pass(
@@ -360,15 +350,13 @@ async def resolve_identity(
     hub: WSHub,
     stage_runner: EpisodeStageRunner | None,
     before_identity: tuple[int | None, int | None, MediaType | None, str | None, dict[str, Any]] | None = None,
-    gate_incomplete_cd: bool = True,
 ) -> ResolveResponse:
     """The resolve route's body, shared with the suggestion accept route.
 
     `before_identity` lets a caller that already changed the job's identity
     (accept) still get the episode stage scheduled: the snapshot is taken
-    here only when the caller passes none. `gate_incomplete_cd=False` (accept)
-    identifies a CD whatever its identity lacks, as identify itself would.
-    Everything it logs carries the job's id."""
+    here only when the caller passes none. Everything it logs carries the
+    job's id."""
     with with_log_context(job_id=job.id):
         return await _resolve_identity(
             session,
@@ -377,7 +365,6 @@ async def resolve_identity(
             hub=hub,
             stage_runner=stage_runner,
             before_identity=before_identity,
-            gate_incomplete_cd=gate_incomplete_cd,
         )
 
 
@@ -389,13 +376,12 @@ async def _resolve_identity(
     hub: WSHub,
     stage_runner: EpisodeStageRunner | None,
     before_identity: tuple[int | None, int | None, MediaType | None, str | None, dict[str, Any]] | None,
-    gate_incomplete_cd: bool,
 ) -> ResolveResponse:
     """Apply the resolve to the job, commit, run the post-resolve pass and build the response."""
     if before_identity is None:
         before_identity = identity_snapshot(job)
 
-    identified, rip_waited_for_identity = _apply_resolve(job, req, gate_incomplete_cd=gate_incomplete_cd)
+    rip_waited_for_identity = _apply_resolve(job, req)
     await resolve_job(session, job)
     session.add(job)
 
@@ -412,13 +398,7 @@ async def _resolve_identity(
     await session.commit()
     await session.refresh(job)
 
-    fan_out_outcomes: list[ResolveFanOutOutcome] = []
-    if identified:
-        fan_out_outcomes = await _run_identified_pass(session, job, hub, rip_waited_for_identity)
-    else:
-        # Not identified yet: nothing fans out and the ripper's identify wait
-        # is not woken (it proceeds only on IDENTIFIED anyway).
-        logger.info("resolve: CD identity incomplete, stays %s", job.status.value)
+    fan_out_outcomes = await _run_identified_pass(session, job, hub, rip_waited_for_identity)
 
     if stage_runner is not None and identity_snapshot(job) != before_identity:
         stage_runner.schedule(job.id)
