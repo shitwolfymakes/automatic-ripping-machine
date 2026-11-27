@@ -43,6 +43,7 @@ class DriveView(BaseModel):
     rip_speed: int | None
     drive_mode: DriveMode | None
     uhd_capable: bool | None
+    rip_end_on_completion_message: bool | None
     prescan_timeout: int | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -90,6 +91,7 @@ class DriveUpdateRequest(BaseModel):
     rip_speed: int | None = None
     drive_mode: DriveMode | None = None
     uhd_capable: bool | None = None
+    rip_end_on_completion_message: bool | None = None
     # The drive's MakeMKV scan timeout in seconds; null follows DEFAULT_SCAN_TIMEOUT_SECONDS.
     prescan_timeout: int | None = Field(default=None, ge=SCAN_TIMEOUT_MIN_SECONDS, le=SCAN_TIMEOUT_MAX_SECONDS)
 

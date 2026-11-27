@@ -55,6 +55,7 @@ def _disc_rip_minimum(session: int | None, floor: int | None, default: int = 120
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
         rip_start=RipStartResponse(
+            end_on_completion_message=False,
             job_id="job_x",
             rip_preset_id="rpr",
             tracks=[],
