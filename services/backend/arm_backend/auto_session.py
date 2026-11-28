@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend import job_events
 from arm_backend.config import settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
@@ -43,6 +44,7 @@ from arm_backend.transcode_apply import (
     encoder_available,
     find_collisions,
     is_passthrough_preset,
+    reopen_session_application,
     transcode_enabled_now,
 )
 from arm_backend.ws import WSHub
@@ -251,13 +253,7 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
         tasks = await _load_tasks(db, existing.id)
         retried = await _retry_failed_tasks(db, tasks)
         if retried > 0:
-            if existing.status in (
-                SessionApplicationStatus.FAILED,
-                SessionApplicationStatus.DONE_PARTIAL,
-                SessionApplicationStatus.DONE,
-            ):
-                existing.status = SessionApplicationStatus.RUNNING
-                existing.completed_at = None
+            reopen_session_application(existing)
             await db.commit()
             tasks = await _load_tasks(db, existing.id)
             logger.info(
@@ -316,32 +312,29 @@ def _missing_backup_track(rip_preset: RipPreset, job: Job, tracks: list[Track]) 
     )
 
 
-def _log_apply_result(
-    outcome: ApplySessionOutcome, session_id: str, job: Job, overwrite: bool, source: ApplySource
-) -> None:
-    """Log how the apply ended: parked with no tracks, parked with no outputs, or fanned out."""
+def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, source: ApplySource) -> None:
+    """Log how the apply ended: parked with no tracks, parked with no outputs, or fanned out (`session.applied`)."""
     if outcome.skipped_reason == "no_tracks":
         logger.info(
             "apply: parked session_id=%s job_id=%s (not ripped yet; fans out at rip-complete) source=%s",
-            session_id,
+            sess.id,
             job.id,
             source,
         )
     elif outcome.skipped_reason == "no_outputs":
         logger.info(
             "apply: parked session_id=%s job_id=%s (tracks exist but none resolved an output; stays parked) source=%s",
-            session_id,
+            sess.id,
             job.id,
             source,
         )
     else:
-        logger.info(
-            "apply session_id=%s job_id=%s tasks=%d overwrite=%s source=%s",
-            session_id,
-            job.id,
-            len(outcome.tasks),
-            overwrite,
+        job_events.log_session_applied(
+            job,
+            sess.name,
             source,
+            len(outcome.tasks),
+            session_application_id=outcome.application.id if outcome.application is not None else None,
         )
 
 
@@ -473,7 +466,7 @@ async def _apply_session_internal(
     for task in outcome.tasks:
         await db.refresh(task)
 
-    _log_apply_result(outcome, session_id, job, overwrite, source)
+    _log_apply_result(outcome, sess, job, source)
 
     return outcome
 
@@ -835,6 +828,13 @@ async def _load_tasks(db: AsyncSession, session_application_id: str) -> list[Tra
     return list(rows)
 
 
+async def _log_skipped_route(db: AsyncSession, job: Job) -> None:
+    """Name the routed session that auto-apply being off kept from applying, if there is one."""
+    session_id = await resolve_routed_session_id(db, job)
+    if session_id is not None:
+        logger.info("auto-apply is off: routed session %s not applied", session_id, extra={"job_id": job.id})
+
+
 async def maybe_auto_apply_session(
     db: AsyncSession,
     job: Job,
@@ -846,9 +846,11 @@ async def maybe_auto_apply_session(
     else the compatibility-gated drive default, else `session_routes`) when
     `auto_apply_allowed` says unattended queueing is permitted: an explicit
     per-rip choice always is; the drive default or a route needs
-    `Config.auto_transcode_on_idle`.
+    `Config.auto_transcode_on_idle`. With the flag off, a routed session that
+    would have applied is named in one info line instead.
     """
     if not await auto_apply_allowed(db, job):
+        await _log_skipped_route(db, job)
         return
     session_id = await resolve_routed_session_id(db, job)
     if session_id is None:
