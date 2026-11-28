@@ -4,6 +4,7 @@
 // result banners.
 import type { FileEntry, FileRoot } from '$lib/api/files';
 import type { BulkFeedback } from '$lib/dashboard/bulk-delete-feedback';
+import { pathBasename } from '$lib/utils/path';
 import { plural } from '$lib/utils/plural';
 
 export type SortKey = 'name' | 'size' | 'modified';
@@ -44,13 +45,13 @@ export function rootLabel(roots: readonly FileRoot[], key: string): string {
 	return roots.find((r) => r.key === key)?.label ?? key;
 }
 
-// The subpath of a named entry inside a directory: `parent/name`, or just
-// `name` at the top of the root
 /** The folder the up row leads to: the root's label at the top, else the parent folder's own name. */
-export function parentFolderLabel(parentSubpath: string, rootLabel: string): string {
-	return parentSubpath === '' ? rootLabel : (parentSubpath.split('/').pop() ?? parentSubpath);
+export function parentFolderLabel(parentSubpath: string, topLabel: string): string {
+	return parentSubpath === '' ? topLabel : pathBasename(parentSubpath);
 }
 
+// The subpath of a named entry inside a directory: `parent/name`, or just
+// `name` at the top of the root
 export function childSubpath(parent: string, name: string): string {
 	return parent ? `${parent}/${name}` : name;
 }
