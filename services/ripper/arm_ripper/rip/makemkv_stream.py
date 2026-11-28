@@ -15,7 +15,7 @@ from arm_ripper.rip.makemkv_robot import (
     PRGT_RE,
     QUOTED_ARG_RE,
     TITLE_FAIL_CODE,
-    extract_title_index_from_msg5003,
+    extract_output_number_from_msg5003,
     parse_diagnostic_msg,
     parse_error_msg,
     parse_failure_cause,
@@ -319,21 +319,20 @@ class _LineParser:
         return False
 
     def _record_title_failure(self, line: str, args: list[str]) -> None:
-        """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on its title.
+        """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on the
+        eligible title at its output number.
 
-        Warns when the title index can't be found.
+        Warns when the number is missing or past the eligible list.
         """
-        fail_idx = extract_title_index_from_msg5003(args)
+        number = extract_output_number_from_msg5003(args)
         rendered = next(iter(QUOTED_ARG_RE.finditer(line)), None)
         failure = rendered.group(1).replace('\\"', '"') if rendered else "save failed"
         reason = title_failure_reason(failure, args, self._state.pending_cause)
-        if fail_idx is not None:
-            ts = self._state.titles.setdefault(fail_idx, _TitleState())
+        if number is not None and 0 <= number < len(self._eligible):
+            ts = self._state.titles.setdefault(self._eligible[number], _TitleState())
             ts.fail_reason = reason
         else:
-            # Unattributable fail — append to overall diagnostics
-            # so the disc-level error captures it.
-            logger.warning("MSG:5003 without parseable title index: %s", line)
+            logger.warning("MSG:5003 without an eligible title number: %s", line)
 
 
 def _log_msg(line: str) -> None:

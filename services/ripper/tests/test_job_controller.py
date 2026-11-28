@@ -2144,6 +2144,8 @@ async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreac
     await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
 
     assert seen == [300]
+
+
 # --- the disc leaves the drive while the job waits to rip ------------------------
 
 

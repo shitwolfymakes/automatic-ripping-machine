@@ -299,7 +299,7 @@ async def test_msg_5003_without_title_index_warns(caplog: pytest.LogCaptureFixtu
     line = 'MSG:5003,0,1,"Failed to save","Failed to save %1","abc"'
     state = await _run([line.encode()])
     assert state.titles == {}
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.WARNING, f"MSG:5003 without an eligible title number: {line}")
     _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save")
     assert state.diagnostics == ["Failed to save"]
 
@@ -310,13 +310,13 @@ async def test_msg_5003_without_any_args_warns(caplog: pytest.LogCaptureFixture)
     state = await _run([line.encode()])
     assert state.titles == {}
     assert state.diagnostics == []
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.WARNING, f"MSG:5003 without an eligible title number: {line}")
 
 
 async def test_msg_5003_with_index_sets_unescaped_fail_reason() -> None:
     line = r'MSG:5003,0,2,"Failed to save \"weird\" title","Failed %1","2","/raw/x.mkv"'
-    state = await _run([line.encode()])
-    assert state.titles[2].fail_reason == 'Failed to save "weird" title'
+    state = await _run([line.encode()], eligible_source_indexes=[0, 1, 4])
+    assert state.titles[4].fail_reason == 'Failed to save "weird" title'
 
 
 async def test_call_safely_awaits_callback_with_args(caplog: pytest.LogCaptureFixture) -> None:
@@ -449,7 +449,7 @@ async def test_apply_milestone_true_for_other_prgt_and_marks_save_phase(caplog: 
 async def test_apply_msg_true_for_msg_false_for_non_msg(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
-    parser = _parser(state)
+    parser = _parser(state, eligible=[0, 1, 2])
     assert await parser._apply_msg("PRGV:1,2,3") is False
     assert caplog.records == []
     line = 'MSG:5003,0,2,"Failed to save title 2 to file x","Failed to save title %1 to file %2","2","x"'
@@ -462,17 +462,29 @@ async def test_apply_msg_true_for_msg_false_for_non_msg(caplog: pytest.LogCaptur
 def test_record_title_failure_with_index_stores_unescaped_reason() -> None:
     state = ParserState()
     line = r'MSG:5003,0,2,"Failed \"x\" to save","fmt","3","y"'
-    _parser(state)._record_title_failure(line, ["3", "y"])
-    assert state.titles[3].fail_reason == 'Failed "x" to save'
+    _parser(state, eligible=[0, 2, 5, 6])._record_title_failure(line, ["3", "y"])
+    assert state.titles[6].fail_reason == 'Failed "x" to save'
 
 
 def test_record_title_failure_without_index_warns_and_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
     line = 'MSG:5003,0,2,"nope","fmt"'
-    _parser(state)._record_title_failure(line, [])
+    _parser(state, eligible=[0])._record_title_failure(line, [])
     assert state == ParserState()
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.WARNING, f"MSG:5003 without an eligible title number: {line}")
+
+
+@pytest.mark.parametrize("number", ["-1", "1"])
+def test_record_title_failure_outside_the_eligible_list_warns_and_leaves_state(
+    caplog: pytest.LogCaptureFixture, number: str
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    state = ParserState()
+    line = f'MSG:5003,0,2,"Failed to save title {number}","fmt","{number}","/raw/x.mkv"'
+    _parser(state, eligible=[4])._record_title_failure(line, [number, "/raw/x.mkv"])
+    assert state == ParserState()
+    _assert_one(caplog, logging.WARNING, f"MSG:5003 without an eligible title number: {line}")
 
 
 async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeypatch: pytest.MonkeyPatch) -> None:
