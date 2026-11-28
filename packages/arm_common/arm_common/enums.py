@@ -15,6 +15,8 @@ class ScanFailureReason(StrEnum):
     TIMED_OUT = "timed_out"
     MAKEMKV_EXPIRED = "makemkv_expired"
     MAKEMKV_ERROR = "makemkv_error"
+    # A retried title read found the disc gone from the drive.
+    NO_DISC = "no_disc"
 
 
 class DriveStatus(StrEnum):

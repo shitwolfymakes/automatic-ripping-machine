@@ -1697,6 +1697,114 @@
         }
       }
     },
+    "/api/jobs/{job_id}/titles/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Retry Titles Read",
+        "description": "Run MakeMKV's title read again for a disc it could not read.\n\nThe failure is cleared (the card reads \"pending\" again, Start waiting for the titles) and the `titles.retry`\ncommand tells the drive's ripper to read the disc again, on the same drive with the minimum title length its\nscan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused\nwhen the drive is gone or its last heartbeat says the disc is not in the tray.",
+        "operationId": "retry_titles_read_api_jobs__job_id__titles_retry_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/rip-whole-disc": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Rip Whole Disc",
+        "description": "Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),\n`iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the\none dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could\nnot decrypt may copy still encrypted.",
+        "operationId": "rip_whole_disc_api_jobs__job_id__rip_whole_disc_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WholeDiscRipRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-again": {
       "post": {
         "tags": [
@@ -17609,7 +17717,8 @@
           "disc_open_failed",
           "timed_out",
           "makemkv_expired",
-          "makemkv_error"
+          "makemkv_error",
+          "no_disc"
         ],
         "title": "ScanFailureReason"
       },
@@ -21136,6 +21245,24 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WholeDiscRipRequest": {
+        "properties": {
+          "copy_as": {
+            "type": "string",
+            "enum": [
+              "data",
+              "iso"
+            ],
+            "title": "Copy As"
+          }
+        },
+        "type": "object",
+        "required": [
+          "copy_as"
+        ],
+        "title": "WholeDiscRipRequest",
+        "description": "POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a\ndata disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);\nboth read the disc with dd."
       }
     },
     "securitySchemes": {

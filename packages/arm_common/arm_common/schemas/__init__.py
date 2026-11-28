@@ -98,6 +98,7 @@ from arm_common.schemas.job_metadata import (
 )
 from arm_common.schemas.jobs import (
     AbandonJobRequest,
+    WholeDiscRipRequest,
     BulkDeleteJobsRequest,
     BulkDeleteJobsResponse,
     DiscFingerprintView,
@@ -285,6 +286,7 @@ __all__ = [
     "IssueCode",
     "SettingIssue",
     "AbandonJobRequest",
+    "WholeDiscRipRequest",
     "AppriseChannelConfig",
     "BdDiscMeta",
     "BdClip",

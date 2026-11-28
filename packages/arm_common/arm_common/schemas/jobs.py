@@ -140,6 +140,14 @@ class AbandonJobRequest(BaseModel):
     delete_raw: bool = False
 
 
+class WholeDiscRipRequest(BaseModel):
+    """POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+    data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+    both read the disc with dd."""
+
+    copy_as: Literal["data", "iso"]
+
+
 class BulkDeleteJobsRequest(BaseModel):
     """DELETE /api/jobs body (optional). Filters which terminal jobs are
     deleted:

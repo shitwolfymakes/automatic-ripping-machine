@@ -38,6 +38,11 @@ class TitlesRead:
             self._read(job_id, device_path, min_title_length_seconds, timeout_seconds)
         )
 
+    def running(self, job_id: str) -> bool:
+        """Whether a read for the job is in flight."""
+        task = self._tasks.get(job_id)
+        return task is not None and not task.done()
+
     async def wait(self, job_id: str) -> bool:
         """True when MakeMKV's titles are posted or no read is in flight for the job; False when the read failed (its
         reason is already on the job)."""

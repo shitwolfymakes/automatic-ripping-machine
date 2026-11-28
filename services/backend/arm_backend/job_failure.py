@@ -32,6 +32,10 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
         "This MakeMKV build has expired and refuses to scan discs. Update the ripper image to get a current one."
     ),
     ScanFailureReason.MAKEMKV_ERROR: ("MakeMKV could not scan this disc. The job log has MakeMKV's last output."),
+    ScanFailureReason.NO_DISC: (
+        "The disc is no longer in the drive, so MakeMKV could not read it. Put it back and retry, or eject to end "
+        "this job."
+    ),
 }
 
 

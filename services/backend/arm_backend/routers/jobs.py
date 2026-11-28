@@ -23,6 +23,7 @@ from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import hold_or_release, identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
+from arm_backend.job_events import log_job_abandoned, log_titles_retry
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_files import delete_job_files, remove_staging_dir
 from arm_backend.job_views import job_detail_view, job_list_views
@@ -37,7 +38,8 @@ from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
-from arm_backend.title_map_service import makemkv_failure
+from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
+from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -74,6 +76,7 @@ from arm_common.schemas import (
     SessionApplicationView,
     TrackStageView,
     TranscodeTaskView,
+    WholeDiscRipRequest,
 )
 from arm_common.enums import (
     NON_TERMINAL_JOB_STATUSES,
@@ -115,6 +118,31 @@ _MEDIA_STATUS_DETAIL: dict[DriveMediaStatus, str] = {
         "the drive node exists but could not be opened; check the device cgroup rule and CDROM_GID"
     ),
 }
+
+
+def _require_disc_ready(drive: Drive) -> None:
+    """Refuse a command the drive's ripper cannot act on: 409 for a detached drive or a ripper that has stopped
+    beating, 400 when its last heartbeat (fresh) says no disc is ready in the tray."""
+    if not drive.present:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
+    if drive.media_status_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="the drive's ripper is offline (no heartbeat yet)",
+        )
+    age = datetime.now(timezone.utc) - drive.media_status_at
+    if age >= _MEDIA_STATUS_FRESHNESS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
+        )
+    # Fast-fail when the user clicks without a disc loaded. The reading is
+    # from the heartbeat that just passed the freshness check.
+    if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_MEDIA_STATUS_DETAIL[drive.media_status],
+        )
 
 
 _LIST_JOBS_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -263,6 +291,7 @@ async def abandon_job(
     await abandon_job_transition(db, hub, job, delete_raw=delete_raw)
     await db.commit()
     await db.refresh(job)
+    log_job_abandoned(job, delete_raw)
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
     return job
@@ -340,6 +369,99 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
         session=db,
     )
     await db.commit()
+
+
+# A failed title read can be retried while the ripper holds the disc parked for the operator.
+_TITLES_RETRY_STATUSES = frozenset({JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW})
+
+
+async def _locked_job(db: AsyncSession, job_id: str) -> Job:
+    """The job, its row locked for this request; 404 when there is none."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    return job
+
+
+def _require_titles_failed(job: Job, action: str) -> None:
+    """409 unless MakeMKV's title read of the job's disc has failed: the outcomes below exist only for that."""
+    if makemkv_failure(job) is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{action} is only offered once MakeMKV has failed to read the disc",
+        )
+
+
+@router.post("/{job_id}/titles/retry", response_model=JobView)
+async def retry_titles_read(
+    job_id: JobIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> Job:
+    """Run MakeMKV's title read again for a disc it could not read.
+
+    The failure is cleared (the card reads "pending" again, Start waiting for the titles) and the `titles.retry`
+    command tells the drive's ripper to read the disc again, on the same drive with the minimum title length its
+    scan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused
+    when the drive is gone or its last heartbeat says the disc is not in the tray.
+    """
+    job = await _locked_job(db, job_id)
+    if job.status not in _TITLES_RETRY_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"the title read can only be retried while the disc waits for review, got {enum_value_str(job.status)}",
+        )
+    _require_titles_failed(job, "retrying the title read")
+    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    if drive is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
+    _require_disc_ready(drive)
+    clear_makemkv_failure(job)
+    db.add(job)
+    await db.flush()
+    await hub.emit(
+        topic=f"ripper.commands.{job.drive_id}",
+        event_type="titles.retry",
+        payload={"job_id": job.id, "drive_id": job.drive_id},
+        job_id=job.id,
+        session=db,
+    )
+    await db.commit()
+    await db.refresh(job)
+    log_titles_retry(job)
+    return job
+
+
+@router.post("/{job_id}/rip-whole-disc", response_model=JobView)
+async def rip_whole_disc(
+    job_id: JobIdParam,
+    req: WholeDiscRipRequest,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> Job:
+    """Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),
+    `iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the
+    one dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could
+    not decrypt may copy still encrypted."""
+    job = await _locked_job(db, job_id)
+    if job.status != JobStatus.AWAITING_REVIEW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"rip-whole-disc only valid for awaiting_review, got {enum_value_str(job.status)}",
+        )
+    _require_titles_failed(job, "a whole-disc rip")
+    try:
+        await switch_to_whole_disc(db, job, req.copy_as)
+    except WholeDiscSessionMissing as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"built-in session {exc} is not seeded"
+        ) from exc
+    await _start_held_job(db, hub, job)
+    await db.refresh(job)
+    logger.info("rip-whole-disc job_id=%s copy_as=%s -> ripping", job.id, req.copy_as)
+    return job
 
 
 @router.post("/{job_id}/rip-again", response_model=RipAgainResponse)
@@ -744,27 +866,7 @@ async def manual_trigger(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"the drive already has a job in progress ({enum_value_str(live.status)})",
         )
-    if not drive.present:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
-    if drive.media_status_at is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="the drive's ripper is offline (no heartbeat yet)",
-        )
-    age = datetime.now(timezone.utc) - drive.media_status_at
-    if age >= _MEDIA_STATUS_FRESHNESS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
-        )
-
-    # Fast-fail when the user clicks Start without loading a disc. The
-    # reading is from the heartbeat that just passed the freshness check.
-    if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_MEDIA_STATUS_DETAIL[drive.media_status],
-        )
+    _require_disc_ready(drive)
 
     if req.session_id is not None:
         sess = (await db.execute(select(Session).where(col(Session.id) == req.session_id))).scalar_one_or_none()
