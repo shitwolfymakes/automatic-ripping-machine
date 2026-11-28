@@ -3,9 +3,9 @@
 `notification_apprise_urls` is read back redacted to each URL's scheme
 (`discord://****`): the URLs carry the destination's credential, and this
 route is readable by every logged-in user, the guest included. The handler
-logs nothing about config bodies. The `notifications_enabled` master toggle
-(default False) lets the UI enable or disable outbound Apprise dispatch
-without dropping the saved URL list.
+logs nothing about config bodies. The
+`notifications_enabled` master toggle (default False) lets the UI enable
+or disable outbound Apprise dispatch without dropping the saved URL list.
 
 `notification_apprise_urls` is DEPRECATED as a delivery source — the
 dispatcher reads `notification_channels` rows. The field is still
