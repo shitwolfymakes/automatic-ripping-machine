@@ -461,7 +461,7 @@
 		color: var(--color-text-muted);
 	}
 	/* The global ring sits outside the element, and .files-page-listing clips
-	   overflow, so a full-width row's ring was cut off: draw it inside. */
+	   overflow, so the ring is drawn inside the row. */
 	.files-page-nav-row:focus-visible {
 		outline: 2px solid var(--color-primary);
 		outline-offset: -2px;
