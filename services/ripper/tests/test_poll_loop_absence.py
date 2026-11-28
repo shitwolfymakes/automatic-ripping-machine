@@ -27,12 +27,16 @@ class _Controller:
     def __init__(self) -> None:
         self.inserted: list[str] = []
         self.idle = True
+        self.removed = 0
 
     def is_idle(self) -> bool:
         return self.idle
 
     async def handle_disc_inserted(self, device: str) -> None:
         self.inserted.append(device)
+
+    def on_disc_removed(self) -> None:
+        self.removed += 1
 
 
 class _Client:
@@ -382,3 +386,45 @@ async def test_a_failed_device_path_update_is_logged_and_swallowed(exc, caplog) 
         await drive_poller._report_node(_FailingNodeClient(exc), "drv_1", "/dev/sr0")  # type: ignore[arg-type]
     records = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert [r.getMessage() for r in records] == [f"device-path update failed: {exc}"]
+
+
+# --- the disc leaving the drive is reported to the controller ---------------
+
+
+async def test_disc_removal_is_reported_once_the_tray_stays_empty(monkeypatch) -> None:
+    """Debounced like the NOT_READY re-arm (3 polls by default), then reported
+    on every empty poll; a disc going back in is picked up as a new insert."""
+    monkeypatch.setattr(drive_poller.settings, "ARM_NOT_READY_REARM_POLLS", 3)
+    s = Script(
+        monkeypatch,
+        [
+            (SR0, DriveState.DISC_OK),
+            (SR0, DriveState.TRAY_OPEN),
+            (SR0, DriveState.NO_DISC),
+            (SR0, DriveState.NO_DISC),  # third empty poll: reported
+            (SR0, DriveState.NO_DISC),  # still empty: reported again
+            (SR0, DriveState.NOT_READY),
+            (SR0, DriveState.DISC_OK),  # a disc went back in
+        ],
+    )
+    await s.run()
+    assert s.controller.removed == 2
+    assert s.controller.inserted == ["/dev/sr0", "/dev/sr0"]
+
+
+async def test_brief_empty_readings_are_not_reported(monkeypatch) -> None:
+    monkeypatch.setattr(drive_poller.settings, "ARM_NOT_READY_REARM_POLLS", 3)
+    s = Script(
+        monkeypatch,
+        [
+            (SR0, DriveState.DISC_OK),
+            (SR0, DriveState.TRAY_OPEN),
+            (SR0, DriveState.NO_DISC),
+            (SR0, DriveState.NOT_READY),
+            (SR0, DriveState.NO_DISC),
+            (SR0, DriveState.NO_DISC),
+            (SR0, DriveState.DISC_OK),
+        ],
+    )
+    await s.run()
+    assert s.controller.removed == 0

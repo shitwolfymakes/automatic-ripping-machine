@@ -1985,6 +1985,73 @@ def test_recovery_abandon_transitions_and_emits() -> None:
     assert db.committed == 1
 
 
+# --- /disc-removed (the disc left the drive while the job waited to rip) -------
+
+_REMOVED_ID = "job_01JZXR7K3M5Q8N4VWA0000R01"
+
+
+def _post_disc_removed(db: FakeSession, hub: _Hub) -> Any:
+    with TestClient(_make_app(db, hub=hub)) as client:
+        return client.post(f"/api/ripper/jobs/{_REMOVED_ID}/disc-removed", headers=_SERVICE_AUTH)
+
+
+@pytest.mark.parametrize(
+    "status", [JobStatus.CREATED, JobStatus.AWAITING_USER_ID, JobStatus.IDENTIFIED, JobStatus.AWAITING_REVIEW]
+)
+def test_disc_removed_abandons_a_waiting_job_without_commanding_the_ripper(status: JobStatus) -> None:
+    """A job still waiting to rip is abandoned and saved. The ripper is the
+    caller and has already stopped waiting, so it gets no job.abandoned command
+    (and nothing to eject: the disc is already out)."""
+    db = FakeSession()
+    hub = _Hub()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=status)]
+    r = _post_disc_removed(db, hub)
+    assert r.status_code == 200
+    assert r.json()["status"] == "abandoned"
+    assert [e["event_type"] for e in hub.events] == ["rip.abandoned"]
+    assert db.committed == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    [JobStatus.RIPPING, JobStatus.RIPPED, JobStatus.RIPPED_AWAITING_IDENTIFY, JobStatus.ABANDONED, JobStatus.FAILED],
+)
+def test_disc_removed_leaves_a_ripping_or_finished_job_alone(status: JobStatus) -> None:
+    """Idempotent: a job that is ripping (the rip handles drive loss itself),
+    finished, or already abandoned is returned unchanged."""
+    db = FakeSession()
+    hub = _Hub()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=status)]
+    r = _post_disc_removed(db, hub)
+    assert r.status_code == 200
+    assert r.json()["status"] == status.value
+    assert hub.events == []
+    assert db.committed == 0
+
+
+def test_disc_removed_unknown_job_404() -> None:
+    r = _post_disc_removed(FakeSession(), _Hub())
+    assert r.status_code == 404
+
+
+def test_disc_removed_requires_the_service_token() -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=JobStatus.AWAITING_REVIEW)]
+    with TestClient(_make_app(db)) as client:
+        r = client.post(f"/api/ripper/jobs/{_REMOVED_ID}/disc-removed")
+    assert r.status_code == 401
+    assert db.rows["jobs"][0].status is JobStatus.AWAITING_REVIEW
+
+
+def test_disc_removed_logs_why_in_the_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=JobStatus.AWAITING_REVIEW)]
+    _post_disc_removed(db, _Hub())
+    (line,) = job_log.lines(event="job.disc_removed")
+    assert line["msg"] == "disc removed from the drive; job abandoned"
+    assert line["job_id"] == _REMOVED_ID
+
+
 def test_recovery_abandon_unknown_404() -> None:
     db = FakeSession()
     with TestClient(_make_app(db)) as client:

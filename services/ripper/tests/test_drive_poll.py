@@ -13,7 +13,7 @@ A genuine insertion therefore settles as NOT_READY -> DISC_OK, and at the
 
 from __future__ import annotations
 
-from arm_ripper.drive_poll import DriveState, InsertDetector
+from arm_ripper.drive_poll import DEFAULT_NOT_READY_REARM_POLLS, DriveState, InsertDetector, RemovalDetector
 
 
 def _feed(detector: InsertDetector, states: list[DriveState]) -> list[bool]:
@@ -103,3 +103,30 @@ def test_no_info_does_not_reset_partial_not_ready_streak_into_refire():
         ],
     )
     assert out == [True, False, False, False, False, False]
+
+
+# --- RemovalDetector: the disc has left the drive -----------------------------
+
+
+def _feed_removal(detector: RemovalDetector, states: list[DriveState]) -> list[bool]:
+    return [detector.update(s) for s in states]
+
+
+def test_removal_reports_after_the_debounce_and_keeps_reporting_while_empty():
+    det = RemovalDetector(removed_polls=3)
+    states = [DriveState.DISC_OK, DriveState.TRAY_OPEN, DriveState.NO_DISC, DriveState.NO_DISC, DriveState.TRAY_OPEN]
+    assert _feed_removal(det, states) == [False, False, False, True, True]
+
+
+def test_removal_streak_is_broken_by_any_other_reading():
+    """A spin-flap NOT_READY, an unreadable NO_INFO or a seated disc means the
+    tray did not stay empty: the count starts over."""
+    for other in (DriveState.NOT_READY, DriveState.NO_INFO, DriveState.DISC_OK, DriveState.ABSENT):
+        det = RemovalDetector(removed_polls=2)
+        assert _feed_removal(det, [DriveState.NO_DISC, other, DriveState.NO_DISC]) == [False, False, False]
+
+
+def test_removal_default_debounce_matches_the_not_ready_rearm():
+    det = RemovalDetector()
+    reports = _feed_removal(det, [DriveState.NO_DISC] * DEFAULT_NOT_READY_REARM_POLLS)
+    assert reports == [False] * (DEFAULT_NOT_READY_REARM_POLLS - 1) + [True]

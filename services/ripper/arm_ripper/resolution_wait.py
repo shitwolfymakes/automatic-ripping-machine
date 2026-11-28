@@ -16,10 +16,9 @@ from arm_ripper.ripper_config import ripper_config_or_none
 logger = logging.getLogger("arm_ripper.job_controller")
 
 POLL_MAX_SECONDS = 30.0
-# Hard ceiling on awaiting_user_id wait; if no WS event arrives by then,
-# fall back to one REST GET to handle a stale-WS edge case (boot race or
-# extended outage). Beyond that, we assume the user abandoned the disc
-# and return — the next disc-insert event re-triggers identify.
+# Hard ceiling on an untimed (awaiting_user_id) wait; beyond it we assume the
+# user abandoned the disc and return — the next disc-insert event re-triggers
+# identify. A timed (review) gate has no ceiling; see `WaitSpec`.
 RESOLUTION_WAIT_TIMEOUT_SECONDS = 30 * 60.0
 RESOLUTION_WS_FIRST_WAIT_SECONDS = 5.0
 
@@ -38,7 +37,9 @@ class WaitSpec:
     `timed` enables the review-gate countdown: while parked, the loop computes a
     deadline from `wait_start_time + manual_wait_seconds` and, on expiry while NOT
     paused (global `ripping_paused` OR per-job pause), self-starts the rip. Pause
-    suspends the countdown; the deadline is only honoured while unpaused."""
+    suspends the countdown; the deadline is only honoured while unpaused. A timed
+    gate ends on its countdown or the operator, never on the resolution timeout: a
+    held disc waits for the operator for as long as it is held."""
 
     parked: JobStatus
     success: frozenset[JobStatus]
@@ -83,7 +84,8 @@ async def _woken_within(event: asyncio.Event, timeout: float) -> bool:
 
 
 class ResolutionWaiter:
-    """Parks a held job until it leaves its gate: WS wake, periodic REST poll, review countdown, timeout."""
+    """Parks a held job until it leaves its gate: WS wake, periodic REST poll, review countdown, disc removal,
+    timeout."""
 
     def __init__(
         self,
@@ -91,10 +93,10 @@ class ResolutionWaiter:
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
-        # Ceiling on an AWAITING_USER_ID / AWAITING_REVIEW park, in seconds.
-        # None means wait indefinitely — source mode's one-shot container must
-        # not exit (and have the backend watchdog mark the job FAILED) while
-        # the operator is still reviewing; see `_wait_for_resolution`.
+        # Ceiling on an AWAITING_USER_ID park, in seconds (an AWAITING_REVIEW
+        # park has none). None means wait indefinitely — source mode's one-shot
+        # container must not exit (and have the backend watchdog mark the job
+        # FAILED) while the operator is still identifying; see `_wait_for_resolution`.
         self._resolution_timeout: float | None = (
             RESOLUTION_WAIT_TIMEOUT_SECONDS if resolution_timeout is RESOLUTION_TIMEOUT_UNSET else resolution_timeout
         )
@@ -104,6 +106,8 @@ class ResolutionWaiter:
         self._resolution_events: dict[str, asyncio.Event] = {}
         # Jobs whose countdown hold for a guessed placement was already logged.
         self._held_for_guess: set[str] = set()
+        # Parked jobs whose disc left the drive; their wait ends on the next wake.
+        self._disc_removed: set[str] = set()
 
     def wake(self, job_id: str) -> bool:
         """Set the wait event of the pipeline parked on this job, if one is; True when there was one."""
@@ -112,6 +116,15 @@ class ResolutionWaiter:
             return False
         event.set()
         return True
+
+    def end_for_disc_removal(self) -> list[str]:
+        """Mark every parked job as having lost its disc and wake its wait, which then reports the removal to the
+        backend and gives up. Returns the jobs newly marked (a drive parks at most one)."""
+        newly = [job_id for job_id in self._resolution_events if job_id not in self._disc_removed]
+        for job_id in newly:
+            self._disc_removed.add(job_id)
+            self._resolution_events[job_id].set()
+        return newly
 
     async def await_resolution(self, job_id: str, spec: WaitSpec = IDENTIFY_WAIT) -> JobView | None:
         """Park a held job on an Event and wait for it to leave the gate.
@@ -133,6 +146,7 @@ class ResolutionWaiter:
             return await self._wait_for_resolution(job_id, event, spec)
         finally:
             self._resolution_events.pop(job_id, None)
+            self._disc_removed.discard(job_id)
 
     def _classify_wait(self, view: JobView | None, job_id: str, spec: WaitSpec) -> tuple[str, JobView | None]:
         """Decide the wait outcome from a freshly-fetched job view.
@@ -160,7 +174,7 @@ class ResolutionWaiter:
 
         # Long wait: WS-driven, with periodic REST sanity polls so we
         # don't hang forever on a torn WS connection.
-        deadline = self._resolution_deadline()
+        deadline = self._resolution_deadline(spec)
         while deadline is None or asyncio.get_event_loop().time() < deadline:
             outcome, view = await self._wait_cycle(job_id, event, spec)
             if outcome != "wait":
@@ -169,10 +183,11 @@ class ResolutionWaiter:
         logger.warning("job %s %s wait timed out after %.0fs", job_id, spec.label, self._resolution_timeout)
         return None
 
-    def _resolution_deadline(self) -> float | None:
-        """The event-loop time at which a resolution wait gives up, or None to wait indefinitely (source mode). With
-        no deadline the periodic POLL_MAX_SECONDS sanity poll still runs, just with no ceiling on it."""
-        timeout = self._resolution_timeout
+    def _resolution_deadline(self, spec: WaitSpec) -> float | None:
+        """The event-loop time at which a resolution wait gives up, or None to wait indefinitely (a timed gate, or
+        source mode). With no deadline the periodic POLL_MAX_SECONDS sanity poll still runs, just with no ceiling
+        on it."""
+        timeout = None if spec.timed else self._resolution_timeout
         return None if timeout is None else asyncio.get_event_loop().time() + timeout
 
     async def _first_wait(self, job_id: str, event: asyncio.Event, spec: WaitSpec) -> tuple[str, JobView | None]:
@@ -187,6 +202,9 @@ class ResolutionWaiter:
         view), ("abandon", None) or ("wait", None); a wake that finds the job still parked re-arms the Event."""
         # A timeout is the periodic sanity poll that handles torn WS connections.
         woke_via_ws = await _woken_within(event, POLL_MAX_SECONDS)
+        if job_id in self._disc_removed:
+            await self._report_disc_removed(job_id)
+            return ("abandon", None)
         view = await self._safe_get_job(job_id)
         outcome, proceed_view = self._classify_wait(view, job_id, spec)
         if outcome != "wait":
@@ -233,6 +251,14 @@ class ResolutionWaiter:
         if job_id not in self._held_for_guess:
             self._held_for_guess.add(job_id)
             logger.info("job %s: countdown held, its episode placement is a guess", job_id)
+
+    async def _report_disc_removed(self, job_id: str) -> None:
+        """Tell the backend the disc left while the job waited, so it abandons the job. A failure is logged; the job
+        then stays in its waiting status until the operator acts."""
+        try:
+            await self._client.disc_removed(job_id)
+        except httpx.HTTPError as e:
+            logger.warning("disc-removed report for job %s failed (%s); it waits for the operator", job_id, e)
 
     async def _safe_get_job(self, job_id: str) -> JobView | None:
         try:
