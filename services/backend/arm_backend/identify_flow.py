@@ -41,6 +41,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotStore
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
+from arm_backend.version_policy import SelectionPolicy, selection_policy
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -65,7 +66,9 @@ from arm_common.schemas import (
 logger = logging.getLogger("arm_backend.identify_flow")
 
 
-async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[RipPreset], list[Track]]) -> None:
+async def _persist_tracks(
+    db: AsyncSession, job: Job, select_tracks: Callable[[RipPreset, SelectionPolicy], list[Track]]
+) -> None:
     """Persist the titles `select_tracks` picks under the job's routed rip preset as Track rows.
 
     The preset's keep/drop defaults (`excluded`) are recorded as its proposal;
@@ -81,9 +84,10 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
     existing_refs = {
         t.source_ref for t in (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
     }
+    policy = await selection_policy(db, job)
     added: list[Track] = []
     try:
-        selected = select_tracks(preset)
+        selected = select_tracks(preset, policy)
     except DiscBackupNeedsBluray as exc:
         logger.warning("skipping review tracks for job_id=%s: %s", job.id, exc)
         return
@@ -100,7 +104,11 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
 async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -> None:
     """Persist the scan's titles as Track rows for the timed review gate."""
     await _persist_tracks(
-        db, job, lambda preset: select_tracks_for_review(job.id, scan, preset, preferred=preferred_titles(job))
+        db,
+        job,
+        lambda preset, policy: select_tracks_for_review(
+            job.id, scan, preset, preferred=preferred_titles(job), **policy
+        ),
     )
 
 
@@ -109,7 +117,9 @@ async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, tit
     await _persist_tracks(
         db,
         job,
-        lambda preset: select_tracks_on_miss(job.id, scan, preset, titles_kept, preferred=preferred_titles(job)),
+        lambda preset, policy: select_tracks_on_miss(
+            job.id, scan, preset, titles_kept, preferred=preferred_titles(job), **policy
+        ),
     )
 
 
@@ -269,7 +279,7 @@ class IdentifyFlow:
                 raise DiscAlreadyRippedError(previous.id)
         return previous
 
-    async def _reuse_or_create_job(self, drive: Drive, scan: ScanResult) -> Job:
+    async def _reuse_or_create_job(self, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
         if self.reuse_job is not None:
             job = self.reuse_job
             # Guard 1 (no identity clobber): never re-run the dispatcher or overwrite
@@ -284,6 +294,7 @@ class IdentifyFlow:
                 drive_serial=drive.serial,
                 disc_type=scan.disc_type,
                 status=JobStatus.CREATED,
+                tick_one_version=cfg.tick_one_version if scan.disc_type in VIDEO_DISC_TYPES else None,
             )
             self.session.add(job)
             await self.session.flush()
@@ -668,7 +679,7 @@ class IdentifyFlow:
 
         self.previous = await self._apply_previously_ripped_policy(drive, cfg, scan)
 
-        self.job = job = await self._reuse_or_create_job(drive, scan)
+        self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
             return await self._identify_job(job, cfg, scan)
 
