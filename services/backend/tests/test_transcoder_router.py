@@ -1,6 +1,6 @@
 """End-to-end tests for the `/api/transcoder/*` endpoints.
 
-Uses the same FakeSession + TestClient pattern as the Phase 6 router tests.
+Uses the same FakeSession + TestClient pattern as the other router tests.
 Service-token auth (no JWT plumbing required).
 """
 
@@ -10,11 +10,14 @@ from datetime import UTC, datetime
 from typing import Any, AsyncIterator
 
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
+from arm_backend.handbrake_schema_store import SchemaStore
 from arm_backend.routers import transcoder as transcoder_router
+from arm_backend.routers.images import ImageUnavailable
 from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
@@ -38,6 +41,7 @@ from arm_common import (
     TranscodeTool,
 )
 from tests._fakes import FakeSession
+from tests._hb_schema import fixture_schema
 
 _HOSTNAME = "arm-transcode-abc123"
 _SERVICE_AUTH = {"Authorization": "Bearer tok-service", "X-ARM-Hostname": _HOSTNAME}
@@ -126,9 +130,20 @@ def _seed(db: FakeSession, *, task_status: TranscodeTaskStatus = TranscodeTaskSt
     ]
 
 
-def _make_app(db: FakeSession) -> FastAPI:
+class _FakeRunner:
+    def __init__(self) -> None:
+        self.requested: list[str] = []
+
+    def request_refresh_if_hash_differs(self, schema_hash: str) -> None:
+        self.requested.append(schema_hash)
+
+
+def _make_app(db: FakeSession, *, store: SchemaStore | None = None, runner: _FakeRunner | None = None) -> FastAPI:
     app = FastAPI()
     app.state.ws_hub = WSHub()
+    app.state.handbrake_schema_store = store if store is not None else SchemaStore()
+    if runner is not None:
+        app.state.handbrake_schema_runner = runner
     app.include_router(transcoder_router.router)
 
     async def _override() -> AsyncIterator[FakeSession]:
@@ -158,6 +173,150 @@ def test_register_returns_bundle() -> None:
     assert body["raw_input_path"] == "/raw/job_01JZXR7K3M5Q8N4VWA00000001/title_t01.mkv"
     assert body["transcode_preset"]["preset_ref"] == "H.265 MKV 1080p30"
     assert body["session"]["id"] == "ses_x"
+    # A video job's track carries no music tags.
+    assert body["music_tags"] is None
+
+
+def test_register_returns_music_tags_for_a_cd_track() -> None:
+    db = FakeSession()
+    _seed(db)
+    job = db.rows["jobs"][0]
+    job.disc_type = DiscType.CD
+    job.media_type = MediaType.MUSIC
+    job.title = "OK Computer"
+    job.year = 1997
+    job.metadata_json = {
+        "identity": {"provider": "musicbrainz", "external_ids": {"musicbrainz_release": "mb-rel-1"}},
+        "music": {"artist": "Radiohead", "album": "OK Computer", "tracks": [{"title": "Airbag"}]},
+    }
+    db.rows["tracks"][0].kind = TrackKind.AUDIO_TRACK
+    app = _make_app(db)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcoder/register",
+            json={"task_id": "txt_1", "hostname": _HOSTNAME, "hw_caps": {"cpu_count": 4}},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["music_tags"] == {
+        "artist": "Radiohead",
+        "album": "OK Computer",
+        "title": "Airbag",
+        "year": 1997,
+        "disc_number": None,
+        "track_number": 1,
+        "track_total": 1,
+        "musicbrainz_release_id": "mb-rel-1",
+    }
+
+
+_AUTO_COVER = "https://coverartarchive.org/release/rel-1/front-250"
+_AUTO_COVER_FULL = "https://coverartarchive.org/release/rel-1/front-500"
+_MANUAL_COVER = "https://posters.lan/mine.jpg"
+
+
+def _seed_cd(db: FakeSession, *, poster_url: str | None = _AUTO_COVER, manual: str | None = None) -> None:
+    _seed(db)
+    job = db.rows["jobs"][0]
+    job.disc_type = DiscType.CD
+    job.media_type = MediaType.MUSIC
+    job.poster_url = poster_url
+    job.poster_url_manual = manual
+
+
+def _stub_images(monkeypatch: pytest.MonkeyPatch, served: dict[str, tuple[bytes, str]]) -> list[str]:
+    """Serve `served` by URL through the image fetch the endpoint uses; every other URL is unavailable."""
+    requested: list[str] = []
+
+    async def fake_fetch(url: str) -> tuple[bytes, str]:
+        requested.append(url)
+        if url not in served:
+            raise ImageUnavailable("Image unavailable")
+        return served[url]
+
+    monkeypatch.setattr(transcoder_router, "fetch_allowed_image", fake_fetch)
+    return requested
+
+
+def _get_cover(db: FakeSession, task_id: str = "txt_1") -> Any:
+    with TestClient(_make_app(db)) as client:
+        return client.get(f"/api/transcoder/tasks/{task_id}/cover-art", headers=_SERVICE_AUTH)
+
+
+def test_cover_art_serves_the_operator_override_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed_cd(db, manual=_MANUAL_COVER)
+    requested = _stub_images(
+        monkeypatch, {_MANUAL_COVER: (b"MINE", "image/jpeg"), _AUTO_COVER_FULL: (b"AUTO", "image/jpeg")}
+    )
+
+    r = _get_cover(db)
+
+    assert r.status_code == 200
+    assert r.content == b"MINE"
+    assert r.headers["content-type"] == "image/jpeg"
+    assert requested == [_MANUAL_COVER]
+
+
+def test_cover_art_falls_back_to_the_automatic_cover(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed_cd(db, manual=_MANUAL_COVER)
+    requested = _stub_images(monkeypatch, {_AUTO_COVER_FULL: (b"AUTO", "image/png")})
+
+    r = _get_cover(db)
+
+    assert r.status_code == 200
+    assert r.content == b"AUTO"
+    assert r.headers["content-type"] == "image/png"
+    assert requested == [_MANUAL_COVER, _AUTO_COVER_FULL]
+
+
+def test_cover_art_skips_an_image_type_the_files_cannot_embed(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed_cd(db, manual=_MANUAL_COVER)
+    _stub_images(monkeypatch, {_MANUAL_COVER: (b"WEBP", "image/webp"), _AUTO_COVER_FULL: (b"AUTO", "image/jpeg")})
+
+    r = _get_cover(db)
+
+    assert r.status_code == 200
+    assert r.content == b"AUTO"
+
+
+def test_cover_art_404_when_no_cover_can_be_fetched(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed_cd(db, manual=_MANUAL_COVER)
+    _stub_images(monkeypatch, {})
+
+    r = _get_cover(db)
+
+    assert r.status_code == 404
+    assert r.json()["detail"] == "no cover art"
+
+
+def test_cover_art_404_when_the_job_has_no_cover(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed_cd(db, poster_url=None)
+    requested = _stub_images(monkeypatch, {})
+
+    assert _get_cover(db).status_code == 404
+    assert requested == []
+
+
+def test_cover_art_404_for_a_video_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["jobs"][0].poster_url = "https://image.tmdb.org/t/p/w500/x.jpg"
+    requested = _stub_images(monkeypatch, {"https://image.tmdb.org/t/p/w500/x.jpg": (b"P", "image/jpeg")})
+
+    assert _get_cover(db).status_code == 404
+    assert requested == []
+
+
+def test_cover_art_404_unknown_task() -> None:
+    db = FakeSession()
+    _seed_cd(db)
+
+    assert _get_cover(db, task_id="txt_missing").status_code == 404
 
 
 def test_register_refuses_when_track_has_no_output_path() -> None:
@@ -199,7 +358,7 @@ def test_claim_transitions_task_and_application() -> None:
     assert body["task"]["status"] == "in_progress"
     assert body["task"]["claimed_by"] == _HOSTNAME
     assert body["task"]["attempts"] == 1
-    # started_at marks the claim so the UI measures encode time, not queue wait (D-130/D-202).
+    # started_at marks the claim so the UI measures encode time, not queue wait.
     assert db.rows["transcode_tasks"][0].started_at is not None
     assert body["task"]["started_at"] is not None
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.RUNNING
@@ -207,7 +366,7 @@ def test_claim_transitions_task_and_application() -> None:
 
 def test_claim_resets_the_previous_attempts_telemetry() -> None:
     # A retry must not show the failed attempt's ETA or frame rate until its
-    # own first heartbeat (D-242, D-248).
+    # own first heartbeat.
     db = FakeSession()
     _seed(db)
     row = db.rows["transcode_tasks"][0]
@@ -350,7 +509,7 @@ def test_heartbeat_updates_progress_and_timestamp() -> None:
     row = db.rows["transcode_tasks"][0]
     assert row.progress_pct == 42
     # The reported telemetry lands on the row and the view, so a polling
-    # client sees the same ETA and frame rate as the live event (D-242, D-248).
+    # client sees the same ETA and frame rate as the live event.
     assert (row.current_pass, row.eta_seconds, row.fps, row.avg_fps) == ("main", 600, 45.7, 23.5)
     assert (body["current_pass"], body["eta_seconds"], body["fps"], body["avg_fps"]) == ("main", 600, 45.7, 23.5)
 
@@ -527,3 +686,108 @@ def test_fail_409_when_not_in_progress() -> None:
         )
     assert r.status_code == 409
     assert "not in_progress" in r.json()["detail"]
+
+
+def test_register_returns_no_preset_when_session_has_none() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].transcode_preset_id = None
+    with TestClient(_make_app(db)) as client:
+        r = client.post(
+            "/api/transcoder/register",
+            json={"task_id": "txt_1", "hostname": _HOSTNAME, "hw_caps": {"cpu_count": 4}},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["transcode_preset"] is None
+
+
+# --- schema_hash guard and refresh -------------------------------------------
+
+_SETTINGS = {"common": {"PictureWidth": 1280}}
+_PREDATES = "transcode image predates HandBrake settings; rebuild or pull it"
+
+
+def _register(app: FastAPI, **extra: Any) -> Any:
+    body = {"task_id": "txt_1", "hostname": _HOSTNAME, "hw_caps": {"cpu_count": 4}, **extra}
+    with TestClient(app) as client:
+        return client.post("/api/transcoder/register", json=body, headers=_SERVICE_AUTH)
+
+
+def _loaded_store() -> SchemaStore:
+    store = SchemaStore()
+    store.replace(fixture_schema())
+    return store
+
+
+def test_register_refuses_an_image_without_schema_hash_when_the_preset_has_settings() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["transcode_presets"][0].handbrake_settings = _SETTINGS
+    r = _register(_make_app(db))
+    assert r.status_code == 409
+    assert r.json()["detail"] == _PREDATES
+
+
+def test_register_accepts_an_image_without_schema_hash_when_the_preset_has_no_settings() -> None:
+    db = FakeSession()
+    _seed(db)
+    r = _register(_make_app(db))
+    assert r.status_code == 200, r.text
+
+
+def test_register_returns_the_full_preset_view_with_settings() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["transcode_presets"][0].handbrake_settings = _SETTINGS
+    r = _register(_make_app(db), schema_hash="abc")
+    assert r.status_code == 200, r.text
+    preset = r.json()["transcode_preset"]
+    assert preset["handbrake_settings"]["common"] == _SETTINGS["common"]
+    assert "issues" in preset and "host_notes" in preset
+
+
+def test_register_requests_a_refresh_when_the_hash_differs() -> None:
+    db = FakeSession()
+    _seed(db)
+    runner = _FakeRunner()
+    r = _register(_make_app(db, store=_loaded_store(), runner=runner), schema_hash="other")
+    assert r.status_code == 200, r.text
+    assert runner.requested == ["other"]
+
+
+def test_register_requests_a_refresh_when_no_schema_is_loaded() -> None:
+    db = FakeSession()
+    _seed(db)
+    runner = _FakeRunner()
+    r = _register(_make_app(db, runner=runner), schema_hash="other")
+    assert r.status_code == 200, r.text
+    assert runner.requested == ["other"]
+
+
+def test_register_skips_the_refresh_when_the_hash_matches() -> None:
+    db = FakeSession()
+    _seed(db)
+    store = _loaded_store()
+    schema = store.current()
+    assert schema is not None
+    runner = _FakeRunner()
+    r = _register(_make_app(db, store=store, runner=runner), schema_hash=schema.content_hash)
+    assert r.status_code == 200, r.text
+    assert runner.requested == []
+
+
+def test_register_skips_the_refresh_when_the_image_reports_no_hash() -> None:
+    db = FakeSession()
+    _seed(db)
+    runner = _FakeRunner()
+    r = _register(_make_app(db, runner=runner))
+    assert r.status_code == 200, r.text
+    assert runner.requested == []
+
+
+def test_register_without_a_runner_is_a_no_op_refresh() -> None:
+    db = FakeSession()
+    _seed(db)
+    r = _register(_make_app(db), schema_hash="other")
+    assert r.status_code == 200, r.text

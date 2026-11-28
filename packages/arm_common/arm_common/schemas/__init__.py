@@ -34,6 +34,7 @@ from arm_common.schemas.files import (
     MoveRequest,
     RenameRequest,
 )
+from arm_common.schemas.handbrake import HandbrakeSchemaSlimView, HandbrakeSettings, IssueCode, SettingIssue
 from arm_common.schemas.identity import (
     ClaimStatus,
     IdentityClaims,
@@ -174,6 +175,7 @@ from arm_common.schemas.transcoder import (
     FailTaskRequest,
     HardwareCaps,
     HeartbeatRequest,
+    MusicTags,
     RegisterTranscoderRequest,
     RegisterTranscoderResponse,
     TranscodeStatsView,
@@ -242,6 +244,10 @@ from arm_common.schemas.ws import (
 )
 
 __all__ = [
+    "HandbrakeSchemaSlimView",
+    "HandbrakeSettings",
+    "IssueCode",
+    "SettingIssue",
     "AbandonJobRequest",
     "AppriseChannelConfig",
     "BdDiscMeta",
@@ -353,6 +359,7 @@ __all__ = [
     "SystemDiagnosticCheck",
     "SystemDiagnosticsResponse",
     "RegisterRequest",
+    "MusicTags",
     "RegisterTranscoderRequest",
     "RegisterTranscoderResponse",
     "RenameRequest",
