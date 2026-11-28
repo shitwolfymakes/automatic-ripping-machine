@@ -507,10 +507,7 @@ def _copy_tree_across_filesystems(
     only complete copy with it.
     """
     staging = inprogress_path(dst)
-    if staging.is_symlink() or staging.is_file():
-        staging.unlink()
-    elif staging.exists():
-        shutil.rmtree(staging)
+    remove_path(staging)
     _same_device_hint(src, dst.parent)
 
     def copy(s: str, d: str) -> None:
