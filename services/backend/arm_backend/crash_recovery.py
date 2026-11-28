@@ -13,7 +13,8 @@ A backend restart is not a rip crash: the ripper is a separate container
 and keeps ripping. The startup sweep is told which drives' rippers the boot
 reconcile adopted and when each container started (`should_recover`). A
 job is left alone only when its ripper container has been running since
-before the rip began; a container that is gone, or that started after the
+before the rip began (`job.started_at`, stamped each time a ripper starts a
+rip attempt: rip-start and `/resume`); a container that is gone, or that started after the
 rip began (a ripper restarted mid-rip only resumes through `/resume`, which
 its boot probe may never reach), is the real crash and the job is reset.
 `/resume` is the ripper itself asking, so it always resets.
