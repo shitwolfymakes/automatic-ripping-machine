@@ -449,24 +449,24 @@ def _start_then_rip_complete(
 
 
 @pytest.mark.parametrize(
-    ("disc_type", "finished"),
-    [(DiscType.DVD, JobStatus.RIPPED), (DiscType.CD, JobStatus.RIPPED_AWAITING_IDENTIFY)],
+    ("disc_type", "applied_ids"),
+    [(DiscType.DVD, []), (DiscType.CD, ["job_01JZXR7K3M5Q8N4VWA00000001"])],
 )
 def test_start_without_accepting_a_held_suggestion_keeps_the_disc_unidentified(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, disc_type: DiscType, finished: JobStatus
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, disc_type: DiscType, applied_ids: list[str]
 ) -> None:
     """Start on a hit held for confirmation, without accepting it, is not a
-    match: the flag stays, so the finished rip waits for identity (a CD parks
-    as a placeholder, a DVD's auto-apply holds back) and nothing is applied."""
+    match: the flag stays. A DVD's auto-apply holds back for identity; a CD
+    never waits and is applied under default names."""
     db = FakeSession()
     meta = {"flags": {"unidentified": True}, "identity_suggestion": dict(_SUGGESTION)}
     db.rows["jobs"] = [_held_job(disc_type, meta)]
     out, applied = _start_then_rip_complete(
         signing_key, db, monkeypatch, "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review"
     )
-    assert out["status"] == finished.value
+    assert out["status"] == JobStatus.RIPPED.value
     assert out["metadata_json"]["flags"]["unidentified"] is True
-    assert applied == []
+    assert applied == applied_ids
 
 
 @pytest.mark.parametrize(
@@ -476,18 +476,19 @@ def test_start_without_accepting_a_held_suggestion_keeps_the_disc_unidentified(
         f"/api/jobs/{_PRIOR_RIP}/rip-again",
     ],
 )
-def test_starting_a_cd_miss_held_as_previously_ripped_keeps_it_a_placeholder(
+def test_starting_a_cd_miss_held_as_previously_ripped_keeps_it_unidentified(
     signing_key: bytes, monkeypatch: pytest.MonkeyPatch, start_path: str
 ) -> None:
     """A CD that missed with block_on_miss off and was then held as ripped
-    before rips as the unidentified placeholder it is, whether started from
-    review or by Rip again on the earlier rip."""
+    before stays unidentified, whether started from review or by Rip again on
+    the earlier rip; a CD never waits, so it is applied under default names."""
     db = FakeSession()
     meta = {"flags": {"unidentified": True}, "previously_ripped": {"job_id": _PRIOR_RIP}}
     db.rows["jobs"] = [_held_job(DiscType.CD, meta), _job(_PRIOR_RIP, status=JobStatus.RIPPED)]
     out, applied = _start_then_rip_complete(signing_key, db, monkeypatch, start_path)
-    assert out["status"] == JobStatus.RIPPED_AWAITING_IDENTIFY.value
-    assert applied == []
+    assert out["status"] == JobStatus.RIPPED.value
+    assert out["metadata_json"]["flags"]["unidentified"] is True
+    assert applied == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
 def test_starting_a_video_miss_releases_it_to_auto_apply(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
