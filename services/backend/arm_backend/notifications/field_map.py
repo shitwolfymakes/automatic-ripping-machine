@@ -2,8 +2,9 @@
 
 Secret fields (``private`` in the catalog, or not in the catalog at all)
 are masked with ``_HIDDEN_LITERAL`` on GET; a PATCH that sends
-``_HIDDEN_LITERAL`` for a masked field preserves the stored secret. The URL is recomposed server-side from the merged fields,
-so the composer never sees a partial credential set.
+``_HIDDEN_LITERAL`` for a masked field preserves the stored secret. The
+URL is recomposed server-side from the merged fields, so the composer
+never sees a partial credential set.
 """
 
 from __future__ import annotations
