@@ -2,8 +2,8 @@
 
 Wire shape:
     1. Origin gate: same-origin (Origin matches the request's Host /
-       X-Forwarded-Host) or the ARM_ALLOWED_ORIGINS allowlist; skipped for
-       service-token subprotocol or origin-less connects.
+       X-Forwarded-Host) or the ARM_ALLOWED_ORIGINS allowlist; skipped only when
+       the handshake has no Origin (rippers and transcoders).
     2. Accept upgrade.
     3. 5s window for the first message; must be {op:auth, token:...}.
     4. resolve_principal(), then the REST-equivalent account checks for a UI
