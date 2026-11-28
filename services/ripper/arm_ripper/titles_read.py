@@ -28,14 +28,16 @@ class TitlesRead:
         self._backend = backend
         self._tasks: dict[str, asyncio.Task[bool]] = {}
 
-    def start(self, job_id: str, device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> None:
+    def start(
+        self, job_id: str, device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float
+    ) -> None:
         """Begin reading MakeMKV's titles for the job, down to the minimum its scan recorded and within the drive's
-        scan ceiling; a read still running for it is replaced."""
+        scan ceiling and idle limit; a read still running for it is replaced."""
         previous = self._tasks.get(job_id)
         if previous is not None:
             previous.cancel()
         self._tasks[job_id] = asyncio.create_task(
-            self._read(job_id, device_path, min_title_length_seconds, timeout_seconds)
+            self._read(job_id, device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         )
 
     async def wait(self, job_id: str) -> bool:
@@ -53,8 +55,10 @@ class TitlesRead:
         with contextlib.suppress(asyncio.CancelledError):
             await task
 
-    async def _read(self, job_id: str, device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> bool:
-        report = await self._report(device_path, min_title_length_seconds, timeout_seconds)
+    async def _read(
+        self, job_id: str, device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float
+    ) -> bool:
+        report = await self._report(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         try:
             await self._backend.post_titles(job_id, report)
         except httpx.HTTPStatusError as e:
@@ -63,9 +67,13 @@ class TitlesRead:
         return report.failure is None
 
     @staticmethod
-    async def _report(device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> TitlesReport:
+    async def _report(
+        device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float
+    ) -> TitlesReport:
         try:
-            titles = await scan_titles(device_path, min_title_length_seconds, timeout_seconds=timeout_seconds)
+            titles = await scan_titles(
+                device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
+            )
         except MakemkvScanFailed as e:
             logger.warning("makemkv title read failed device=%s reason=%s err=%s", device_path, e.reason.value, e)
             return TitlesReport(failure=ScanFailure(reason=e.reason, detail=e.detail, output_tail=list(e.tail)))

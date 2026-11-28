@@ -109,6 +109,7 @@ class FakeClient:
         self.titles_reports: list[tuple[str, TitlesReport]] = []
         self.min_title_length_seconds: int = 120
         self.scan_timeout_seconds: int = 300
+        self.scan_idle_timeout_seconds: int = 180
 
     async def post_titles(self, job_id: str, report: TitlesReport) -> None:
         self.events.append("titles")
@@ -171,6 +172,7 @@ class FakeClient:
             makemkv_sdf_enabled=self.makemkv_sdf_enabled,
             min_title_length_seconds=self.min_title_length_seconds,
             scan_timeout_seconds=self.scan_timeout_seconds,
+            scan_idle_timeout_seconds=self.scan_idle_timeout_seconds,
         )
 
     async def report_keydb_status(self, *, state, vuk_count=None, age_days=None) -> None:
@@ -2348,7 +2350,7 @@ def _readopted(status: JobStatus, scan: ScanResult | None, **extra: object) -> J
 
 def _spy_titles_start(controller: JobController) -> list[tuple[str, str]]:
     started: list[tuple[str, str]] = []
-    controller._titles.start = lambda job_id, device, _minimum, _timeout: started.append((job_id, device))  # type: ignore[method-assign]
+    controller._titles.start = lambda job_id, device, _minimum, _timeout, _idle: started.append((job_id, device))  # type: ignore[method-assign]
     return started
 
 
@@ -2380,6 +2382,24 @@ async def test_recover_held_job_restarts_a_lost_title_read(scan, extra, restarts
     await task
 
     assert started == ([("job_test", "/dev/sr0")] if restarts else [])
+
+
+@pytest.mark.asyncio
+async def test_a_restarted_title_read_uses_the_drive_scan_limits():
+    client = FakeClient()
+    client.scan_timeout_seconds = 900
+    client.scan_idle_timeout_seconds = 90
+    controller = JobController(client, "drv_test")
+    _spy_run_rip(controller)
+    _fake_resolution(controller, _view(JobStatus.IDENTIFIED))
+    limits: list[tuple[float, float]] = []
+    controller._titles.start = lambda _job, _device, _minimum, timeout, idle: limits.append((timeout, idle))  # type: ignore[method-assign]
+
+    task = await controller.pickup(_readopted(JobStatus.AWAITING_REVIEW, _structure_scan()), "/dev/sr0")
+    assert task is not None
+    await task
+
+    assert limits == [(900, 90)]
 
 
 @pytest.mark.asyncio
@@ -2525,11 +2545,15 @@ async def test_pipeline_scans_with_the_fallback_minimum_when_the_config_is_unrea
 # --- the scan uses the drive's scan timeout (#325) ---------------------------
 
 
-def _capture_scan_timeout(monkeypatch) -> list[float]:
+def _capture_scan_timeout(monkeypatch, idles: list[float | None] | None = None) -> list[float]:
     seen: list[float] = []
 
-    async def _scan(_device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float) -> ScanResult:
+    async def _scan(
+        _device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float, idle_seconds: float | None
+    ) -> ScanResult:
         seen.append(timeout_seconds)
+        if idles is not None:
+            idles.append(idle_seconds)
         return ScanResult(disc_type=DiscType.DVD, volume_label="T", titles=[ScanTitle(index=0, duration_seconds=3600)])
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
@@ -2546,6 +2570,32 @@ async def test_pipeline_scans_with_the_drive_scan_timeout(monkeypatch, stub_ejec
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
     assert seen == [900]
+
+
+async def test_pipeline_scans_with_the_drive_scan_idle_limit(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.scan_idle_timeout_seconds = 90
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert idles == [90]
+
+
+async def test_pipeline_scans_with_the_default_idle_limit_when_the_config_is_unreachable(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.get_ripper_config_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
+
+    assert idles == [180]
 
 
 async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreachable(monkeypatch, stub_eject):

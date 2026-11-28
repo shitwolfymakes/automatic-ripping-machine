@@ -27,11 +27,18 @@ def _patch(
     data: ScanResult | None = None,
     extracted: Path | None = None,
 ) -> dict[str, list]:
-    seen: dict[str, list] = {"minimums": [], "timeouts": [], "discarded": []}
+    seen: dict[str, list] = {"minimums": [], "timeouts": [], "idles": [], "discarded": []}
 
-    async def _makemkv(_p: str, min_title_length_seconds: int, *, timeout_seconds: float | None = None) -> ScanResult:
+    async def _makemkv(
+        _p: str,
+        min_title_length_seconds: int,
+        *,
+        timeout_seconds: float | None = None,
+        idle_seconds: float | None = None,
+    ) -> ScanResult:
         seen["minimums"].append(min_title_length_seconds)
         seen["timeouts"].append(timeout_seconds)
+        seen["idles"].append(idle_seconds)
         answer = makemkv.pop(0)
         if isinstance(answer, Exception):
             raise answer
@@ -71,6 +78,27 @@ async def test_the_drive_scan_timeout_reaches_makemkv(monkeypatch: pytest.Monkey
 
     assert await scan_dispatcher.scan("/dev/sr0", 60, timeout_seconds=900) is found
     assert seen["timeouts"] == [900]
+
+
+async def test_the_drive_scan_idle_limit_reaches_makemkv(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = ScanResult(disc_type=DiscType.DVD, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found])
+
+    assert await scan_dispatcher.scan("/dev/sr0", 60, idle_seconds=45) is found
+    assert seen["idles"] == [45]
+
+
+async def test_the_drive_scan_idle_limit_reaches_the_rescan_of_an_unpacked_image(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    iso = tmp_path / "m.iso"
+    iso.write_bytes(b"\0")
+    found = ScanResult(disc_type=DiscType.BLURAY, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[ScanError("exit -11"), found], extracted=tmp_path / "m")
+
+    await scan_dispatcher.scan(str(iso), 60, idle_seconds=45)
+
+    assert seen["idles"] == [45, 45]
 
 
 async def test_the_drive_scan_timeout_reaches_the_rescan_of_an_unpacked_image(

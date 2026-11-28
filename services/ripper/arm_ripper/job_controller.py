@@ -19,7 +19,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_ripper.makemkv_minlength import DEFAULT_MIN_TITLE_LENGTH_SECONDS
 from arm_ripper.ripper_config import ripper_config_or_none
-from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
+from arm_ripper.scan.makemkv import SCAN_IDLE_TIMEOUT_SECONDS, SCAN_MAX_SECONDS
 from arm_ripper.resolution_wait import IDENTIFY_WAIT, RESOLUTION_TIMEOUT_UNSET, REVIEW_WAIT, ResolutionWaiter, WaitSpec
 from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_tool
 from arm_ripper.rip_events import disc_type_label, rip_started_message
@@ -243,13 +243,13 @@ class JobController:
             logger.info("re-adopted job_id=%s has no MakeMKV titles yet; reading them again", job.id)
             self._titles.start(job.id, device_path, *await self._titles_read_settings(job.metadata_json.scan_result))
 
-    async def _titles_read_settings(self, scan: ScanResult | None) -> tuple[int, float]:
+    async def _titles_read_settings(self, scan: ScanResult | None) -> tuple[int, float, float]:
         """The minimum title length a scan listed titles with (the configured one for a scan that recorded none) and
-        this drive's scan ceiling, for a MakeMKV title read of that scan."""
-        configured_min, timeout = await self._scan_settings()
+        this drive's scan ceiling and idle limit, for a MakeMKV title read of that scan."""
+        configured_min, timeout, idle = await self._scan_settings()
         if scan is not None and scan.min_title_length_seconds is not None:
-            return scan.min_title_length_seconds, timeout
-        return configured_min, timeout
+            return scan.min_title_length_seconds, timeout, idle
+        return configured_min, timeout, idle
 
     async def on_ws_command(self, envelope: WSEnvelope) -> None:
         """Handler registered for `ripper.commands.{drive_id}` topic: runs the handler for the command's event
@@ -398,16 +398,18 @@ class JobController:
         cfg = await ripper_config_or_none(self._client, "auto-rip config lookup", "proceeding fail-open")
         return cfg is None or cfg.auto_rip_on_insert
 
-    async def _scan_settings(self) -> tuple[int, float]:
-        """The minimum title length the scan lists titles down to and this drive's scan timeout, or the host minimum
-        and the default timeout when the config can't be read."""
+    async def _scan_settings(self) -> tuple[int, float, float]:
+        """The minimum title length the scan lists titles down to and this drive's scan timeout and idle limit, or
+        the host minimum and the default timeout and idle limit when the config can't be read."""
         fallback = self._default_min_length_seconds
         cfg = await ripper_config_or_none(
-            self._client, "scan settings lookup", f"using {fallback}s minimum and {SCAN_MAX_SECONDS:.0f}s timeout"
+            self._client,
+            "scan settings lookup",
+            f"using {fallback}s minimum, {SCAN_MAX_SECONDS:.0f}s timeout and {SCAN_IDLE_TIMEOUT_SECONDS:.0f}s idle limit",
         )
         if cfg is None:
-            return fallback, SCAN_MAX_SECONDS
-        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds)
+            return fallback, SCAN_MAX_SECONDS, SCAN_IDLE_TIMEOUT_SECONDS
+        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds), float(cfg.scan_idle_timeout_seconds)
 
     async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None) -> None:
         async with self._claim(None):
@@ -416,8 +418,10 @@ class JobController:
             # container up across a beta-key rotation doesn't scan/rip
             # protected discs with a stale key.
             await self._makemkv.prepare()
-            min_title_length, scan_timeout = await self._scan_settings()
-            scan_result = await scan_or_none(device_path, min_title_length, timeout_seconds=scan_timeout)
+            min_title_length, scan_timeout, scan_idle = await self._scan_settings()
+            scan_result = await scan_or_none(
+                device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
+            )
             if scan_result is None:
                 return
 
@@ -430,7 +434,7 @@ class JobController:
             self._active_job_id = job.id
             if is_structure_scan(scan_result):
                 # The card is up from the playlists; MakeMKV names its title numbers while the operator reviews.
-                self._titles.start(job.id, device_path, min_title_length, scan_timeout)
+                self._titles.start(job.id, device_path, min_title_length, scan_timeout, scan_idle)
             try:
                 await self._after_identify(job, device_path)
             finally:
