@@ -9,10 +9,11 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import iso_prepare
+from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.identity_payload import first_str
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -48,6 +49,7 @@ from arm_common import (
     MediaType,
     Session,
 )
+from arm_common.logging import with_log_context
 from arm_common.enums import DriveKind, PreviouslyRippedAction
 from arm_common.models import Track
 from arm_common.schemas import (
@@ -61,12 +63,12 @@ logger = logging.getLogger("arm_backend.identify_flow")
 
 
 async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -> None:
-    """Persist the scan's titles as Track rows for the timed review gate (§4.3).
+    """Persist the scan's titles as Track rows for the timed review gate.
 
     Uses the default rip preset for the disc type to compute keep/drop defaults
     (`excluded`); the operator overrides per title in review. Idempotent on
     `(job_id, source_ref)` so a ripper re-POST of identify on the same held disc
-    doesn't double-insert (audit M1) — Track rows have no unique constraint.
+    doesn't double-insert — Track rows have no unique constraint.
     """
     try:
         preset = await resolve_rip_preset_for_job(db, job)
@@ -139,7 +141,7 @@ async def _record_duplicate_rejection(
         session=session,
     )
     await session.commit()
-    logger.info("identify drive_id=%s: disc already ripped as job_id=%s; rejecting it", drive.id, previous.id)
+    logger.info("identify drive_id=%s: disc already ripped as %s; rejecting it", drive.id, previous.id)
 
 
 class IdentifyFlow:
@@ -197,7 +199,7 @@ class IdentifyFlow:
         # When the timed review gate is on, a paused machine still scans + identifies
         # + PARKS the disc for review (pause only suppresses auto-start at expiry, see
         # below); it does not reject the job. With the gate off, pause keeps its
-        # original meaning: reject new jobs outright. (timed-review-gate spec §3)
+        # plain meaning: reject new jobs outright.
         if cfg.ripping_paused and not cfg.hold_for_review:
             raise RippingPausedError()
 
@@ -216,7 +218,7 @@ class IdentifyFlow:
                 for j in armed:
                     j.metadata_json = with_flags(j.metadata_json, rerip_allowed=False)
                     self.session.add(j)
-                logger.info("identify drive_id=%s: rip again of job_id=%s allowed once", drive.id, armed[0].id)
+                logger.info("identify drive_id=%s: rip again of %s allowed once", drive.id, armed[0].id)
             elif earlier:
                 previous = earlier[0]
             if previous is not None and action == PreviouslyRippedAction.REJECT:
@@ -284,17 +286,17 @@ class IdentifyFlow:
                 match = await asyncio.to_thread(store.lookup, content_hash)
                 if match is not None:
                     put_source(job, THEDISCDB, build_claims(match, scan, now=datetime.now(timezone.utc)))
-                    logger.info("thediscdb: matched job_id=%s release=%s", job.id, match.release_slug)
+                    logger.info("thediscdb: matched release=%s", match.release_slug)
             except Exception as e:
                 logger.warning("thediscdb: lookup failed job_id=%s: %s", job.id, e)
                 match = None
         return match
 
     async def _adopt_pending_session(self, job: Job) -> None:
-        # Fix 75-1: pending_session_id must land BEFORE anything below that resolves
+        # pending_session_id must land BEFORE anything below that resolves
         # the job's rip preset — _persist_review_tracks (hold_for_review branch)
         # resolves via resolve_rip_preset_for_job -> resolve_routed_session_id, which
-        # reads this column. Assigning it after (as before) meant a manual-trigger
+        # reads this column. Assigning it after would mean a manual-trigger
         # rip with an explicit session and hold_for_review on would persist review
         # tracks chosen by the drive/disc-type default preset instead of the routed
         # session's preset — the exact held-vs-unattended divergence
@@ -329,7 +331,7 @@ class IdentifyFlow:
             if imdb:
                 kind = release_kind(self.thediscdb_match)
                 if not self.dispatcher.has_imdb_lookup(cfg, kind):
-                    # D-1: no enabled source can resolve the id, so no
+                    # No enabled source can resolve the id, so no
                     # online TITLE call; the release names the disc.
                     # Held, not returned yet: the fingerprint database
                     # below needs no key either, so a keyless install
@@ -367,7 +369,7 @@ class IdentifyFlow:
             self.result = await asyncio.wait_for(self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS)
             self.timed_out = False
         except asyncio.TimeoutError:
-            logger.info("identify dispatch_timeout job_id=%s", job.id)
+            logger.info("identify dispatch_timeout")
             self.result = None
             self.timed_out = True
             self.attempts.append(
@@ -409,7 +411,6 @@ class IdentifyFlow:
 
         await self.session.commit()
         await self.session.refresh(job)
-        logger.info("identify job_id=%s status=%s title=%s", job.id, job.status.value, job.title)
 
     async def _emit_held_event(self, job: Job, scan: ScanResult) -> None:
         if job.status in (JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW):
@@ -439,7 +440,7 @@ class IdentifyFlow:
                 await self.session.commit()
 
     async def _schedule_episode_stage(self, job: Job) -> None:
-        # Background episode stage trigger (Task 8): only after the final commit
+        # Background episode stage trigger: only after the final commit
         # above (whichever branch made it), and only when it's worth the async
         # DB round-trip — the runner itself re-checks is_tv_candidate against
         # freshly loaded tracks before doing any work.
@@ -467,18 +468,21 @@ class IdentifyFlow:
         # for operator review when hold_for_review is on, stamping the countdown
         # anchor and persisting the scan's titles as Track rows so the review UI
         # shows the full title list. Otherwise it proceeds straight to rip as
-        # today (tracks created at rip-start). (spec §5.1, §4.3)
+        # today (tracks created at rip-start).
         if cfg.hold_for_review:
             job.status = JobStatus.AWAITING_REVIEW
             job.wait_start_time = datetime.now(timezone.utc)
             await _persist_review_tracks(self.session, job, scan)
         else:
             job.status = JobStatus.IDENTIFIED
+        job_events.log_identified(
+            job, result.provider or "unknown", self._hit_method(result), first_str((result.payload or {}).get("artist"))
+        )
 
     async def _hold_hit(
         self, job: Job, scan: ScanResult, result: MetadataResult, miss_title: str | None, ambiguous_toc: bool
     ) -> None:
-        # D-10: this kind's "Apply confident matches" switch is off. Keep
+        # This kind's "Apply confident matches" switch is off. Keep
         # the hit for the operator to confirm; the disc waits with no
         # countdown (the ripper treats a null wait_start_time as "no
         # countdown") and stays unidentified until they accept or
@@ -497,13 +501,12 @@ class IdentifyFlow:
         # result.kind is a subset of MediaType's values by construction.
         job.media_type = MediaType(result.kind)
         await _persist_review_tracks(self.session, job, scan)
-        logger.info(
-            "identify job_id=%s: %s hit %r held for confirmation (%s)",
-            job.id,
-            result.kind,
-            result.title,
-            "several releases fit the track layout" if ambiguous_toc else "auto-apply off",
-        )
+        job_events.log_identify_held(job, job_events.held_hit_reason(result.kind, result.title, ambiguous_toc))
+
+    def _hit_method(self, result: MetadataResult) -> str:
+        """How the hit was found: the step of the lookup that returned it, `release` when no lookup did."""
+        hits = [a for a in self.attempts if a["outcome"] == "hit" and a["source"] == result.provider]
+        return hits[-1]["step"] if hits else "release"
 
     def _apply_miss(self, job: Job, cfg: Config, miss_title: str | None) -> None:
         diagnostic: dict[str, bool] = {}
@@ -518,6 +521,11 @@ class IdentifyFlow:
             job.status = JobStatus.IDENTIFIED
             job.title = miss_title
             job.metadata_json = with_flags(job.metadata_json, unidentified=True, **diagnostic)
+        self._log_miss(job, waiting=cfg.block_on_miss)
+
+    def _log_miss(self, job: Job, *, waiting: bool) -> None:
+        provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
+        job_events.log_not_identified(job, provider, reason, waiting=waiting)
 
     async def _hold_previously_ripped(self, job: Job, scan: ScanResult, previous: Job) -> None:
         # on_previously_ripped=hold: whatever identify concluded, the disc
@@ -531,7 +539,7 @@ class IdentifyFlow:
             **(job.metadata_json or {}),
             "previously_ripped": {"job_id": previous.id},
         }
-        logger.info("identify job_id=%s: disc already ripped as job_id=%s; holding it", job.id, previous.id)
+        job_events.log_identify_held(job, job_events.previously_ripped_reason(previous.id))
 
     async def _identify_new_disc(self, job: Job, cfg: Config, scan: ScanResult) -> None:
         await self._dispatch(job, cfg, scan)
@@ -580,14 +588,17 @@ class IdentifyFlow:
         self.previous = await self._apply_previously_ripped_policy(drive, cfg, scan)
 
         self.job = job = await self._reuse_or_create_job(drive, scan)
+        with with_log_context(job_id=job.id):
+            return await self._identify_job(job, cfg, scan)
 
+    async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult) -> Job:
         await self._persist_fingerprints(job, scan)
 
         self.hints = enabled_hint_sources(cfg)
         if not self.already_identified:
             # Offline disc hints (volume label, Blu-ray BDMT title): season / disc /
             # total proposals plus a cleaner search title for the dispatcher, in
-            # the operator's configured source order (PR 4).
+            # the operator's configured source order.
             run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints)
 
         self.thediscdb_match = None
