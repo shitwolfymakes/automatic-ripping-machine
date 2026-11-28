@@ -300,7 +300,7 @@ async def test_msg_5003_without_title_index_warns(caplog: pytest.LogCaptureFixtu
     state = await _run([line.encode()])
     assert state.titles == {}
     _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
-    _assert_one(caplog, logging.DEBUG, f"makemkvcon: {line}")
+    _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save")
     assert state.diagnostics == ["Failed to save"]
 
 
@@ -456,7 +456,7 @@ async def test_apply_msg_true_for_msg_false_for_non_msg(caplog: pytest.LogCaptur
     assert await parser._apply_msg(line) is True
     assert state.diagnostics == ["Failed to save title 2 to file x"]
     assert state.titles[2].fail_reason == "Failed to save title 2 to file x"
-    _assert_one(caplog, logging.DEBUG, f"makemkvcon: {line}")
+    _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save title 2 to file x")
 
 
 def test_record_title_failure_with_index_stores_unescaped_reason() -> None:
@@ -497,3 +497,22 @@ async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeyp
     install(parser, "title_line")
     await parser.feed("M")
     assert calls == [f"{n}:M" for n in names[:4]]
+
+
+async def test_a_failure_cause_from_an_earlier_title_is_not_given_to_a_later_failure() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failure = 'MSG:5003,0,2,"Failed to save title 1","Failed to save title %1","1","/raw/b_t01.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), b'PRGC:5017,1,"Saving to MKV file"', failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    assert state.titles[1].fail_reason == "Failed to save title 1"
+    assert state.pending_cause is None
+
+
+async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failures = [f'MSG:5003,0,2,"Failed to save title {n}","fmt","{n}","/raw/a_t0{n}.mkv"' for n in (0, 1)]
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), *(f.encode() for f in failures)]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    expected = "Error 'Scsi error - MEDIUM ERROR' occurred"
+    assert state.titles[0].fail_reason == f"Failed to save title 0: {expected}"
+    assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"

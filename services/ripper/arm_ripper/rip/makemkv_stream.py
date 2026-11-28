@@ -17,10 +17,13 @@ from arm_ripper.rip.makemkv_robot import (
     TITLE_FAIL_CODE,
     extract_title_index_from_msg5003,
     parse_diagnostic_msg,
+    parse_error_msg,
+    parse_failure_cause,
     parse_msg_args,
     parse_prgc_save_position,
     parse_prgt_title,
     parse_progress_fractions,
+    title_failure_reason,
 )
 from arm_ripper.rip_events import title_progress_message, title_started_message
 
@@ -85,6 +88,10 @@ class ParserState:
     # this is seen so a 6-hour RIP_TIMEOUT_SECONDS doesn't run out.
     # See docs/user/MakeMKV-Ripper.md § Failure modes.
     binary_expired: bool = False
+    # The last MakeMKV failure cause (read/write/create error, see
+    # FAILURE_CAUSE_CODES) seen since the current title started; a MSG:5003
+    # names it after its own text.
+    pending_cause: str | None = None
 
 
 async def _call_safely(label: str, callback: Callable[..., Awaitable[None]], *args: Any) -> None:
@@ -242,11 +249,12 @@ class _LineParser:
         return False
 
     def _log_title_started(self, source_idx: int) -> None:
-        """Restart the quarter tracking for a new title and log its `title.started`.
+        """Reset the per-title quarter tracking and failure cause for a new title and log its `title.started`.
 
         The line names the title's file position, so a title outside the eligible list logs none.
         """
         self._state.title_logged_pct = 0
+        self._state.pending_cause = None
         if source_idx not in self._eligible:
             return
         position = self._eligible.index(source_idx) + 1
@@ -293,25 +301,32 @@ class _LineParser:
         return False
 
     async def _apply_msg(self, line: str) -> bool:
-        """A MSG line: keep diagnostics, capture a MSG:5003 title failure, and log it at debug."""
+        """A MSG line: keep diagnostics and the pending failure cause, capture a MSG:5003 title failure, and log it."""
         if line.startswith("MSG:"):
             diag = parse_diagnostic_msg(line)
             if diag is not None:
                 self._state.diagnostics.append(diag[1])
+            cause = parse_failure_cause(line)
+            if cause is not None:
+                self._state.pending_cause = cause
             parsed = parse_msg_args(line)
             if parsed is not None:
                 code, args = parsed
                 if code == TITLE_FAIL_CODE:
                     self._record_title_failure(line, args)
-            logger.debug("makemkvcon: %s", line)
+            _log_msg(line)
             return True
         return False
 
     def _record_title_failure(self, line: str, args: list[str]) -> None:
-        """Store a MSG:5003 failure reason on its title, or warn when the title index can't be found."""
+        """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on its title.
+
+        Warns when the title index can't be found.
+        """
         fail_idx = extract_title_index_from_msg5003(args)
         rendered = next(iter(QUOTED_ARG_RE.finditer(line)), None)
-        reason = rendered.group(1).replace('\\"', '"') if rendered else "save failed"
+        failure = rendered.group(1).replace('\\"', '"') if rendered else "save failed"
+        reason = title_failure_reason(failure, args, self._state.pending_cause)
         if fail_idx is not None:
             ts = self._state.titles.setdefault(fail_idx, _TitleState())
             ts.fail_reason = reason
@@ -319,6 +334,15 @@ class _LineParser:
             # Unattributable fail — append to overall diagnostics
             # so the disc-level error captures it.
             logger.warning("MSG:5003 without parseable title index: %s", line)
+
+
+def _log_msg(line: str) -> None:
+    """Log a MSG line: the rendered text at warning when MakeMKV reports an error, else the raw line at debug."""
+    error_text = parse_error_msg(line)
+    if error_text is None:
+        logger.debug("makemkvcon: %s", line)
+    else:
+        logger.warning("makemkvcon error: %s", error_text)
 
 
 async def stream_output(
