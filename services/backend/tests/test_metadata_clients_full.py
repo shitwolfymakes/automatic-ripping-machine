@@ -500,10 +500,10 @@ async def test_tmdb_fetch_detail_error_branches(http_client):
     with pytest.raises(LookupError, match="status=500"):
         await c.fetch_detail(9, "movie")
     route.mock(return_value=httpx.Response(200, content=b"not json"))
-    with pytest.raises(LookupError, match="malformed"):
+    with pytest.raises(LookupError, match="tmdb returned a non-JSON response"):
         await c.fetch_detail(9, "movie")
     route.mock(return_value=httpx.Response(200, json=[1]))
-    with pytest.raises(LookupError, match="malformed"):
+    with pytest.raises(LookupError, match="tmdb returned a non-object JSON response"):
         await c.fetch_detail(9, "movie")
 
 
