@@ -749,11 +749,14 @@ class TranscodeDispatcher:
         now = self._clock()
         overdue = [t for t in await self._still_awaiting_claim(db) if now - self._awaiting_claim[t] > threshold]
         for task_id in overdue:
-            del self._awaiting_claim[task_id]
             try:
                 await self._recover_unclaimed_spawn(db, task_id, threshold)
+                del self._awaiting_claim[task_id]
             except Exception as exc:
-                # Never abort the tick; the next tick's spawn pass retries the task.
+                # Never abort the tick. The rollback undoes the GPU release and
+                # the attempt count, so the task stays tracked and the next
+                # tick's sweep retries the recovery; the spawn pass cannot, as
+                # the task's GPU is still BUSY.
                 logger.exception("could not recover unclaimed transcode spawn task_id=%s: %s", task_id, exc)
                 await db.rollback()
         return len(overdue)

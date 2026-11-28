@@ -296,7 +296,42 @@ async def test_a_failing_recovery_is_logged_and_does_not_abort_the_tick(monkeypa
     monkeypatch.setattr(dispatcher_mod, "release_gpu_for_task", _boom)
 
     assert await disp.sweep_unclaimed_spawns(db) == 1
-    # Forgotten, not retried every tick: the next spawn pass handles the task.
+    # Still tracked: the next tick's sweep retries the recovery.
+    assert set(disp._awaiting_claim) == {"txt_1"}
+
+
+async def test_a_recovery_that_failed_once_is_retried_until_the_gpu_is_freed(monkeypatch: Any) -> None:
+    """A failed recovery rolls back its GPU release; the spawn pass cannot
+    respawn a task whose GPU is still BUSY, so only the sweep can free it."""
+    import arm_backend.transcode_dispatcher as dispatcher_mod
+
+    db = _nvenc_db()
+    docker = MagicMock()
+    docker.containers.list.return_value = []
+    disp, clock = _dispatcher(db, docker)
+    await disp.spawn_pending(db)
+    real_release = dispatcher_mod.release_gpu_for_task
+    releases: list[str] = []
+
+    async def _fails_once(session: Any, task_id: str) -> None:
+        releases.append(task_id)
+        if len(releases) == 1:
+            raise RuntimeError("release failed")
+        await real_release(session, task_id)
+
+    monkeypatch.setattr(dispatcher_mod, "release_gpu_for_task", _fails_once)
+    clock.now += _STALE + 1
+    await disp.sweep_unclaimed_spawns(db)
+    for _ in range(20):
+        clock.now += _STALE + 1
+        await disp.sweep_unclaimed_spawns(db)
+        await disp.spawn_pending(db)
+
+    gpu = db.rows["gpus"][0]
+    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
+    task = db.rows["transcode_tasks"][0]
+    assert (task.status, task.attempts) == (TranscodeTaskStatus.FAILED, 3)  # ARM_TRANSCODE_MAX_ATTEMPTS
+    assert _spawned_ids(docker) == ["txt_1"] * 3
     assert disp._awaiting_claim == {}
 
 
