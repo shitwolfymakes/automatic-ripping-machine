@@ -1,13 +1,14 @@
 """Judges drive rows and the scanner and ripper manager for the diagnostic view."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from arm_backend.drive_scanner import DriveScanner, scan_tunables
 from arm_backend.ripper_manager import RipperManager
+from arm_backend.utils import as_utc
 from arm_common import Drive, DriveIdentityKind, DriveLifecycle, DriveStatus
 from arm_common.schemas import DriveDiagnosticItem
 
@@ -19,13 +20,6 @@ from arm_common.schemas import DriveDiagnosticItem
 _STALE_AFTER = timedelta(minutes=5)
 
 _PORT_NOTE = "no by-id link, identified by port: a replug on another port creates a new drive"
-
-
-def _aware(dt: datetime) -> datetime:
-    """SQLite (and some drivers) hand back naive datetimes; everything here
-    is compared against `datetime.now(timezone.utc)`, so treat naive as UTC —
-    same convention as drive_scanner.reconcile_drives."""
-    return dt if dt.tzinfo is not None else dt.replace(tzinfo=timezone.utc)
 
 
 _ContainerStatuses = dict[str, tuple[str, bool | None]]
@@ -62,7 +56,7 @@ def _enrolled_findings(d: Drive, now: datetime, statuses: _ContainerStatuses | N
     notes: list[str] = []
     if d.media_status_at is None:
         notes.append("no media-status heartbeat recorded")
-    elif heartbeat_stale(_aware(d.media_status_at), now):
+    elif heartbeat_stale(as_utc(d.media_status_at), now):
         notes.append("media-status heartbeat is stale")
     if d.status is DriveStatus.OFFLINE:
         notes.append("drive is detached: reconnect it" if not d.present else "ripper heartbeat is stale")
@@ -81,7 +75,7 @@ def _detected_findings(d: Drive) -> tuple[bool, list[str]]:
     """Healthy flag and notes for a detected (not enrolled) drive."""
     notes: list[str] = []
     if not d.present:
-        seen = f"since {_aware(d.last_seen_at):%Y-%m-%d %H:%M} UTC" if d.last_seen_at else ""
+        seen = f"since {as_utc(d.last_seen_at):%Y-%m-%d %H:%M} UTC" if d.last_seen_at else ""
         notes.append(f"not connected {seen}".rstrip())
     notes.append("not enrolled: enroll it on the Drives page to rip with it")
     return d.present, notes
@@ -131,7 +125,7 @@ async def scanner_findings(scanner: DriveScanner | None, db: AsyncSession, now: 
         findings.append(f"last scan failed: {scanner.last_error}")
     interval, _prune_days = await scan_tunables(db)
     if scanner.last_scan_at is not None:
-        age = int((now - _aware(scanner.last_scan_at)).total_seconds())
+        age = int((now - as_utc(scanner.last_scan_at)).total_seconds())
         if age > 3 * interval:
             findings.append(f"last scan was {age}s ago: the scanner may be stuck")
     if not (Path(scanner.disk_root) / "by-id").is_dir():
