@@ -41,9 +41,10 @@ def apply_identity_result(job: Job, result: MetadataResult, *, now: datetime) ->
 def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResult, *, now: datetime) -> dict[str, Any]:
     """Store `result` for the operator to confirm instead of applying it.
 
-    The job stays unidentified (flag set: a rip started without confirming
-    parks after the rip like any placeholder) and nothing from the hit reaches
-    the `identity` section. The caller may still take the hit's kind into
+    The job stays unidentified (flag set) and nothing from the hit reaches the
+    `identity` section. A rip started without confirming parks after the rip
+    like any placeholder, except on an audio CD, which is applied at once (see
+    `waits_for_identity_after_rip`). The caller may still take the hit's kind into
     `job.media_type` — that is the routing key, not an identity claim (see the
     identify route's auto-apply-off branch)."""
     payload = result.payload or {}
