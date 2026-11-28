@@ -96,7 +96,7 @@ class JobController:
         self._active_lock = asyncio.Lock()
         # Backend abandons a job by emitting `job.abandoned` over WS; the
         # handler cancels this task to kill the running makemkvcon and free
-        # the raw dir for cleanup. Set inside `_run_pipeline` only.
+        # the raw dir for cleanup. Set by `_claim` and `_start_pipeline` only.
         self._active_task: asyncio.Task[None] | None = None
         self._active_job_id: str | None = None
         # Abandon-triggered eject runs fire-and-forget (the WS handler is
@@ -113,9 +113,8 @@ class JobController:
 
     @property
     def is_active(self) -> bool:
-        """True while a pipeline owns the drive: one holds the gate, or a pipeline task has claimed the drive and has
-        not yet run its first step."""
-        return self._active_lock.locked() or self._active_task is not None
+        """True while a pipeline owns the drive, including a pipeline task that has claimed it and not yet run."""
+        return not self.is_idle()
 
     def is_idle(self) -> bool:
         """True when no rip pipeline is running (no active task claimed the lock).
@@ -304,15 +303,14 @@ class JobController:
         metadata as `pending_session_id`. Caller is the WS dispatcher,
         which fires-and-forgets; we own all error handling.
         """
-        if self.is_active:
-            logger.info("manual.trigger ignored: drive busy with another rip")
-            return
         if self._device_path is None:
             logger.warning("manual.trigger ignored: no device_path bound to controller")
             return
-        await self._run_pipeline(self._device_path, pending_session_id=session_id)
+        await self._run_pipeline(self._device_path, pending_session_id=session_id, trigger="manual.trigger")
 
     async def handle_disc_inserted(self, device_path: str) -> None:
+        # Skips the config lookup while busy; `_run_pipeline` checks again, since a pipeline can claim the drive
+        # during the lookup.
         if self.is_active:
             logger.debug("disc-inserted ignored: drive already busy")
             return
@@ -321,7 +319,7 @@ class JobController:
         if not await self._auto_rip_enabled():
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
-        await self._run_pipeline(device_path, pending_session_id=None)
+        await self._run_pipeline(device_path, pending_session_id=None, trigger="disc-inserted")
 
     async def _auto_rip_enabled(self) -> bool:
         """Whether a disc insert should start a rip: the auto_rip_on_insert switch, or True when the config can't be
@@ -329,7 +327,13 @@ class JobController:
         cfg = await ripper_config_or_none(self._client, "auto-rip config lookup", "proceeding fail-open")
         return cfg is None or cfg.auto_rip_on_insert
 
-    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None) -> None:
+    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
+        """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
+        pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
+        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable."""
+        if self.is_active:
+            logger.info("%s ignored: drive busy with another rip", trigger)
+            return
         async with self._claim(None):
             # Refresh the MakeMKV key before makemkvcon first touches
             # the disc (the scan probe runs it for every disc), so a
