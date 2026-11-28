@@ -96,6 +96,22 @@ def _enabled_vendors(gpus: Sequence[Gpu]) -> set[GpuVendor]:
     return {g.vendor for g in gpus if g.enabled}
 
 
+async def _load_queued_task(db: AsyncSession, task_id: str, *, lock: bool) -> TranscodeTask | None:
+    """Fresh load of `task_id`, or None once it is no longer QUEUED (claimed,
+    finished or gone). `lock` takes its row lock until the next commit.
+
+    `populate_existing=True` is required even with the lock: an identity-map
+    hit that is not expired would otherwise keep serving the attributes it
+    already had cached, ignoring this query's result."""
+    query = select(TranscodeTask).where(col(TranscodeTask.id) == task_id)
+    if lock:
+        query = query.with_for_update()
+    task = (await db.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
+    if task is None or task.status != TranscodeTaskStatus.QUEUED:
+        return None
+    return task
+
+
 # The running backend's dispatcher, for code paths with no app handle (the
 # apply-time encoder gate). None outside a running backend.
 _active_dispatcher: TranscodeDispatcher | None = None
@@ -182,22 +198,11 @@ class _SpawnPass:
         return [row.id for row in queued_rows]
 
     async def _reload_locked(self, task_id: str) -> TranscodeTask | None:
-        # Fresh, locked, forcibly-repopulated load of this row's CURRENT
-        # state -- never the batch-select object in `_queued_task_ids` (see
-        # the `TranscodeDispatcher.spawn_pending` docstring).
-        # `populate_existing=True` is required even though the row is
-        # also `with_for_update()`-locked here: an identity-map hit that
-        # ISN'T expired would otherwise silently keep serving whatever
-        # attributes it already had cached, ignoring this query's result.
-        task = (
-            await self._db.execute(
-                select(TranscodeTask)
-                .where(col(TranscodeTask.id) == task_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if task is None or task.status != TranscodeTaskStatus.QUEUED:
+        # Fresh, locked load of this row's CURRENT state -- never the
+        # batch-select object in `_queued_task_ids` (see the
+        # `TranscodeDispatcher.spawn_pending` docstring).
+        task = await _load_queued_task(self._db, task_id, lock=True)
+        if task is None:
             logger.debug("task_id=%s no longer claimable (gone or status changed); skipping", task_id)
             return None
         return task
@@ -601,22 +606,11 @@ class TranscodeDispatcher:
                 await db.rollback()
         return len(overdue)
 
-    async def _queued_task(self, db: AsyncSession, task_id: str, *, lock: bool) -> TranscodeTask | None:
-        """Fresh load of `task_id`, or None once it is no longer QUEUED (claimed,
-        finished or gone). `lock` holds its row lock until the next commit."""
-        query = select(TranscodeTask).where(col(TranscodeTask.id) == task_id)
-        if lock:
-            query = query.with_for_update()
-        task = (await db.execute(query.execution_options(populate_existing=True))).scalar_one_or_none()
-        if task is None or task.status != TranscodeTaskStatus.QUEUED:
-            return None
-        return task
-
     async def _recover_unclaimed_spawn(self, db: AsyncSession, task_id: str, threshold: float) -> None:
         """Stop an overdue spawn, then requeue or fail its task. The stop takes
         seconds and holds no row lock; the task is re-read under its lock after
         it, so a claim that committed during the stop keeps the task."""
-        if await self._queued_task(db, task_id, lock=False) is None:
+        if await _load_queued_task(db, task_id, lock=False) is None:
             return  # claimed (or gone) since the check
         reason = (
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
@@ -626,7 +620,7 @@ class TranscodeDispatcher:
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
         # Stop it first, so a late claim cannot race the next spawn of the task.
         await asyncio.to_thread(self._stop_task_containers, task_id)
-        task = await self._queued_task(db, task_id, lock=True)
+        task = await _load_queued_task(db, task_id, lock=True)
         if task is None:
             logger.warning("transcode task claimed while its unclaimed spawn was stopping task_id=%s", task_id)
             await db.rollback()  # drop the row lock before the next recovery's stop
@@ -713,12 +707,8 @@ class TranscodeDispatcher:
         """A spawn that failed although the host probe passed is likely
         task-specific (a bad mount, a preset the image rejects): count it
         toward ARM_TRANSCODE_MAX_ATTEMPTS so it ends instead of looping."""
-        task = (
-            await db.execute(
-                select(TranscodeTask).where(col(TranscodeTask.id) == task_id).execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        if task is None or task.status != TranscodeTaskStatus.QUEUED:
+        task = await _load_queued_task(db, task_id, lock=False)
+        if task is None:
             return
         await self._count_attempt(db, task, f"transcode container could not start: {self.last_spawn_error}")
 

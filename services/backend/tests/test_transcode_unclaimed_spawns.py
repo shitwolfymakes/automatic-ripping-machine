@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_task
 from arm_backend.ws import WSHub
 from arm_common import GpuStatus, GpuVendor, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
@@ -425,3 +425,28 @@ def test_stopping_labelled_containers_raises_what_docker_raises() -> None:
 
     with pytest.raises(RuntimeError, match="unreachable"):
         disp._stop_labelled_containers("txt_1")
+
+
+# --- _load_queued_task -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("lock", "locks"), [(False, 0), (True, 1)])
+async def test_loading_a_queued_task_returns_it_locked_only_when_asked(lock: bool, locks: int) -> None:
+    db = _cpu_db()
+
+    task = await _load_queued_task(db, "txt_1", lock=lock)
+
+    assert task is db.rows["transcode_tasks"][0]
+    assert db.locked.count("transcode_tasks") == locks
+
+
+@pytest.mark.parametrize("status", [TranscodeTaskStatus.IN_PROGRESS, TranscodeTaskStatus.DONE])
+async def test_loading_a_task_that_left_queued_returns_none(status: TranscodeTaskStatus) -> None:
+    db = _cpu_db()
+    db.rows["transcode_tasks"][0].status = status
+
+    assert await _load_queued_task(db, "txt_1", lock=True) is None
+
+
+async def test_loading_a_missing_task_returns_none() -> None:
+    assert await _load_queued_task(_cpu_db(), "txt_missing", lock=False) is None
