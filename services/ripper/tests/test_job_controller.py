@@ -339,42 +339,50 @@ async def test_review_gate_auto_starts_when_countdown_elapsed(stub_scan, stub_ej
     assert client.rip_complete_calls == ["job_test"]
 
 
+_HELD_POLLS = 6
+
+
+def _held_then_abandoned(**view_fields: bool) -> list[JobView]:
+    """A job held at the review gate for `_HELD_POLLS` polls, then cancelled by the operator."""
+    past = datetime.now(timezone.utc) - timedelta(seconds=10)
+    held = [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, **view_fields) for _ in range(_HELD_POLLS)]
+    return [*held, _view(JobStatus.ABANDONED)]
+
+
 async def test_review_gate_paused_does_not_auto_start(stub_scan, stub_eject, monkeypatch):
-    """Countdown elapsed BUT globally paused -> no auto-start; the ripper keeps
-    waiting (the wait times out in the test harness without ripping)."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    """Countdown elapsed BUT globally paused -> no auto-start, and no give-up
+    either: the resolution timeout (here already expired) does not drop a held
+    disc, so the ripper stays parked until the operator acts (here: cancel)."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = True
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
-    client.get_job_responses.extend([_view(JobStatus.AWAITING_REVIEW, wait_start_time=past) for _ in range(6)])
+    client.get_job_responses.extend(_held_then_abandoned())
     controller = JobController(client, "drv_test")
 
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
-    # Paused suppresses auto-start: the wait expired without ripping.
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
 
 
 async def test_review_gate_per_job_pause_does_not_auto_start(stub_scan, stub_eject, monkeypatch):
     """Per-job manual_pause freezes THIS disc's countdown even when the machine is
-    not globally paused — countdown elapsed but no auto-start."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    not globally paused — countdown elapsed but no auto-start, and no give-up."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = False  # global NOT paused
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
     # The held views carry manual_pause=True -> countdown stays frozen.
-    client.get_job_responses.extend(
-        [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, manual_pause=True) for _ in range(6)]
-    )
+    client.get_job_responses.extend(_held_then_abandoned(manual_pause=True))
     controller = JobController(client, "drv_test")
 
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
 
@@ -383,20 +391,18 @@ async def test_review_gate_guessed_episodes_do_not_auto_start(stub_scan, stub_ej
     """A placement that is a guess holds the countdown like a per-job pause:
     elapsed, not paused, but `episodes_unsure` on every view -> no auto-start,
     logged once."""
-    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.05)
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 0.0)
     client = FakeClient()
     client.manual_wait_seconds = 1
     client.ripping_paused = False
-    past = datetime.now(timezone.utc) - timedelta(seconds=10)
     client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Show"))
-    client.get_job_responses.extend(
-        [_view(JobStatus.AWAITING_REVIEW, wait_start_time=past, episodes_unsure=True) for _ in range(6)]
-    )
+    client.get_job_responses.extend(_held_then_abandoned(episodes_unsure=True))
     controller = JobController(client, "drv_test")
 
     with caplog.at_level(logging.INFO):
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
+    assert len(client.get_job_calls) == _HELD_POLLS + 1
     assert client.rip_start_calls == []
     assert client.rip_complete_calls == []
     assert sum("countdown held, its episode placement is a guess" in r.message for r in caplog.records) == 1
