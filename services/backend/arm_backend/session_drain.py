@@ -20,6 +20,7 @@ from arm_backend.auto_session import (
     encode_gate_refusal,
     fan_out_tasks_for_application,
     job_tracks,
+    load_rip_preset,
     load_transcode_preset,
     maybe_auto_apply_session,
     media_mismatch_detail,
@@ -159,6 +160,15 @@ async def _fan_out_waiting_application(
             error_detail=f"session {app.session_id} no longer exists",
         )
 
+    rip_preset = await load_rip_preset(db, sess)
+    if rip_preset is None:
+        return ResolveFanOutOutcome(
+            application=app,
+            tasks=[],
+            skipped_reason="session_missing",
+            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
+        )
+
     transcode_preset = await load_transcode_preset(db, sess)
     if sess.transcode_preset_id is not None and transcode_preset is None:
         return ResolveFanOutOutcome(
@@ -179,6 +189,7 @@ async def _fan_out_waiting_application(
             application=app,
             job=job,
             sess=sess,
+            rip_preset=rip_preset,
             transcode_preset=transcode_preset,
             tracks=tracks,
             hub=hub,
