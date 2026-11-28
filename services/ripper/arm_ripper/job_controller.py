@@ -123,9 +123,9 @@ class JobController:
         # or rip-start comes from a backend that sends none.
         self._default_min_length_seconds = default_min_length_seconds
         # Parks a held job until it leaves its gate. `resolution_timeout` is the ceiling on an
-        # AWAITING_USER_ID / AWAITING_REVIEW park, in seconds; None means wait indefinitely — source
-        # mode's one-shot container must not exit (and have the backend watchdog mark the job FAILED)
-        # while the operator is still reviewing.
+        # AWAITING_USER_ID park, in seconds (an AWAITING_REVIEW park has none); None means wait
+        # indefinitely — source mode's one-shot container must not exit (and have the backend watchdog
+        # mark the job FAILED) while the operator is still identifying.
         self._waiter = ResolutionWaiter(client, resolution_timeout)
         # Single-flight gate: only one rip pipeline (insert-driven OR manual-
         # trigger) runs at a time per drive. Ensures the WS-triggered manual

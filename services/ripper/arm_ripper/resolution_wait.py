@@ -16,10 +16,9 @@ from arm_ripper.ripper_config import ripper_config_or_none
 logger = logging.getLogger("arm_ripper.job_controller")
 
 POLL_MAX_SECONDS = 30.0
-# Hard ceiling on awaiting_user_id wait; if no WS event arrives by then,
-# fall back to one REST GET to handle a stale-WS edge case (boot race or
-# extended outage). Beyond that, we assume the user abandoned the disc
-# and return — the next disc-insert event re-triggers identify.
+# Hard ceiling on an untimed (awaiting_user_id) wait; beyond it we assume the
+# user abandoned the disc and return — the next disc-insert event re-triggers
+# identify. A timed (review) gate has no ceiling; see `WaitSpec`.
 RESOLUTION_WAIT_TIMEOUT_SECONDS = 30 * 60.0
 RESOLUTION_WS_FIRST_WAIT_SECONDS = 5.0
 
@@ -38,7 +37,9 @@ class WaitSpec:
     `timed` enables the review-gate countdown: while parked, the loop computes a
     deadline from `wait_start_time + manual_wait_seconds` and, on expiry while NOT
     paused (global `ripping_paused` OR per-job pause), self-starts the rip. Pause
-    suspends the countdown; the deadline is only honoured while unpaused."""
+    suspends the countdown; the deadline is only honoured while unpaused. A timed
+    gate ends on its countdown or the operator, never on the resolution timeout: a
+    held disc waits for the operator for as long as it is held."""
 
     parked: JobStatus
     success: frozenset[JobStatus]
@@ -92,10 +93,10 @@ class ResolutionWaiter:
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
-        # Ceiling on an AWAITING_USER_ID / AWAITING_REVIEW park, in seconds.
-        # None means wait indefinitely — source mode's one-shot container must
-        # not exit (and have the backend watchdog mark the job FAILED) while
-        # the operator is still reviewing; see `_wait_for_resolution`.
+        # Ceiling on an AWAITING_USER_ID park, in seconds (an AWAITING_REVIEW
+        # park has none). None means wait indefinitely — source mode's one-shot
+        # container must not exit (and have the backend watchdog mark the job
+        # FAILED) while the operator is still identifying; see `_wait_for_resolution`.
         self._resolution_timeout: float | None = (
             RESOLUTION_WAIT_TIMEOUT_SECONDS if resolution_timeout is RESOLUTION_TIMEOUT_UNSET else resolution_timeout
         )
@@ -161,7 +162,7 @@ class ResolutionWaiter:
 
         # Long wait: WS-driven, with periodic REST sanity polls so we
         # don't hang forever on a torn WS connection.
-        deadline = self._resolution_deadline()
+        deadline = self._resolution_deadline(spec)
         while deadline is None or asyncio.get_event_loop().time() < deadline:
             outcome, view = await self._wait_cycle(job_id, event, spec)
             if outcome != "wait":
@@ -170,10 +171,11 @@ class ResolutionWaiter:
         logger.warning("job %s %s wait timed out after %.0fs", job_id, spec.label, self._resolution_timeout)
         return None
 
-    def _resolution_deadline(self) -> float | None:
-        """The event-loop time at which a resolution wait gives up, or None to wait indefinitely (source mode). With
-        no deadline the periodic POLL_MAX_SECONDS sanity poll still runs, just with no ceiling on it."""
-        timeout = self._resolution_timeout
+    def _resolution_deadline(self, spec: WaitSpec) -> float | None:
+        """The event-loop time at which a resolution wait gives up, or None to wait indefinitely (a timed gate, or
+        source mode). With no deadline the periodic POLL_MAX_SECONDS sanity poll still runs, just with no ceiling
+        on it."""
+        timeout = None if spec.timed else self._resolution_timeout
         return None if timeout is None else asyncio.get_event_loop().time() + timeout
 
     async def _first_wait(self, job_id: str, event: asyncio.Event, spec: WaitSpec) -> tuple[str, JobView | None]:
