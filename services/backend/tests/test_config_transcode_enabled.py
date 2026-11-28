@@ -255,6 +255,55 @@ def test_rip_finished_while_disabled_is_recovered_on_reenable(
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
 
 
+def test_pre_rip_application_held_while_disabled_wins_over_drive_default_on_reenable(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path
+) -> None:
+    """The operator's pre-rip application, held by the after-rip drain while
+    transcoding is off, still wins over the drive default: re-enabling
+    queues that one application only, not a second parked drive default."""
+    import asyncio
+
+    from arm_backend.session_drain import after_rip
+    from arm_common import Drive, DriveStatus, Session
+    from arm_common.enums import MediaType
+    from tests.test_auto_session import CapturingHub
+
+    config_row.transcode_enabled = False
+    config_row.auto_transcode_on_idle = True
+    _seed_parked_encode(db, job_status=JobStatus.RIPPED)
+    db.rows["session_applications"][0].created_by_user_id = "usr_admin"
+    db.rows["sessions"].append(
+        Session(
+            id="ses_default",
+            name="Drive default",
+            media_type=MediaType.MOVIE,
+            is_builtin=False,
+            rip_preset_id="rpr_x",
+            transcode_preset_id="tpr_x",
+            output_path_template="{title} ({year})/{title} - default.{ext}",
+        )
+    )
+    db.rows["drives"] = [
+        Drive(
+            id="drv_x",
+            hostname="h",
+            device_path="/dev/sr0",
+            status=DriveStatus.ONLINE,
+            default_session_id="ses_default",
+        )
+    ]
+    asyncio.run(after_rip(db, db.rows["jobs"][0], CapturingHub()))  # type: ignore[arg-type]
+    c, _hub = _client_with_hub(signing_key, db)
+
+    r = c.patch("/api/config", json={"transcode_enabled": True})
+
+    assert r.status_code == 200, r.text
+    assert [(a.session_id, a.status) for a in db.rows["session_applications"]] == [
+        ("ses_x", SessionApplicationStatus.QUEUED)
+    ]
+    assert [t.session_application_id for t in db.rows["transcode_tasks"]] == ["sap_encode"]
+
+
 @pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_REVIEW])
 def test_reenable_leaves_pre_rip_application_parked_even_with_review_tracks(
     signing_key: bytes,
