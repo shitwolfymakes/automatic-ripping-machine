@@ -12,6 +12,7 @@ from arm_common import Job, JobStatus, Track
 from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
 from arm_common.schemas import IdentifyMatch
+from arm_common.schemas.job_metadata import MatchCandidate
 
 logger = logging.getLogger("arm_backend.job_events")
 
@@ -92,18 +93,32 @@ def miss_cause(attempt: dict[str, Any] | None) -> tuple[str | None, str]:
     return attempt["source"], detail
 
 
+def _searched_title(match: IdentifyMatch) -> str | None:
+    return match.queries[0].text if match.queries else None
+
+
+def _closest(top: MatchCandidate) -> str:
+    year = f" ({top.year})" if top.year is not None else ""
+    return f"{top.title}{year}, score {top.score:.0f}"
+
+
+def shortlisted_message(match: IdentifyMatch, outcome: str) -> str:
+    """`shortlisted: 2 close candidates for "Total Recall"; best: Total Recall (1990), score 72; <what happens next>`."""
+    searched = _searched_title(match)
+    target = f' for "{searched}"' if searched else ""
+    best = f"; best: {_closest(match.candidates[0])}" if match.candidates else ""
+    return f"shortlisted: {match.shortlist} close candidates{target}{best}; {outcome}"
+
+
 def weighted_miss_cause(match: IdentifyMatch) -> tuple[str | None, str]:
     """The provider and reason of a miss the weighted title search decided: no candidate scored high enough, or
     several close ones need the operator to pick. The reason names the searched title and the closest candidate, as
     the review card does."""
     top = match.candidates[0] if match.candidates else None
-    if match.decision == "shortlist" and match.shortlist > 0:
-        return (top.provider if top is not None else None), f"{match.shortlist} close candidates shortlisted"
-    searched = match.queries[0].text if match.queries else None
+    searched = _searched_title(match)
     reason = f'no close match for "{searched}"' if searched else "no close match"
     if top is not None:
-        year = f" ({top.year})" if top.year is not None else ""
-        reason = f"{reason}; closest: {top.title}{year}, score {top.score:.0f}"
+        reason = f"{reason}; closest: {_closest(top)}"
     return (top.provider if top is not None else None), reason
 
 
@@ -179,6 +194,20 @@ def log_not_identified(
             not_identified_message(provider, reason, outcome),
             provider=provider,
             reason=reason,
+        )
+
+
+def log_shortlisted(job: Job, match: IdentifyMatch, outcome: str) -> None:
+    """Several close titles fit the weighted search: the operator picks one."""
+    top = match.candidates[0] if match.candidates else None
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "identify.shortlisted",
+            shortlisted_message(match, outcome),
+            provider=top.provider if top is not None else None,
+            searched=_searched_title(match),
+            shortlist=match.shortlist,
         )
 
 

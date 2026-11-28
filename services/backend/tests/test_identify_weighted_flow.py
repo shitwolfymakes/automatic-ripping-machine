@@ -219,11 +219,30 @@ def test_no_match_is_a_miss_with_the_closest_candidate_stored(job_log: LineCaptu
     assert missed["msg"].endswith("; waiting for review")
 
 
-def test_a_shortlist_miss_line_names_the_count(job_log: LineCapture) -> None:
+def test_a_shortlist_logs_its_own_event(job_log: LineCapture) -> None:
     _post(_db(block_on_miss=False), _Weighted(None, _total_recall()))
-    [missed] = job_log.lines(event="identify.missed")
-    assert missed["fields"]["reason"].endswith("close candidates shortlisted")
-    assert missed["msg"].endswith("; ripping as unidentified")
+    assert job_log.lines(event="identify.missed") == []
+    [line] = job_log.lines(event="identify.shortlisted")
+    assert line["fields"]["shortlist"] == 2
+    assert (
+        line["msg"] == "shortlisted: 2 close candidates; best: Total Recall (1990), score 72; ripping as unidentified"
+    )
+
+
+def test_a_shortlist_line_names_the_searched_title_and_the_blocked_outcome(job_log: LineCapture) -> None:
+    match = _match(
+        "shortlist",
+        _candidate("Total Recall", 1990, 72.0),
+        _candidate("Total Recall", 2012, 69.5),
+        shortlist=2,
+        queries=[MatchQuery(text="Total Recall", kinds=["movie"])],
+    )
+    _post(_db(), _Weighted(None, match))
+    [line] = job_log.lines(event="identify.shortlisted")
+    assert line["msg"] == (
+        'shortlisted: 2 close candidates for "Total Recall"; best: Total Recall (1990), score 72; waiting for identification'
+    )
+    assert line["fields"] == {"provider": "tmdb", "searched": "Total Recall", "shortlist": 2}
 
 
 def test_a_dispatch_timeout_stores_no_breakdown() -> None:
