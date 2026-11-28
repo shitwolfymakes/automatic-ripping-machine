@@ -134,3 +134,21 @@ async def test_the_retried_post_titles_goes_through_the_client() -> None:
         "job_1", TitlesReport(failure=ScanFailure(reason=ScanFailureReason.TIMED_OUT, detail="x"))
     )
     assert seen == ["/api/ripper/jobs/job_1/titles"]
+
+
+async def test_disc_removed_posts_to_the_jobs_disc_removed_endpoint() -> None:
+    served = _job_view()
+    seen = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen["method"] = req.method
+        seen["path"] = req.url.path
+        return httpx.Response(200, json=served.model_dump(mode="json"))
+
+    assert await _client(handler).disc_removed("job_1") == served
+    assert seen == {"method": "POST", "path": "/api/ripper/jobs/job_1/disc-removed"}
+
+
+async def test_disc_removed_raises_on_an_error_status() -> None:
+    with pytest.raises(httpx.HTTPStatusError):
+        await _client(lambda req: httpx.Response(404)).disc_removed("job_1")

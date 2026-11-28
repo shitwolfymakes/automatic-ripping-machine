@@ -123,3 +123,19 @@ class InsertDetector:
             self._handled = True
             return True
         return False
+
+
+class RemovalDetector:
+    """Tells, from a stream of CDROM_DRIVE_STATUS readings, that the disc has left the drive: the drive read
+    NO_DISC or TRAY_OPEN for ``removed_polls`` consecutive polls. Level-triggered: it keeps reporting on every
+    further empty poll, so a pipeline that parks after the disc already left is still released. Any other
+    reading (a spin-flap NOT_READY, an unreadable NO_INFO, a seated disc) starts the count over."""
+
+    def __init__(self, *, removed_polls: int = DEFAULT_NOT_READY_REARM_POLLS) -> None:
+        self._removed_polls = removed_polls
+        self._empty_streak = 0
+
+    def update(self, state: DriveState) -> bool:
+        """Feed one reading; True while the drive has read empty for at least ``removed_polls`` polls in a row."""
+        self._empty_streak = self._empty_streak + 1 if state in (DriveState.NO_DISC, DriveState.TRAY_OPEN) else 0
+        return self._empty_streak >= self._removed_polls

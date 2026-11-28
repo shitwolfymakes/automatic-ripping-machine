@@ -112,6 +112,8 @@ class FakeClient:
         self.scan_idle_timeout_seconds: int = 180
         # Raised by rip_start instead of answering (the backend refusing the rip).
         self.rip_start_error: Exception | None = None
+        self.disc_removed_calls: list[str] = []
+        self.disc_removed_error: Exception | None = None
 
     async def post_titles(self, job_id: str, report: TitlesReport) -> None:
         self.events.append("titles")
@@ -158,6 +160,12 @@ class FakeClient:
             rip_preset_id="rpr_builtin_movie_archive",
             tracks=[],
         )
+
+    async def disc_removed(self, job_id: str) -> JobView:
+        self.disc_removed_calls.append(job_id)
+        if self.disc_removed_error is not None:
+            raise self.disc_removed_error
+        return _view(JobStatus.ABANDONED)
 
     async def rip_complete(self, job_id: str) -> JobView:
         self.rip_complete_calls.append(job_id)
@@ -2687,3 +2695,114 @@ async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreac
     await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
 
     assert seen == [1200]
+
+
+# --- the disc leaves the drive while the job waits to rip ------------------------
+
+
+class _AlwaysParkedClient(FakeClient):
+    """Every poll finds the job still parked at `parked` (ripping paused, so no countdown)."""
+
+    def __init__(self, parked: JobStatus) -> None:
+        super().__init__()
+        self.parked = parked
+        self.ripping_paused = True
+
+    async def get_job(self, job_id: str) -> JobView:
+        self.get_job_calls.append(job_id)
+        return _view(self.parked)
+
+
+async def _park(controller: JobController, device: str) -> asyncio.Task[None]:
+    """Start the pipeline and let it reach its parked wait."""
+    pipeline = asyncio.create_task(controller.handle_disc_inserted(device))
+    await asyncio.sleep(0.05)
+    assert not controller.is_idle()
+    return pipeline
+
+
+@pytest.mark.parametrize("parked", [JobStatus.AWAITING_REVIEW, JobStatus.AWAITING_USER_ID])
+async def test_disc_removed_while_parked_reports_it_once_and_frees_the_drive(stub_scan, stub_eject, parked):
+    """The poller reports the empty tray on every poll; the parked wait ends on
+    the first report, the backend is told once, the claim is released, and the
+    next disc goes through the normal pipeline."""
+    client = _AlwaysParkedClient(parked)
+    client.identify_responses.append(_job(parked))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    controller.on_disc_removed()
+    controller.on_disc_removed()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+    controller.on_disc_removed()
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == []
+    assert controller.is_idle()
+
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Next Disc"))
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    assert client.rip_start_calls == ["job_test"]
+
+
+async def test_disc_removed_report_failure_still_frees_the_drive(stub_scan, stub_eject, caplog):
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    with caplog.at_level(logging.WARNING, logger="arm_ripper.job_controller"):
+        controller.on_disc_removed()
+        await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert controller.is_idle()
+    assert any("disc-removed report for job job_test failed" in r.getMessage() for r in caplog.records)
+
+
+async def test_disc_removed_during_a_rip_does_nothing(stub_scan, stub_eject):
+    """The rip path owns drive loss mid-rip: no backend call, no cancel."""
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Mid Rip"))
+    rip_started = asyncio.Event()
+
+    async def _hanging_rip_start(job_id: str) -> RipStartResponse:
+        rip_started.set()
+        await asyncio.sleep(3600)
+        raise AssertionError("unreachable")
+
+    client.rip_start = _hanging_rip_start  # type: ignore[method-assign]
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(rip_started.wait(), timeout=2.0)
+
+    controller.on_disc_removed()
+    await asyncio.sleep(0.05)
+
+    assert client.disc_removed_calls == []
+    assert not pipeline.done()
+    pipeline.cancel()
+
+
+async def test_disc_removed_is_ignored_for_a_file_source(stub_scan, stub_eject, tmp_path):
+    """An ISO or disc folder has no tray: a stray report never ends its wait."""
+    iso = tmp_path / "disc.iso"
+    iso.write_bytes(b"")
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path=str(iso))
+    pipeline = await _park(controller, str(iso))
+
+    controller.on_disc_removed()
+    await asyncio.sleep(0.05)
+
+    assert client.disc_removed_calls == []
+    assert not pipeline.done()
+    pipeline.cancel()
+
+
+async def test_disc_removed_with_no_drive_bound_does_nothing():
+    controller = JobController(FakeClient(), "drv_test")
+    controller.on_disc_removed()
+    assert controller.is_idle()
