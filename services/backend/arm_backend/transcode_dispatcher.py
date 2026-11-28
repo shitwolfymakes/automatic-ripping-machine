@@ -654,11 +654,7 @@ class TranscodeDispatcher:
             await db.rollback()  # drop the row lock before the next recovery's stop
             return
         await release_gpu_for_task(db, task_id)
-        task.attempts = (task.attempts or 0) + 1
-        if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
-            await self._fail_queued_task(db, task, f"{reason} (attempts={task.attempts})")
-            return
-        await db.commit()
+        await self._count_attempt(db, task, reason)
 
     def _stop_task_containers(self, task_id: str) -> None:
         """Stop any container still running for `task_id`; best effort. Blocking."""
@@ -746,11 +742,14 @@ class TranscodeDispatcher:
         ).scalar_one_or_none()
         if task is None or task.status != TranscodeTaskStatus.QUEUED:
             return
+        await self._count_attempt(db, task, f"transcode container could not start: {self.last_spawn_error}")
+
+    async def _count_attempt(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
+        """Count one attempt of a queued task that did not run, failing it for
+        `reason` once it reaches ARM_TRANSCODE_MAX_ATTEMPTS. Commits."""
         task.attempts = (task.attempts or 0) + 1
         if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
-            await self._fail_queued_task(
-                db, task, f"transcode container could not start (attempts={task.attempts}): {self.last_spawn_error}"
-            )
+            await self._fail_queued_task(db, task, f"{reason} (attempts={task.attempts})")
             return
         await db.commit()
 
