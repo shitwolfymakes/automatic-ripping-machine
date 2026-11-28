@@ -638,8 +638,12 @@ async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str])
     a restart) and `delete_raw` would remove the input it is reading. A queued
     task without a GPU does not block, so the cascade never removes a task a
     GPU row is claimed by.
+
+    The tasks are read under their row locks, held until the delete commits.
+    A dispatcher tick spawning one of them holds its lock until the GPU claim
+    commits, so the check waits for it and the GPU lookup then sees the claim.
     """
-    _, tasks_by_job = await apps_and_tasks_for(db, job_ids)
+    _, tasks_by_job = await apps_and_tasks_for(db, job_ids, lock_tasks=True)
     holding_gpu = await gpu_claimed_queued_tasks(db, chain.from_iterable(tasks_by_job.values()))
     return {
         job_id
