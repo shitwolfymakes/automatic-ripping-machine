@@ -209,9 +209,10 @@ class JobActions(BaseModel):
 
 def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, Any] | None) -> bool:
     """Does the job's finished rip wait for its identity before the after-rip
-    step? A video disc flagged unidentified does: its paths would come from
-    the raw volume label. A CD never does: it is applied at once, its files
-    named with what is known (defaults for anything blank)."""
+    step? Any disc but an audio CD flagged unidentified does: its paths
+    would come from the raw volume label. A CD never does: it is applied at
+    once, its files named with what is known (defaults for anything
+    blank)."""
     return disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
 
 

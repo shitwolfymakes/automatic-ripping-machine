@@ -522,9 +522,9 @@ class IdentifyFlow:
 
     def _apply_cd_miss(self, job: Job, miss_title: str | None) -> None:
         # A CD MusicBrainz doesn't know never parks for identity, whatever
-        # block_on_miss says (that setting is for video discs): it rips
-        # flagged unidentified, and its files are named at apply time with
-        # what is known (defaults for anything blank).
+        # block_on_miss says (that setting covers every disc but an audio
+        # CD): it rips flagged unidentified, and its files are named at
+        # apply time with what is known (defaults for anything blank).
         job.status = JobStatus.IDENTIFIED
         job.title = miss_title
         job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
