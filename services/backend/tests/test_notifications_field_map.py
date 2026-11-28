@@ -140,6 +140,15 @@ def test_merge_patch_keeps_hidden_secret(monkeypatch) -> None:
     assert merged["url"] == "discord://1/NEW"  # recomposed
 
 
+def test_merge_patch_saves_the_masked_literal_typed_into_a_shown_field(monkeypatch) -> None:
+    """Only a masked field keeps its stored value for the masked literal; a
+    field the editor shows in clear saves whatever was typed into it."""
+    _patch_catalog(monkeypatch)
+    existing = {"type": "apprise", "service_id": "discord", "fields": {"webhook_id": "1", "format": "text"}}
+    incoming = {"type": "apprise", "service_id": "discord", "fields": {"format": fm._HIDDEN_LITERAL}}
+    assert fm.merge_patch_config(existing, incoming)["fields"]["format"] == fm._HIDDEN_LITERAL
+
+
 def test_merge_patch_incoming_none(monkeypatch) -> None:
     _patch_catalog(monkeypatch)
     existing = {"type": "apprise", "url": "x"}
