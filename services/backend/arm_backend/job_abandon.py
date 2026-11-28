@@ -1,6 +1,6 @@
 """The shared job-abandon transition: status -> ABANDONED, its parked
-session applications cancelled, plus the two WS events, used by `routers/jobs.py` `abandon_job` and `iso_rips.cancel_iso_rip`
-so the two callers never drift apart. Neither commits here — each caller
+session applications cancelled, plus the WS events, used by `routers/jobs.py` `abandon_job`, `iso_rips.cancel_iso_rip`
+and the ripper's `recovery-abandon` and `disc-removed` endpoints so the callers never drift apart. Neither commits here — each caller
 owns its own commit point.
 """
 
@@ -16,11 +16,18 @@ from sqlmodel import col, select
 from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.stager import cancel_job_staging
 from arm_common import Job, JobStatus
+from arm_common.enums import PRE_RIP_JOB_STATUSES
 
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from arm_backend.ws import WSHub
+
+
+def abandons_on_disc_removal(status: JobStatus) -> bool:
+    """Whether a disc leaving the drive abandons a job in `status`: only a job still waiting to rip. A ripping job's
+    rip handles drive loss itself, and a finished or abandoned one has nothing left to end."""
+    return status in PRE_RIP_JOB_STATUSES
 
 
 def is_drives_current_job(job_id: str, newest_job_id: str) -> bool:
@@ -45,7 +52,21 @@ async def _eject_on_abandon(db: AsyncSession, job: Job) -> bool:
     return is_drives_current_job(job.id, await _newest_job_id_on_drive(db, job.drive_id))
 
 
-async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False) -> None:
+async def _command_ripper_abandon(db: AsyncSession, hub: WSHub, job: Job, payload: dict[str, Any]) -> None:
+    """Tell the ripper: cancel any active rip on this drive matching the job, optionally rmtree /raw/<id>/, and
+    give the disc back when `eject` says it is this job's. Also wakes a parked waiter, which re-polls the job."""
+    await hub.emit(
+        topic=f"ripper.commands.{job.drive_id}",
+        event_type="job.abandoned",
+        payload={**payload, "eject": await _eject_on_abandon(db, job)},
+        job_id=job.id,
+        session=db,
+    )
+
+
+async def abandon_job_transition(
+    db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False, command_ripper: bool = True
+) -> None:
     """Move a non-terminal job to `abandoned` and tell the ripper to clean up.
 
     Two cases the ripper handles via the `job.abandoned` WS command:
@@ -64,6 +85,9 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
     `eject` is true only when this job is the drive's current job: an idle
     ripper gives back a seated disc only on the backend's word that it
     belongs to the abandoned job.
+
+    `command_ripper=False` skips the `job.abandoned` command when the ripper
+    itself asked for the abandon and has already stopped working on the job.
     """
     if delete_raw:
         # Before the staging folder goes, so a running copy cannot recreate files inside it.
@@ -82,19 +106,9 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
         "drive_id": job.drive_id,
         "status": job.status.value,
         "delete_raw": delete_raw,
-        "eject": await _eject_on_abandon(db, job),
     }
-    # Tell the ripper: cancel any active rip on this drive matching the
-    # job, optionally rmtree /raw/<id>/. Also wakes a parked
-    # `_await_resolution` waiter (handler treats the message as a generic
-    # "drive state changed; re-poll" signal).
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="job.abandoned",
-        payload=payload,
-        job_id=job.id,
-        session=db,
-    )
+    if command_ripper:
+        await _command_ripper_abandon(db, hub, job, payload)
     await hub.emit(
         topic="ripper.events",
         event_type="rip.abandoned",

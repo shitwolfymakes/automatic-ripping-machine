@@ -1022,6 +1022,54 @@
         }
       }
     },
+    "/api/ripper/jobs/{job_id}/disc-removed": {
+      "post": {
+        "tags": [
+          "ripper"
+        ],
+        "summary": "Disc Removed",
+        "description": "The ripper saw the disc leave the drive while it waited on this job before its rip.\n\nA job still waiting to rip is abandoned, with no `job.abandoned` command (the\nripper is the caller and has already stopped waiting; the disc is already\nout). Any other status is returned unchanged, so a repeat call is a no-op.",
+        "operationId": "disc_removed_api_ripper_jobs__job_id__disc_removed_post",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/ripper/tracks/{track_id}": {
       "patch": {
         "tags": [
