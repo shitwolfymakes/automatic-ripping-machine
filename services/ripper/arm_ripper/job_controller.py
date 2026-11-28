@@ -113,7 +113,9 @@ class JobController:
 
     @property
     def is_active(self) -> bool:
-        return self._active_lock.locked()
+        """True while a pipeline owns the drive: one holds the gate, or a pipeline task has claimed the drive and has
+        not yet run its first step."""
+        return self._active_lock.locked() or self._active_task is not None
 
     def is_idle(self) -> bool:
         """True when no rip pipeline is running (no active task claimed the lock).
@@ -143,7 +145,8 @@ class JobController:
         The callers (the heartbeat loop, and boot recovery from amain or the poll loop) must keep running while the
         rip does. Running `body` in its own task keeps the caller's loop (and its heartbeats) going for the whole rip,
         and lets job.abandoned cancel only the rip, never the heartbeat loop or amain. The task is the active one from
-        the moment it is created, so a heartbeat before it first runs neither starts a second pipeline nor misses an abandon of this job. An error ends only the task, logged.
+        the moment it is created, so a heartbeat or manual trigger before it first runs neither starts a second
+        pipeline nor misses an abandon of this job. An error ends only the task, logged.
         """
         if not self.is_idle():
             logger.info("%s skipped for job_id=%s: controller already busy", what, job_id)
