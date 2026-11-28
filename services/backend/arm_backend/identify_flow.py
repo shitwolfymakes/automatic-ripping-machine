@@ -106,6 +106,11 @@ async def _persist_miss_tracks(db: AsyncSession, job: Job, scan: ScanResult, tit
     await _persist_tracks(db, job, lambda preset: select_tracks_on_miss(job.id, scan, preset, titles_kept))
 
 
+def _blocked_miss_outcome(cfg: Config) -> str:
+    """What happens next to a disc that missed and is not parked for review: it waits for the operator, or rips."""
+    return job_events.MISS_WAITS_FOR_IDENTIFICATION if cfg.block_on_miss else job_events.MISS_RIPS_UNIDENTIFIED
+
+
 def _video_miss_outcome(job: Job) -> str:
     """What happens next to a missed video disc, as its status says."""
     if job.status != JobStatus.AWAITING_REVIEW:
@@ -565,10 +570,7 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
             job.metadata_json = with_flags(job.metadata_json, unidentified=True, **diagnostic)
-        self._log_miss(
-            job,
-            job_events.MISS_WAITS_FOR_IDENTIFICATION if cfg.block_on_miss else job_events.MISS_RIPS_UNIDENTIFIED,
-        )
+        self._log_miss(job, _blocked_miss_outcome(cfg))
 
     def _log_miss(self, job: Job, outcome: str) -> None:
         provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
