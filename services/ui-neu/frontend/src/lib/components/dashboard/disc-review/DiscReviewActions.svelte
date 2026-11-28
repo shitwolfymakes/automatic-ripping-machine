@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { JobView } from '$lib/types/api.gen';
+	import type { JobView, WholeDiscRipRequest } from '$lib/types/api.gen';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
@@ -22,6 +22,10 @@
 		canStart: boolean;
 		/** Why Start is off for now (MakeMKV has not read the titles); null when it is on. */
 		startBlocked?: string | null;
+		/** Whether MakeMKV failed to read the titles: its outcomes take Start's place, and Cancel ejects. */
+		titlesFailed?: boolean;
+		/** Whether the whole-disc copies (data disc, ISO dump) are offered among those outcomes. */
+		wholeDiscOffered?: boolean;
 		/** The episode matching state, or null when the card has no episodes. */
 		episodeRow: EpisodeStatus | null;
 		/** Whether this disc matched an earlier rip. */
@@ -34,6 +38,10 @@
 		oncancel: () => void;
 		/** Called when Start rip is pressed. */
 		onstartrip: () => void;
+		/** Called when Retry title read is pressed. */
+		onretrytitles?: () => void;
+		/** Called when Rip as data disc or ISO dump is pressed. */
+		onripwholedisc?: (copyAs: WholeDiscRipRequest['copy_as']) => void;
 	}
 
 	let {
@@ -45,13 +53,21 @@
 		isPostRip,
 		canStart,
 		startBlocked = null,
+		titlesFailed = false,
+		wholeDiscOffered = false,
 		episodeRow,
 		previouslyRipped,
 		fromIso,
 		onapplysession,
 		oncancel,
-		onstartrip
+		onstartrip,
+		onretrytitles,
+		onripwholedisc
 	}: Props = $props();
+
+	// A disc MakeMKV could not read leaves the drive on Cancel; an ISO source has no tray.
+	let ejects = $derived(titlesFailed && !fromIso);
+	let cancelLabel = $derived(ejects ? 'Eject' : previouslyRipped ? 'Discard' : 'Cancel');
 </script>
 
 <div class="flex flex-wrap items-center gap-1.5 disc-review-widget-actions">
@@ -102,9 +118,13 @@
 			onclick={oncancel}
 			disabled={actions.cancelling}
 			class="btn btn-danger ml-auto"
-			title={fromIso ? 'Cancel the rip and remove the virtual drive' : undefined}
+			title={fromIso
+				? 'Cancel the rip and remove the virtual drive'
+				: ejects
+					? 'Eject the disc and end this job'
+					: undefined}
 		>
-			{actions.cancelling ? 'Cancelling...' : previouslyRipped ? 'Discard' : 'Cancel'}
+			{actions.cancelling ? (ejects ? 'Ejecting...' : 'Cancelling...') : cancelLabel}
 		</button>
 	{/if}
 	{#if $isAdmin && job.actions.can_delete}
@@ -117,7 +137,37 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if canStart && $isAdmin}
+	{#if canStart && $isAdmin && titlesFailed}
+		<button
+			type="button"
+			onclick={onretrytitles}
+			disabled={actions.retryingTitles}
+			class="btn disc-review-widget-action-btn"
+			title="Read this disc's titles with MakeMKV again"
+		>
+			{actions.retryingTitles ? 'Retrying...' : 'Retry title read'}
+		</button>
+		{#if wholeDiscOffered}
+			<button
+				type="button"
+				onclick={() => onripwholedisc?.('data')}
+				disabled={actions.starting}
+				class="btn disc-review-widget-action-btn"
+				title="Copy the whole disc the way a data disc rips"
+			>
+				Rip as data disc
+			</button>
+			<button
+				type="button"
+				onclick={() => onripwholedisc?.('iso')}
+				disabled={actions.starting}
+				class="btn disc-review-widget-action-btn"
+				title="Copy the whole disc as one ISO image"
+			>
+				ISO dump
+			</button>
+		{/if}
+	{:else if canStart && $isAdmin}
 		<button
 			type="button"
 			onclick={onstartrip}

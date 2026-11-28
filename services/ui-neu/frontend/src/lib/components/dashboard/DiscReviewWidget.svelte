@@ -10,7 +10,13 @@
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
 	import { identitySuggestionOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
-	import { appliedSessionName, reviewSourceRow, reviewStatusLabel, startBlockedReason } from '$lib/jobs/review-card';
+	import {
+		appliedSessionName,
+		reviewSourceRow,
+		reviewStatusLabel,
+		startBlockedReason,
+		WHOLE_DISC_WARNING
+	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
 	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
@@ -95,6 +101,9 @@
 	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason.
 	let titlesRead = $derived(reviewData.detail?.titles_read);
 	let startBlocked = $derived(startBlockedReason(titlesRead?.state));
+	// A failed read swaps Start for its outcomes: retry, a whole-disc copy (at the review gate) or eject.
+	let titlesFailed = $derived(titlesRead?.state === 'failed');
+	let wholeDiscOffered = $derived(titlesFailed && isReviewGate);
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
 	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
@@ -277,9 +286,12 @@
 			</div>
 		{/if}
 
-		{#if titlesRead?.state === 'failed'}
+		{#if titlesFailed}
 			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
-				{titlesRead.message ?? 'MakeMKV could not read this disc.'} Cancel discards this job.
+				{titlesRead?.message ?? 'MakeMKV could not read this disc.'}
+				{#if wholeDiscOffered}
+					<span data-testid="whole-disc-warning">{WHOLE_DISC_WARNING}</span>
+				{/if}
 			</p>
 		{/if}
 
@@ -305,12 +317,16 @@
 			{isPostRip}
 			{canStart}
 			{startBlocked}
+			{titlesFailed}
+			{wholeDiscOffered}
 			{episodeRow}
 			previouslyRipped={!!previousId}
 			{fromIso}
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => actions.cancel(job, fromIso)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
+			onretrytitles={() => actions.retryTitles(job, () => reviewData.loadDetail())}
+			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
 		/>
 
 		<!-- Expanded sections -->

@@ -315,3 +315,31 @@ def log_session_completed(
             failed=failed,
             total=total,
         )
+
+
+def log_titles_retry(job: Job) -> None:
+    """The operator asked MakeMKV to read the titles of a disc it could not read again."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "titles.retry", "title read retried: MakeMKV reads the disc again")
+
+
+# How the operator chose to copy a disc MakeMKV could not read, as the titles.whole_disc line states it.
+WHOLE_DISC_COPIES: dict[str, str] = {"data": "as a data disc", "iso": "as a full-disc ISO image"}
+
+
+def log_whole_disc_rip(job: Job, copy_as: str, session_id: str) -> None:
+    """`MakeMKV could not read the disc; ripping it as a data disc`: the operator's way past a failed title read."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "titles.whole_disc",
+            f"MakeMKV could not read the disc; ripping it {WHOLE_DISC_COPIES[copy_as]}",
+            copy_as=copy_as,
+            session=session_id,
+        )
+
+
+def log_job_abandoned(job: Job, delete_raw: bool) -> None:
+    """The operator abandoned the job; the ripper gives the disc back."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.abandoned", "abandoned by the operator", delete_raw=delete_raw)

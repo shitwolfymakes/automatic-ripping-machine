@@ -20,7 +20,8 @@ import type {
 	ManualTriggerRequest,
 	ManualTriggerResponse,
 	RipAgainResponse,
-	TrackStageView
+	TrackStageView,
+	WholeDiscRipRequest
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, post } from './client';
 
@@ -360,4 +361,15 @@ export function startWaitingJob(id: string): Promise<JobView> {
 // countdown; paused=false resumes with a fresh countdown.
 export function pauseWaitingJob(id: string, paused = true): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/review-pause?paused=${paused}`, { method: 'POST' });
+}
+
+// A disc MakeMKV could not read: read its titles again in the background.
+export function retryTitlesRead(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/titles/retry`, { method: 'POST' });
+}
+
+// A disc MakeMKV could not read: rip it whole with dd, as a data disc or a full-disc ISO image.
+export function ripWholeDisc(id: string, copyAs: WholeDiscRipRequest['copy_as']): Promise<JobView> {
+	const body: WholeDiscRipRequest = { copy_as: copyAs };
+	return post<JobView>(`/api/jobs/${id}/rip-whole-disc`, body);
 }

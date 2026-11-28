@@ -33,6 +33,10 @@ export function reviewStatusLabel(flags: StatusLabelFlags): string {
 	return 'Awaiting Review';
 }
 
+/** The card's warning on the whole-disc copies it offers for a disc MakeMKV could not read. */
+export const WHOLE_DISC_WARNING =
+	'Rip as data disc and ISO dump copy what the drive returns: as MakeMKV could not read the disc, the copy may still be encrypted or incomplete.';
+
 /** Why Start is off while MakeMKV's title read is not done; null when the titles are in. */
 export function startBlockedReason(titles: TitlesReadView['state'] | undefined): string | null {
 	if (titles === 'pending') return 'Waiting for MakeMKV to read the disc';
