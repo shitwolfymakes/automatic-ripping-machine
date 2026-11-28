@@ -5,8 +5,8 @@ from __future__ import annotations
 
 import pytest
 
-from arm_backend.track_selection import preset_ticks, select_tracks, select_tracks_for_review
-from arm_common import DiscType, IdentificationMode, MediaType, OutputMode, RipPreset, TrackSelection
+from arm_backend.track_selection import preset_ticks, select_tracks, select_tracks_for_review, select_tracks_on_miss
+from arm_common import DiscType, IdentificationMode, MediaType, MissTitlesKept, OutputMode, RipPreset, TrackSelection
 from arm_common.schemas import ScanResult, ScanTitle
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
 
@@ -202,3 +202,37 @@ def test_preset_ticks_are_the_refs_the_review_would_tick() -> None:
 def test_a_preset_that_takes_the_disc_whole_has_no_ticks() -> None:
     preset = _preset(TrackSelection.MAIN_FEATURE).model_copy(update={"output_mode": OutputMode.ISO})
     assert preset_ticks(br3d_structure_scan(), preset) is None
+
+
+# --- a disc that missed identification keeps films, not every title ---
+
+
+def _missed_disc() -> ScanResult:
+    return _bd(
+        _title(0, (1, 2, 3, 9), seconds=7300, source="00100.mpls"),
+        _title(1, (1, 2, 3, 9), seconds=7300, source="00101.mpls"),  # duplicate of the first
+        _title(2, (1, 2, 3), seconds=7200, chapters=1, source="00102.mpls"),  # its chapterless subset
+        _title(3, (7, 8, 9), seconds=6000, source="00103.mpls"),  # a second film
+    )
+
+
+def _miss_ticked(scan: ScanResult, **kw: object) -> set[str]:
+    tracks = select_tracks_on_miss(JOB, scan, _preset(TrackSelection.MAIN_FEATURE), MissTitlesKept.ALL, **kw)  # type: ignore[arg-type]
+    return {t.source_ref for t in tracks if not t.excluded}
+
+
+def test_a_missed_disc_unticks_duplicates_and_subsets_and_keeps_every_film() -> None:
+    assert _miss_ticked(_missed_disc()) == {"0", "3"}
+
+
+def test_a_missed_disc_follows_the_every_version_choice() -> None:
+    ticked = _miss_ticked(_missed_disc(), tick_one_version=False)
+    assert {"0", "3"} <= ticked and "1" not in ticked
+
+
+def test_a_missed_disc_keeps_every_edition() -> None:
+    scan = _bd(
+        _title(0, (1, 2, 3, 4), seconds=7200, source="00100.mpls"),
+        _title(1, (1, 2, 3, 5), seconds=7800, source="00101.mpls"),
+    )
+    assert _miss_ticked(scan) == {"0", "1"}

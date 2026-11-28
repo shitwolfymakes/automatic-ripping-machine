@@ -433,11 +433,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Defaults",
         tier="operator",
         label="Titles kept on an unidentified disc",
-        help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
+        help="All keeps every film for you to review (every edition, no duplicate or partial copies). Preset keeps what the routed session's rip preset would "
         "(for example only the main feature).",
         type="enum",
         enum_values=["all", "preset"],
-        enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
+        enum_labels={"all": "Every film", "preset": "Same as the rip preset"},
         editable=True,
     ),
     # --- Notifications ---

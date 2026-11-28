@@ -460,9 +460,11 @@ def select_tracks_on_miss(
     tick_one_version: bool = True,
     prefer_stereo_3d: bool | None = None,
 ) -> list[Track]:
-    """Tracks for a disc that missed identification. `ALL` keeps every scanned
-    title; `PRESET` keeps what the preset would, as the review gate does. A
-    preset that takes the disc whole yields its single whole-disc track either way."""
+    """Tracks for a disc that missed identification. `ALL` keeps every film-level
+    title (every edition included) under the job's version policy, the duplicates,
+    subsets, decoys and, with one version per film, the alternates unticked; `PRESET`
+    keeps what the preset would, as the review gate does. A preset that takes the
+    disc whole yields its single whole-disc track either way."""
     if titles_kept == MissTitlesKept.PRESET:
         return select_tracks_for_review(
             job_id,
@@ -475,4 +477,22 @@ def select_tracks_on_miss(
     whole = _whole_disc_tracks(job_id, scan, rip_preset)
     if whole is not None:
         return whole
-    return _title_tracks(job_id, scan, preferred, prefer_stereo_3d)
+    return _film_level_tracks(job_id, scan, preferred, tick_one_version, prefer_stereo_3d)
+
+
+def _film_level_tracks(
+    job_id: str, scan: ScanResult, preferred: frozenset[str], tick_one_version: bool, prefer_stereo_3d: bool | None
+) -> list[Track]:
+    """Every scanned title, those that are not film-level for the version policy marked `excluded`. A disc with
+    no classifier verdicts keeps every title."""
+    rows = _title_tracks(job_id, scan, preferred, prefer_stereo_3d)
+    if scan.disc_type == DiscType.CD:
+        return rows
+    titles = scan_candidates(scan)
+    refs = {t.index: track_ref(scan, t) for t in titles}
+    verdicts = _classify(scan, titles, refs, preferred, prefer_stereo_3d)
+    kept, alternates = _video_candidates(titles, verdicts, refs, None, tick_one_version)
+    ticked = {refs[t.index] for t in _by_index(kept, alternates)}
+    for track in rows:
+        track.excluded = track.source_ref not in ticked
+    return rows
