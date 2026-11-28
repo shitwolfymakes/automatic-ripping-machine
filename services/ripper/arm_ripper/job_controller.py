@@ -7,7 +7,7 @@ from typing import Any
 import httpx
 
 from arm_common import DiscType, Job, JobStatus, log_event, with_log_context
-from arm_common.disc_titles import is_structure_scan
+from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
 from arm_common.schemas import JobView, RipStartResponse, ScanResult, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
@@ -211,9 +211,25 @@ class JobController:
 
         async def body() -> None:
             logger.info("pickup: re-acquiring job %s status=%s", job.id, job.status.value)
-            await self._run_rip(job, device_path)
+            await self._readopt_titles_read(job, device_path)
+            try:
+                await self._run_rip(job, device_path)
+            finally:
+                await self._titles.cancel(job.id)
 
         return self._start_pipeline(job.id, body, "pickup")
+
+    async def _readopt_titles_read(self, job: JobView, device_path: str) -> None:
+        """A re-adopted job whose MakeMKV title read died with the previous process (a structure scan with no titles
+        reported and no failure recorded) gets the read again, so Start is not left waiting for a map. The read
+        lists titles down to the minimum the scan recorded, within the drive's scan timeout."""
+        if not awaits_makemkv_titles(job.metadata_json):
+            return
+        logger.info("re-adopted job_id=%s has no MakeMKV titles yet; reading them again", job.id)
+        min_title_length, scan_timeout = await self._scan_settings()
+        scan = job.metadata_json.scan_result
+        recorded = None if scan is None else scan.min_title_length_seconds
+        self._titles.start(job.id, device_path, min_title_length if recorded is None else recorded, scan_timeout)
 
     async def on_ws_command(self, envelope: WSEnvelope) -> None:
         """Handler registered for `ripper.commands.{drive_id}` topic: runs the handler for the command's event
@@ -504,15 +520,23 @@ class JobController:
 
         async def body() -> None:
             logger.info("reboot recovery: re-parking held job %s", job.id)
-            resolved = await self._waiter.await_resolution(job.id, REVIEW_WAIT)
-            if resolved is None:
-                return
-            if resolved.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING):
-                logger.info("recovered job %s in status %s; not ripping", resolved.id, resolved.status.value)
-                return
-            await self._run_rip(resolved, device_path)
+            await self._readopt_titles_read(job, device_path)
+            try:
+                await self._rip_once_resolved(job.id, device_path)
+            finally:
+                await self._titles.cancel(job.id)
 
         return self._start_pipeline(job.id, body, "reboot recovery")
+
+    async def _rip_once_resolved(self, job_id: str, device_path: str) -> None:
+        """Wait for the re-parked job's Start (or auto-start), then rip it."""
+        resolved = await self._waiter.await_resolution(job_id, REVIEW_WAIT)
+        if resolved is None:
+            return
+        if resolved.status not in (JobStatus.IDENTIFIED, JobStatus.RIPPING):
+            logger.info("recovered job %s in status %s; not ripping", resolved.id, resolved.status.value)
+            return
+        await self._run_rip(resolved, device_path)
 
     async def resume_inflight_job(self, job: JobView, device_path: str) -> asyncio.Task[None] | None:
         """Drive a crash-recovered rip from the boot probe.

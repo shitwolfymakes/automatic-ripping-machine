@@ -21,6 +21,7 @@ import arm_ripper.makemkv_prep as makemkv_prep_module
 from arm_common.enums import TrackKind, TrackStatus
 import arm_ripper.titles_read as titles_read_module
 from arm_common import MediaType, DiscType, Job, JobStatus
+from arm_common.schemas.job_metadata import JobMetadata
 from arm_common.schemas import (
     BdPlaylist,
     JobView,
@@ -2262,3 +2263,66 @@ async def test_a_pipeline_that_ends_without_ripping_stops_the_title_read(stub_st
 
     assert controller._titles._tasks == {}
     assert client.titles_reports == []
+
+
+# --- a re-adopted structure-scan job whose title read was lost with the old process ---
+
+
+def _readopted(status: JobStatus, scan: ScanResult | None, **extra: object) -> JobView:
+    meta: dict = dict(extra)
+    if scan is not None:
+        meta["scan_result"] = scan.model_dump(mode="json")
+    return _view(status).model_copy(update={"metadata_json": JobMetadata.model_validate(meta)})
+
+
+def _spy_titles_start(controller: JobController) -> list[tuple[str, str, int, float]]:
+    started: list[tuple[str, str, int, float]] = []
+
+    def _start(job_id: str, device: str, min_title_length_seconds: int, timeout_seconds: float) -> None:
+        started.append((job_id, device, min_title_length_seconds, timeout_seconds))
+
+    controller._titles.start = _start  # type: ignore[method-assign]
+    return started
+
+
+_WITH_TITLES = _structure_scan().model_copy(update={"titles": [ScanTitle(index=0, duration_seconds=7200)]})
+_RECORDED_MINIMUM = _structure_scan().model_copy(update={"min_title_length_seconds": 90})
+# (scan, extra metadata, the title read started again: None or its (minimum, timeout)). A scan that recorded no
+# minimum reads down to the configured one (FakeClient: 120 s) within the drive's scan timeout (300 s).
+_READOPT_CASES = [
+    pytest.param(_structure_scan(), {}, (120, 300.0), id="structure-scan-without-titles"),
+    pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0), id="structure-scan-with-a-recorded-minimum"),
+    pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
+    pytest.param(None, {}, None, id="no-stored-scan"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scan", "extra", "restarts"), _READOPT_CASES)
+async def test_recover_held_job_restarts_a_lost_title_read(scan, extra, restarts):
+    controller = JobController(FakeClient(), "drv_test")
+    _spy_run_rip(controller)
+    _fake_resolution(controller, _view(JobStatus.IDENTIFIED))
+    started = _spy_titles_start(controller)
+
+    task = await controller.recover_held_job(_readopted(JobStatus.AWAITING_REVIEW, scan, **extra), "/dev/sr0")
+    assert task is not None
+    await task
+
+    assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scan", "extra", "restarts"), _READOPT_CASES)
+async def test_pickup_restarts_a_lost_title_read(scan, extra, restarts):
+    controller = JobController(FakeClient(), "drv_test")
+    _spy_run_rip(controller)
+    started = _spy_titles_start(controller)
+
+    task = await controller.pickup(_readopted(JobStatus.AWAITING_REVIEW, scan, **extra), "/dev/sr0")
+    assert task is not None
+    await task
+
+    assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])
