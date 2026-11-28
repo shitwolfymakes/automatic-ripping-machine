@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { trackToRow, scanTitleToRow, nonEpisode } from '../review-rows';
+import { trackToRow, scanTitleToRow, nonEpisode, rowChips } from '../review-rows';
 
 const none = () => null;
 
@@ -187,5 +187,31 @@ describe('nonEpisode', () => {
 	});
 	it.each(['main', 'episode'])('gives null for %s without an episode number', (role) => {
 		expect(nonEpisode({ role, episodeNumber: null })).toBeNull();
+	});
+});
+
+describe('rowChips', () => {
+	const base = { featureLabel: null, angle: null, classLabel: null, stereo3d: false, unrippable: false };
+
+	it('is empty for a plain title', () => {
+		expect(rowChips(base, false)).toEqual([]);
+	});
+
+	it('names the main feature or extra for a film, and not for a series', () => {
+		const row = { ...base, featureLabel: 'Extra' };
+		expect(rowChips(row, false)).toEqual([{ testid: 'track-feature-label', text: 'Extra', tone: 'plain' }]);
+		expect(rowChips(row, true)).toEqual([]);
+	});
+
+	it('names the angle only when the class label does not', () => {
+		expect(rowChips({ ...base, angle: 2 }, false)).toEqual([{ testid: 'track-angle', text: 'Angle 2', tone: 'info' }]);
+		const labelled = { ...base, angle: 2, classLabel: { text: 'Angle 2 of #1', tone: 'muted' as const } };
+		expect(rowChips(labelled, false)).toEqual([]);
+	});
+
+	it('adds 3D and the unrippable warning, in order', () => {
+		const chips = rowChips({ ...base, featureLabel: 'Main feature', stereo3d: true, unrippable: true }, false);
+		expect(chips.map((c) => c.testid)).toEqual(['track-feature-label', 'track-3d', 'track-unrippable']);
+		expect(chips[2].tone).toBe('warning');
 	});
 });

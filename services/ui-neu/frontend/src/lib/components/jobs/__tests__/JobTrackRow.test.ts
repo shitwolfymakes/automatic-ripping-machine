@@ -203,8 +203,7 @@ describe('JobTrackRow', () => {
 
 		it('shows an untitled track under the job title and year', () => {
 			renderRow(failed());
-			// The year follows the title with no space: pinned as rendered today.
-			expect(text(cell('Title'))).toBe('Test Movie(2024)');
+			expect(text(cell('Title'))).toBe('Test Movie (2024)');
 			expect(cell('Title').querySelector('img')).toBeNull();
 		});
 

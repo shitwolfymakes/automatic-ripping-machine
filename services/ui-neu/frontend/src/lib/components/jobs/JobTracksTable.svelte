@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { canNameVersion } from '$lib/jobs/edition';
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
+	import { trackToRow, rowChips } from '$lib/jobs/review-rows';
 	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
@@ -75,6 +76,7 @@
 						{job}
 						{track}
 						classLabel={titleClassLabel(track, refIndex)}
+						chips={rowChips(trackToRow(track, refIndex), tracksAreSeries)}
 						nameable={canNameVersion(track, tracks)}
 						onedited={ontitleapplied}
 						{preview}

@@ -1,7 +1,14 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
-import { featureLabel, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import {
+	UNRIPPABLE_LABEL,
+	featureLabel,
+	sourceName,
+	titleClassLabel,
+	type RefIndex,
+	type TitleClassLabel
+} from './title-class';
 import { parseTitleRef } from './version-sets';
 
 // One row shape covering both review-card lifecycle stages. A row is editable iff
@@ -98,4 +105,27 @@ const NON_EPISODE: Record<string, string> = { extra: 'Extra', trailer: 'Trailer'
 /** The role's label for a row placed without an episode number, else null. */
 export function nonEpisode(row: { role: string | null; episodeNumber: number | null }): string | null {
 	return row.episodeNumber == null && row.role ? (NON_EPISODE[row.role] ?? null) : null;
+}
+
+export interface RowChip {
+	testid: string;
+	text: string;
+	tone: 'plain' | 'info' | 'warning';
+}
+
+/**
+ * The chips that tell a title's row from its siblings: main feature or extra (films only), the angle
+ * a ref names when the class label does not, 3D, and a title MakeMKV cannot rip. The review card and
+ * the job page's Tracks table both show these.
+ */
+export function rowChips(
+	row: Pick<ReviewRow, 'featureLabel' | 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>,
+	isTv: boolean
+): RowChip[] {
+	const chips: RowChip[] = [];
+	if (!isTv && row.featureLabel) chips.push({ testid: 'track-feature-label', text: row.featureLabel, tone: 'plain' });
+	if (row.angle && !row.classLabel) chips.push({ testid: 'track-angle', text: `Angle ${row.angle}`, tone: 'info' });
+	if (row.stereo3d) chips.push({ testid: 'track-3d', text: '3D', tone: 'info' });
+	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: UNRIPPABLE_LABEL, tone: 'warning' });
+	return chips;
 }
