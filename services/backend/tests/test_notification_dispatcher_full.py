@@ -31,6 +31,9 @@ class _FakeApprise:
         self.added.append(url)
         return True
 
+    def __iter__(self) -> Iterator[Any]:
+        return iter([])
+
     async def async_notify(self, *, title: str, body: str) -> bool:
         self.notified.append({"title": title, "body": body})
         return True
@@ -127,8 +130,12 @@ async def test_real_notifier_raises_when_async_notify_fails(monkeypatch: pytest.
 
 
 class _OkHandler(http.server.BaseHTTPRequestHandler):
+    # Every path POSTed, in order, for tests that count delivery attempts.
+    posted: list[str] = []
+
     def do_POST(self) -> None:
         self.rfile.read(int(self.headers["Content-Length"]))
+        _OkHandler.posted.append(self.path)
         self.send_response(200 if self.path == "/ok" else 500)
         self.end_headers()
 
@@ -140,6 +147,7 @@ class _OkHandler(http.server.BaseHTTPRequestHandler):
 def json_server() -> Iterator[str]:
     """A local endpoint for apprise's json:// plugin: `/ok` answers 200,
     any other path 500."""
+    _OkHandler.posted = []
     srv = http.server.HTTPServer(("127.0.0.1", 0), _OkHandler)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"json://127.0.0.1:{srv.server_port}"
@@ -155,6 +163,21 @@ async def test_real_notifier_accepts_apprise_success(json_server: str) -> None:
 async def test_real_notifier_raises_on_partial_delivery(json_server: str) -> None:
     with pytest.raises(apprise_notifier.AppriseDeliveryError, match="PARTIAL"):
         await RealAppriseNotifier("").notify([f"{json_server}/ok", f"{json_server}/fail"], "T", "B")
+
+
+async def test_real_notifier_raises_when_a_url_marks_itself_optional(json_server: str) -> None:
+    """apprise reports a failed `?optional=yes` service as SUCCESS; a raw or
+    stored channel url must not be able to hide its failures that way."""
+    with pytest.raises(apprise_notifier.AppriseDeliveryError, match="FAILURE"):
+        await RealAppriseNotifier("").notify([f"{json_server}/fail?optional=yes"], "T", "B")
+
+
+async def test_real_notifier_sends_once_when_a_url_asks_for_retries(json_server: str) -> None:
+    """A stored or raw url's `retry` must not repeat a failing send inside
+    the sequential dispatch loop."""
+    with pytest.raises(apprise_notifier.AppriseDeliveryError, match="FAILURE"):
+        await RealAppriseNotifier("").notify([f"{json_server}/fail?retry=3&wait=0"], "T", "B")
+    assert _OkHandler.posted == ["/fail"]
 
 
 async def test_real_notifier_raises_on_invalid_url(monkeypatch: pytest.MonkeyPatch) -> None:
