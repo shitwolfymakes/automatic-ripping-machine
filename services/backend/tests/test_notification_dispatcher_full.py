@@ -31,6 +31,9 @@ class _FakeApprise:
         self.added.append(url)
         return True
 
+    def __iter__(self) -> Iterator[Any]:
+        return iter([])
+
     async def async_notify(self, *, title: str, body: str) -> bool:
         self.notified.append({"title": title, "body": body})
         return True
@@ -155,6 +158,13 @@ async def test_real_notifier_accepts_apprise_success(json_server: str) -> None:
 async def test_real_notifier_raises_on_partial_delivery(json_server: str) -> None:
     with pytest.raises(apprise_notifier.AppriseDeliveryError, match="PARTIAL"):
         await RealAppriseNotifier("").notify([f"{json_server}/ok", f"{json_server}/fail"], "T", "B")
+
+
+async def test_real_notifier_raises_when_a_url_marks_itself_optional(json_server: str) -> None:
+    """apprise reports a failed `?optional=yes` service as SUCCESS; a raw or
+    stored channel url must not be able to hide its failures that way."""
+    with pytest.raises(apprise_notifier.AppriseDeliveryError, match="FAILURE"):
+        await RealAppriseNotifier("").notify([f"{json_server}/fail?optional=yes"], "T", "B")
 
 
 async def test_real_notifier_raises_on_invalid_url(monkeypatch: pytest.MonkeyPatch) -> None:
