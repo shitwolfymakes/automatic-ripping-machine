@@ -4,8 +4,10 @@ service, or any one file), capped by line and byte limits.
 
 from __future__ import annotations
 
+import io
 import json
 import os
+import zipfile
 from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -140,6 +142,15 @@ def job_log_slices(job_id: str) -> Iterator[tuple[str, list[str]]]:
         lines = _read_capped_lines(path, lambda line: _line_matches_job(line, job_id))
         if lines:
             yield path.name, lines
+
+
+def zip_entries(entries: Iterable[tuple[str, list[str]]]) -> bytes:
+    """An in-memory deflated zip with one entry per `(name, lines)` pair, the lines joined as they are."""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for name, lines in entries:
+            zf.writestr(name, "".join(lines))
+    return buf.getvalue()
 
 
 def file_log_slice(path: Path) -> list[str]:

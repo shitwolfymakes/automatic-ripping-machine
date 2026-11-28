@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -42,3 +44,12 @@ def test_file_log_slice_honours_line_cap(tmp_path: Path, monkeypatch: pytest.Mon
     path.write_text("x\ny")
     monkeypatch.setattr(log_reader.settings, "ARM_LOG_ZIP_PER_ENTRY_LINE_CAP", 1)
     assert log_reader.file_log_slice(path) == ["x\n"]
+
+
+def test_zip_entries_writes_one_deflated_entry_per_pair() -> None:
+    body = log_reader.zip_entries([("a.log", ["one\n", "two\n"]), ("b.log", ["three\n"])])
+    with zipfile.ZipFile(io.BytesIO(body)) as zf:
+        assert zf.namelist() == ["a.log", "b.log"]
+        assert zf.read("a.log") == b"one\ntwo\n"
+        assert zf.read("b.log") == b"three\n"
+        assert {info.compress_type for info in zf.infolist()} == {zipfile.ZIP_DEFLATED}
