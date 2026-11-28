@@ -497,17 +497,17 @@ def _require_titles(job: Job, tracks: Sequence[Track]) -> None:
 
 
 async def _ensure_ripping(session: AsyncSession, job: Job) -> None:
-    # Tracks already exist (crash-resume, or the timed review gate persisted
-    # them at identify and the operator's Start already moved the job to
-    # RIPPING). Ensure the RIPPING transition happened (setting RIPPING/started_at),
-    # or a pre-persisted-tracks job would never transition and the rip never
-    # completes. Tolerate already-RIPPING (Start did it); transition if not.
-    if job.status != JobStatus.RIPPING:
-        job.status = JobStatus.RIPPING
-        if job.started_at is None:
-            job.started_at = datetime.now(timezone.utc)
-        await session.commit()
-        await session.refresh(job)
+    # Tracks already exist: a restarted ripper re-acquiring its RIPPING job, or
+    # the timed review gate persisted them at identify (the operator's Start
+    # may already have moved the job to RIPPING). Move it to RIPPING, or a
+    # pre-persisted-tracks job would never transition and the rip never
+    # completes. Stamp started_at either way: it marks when the current rip
+    # attempt began, which the startup sweep compares with the ripper
+    # container's start (crash_recovery.should_recover).
+    job.status = JobStatus.RIPPING
+    job.started_at = datetime.now(timezone.utc)
+    await session.commit()
+    await session.refresh(job)
 
 
 def _require_startable(job: Job) -> None:
@@ -713,6 +713,8 @@ async def resume(
         preset_id, min_length_seconds, prefers_3d = await _routed_rip_choice(session, job)
 
         await reset_job_for_recovery(session, job)
+        # The ripper starts a new rip attempt (see _ensure_ripping).
+        job.started_at = datetime.now(timezone.utc)
         await session.commit()
 
         refreshed = await _job_tracks(session, job.id)
