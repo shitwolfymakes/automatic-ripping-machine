@@ -1,8 +1,17 @@
-// The review card's job actions: cancel, delete, start the rip and pause
-// the countdown, with each one's busy flag, the delete confirmation and
-// the error banner's message.
-import type { JobView } from '$lib/types/api.gen';
-import { abandonJob, deleteJob, patchJob, startWaitingJob, pauseWaitingJob, resolveJob } from '$lib/api/jobs';
+// The review card's job actions: cancel, delete, start the rip, pause the
+// countdown and the outcomes of a failed MakeMKV title read, with each one's
+// busy flag, the delete confirmation and the error banner's message.
+import type { JobView, WholeDiscRipRequest } from '$lib/types/api.gen';
+import {
+	abandonJob,
+	deleteJob,
+	patchJob,
+	startWaitingJob,
+	pauseWaitingJob,
+	resolveJob,
+	retryTitlesRead,
+	ripWholeDisc
+} from '$lib/api/jobs';
 import { cancelIsoRip } from '$lib/api/iso';
 import { errorMessage } from '$lib/utils/errors';
 
@@ -23,6 +32,7 @@ export class DiscReviewJobActions {
 	cancelling = $state(false);
 	deleting = $state(false);
 	starting = $state(false);
+	retryingTitles = $state(false);
 	pauseBusy = $state(false);
 	confirmDelete = $state(false);
 	errorMessage = $state<string | null>(null);
@@ -123,6 +133,28 @@ export class DiscReviewJobActions {
 		} finally {
 			this.starting = false;
 		}
+	};
+
+	// Read the titles of a disc MakeMKV could not read again; the card stays, its title read pending.
+	retryTitles = async (job: JobView | undefined, reload: () => void): Promise<void> => {
+		if (!job) return;
+		this.retryingTitles = true;
+		this.errorMessage = null;
+		try {
+			await retryTitlesRead(job.id);
+			reload();
+			this.#done.refresh();
+		} catch (e) {
+			this.errorMessage = errorMessage(e, 'Failed to retry the title read');
+		} finally {
+			this.retryingTitles = false;
+		}
+	};
+
+	// Rip a disc MakeMKV could not read whole, as a data disc or an ISO image; the disc is on its way.
+	ripWholeDisc = async (job: JobView | undefined, copyAs: WholeDiscRipRequest['copy_as']): Promise<void> => {
+		if (!job) return;
+		await this.#launch(() => ripWholeDisc(job.id, copyAs));
 	};
 
 	setPaused = async (job: JobView | undefined, paused: boolean): Promise<void> => {
