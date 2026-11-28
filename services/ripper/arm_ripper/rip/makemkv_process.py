@@ -33,20 +33,23 @@ DRAIN_TIMEOUT_SECONDS = 30.0
 STOPPED_ERROR = "makemkvcon stopped: the drive disconnected"
 
 _NO_CALLBACKS = RipCallbacks()
+# The longest error text a run reports: a disc with read errors sends one
+# MSG:2003 per bad sector, and the first few name the cause.
+MAX_ERROR_CHARS = 600
 
 
 def compose_error(prefix: str, diagnostics: list[str]) -> str:
     """Stitch the diagnostic MakeMKV messages onto the failure summary so
-    the dispatcher can surface the actual cause (e.g. "Error while reading
-    input", "Failed to save title 2 to file ...") instead of just the
-    generic exit-code wrapper."""
+    the dispatcher can surface the actual cause (e.g. "Failed to open disc",
+    "Failed to save title 2 to file ...") instead of just the generic
+    exit-code wrapper. Each message appears once, in first-seen order, and
+    the result is cut to MAX_ERROR_CHARS."""
     if not diagnostics:
         return prefix
-    seen: list[str] = []
-    for d in diagnostics:
-        if not seen or seen[-1] != d:
-            seen.append(d)
-    return f"{prefix}: {'; '.join(seen)}"
+    error = f"{prefix}: {'; '.join(dict.fromkeys(diagnostics))}"
+    if len(error) > MAX_ERROR_CHARS:
+        return error[: MAX_ERROR_CHARS - 3] + "..."
+    return error
 
 
 class _Ending(enum.Enum):
