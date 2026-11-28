@@ -3,6 +3,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest';
 const KEY = 'arm_session_list_filters';
 
 beforeEach(() => {
+	vi.restoreAllMocks();
 	sessionStorage.clear();
 	vi.resetModules();
 });
@@ -83,5 +84,31 @@ describe('sessionListFilters', () => {
 		resetListFilters();
 		expect(listFilters('sessions').search).toBe('');
 		expect(sessionStorage.getItem(KEY)).toBeNull();
+	});
+
+	it('drops the older saved copy when a save fails, so a reload cannot bring it back', async () => {
+		sessionStorage.setItem(KEY, JSON.stringify({ rip: { search: 'old' } }));
+		const { listFilters } = await import('../session-list-filters.svelte');
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+			throw new DOMException('full', 'QuotaExceededError');
+		});
+		listFilters('rip').search = 'new';
+		expect(listFilters('rip').search).toBe('new');
+		expect(sessionStorage.getItem(KEY)).toBeNull();
+	});
+
+	it('keeps working when session storage throws on every access', async () => {
+		const blocked = () => {
+			throw new DOMException('blocked', 'SecurityError');
+		};
+		vi.spyOn(Storage.prototype, 'getItem').mockImplementation(blocked);
+		vi.spyOn(Storage.prototype, 'setItem').mockImplementation(blocked);
+		vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(blocked);
+		const { listFilters, resetListFilters } = await import('../session-list-filters.svelte');
+		expect(listFilters('rip').search).toBe('');
+		listFilters('rip').search = 'dvd';
+		expect(listFilters('rip').search).toBe('dvd');
+		resetListFilters();
+		expect(listFilters('rip').search).toBe('');
 	});
 });
