@@ -185,7 +185,10 @@ class _SpawnPass:
                 await self._db.execute(
                     select(TranscodeTask)
                     .where(col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED)
-                    .order_by(col(TranscodeTask.created_at).asc())
+                    # The id breaks created_at ties (one insert transaction
+                    # shares its now()): the job delete check locks tasks in
+                    # this same order, so neither waits on the other in a cycle.
+                    .order_by(col(TranscodeTask.created_at).asc(), col(TranscodeTask.id).asc())
                     .with_for_update(skip_locked=True)
                 )
             )

@@ -889,3 +889,19 @@ def test_bulk_delete_skips_a_job_that_is_transcoding(signing_key: bytes) -> None
     assert sorted(body["deleted_ids"]) == sorted([idle, held])
     assert sorted(body["skipped_non_terminal"]) == sorted([_TRANSCODING_JOB, spawned])
     assert sorted(j.id for j in db.rows["jobs"]) == sorted([_TRANSCODING_JOB, spawned])
+
+
+@pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
+def test_delete_checks_the_tasks_under_their_row_locks(signing_key: bytes, bulk: bool) -> None:
+    """A dispatcher tick spawning the queued task holds its row lock until the
+    GPU claim commits; the delete check waits for that lock, so it sees the
+    claim and refuses instead of cascading the task away from a BUSY GPU."""
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
+    _seed_transcode(db, _TRANSCODING_JOB, TranscodeTaskStatus.QUEUED)
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs" if bulk else f"/api/jobs/{_TRANSCODING_JOB}", headers=_auth(token))
+    assert r.status_code == (200 if bulk else 204)
+    assert "transcode_tasks" in db.locked

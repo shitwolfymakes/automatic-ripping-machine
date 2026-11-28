@@ -1,5 +1,6 @@
 import logging
 from datetime import datetime, timedelta, timezone
+from itertools import chain
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -16,13 +17,13 @@ from arm_backend.auto_session import (
 )
 from arm_backend.config import settings
 from arm_backend.db import get_session
-from arm_backend.gpu_claim import gpu_claimed_task_ids
 from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
 from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.job_files import delete_job_files
+from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
@@ -40,7 +41,6 @@ from arm_common import (
     JobStatus,
     MediaType,
     Session,
-    SessionApplication,
     TranscodeTaskStatus,
     User,
 )
@@ -474,35 +474,18 @@ async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str])
     transcoder (whose final report then 404s, leaving a claimed GPU busy until
     a restart) and `delete_raw` would remove the input it is reading. A queued
     task without a GPU does not block, so the cascade never removes a task a
-    GPU row is claimed by. Single-table queries rather than a join, which
-    FakeSession can't evaluate.
+    GPU row is claimed by.
+
+    The tasks are read under their row locks, held until the delete commits.
+    A dispatcher tick spawning one of them holds its lock until the GPU claim
+    commits, so the check waits for it and the GPU lookup then sees the claim.
     """
-    if not job_ids:
-        return set()
-    applications = (
-        (await db.execute(select(SessionApplication).where(col(SessionApplication.job_id).in_(tuple(job_ids)))))
-        .scalars()
-        .all()
-    )
-    job_of = {a.id: a.job_id for a in applications}
-    if not job_of:
-        return set()
-    live = (
-        (
-            await db.execute(
-                select(TranscodeTask)
-                .where(col(TranscodeTask.session_application_id).in_(tuple(job_of)))
-                .where(col(TranscodeTask.status).in_((TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)))
-            )
-        )
-        .scalars()
-        .all()
-    )
-    holding_gpu = await gpu_claimed_task_ids(db, [t.id for t in live if t.status == TranscodeTaskStatus.QUEUED])
+    _, tasks_by_job = await apps_and_tasks_for(db, job_ids, lock_tasks=True)
+    holding_gpu = await gpu_claimed_queued_tasks(db, chain.from_iterable(tasks_by_job.values()))
     return {
-        job_of[t.session_application_id]
-        for t in live
-        if transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in holding_gpu)
+        job_id
+        for job_id, tasks in tasks_by_job.items()
+        if any(transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in holding_gpu) for t in tasks)
     }
 
 
