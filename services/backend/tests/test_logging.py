@@ -17,10 +17,12 @@ import json
 import logging
 from pathlib import Path
 
+import httpx
 import pytest
 
+from arm_backend.metadata.omdb import OMDBClient
 from arm_common import configure_service_logging, with_log_context
-from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event
+from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event, redact_secrets
 
 REQUIRED_KEYS = {
     "ts",
@@ -282,3 +284,32 @@ def test_fields_may_share_a_name_with_log_events_own_parameters(caplog: pytest.L
     row = _format(caplog.records[-1])
     assert (row["event"], row["msg"]) == ("a.b", "m")
     assert row["fields"] == {"logger": "ripper", "event": "eject", "message": "tray open"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("GET https://x/?apikey=SECRET&s=matrix", "GET https://x/?apikey=***&s=matrix"),
+        ("https://x/?s=matrix&APIKEY=SECRET", "https://x/?s=matrix&APIKEY=***"),
+        ("?api_key=a&token=b&key=c&access_token=d", "?api_key=***&token=***&key=***&access_token=***"),
+        ("url=https://x/?apikey=SECRET#frag", "url=https://x/?apikey=***#frag"),
+        ("monkey=banana season=3", "monkey=banana season=3"),
+    ],
+)
+def test_redact_secrets_masks_secret_query_params(raw: str, expected: str) -> None:
+    assert redact_secrets(raw) == expected
+
+
+async def test_omdb_key_never_reaches_debug_logs(tmp_path: Path) -> None:
+    secret = "s3cr3t-omdb-key"
+    configure_service_logging("test-svc", log_dir=str(tmp_path), level="debug")
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"Response": "False"}))
+    async with httpx.AsyncClient(transport=transport) as http:
+        await OMDBClient(secret, http).search_candidates("matrix")
+    # httpcore's connection/http11 loggers print the same URL on real sockets.
+    logging.getLogger("httpcore.http11").debug("send_request_headers url=https://x/?apikey=%s&s=matrix", secret)
+
+    text = (tmp_path / "test-svc.log").read_text(encoding="utf-8")
+    assert "HTTP Request" in text
+    assert secret not in text
+    assert "apikey=***" in text
