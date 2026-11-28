@@ -665,10 +665,19 @@ class TranscodeDispatcher:
         if self._docker_client is None:
             return
         try:
-            for container in self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}):
-                container.stop(timeout=5)
+            self._stop_labelled_containers(task_id)
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
+
+    def _stop_labelled_containers(self, task_id: str) -> list[str]:
+        """Stop every container labelled with `task_id` and return their ids.
+        Raises whatever docker raises. Blocking; needs a docker client."""
+        assert self._docker_client is not None
+        stopped: list[str] = []
+        for container in self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}):
+            container.stop(timeout=5)
+            stopped.append(container.id)
+        return stopped
 
     # --- spawn loop ---------------------------------------------------------
 
@@ -1021,14 +1030,10 @@ class TranscodeDispatcher:
         # below still runs.
         if still_running and self._docker_client is not None:
             try:
-                survivors = self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"})
-                for container in survivors:
+                for container_id in self._stop_labelled_containers(task_id):
                     logger.warning(
-                        "force-stopping unresponsive transcoder task_id=%s container=%s",
-                        task_id,
-                        container.id,
+                        "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
                     )
-                    container.stop(timeout=5)
             except Exception as exc:
                 logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
 
