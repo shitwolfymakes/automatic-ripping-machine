@@ -117,9 +117,9 @@ def test_stream_without_a_token_reads_as_guest(
 def test_zip_reads_the_logs_off_the_event_loop(
     tmp_path: Path, signing_key: bytes, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """/logs is often a network share and the legacy fallback reads every
-    service log: that runs in a worker thread (no running event loop), so
-    one download can't stall every other request."""
+    """/logs is often a network share: reading the job's log runs in a
+    worker thread (no running event loop), so one download can't stall
+    every other request."""
     import asyncio
     from collections.abc import Iterator
 
