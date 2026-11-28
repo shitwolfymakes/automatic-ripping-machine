@@ -2,9 +2,9 @@
 
 `pickup` runs from the heartbeat loop, and `resume_inflight_job` /
 `recover_held_job` from boot recovery (in amain before the heartbeat and poll
-loops start, and in the poll loop on reattach). Run inline, the rip blocked the
-heartbeat loop for its whole length, and `job.abandoned` cancelled whichever
-task had awaited it: the heartbeat loop for good, or amain, exiting the ripper.
+loops start, and in the poll loop on reattach). The rip runs in a task of its
+own, so the caller keeps going while it runs and `job.abandoned` cancels only
+the rip.
 """
 
 import os
@@ -23,6 +23,7 @@ from arm_common.enums import JobStatus
 from arm_common.schemas.jobs import JobView
 
 from arm_ripper import heartbeat as heartbeat_module
+from arm_ripper import job_controller as job_controller_module
 from arm_ripper.drive_handle import DriveHandle
 from arm_ripper.heartbeat import heartbeat_loop
 from arm_ripper.job_controller import JobController
@@ -195,3 +196,112 @@ async def test_boot_recovery_is_skipped_while_another_rip_owns_the_drive(
 
     assert await getattr(controller, method)(_view(JobStatus.RIPPING), "/dev/sr0") is None
     assert any("controller already busy" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.asyncio
+async def test_manual_trigger_racing_a_pickup_is_ignored_and_abandon_cancels_the_pickup(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A manual trigger whose handler first runs after a pickup has created its task finds the drive busy, so a
+    job.abandoned for the picked-up job still cancels it rather than letting it rip once the drive frees up."""
+    caplog.set_level(logging.INFO, logger="arm_ripper.job_controller")
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    manual_holds_drive, release = asyncio.Event(), asyncio.Event()
+    ripped: list[str] = []
+    ejected: list[str] = []
+
+    async def rip(job: JobView, device_path: str) -> None:
+        await release.wait()
+        ripped.append(job.id)
+
+    async def eject(device_path: str) -> None:
+        ejected.append(device_path)
+
+    async def slow_prepare() -> None:
+        manual_holds_drive.set()
+        await release.wait()
+
+    async def no_disc(_device_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(job_controller_module, "scan_or_none", no_disc)
+    controller._run_rip = rip  # type: ignore[method-assign]
+    controller._ejector.eject = eject  # type: ignore[method-assign]
+    controller._makemkv.prepare = slow_prepare  # type: ignore[method-assign]
+    job = _view(JobStatus.IDENTIFIED)
+
+    manual = asyncio.create_task(controller.handle_manual_trigger(None))
+    picked = await controller.pickup(job, "/dev/sr0")  # same loop step: the manual handler has not run yet
+    assert picked is not None
+    await asyncio.sleep(0)
+    controller._handle_abandon(job.id, delete_raw=False)
+    release.set()
+    await asyncio.wait_for(manual, 2.0)
+    await asyncio.wait_for(asyncio.gather(picked, return_exceptions=True), 2.0)
+    await asyncio.sleep(0)
+
+    assert ripped == []
+    assert picked.cancelled()
+    assert not manual_holds_drive.is_set()
+    assert any("manual.trigger ignored: drive busy" in r.getMessage() for r in caplog.records)
+    assert ejected == ["/dev/sr0"]
+    assert controller.is_idle() and not controller.is_active
+
+
+@pytest.mark.asyncio
+async def test_insert_awaiting_config_while_a_pickup_starts_is_ignored_and_abandon_cancels_the_pickup(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disc insert that passes its busy check, then awaits the auto-rip config while a pickup creates its task,
+    finds the drive busy when it comes to claim it rather than taking the claim from the pickup's task, so a
+    job.abandoned for the picked-up job still cancels it."""
+    caplog.set_level(logging.INFO, logger="arm_ripper.job_controller")
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    config_read, release = asyncio.Event(), asyncio.Event()
+    insert_holds_drive = asyncio.Event()
+    ripped: list[str] = []
+    ejected: list[str] = []
+
+    async def rip(job: JobView, device_path: str) -> None:
+        await release.wait()
+        ripped.append(job.id)
+
+    async def eject(device_path: str) -> None:
+        ejected.append(device_path)
+
+    async def auto_rip_enabled() -> bool:
+        await config_read.wait()
+        return True
+
+    async def slow_prepare() -> None:
+        insert_holds_drive.set()
+        await release.wait()
+
+    async def no_disc(_device_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(job_controller_module, "scan_or_none", no_disc)
+    controller._run_rip = rip  # type: ignore[method-assign]
+    controller._ejector.eject = eject  # type: ignore[method-assign]
+    controller._auto_rip_enabled = auto_rip_enabled  # type: ignore[method-assign]
+    controller._makemkv.prepare = slow_prepare  # type: ignore[method-assign]
+    job = _view(JobStatus.IDENTIFIED)
+
+    insert = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0)  # the insert passes its busy check and awaits the config
+    config_read.set()  # the insert resumes in the next loop step
+    picked = await controller.pickup(job, "/dev/sr0")  # its task's first step comes after the insert's
+    assert picked is not None
+    await asyncio.sleep(0)
+    controller._handle_abandon(job.id, delete_raw=False)
+    release.set()
+    await asyncio.wait_for(insert, 2.0)
+    await asyncio.wait_for(asyncio.gather(picked, return_exceptions=True), 2.0)
+    await asyncio.sleep(0)
+
+    assert ripped == []
+    assert picked.cancelled()
+    assert not insert_holds_drive.is_set()
+    assert any("disc-inserted ignored: drive busy" in r.getMessage() for r in caplog.records)
+    assert ejected == ["/dev/sr0"]
+    assert controller.is_idle() and not controller.is_active
