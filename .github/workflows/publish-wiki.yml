@@ -1,12 +1,12 @@
 name: Publish ARM Wiki Update
 
-# Publishes docs/user from main only. A review-time trigger synced an unmerged
-# PR's docs to the public wiki (the sync is rsync --delete, so the wiki mirrors
-# whatever it is given).
+# Publishes docs/user from main to the wiki, on a push that changes docs/user
+# or on a manual run. The sync is rsync --delete, so the wiki mirrors exactly
+# what main holds.
 #
 # Opt-in per repository, like the docs site: it runs only when the repo
-# variable WIKI_SYNC_ENABLED is 'true'. A repository whose wiki still serves
-# other docs (the v2 wiki) is never overwritten by these until it opts in.
+# variable WIKI_SYNC_ENABLED is 'true'. A repository whose wiki serves other
+# docs (the v2 wiki) is never overwritten until it opts in.
 on:
   push:
     branches: [main]
