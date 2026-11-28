@@ -1076,6 +1076,21 @@ async def test_makemkv_key_lookup_failure_falls_back_to_none(monkeypatch, stub_s
 
 
 @pytest.mark.asyncio
+async def test_manual_trigger_without_a_device_is_ignored(caplog, stub_scan, stub_eject):
+    """A manual trigger on a controller with no device bound warns and starts no pipeline."""
+    caplog.set_level(logging.WARNING, logger="arm_ripper.job_controller")
+    client = FakeClient()
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
+
+    assert client.identify_calls == []
+    assert controller.is_idle()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["manual.trigger ignored: no device_path bound to controller"]
+
+
+@pytest.mark.asyncio
 async def test_pipeline_spawns_keydb_refresh_nonfatal(monkeypatch, stub_scan, stub_eject):
     # The keydb refresh is fire-and-forget and must not abort the rip even if it raises.
     calls = []
@@ -2178,7 +2193,7 @@ async def test_disc_inserted_while_busy_is_ignored(caplog, stub_scan, stub_eject
     caplog.set_level(logging.DEBUG, logger="arm_ripper.job_controller")
     client = FakeClient()
     controller = JobController(client, "drv_test")
-    async with controller._active_lock:
+    async with controller._claim("job_busy"):
         assert controller.is_active
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 

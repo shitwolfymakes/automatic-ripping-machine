@@ -246,3 +246,62 @@ async def test_manual_trigger_racing_a_pickup_is_ignored_and_abandon_cancels_the
     assert any("manual.trigger ignored: drive busy" in r.getMessage() for r in caplog.records)
     assert ejected == ["/dev/sr0"]
     assert controller.is_idle() and not controller.is_active
+
+
+@pytest.mark.asyncio
+async def test_insert_awaiting_config_while_a_pickup_starts_is_ignored_and_abandon_cancels_the_pickup(
+    caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disc insert that passes its busy check, then awaits the auto-rip config while a pickup creates its task,
+    finds the drive busy when it comes to claim it rather than taking the claim from the pickup's task, so a
+    job.abandoned for the picked-up job still cancels it."""
+    caplog.set_level(logging.INFO, logger="arm_ripper.job_controller")
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    config_read, release = asyncio.Event(), asyncio.Event()
+    insert_holds_drive = asyncio.Event()
+    ripped: list[str] = []
+    ejected: list[str] = []
+
+    async def rip(job: JobView, device_path: str) -> None:
+        await release.wait()
+        ripped.append(job.id)
+
+    async def eject(device_path: str) -> None:
+        ejected.append(device_path)
+
+    async def auto_rip_enabled() -> bool:
+        await config_read.wait()
+        return True
+
+    async def slow_prepare() -> None:
+        insert_holds_drive.set()
+        await release.wait()
+
+    async def no_disc(_device_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(job_controller_module, "scan_or_none", no_disc)
+    controller._run_rip = rip  # type: ignore[method-assign]
+    controller._ejector.eject = eject  # type: ignore[method-assign]
+    controller._auto_rip_enabled = auto_rip_enabled  # type: ignore[method-assign]
+    controller._makemkv.prepare = slow_prepare  # type: ignore[method-assign]
+    job = _view(JobStatus.IDENTIFIED)
+
+    insert = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0)  # the insert passes its busy check and awaits the config
+    config_read.set()  # the insert resumes in the next loop step
+    picked = await controller.pickup(job, "/dev/sr0")  # its task's first step comes after the insert's
+    assert picked is not None
+    await asyncio.sleep(0)
+    controller._handle_abandon(job.id, delete_raw=False)
+    release.set()
+    await asyncio.wait_for(insert, 2.0)
+    await asyncio.wait_for(asyncio.gather(picked, return_exceptions=True), 2.0)
+    await asyncio.sleep(0)
+
+    assert ripped == []
+    assert picked.cancelled()
+    assert not insert_holds_drive.is_set()
+    assert any("disc-inserted ignored: drive busy" in r.getMessage() for r in caplog.records)
+    assert ejected == ["/dev/sr0"]
+    assert controller.is_idle() and not controller.is_active
