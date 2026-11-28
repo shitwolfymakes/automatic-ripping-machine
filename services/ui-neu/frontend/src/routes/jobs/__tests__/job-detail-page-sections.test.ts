@@ -1108,19 +1108,20 @@ describe('tracks table', () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[1], 'Title');
-		// The year follows the title with no space: pinned as rendered today.
-		expect(text(cell)).toBe('Test Movie(2024)');
+		expect(text(cell)).toBe('Test Movie (2024)');
 		expect(cell.querySelector('img')).toBeNull();
 	});
 
 	it('shows an untitled track under Untitled when the job has no title or year', async () => {
-		loadJobPage(detailOf({ title: null, year: null }, [createTrack({ id: 'trk_1', status: 'done' })]));
+		loadJobPage(
+			detailOf({ title: null, year: null }, [createTrack({ id: 'trk_1', status: 'done', duration_seconds: null })])
+		);
 		await screen.findByText('Tracks (1)');
 		expect(text(cellOf(trackRows()[0], 'Title'))).toBe('Untitled');
 	});
 
 	it('shows a titled track without a poster, year, IMDb id, edition or role as just its title', async () => {
-		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done', title: 'Bare' })]));
+		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done', title: 'Bare', duration_seconds: null })]));
 		await screen.findByText('Tracks (1)');
 		const cell = cellOf(trackRows()[0], 'Title');
 		expect(text(cell)).toBe('Bare');
