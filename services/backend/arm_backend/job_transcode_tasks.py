@@ -16,9 +16,15 @@ from arm_common.models import TranscodeTask
 
 
 async def apps_and_tasks_for(
-    session: AsyncSession, job_ids: Collection[str]
+    session: AsyncSession, job_ids: Collection[str], *, lock_tasks: bool = False
 ) -> tuple[dict[str, list[SessionApplication]], dict[str, list[TranscodeTask]]]:
-    """The session applications and transcode tasks of the given jobs, grouped by job id."""
+    """The session applications and transcode tasks of the given jobs, grouped by job id.
+
+    `lock_tasks` selects the tasks FOR UPDATE, holding their row locks until
+    the transaction ends. They are taken in (created_at, id) order, the order
+    the dispatcher locks queued tasks in, so a dispatcher pass and a locking
+    caller never wait on each other in a cycle.
+    """
     if not job_ids:
         return {}, {}
     sa_rows = (
@@ -32,15 +38,10 @@ async def apps_and_tasks_for(
     job_of = {sa.id: sa.job_id for sa in sa_rows}
     if not job_of:
         return sas_by_job, {}
-    task_rows = (
-        (
-            await session.execute(
-                select(TranscodeTask).where(col(TranscodeTask.session_application_id).in_(tuple(job_of)))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    query = select(TranscodeTask).where(col(TranscodeTask.session_application_id).in_(tuple(job_of)))
+    if lock_tasks:
+        query = query.order_by(col(TranscodeTask.created_at), col(TranscodeTask.id)).with_for_update()
+    task_rows = (await session.execute(query)).scalars().all()
     tasks_by_job: dict[str, list[TranscodeTask]] = {}
     for t in task_rows:
         tasks_by_job.setdefault(job_of[t.session_application_id], []).append(t)

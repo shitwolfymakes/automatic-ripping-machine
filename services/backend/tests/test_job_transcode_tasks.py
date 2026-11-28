@@ -3,6 +3,8 @@ GPU claims of its queued tasks."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_common import (
     Gpu,
@@ -90,3 +92,30 @@ async def test_only_queued_tasks_are_checked_for_a_gpu_claim() -> None:
     ]
 
     assert await gpu_claimed_queued_tasks(db, tasks) == {"txt_queued"}
+
+
+async def test_tasks_are_read_without_a_lock_by_default() -> None:
+    db = FakeSession()
+    db.rows["session_applications"] = [_sa("sap_1", "job_a")]
+    db.rows["transcode_tasks"] = [_task("txt_1", "sap_1")]
+
+    await apps_and_tasks_for(db, ["job_a"])
+
+    assert db.locked == []
+
+
+async def test_locked_tasks_are_taken_in_the_dispatchers_order() -> None:
+    """created_at, then id: the order the dispatcher locks queued tasks in, so
+    the two never wait on each other in a cycle. Tasks of one apply share a
+    created_at (the insert transaction's now())."""
+    db = FakeSession()
+    db.rows["session_applications"] = [_sa("sap_1", "job_a")]
+    earlier, later = datetime(2026, 1, 1, tzinfo=UTC), datetime(2026, 1, 2, tzinfo=UTC)
+    db.rows["transcode_tasks"] = [_task("txt_3", "sap_1"), _task("txt_2", "sap_1"), _task("txt_1", "sap_1")]
+    for task, created in zip(db.rows["transcode_tasks"], [earlier, earlier, later], strict=True):
+        task.created_at = created
+
+    _, tasks_by_job = await apps_and_tasks_for(db, ["job_a"], lock_tasks=True)
+
+    assert db.locked == ["transcode_tasks"]
+    assert [t.id for t in tasks_by_job["job_a"]] == ["txt_2", "txt_3", "txt_1"]
