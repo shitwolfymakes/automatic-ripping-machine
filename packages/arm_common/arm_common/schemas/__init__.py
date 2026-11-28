@@ -254,10 +254,6 @@ from arm_common.schemas.ws import (
 )
 
 __all__ = [
-    "HandbrakeSchemaSlimView",
-    "HandbrakeSettings",
-    "IssueCode",
-    "SettingIssue",
     "ContainerEnvView",
     "ContainerMountView",
     "ContainerView",
@@ -266,6 +262,10 @@ __all__ = [
     "EnvVarView",
     "EnvironmentSummary",
     "SystemEnvironmentResponse",
+    "HandbrakeSchemaSlimView",
+    "HandbrakeSettings",
+    "IssueCode",
+    "SettingIssue",
     "AbandonJobRequest",
     "AppriseChannelConfig",
     "BdDiscMeta",

@@ -9,7 +9,7 @@
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
 	import { fetchDiagnostics } from '$lib/api/diagnostics';
 	import { ApiError } from '$lib/api/client';
-	import { buildDeploymentReport } from '$lib/utils/deployment-report';
+	import { buildDeploymentReport, REPORT_SHARING_NOTICE } from '$lib/settings/deployment-report';
 	import type {
 		DiagnosticsServiceView,
 		SystemDiagnosticsResponse,
@@ -59,8 +59,9 @@
 				<CopyReportButton {getReport} />
 			{/if}
 		</div>
-
-		<FeedbackAlert feedback={setup.feedback.current} />
+		{#if !envForbidden}
+			<p class="alert alert-info" data-testid="report-sharing-notice">{REPORT_SHARING_NOTICE}</p>
+		{/if}
 
 		{#if env}
 			<p class="settings-page-system-summary" data-testid="system-summary">
@@ -93,7 +94,8 @@
 			<EnvironmentSection groups={[{ name: 'Logging', vars: [] }]} {logLevels} {logError} />
 		{/if}
 
-		<!-- First-run walkthrough re-entry (setup spec 5.11) -->
+		<!-- First-run walkthrough re-entry -->
+		<FeedbackAlert feedback={setup.feedback.current} />
 		<section class="panel settings-page-setup-again" data-testid="run-setup-again">
 			<div>
 				<h3 class="settings-page-section-title">Setup walkthrough</h3>
