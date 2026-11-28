@@ -72,10 +72,7 @@ FEATURED_NOTIFY_FIELDS: dict[str, tuple[str, ...]] = {
         "content",
         "template",
     ),
-    "pbul": (
-        "accesstoken",
-        "format",
-    ),
+    "pbul": ("accesstoken", "format"),
     "pover": (
         "user_key",
         "token",
@@ -122,17 +119,8 @@ FEATURED_NOTIFY_FIELDS: dict[str, tuple[str, ...]] = {
         "cc",
         "bcc",
     ),
-    "ifttt": (
-        "webhook_id",
-        "events",
-        "format",
-    ),
-    "gotifys": (
-        "token",
-        "host",
-        "format",
-        "priority",
-    ),
+    "ifttt": ("webhook_id", "events", "format"),
+    "gotifys": ("token", "host", "format", "priority"),
     "matrixs": (
         "host",
         "token",
