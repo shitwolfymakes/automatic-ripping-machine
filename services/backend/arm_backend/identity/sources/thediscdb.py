@@ -142,6 +142,15 @@ def _contributors(match: DiscMatch) -> list[str]:
     ]
 
 
+def _claim_editions(tracks: dict[str, TrackClaim], main_movies: list[str]) -> None:
+    """With two or more `MainMovie` items on a disc, each item's title ("Theatrical", "Director's Cut") is
+    the edition of its track. The resolver ranks the claim below an operator's edition, so it only fills."""
+    if len(main_movies) < 2:
+        return
+    for ref in main_movies:
+        tracks[ref].edition = tracks[ref].episode_name
+
+
 def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> SourceClaims:
     titles = scan_candidates(scan)
     by_source_file: dict[str, list[ScanTitle]] = {}
@@ -150,6 +159,7 @@ def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> Source
             by_source_file.setdefault(title.source_file.lower(), []).append(title)
     tracks: dict[str, TrackClaim] = {}
     episode_seasons: set[int] = set()
+    main_movies: list[str] = []
     for entry, item in _valid_entries(match):
         scan_title = _join_scan_title(entry, titles, by_source_file)
         if scan_title is None:
@@ -161,6 +171,9 @@ def build_claims(match: DiscMatch, scan: ScanResult, *, now: datetime) -> Source
         season = _episode_season(item)
         if season is not None:
             episode_seasons.add(season)
+        if _type_name(item) == "MainMovie" and item.get("Title"):
+            main_movies.append(ref)
+    _claim_editions(tracks, main_movies)
     return SourceClaims(
         run_at=now,
         status="ok",
