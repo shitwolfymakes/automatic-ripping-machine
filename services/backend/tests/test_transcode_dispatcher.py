@@ -203,6 +203,24 @@ def _orphan_db(
 # ---- spawn loop --------------------------------------------------------------
 
 
+async def test_queued_tasks_with_one_created_at_spawn_in_id_order() -> None:
+    """Tasks inserted in one transaction share created_at; the id breaks the
+    tie, matching the order the job delete check locks tasks in."""
+    db = _app_with_one_task(TranscodeTaskStatus.QUEUED)
+    created = datetime.now(UTC)
+    first = db.rows["transcode_tasks"][0]
+    first.created_at = created
+    db.rows["transcode_tasks"].insert(
+        0, first.model_copy(update={"id": "txt_2", "source_track_id": "trk_2", "created_at": created})
+    )
+    docker = MagicMock()
+    disp = TranscodeDispatcher(_settings(MAX_PARALLEL_TRANSCODES=1), _db_factory(db), docker, WSHub())
+
+    assert await disp.spawn_pending(db) == 1
+
+    assert docker.containers.run.call_args.kwargs["labels"] == {"arm.task_id": "txt_1"}
+
+
 async def test_spawn_pending_calls_docker_run_with_correct_volumes_and_env() -> None:
     db = _app_with_one_task(TranscodeTaskStatus.QUEUED)
     db.rows["transcode_tasks"][0].created_at = datetime.now(UTC)
