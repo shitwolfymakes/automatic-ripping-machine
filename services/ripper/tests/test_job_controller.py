@@ -1586,7 +1586,7 @@ async def test_abandon_before_pickup_task_first_runs_releases_the_claim():
 
     task = await controller.pickup(job, "/dev/sr0")
     assert task is not None
-    controller._handle_abandon(job.id, delete_raw=False)
+    controller._handle_abandon(job.id, delete_raw=False, eject=True)
     with pytest.raises(asyncio.CancelledError):
         await task
 
