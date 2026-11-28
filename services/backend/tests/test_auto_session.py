@@ -12,6 +12,7 @@ import pytest
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    load_rip_preset,
     media_mismatch_detail,
 )
 from arm_backend.session_drain import fan_out_waiting_identify_applications
@@ -175,6 +176,26 @@ def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             output_path_template="{title} ({year})/{title} - {transcode_slug}.{ext}",
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_the_sessions_preset() -> None:
+    db = FakeSession()
+    _seed(db)
+
+    preset = await load_rip_preset(db, db.rows["sessions"][0])
+
+    assert preset is not None
+    assert preset.id == "rpr_x"
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_none_for_a_dangling_id() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"] = []
+
+    assert await load_rip_preset(db, db.rows["sessions"][0]) is None
 
 
 @pytest.mark.asyncio
