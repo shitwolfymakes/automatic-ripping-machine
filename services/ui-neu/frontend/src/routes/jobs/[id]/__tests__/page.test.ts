@@ -1092,6 +1092,27 @@ describe('Job detail page: CD identity', () => {
 		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
 	});
 
+	it('shows no CD note on a CD MusicBrainz found but held for confirmation', async () => {
+		const meta = {
+			scan_result: cdMeta.scan_result,
+			flags: { unidentified: true },
+			identity_suggestion: {
+				provider: 'musicbrainz',
+				title: 'Two Windows',
+				year: 2020,
+				kind: 'music',
+				poster_url: null,
+				external_ids: {},
+				overview: null,
+				payload: {},
+				suggested_at: '2026-10-15T10:00:00Z'
+			}
+		} as unknown as JobView['metadata_json'];
+		await renderCd({ status: 'awaiting_review', title: 'AUDIO_CD', year: null, metadata_json: meta });
+		expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
+		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
+	});
+
 	it('shows no CD note on a video disc flagged unidentified', async () => {
 		auth.__setRole('admin');
 		mockFetchJob.mockResolvedValue({
