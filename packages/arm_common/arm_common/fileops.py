@@ -484,6 +484,15 @@ def tree_size(root: Path) -> int:
     return sum(p.lstat().st_size for p in root.rglob("*") if p.is_file() and not p.is_symlink())
 
 
+def remove_path(path: Path) -> None:
+    """Remove whatever is at `path` without following a symlink: a real folder goes with its contents, a file or a
+    symlink is unlinked (a link's target is left alone), and a missing path is a no-op."""
+    if path.is_dir() and not path.is_symlink():
+        shutil.rmtree(path)
+    else:
+        path.unlink(missing_ok=True)
+
+
 def _copy_tree_across_filesystems(
     src: Path, dst: Path, cancel: threading.Event | None, on_bytes: Callable[[int], None] | None
 ) -> None:

@@ -27,6 +27,7 @@ from arm_common.fileops import (
     move_tree,
     place_by_link,
     place_by_rename,
+    remove_path,
     transcode_none,
     tree_size,
 )
@@ -75,6 +76,33 @@ def _backup_tree(root: Path) -> Path:
     (root / "CERTIFICATE").mkdir()
     (root / "CERTIFICATE" / "id.bdmv").write_bytes(b"c" * 5)
     return root
+
+
+def test_remove_path_removes_a_regular_file(tmp_path: Path) -> None:
+    target = tmp_path / "movie.mkv.arm-inprogress"
+    target.write_bytes(b"partial")
+    remove_path(target)
+    assert not target.exists()
+
+
+def test_remove_path_removes_a_real_folder_with_its_contents(tmp_path: Path) -> None:
+    root = _backup_tree(tmp_path / "backup.arm-inprogress")
+    remove_path(root)
+    assert not root.exists()
+
+
+def test_remove_path_removes_a_symlink_to_a_folder_but_not_the_target(tmp_path: Path) -> None:
+    target = _backup_tree(tmp_path / "elsewhere")
+    link = tmp_path / "backup.arm-inprogress"
+    link.symlink_to(target, target_is_directory=True)
+    remove_path(link)
+    assert not link.is_symlink() and not link.exists()
+    assert tree_size(target) == 115
+
+
+def test_remove_path_ignores_a_missing_path(tmp_path: Path) -> None:
+    remove_path(tmp_path / "gone")
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_tree_size_sums_every_file(tmp_path: Path) -> None:
