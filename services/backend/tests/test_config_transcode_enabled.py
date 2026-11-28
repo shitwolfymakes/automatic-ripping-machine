@@ -4,20 +4,21 @@ and the not-capable guard (ripper-only deployments can't turn it on)."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arm_backend import config_effects
+from arm_backend import config_effects, session_drain
 from arm_backend.config import Settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
 from arm_common import Config, JobStatus, SessionApplication, SessionApplicationStatus, User
 from arm_common.enums import RetentionPolicy
+from arm_common.schemas import ApplySkippedReason
 
 from tests._fakes import FakeSession
 
@@ -465,3 +466,33 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
 
     assert drained == []
     assert "rollback" not in db.call_log
+
+
+@pytest.mark.parametrize(
+    "reason",
+    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled"}),
+)
+async def test_an_application_held_for_another_reason_leaves_the_drive_default_to_apply(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """Only a promoted application, or one held while transcoding is off,
+    keeps the operator's choice; any other hold lets the drive default apply."""
+    held = session_drain.ResolveFanOutOutcome(
+        application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
+        tasks=[],
+        skipped_reason=reason,  # type: ignore[arg-type]
+        error_detail="held",
+    )
+    auto_applied: list[str] = []
+
+    async def _drain(*_a: Any, **_k: Any) -> list[session_drain.ResolveFanOutOutcome]:
+        return [held]
+
+    async def _auto(_db: Any, job: Any, _hub: Any) -> None:
+        auto_applied.append(job.id)
+
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    monkeypatch.setattr(session_drain, "maybe_auto_apply_session", _auto)
+    job = type("J", (), {"id": "job_1"})()
+    assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
+    assert auto_applied == ["job_1"]
