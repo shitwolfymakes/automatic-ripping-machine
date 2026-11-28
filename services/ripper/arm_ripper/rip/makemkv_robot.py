@@ -183,10 +183,13 @@ def parse_prgc_save_position(line: str) -> int | None:
     return int(m.group(1))
 
 
-def extract_title_index_from_msg5003(args: list[str]) -> int | None:
-    """MSG:5003 args vary slightly across MakeMKV versions but always
-    include the title index as one of the integer-string arguments.
-    Heuristic: take the first arg that parses cleanly as an int."""
+def extract_output_number_from_msg5003(args: list[str]) -> int | None:
+    """The "title N" of a MSG:5003 ("Failed to save title %1 to file %2").
+
+    In `mkv ... all` mode N is the title's output number, the same as its
+    `_tNN.mkv` suffix and its PRGC:5017 position, not the source title index.
+    MSG:5003 args vary slightly across MakeMKV versions, so take the first
+    arg that parses cleanly as an int."""
     for a in args:
         try:
             return int(a)

@@ -95,8 +95,8 @@ def _write_title_file(output_dir: Path, idx: int, content: bytes = b"x" * 64) ->
 async def test_rip_disc_attributes_files_to_eligible_source_indexes(monkeypatch, tmp_path):
     """In `mkv all` mode MakeMKV writes `<volume_label>_tNN.mkv` files
     where NN is the *output position*, not the source title index.
-    rip_disc pairs the output files (sorted by `_tNN`) positionally
-    with the eligible-source-index list the dispatcher provides — so
+    rip_disc credits the file numbered NN to entry NN of the
+    eligible-source-index list the dispatcher provides — so
     a disc where source titles 0 and 2 are eligible (1 below minlength)
     sees `_t00.mkv` ↦ source 0, `_t01.mkv` ↦ source 2."""
     _stub_subprocess(
@@ -127,7 +127,7 @@ async def test_rip_disc_attributes_files_to_eligible_source_indexes(monkeypatch,
     assert result.titles[0].ok is True
     assert result.titles[0].size_bytes == len(content_main)
     assert result.titles[0].output_path == tmp_path / "Movie Title_t00.mkv"
-    # Source title 2 mapped positionally to the second output file.
+    # Source title 2 is the second eligible title, so it gets `_t01`.
     assert result.titles[2].ok is True
     assert result.titles[2].output_path == tmp_path / "Movie Title_t01.mkv"
 
@@ -162,10 +162,9 @@ async def test_rip_disc_eligible_without_file_marked_failed(monkeypatch, tmp_pat
 
 @pytest.mark.asyncio
 async def test_rip_disc_failed_title_carries_msg5003_reason(monkeypatch, tmp_path):
-    """If MSG:5003 captures a per-title failure reason — rare in `mkv
-    all` mode but possible — the corresponding source index in the
-    result dict carries that reason. The dispatcher surfaces it
-    upstream as the track's `last_error`."""
+    """A MSG:5003 failure reason lands on the source index at its output
+    number ("title 1" is the second eligible title, source 3 here). The
+    dispatcher surfaces it upstream as the track's `last_error`."""
     _stub_subprocess(
         monkeypatch,
         [
@@ -180,15 +179,14 @@ async def test_rip_disc_failed_title_carries_msg5003_reason(monkeypatch, tmp_pat
         device_path="/dev/sr0",
         output_dir=tmp_path,
         minlength_seconds=600,
-        eligible_source_indexes=[0],
+        eligible_source_indexes=[0, 3],
     )
 
     assert result.overall_error is None
+    assert set(result.titles) == {0, 3}
     assert result.titles[0].ok is True
-    # Source title 1 wasn't in the eligible list, so attribution
-    # surfaces it via the MSG:5003 reason captured during the rip.
-    assert result.titles[1].ok is False
-    assert "Failed to save title 1" in (result.titles[1].error or "")
+    assert result.titles[3].ok is False
+    assert result.titles[3].error == "Failed to save title 1 to file title_t01.mkv"
 
 
 @pytest.mark.asyncio
@@ -1176,10 +1174,10 @@ def test_attribute_outputs_with_no_eligible_indexes_is_empty(tmp_path):
     assert makemkv_rip._attribute_outputs(tmp_path, []) == {}
 
 
-def test_output_files_in_rip_order_skips_files_without_a_title_suffix(tmp_path):
-    for name in ("disc_t01.mkv", "disc_t00.mkv", "stray.mkv", "notes.txt"):
+def test_output_files_by_number_keys_files_by_their_title_suffix_and_skips_the_rest(tmp_path):
+    for name in ("disc_t02.mkv", "disc_t00.mkv", "stray.mkv", "notes.txt"):
         (tmp_path / name).write_bytes(b"x")
-    assert makemkv_rip.output_files_in_rip_order(tmp_path) == [tmp_path / "disc_t00.mkv", tmp_path / "disc_t01.mkv"]
+    assert makemkv_rip.output_files_by_number(tmp_path) == {0: tmp_path / "disc_t00.mkv", 2: tmp_path / "disc_t02.mkv"}
 
 
 def _state_with_reasons(**reasons: str | None) -> makemkv_stream.ParserState:

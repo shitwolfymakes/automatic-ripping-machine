@@ -14,9 +14,8 @@ from arm_ripper.drive_ready import ReadyOutcome, wait_until_readable
 from arm_ripper.rip.disc_progress import DiscProgress
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.makemkv_rip import (
-    OUTPUT_FILE_RE,
     RipDiscResult,
-    output_files_in_rip_order,
+    output_files_by_number,
     rip_disc,
 )
 from arm_ripper.rip.makemkv_settle import suspect_output
@@ -64,8 +63,8 @@ def _eligible_source_indexes(track_by_index: dict[int, TrackView], min_length_se
     # Eligible source indexes — those whose scan duration meets `--minlength`,
     # sorted ascending. MakeMKV's `mkv all` output files carry an
     # output-position suffix (`_t00`, `_t01`, ...) rather than the
-    # source title index, so we pair this list positionally with the
-    # files post-rip to get attribution back. Tracks with no known
+    # source title index, so the file numbered NN post-rip belongs to
+    # this list's entry NN. Tracks with no known
     # duration (rare — scan didn't find one) are treated as
     # eligible to avoid dropping them silently; if MakeMKV skips them,
     # they fall through to "produced no .mkv" downstream.
@@ -86,10 +85,10 @@ def _no_output_error(title_idx: int, track: TrackView, min_length_seconds: int, 
 
 
 def _finished_file(output_dir: Path, title_idx: int, position: int) -> tuple[Path, int] | None:
-    """The file MakeMKV wrote at this output position and its size; None, after logging why, when it isn't on disk
-    yet or can't be stat'ed."""
-    files = output_files_in_rip_order(output_dir)
-    if position >= len(files):
+    """The file MakeMKV numbered with this output position (`_tNN`) and its size; None, after logging why, when it
+    isn't on disk yet or can't be stat'ed."""
+    file_path = output_files_by_number(output_dir).get(position)
+    if file_path is None:
         # File not on disk yet — defer to the post-rip loop. Should
         # be rare: MakeMKV finalises before emitting the next PRGC.
         logger.debug(
@@ -98,7 +97,6 @@ def _finished_file(output_dir: Path, title_idx: int, position: int) -> tuple[Pat
             position,
         )
         return None
-    file_path = files[position]
     try:
         size = file_path.stat().st_size
     except OSError as exc:
@@ -635,7 +633,6 @@ def _delete_skipped_outputs(output_dir: Path, eligible_source_indexes: list[int]
     if not skipped:
         return
     positions = {pos for pos, idx in enumerate(eligible_source_indexes) if idx in skipped}
-    for f in output_dir.glob("*.mkv"):
-        m = OUTPUT_FILE_RE.search(f.name)
-        if m and int(m.group(1)) in positions:
+    for number, f in output_files_by_number(output_dir).items():
+        if number in positions:
             f.unlink(missing_ok=True)

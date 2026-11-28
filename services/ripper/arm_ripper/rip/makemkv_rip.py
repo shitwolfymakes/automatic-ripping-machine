@@ -15,12 +15,12 @@ Per-title attribution is reconstructed from the robot stream:
     #N" milestone never fires in this mode).
   - PRGV gives [0..1] fractional progress; its disc-overall `total/max`
     drives `on_disc_progress` for the whole save phase.
-  - MSG:5003 lines tell us a title failed (with reason). We capture the
-    title index from the args.
-  - Post-exit, we walk `output_dir` for `title_tNN.mkv` files: a file
-    that exists for an attempted title means success; an attempted
-    title with no file means failure (reason from MSG:5003 if any,
-    otherwise "no .mkv produced").
+  - MSG:5003 lines tell us a title failed (with reason). Its "title N"
+    is the same output number as the `_tNN.mkv` suffix.
+  - Post-exit, we walk `output_dir` for `title_tNN.mkv` files: the file
+    numbered NN belongs to `eligible_source_indexes[NN]` and means
+    success; an attempted title with no file means failure (reason from
+    MSG:5003 if any, otherwise "no .mkv produced").
 
 Tracks that were *not* attempted by makemkvcon (below `--minlength`)
 never appear in the result map; the dispatcher decides what to do
@@ -53,9 +53,9 @@ logger = logging.getLogger("arm_ripper.rip.makemkv")
 OUTPUT_FILE_RE = re.compile(r"_t(\d+)\.mkv$", re.IGNORECASE)
 
 
-def output_files_in_rip_order(output_dir: Path) -> list[Path]:
-    """Return the `.mkv` files MakeMKV produced, sorted by their `_tNN`
-    suffix (the per-rip output index, ascending).
+def output_files_by_number(output_dir: Path) -> dict[int, Path]:
+    """Return the `.mkv` files MakeMKV produced, keyed by their `_tNN`
+    suffix (the per-rip output number).
 
     MakeMKV in `mkv ... all <outdir>` mode writes files named
     `<volume_label>_tNN.mkv` (or `<custom_template>_tNN.mkv` if the
@@ -68,14 +68,12 @@ def output_files_in_rip_order(output_dir: Path) -> list[Path]:
     Files without a parseable `_tNN.mkv` suffix (legacy strays, partial
     writes from a crashed earlier run, etc.) are skipped.
     """
-    pairs: list[tuple[int, Path]] = []
+    files: dict[int, Path] = {}
     for f in output_dir.glob("*.mkv"):
         m = OUTPUT_FILE_RE.search(f.name)
-        if not m:
-            continue
-        pairs.append((int(m.group(1)), f))
-    pairs.sort(key=lambda p: p[0])
-    return [p for _, p in pairs]
+        if m:
+            files[int(m.group(1))] = f
+    return files
 
 
 @dataclass
@@ -126,23 +124,18 @@ def _mkv_title_command(device_path: str, output_dir: Path, title: int, minlength
 
 
 def _attribute_outputs(output_dir: Path, eligible: list[int]) -> dict[int, RipResult]:
-    """Pair each eligible source index with the output file in its rip position.
+    """Credit each eligible source index with the output file numbered by its rip position (`_tNN`).
 
-    Files past the eligible list stay unclaimed.
+    An eligible title without its file gets no entry; files numbered past the eligible list stay unclaimed
+    (stragglers MakeMKV picked up that we didn't expect) and remain on disk for inspection.
     """
-    # Attribute output files to source title indexes.
-    #
-    # MakeMKV's `mkv all` mode is opaque per-title — the stream emits
-    # only overall PRGT/MSG (5014 start, 5005/5036 summary). We get
-    # back to per-title outcomes by pairing the eligible-source list
-    # we were given with the output files in rip order. Files past
-    # the eligible list are stragglers (e.g. user lowered minlength
-    # mid-disc, MakeMKV picked up extras we didn't expect) and we
-    # simply don't claim them — they remain on disk for inspection.
     titles_out: dict[int, RipResult] = {}
-    output_files = output_files_in_rip_order(output_dir)
+    output_files = output_files_by_number(output_dir)
 
-    for source_idx, file_path in zip(eligible, output_files):
+    for position, source_idx in enumerate(eligible):
+        file_path = output_files.get(position)
+        if file_path is None:
+            continue
         size = file_path.stat().st_size
         titles_out[source_idx] = RipResult(
             ok=True,
@@ -158,11 +151,7 @@ def _failed_titles(state: ParserState, eligible: list[int], ripped: dict[int, Ri
     A captured MSG:5003 reason comes first, then a generic "produced no .mkv" for each eligible title left over.
     """
     failed: dict[int, RipResult] = {}
-    # If MSG:5003 captured a per-title failure reason and we didn't
-    # produce a file for it (because the eligible list and files
-    # ran out at different points), surface that reason via a
-    # FAILED entry. Cheap belt-and-braces — most of the time
-    # state.titles is empty in `mkv all` mode.
+    # A title MSG:5003 named, with no file, fails with that reason.
     for title_idx, ts in state.titles.items():
         if title_idx in ripped:
             continue
@@ -250,7 +239,7 @@ async def rip_disc(
     eligible = eligible_source_indexes or []
     watch = RunWatch(
         output_dir=output_dir,
-        outputs=lambda: output_files_in_rip_order(output_dir),
+        outputs=lambda: [path for _, path in sorted(output_files_by_number(output_dir).items())],
         expected_files=len(eligible),
         end_on_completion=end_on_completion and bool(eligible),
     )
