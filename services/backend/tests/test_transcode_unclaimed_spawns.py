@@ -16,7 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_task
 from arm_backend.ws import WSHub
 from arm_common import GpuStatus, GpuVendor, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
@@ -299,7 +299,42 @@ async def test_a_failing_recovery_is_logged_and_does_not_abort_the_tick(monkeypa
     monkeypatch.setattr(dispatcher_mod, "release_gpu_for_task", _boom)
 
     assert await disp.sweep_unclaimed_spawns(db) == 1
-    # Forgotten, not retried every tick: the next spawn pass handles the task.
+    # Still tracked: the next tick's sweep retries the recovery.
+    assert set(disp._awaiting_claim) == {"txt_1"}
+
+
+async def test_a_recovery_that_failed_once_is_retried_until_the_gpu_is_freed(monkeypatch: Any) -> None:
+    """A failed recovery rolls back its GPU release; the spawn pass cannot
+    respawn a task whose GPU is still BUSY, so only the sweep can free it."""
+    import arm_backend.transcode_dispatcher as dispatcher_mod
+
+    db = _nvenc_db()
+    docker = MagicMock()
+    docker.containers.list.return_value = []
+    disp, clock = _dispatcher(db, docker)
+    await disp.spawn_pending(db)
+    real_release = dispatcher_mod.release_gpu_for_task
+    releases: list[str] = []
+
+    async def _fails_once(session: Any, task_id: str) -> None:
+        releases.append(task_id)
+        if len(releases) == 1:
+            raise RuntimeError("release failed")
+        await real_release(session, task_id)
+
+    monkeypatch.setattr(dispatcher_mod, "release_gpu_for_task", _fails_once)
+    clock.now += _STALE + 1
+    await disp.sweep_unclaimed_spawns(db)
+    for _ in range(20):
+        clock.now += _STALE + 1
+        await disp.sweep_unclaimed_spawns(db)
+        await disp.spawn_pending(db)
+
+    gpu = db.rows["gpus"][0]
+    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
+    task = db.rows["transcode_tasks"][0]
+    assert (task.status, task.attempts) == (TranscodeTaskStatus.FAILED, 3)  # ARM_TRANSCODE_MAX_ATTEMPTS
+    assert _spawned_ids(docker) == ["txt_1"] * 3
     assert disp._awaiting_claim == {}
 
 
@@ -371,3 +406,50 @@ def test_stopping_containers_without_a_docker_client_is_a_no_op() -> None:
     disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), None, WSHub())
 
     disp._stop_task_containers("txt_1")
+
+
+def test_stopping_labelled_containers_stops_each_and_returns_their_ids() -> None:
+    docker = MagicMock()
+    first, second = MagicMock(id="c1"), MagicMock(id="c2")
+    docker.containers.list.return_value = [first, second]
+    disp, _ = _dispatcher(FakeSession(), docker)
+
+    assert disp._stop_labelled_containers("txt_1") == ["c1", "c2"]
+
+    docker.containers.list.assert_called_once_with(filters={"label": "arm.task_id=txt_1"})
+    first.stop.assert_called_once_with(timeout=5)
+    second.stop.assert_called_once_with(timeout=5)
+
+
+def test_stopping_labelled_containers_raises_what_docker_raises() -> None:
+    docker = MagicMock()
+    docker.containers.list.side_effect = RuntimeError("docker host unreachable")
+    disp, _ = _dispatcher(FakeSession(), docker)
+
+    with pytest.raises(RuntimeError, match="unreachable"):
+        disp._stop_labelled_containers("txt_1")
+
+
+# --- _load_queued_task -----------------------------------------------------------
+
+
+@pytest.mark.parametrize(("lock", "locks"), [(False, 0), (True, 1)])
+async def test_loading_a_queued_task_returns_it_locked_only_when_asked(lock: bool, locks: int) -> None:
+    db = _cpu_db()
+
+    task = await _load_queued_task(db, "txt_1", lock=lock)
+
+    assert task is db.rows["transcode_tasks"][0]
+    assert db.locked.count("transcode_tasks") == locks
+
+
+@pytest.mark.parametrize("status", [TranscodeTaskStatus.IN_PROGRESS, TranscodeTaskStatus.DONE])
+async def test_loading_a_task_that_left_queued_returns_none(status: TranscodeTaskStatus) -> None:
+    db = _cpu_db()
+    db.rows["transcode_tasks"][0].status = status
+
+    assert await _load_queued_task(db, "txt_1", lock=True) is None
+
+
+async def test_loading_a_missing_task_returns_none() -> None:
+    assert await _load_queued_task(_cpu_db(), "txt_missing", lock=False) is None
