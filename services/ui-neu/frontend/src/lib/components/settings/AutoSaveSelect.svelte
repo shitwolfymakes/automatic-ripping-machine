@@ -22,9 +22,9 @@
 </script>
 
 <AutoSaveRow {key} {help}>
-	<FieldLabel for="select-{key}" {label} docsId={`config.${key}`} />
+	<FieldLabel for="auto-save-{key}" {label} docsId={`config.${key}`} />
 	<select
-		id="select-{key}"
+		id="auto-save-{key}"
 		class="field-control auto-save-select"
 		{value}
 		onchange={(e) => onchange((e.target as HTMLSelectElement).value)}

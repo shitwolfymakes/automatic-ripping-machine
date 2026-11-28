@@ -60,10 +60,10 @@ describe('NotificationsSettings', () => {
 
 	it('labels the switch and links it to the notifications settings help', () => {
 		renderComponent(NotificationsSettings, { enabled: false, ontoggle: vi.fn() });
-		expect(document.querySelector('label[for="toggle-notifications_enabled"]')).toHaveTextContent(
+		expect(document.querySelector('label[for="auto-save-notifications_enabled"]')).toHaveTextContent(
 			'Enable notifications'
 		);
-		expect(master()).toHaveAttribute('id', 'toggle-notifications_enabled');
+		expect(master()).toHaveAttribute('id', 'auto-save-notifications_enabled');
 		expect(screen.getByRole('link', { name: 'Docs for Enable notifications (opens in a new tab)' })).toHaveAttribute(
 			'href',
 			'/help/guide/configuring-arm#notifications'
@@ -73,7 +73,7 @@ describe('NotificationsSettings', () => {
 	it('toggles the switch when its label is clicked', async () => {
 		const ontoggle = vi.fn();
 		renderComponent(NotificationsSettings, { enabled: false, ontoggle });
-		await fireEvent.click(document.querySelector('label[for="toggle-notifications_enabled"]') as HTMLElement);
+		await fireEvent.click(document.querySelector('label[for="auto-save-notifications_enabled"]') as HTMLElement);
 		expect(ontoggle).toHaveBeenCalledExactlyOnceWith(true);
 	});
 });

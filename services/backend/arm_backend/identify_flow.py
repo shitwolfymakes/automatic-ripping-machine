@@ -97,7 +97,7 @@ async def _persist_tracks(db: AsyncSession, job: Job, select_tracks: Callable[[R
 
 
 async def _persist_review_tracks(db: AsyncSession, job: Job, scan: ScanResult) -> None:
-    """Persist the scan's titles as Track rows for the timed review gate (§4.3)."""
+    """Persist the scan's titles as Track rows for the timed review gate."""
     await _persist_tracks(db, job, lambda preset: select_tracks_for_review(job.id, scan, preset))
 
 

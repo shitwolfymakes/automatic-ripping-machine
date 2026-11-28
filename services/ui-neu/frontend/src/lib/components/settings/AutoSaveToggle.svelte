@@ -16,6 +16,6 @@
 </script>
 
 <AutoSaveRow {key} {help}>
-	<Toggle id="toggle-{key}" {checked} {label} onchange={ontoggle} />
-	<FieldLabel for="toggle-{key}" {label} docsId={`config.${key}`} />
+	<Toggle id="auto-save-{key}" {checked} {label} onchange={ontoggle} />
+	<FieldLabel for="auto-save-{key}" {label} docsId={`config.${key}`} />
 </AutoSaveRow>
