@@ -53,14 +53,7 @@ class TMDBClient:
         if r.status_code != 200:
             raise LookupError(f"tmdb {endpoint} status={r.status_code}")
 
-        # A 200 with a non-JSON body must surface as the module LookupError (which
-        # the search router catches → degraded-200), not an uncaught ValueError → 500.
-        # Mirrors the json-guard in find_by_imdb_id / get_external_ids.
-        try:
-            body = r.json()
-        except ValueError as e:
-            raise LookupError(f"tmdb {endpoint} returned non-JSON response") from e
-        results: list[dict[str, Any]] = (body.get("results") if isinstance(body, dict) else None) or []
+        results: list[dict[str, Any]] = json_object(r, f"tmdb {endpoint}").get("results") or []
         return results
 
     @staticmethod
@@ -199,12 +192,9 @@ class TMDBClient:
         if r.status_code != 200:
             return {}
         try:
-            body = r.json()
-        except ValueError:
+            return self._id_map(json_object(r, "tmdb external_ids"))
+        except LookupError:
             return {}
-        if not isinstance(body, dict):
-            return {}
-        return self._id_map(body)
 
     async def get_external_ids(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> str | None:
         """The result's IMDb id only (kept for callers that need just that)."""
