@@ -16,7 +16,8 @@
 		bulkResultFeedback,
 		cleanupFeedback,
 		fixedPermissionsMessage,
-		parentFolderLabel
+		parentFolderLabel,
+		rootLabel
 	} from '$lib/files/files';
 	import { cleanupTranscoder } from '$lib/api/maintenance';
 	import BreadcrumbNav from '$lib/components/files/BreadcrumbNav.svelte';
@@ -45,9 +46,7 @@
 	// New folder
 	let creatingFolder = $state(false);
 	// The up row names where it leads; at the top of a root that is the root itself.
-	let currentRootLabel = $derived(
-		browser.roots.find((r) => r.key === browser.current.root)?.label ?? browser.current.root
-	);
+	let currentRootLabel = $derived(rootLabel(browser.roots, browser.current.root));
 	let newFolderName = $state('');
 
 	// Orphan folders modal
@@ -462,7 +461,7 @@
 		color: var(--color-text-muted);
 	}
 	/* The global ring sits outside the element, and .files-page-listing clips
-	   overflow, so a full-width row's ring was cut off: draw it inside. */
+	   overflow, so the ring is drawn inside the row. */
 	.files-page-nav-row:focus-visible {
 		outline: 2px solid var(--color-primary);
 		outline-offset: -2px;
