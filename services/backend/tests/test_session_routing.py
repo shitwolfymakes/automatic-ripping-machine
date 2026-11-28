@@ -133,6 +133,18 @@ async def test_auto_apply_waits_for_an_unidentified_disc() -> None:
 
 
 @pytest.mark.asyncio
+async def test_auto_apply_does_not_wait_for_an_unidentified_cd() -> None:
+    """An unidentified CD is filed under default names (Unknown Artist /
+    Unknown Album, numbered), never its volume label, so auto-apply runs."""
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", flag=True)
+    job = _job()
+    job.disc_type = DiscType.CD
+    job.metadata_json = {"flags": {"unidentified": True}}
+    assert await auto_apply_allowed(db, job) is True  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
 async def test_auto_apply_pending_choice_applies_to_an_unidentified_disc() -> None:
     """The operator's per-rip choice still applies to an unidentified disc."""
     db = FakeSession()
