@@ -180,3 +180,14 @@ it('keeps separate filters for rip and transcode presets, and keeps them across 
 	expect(screen.getByPlaceholderText(/search/i)).toHaveValue('TV');
 	expect(screen.queryByText('Movie Rip')).not.toBeInTheDocument();
 });
+
+it('switches to the other list filters when one instance changes kind', async () => {
+	const r = renderComponent(PresetLibrary, defaultProps({ kind: 'rip' }));
+	await fireEvent.input(screen.getByPlaceholderText(/search/i), { target: { value: 'TV' } });
+	await r.rerender(defaultProps({ kind: 'transcode' }));
+	expect(screen.getByPlaceholderText(/search/i)).toHaveValue('');
+	expect(screen.getByText('H.265 MKV')).toBeInTheDocument();
+	await r.rerender(defaultProps({ kind: 'rip' }));
+	expect(screen.getByPlaceholderText(/search/i)).toHaveValue('TV');
+	expect(screen.queryByText('Movie Rip')).not.toBeInTheDocument();
+});
