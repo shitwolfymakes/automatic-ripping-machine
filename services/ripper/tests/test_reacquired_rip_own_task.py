@@ -2,9 +2,9 @@
 
 `pickup` runs from the heartbeat loop, and `resume_inflight_job` /
 `recover_held_job` from boot recovery (in amain before the heartbeat and poll
-loops start, and in the poll loop on reattach). Run inline, the rip blocked the
-heartbeat loop for its whole length, and `job.abandoned` cancelled whichever
-task had awaited it: the heartbeat loop for good, or amain, exiting the ripper.
+loops start, and in the poll loop on reattach). The rip runs in a task of its
+own, so the caller keeps going while it runs and `job.abandoned` cancels only
+the rip.
 """
 
 import os

@@ -141,10 +141,9 @@ class JobController:
         another pipeline owns the drive.
 
         The callers (the heartbeat loop, and boot recovery from amain or the poll loop) must keep running while the
-        rip does. Run inline in their task, the rip blocked heartbeats for its whole length, and job.abandoned, which
-        cancels the active task, cancelled the caller instead: the heartbeat loop for good, or amain, exiting the
-        ripper. The task is the active one from the moment it is created, so a heartbeat before it first runs neither
-        starts a second pipeline nor misses an abandon of this job. An error ends only the task, logged.
+        rip does. Running `body` in its own task keeps the caller's loop (and its heartbeats) going for the whole rip,
+        and lets job.abandoned cancel only the rip, never the heartbeat loop or amain. The task is the active one from
+        the moment it is created, so a heartbeat before it first runs neither starts a second pipeline nor misses an abandon of this job. An error ends only the task, logged.
         """
         if not self.is_idle():
             logger.info("%s skipped for job_id=%s: controller already busy", what, job_id)
