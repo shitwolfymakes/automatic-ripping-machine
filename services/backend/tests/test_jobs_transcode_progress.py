@@ -587,3 +587,33 @@ def test_list_and_detail_can_delete_follow_the_delete_rule(gpu: bool, can_delete
         detail = client.get(f"/api/jobs/{_QUEUED_JOB}", headers=_auth(token))
     assert listed.json()[0]["actions"]["can_delete"] is can_delete
     assert detail.json()["job"]["actions"]["can_delete"] is can_delete
+
+
+_TWO_APP_JOB = "job_01JZXR7K3M5Q8N4VWA00000050"
+
+
+def test_a_running_task_on_a_jobs_second_application_blocks_delete() -> None:
+    """The views and DELETE gather a job's tasks through every application, not
+    only the first: app1's task is done, app2's is still running."""
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_ripped_job(_TWO_APP_JOB)]
+    db.rows["session_applications"] = [
+        _sa("sap_51", SessionApplicationStatus.DONE),
+        _sa("sap_52", SessionApplicationStatus.RUNNING),
+    ]
+    for sa in db.rows["session_applications"]:
+        sa.job_id = _TWO_APP_JOB
+    db.rows["transcode_tasks"] = [
+        _task("txt_51", "sap_51", TranscodeTaskStatus.DONE, 100),
+        _task("txt_52", "sap_52", TranscodeTaskStatus.IN_PROGRESS, 40),
+    ]
+    app, token = _make_app(db)
+    with TestClient(app) as client:
+        listed = client.get("/api/jobs", headers=_auth(token))
+        detail = client.get(f"/api/jobs/{_TWO_APP_JOB}", headers=_auth(token))
+        deleted = client.delete(f"/api/jobs/{_TWO_APP_JOB}", headers=_auth(token))
+    assert listed.json()[0]["actions"]["can_delete"] is False
+    assert detail.json()["job"]["actions"]["can_delete"] is False
+    assert deleted.status_code == 409
+    assert len(db.rows["jobs"]) == 1
