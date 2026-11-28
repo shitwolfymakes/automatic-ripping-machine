@@ -38,6 +38,10 @@ _NO_OUTPUTS_DETAIL = (
     "media_type/track routing); the application stays parked"
 )
 
+# Drain outcomes that keep the operator's pre-rip application as this disc's
+# choice: promoted now, or held until transcoding is switched back on.
+_OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset({None, "transcode_disabled"})
+
 
 class ResolveFanOutOutcome(NamedTuple):
     """One waiting_identify application's outcome from resolve's fan-out pass.
@@ -239,16 +243,17 @@ async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOu
     placeholder gains its identity. Never raises; returns the drain's
     outcomes so resolve can report them.
 
-    If the drain promoted at least one parked application to
-    QUEUED-with-tasks, that IS the operator's explicit choice winning — skip
-    the drive-default auto-apply entirely rather than also queueing it
-    alongside. Without this, a disc with both a parked session (explicit,
-    pre-rip apply) and a drive default (auto_transcode_on_idle) would fan
-    out tasks for both, even though a promoted parked application already
-    represents a deliberate operator decision for this disc.
+    An application the operator applied before the rip wins over the drive
+    default, so the auto-apply is skipped when the drain promoted one to
+    QUEUED-with-tasks, or held one only because transcoding is switched off:
+    switching it back on promotes that application
+    (`redrain_parked_applications`), and an auto-apply parked beside it
+    would queue a second encode of the same disc. Without this, a disc with
+    both a parked session (explicit, pre-rip apply) and a drive default
+    (auto_transcode_on_idle) would fan out tasks for both.
     """
     outcomes = await drain_parked_applications_after_rip(db, job, hub)
-    if any(outcome.skipped_reason is None for outcome in outcomes):
+    if any(outcome.skipped_reason in _OPERATOR_CHOICE_STANDS for outcome in outcomes):
         return outcomes
     await maybe_auto_apply_session(db, job, hub)
     return outcomes
