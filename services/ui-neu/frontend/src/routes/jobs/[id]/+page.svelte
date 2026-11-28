@@ -23,7 +23,7 @@
 	import { railRipProgress } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { wsClient } from '$lib/api/ws';
-	import { identitySuggestionOf } from '$lib/jobs/review';
+	import { identitySuggestionOf, isCdMusicBrainzMiss } from '$lib/jobs/review';
 	import { failureReasonOf } from '$lib/jobs/failure';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
 	import { isLive } from '$lib/jobs/status-groups';
@@ -203,7 +203,7 @@
 				{/if}
 
 				<!-- A CD MusicBrainz missed rips unidentified; its files are named when the rip is applied. -->
-				{#if jobDetail.isCdDisc && job.metadata_json?.flags?.unidentified === true}
+				{#if isCdMusicBrainzMiss(job)}
 					<div class="job-detail-suggestion">
 						<div class="alert alert-info" data-testid="cd-unidentified-note">
 							<p class="alert-title flex items-center gap-2"><Glyph name="info" />CD not found in MusicBrainz</p>
