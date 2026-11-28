@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -22,6 +23,7 @@ from arm_backend.ripper_manager import (
     ReconcileSummary,
     RipperManager,
     RipperManagerError,
+    container_started_at,
 )
 from arm_common import Drive, DriveKind, DriveLifecycle, DriveSourceKind, DriveStatus
 
@@ -74,12 +76,18 @@ def _drive(
     )
 
 
+# docker's RFC 3339 form: nanoseconds, UTC "Z".
+_STARTED_AT_RAW = "2026-11-27T08:00:00.123456789Z"
+_STARTED_AT = datetime(2026, 11, 27, 8, 0, 0, 123456, tzinfo=UTC)
+
+
 def _container(drive_id: str, status: str = "running", name: str = "arm-ripper-x") -> MagicMock:
     c = MagicMock()
     c.status = status
     c.name = name
     c.labels = {DOCKER_LABEL_KEY: drive_id}
     c.image.id = "sha256:same"
+    c.attrs = {"State": {"StartedAt": _STARTED_AT_RAW}}
     return c
 
 
@@ -391,7 +399,7 @@ def test_reconcile_creates_adopts_restarts_and_removes_orphans() -> None:
     summary = m.reconcile(drives)
     assert summary == ReconcileSummary(
         created=["drv_new"],
-        adopted=["drv_running"],
+        adopted={"drv_running": _STARTED_AT},
         restarted=["drv_exited"],
         orphans_removed=["drv_orphan"],
         failed={},
@@ -434,7 +442,7 @@ def test_reconcile_recreates_an_idle_container_on_a_stale_image() -> None:
     client.containers.list.return_value = [stale]
     client.containers.run.return_value = _container("drv_a", name="arm-ripper-a")
     summary = m.reconcile([_drive("drv_a", serial="A")])
-    assert summary.recreated == ["drv_a"] and summary.adopted == [] and summary.failed == {}
+    assert summary.recreated == ["drv_a"] and summary.adopted == {} and summary.failed == {}
     stale.stop.assert_called_once()
     stale.remove.assert_called_once()
     client.containers.run.assert_called_once()
@@ -447,10 +455,37 @@ def test_reconcile_records_a_failure_when_recreating_a_stale_container_fails() -
     client.containers.list.return_value = [stale]
     client.containers.run.side_effect = docker.errors.ImageNotFound("nope")
     summary = m.reconcile([_drive("drv_a", serial="A")])
-    assert summary.recreated == [] and summary.adopted == []
+    assert summary.recreated == [] and summary.adopted == {}
     assert "nope" in summary.failed["drv_a"]
     stale.stop.assert_called_once()
     stale.remove.assert_called_once()
+
+
+def test_reconcile_adopts_the_winner_of_a_name_race_with_no_known_start_time() -> None:
+    """A drive with no container at list time whose create loses a 409 race
+    is adopted from the re-list; its start time is unknown (None)."""
+    m, client = _manager()
+    winner = _container("drv_a")
+    conflict = docker.errors.APIError("Conflict", response=MagicMock(status_code=409))
+    client.containers.list.side_effect = [[], [winner]]
+    client.containers.run.side_effect = conflict
+    summary = m.reconcile([_drive("drv_a", serial="A")])
+    assert summary.adopted == {"drv_a": None}
+
+
+def test_container_started_at_parses_dockers_nanosecond_utc_timestamp() -> None:
+    assert container_started_at(_container("drv_a")) == _STARTED_AT
+
+
+def test_container_started_at_is_none_without_a_container() -> None:
+    assert container_started_at(None) is None
+
+
+@pytest.mark.parametrize("attrs", [{}, {"State": None}, {"State": {}}, {"State": {"StartedAt": "not a time"}}])
+def test_container_started_at_is_none_when_docker_does_not_say(attrs: dict[str, Any]) -> None:
+    c = _container("drv_a")
+    c.attrs = attrs
+    assert container_started_at(c) is None
 
 
 def test_reconcile_adopts_a_stale_image_while_the_drive_is_ripping(caplog) -> None:
@@ -460,7 +495,7 @@ def test_reconcile_adopts_a_stale_image_while_the_drive_is_ripping(caplog) -> No
     client.containers.list.return_value = [stale]
     with caplog.at_level(logging.INFO, logger="arm_backend.ripper_manager"):
         summary = m.reconcile([_drive("drv_a", serial="A")], busy=frozenset({"drv_a"}))
-    assert summary.adopted == ["drv_a"] and summary.recreated == []
+    assert summary.adopted == {"drv_a": _STARTED_AT} and summary.recreated == []
     stale.remove.assert_not_called()
     assert "stale image" in caplog.text and "drv_a" in caplog.text
 
@@ -471,7 +506,7 @@ def test_reconcile_keeps_a_current_image() -> None:
     running = _current(m, _with_image(_container("drv_a"), "sha256:same"), _drive("drv_a", serial="A"))
     client.containers.list.return_value = [running]
     summary = m.reconcile([_drive("drv_a", serial="A")])
-    assert summary.adopted == ["drv_a"] and summary.recreated == []
+    assert summary.adopted == {"drv_a": _STARTED_AT} and summary.recreated == []
     client.containers.run.assert_not_called()
 
 
@@ -482,7 +517,7 @@ def test_reconcile_does_not_recreate_when_the_image_lookup_fails(caplog) -> None
     client.containers.list.return_value = [running]
     with caplog.at_level(logging.WARNING, logger="arm_backend.ripper_manager"):
         summary = m.reconcile([_drive("drv_a", serial="A")])
-    assert summary.adopted == ["drv_a"]
+    assert summary.adopted == {"drv_a": _STARTED_AT}
     assert "cannot compare image" in caplog.text
 
 
@@ -503,7 +538,7 @@ def test_reconcile_recreates_an_idle_container_whose_spec_drifted(caplog) -> Non
     client.containers.run.return_value = _container("drv_a", name="arm-ripper-a")
     with caplog.at_level(logging.INFO, logger="arm_backend.ripper_manager"):
         summary = m.reconcile([d])
-    assert summary.recreated == ["drv_a"] and summary.adopted == []
+    assert summary.recreated == ["drv_a"] and summary.adopted == {}
     drifted.remove.assert_called_once()
     assert client.containers.run.call_args.kwargs["environment"]["ARM_OPTICAL_SG_MAX"] == "31"
     assert "differs from the current settings" in caplog.text
@@ -526,7 +561,7 @@ def test_reconcile_adopts_a_drifted_spec_while_the_drive_is_ripping(caplog) -> N
     client.containers.list.return_value = [drifted]
     with caplog.at_level(logging.INFO, logger="arm_backend.ripper_manager"):
         summary = m.reconcile([_drive("drv_a", serial="A")], busy=frozenset({"drv_a"}))
-    assert summary.adopted == ["drv_a"] and summary.recreated == []
+    assert summary.adopted == {"drv_a": _STARTED_AT} and summary.recreated == []
     drifted.remove.assert_not_called()
     assert "differs from the current settings" in caplog.text and "ripping" in caplog.text
 

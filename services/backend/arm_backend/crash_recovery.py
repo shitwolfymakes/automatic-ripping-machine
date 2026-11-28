@@ -13,9 +13,12 @@ each through `reset_job_for_recovery`. Used both at backend startup
 
 A backend restart is not a rip crash: the ripper is a separate container
 and keeps ripping. The startup sweep is told which drives' rippers the boot
-reconcile found alive (`should_recover`) and leaves those jobs alone; a job
-whose ripper is gone is the real crash and is reset. `/resume` is the
-ripper itself asking, so it always resets.
+reconcile adopted and when each container started (`should_recover`). A
+job is left alone only when its ripper container has been running since
+before the rip began; a container that is gone, or that started after the
+rip began (a ripper restarted mid-rip only resumes through `/resume`, which
+its boot probe may never reach), is the real crash and the job is reset.
+`/resume` is the ripper itself asking, so it always resets.
 """
 
 from __future__ import annotations
@@ -23,7 +26,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import UTC, datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -80,27 +84,45 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> int:
     return touched
 
 
-def should_recover(job: Job, live_drive_ids: frozenset[str]) -> bool:
-    """Whether a RIPPING job at backend startup is a crashed rip: its drive's
-    ripper container is not running (a live one is still ripping it)."""
-    return job.drive_id not in live_drive_ids
+def _as_utc(moment: datetime) -> datetime:
+    """`moment` as an aware datetime; a naive one (SQLite) is UTC."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
-async def sweep_in_flight_jobs(db_factory: Callable[[], AsyncSession], live_drive_ids: frozenset[str]) -> int:
-    """Run `reset_job_for_recovery` against every RIPPING job whose ripper is
-    gone (`live_drive_ids` are the drives whose ripper the boot reconcile
-    adopted). Single transaction. Returns the number of jobs reset.
+def ripper_predates_rip(container_started_at: datetime | None, rip_started_at: datetime | None) -> bool:
+    """Whether the ripper container has been running since before the rip
+    began. An unknown time on either side answers False."""
+    if container_started_at is None or rip_started_at is None:
+        return False
+    return _as_utc(container_started_at) < _as_utc(rip_started_at)
+
+
+def should_recover(job: Job, adopted: Mapping[str, datetime | None]) -> bool:
+    """Whether a RIPPING job at backend startup is a crashed rip. `adopted`
+    maps each drive whose running ripper the boot reconcile adopted to when
+    that container started. Only a ripper running since before the rip began
+    is still ripping it."""
+    if job.drive_id is None or job.drive_id not in adopted:
+        return True
+    return not ripper_predates_rip(adopted[job.drive_id], job.started_at)
+
+
+async def sweep_in_flight_jobs(db_factory: Callable[[], AsyncSession], adopted: Mapping[str, datetime | None]) -> int:
+    """Run `reset_job_for_recovery` against every RIPPING job that
+    `should_recover` calls crashed (`adopted` is the boot reconcile's adopted
+    drives and their containers' start times). Single transaction. Returns
+    the number of jobs reset.
 
     Accepts a session factory rather than a live session because this is
     called from the FastAPI lifespan, before the request scope exists.
     """
     async with db_factory() as session:
-        return await _sweep(session, live_drive_ids)
+        return await _sweep(session, adopted)
 
 
-async def _sweep(db: AsyncSession, live_drive_ids: frozenset[str]) -> int:
+async def _sweep(db: AsyncSession, adopted: Mapping[str, datetime | None]) -> int:
     ripping = (await db.execute(select(Job).where(col(Job.status) == JobStatus.RIPPING))).scalars().all()
-    jobs = [job for job in ripping if should_recover(job, live_drive_ids)]
+    jobs = [job for job in ripping if should_recover(job, adopted)]
     if not jobs:
         return 0
     for job in jobs:

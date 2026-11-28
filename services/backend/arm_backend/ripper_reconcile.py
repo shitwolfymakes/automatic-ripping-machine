@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import col, select
@@ -19,10 +20,11 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def adopted_drive_ids(summary: ReconcileSummary | None) -> frozenset[str]:
-    """The drives whose ripper container was already running and was adopted;
-    empty when the reconcile could not list the daemon (`None`)."""
-    return frozenset(summary.adopted) if summary is not None else frozenset()
+def adopted_ripper_starts(summary: ReconcileSummary | None) -> dict[str, datetime | None]:
+    """Each drive whose ripper container was already running and was adopted,
+    mapped to when that container started; empty when the reconcile could not
+    list the daemon (`None`)."""
+    return dict(summary.adopted) if summary is not None else {}
 
 
 async def reconcile_enrolled_rippers(

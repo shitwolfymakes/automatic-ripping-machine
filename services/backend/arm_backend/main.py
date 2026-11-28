@@ -35,7 +35,7 @@ from arm_backend.notifications.inbox_listener import InboxListener
 from arm_backend.virtual_drive_lifecycle import run_virtual_drive_watchdog
 from arm_backend import release_check
 from arm_backend.ripper_manager import RipperManager
-from arm_backend.ripper_reconcile import adopted_drive_ids, reconcile_enrolled_rippers
+from arm_backend.ripper_reconcile import adopted_ripper_starts, reconcile_enrolled_rippers
 from arm_backend.routers import (
     gpus as gpus_router,
     encoders as encoders_router,
@@ -187,15 +187,16 @@ class _BackendServices:
         # (DB-authoritative thereafter). Runs before the dispatcher starts.
         await refresh_gpu_inventory(self._app.state.ws_hub)
 
-        # The ripper reconcile comes first: it tells which drives' rippers
-        # survived this restart and are still ripping.
-        live_drive_ids = await self._start_ripper_manager()
+        # The ripper reconcile comes first: it tells which drives' ripper
+        # containers are running and since when.
+        adopted_rippers = await self._start_ripper_manager()
 
-        # Reset every RIPPING job whose ripper is gone: its tracks to queued, and
-        # stamp resumed_from_crash. A job whose ripper is alive is left alone.
-        # Idempotent across boots; no-op when nothing crashed.
+        # Reset every RIPPING job whose ripper is not still ripping it (gone, or
+        # restarted after the rip began): its tracks to queued, and stamp
+        # resumed_from_crash. A job whose ripper has run since before the rip
+        # began is left alone. Idempotent across boots; no-op when nothing crashed.
         await _startup_sweep(
-            lambda: sweep_in_flight_jobs(SessionLocal, live_drive_ids),
+            lambda: sweep_in_flight_jobs(SessionLocal, adopted_rippers),
             "backend startup: resumed %d crashed rip(s)",
             "startup crash-recovery sweep failed: %s",
         )
@@ -371,10 +372,11 @@ class _BackendServices:
         gpu_probe_runner.start_boot_pass()
         return gpu_probe_runner
 
-    async def _start_ripper_manager(self) -> frozenset[str]:
+    async def _start_ripper_manager(self) -> dict[str, datetime | None]:
         """Reconcile the enrolled rippers on the local docker daemon and start
-        the ISO watchdog. Returns the drives whose ripper container was
-        already running and was adopted (empty when there is no reconcile)."""
+        the ISO watchdog. Returns each drive whose ripper container was
+        already running and was adopted, mapped to when that container
+        started (empty when there is no reconcile)."""
         # Ripper manager. Always the LOCAL
         # daemon and always its OWN client: the drives are plugged into this
         # host, whatever ARM_TRANSCODE_DOCKER_HOST says about transcoders, and a
@@ -382,9 +384,9 @@ class _BackendServices:
         # (each has its own connection pool / lifecycle expectations).
         ripper_manager: RipperManager | None = None
         self._iso_watchdog_task = None
-        live_drive_ids: frozenset[str] = frozenset()
+        adopted_rippers: dict[str, datetime | None] = {}
         local_docker = build_docker_client(purpose="ripper manager")
-        if local_docker is not None:  # pragma: no cover — needs a real docker socket; integration tier
+        if local_docker is not None:
             ripper_manager = RipperManager(settings=settings, docker_client=local_docker)
             if not ripper_manager.host_paths_set():
                 # Keep the manager on app.state even though it's disabled: the
@@ -398,7 +400,7 @@ class _BackendServices:
                 # and never respawned. The hub exists by now.
                 try:
                     summary = await reconcile_enrolled_rippers(ripper_manager, SessionLocal, hub=self._app.state.ws_hub)
-                    live_drive_ids = adopted_drive_ids(summary)
+                    adopted_rippers = adopted_ripper_starts(summary)
                 except Exception as exc:
                     logger.exception("startup ripper reconcile failed: %s", exc)
                 # Rip from ISO: retire each virtual drive whose one-shot ripper has exited.
@@ -406,7 +408,7 @@ class _BackendServices:
                     run_virtual_drive_watchdog(SessionLocal, ripper_manager, self._app.state.ws_hub)
                 )
         self._app.state.ripper_manager = ripper_manager
-        return live_drive_ids
+        return adopted_rippers
 
     def _start_notifications(self) -> None:
         """Start the outbound notification dispatcher (Apprise, bash hooks and
@@ -487,7 +489,7 @@ class _BackendServices:
             await self._drive_scanner_task
 
     async def _stop_iso_watchdog(self) -> None:
-        if self._iso_watchdog_task is not None:  # pragma: no cover — only with a real docker socket (see above)
+        if self._iso_watchdog_task is not None:
             self._iso_watchdog_task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
                 await self._iso_watchdog_task
