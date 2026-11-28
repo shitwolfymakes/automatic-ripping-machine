@@ -1,4 +1,5 @@
-"""Unit tests for arm_transcode.api_client.BackendClient: register and cover_art."""
+"""Unit tests for arm_transcode.api_client.BackendClient: register, and
+cover_art against a mocked Backend."""
 
 from __future__ import annotations
 
@@ -67,13 +68,13 @@ async def test_register_sends_no_hash_without_a_baked_schema(
     assert fake.calls[0][1]["schema_hash"] is None
 
 
-def _cover_client(handler: httpx.MockTransport) -> BackendClient:
-    c = BackendClient.__new__(BackendClient)  # skip __init__: it builds a real TLS client
-    c._hostname = "host-1"
-    c._client = httpx.AsyncClient(base_url="https://backend:8443", transport=handler)
-    return c
+def _client(handler: httpx.MockTransport) -> BackendClient:
+    api = BackendClient(base_url="https://backend:8443", service_token="tok", hostname="host1")
+    api._client = httpx.AsyncClient(base_url="https://backend:8443", transport=handler)
+    return api
 
 
+@pytest.mark.asyncio
 async def test_cover_art_returns_the_image_and_its_type() -> None:
     seen: list[str] = []
 
@@ -81,26 +82,28 @@ async def test_cover_art_returns_the_image_and_its_type() -> None:
         seen.append(request.url.path)
         return httpx.Response(200, content=b"JPEG", headers={"content-type": "image/jpeg"})
 
-    c = _cover_client(httpx.MockTransport(handler))
+    api = _client(httpx.MockTransport(handler))
     try:
-        assert await c.cover_art("t1") == (b"JPEG", "image/jpeg")
+        assert await api.cover_art("t1") == (b"JPEG", "image/jpeg")
     finally:
-        await c.close()
+        await api.close()
     assert seen == ["/api/transcoder/tasks/t1/cover-art"]
 
 
+@pytest.mark.asyncio
 async def test_cover_art_none_when_the_track_has_none() -> None:
-    c = _cover_client(httpx.MockTransport(lambda _r: httpx.Response(404, json={"detail": "no cover art"})))
+    api = _client(httpx.MockTransport(lambda _r: httpx.Response(404, json={"detail": "no cover art"})))
     try:
-        assert await c.cover_art("t1") is None
+        assert await api.cover_art("t1") is None
     finally:
-        await c.close()
+        await api.close()
 
 
+@pytest.mark.asyncio
 async def test_cover_art_raises_on_a_backend_error() -> None:
-    c = _cover_client(httpx.MockTransport(lambda _r: httpx.Response(500)))
+    api = _client(httpx.MockTransport(lambda _r: httpx.Response(500)))
     try:
         with pytest.raises(httpx.HTTPStatusError):
-            await c.cover_art("t1")
+            await api.cover_art("t1")
     finally:
-        await c.close()
+        await api.close()
