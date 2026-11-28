@@ -1,5 +1,6 @@
 """Finding and reading the per-job log files under `LOG_DIR/jobs`, capped by
-line and byte limits.
+line and byte limits, and packing named log slices into a zip archive for
+download.
 """
 
 from __future__ import annotations
