@@ -792,11 +792,7 @@ class TranscodeDispatcher:
             await db.rollback()  # drop the row lock before the next recovery's stop
             return
         await release_gpu_for_task(db, task_id)
-        task.attempts = (task.attempts or 0) + 1
-        if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
-            await self._fail_queued_task(db, task, f"{reason} (attempts={task.attempts})")
-            return
-        await db.commit()
+        await self._count_attempt(db, task, reason)
 
     def _stop_task_containers(self, task_id: str) -> None:
         """Stop any container still running for `task_id`; best effort. Blocking."""
@@ -873,14 +869,10 @@ class TranscodeDispatcher:
             logger.warning("transcode spawns held: %s", detail)
             self._probe_hold_logged = (detail, now)
 
-    async def _count_failed_spawn(
-        self, db: AsyncSession, task_id: str, reason: str | None = None, *, spawned: bool = False
-    ) -> None:
+    async def _count_failed_spawn(self, db: AsyncSession, task_id: str) -> None:
         """A spawn that failed although the host probe passed is likely
-        task-specific (a bad mount, a preset the image rejects, a transcoder
-        that never checked in): count it toward ARM_TRANSCODE_MAX_ATTEMPTS so
-        it ends instead of looping. `reason` defaults to the last spawn error;
-        `spawned` marks a container that did start (wording only)."""
+        task-specific (a bad mount, a preset the image rejects): count it
+        toward ARM_TRANSCODE_MAX_ATTEMPTS so it ends instead of looping."""
         task = (
             await db.execute(
                 select(TranscodeTask).where(col(TranscodeTask.id) == task_id).execution_options(populate_existing=True)
@@ -888,16 +880,14 @@ class TranscodeDispatcher:
         ).scalar_one_or_none()
         if task is None or task.status != TranscodeTaskStatus.QUEUED:
             return
-        detail = reason or self.last_spawn_error
+        await self._count_attempt(db, task, f"transcode container could not start: {self.last_spawn_error}")
+
+    async def _count_attempt(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
+        """Count one attempt of a queued task that did not run, failing it for
+        `reason` once it reaches ARM_TRANSCODE_MAX_ATTEMPTS. Commits."""
         task.attempts = (task.attempts or 0) + 1
-        task.last_error = detail
         if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
-            final = (
-                f"{detail} (attempts={task.attempts})"
-                if spawned
-                else f"transcode container could not start (attempts={task.attempts}): {detail}"
-            )
-            await self._fail_queued_task(db, task, final, spawned=spawned)
+            await self._fail_queued_task(db, task, f"{reason} (attempts={task.attempts})")
             return
         await db.commit()
 
