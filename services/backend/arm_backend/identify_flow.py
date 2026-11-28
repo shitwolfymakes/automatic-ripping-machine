@@ -78,11 +78,21 @@ def _video_miss_outcome(job: Job) -> str:
 def _video_miss_title(scan: ScanResult, miss_title: str | None) -> str | None:
     """A missed video disc's title. Its files are named from it, so a miss
     named by its label takes the label as the lookups searched it
-    (underscores as spaces, format noise and a trailing year removed), as
-    the weighted search parses a disc title."""
+    (underscores as spaces, format noise and a trailing year removed), the
+    season and disc markers kept (`THE OFFICE S1 D2`): the weighted search
+    parses the title without them, the person reading the card needs them."""
     if not miss_title or miss_title != scan.volume_label:
         return miss_title
-    return parse_title(miss_title, now_year=datetime.now(timezone.utc).year).core or miss_title
+    parsed = parse_title(miss_title, now_year=datetime.now(timezone.utc).year)
+    markers = [
+        marker
+        for marker in (
+            f"S{parsed.season}" if parsed.season is not None else None,
+            f"D{parsed.disc}" if parsed.disc is not None else None,
+        )
+        if marker
+    ]
+    return " ".join([parsed.core, *markers]) if parsed.core else miss_title
 
 
 # A miss stores at most this many dispatcher attempts (metadata_json.identify_attempts).
@@ -584,6 +594,9 @@ class IdentifyFlow:
     def _log_miss(self, job: Job, outcome: str) -> None:
         """The not-identified line: the weighted search's verdict when it decided the miss, else the lookup attempt
         the miss ended on (a fingerprint or disc-id source, a timeout)."""
+        if self.match is not None and self._is_shortlist():
+            job_events.log_shortlisted(job, self.match, outcome)
+            return
         if self.match is not None and self.match.decision in ("no_match", "shortlist"):
             provider, reason = job_events.weighted_miss_cause(self.match)
         else:

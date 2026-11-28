@@ -4250,10 +4250,10 @@ def test_identify_miss_title_uses_the_bdmt_hint_but_not_the_label_hint() -> None
     bd["volume_label"] = "THE_OFFICE_S1_D2"
     bd["bd_meta"] = {"name": "The Office: Season One"}
     assert _miss(bd) == "The Office: Season One"  # the disc's name as written
-    assert _miss(bd, disc_hint_sources=["label"]) == "THE OFFICE"  # bd_title off: gate
+    assert _miss(bd, disc_hint_sources=["label"]) == "THE OFFICE S1 D2"  # bd_title off: gate
     dvd = _scan_dict()
     dvd["volume_label"] = "THE_OFFICE_S1_D2"
-    assert _miss(dvd) == "THE OFFICE"
+    assert _miss(dvd) == "THE OFFICE S1 D2"
 
 
 def test_identify_miss_title_prefers_release_then_label() -> None:

@@ -115,6 +115,16 @@ def test_one_version_kept_has_no_edition_text() -> None:
     assert path == "Blade Runner (1982)/Blade Runner (1982) - Track 01 - plex-1080p-h-265.mkv"
 
 
+def test_an_edition_typed_on_the_only_kept_track_reaches_the_file_name() -> None:
+    tracks = [
+        _track(0, "00800.mpls", edition="Director's Cut"),
+        _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls", excluded=True),
+    ]
+    assert version_names(tracks, ("00800.mpls",)) == {}
+    (path,) = _paths(tracks, _EDITION_TEMPLATE)
+    assert path == "Blade Runner (1982) - Director's Cut - Track 01.mkv"
+
+
 def test_a_film_with_no_version_set_has_no_edition_text() -> None:
     assert version_names([_track(0, "1")]) == {}
 

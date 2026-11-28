@@ -119,7 +119,7 @@ def test_schema_puts_auto_apply_in_the_defaults_group():
         ["movie", "tv"],
     )
     assert media["enum_labels"] == {"movie": "Movie", "tv": "TV"}
-    assert kept["enum_labels"] == {"all": "All titles", "preset": "Same as the rip preset"}
+    assert kept["enum_labels"] == {"all": "Every film", "preset": "Same as the rip preset"}
     assert media["help"] == (
         "The media type a DVD or Blu-ray that misses identification starts with. "
         "Flip it on the review screen before you start the rip."
@@ -130,7 +130,7 @@ def test_schema_puts_auto_apply_in_the_defaults_group():
         ["all", "preset"],
     )
     assert kept["help"] == (
-        "All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
+        "All keeps every film for you to review (every edition, no duplicate or partial copies). Preset keeps what the routed session's rip preset would "
         "(for example only the main feature)."
     )
     assert "auto_transcode_on_idle" not in [f["key"] for f in by_name["Transcoding"]["fields"]]
