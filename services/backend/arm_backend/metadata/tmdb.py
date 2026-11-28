@@ -163,13 +163,7 @@ class TMDBClient:
             raise LookupError("tmdb miss")
         if r.status_code != 200:
             raise LookupError(f"tmdb status={r.status_code}")
-        try:
-            body = r.json()
-        except ValueError as e:
-            raise LookupError("tmdb malformed response") from e
-        if not isinstance(body, dict):
-            raise LookupError("tmdb malformed response")
-        return body
+        return json_object(r, "tmdb")
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any]) -> None:
