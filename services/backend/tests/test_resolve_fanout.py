@@ -527,6 +527,27 @@ def test_resolve_fan_out_transcode_preset_missing_returns_outcome(signing_key: b
     assert "tpr_x" in (out["error_detail"] or "")
 
 
+def test_resolve_fan_out_rip_preset_missing_returns_outcome(signing_key: bytes, tmp_path: Path) -> None:
+    """A parked application whose rip_preset was deleted out from under it
+    surfaces as `skipped_reason='session_missing'` and stays parked."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    _seed(db)
+    db.rows["rip_presets"] = []
+    app, token = _make_app(signing_key, db, tmp_path, hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    out = r.json()["fan_out"][0]
+    assert out["skipped_reason"] == "session_missing"
+    assert "rpr_x" in (out["error_detail"] or "")
+    assert db.rows["transcode_tasks"] == []
+
+
 def test_resolve_before_rip_keeps_application_parked(signing_key: bytes, tmp_path: Path) -> None:
     """Resolve on a job whose rip has not started yet.
 
