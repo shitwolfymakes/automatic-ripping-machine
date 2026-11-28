@@ -213,20 +213,22 @@ class JobController:
         asyncio.create_task(self.handle_manual_trigger(session_id))
 
     def _on_job_abandoned(self, envelope: WSEnvelope) -> None:
-        """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status."""
+        """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status. The payload's
+        `eject` is the backend's word that the abandoned job is the drive's current job."""
         payload = _command_payload(envelope)
         job_id = payload.get("job_id")
         delete_raw = bool(payload.get("delete_raw"))
+        eject = payload.get("eject") is True
         if not isinstance(job_id, str):
             logger.warning("job.abandoned without job_id payload: %s", payload)
             return
-        self._handle_abandon(job_id, delete_raw=delete_raw)
+        self._handle_abandon(job_id, delete_raw=delete_raw, eject=eject)
         # Also wake any `ResolutionWaiter.await_resolution` waiter — abandoning a parked
         # job needs to unstick the pipeline the same way `identify.resolved`
         # does. The waiter polls and decides based on the new job status.
         self._waiter.wake(job_id)
 
-    def _handle_abandon(self, job_id: str, *, delete_raw: bool) -> None:
+    def _handle_abandon(self, job_id: str, *, delete_raw: bool, eject: bool) -> None:
         """Cancel the active pipeline if it owns this job, optionally wipe
         `/raw/<job_id>/`, then give the disc back. Runs synchronously from
         the WS handler, so the slow parts (the raw-dir wipe and the eject)
@@ -244,21 +246,24 @@ class JobController:
             active.cancel()
         if delete_raw:
             spawn_tracked(raw_dir.wipe_raw_dir(job_id), self._wipe_tasks)
-        if self._abandon_ejects(owns):
+        if self._abandon_ejects(owns, eject):
             self._spawn_eject()
 
-    def _abandon_ejects(self, owns: bool) -> bool:
+    def _abandon_ejects(self, owns: bool, drives_current_job: bool) -> bool:
         """Whether an abandon gives the disc back: "done with this disc, give it back".
 
         The lifecycle's post-rip eject (end of _run_rip) never runs on an abandon exit, so eject here: when this
         job owns the drive's pipeline (ripping or parked; Ejector.eject's EBUSY retries absorb the cancelled
-        makemkvcon's teardown), or when the drive is idle with a disc still seated (pipeline already exited, e.g.
-        after a rip-start abort). A stale abandon while a DIFFERENT job's rip owns the drive must not pop the
-        tray mid-rip.
+        makemkvcon's teardown), or when the backend says the job is the drive's current job and the drive is idle
+        with a disc still seated (pipeline already exited, e.g. after a rip-start abort). Abandoning any other
+        job never ejects: the seated disc belongs to a later job, and a stale abandon while a DIFFERENT job's rip
+        owns the drive must not pop the tray mid-rip.
         """
+        if owns:
+            return True
         active = self._active_task
         idle = active is None or active.done()
-        return owns or (idle and self._disc_seated())
+        return drives_current_job and idle and self._disc_seated()
 
     def _disc_seated(self) -> bool:
         """True when the drive currently reports a seated disc (DISC_OK) —

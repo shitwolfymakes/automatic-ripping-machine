@@ -8,6 +8,8 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from sqlmodel import col, select
+
 from arm_backend.session_drain import cancel_parked_applications
 from arm_common import Job, JobStatus
 
@@ -15,6 +17,28 @@ if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
     from arm_backend.ws import WSHub
+
+
+def is_drives_current_job(job_id: str, newest_job_id: str) -> bool:
+    """Whether the abandoned job is the newest job on its drive, so the disc
+    seated there (if any) is its disc. A later job on the drive means a later
+    disc went in after this one, and that disc is not this job's to eject."""
+    return newest_job_id == job_id
+
+
+async def _newest_job_id_on_drive(db: AsyncSession, drive_id: str) -> str:
+    """The id of the drive's newest job, of any status (ULID ids sort by creation). The
+    job being abandoned is on the drive, so there is always one."""
+    stmt = select(Job).where(col(Job.drive_id) == drive_id).order_by(col(Job.id).desc()).limit(1)
+    newest: Job = (await db.execute(stmt)).scalar_one()
+    return newest.id
+
+
+async def _eject_on_abandon(db: AsyncSession, job: Job) -> bool:
+    """The `eject` flag of the `job.abandoned` command: a job whose drive is gone has no disc to give back."""
+    if job.drive_id is None:
+        return False
+    return is_drives_current_job(job.id, await _newest_job_id_on_drive(db, job.drive_id))
 
 
 async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False) -> None:
@@ -31,6 +55,10 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
     `/raw` mounted; doing the rmtree here would silently no-op. Even when
     there's no active task, the ripper still runs the rmtree against any
     orphaned partial-rip directory.
+
+    `eject` is true only when this job is the drive's current job: an idle
+    ripper gives back a seated disc only on the backend's word that it
+    belongs to the abandoned job.
     """
     job.status = JobStatus.ABANDONED
     db.add(job)
@@ -44,6 +72,7 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
         "drive_id": job.drive_id,
         "status": job.status.value,
         "delete_raw": delete_raw,
+        "eject": await _eject_on_abandon(db, job),
     }
     # Tell the ripper: cancel any active rip on this drive matching the
     # job, optionally rmtree /raw/<id>/. Also wakes a parked

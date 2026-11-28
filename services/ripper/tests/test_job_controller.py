@@ -596,14 +596,16 @@ def eject_spy(monkeypatch):
     return calls
 
 
-def _abandon_envelope() -> WSEnvelope:
+def _abandon_envelope(job_id: str = "job_test", *, eject: bool | None = True) -> WSEnvelope:
+    """A `job.abandoned` command; `eject=None` leaves the flag out of the payload."""
+    flag = {} if eject is None else {"eject": eject}
     return WSEnvelope(
         event_id="evt_abandon",
         event_type="job.abandoned",
         emitted_at=datetime.now(timezone.utc),
         topic="ripper.commands.drv_test",
-        job_id="job_test",
-        payload={"job_id": "job_test", "delete_raw": False},
+        job_id=job_id,
+        payload={"job_id": job_id, "delete_raw": False, **flag},
     )
 
 
@@ -684,26 +686,57 @@ async def test_abandon_during_rip_cancels_and_ejects(stub_scan, eject_spy):
 
 async def test_abandon_idle_drive_with_disc_seated_ejects(eject_spy, monkeypatch):
     """Abandon after the pipeline already exited (e.g. rip-start abort): the
-    idle drive still holds the disc — give it back."""
+    idle drive still holds the drive's current job's disc — give it back."""
     monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.DISC_OK)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == ["/dev/sr0"]
 
 
 async def test_abandon_idle_drive_without_disc_does_not_eject(eject_spy, monkeypatch):
-    """Abandoning an old job from history with an empty drive must not pop
+    """Abandoning the drive's current job with an empty drive must not pop
     the tray."""
     monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.NO_DISC)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == []
+
+
+@pytest.mark.parametrize("eject", [False, None])
+async def test_abandon_of_another_job_leaves_a_seated_disc_in(eject_spy, monkeypatch, eject):
+    """A held disc sits in an idle drive and the operator cancels a different
+    (older) job on the same drive: the backend sends eject=false, and the
+    seated disc stays in. A payload without the flag never ejects either."""
+    monkeypatch.setattr(jc_module, "read_drive_status", lambda _d: jc_module.DriveState.DISC_OK)
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    await controller.on_ws_command(_abandon_envelope("job_other", eject=eject))
+    await asyncio.sleep(0.01)
+
+    assert eject_spy == []
+
+
+async def test_abandon_of_the_parked_job_ejects_even_without_the_flag(stub_scan, eject_spy, monkeypatch):
+    """The controller owning the abandoned job (parked on it) ejects on its
+    own knowledge, whatever the backend flag says."""
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WS_FIRST_WAIT_SECONDS", 5.0)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.05)
+    await controller.on_ws_command(_abandon_envelope(eject=False))
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    await asyncio.sleep(0.01)
+
+    assert eject_spy == ["/dev/sr0"]
 
 
 async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
@@ -714,7 +747,7 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     controller._active_task = other
     controller._active_job_id = "job_other"
 
-    controller._handle_abandon("job_test", delete_raw=False)
+    await controller.on_ws_command(_abandon_envelope(eject=True))
     await asyncio.sleep(0.01)
 
     assert eject_spy == []
@@ -1413,7 +1446,7 @@ async def test_abandon_with_delete_raw_wipes_off_the_event_loop(eject_spy, monke
     monkeypatch.setattr(raw_dir_module.asyncio, "to_thread", spy_to_thread)
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
-    controller._handle_abandon("job_test", delete_raw=True)
+    controller._handle_abandon("job_test", delete_raw=True, eject=False)
     assert raw.exists()  # not deleted inline
     await asyncio.gather(*controller._wipe_tasks)
 
@@ -1428,7 +1461,7 @@ async def test_abandon_wipe_tolerates_missing_and_unremovable_dirs(monkeypatch, 
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
 
     with caplog.at_level(logging.INFO, logger="arm_ripper.raw_dir"):
-        controller._handle_abandon("never_existed", delete_raw=True)
+        controller._handle_abandon("never_existed", delete_raw=True, eject=False)
         await asyncio.gather(*controller._wipe_tasks)
     assert "already absent" in caplog.text
 
@@ -1436,7 +1469,7 @@ async def test_abandon_wipe_tolerates_missing_and_unremovable_dirs(monkeypatch, 
         onexc(os.unlink, str(path), PermissionError("read-only mount"))
 
     monkeypatch.setattr(raw_dir_module.shutil, "rmtree", denied)
-    controller._handle_abandon("job_x", delete_raw=True)
+    controller._handle_abandon("job_x", delete_raw=True, eject=False)
     await asyncio.gather(*controller._wipe_tasks)
     assert "raw-dir cleanup failed" in caplog.text
 
