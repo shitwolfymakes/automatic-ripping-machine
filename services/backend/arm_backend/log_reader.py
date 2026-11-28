@@ -1,5 +1,6 @@
 """Finding and reading the log files under `LOG_DIR` (per-job, legacy
-service, or any one file), capped by line and byte limits.
+service, or any one file), capped by line and byte limits, and packing
+named log slices into a zip archive for download.
 """
 
 from __future__ import annotations
