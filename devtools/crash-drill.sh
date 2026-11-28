@@ -48,7 +48,7 @@ ok()  { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 err() { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
 
 psql_exec() {
-    docker exec -i "${DB_CTR}" psql -U arm -d arm -At -X "$@"
+    docker exec -i "${DB_CTR}" psql -U arm -d arm -At -X -v ON_ERROR_STOP=1 "$@"
 }
 
 # Idempotent cleanup runs on EXIT regardless of success/failure.
@@ -85,8 +85,9 @@ This drill will:
   5. delete the synthetic drive, job + track
 
 The backend WILL be hard-killed. A real ripping job whose ripper
-container is still running is left alone by the sweep, but don't run
-this against a host that's actively ripping a real disc.
+container has been running since before the rip began is left alone
+by the sweep, but don't run this against a host that's actively
+ripping a real disc.
 
 EOF
     read -rp "Continue? [y/N] " reply
