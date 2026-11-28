@@ -44,7 +44,7 @@ def _resumable(disc_type: DiscType, device_path: str, tracks: list[TrackView]) -
     from a real drive, unless every track is a full-disc backup or dump."""
     # A DVD/BD rip whose drive drops off the bus mid-rip stops makemkvcon
     # and resumes on the drive's new node instead of failing every
-    # remaining title (D-133). ISO and folder sources have no bus to drop.
+    # remaining title. ISO and folder sources have no bus to drop.
     return (
         disc_type in (DiscType.DVD, DiscType.BLURAY)
         and not is_file_source(device_path)
@@ -157,7 +157,7 @@ class DiscRip:
         if result.output_path is not None:
             self._kept.add(Path(result.output_path))
         await self._backend.patch_track(track.id, **_done_fields(result))
-        logger.info(
+        logger.debug(
             "track %s done size=%s duration=%s",
             track.id,
             result.size_bytes,
@@ -311,7 +311,7 @@ class DiscRip:
     async def _finish(self) -> None:
         """Report rip-complete, then eject the drive at the node it is on now and give it a moment to settle."""
         completed = await self._backend.rip_complete(self._job_id)
-        logger.info("rip-complete job_id=%s status=%s", self._job_id, completed.status.value)
+        logger.debug("rip-complete job_id=%s status=%s", self._job_id, completed.status.value)
 
         # Eject the node the drive is at NOW — it may have renumbered during
         # the rip (USB replug); the path captured at rip start is a hint only.

@@ -34,10 +34,16 @@ from arm_backend.docker_probe import TtlProbe, probe_backend_url, probe_docker
 from arm_backend.gpu_claim import (
     GpuAssignment,
     assignment_before_device_lookup,
+    assignment_when_only_family_invalid,
     assignment_with_no_candidate,
+    exclude_ffmpeg_engine,
+    exclude_invalid_families,
+    invalid_families_or_failure,
+    issue_messages,
     pick_free_gpu,
     release_gpu_for_task,
 )
+from arm_backend.log_safely import log_safely
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -49,6 +55,7 @@ from arm_backend.transcode_container_spec import (
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.transcode_sweeps import TranscodeSweeps
+from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
 from arm_common import (
     Gpu,
@@ -67,7 +74,11 @@ from arm_common.encoders import (
 )
 
 if TYPE_CHECKING:
+    from arm_backend.handbrake_schema_store import SchemaStore
     from arm_backend.ws.hub import WSHub
+    from arm_common.encoders import EncoderSpec
+    from arm_common.handbrake_schema.types import HandbrakeSchema
+    from arm_common.schemas import SettingIssue
 
 logger = logging.getLogger("arm_backend.transcode_dispatcher")
 
@@ -145,6 +156,7 @@ class _SpawnPass:
                 self._dispatcher._docker is not None,
             )
         await self._db.commit()
+        await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
         return self.spawned
 
     async def _free_encode_slots(self) -> int:
@@ -199,7 +211,7 @@ class _SpawnPass:
 
     async def _job_id_for(self, task: TranscodeTask) -> str | None:
         # Load the owning application once so the spawn log lines carry
-        # job_id for the per-job log view (Phase 12).
+        # job_id for the per-job log view.
         application = (
             await self._db.execute(
                 select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id)
@@ -284,19 +296,19 @@ class _SpawnPass:
         # current and still QUEUED, right before we act on it.
         assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset)
         if assignment.action == "queue":
-            self._log_waiting(task, assignment)
+            await self._log_waiting(task, assignment)
             return
+        self._dispatcher.gpu_waits.resumed(task_id)
         if assignment.action == "fail":
             await self._fail_isolated(task, task_id, str(assignment.reason))
             return
         await self._spawn_claimed_task(task, task_id, assignment)
 
-    def _log_waiting(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
-        logger.info(
-            "transcode task waiting for GPU encoder=%s task_id=%s%s",
-            assignment.encoder.id if assignment.encoder is not None else None,
-            task.id,
-            f" ({assignment.reason})" if assignment.reason else "",
+    async def _log_waiting(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
+        """Log the task's GPU wait the first time it queues for one (see `GpuWaitLog`)."""
+        encoder = assignment.encoder.id if assignment.encoder is not None else None
+        await log_safely(
+            "transcode.waiting", self._dispatcher.gpu_waits.waiting(self._db, task, encoder, assignment.reason)
         )
 
     async def _fail_isolated(self, task: TranscodeTask, task_id: str, reason: str) -> None:
@@ -330,6 +342,7 @@ class _SpawnPass:
             await asyncio.to_thread(self._dispatcher._spawn_container, task, assignment=assignment)
             started = True
             self.spawned += 1
+            self._dispatcher.gpu_waits.spawned(task_id)
             self._dispatcher.last_spawn_error = None
             # Commit this task's GPU claim promptly, per-task, right
             # after its container is confirmed running: a later
@@ -401,9 +414,14 @@ class TranscodeDispatcher:
         docker_client: Any,
         hub: WSHub,
         docker_client_factory: Callable[[], Any] | None = None,
+        *,
+        schema_store: SchemaStore | None = None,
     ) -> None:
         self._settings = settings
         self._db_factory = db_factory
+        # The loaded HandBrake schema the claim checks a preset's settings
+        # against; with none (or none loaded) settings are not checked.
+        self._schema_store = schema_store
         # Every docker call goes through this wrapper, which reopens a dead
         # docker-over-SSH transport (see arm_backend.docker_client) and then
         # drops every cached probe answer made against the dead client.
@@ -456,6 +474,9 @@ class TranscodeDispatcher:
         # querying live; it is only ever stale for the window between a GPU
         # being enabled and the next tick or claim.
         self._enabled_gpu_vendors: set[GpuVendor] = set()
+        # Tasks logged as waiting for a GPU: each wait logs once on entry and
+        # once when the task spawns, fails or leaves the queue.
+        self.gpu_waits = GpuWaitLog()
 
     @property
     def docker_client(self) -> HealingDockerClient | None:
@@ -618,15 +639,45 @@ class TranscodeDispatcher:
         - otherwise no eligible device: `any_<codec>` falls back to
           `cpu_<codec>`; a vendor-pinned encoder fails the task.
         - an encoder id missing from the catalog fails the task.
+        - with a schema loaded and a preset carrying HandBrake settings, the
+          families those settings make invalid are skipped under `any_<codec>`
+          (other devices, then CPU; the task fails only when none is valid)
+          and fail a single-family encoder; an unknown base preset fails the
+          task. A preset carrying HandBrake settings never claims a VAAPI
+          device (ffmpeg engine), schema or not.
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
         a device in `probing_gpu_ids` is never claimed.
         """
         decided = assignment_before_device_lookup(preset)
+        if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
+            return decided
+        assert preset is not None  # a no-preset claim is always decided above
+        invalid = invalid_families_or_failure(self._current_schema(), preset)
+        if isinstance(invalid, GpuAssignment):
+            return invalid
+        blocked = assignment_when_only_family_invalid(decided, invalid)
+        if blocked is not None:
+            return blocked
         if isinstance(decided, GpuAssignment):
             return decided
-        assert preset is not None  # a spec is only returned for a real preset
-        spec = decided
+        assignment = await self._claim_device(db, task, preset, decided, invalid)
+        self._log_skipped_families(task, invalid, assignment)
+        return assignment
+
+    def _current_schema(self) -> HandbrakeSchema | None:
+        return self._schema_store.current() if self._schema_store is not None else None
+
+    async def _claim_device(
+        self,
+        db: AsyncSession,
+        task: TranscodeTask,
+        preset: TranscodePreset,
+        spec: EncoderSpec,
+        invalid: dict[str, list[SettingIssue]],
+    ) -> GpuAssignment:
+        """Claim the best free device that can run `spec` for this preset,
+        or decide what to do when none can (`assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
@@ -637,12 +688,13 @@ class TranscodeDispatcher:
         # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
         # refused at create time).
         all_gpus = [g for g in all_gpus if vendor_supports_container(g.vendor, preset.container)]
+        all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
         eligible = [
             g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
         ]
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe)
+            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
         gpu = pick_free_gpu(candidates)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
@@ -652,22 +704,45 @@ class TranscodeDispatcher:
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
 
+    def _exclude_for_settings(
+        self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
+    ) -> list[Gpu]:
+        """Drop the devices the preset's HandBrake settings rule out: the
+        ffmpeg VAAPI engine whenever it has settings, schema or not, and
+        the families the claim-time check found invalid (`invalid` is
+        empty without a loaded schema)."""
+        return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
+
+    def _log_skipped_families(
+        self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
+    ) -> None:
+        """Log each family the preset's settings ruled out, once for the
+        claim that spawns the task (a queued claim repeats every tick; a
+        failed one carries every family in its reason)."""
+        if assignment.action != "spawn":
+            return
+        for family, issues in invalid.items():
+            logger.info("skipping %s for task %s: %s", family, task.id, issue_messages(issues))
+
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
-        `task.failed`, settle its session application, and commit."""
-        from arm_backend.transcode_apply import emit_task_failed, settle_session_application
+        `task.failed`, settle its session application, commit, then log
+        `transcode.failed` and any `session.completed` to the job log."""
+        from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
         task.status = TranscodeTaskStatus.FAILED
         task.last_error = reason
-        logger.error("transcode task failed before spawn task_id=%s: %s", task.id, reason)
+        logger.debug("transcode task failed before spawn task_id=%s: %s", task.id, reason)
         await emit_task_failed(self._hub, db, task)
         application = (
             await db.execute(
                 select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id)
             )
         ).scalar_one()
-        await settle_session_application(db, self._hub, application)
+        outcome = await settle_session_application(db, self._hub, application)
         await db.commit()
+        await log_safely("transcode.failed", announce_failed(db, task, reason))
+        await log_session_settled(db, application, outcome)
 
     def host_paths_set(self) -> bool:
         return bool(
@@ -762,7 +837,7 @@ class TranscodeDispatcher:
         # A dead ssh transport is rebuilt and the run retried once by the
         # client; a second failure propagates into spawn_pending's handling.
         container = self._docker_client.containers.run(**run_kwargs)
-        logger.info(
+        logger.debug(
             "transcode spawned task_id=%s container=%s image=%s gpu=%s",
             task.id,
             hostname,

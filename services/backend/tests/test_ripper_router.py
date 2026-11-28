@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -52,6 +52,7 @@ from arm_common.enums import IdentificationMode, OutputMode, TrackKind, TrackSel
 from arm_common.models import Track
 
 from tests._fakes import FakeSession
+from tests._logs import LineCapture
 
 _HOSTNAME = "ripper-host"
 _SERVICE_AUTH = {"Authorization": "Bearer tok-service"}
@@ -283,7 +284,7 @@ def test_get_config_missing_singleton_500() -> None:
     assert "config singleton missing" in r.json()["detail"]
 
 
-# --- /register (keyed on drive_id — spec §1, Plan 3) ---------------------------
+# --- /register (keyed on drive_id) ---------------------------
 
 _BY_ID = "usb-PIONEER_BD-RW_BDR-S12JX_AAAABBBB000E-0:0"
 
@@ -344,7 +345,7 @@ def test_register_refuses_a_drive_that_is_not_enrolled() -> None:
 
 
 def test_register_not_enrolled_refusal_is_logged(caplog: pytest.LogCaptureFixture) -> None:
-    """D2: the not-enrolled 409 is logged at WARNING (the mismatch 409 is
+    """The not-enrolled 409 is logged at WARNING (the mismatch 409 is
     already logged at ERROR by test_register_identity_mismatch...)."""
     db = FakeSession()
     db.rows["drives"] = [_enrolled(lifecycle=DriveLifecycle.DETECTED)]
@@ -376,7 +377,7 @@ def test_register_identity_mismatch_marks_the_row_error() -> None:
         (None, None, True),
         (None, _BY_ID, True),
         (_BY_ID, _BY_ID, True),
-        # D1: the row has a by-id binding — the ripper reporting no binding
+        # The row has a by-id binding — the ripper reporting no binding
         # at all counts as a mismatch, not an "unknown, skip the check" case.
         (_BY_ID, None, False),
     ],
@@ -547,7 +548,7 @@ def test_identify_with_hold_parks_review(signing_key: bytes) -> None:
 
 
 def test_identify_hold_with_pending_session_uses_routed_preset() -> None:
-    """Fix 75-1 regression: a manual trigger (explicit session_id) with
+    """A manual trigger (explicit session_id) with
     hold_for_review on must persist review tracks chosen by the ROUTED
     session's rip preset, not the drive/disc-type default. Before the fix,
     pending_session_id was assigned AFTER _persist_review_tracks ran, so
@@ -610,7 +611,7 @@ def test_identify_hold_with_pending_session_uses_routed_preset() -> None:
 
 
 async def test_persist_review_tracks_is_idempotent() -> None:
-    """Idempotency (audit M1): a title whose Track row already exists (ripper
+    """Idempotency: a title whose Track row already exists (ripper
     re-POSTed identify on the same held disc) is NOT re-inserted."""
     from arm_backend.identify_flow import _persist_review_tracks
     from arm_common import Job as _Job, Track as _Track, TrackKind as _TrackKind
@@ -707,7 +708,7 @@ def test_identify_paused_without_hold_still_409s() -> None:
 
 def test_identify_unidentified_with_hold_does_not_park(signing_key: bytes) -> None:
     """hold_for_review on but identify MISSES (block_on_miss off) -> the synthetic
-    IDENTIFIED-unidentified must NOT park in review (audit H5: gate on genuine
+    IDENTIFIED-unidentified must NOT park in review (gate on genuine
     success, not status==IDENTIFIED)."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -730,7 +731,7 @@ def test_identify_repost_on_held_disc_leaves_tracks_and_claims_alone(monkeypatch
     operator re-enabled a preset-dropped title. The reused job takes the
     already-identified path: no review tracks are persisted again, no preset
     claim is recorded and the resolver does not run, so no duplicate Track
-    rows appear and the operator's choice stands (Review Focus 5). The
+    rows appear and the operator's choice stands. The
     manual-over-preset precedence itself is
     `test_resolve_job_keeps_a_manual_reenable_over_a_preset_drop`."""
 
@@ -792,7 +793,7 @@ def test_identify_repost_on_held_disc_leaves_tracks_and_claims_alone(monkeypatch
 
 @pytest.mark.asyncio
 async def test_resolve_job_keeps_a_manual_reenable_over_a_preset_drop() -> None:
-    """D-088: the precedence the repost test above used to claim. A held disc
+    """The precedence of a manual re-enable over a preset drop. A held disc
     whose preset dropped title 2 and whose operator re-enabled it: resolving
     the stored claims keeps title 2 selected, owned by the manual claim, and
     leaves the preset's choice for title 1 in place."""
@@ -871,7 +872,7 @@ def test_identify_miss_without_block_marks_identified_unidentified() -> None:
     assert r.json()["metadata_json"]["flags"]["unidentified"] is True
 
 
-def test_identify_timeout_records_diagnostic() -> None:
+def test_identify_timeout_records_diagnostic(job_log: LineCapture) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -885,6 +886,9 @@ def test_identify_timeout_records_diagnostic() -> None:
     assert r.status_code == 200
     assert r.json()["status"] == "awaiting_user_id"
     assert r.json()["metadata_json"]["flags"]["dispatch_timeout"] is True
+    [timeout] = job_log.lines(logger_prefix="arm_backend.identify_flow", level="info")
+    assert timeout["msg"] == "identify dispatch_timeout"
+    assert timeout["job_id"] == r.json()["id"]
 
 
 _MISS = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "MY DISC"}
@@ -1035,7 +1039,7 @@ def test_identify_miss_stores_the_exact_and_the_fuzzy_attempts() -> None:
 
 
 class _StageRunner:
-    """Recording fake `EpisodeStageRunner` (Task 8): records every job_id
+    """Recording fake `EpisodeStageRunner`: records every job_id
     `schedule` was called with, without running anything for real."""
 
     def __init__(self) -> None:
@@ -1084,7 +1088,7 @@ def test_identify_movie_does_not_schedule_episode_stage() -> None:
 def test_identify_without_a_stage_runner_configured_skips_scheduling() -> None:
     """No `app.state.episode_stage` (every other test in this module, and
     real routers-under-test elsewhere): the dependency returns None and
-    identify proceeds exactly as before Task 8."""
+    identify proceeds exactly as when no stage runner is configured."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
@@ -1100,7 +1104,7 @@ def test_identify_without_a_stage_runner_configured_skips_scheduling() -> None:
 
 
 def test_identify_without_hold_then_rip_start_schedules_episode_stage() -> None:
-    """C1: with the default config (no review hold) identify creates no Track
+    """With the default config (no review hold) identify creates no Track
     rows, so the stage it schedules sees nothing to match. rip-start is where
     the tracks appear, so rip-start must schedule the stage too."""
     db = FakeSession()
@@ -1219,7 +1223,7 @@ class _FakeStore:
         return self.match
 
 
-def test_identify_thediscdb_match_stamps_map_and_uses_exact_identity() -> None:
+def test_identify_thediscdb_match_stamps_map_and_uses_exact_identity(job_log: LineCapture) -> None:
     """A TheDiscDB content-hash match on a new job: the exact-identity path
     (identify_from_imdb) wins over fuzzy identify, the match is stored as an
     identity_claims source, and it is resolved onto the review Track row
@@ -1248,6 +1252,11 @@ def test_identify_thediscdb_match_stamps_map_and_uses_exact_identity() -> None:
     assert out["metadata_json"]["identity_claims"]["sources"]["thediscdb"]["tracks"]["0"]["role"] == "main"
     assert app.state.thediscdb.called_with == ["2D61282D8DA5EAC2CA87B451BCE9A055"]
     assert dispatcher.identify_from_imdb_calls == ["tt0090557"]
+    [matched] = [
+        line for line in job_log.lines(logger_prefix="arm_backend.identify_flow") if "thediscdb" in line["msg"]
+    ]
+    assert matched["job_id"] == out["id"]
+    assert matched["msg"] == "thediscdb: matched release=2022-criterion-blu-ray"
 
     tracks = [row for row in db.added if type(row).__name__ == "Track"]
     by_ref = {t.source_ref: t for t in tracks}
@@ -1685,7 +1694,7 @@ def test_rip_start_returns_existing_tracks() -> None:
 
 def test_rip_start_existing_tracks_transitions_non_ripping() -> None:
     """Timed-review auto-start: rip-start on a held job whose review tracks were
-    pre-persisted must transition AWAITING_REVIEW -> RIPPING (audit B2), not
+    pre-persisted must transition AWAITING_REVIEW -> RIPPING, not
     return early without transitioning. started_at is stamped (was None)."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -1938,6 +1947,60 @@ def test_update_track_failed_emits_failed() -> None:
     assert any(e["event_type"] == "track.failed" for e in hub.events)
 
 
+def test_update_track_done_logs_track_ripped_once(job_log: LineCapture) -> None:
+    db = FakeSession()
+    track = _track("trk_1", status=TrackStatus.IN_PROGRESS)
+    app = _track_app(db, track)
+    db.rows["tracks"] = [track, _track("trk_2", status=TrackStatus.QUEUED, index=2)]
+    body = {"status": "done", "size_bytes": 43_100_000, "duration_seconds": 244}
+    with TestClient(app) as client:
+        client.patch("/api/ripper/tracks/trk_1", json=body, headers=_OWNER_HEADERS)
+        again = client.patch("/api/ripper/tracks/trk_1", json=body, headers=_OWNER_HEADERS)
+    assert again.status_code == 409
+    (line,) = job_log.lines(event="track.ripped")
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA00000001"
+    assert line["track_id"] == "trk_1"
+    assert line["msg"] == "track 1/2 ripped (41.1 MB, 4:04)"
+    assert set(line["fields"]) == {"track_index", "track_total", "title", "size_bytes", "duration_seconds"}
+
+
+def test_update_track_failed_logs_a_warning(job_log: LineCapture) -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.IN_PROGRESS))
+    with TestClient(app) as client:
+        client.patch(
+            "/api/ripper/tracks/trk_1", json={"status": "failed", "last_error": "boom"}, headers=_OWNER_HEADERS
+        )
+    (line,) = job_log.lines(event="track.failed")
+    assert line["level"] == "warning"
+    assert line["msg"] == "track 1/1 failed: boom"
+
+
+def test_update_track_survives_a_failing_milestone_log(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def _boom(*_a: Any) -> None:
+        raise RuntimeError("label lookup broke")
+
+    monkeypatch.setattr(ripper_router.job_events, "log_track_ripped", _boom)
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.IN_PROGRESS))
+    with caplog.at_level(logging.ERROR), TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["status"] == "done"
+    assert any(rec.exc_info and "label lookup broke" in str(rec.exc_info[1]) for rec in caplog.records)
+
+
+def test_update_track_in_progress_logs_no_track_event(job_log: LineCapture) -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
+    with TestClient(app) as client:
+        client.patch("/api/ripper/tracks/trk_1", json={"status": "in_progress"}, headers=_OWNER_HEADERS)
+    assert job_log.lines(event="track.ripped") == []
+    assert job_log.lines(event="track.failed") == []
+
+
 def test_update_track_bad_to_failed_409() -> None:
     db = FakeSession()
     app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
@@ -2000,6 +2063,33 @@ def test_rip_complete_all_done_ripped(monkeypatch: pytest.MonkeyPatch) -> None:
     assert any(e["event_type"] == "rip.completed" for e in hub.events)
 
 
+def test_rip_complete_logs_rip_completed_with_elapsed(monkeypatch: pytest.MonkeyPatch, job_log: LineCapture) -> None:
+    db = FakeSession()
+    job = _job(status=JobStatus.RIPPING)
+    job.started_at = datetime.now(timezone.utc) - timedelta(seconds=402)
+    db.rows["jobs"] = [job]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE), _track("t2", status=TrackStatus.FAILED, index=2)]
+    r = _rip_complete(db, _Hub(), monkeypatch)
+    assert r.status_code == 200
+    (line,) = job_log.lines(event="rip.completed")
+    assert line["job_id"] == job.id
+    assert line["msg"].startswith("rip complete: 1/2 tracks in 6m")
+    assert line["fields"]["status"] == "ripped_partial"
+    assert line["fields"]["failed"] == 1
+
+
+def test_rip_complete_without_started_at_logs_no_elapsed(monkeypatch: pytest.MonkeyPatch, job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    _rip_complete(db, _Hub(), monkeypatch)
+    (line,) = job_log.lines(event="rip.completed")
+    assert line["msg"] == "rip complete: 1/1 tracks"
+    assert line["fields"]["elapsed_seconds"] is None
+
+
 def test_rip_complete_partial(monkeypatch: pytest.MonkeyPatch) -> None:
     db = FakeSession()
     db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
@@ -2055,7 +2145,7 @@ class _patch_select_tracks:
         ripper_router.select_tracks = self._orig  # type: ignore[assignment]
 
 
-# --- dedupe / reuse (Task 3: identify wires find_reusable_job_for_disc) ------
+# --- dedupe / reuse (identify wires find_reusable_job_for_disc) ------
 
 
 def test_identify_reuses_pre_rip_job_no_duplicate() -> None:
@@ -2292,7 +2382,7 @@ def test_rip_complete_parked_application_with_missing_session_does_not_break(
 
 
 def test_rip_complete_failed_rip_cancels_parked_application(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """D-082: nothing was ripped, so no drain will ever fill the parked
+    """Nothing was ripped, so no drain will ever fill the parked
     application; it is cancelled and no tasks are created."""
     from arm_backend import config as bcfg
 
@@ -2331,7 +2421,7 @@ def test_rip_complete_survives_parked_drain_failure(monkeypatch: pytest.MonkeyPa
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
 
 
-# --- rip-start honours the routed session's rip preset (G-01) ----------------
+# --- rip-start honours the routed session's rip preset ----------------
 
 
 def _session_row(session_id: str = "ses_r", rip_preset_id: str = "rpr_session") -> Session:
@@ -2348,7 +2438,7 @@ def _session_row(session_id: str = "ses_r", rip_preset_id: str = "rpr_session") 
 
 def test_rip_start_uses_pending_session_rip_preset() -> None:
     """A rip started with an explicit session choice rips that session's
-    track shape, not the disc-type default (G-01)."""
+    track shape, not the disc-type default."""
     db = FakeSession()
     db.rows["config"] = [_config()]
     db.rows["drives"] = [_drive()]
@@ -2366,7 +2456,7 @@ def test_rip_start_uses_pending_session_rip_preset() -> None:
 
 
 def test_rip_start_resolves_routed_session_exactly_once() -> None:
-    """Fix 75-8 regression: rip-start must resolve the routed session ONE
+    """Rip-start must resolve the routed session ONE
     time per request (preset choice + min-length override both derive from
     that single resolution), not once per consumer. Before the fix,
     resolve_rip_preset_id_for_job, resolve_rip_preset_for_job, and
@@ -2406,7 +2496,7 @@ def test_rip_start_resolves_routed_session_exactly_once() -> None:
 
 def test_rip_start_uses_drive_default_session_preset_without_auto_flag() -> None:
     """Routing ignores auto_transcode_on_idle: the drive default shapes the
-    rip even when unattended transcoding is off (§5.1)."""
+    rip even when unattended transcoding is off."""
     db = FakeSession()
     db.rows["config"] = [_config()]  # auto_transcode_on_idle=False
     drive = _drive()
@@ -2461,7 +2551,7 @@ def test_rip_start_routed_session_preset_not_seeded_500() -> None:
     assert "not seeded" in r.json()["detail"]
 
 
-# --- rip-complete parks unidentified placeholder rips (G-09) -----------------
+# --- rip-complete parks unidentified placeholder rips -----------------
 
 
 def test_rip_complete_unidentified_parks_awaiting_identify(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -2510,7 +2600,7 @@ def test_rip_complete_partial_unidentified_stays_ripped_partial(
 def test_rip_complete_partial_unidentified_does_not_run_after_rip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Fix 75-3 regression: a RIPPED_PARTIAL placeholder (identify missed,
+    """A RIPPED_PARTIAL placeholder (identify missed,
     block_on_miss=false) must NOT run after_rip. Before the fix the
     unidentified-flag gate only covered the failed==0 (RIPPED) branch, so a
     partial placeholder fell through unconditionally and fanned out
@@ -2545,11 +2635,11 @@ def test_rip_complete_partial_unidentified_does_not_run_after_rip(
     assert not any(e["event_type"] == "session.queued" for e in hub.events)
 
 
-# --- identify records the identified kind + pending session (step 2 / G-03) --
+# --- identify records the identified kind + pending session --
 
 
 def test_identify_sets_media_type_from_kind() -> None:
-    """G-03: the provider's kind (movie/tv/music) lands on jobs.media_type
+    """The provider's kind (movie/tv/music) lands on jobs.media_type
     so routing and the UI can tell a TV disc from a movie."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -2592,7 +2682,7 @@ def test_identify_miss_leaves_media_type_unset() -> None:
 
 
 def test_identify_pending_session_lands_on_column() -> None:
-    """pending_session_id is a job column (step 2 §3.4); identify writes only
+    """pending_session_id is a job column; identify writes only
     the column, never a metadata_json mirror (task 2 drops the mirror)."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -2626,7 +2716,7 @@ def test_identify_writes_no_pending_mirror() -> None:
     assert "pending_session_id" not in job["metadata_json"]
 
 
-# --- identify files provider output under identity/provider_raw (step 2 §3.4)
+# --- identify files provider output under identity/provider_raw
 
 
 def test_identify_writes_identity_and_provider_raw_not_top_level() -> None:
@@ -2744,7 +2834,7 @@ def test_identify_bd_title_beats_label() -> None:
 
 
 def test_identify_disc_hint_sources_excludes_bd_title() -> None:
-    """PR 4: `disc_hint_sources=["label"]` narrows run_disc_hints (and the
+    """`disc_hint_sources=["label"]` narrows run_disc_hints (and the
     hint_title/hint_is_tv read that follows) to label only -- bd_title is
     neither run nor recorded, even on a Blu-ray with BDMT meta."""
     db = FakeSession()
@@ -2802,7 +2892,7 @@ def test_identify_passes_title_hint_is_tv_true_for_season_label() -> None:
 
 
 def test_identify_without_bd_meta_key_still_uses_label() -> None:
-    """Review Focus 3: an old ripper's scan_result has no `bd_meta` key at
+    """An old ripper's scan_result has no `bd_meta` key at
     all (not even null). identify must still run label hints and identify
     exactly as before."""
     db = FakeSession()
@@ -2879,7 +2969,7 @@ def test_identify_awaiting_user_id_still_applies_label_hints() -> None:
 
 
 async def test_resolve_manual_season_beats_label_hint() -> None:
-    """Review Focus 4: a hint-derived season is overridden by an operator
+    """A hint-derived season is overridden by an operator
     resolve, and that manual value survives a later resolve_job re-run."""
     from arm_backend.jwt_utils import issue_access_token
     from arm_backend.routers import jobs as jobs_router
@@ -3204,7 +3294,7 @@ def test_rip_start_job_without_drive_is_not_treated_as_an_iso() -> None:
     assert job.status == JobStatus.IDENTIFIED
 
 
-# --- per-drive auto-rip override (setup spec D1) ---
+# --- per-drive auto-rip override ---
 
 
 @pytest.mark.parametrize(
@@ -3328,7 +3418,7 @@ def test_owner_check_rejects_job_whose_drive_was_deleted() -> None:
 
 
 def test_identify_drops_a_pending_session_that_no_longer_exists(caplog: pytest.LogCaptureFixture) -> None:
-    """D-028: the session chosen at manual trigger was deleted before
+    """The session chosen at manual trigger was deleted before
     identify. Writing its id into the FK column would 500 (and the ripper
     would retry forever); identify drops it with a warning instead."""
     db = FakeSession()
@@ -3345,7 +3435,7 @@ def test_identify_drops_a_pending_session_that_no_longer_exists(caplog: pytest.L
 
 
 def test_identify_thediscdb_exact_walk_receives_the_release_kind() -> None:
-    """D-1: the route passes the TheDiscDB kind so a series id asks the TV sources."""
+    """The route passes the TheDiscDB kind so a series id asks the TV sources."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True, thediscdb_enabled=True)]
@@ -3365,7 +3455,7 @@ def test_identify_thediscdb_exact_walk_receives_the_release_kind() -> None:
 
 
 def test_identify_thediscdb_without_an_imdb_capable_source_uses_the_release() -> None:
-    """D-1: no enabled source offers an IMDb lookup → no online call; the job is
+    """No enabled source offers an IMDb lookup → no online call; the job is
     identified from the release's own title/year/kind with provider thediscdb."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -3518,7 +3608,7 @@ def test_identify_miss_title_uses_the_bdmt_hint_but_not_the_label_hint() -> None
 
 
 def test_identify_miss_title_prefers_release_then_label() -> None:
-    """D-4 miss title: TheDiscDB release title → raw label (with every hint off)."""
+    """Miss title: TheDiscDB release title → raw label (with every hint off)."""
     # 1. Release title beats the raw label when every lookup misses.
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -3702,7 +3792,7 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
         payload={"toc_match": "fuzzy", "toc_candidates": cands},
         provider="musicbrainz",
     )
-    with caplog.at_level(logging.INFO, logger="arm_backend.identify_flow"):
+    with caplog.at_level(logging.INFO, logger="arm_backend.job_events"):
         out = _identify_with(db, result, _scan_dict("cd")).json()
     assert "(several releases fit the track layout)" in caplog.text
     assert "auto-apply off" not in caplog.text
@@ -3720,3 +3810,246 @@ def test_identify_single_fuzzy_cd_hit_is_applied_with_music_auto_apply_on() -> N
     out = _identify_with(db, result, _scan_dict("cd")).json()
     assert out["status"] == "identified" and out["title"] == "Album"
     assert out["metadata_json"].get("identity_suggestion") is None
+
+
+# --- job log context ----------------------------------------------------------
+
+_JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
+
+
+class _LoggingHub(_Hub):
+    """A hub that logs on every emit, so a test sees the context the handler was in."""
+
+    async def emit(self, topic: str, event_type: str, payload: dict[str, Any], **kw: Any) -> None:
+        logging.getLogger("arm_backend.test_hub").info("emitted %s", event_type)
+        await super().emit(topic, event_type, payload, **kw)
+
+
+def _assert_all_in_job_context(job_log: LineCapture, job_id: str) -> None:
+    emitted = job_log.lines(logger_prefix="arm_backend")
+    assert emitted
+    assert {line["job_id"] for line in emitted} == {job_id}
+    assert not [line["msg"] for line in emitted if "job_id=" in line["msg"]]
+
+
+def test_identify_logs_in_the_new_jobs_context_and_emits_resolved(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result.provider = "tmdb"
+    dispatcher = _Dispatcher(
+        result,
+        attempts=[{"source": "tmdb", "step": "title", "kind": "movie", "outcome": "hit", "detail": "Iron Man"}],
+    )
+    with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
+        r = client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+        )
+    job_id = r.json()["id"]
+    assert job_log.lines(logger_prefix="arm_backend.identify_flow") == []
+    [resolved] = job_log.lines(event="identify.resolved")
+    assert resolved["job_id"] == job_id
+    assert resolved["fields"]["provider"] == "tmdb"
+    assert resolved["fields"]["method"] == "title"
+    assert resolved["fields"]["media_type"] == "movie"
+    assert job_log.lines(event="identify.missed") == []
+    assert not any(line["msg"].startswith("identify job_id=") for line in job_log.lines())
+
+
+def test_identify_resolved_without_a_matching_attempt_names_the_release(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result))) as client:
+        client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+        )
+    [resolved] = job_log.lines(event="identify.resolved")
+    assert resolved["fields"]["provider"] == "unknown"
+    assert resolved["fields"]["method"] == "release"
+
+
+def test_identify_miss_emits_missed_with_the_attempt_reason(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    attempts = [
+        {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "MY_DISC"},
+        {
+            "source": "musicbrainz",
+            "step": "disc_id",
+            "kind": "music",
+            "outcome": "miss",
+            "detail": "no release fits the track layout",
+        },
+    ]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(None, attempts=attempts))) as c:
+        r = c.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+        )
+    assert r.json()["status"] == "awaiting_user_id"
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["job_id"] == r.json()["id"]
+    assert missed["fields"] == {"provider": "musicbrainz", "reason": "no release fits the track layout"}
+    assert job_log.lines(event="identify.resolved") == []
+
+
+def test_identify_miss_without_attempts_reports_no_source(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(None))) as client:
+        client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+        )
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["fields"] == {"provider": None, "reason": "no source answered"}
+
+
+def test_identify_miss_unblocked_emits_missed_for_the_placeholder_rip(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=False)]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(None))) as client:
+        r = client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+        )
+    assert r.json()["status"] == "identified"
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["job_id"] == r.json()["id"]
+    assert missed["msg"].endswith("ripping as unidentified")
+
+
+def test_rip_start_logs_in_the_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, meta={"scan_result": _scan_dict()})]
+    db.rows["tracks"] = []
+    db.rows["rip_presets"] = [_movie_preset()]
+    hub = _LoggingHub()
+    with TestClient(_make_app(db, hub=hub)) as client:
+        with _patch_select_tracks([_track("trk_new", status=TrackStatus.QUEUED)]):
+            r = client.post(f"/api/ripper/jobs/{_JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert any(e["event_type"] == "rip.started" for e in hub.events)
+    _assert_all_in_job_context(job_log, _JOB_ID)
+
+
+def test_resume_logs_in_the_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["tracks"] = []
+    db.rows["rip_presets"] = [_movie_preset()]
+    with TestClient(_make_app(db, hub=_LoggingHub())) as client:
+        r = client.post(f"/api/ripper/jobs/{_JOB_ID}/resume", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    _assert_all_in_job_context(job_log, _JOB_ID)
+
+
+def test_recovery_abandon_logs_in_the_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW)]
+    with TestClient(_make_app(db, hub=_LoggingHub())) as client:
+        r = client.post(f"/api/ripper/jobs/{_JOB_ID}/recovery-abandon", headers=_SERVICE_AUTH)
+    assert r.status_code == 200
+    _assert_all_in_job_context(job_log, _JOB_ID)
+
+
+def test_update_track_logs_in_the_job_and_track_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.IN_PROGRESS), hub=_LoggingHub())
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    _assert_all_in_job_context(job_log, _JOB_ID)
+    assert {line["track_id"] for line in job_log.lines(logger_prefix="arm_backend")} == {"trk_1"}
+
+
+def test_rip_complete_logs_in_the_jobs_context(monkeypatch: pytest.MonkeyPatch, job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    r = _rip_complete(db, _LoggingHub(), monkeypatch)
+    assert r.status_code == 200
+    _assert_all_in_job_context(job_log, _JOB_ID)
+
+
+def test_identify_flow_warnings_carry_the_new_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    body = {"drive_id": "drv_x", "scan_result": _scan_dict(), "pending_session_id": "ses_gone"}
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(None))) as client:
+        r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
+    [warning] = job_log.lines(logger_prefix="arm_backend.identify_flow", level="warning")
+    assert warning["job_id"] == r.json()["id"]
+
+
+def test_identify_music_hit_names_the_artist(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    result = MetadataResult(
+        title="The Essential Electric Light Orchestra",
+        year=2011,
+        kind="music",
+        payload={"artist": "Electric Light Orchestra"},
+        provider="musicbrainz",
+    )
+    attempts = [{"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "hit", "detail": "x"}]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result, attempts=attempts))) as client:
+        client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")}, headers=_SERVICE_AUTH
+        )
+    [resolved] = job_log.lines(event="identify.resolved")
+    assert resolved["fields"]["artist"] == "Electric Light Orchestra"
+    assert resolved["msg"] == (
+        "identified: Electric Light Orchestra - The Essential Electric Light Orchestra (2011), MusicBrainz disc ID"
+    )
+
+
+def test_rip_start_leaves_the_info_line_to_the_rippers_rip_started(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, meta={"scan_result": _scan_dict()})]
+    db.rows["tracks"] = []
+    db.rows["rip_presets"] = [_movie_preset()]
+    with TestClient(_make_app(db, hub=_LoggingHub())) as client:
+        with _patch_select_tracks([_track("trk_new", status=TrackStatus.QUEUED)]):
+            r = client.post(f"/api/ripper/jobs/{_JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert not [
+        line for line in job_log.lines(logger_prefix="arm_backend.routers.ripper") if "rip-start" in line["msg"]
+    ]
+
+
+def test_rip_complete_leaves_the_info_line_to_rip_completed(
+    monkeypatch: pytest.MonkeyPatch, job_log: LineCapture
+) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    assert _rip_complete(db, _Hub(), monkeypatch).status_code == 200
+    assert [line["event"] for line in job_log.lines(logger_prefix="arm_backend.routers.ripper")] == []
+    assert len(job_log.lines(event="rip.completed")) == 1
+
+
+def test_rip_complete_survives_a_failing_milestone_log(monkeypatch: pytest.MonkeyPatch, job_log: LineCapture) -> None:
+    def _boom(*_a: Any) -> None:
+        raise RuntimeError("log bug")
+
+    monkeypatch.setattr(ripper_router.job_events, "log_rip_completed", _boom)
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    hub = _Hub()
+    r = _rip_complete(db, hub, monkeypatch)
+    assert r.status_code == 200 and r.json()["status"] == "ripped"
+    assert any(e["event_type"] == "rip.completed" for e in hub.events)
+    assert job_log.lines(level="error")[-1]["msg"] == "could not log the rip.completed milestone"
