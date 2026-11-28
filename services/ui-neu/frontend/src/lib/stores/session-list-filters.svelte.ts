@@ -5,6 +5,7 @@
 import { browser } from '$app/environment';
 import type { MediaType } from '$lib/types/api.gen';
 import type { SourceFilter, TranscodeFilter } from '$lib/sessions/list-filters';
+import { readStorage, removeStorage, writeStorage } from '$lib/utils/safe-storage';
 
 /** The lists that keep their own filters. */
 export type FilterList = 'sessions' | 'rip' | 'transcode';
@@ -29,7 +30,7 @@ function pick<T extends string>(value: unknown, allowed: Set<string>, fallback: 
 function readStored(): Partial<Record<FilterList, Partial<Stored>>> {
 	if (!browser) return {};
 	try {
-		const parsed: unknown = JSON.parse(sessionStorage.getItem(KEY) ?? '{}');
+		const parsed: unknown = JSON.parse(readStorage(KEY, 'session') ?? '{}');
 		return parsed && typeof parsed === 'object' ? parsed : {};
 	} catch {
 		return {};
@@ -96,12 +97,7 @@ const states = Object.fromEntries(LISTS.map((l) => [l, new ListFilterState(initi
 >;
 
 function save(): void {
-	if (!browser) return;
-	try {
-		sessionStorage.setItem(KEY, JSON.stringify(states));
-	} catch {
-		/* storage unavailable: the filters last for this page load */
-	}
+	if (browser) writeStorage(KEY, JSON.stringify(states), 'session');
 }
 
 /** The filters of one list, shared by every mount of that list. */
@@ -112,10 +108,5 @@ export function listFilters(list: FilterList): ListFilterState {
 /** Clears every list's filters and the saved copy (tests, mostly). */
 export function resetListFilters(): void {
 	for (const l of LISTS) states[l].load(undefined);
-	if (!browser) return;
-	try {
-		sessionStorage.removeItem(KEY);
-	} catch {
-		/* storage unavailable */
-	}
+	if (browser) removeStorage(KEY, 'session');
 }
