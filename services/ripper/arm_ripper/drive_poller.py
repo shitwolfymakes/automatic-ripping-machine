@@ -1,5 +1,5 @@
-"""The per-drive poll loop: follow the drive's node across replugs, read its state, report transitions and start the
-pipeline when a disc goes in."""
+"""The per-drive poll loop: follow the drive's node across replugs, read its state, report transitions, start the
+pipeline when a disc goes in and report it when the disc leaves."""
 
 import asyncio
 import logging
@@ -10,7 +10,14 @@ import httpx
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.config import settings
 from arm_ripper.drive_handle import DriveHandle
-from arm_ripper.drive_poll import DriveErrorKind, DriveState, InsertDetector, classify_drive_error, read_drive_status
+from arm_ripper.drive_poll import (
+    DriveErrorKind,
+    DriveState,
+    InsertDetector,
+    RemovalDetector,
+    classify_drive_error,
+    read_drive_status,
+)
 from arm_ripper.drive_resolve import ResolvedDevice, node_port, resolve_drive_device
 from arm_ripper.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 from arm_ripper.job_controller import JobController
@@ -116,7 +123,8 @@ async def _report_node(client: BackendClient, drive_id: str, path: str) -> None:
 
 
 class DrivePoller:
-    """Polls one drive: follows its node, reads its state, reports transitions, starts the pipeline on insert."""
+    """Polls one drive: follows its node, reads its state, reports transitions, starts the pipeline on insert and
+    reports the disc leaving."""
 
     def __init__(self, controller: JobController, handle: DriveHandle, *, client: BackendClient, drive_id: str) -> None:
         self._controller = controller
@@ -124,6 +132,8 @@ class DrivePoller:
         self._client = client
         self._drive_id = drive_id
         self._detector = InsertDetector(not_ready_rearm_polls=settings.ARM_NOT_READY_REARM_POLLS)
+        # The disc leaving is debounced over the same window as the NOT_READY re-arm.
+        self._removal = RemovalDetector(removed_polls=settings.ARM_NOT_READY_REARM_POLLS)
         self._last_state: DriveState | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._last_error_kind: DriveErrorKind | None = None
@@ -159,6 +169,7 @@ class DrivePoller:
                 logger.info("drive state %s -> %s", self._last_state, state)
                 self._last_state = state
 
+            self._report_removal(state)
             self._start_rip_on_insert(state)
 
             await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)
@@ -186,6 +197,11 @@ class DrivePoller:
         """The drive turned up on a new node: log it and report it to the backend."""
         logger.info("drive node moved to %s via %s", resolved.path, resolved.via)
         await _report_node(self._client, self._drive_id, self._handle.current or "")
+
+    def _report_removal(self, state: DriveState) -> None:
+        """Tell the controller the disc has left once the drive has stayed empty past the debounce."""
+        if self._removal.update(state):
+            self._controller.on_disc_removed()
 
     def _start_rip_on_insert(self, state: DriveState) -> None:
         """Feed this reading to the insert detector and start the pipeline on an insert while no earlier one is still

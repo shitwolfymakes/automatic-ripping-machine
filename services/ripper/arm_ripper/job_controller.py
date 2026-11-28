@@ -285,6 +285,14 @@ class JobController:
             return
         self._eject_task = asyncio.create_task(self._ejector.eject(self._device_path))
 
+    def on_disc_removed(self) -> None:
+        """The drive has read empty past the poller's debounce: end a wait parked on the disc that left. A rip in
+        progress is left alone (the rip path handles drive loss itself), and an ISO or disc folder has no tray."""
+        if self._device_path is None or is_file_source(self._device_path):
+            return
+        for job_id in self._waiter.end_for_disc_removal():
+            logger.info("disc removed while job %s waited to rip; ending the wait", job_id)
+
     async def handle_manual_trigger(self, session_id: str | None) -> None:
         """Run the normal scan→identify→rip flow on demand, threading
         `session_id` (if any) into identify so it lands on the Job's
