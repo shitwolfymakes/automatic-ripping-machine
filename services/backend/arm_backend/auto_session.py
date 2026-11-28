@@ -194,6 +194,11 @@ async def job_tracks(db: AsyncSession, job: Job) -> list[Track]:
     )
 
 
+async def load_rip_preset(db: AsyncSession, sess: Session) -> RipPreset | None:
+    """Load the session's rip preset; None means a dangling `sess.rip_preset_id`."""
+    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))).scalar_one_or_none()
+
+
 async def load_transcode_preset(db: AsyncSession, sess: Session) -> TranscodePreset | None:
     """Load the session's transcode preset; None means no preset or a dangling id (see `sess.transcode_preset_id`)."""
     if sess.transcode_preset_id is None:
@@ -426,9 +431,7 @@ async def _apply_session_internal(
             detail=f"job is in status {enum_value_str(job.status)}; cannot apply a session",
         )
 
-    rip_preset = (
-        await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))
-    ).scalar_one_or_none()
+    rip_preset = await load_rip_preset(db, sess)
     if rip_preset is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -442,6 +445,7 @@ async def _apply_session_internal(
         application=None,
         job=job,
         sess=sess,
+        rip_preset=rip_preset,
         transcode_preset=transcode_preset,
         tracks=tracks,
         hub=hub,
@@ -587,11 +591,11 @@ def _media_mismatch_outcome(
     return None
 
 
-async def _no_backup_track_outcome(
-    db: AsyncSession,
+def _no_backup_track_outcome(
     application: SessionApplication | None,
     job: Job,
     sess: Session,
+    rip_preset: RipPreset,
     tracks: list[Track],
     source: ApplySource,
 ) -> ApplySessionOutcome | None:
@@ -606,10 +610,7 @@ async def _no_backup_track_outcome(
     to look for yet. Like a media mismatch it is a hard stop: a passed-in
     parked application is returned untouched.
     """
-    rip_preset = (
-        await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))
-    ).scalar_one_or_none()
-    if rip_preset is None or not _missing_backup_track(rip_preset, job, tracks):
+    if not _missing_backup_track(rip_preset, job, tracks):
         return None
     logger.warning(
         "apply: backup session on a job without a backup track session_id=%s job_id=%s source=%s",
@@ -753,6 +754,7 @@ async def fan_out_tasks_for_application(
     application: SessionApplication | None,
     job: Job,
     sess: Session,
+    rip_preset: RipPreset,
     transcode_preset: TranscodePreset | None,
     tracks: list[Track],
     hub: WSHub | None,
@@ -777,7 +779,7 @@ async def fan_out_tasks_for_application(
     """
     if (mismatch := _media_mismatch_outcome(application, job, sess, source)) is not None:
         return mismatch
-    if (no_backup := await _no_backup_track_outcome(db, application, job, sess, tracks, source)) is not None:
+    if (no_backup := _no_backup_track_outcome(application, job, sess, rip_preset, tracks, source)) is not None:
         return no_backup
 
     # Park-for-later is keyed on RIP STATE, not on whether Track rows exist.

@@ -8,10 +8,12 @@ from typing import Any
 
 
 import pytest
+from sqlalchemy import Select
 
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    load_rip_preset,
     media_mismatch_detail,
 )
 from arm_backend.session_drain import fan_out_waiting_identify_applications
@@ -176,6 +178,56 @@ def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             output_path_template="{title} ({year})/{title} - {transcode_slug}.{ext}",
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_the_sessions_preset() -> None:
+    db = FakeSession()
+    _seed(db)
+
+    preset = await load_rip_preset(db, db.rows["sessions"][0])
+
+    assert preset is not None
+    assert preset.id == "rpr_x"
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_none_for_a_dangling_id() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"] = []
+
+    assert await load_rip_preset(db, db.rows["sessions"][0]) is None
+
+
+@pytest.mark.asyncio
+async def test_direct_apply_selects_the_rip_preset_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The apply loads the rip preset once and hands it to the fan-out."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    rip_preset_selects: list[object] = []
+    execute = db.execute
+
+    async def counting_execute(stmt: Any) -> Any:
+        if isinstance(stmt, Select) and stmt.get_final_froms()[0] is RipPreset.__table__:
+            rip_preset_selects.append(stmt)
+        return await execute(stmt)
+
+    monkeypatch.setattr(db, "execute", counting_execute)
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason is None
+    assert len(rip_preset_selects) == 1
 
 
 @pytest.mark.asyncio
