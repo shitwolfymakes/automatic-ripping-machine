@@ -6,13 +6,16 @@ booting the app (the lifespan itself is exercised by the e2e harness).
 from __future__ import annotations
 
 import subprocess
-
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from arm_backend import docker_factory, gpu_inventory
 from arm_backend import main as main_mod
 from arm_backend import thediscdb_schedule
+from arm_backend.ripper_manager import ReconcileSummary, RipperManager
 
 
 def test_run_migrations_invokes_alembic(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -489,3 +492,158 @@ async def test_startup_sweep_swallows_a_failure_and_logs_it(caplog) -> None:
         await main_mod._startup_sweep(_sweep, "swept %d rows", "sweep failed: %s")
     records = [r for r in caplog.records if r.name == "arm_backend"]
     assert [(r.levelname, r.getMessage()) for r in records] == [("ERROR", "sweep failed: boom")]
+
+
+# --- ripper manager startup and the crash sweep it feeds ---------------------
+
+_CONTAINER_STARTED = datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+
+
+def _ripper_services() -> main_mod._BackendServices:
+    return main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace(ws_hub=object())))  # type: ignore[arg-type]
+
+
+def _local_docker(monkeypatch: pytest.MonkeyPatch, *, host_paths_set: bool = True) -> None:
+    """A local docker client, the given host-path state, and a watchdog that
+    returns at once."""
+
+    async def _watchdog(*_a: object) -> None:
+        return None
+
+    monkeypatch.setattr(main_mod, "build_docker_client", lambda **_k: object())
+    monkeypatch.setattr(RipperManager, "host_paths_set", lambda _self: host_paths_set)
+    monkeypatch.setattr(main_mod, "run_virtual_drive_watchdog", _watchdog)
+
+
+def _reconcile_returning(summary: ReconcileSummary, seen: list[object]) -> Any:
+    async def _reconcile(manager: object, _factory: object, *, hub: object) -> ReconcileSummary:
+        seen.append(manager)
+        return summary
+
+    return _reconcile
+
+
+async def test_start_ripper_manager_returns_the_adopted_rippers_start_times(monkeypatch: pytest.MonkeyPatch) -> None:
+    _local_docker(monkeypatch)
+    seen: list[object] = []
+    summary = ReconcileSummary(adopted={"drv_a": _CONTAINER_STARTED}, restarted=["drv_b"])
+    monkeypatch.setattr(main_mod, "reconcile_enrolled_rippers", _reconcile_returning(summary, seen))
+    services = _ripper_services()
+
+    adopted = await services._start_ripper_manager()
+
+    assert adopted == {"drv_a": _CONTAINER_STARTED}
+    manager = services._app.state.ripper_manager
+    assert isinstance(manager, RipperManager) and seen == [manager]
+    assert services._iso_watchdog_task is not None
+    await services._stop_iso_watchdog()
+    assert services._iso_watchdog_task.done()
+
+
+async def test_start_ripper_manager_returns_nothing_when_the_reconcile_raises(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _local_docker(monkeypatch)
+
+    async def _boom(*_a: object, **_k: object) -> ReconcileSummary:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(main_mod, "reconcile_enrolled_rippers", _boom)
+    services = _ripper_services()
+
+    with caplog.at_level("ERROR", logger="arm_backend"):
+        adopted = await services._start_ripper_manager()
+
+    assert adopted == {}
+    assert "startup ripper reconcile failed: db down" in caplog.text
+    assert services._iso_watchdog_task is not None
+    await services._stop_iso_watchdog()
+
+
+async def test_start_ripper_manager_skips_the_reconcile_without_host_paths(monkeypatch: pytest.MonkeyPatch) -> None:
+    _local_docker(monkeypatch, host_paths_set=False)
+    seen: list[object] = []
+    monkeypatch.setattr(
+        main_mod, "reconcile_enrolled_rippers", _reconcile_returning(ReconcileSummary(adopted={"drv_a": None}), seen)
+    )
+    services = _ripper_services()
+
+    assert await services._start_ripper_manager() == {}
+    assert seen == []
+    assert isinstance(services._app.state.ripper_manager, RipperManager)
+    assert services._iso_watchdog_task is None
+
+
+async def test_start_ripper_manager_without_docker_has_no_manager(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(main_mod, "build_docker_client", lambda **_k: None)
+    services = _ripper_services()
+
+    assert await services._start_ripper_manager() == {}
+    assert services._app.state.ripper_manager is None
+    await services._stop_iso_watchdog()  # nothing to stop
+    assert services._iso_watchdog_task is None
+
+
+def _stub_boot_except_ripper_and_crash_sweep(
+    monkeypatch: pytest.MonkeyPatch, services: main_mod._BackendServices
+) -> None:
+    """Every `start` step but the ripper manager and the crash sweep becomes a no-op."""
+
+    async def _async_zero(*_a: object, **_k: object) -> int:
+        return 0
+
+    def _noop(*_a: object, **_k: object) -> None:
+        return None
+
+    runner = SimpleNamespace(shutdown=_async_zero)
+    dispatcher = SimpleNamespace(sweeps=SimpleNamespace(sweep_arm_inprogress=_async_zero))
+
+    def _attach() -> None:
+        services._app.state.episode_stage = SimpleNamespace(sweep_startup=_async_zero, shutdown=_async_zero)
+        services._app.state.dispatcher = SimpleNamespace(aclose=_async_zero)
+        services._app.state.ws_hub = object()
+
+    for name in ("_run_migrations", "ensure_roots", "default_roots"):
+        monkeypatch.setattr(main_mod, name, _noop)
+    for name in ("_run_seeders", "_load_signing_key", "refresh_gpu_inventory", "_sweep_orphaned_applications"):
+        monkeypatch.setattr(main_mod, name, _async_zero)
+    monkeypatch.setattr(main_mod.image_cache, "startup_scan", _noop)
+    monkeypatch.setattr(services, "_attach_request_services", _attach)
+    for name in (
+        "_start_thediscdb",
+        "_start_release_check",
+        "_start_transcode_dispatcher",
+        "_start_notifications",
+        "_start_log_tailer",
+        "_start_drive_scanner",
+        "_start_disk_refresher",
+    ):
+        monkeypatch.setattr(services, name, _noop)
+    monkeypatch.setattr(services, "_load_handbrake_schema_store", _async_zero)
+    monkeypatch.setattr(services, "_build_transcode_dispatcher", lambda: dispatcher)
+    monkeypatch.setattr(services, "_start_gpu_probe_runner", lambda: runner)
+    monkeypatch.setattr(services, "_start_handbrake_schema_runner", lambda: runner)
+
+
+async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_the_adopted_rippers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    adopted = {"drv_a": _CONTAINER_STARTED}
+    events: list[object] = []
+
+    async def _start_ripper_manager() -> dict[str, datetime | None]:
+        events.append("ripper reconcile")
+        return adopted
+
+    async def _crash_sweep(factory: object, adopted_rippers: object) -> int:
+        events.append(("crash sweep", factory, adopted_rippers))
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _start_ripper_manager)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _crash_sweep)
+
+    await services.start()
+
+    assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]

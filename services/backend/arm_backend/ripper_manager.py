@@ -16,6 +16,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 import docker.errors  # type: ignore[import-untyped]
@@ -46,7 +47,9 @@ class RipperManagerError(RuntimeError):
 @dataclass
 class ReconcileSummary:
     created: list[str] = field(default_factory=list)
-    adopted: list[str] = field(default_factory=list)
+    # Drive id -> when its adopted (already running) container last started;
+    # None when docker did not say.
+    adopted: dict[str, datetime | None] = field(default_factory=dict)
     restarted: list[str] = field(default_factory=list)
     recreated: list[str] = field(default_factory=list)
     orphans_removed: list[str] = field(default_factory=list)
@@ -55,6 +58,21 @@ class ReconcileSummary:
 
 def _err(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def container_started_at(container: Any | None) -> datetime | None:
+    """When the container last started (docker's `State.StartedAt`, RFC 3339
+    in UTC); None when there is no container or the value is missing or
+    unparseable."""
+    if container is None:
+        return None
+    raw = (container.attrs.get("State") or {}).get("StartedAt")
+    if not isinstance(raw, str):
+        return None
+    try:
+        return datetime.fromisoformat(raw)
+    except ValueError:
+        return None
 
 
 def _by_drive(containers: Iterable[Any]) -> dict[str, Any]:
@@ -274,7 +292,10 @@ class RipperManager:
         except Exception as exc:  # noqa: BLE001
             summary.failed[drive.id] = _err(exc)
             return
-        getattr(summary, outcome).append(drive.id)
+        if outcome == "adopted":
+            summary.adopted[drive.id] = container_started_at(existing)
+        else:
+            getattr(summary, outcome).append(drive.id)
 
     def _recreate(self, drive: Drive, existing: Any, drift: str, summary: ReconcileSummary) -> None:
         """Replace a drifted, idle container with one built from the current
