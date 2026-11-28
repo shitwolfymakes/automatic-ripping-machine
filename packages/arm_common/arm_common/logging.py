@@ -28,6 +28,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.handlers
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from datetime import UTC, datetime
@@ -105,6 +106,14 @@ def _fields(record: logging.LogRecord) -> dict[str, Any]:
     return fields
 
 
+_SECRET_QUERY_PARAM = re.compile(r"\b(apikey|api_key|access_token|token|key)=[^&\s\"'#]*", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask the value of secret-bearing query params (`apikey=`, `token=`, ...) in `text`."""
+    return _SECRET_QUERY_PARAM.sub(lambda m: f"{m.group(1)}=***", text)
+
+
 class JsonFormatter(logging.Formatter):
     """Serialise a `LogRecord` as one JSON line per the v3 logging schema."""
 
@@ -124,7 +133,9 @@ class JsonFormatter(logging.Formatter):
             "fields": _fields(record),
             "exc": self.formatException(record.exc_info) if record.exc_info else None,
         }
-        return json.dumps(line, default=str)
+        # Redact the serialised line: httpx/httpcore print full request URLs in the
+        # message, and a secret can also sit in args, fields or a traceback.
+        return redact_secrets(json.dumps(line, default=str))
 
 
 def log_event(
