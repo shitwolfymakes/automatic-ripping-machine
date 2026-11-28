@@ -27,11 +27,12 @@ import asyncio
 import logging
 import os
 from collections.abc import Callable, Mapping
-from datetime import UTC, datetime
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.utils import as_utc
 from arm_common import Job, JobStatus, TrackStatus
 from arm_common.models import Track
 
@@ -84,17 +85,12 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> int:
     return touched
 
 
-def _as_utc(moment: datetime) -> datetime:
-    """`moment` as an aware datetime; a naive one (SQLite) is UTC."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
-
-
 def ripper_predates_rip(container_started_at: datetime | None, rip_started_at: datetime | None) -> bool:
     """Whether the ripper container has been running since before the rip
     began. An unknown time on either side answers False."""
     if container_started_at is None or rip_started_at is None:
         return False
-    return _as_utc(container_started_at) < _as_utc(rip_started_at)
+    return as_utc(container_started_at) < as_utc(rip_started_at)
 
 
 def should_recover(job: Job, adopted: Mapping[str, datetime | None]) -> bool:
