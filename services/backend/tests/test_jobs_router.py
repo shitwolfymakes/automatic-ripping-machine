@@ -407,6 +407,57 @@ def test_abandon_success_emits_with_delete_raw(signing_key: bytes) -> None:
     assert all(e["payload"]["delete_raw"] is True for e in hub.events)
 
 
+def _abandon_command(hub: _Hub) -> dict[str, Any]:
+    """The payload of the one `job.abandoned` command the hub recorded."""
+    (payload,) = [e["payload"] for e in hub.events if e["event_type"] == "job.abandoned"]
+    return payload
+
+
+def _other_job(job_id: str, *, drive_id: str | None = "drv_x", status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
+    other = _job(job_id, status=status)
+    other.drive_id = drive_id
+    return other
+
+
+@pytest.mark.parametrize(
+    ("others", "eject"),
+    [
+        ([], True),
+        # An older job on the same drive does not own the drive.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000000")], True),
+        # A newer job on another drive is irrelevant.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009", drive_id="drv_y")], True),
+        # A newer job on the same drive owns the seated disc, whatever its status.
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009")], False),
+        ([_other_job("job_01JZXR7K3M5Q8N4VWA00000009", status=JobStatus.RIPPED)], False),
+    ],
+)
+def test_abandon_ejects_only_the_drives_current_job(signing_key: bytes, others: list[Job], eject: bool) -> None:
+    """`job.abandoned` tells the ripper to eject only when the abandoned job is
+    the newest on its drive: cancelling a stale job must never pop the disc
+    a later job put in the drive."""
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW), *others]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
+    assert r.status_code == 200
+    assert _abandon_command(hub)["eject"] is eject
+
+
+def test_abandon_of_a_job_without_a_drive_does_not_eject(signing_key: bytes) -> None:
+    """A job whose drive was deleted has no disc to give back."""
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["jobs"] = [_other_job("job_01JZXR7K3M5Q8N4VWA00000001", drive_id=None)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
+    assert r.status_code == 200
+    assert _abandon_command(hub)["eject"] is False
+
+
 def test_abandon_cancels_parked_applications(signing_key: bytes) -> None:
     """An abandoned job never finishes its rip, so its parked
     applications are cancelled; other applications are untouched."""
