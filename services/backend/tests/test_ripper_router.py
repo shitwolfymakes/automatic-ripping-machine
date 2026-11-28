@@ -1707,21 +1707,22 @@ def test_rip_start_existing_tracks_transitions_non_ripping() -> None:
     assert db.rows["jobs"][0].started_at is not None
 
 
-def test_rip_start_existing_tracks_preserves_started_at() -> None:
-    """The transition keeps an already-set started_at (covers the started_at-not-
-    None branch) rather than overwriting it."""
+def test_rip_start_existing_tracks_restamps_started_at() -> None:
+    """A ripper starting a rip on a RIPPING job (a restarted ripper re-acquiring
+    it) stamps started_at with the new attempt's start."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
-    job = _job(status=JobStatus.AWAITING_REVIEW)
-    stamped = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    job.started_at = stamped
+    job = _job(status=JobStatus.RIPPING)
+    earlier = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    job.started_at = earlier
     db.rows["jobs"] = [job]
-    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.IN_PROGRESS)]
     with TestClient(_make_app(db)) as client:
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert db.rows["jobs"][0].status == JobStatus.RIPPING
-    assert db.rows["jobs"][0].started_at == stamped  # preserved, not overwritten
+    started = db.rows["jobs"][0].started_at
+    assert started is not None and started > earlier
 
 
 def test_rip_start_awaiting_review_no_tracks_selects_and_rips() -> None:
