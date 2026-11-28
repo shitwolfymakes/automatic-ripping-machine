@@ -334,7 +334,7 @@ def test_preferred_breaks_the_tie_when_no_title_has_a_playlist_name():
     scan = _decoy_scan()
     for t in scan.titles:
         t.playlist_name = None
-    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11}))
+    tracks = select_tracks(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({"11"}))
     assert [t.index for t in tracks] == [11]
 
 
@@ -342,7 +342,7 @@ def test_preferred_reaches_the_review_defaults():
     scan = _decoy_scan()
     for t in scan.titles:
         t.playlist_name = None
-    tracks = select_tracks_for_review(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11}))
+    tracks = select_tracks_for_review(_JOB, scan, _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({"11"}))
     assert {t.index for t in tracks if not t.excluded} == {11}
 
 
@@ -379,7 +379,7 @@ def _undescribed_decoy_scan() -> ScanResult:
 
 def test_preferred_reaches_the_rip_start_selection():
     tracks = select_rip_tracks(
-        _JOB, _undescribed_decoy_scan(), _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11})
+        _JOB, _undescribed_decoy_scan(), _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({"11"})
     )
     assert {t.index for t in tracks if not t.excluded} == {11}
 
@@ -390,7 +390,7 @@ def test_preferred_reaches_the_miss_selection():
         _undescribed_decoy_scan(),
         _preset(TrackSelection.MAIN_FEATURE),
         MissTitlesKept.PRESET,
-        preferred=frozenset({11}),
+        preferred=frozenset({"11"}),
     )
     assert {t.index for t in tracks if not t.excluded} == {11}
 

@@ -96,6 +96,11 @@ def env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> dict[str, Any]:
     return {"handle": handle, "client": client, "controller": controller, "ejected": ejected, "raw": tmp_path / _JOB}
 
 
+def _numbers(tracks: list[TrackView]) -> dict[str, int]:
+    """The backend's identity title numbers for numeric refs."""
+    return {t.source_ref: int(t.source_ref) for t in tracks if t.source_ref.isdigit()}
+
+
 def _script(monkeypatch: pytest.MonkeyPatch, passes: list[Any]) -> list[dict[str, Any]]:
     """Replace rip_all with scripted passes; returns each call's kwargs."""
     calls: list[dict[str, Any]] = []
@@ -146,7 +151,7 @@ async def test_a_drive_that_comes_back_on_a_new_node_resumes_the_rest(monkeypatc
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
 
     client: _Client = env["client"]
@@ -180,7 +185,7 @@ async def test_a_drive_that_stays_away_finishes_partial_saying_why(monkeypatch, 
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
 
     client: _Client = env["client"]
@@ -206,7 +211,7 @@ async def test_a_title_failure_with_the_drive_still_there_fails_the_title(monkey
         job_id=_JOB,
         disc_type=DiscType.DVD,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
     assert len(calls) == 1
     assert env["client"].statuses("trk_1") == [TrackStatus.IN_PROGRESS, TrackStatus.FAILED]
@@ -233,7 +238,7 @@ async def test_a_title_failure_on_a_node_that_no_longer_answers_is_held_for_the_
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
     assert len(calls) == 1
     error = [f["last_error"] for t, f in env["client"].patches if "last_error" in f]
@@ -259,7 +264,7 @@ async def test_cds_and_disc_backups_are_not_resumed(monkeypatch, env) -> None:
             job_id=_JOB,
             disc_type=disc_type,
             device_path="/dev/sr0",
-            rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+            rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
         )
         assert env["client"].statuses("trk_0") == [TrackStatus.IN_PROGRESS, TrackStatus.FAILED]
 
@@ -299,7 +304,7 @@ async def test_a_title_makemkvcon_moved_on_from_is_resumed_not_kept(monkeypatch,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
 
     client: _Client = env["client"]
@@ -329,7 +334,7 @@ async def _run_one_pass(
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers=_numbers(tracks)),
     )
 
 
@@ -631,3 +636,20 @@ async def test_a_ripped_titles_done_line_is_debug(caplog) -> None:
         await dr._record_ripped(track, result)
     done = [r for r in caplog.records if r.getMessage().startswith("track trk_0 done")]
     assert [r.levelno for r in done] == [logging.DEBUG]
+
+
+async def test_the_rip_is_handed_the_title_numbers_of_the_rip_start_response(monkeypatch, env) -> None:
+    tracks = [_track(0).model_copy(update={"source_ref": "00334.mpls:2"})]
+
+    async def only(**kw: Any) -> None:
+        await _ok(kw, tracks[0], "Disc_t00.mkv")
+
+    calls = _script(monkeypatch, [only])
+    await env["controller"]._execute_rip(
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks, title_numbers={"00334.mpls:2": 7}),
+    )
+
+    assert calls[0]["title_numbers"] == {"00334.mpls:2": 7}
