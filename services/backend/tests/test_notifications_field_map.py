@@ -23,12 +23,64 @@ def _patch_catalog(monkeypatch) -> None:
     monkeypatch.setattr(fm, "build_catalog", lambda: fake)
 
 
-def test_field_is_private(monkeypatch) -> None:
+def test_field_is_masked(monkeypatch) -> None:
     _patch_catalog(monkeypatch)
-    assert fm.apprise_field_is_private("discord", "webhook_id") is True
-    assert fm.apprise_field_is_private("discord", "format") is False
-    assert fm.apprise_field_is_private("discord", "nope") is None
-    assert fm.apprise_field_is_private("unknown", "x") is None
+    assert fm.apprise_field_is_masked("discord", "webhook_id") is True
+    assert fm.apprise_field_is_masked("discord", "format") is False
+    # Fails closed: unknown key, unknown service, or no service at all.
+    assert fm.apprise_field_is_masked("discord", "nope") is True
+    assert fm.apprise_field_is_masked("unknown", "x") is True
+    assert fm.apprise_field_is_masked(None, "x") is True
+
+
+def test_mask_config_masks_every_field_of_a_service_missing_from_the_catalog(monkeypatch) -> None:
+    _patch_catalog(monkeypatch)
+    cfg = {
+        "type": "apprise",
+        "service_id": "msteams",
+        "url": "msteams://t/SECRET_A/SECRET_B/SECRET_C",
+        "fields": {"team": "t", "token_a": "SECRET_A", "token_b": "SECRET_B", "token_c": "SECRET_C", "empty": ""},
+    }
+    masked = fm.mask_config(cfg)
+    assert masked["fields"] == {
+        "team": fm._HIDDEN_LITERAL,
+        "token_a": fm._HIDDEN_LITERAL,
+        "token_b": fm._HIDDEN_LITERAL,
+        "token_c": fm._HIDDEN_LITERAL,
+        "empty": "",
+    }
+    assert masked["url"] == "msteams://****"
+
+
+def test_mask_config_masks_a_key_the_service_does_not_declare(monkeypatch) -> None:
+    _patch_catalog(monkeypatch)
+    cfg = {"type": "apprise", "service_id": "discord", "fields": {"format": "markdown", "legacy_key": "SECRET"}}
+    masked = fm.mask_config(cfg)
+    assert masked["fields"] == {"format": "markdown", "legacy_key": fm._HIDDEN_LITERAL}
+
+
+def test_mask_config_hides_secrets_of_a_service_the_installed_apprise_dropped() -> None:
+    """msteams left apprise in 2.x; a channel saved before the upgrade must
+    not read back its tokens through the real catalog."""
+    fm.build_catalog.cache_clear()
+    cfg = {
+        "type": "apprise",
+        "service_id": "msteams",
+        "url": "msteams://t/SECRET_A/SECRET_B/SECRET_C",
+        "fields": {"team": "t", "token_a": "SECRET_A", "token_b": "SECRET_B", "token_c": "SECRET_C"},
+    }
+    assert "SECRET" not in str(fm.mask_config(cfg))
+
+
+def test_merge_patch_keeps_hidden_secret_of_a_service_missing_from_the_catalog(monkeypatch) -> None:
+    """A GET -> PATCH round trip of a fail-closed config must not store the
+    masked literal over the secret."""
+    _patch_catalog(monkeypatch)
+    existing = {"type": "apprise", "service_id": "ghost", "url": "ghost://SECRET", "fields": {"token": "SECRET"}}
+    incoming = {"type": "apprise", "service_id": "ghost", "fields": {"token": fm._HIDDEN_LITERAL}}
+    merged = fm.merge_patch_config(existing, incoming)
+    assert merged["fields"]["token"] == "SECRET"
+    assert merged["url"] == "ghost://SECRET"
 
 
 def test_compose_url_from_fields(monkeypatch) -> None:
@@ -64,6 +116,7 @@ def test_mask_config_url_only_redacts(monkeypatch) -> None:
     assert fm.mask_config(cfg)["url"] == "discord://****"
     assert cfg["url"] == "discord://raw"  # original not mutated
     assert fm.mask_config({}) == {}
+    assert fm.mask_config({"type": "apprise"}) == {"type": "apprise"}
     assert fm.mask_config({"type": "inapp"}) == {"type": "inapp"}
 
 
