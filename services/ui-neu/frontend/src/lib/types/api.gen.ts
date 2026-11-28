@@ -7000,6 +7000,36 @@ export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses = {
 
 export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponse = RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses[keyof RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses];
 
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/ripper/jobs/{job_id}/disc-removed';
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostError = DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors];
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponse = DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses];
+
 export type UpdateTrackApiRipperTracksTrackIdPatchData = {
     body: TrackUpdateRequest;
     headers?: {

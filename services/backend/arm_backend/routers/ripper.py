@@ -15,6 +15,7 @@ from arm_backend.auth import (
 from arm_backend.session_drain import after_rip, cancel_parked_applications
 from arm_backend.crash_recovery import reset_job_for_recovery
 from arm_backend.db import get_session
+from arm_backend.job_abandon import abandon_job_transition, abandons_on_disc_removal
 from arm_backend.log_safely import log_safely, log_safely_sync
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.identify_flow import DiscAlreadyRippedError, IdentifyFlow, RippingPausedError, UnknownDriveError
@@ -776,18 +777,36 @@ async def recovery_abandon(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"recovery-abandon only valid for awaiting_review, got {enum_value_str(job.status)}",
             )
-        job.status = JobStatus.ABANDONED
-        session.add(job)
-        await cancel_parked_applications(session, job)
-        await session.flush()
-        await hub.emit(
-            topic="ripper.events",
-            event_type="rip.abandoned",
-            payload={"job_id": job.id, "drive_id": job.drive_id, "status": job.status.value},
-            job_id=job.id,
-            session=session,
-        )
+        await abandon_job_transition(session, hub, job, command_ripper=False)
         await session.commit()
+        return job
+
+
+@router.post(
+    "/jobs/{job_id}/disc-removed",
+    response_model=JobView,
+    dependencies=[Depends(require_service_token)],
+)
+async def disc_removed(
+    job_id: str,
+    session: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> Job:
+    """The ripper saw the disc leave the drive while it waited on this job before its rip.
+
+    A job still waiting to rip is abandoned, with no `job.abandoned` command (the
+    ripper is the caller and has already stopped waiting; the disc is already
+    out). Any other status is returned unchanged, so a repeat call is a no-op.
+    """
+    job = (await session.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    with with_log_context(job_id=job.id):
+        if not abandons_on_disc_removal(job.status):
+            return job
+        await abandon_job_transition(session, hub, job, command_ripper=False)
+        await session.commit()
+        job_events.log_disc_removed(job)
         return job
 
 
