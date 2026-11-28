@@ -26,6 +26,7 @@
 #   - drives.scanning (drive 2) and the per-drive rip_end_on_completion_message
 #     override (true on drive 1, NULL on drive 2, false on drive 3); the global
 #     config row is not touched
+#   - drives.scan_idle_timeout_seconds (0061): 90 on drive 3, NULL (the 180 s default) on the others
 #   - per-job logs with bd_structure and "makemkvcon run end" lines
 # tracks.sha256 is gone (0055); nothing here writes it.
 #
@@ -342,11 +343,11 @@ ${CLEAN_SQL}
 
 -- Drive 1 carries every seed job; rip_end_on_completion_message true (0056 per-drive override).
 -- Drive 2 is mid pre-job scan (scanning true, 0053) and follows the global rip-end setting (NULL).
--- Drive 3 overrides the global setting off (false).
-INSERT INTO drives (id, hostname, device_path, display_name, status, media_status, media_status_at, drive_mode, uhd_capable, scanning, rip_end_on_completion_message)
-VALUES ('${DRV}',  'seed-host',   '/dev/sr-seed',  'Test Drive (seed)',   'online', 'loaded', now(), 'auto', false, false, true),
-       ('${DRV2}', 'seed-host-2', '/dev/sr-seed2', 'Test Drive 2 (seed)', 'online', 'loaded', now(), 'auto', true,  true,  NULL),
-       ('${DRV3}', 'seed-host-3', '/dev/sr-seed3', 'Test Drive 3 (seed)', 'online', 'loaded', now(), 'auto', false, false, false);
+-- Drive 3 overrides the global setting off (false) and sets a 90 s scan idle limit (0061).
+INSERT INTO drives (id, hostname, device_path, display_name, status, media_status, media_status_at, drive_mode, uhd_capable, scanning, rip_end_on_completion_message, scan_idle_timeout_seconds)
+VALUES ('${DRV}',  'seed-host',   '/dev/sr-seed',  'Test Drive (seed)',   'online', 'loaded', now(), 'auto', false, false, true,  NULL),
+       ('${DRV2}', 'seed-host-2', '/dev/sr-seed2', 'Test Drive 2 (seed)', 'online', 'loaded', now(), 'auto', true,  true,  NULL,  NULL),
+       ('${DRV3}', 'seed-host-3', '/dev/sr-seed3', 'Test Drive 3 (seed)', 'online', 'loaded', now(), 'auto', false, false, false, 90);
 
 -- 9 jobs spanning statuses + disc types (incl. a multi-title DVD). resumed_from_crash on one; disc_number/total on the multi-disc CD.
 INSERT INTO jobs (id, drive_id, disc_type, title, year, status, metadata_json, resumed_from_crash, disc_number, disc_total, started_at, ripped_at, created_at, poster_url) VALUES

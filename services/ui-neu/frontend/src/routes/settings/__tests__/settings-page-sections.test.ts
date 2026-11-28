@@ -36,6 +36,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		drive_mode: null,
 		uhd_capable: null,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -955,7 +956,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '600');
+			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '600');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Auto)');
 		});
 
@@ -965,7 +966,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
+			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '300');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 		});
 

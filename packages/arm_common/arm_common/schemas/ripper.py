@@ -11,7 +11,7 @@ from arm_common.enums import (
     ScanFailureReason,
     TrackStatus,
 )
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 
 
 class MakemkvKeyStatusReport(BaseModel):
@@ -252,3 +252,5 @@ class RipperConfigView(BaseModel):
     # This drive's MakeMKV scan timeout (its override, else the default).
     # Defaulted so older backends omitting it still validate.
     scan_timeout_seconds: int = DEFAULT_SCAN_TIMEOUT_SECONDS
+    # How long makemkvcon may print nothing before the scan gives up (the drive's override, else the default).
+    scan_idle_timeout_seconds: int = DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS

@@ -240,13 +240,16 @@
       "section": "3. Drives"
     },
     "form.drive.prescan_timeout": {
-      "none": "Explained by the help text under the field; no docs page covers pre-scan tuning."
+      "none": "Explained by the help text under the field (the scan time limit); no docs page covers pre-scan tuning."
     },
     "form.drive.rip_end_on_completion_message": {
       "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
     },
     "form.drive.rip_speed": {
       "none": "Explained by the help text under the field; no docs page covers drive read speed."
+    },
+    "form.drive.scan_idle_timeout_seconds": {
+      "none": "Explained by the help text under the field (the scan idle limit); no docs page covers pre-scan tuning."
     },
     "form.drive.uhd_capable": {
       "type": "internal",

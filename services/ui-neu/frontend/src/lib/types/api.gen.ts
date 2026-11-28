@@ -891,6 +891,10 @@ export type ConfigView = {
      */
     default_scan_timeout_seconds: number;
     /**
+     * Default Scan Idle Timeout Seconds
+     */
+    default_scan_idle_timeout_seconds: number;
+    /**
      * Transcode Enabled
      */
     transcode_enabled: boolean;
@@ -1340,6 +1344,10 @@ export type Drive = {
      */
     prescan_timeout?: number | null;
     /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
+    /**
      * Prescan Cache Mb
      */
     prescan_cache_mb?: number | null;
@@ -1576,6 +1584,10 @@ export type DriveUpdateRequest = {
      * Prescan Timeout
      */
     prescan_timeout?: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
 };
 
 /**
@@ -1633,6 +1645,10 @@ export type DriveView = {
      * Prescan Timeout
      */
     prescan_timeout: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds: number | null;
     /**
      * Created At
      */
@@ -5116,6 +5132,10 @@ export type RipperConfigView = {
      * Scan Timeout Seconds
      */
     scan_timeout_seconds?: number;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number;
 };
 
 /**
