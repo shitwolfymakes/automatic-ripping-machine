@@ -6,7 +6,6 @@ Stale claims, orphaned applications and orphaned `.arm-inprogress` files.
 from __future__ import annotations
 
 import logging
-import shutil
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -25,6 +24,7 @@ from arm_common import (
     TranscodeTaskStatus,
     with_log_context,
 )
+from arm_common.fileops import remove_path
 
 if TYPE_CHECKING:
     from arm_backend.transcode_apply import AggregateOutcome
@@ -258,10 +258,7 @@ class TranscodeSweeps:
                 if live is not None:
                     continue
                 try:
-                    if path.is_dir() and not path.is_symlink():
-                        shutil.rmtree(path)
-                    else:
-                        path.unlink()
+                    remove_path(path)
                     deleted += 1
                     logger.info("swept arm-inprogress orphan path=%s", path)
                 except OSError as exc:
