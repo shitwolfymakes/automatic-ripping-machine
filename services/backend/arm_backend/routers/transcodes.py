@@ -10,8 +10,6 @@ removes the row immediately.
 """
 
 import asyncio
-import io
-import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -24,7 +22,7 @@ from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
-from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice
+from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
 from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
@@ -45,10 +43,7 @@ def _zip_transcode_log(path: Path) -> bytes | None:
     """The task's log as an in-memory zip of one entry, or None when there is no log file. Blocking."""
     if not path.is_file():
         return None
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(path.name, "".join(file_log_slice(path)))
-    return buf.getvalue()
+    return zip_entries([(path.name, file_log_slice(path))])
 
 
 async def _require_task(db: AsyncSession, task_id: str) -> TranscodeTask:

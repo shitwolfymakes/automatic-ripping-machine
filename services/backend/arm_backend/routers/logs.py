@@ -21,14 +21,11 @@ diagnostics surface.
 
 from __future__ import annotations
 
-import io
-import zipfile
-
 from fastapi import APIRouter, Depends, Query, Response
 from fastapi.responses import StreamingResponse
 
 from arm_backend.auth import require_jwt
-from arm_backend.log_reader import effective_cap, job_log_files, job_log_lines, job_log_slices
+from arm_backend.log_reader import effective_cap, job_log_files, job_log_lines, job_log_slices, zip_entries
 from arm_backend.routers._params import JobIdParam
 from arm_common import User
 from arm_common.schemas import JobLogFileView
@@ -66,12 +63,7 @@ def download_job_logs_zip(
     per-entry line and byte limits. The zip has no entries when that file
     is absent or empty.
     """
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        for name, lines in job_log_slices(job_id):
-            zf.writestr(name, "".join(lines))
-
-    body = buf.getvalue()
+    body = zip_entries(job_log_slices(job_id))
     return Response(
         content=body,
         media_type="application/zip",
