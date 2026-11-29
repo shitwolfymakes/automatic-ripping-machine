@@ -2951,6 +2951,90 @@ def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints(
     assert [r for r in db.added if type(r).__name__ == "Job"] == []
 
 
+_CD_DISC_ID = "Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-"
+
+
+def _cd_job(job_id: str, *, status: JobStatus, drive_id: str = "drv_x") -> Job:
+    """A CD job whose stored scan carries `_CD_DISC_ID`, as identify leaves it."""
+    job = _job(
+        job_id,
+        status=status,
+        disc_type=DiscType.CD,
+        meta={"scan_result": {**_scan_dict("cd"), "musicbrainz_disc_id": _CD_DISC_ID}},
+    )
+    job.drive_id = drive_id
+    return job
+
+
+def _identify_cd(db: FakeSession, hub: _Hub, disc_id: str) -> Any:
+    """Identify an audio CD on drv_x: like every CD scan, no fingerprints, only a disc id and TOC."""
+    scan = {**_scan_dict("cd"), "musicbrainz_disc_id": disc_id, "cd_toc": "1 2 30000 150 15000"}
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result=None), hub=hub)) as client:
+        return client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+
+@pytest.mark.parametrize("status", [JobStatus.AWAITING_REVIEW, JobStatus.AWAITING_USER_ID])
+def test_identify_of_the_same_cd_keeps_its_hold(status: JobStatus, job_log: LineCapture) -> None:
+    """A CD scan has no fingerprints; the held CD seen again (a re-seat or a long
+    spin-up) is matched by its MusicBrainz disc id and lands in its waiting job
+    unchanged: still held, per-job pause and countdown anchor kept, nothing abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
+    held = _cd_job("job_held", status=status)
+    anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    held.manual_pause = True
+    held.wait_start_time = anchor
+    db.rows["jobs"] = [held]
+    hub = _Hub()
+
+    resp = _identify_cd(db, hub, _CD_DISC_ID)
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] == "job_held"
+    assert held.status is status
+    assert held.manual_pause is True
+    assert held.wait_start_time == anchor
+    assert [r for r in db.added if type(r).__name__ == "Job"] == []
+    assert not [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+    assert job_log.lines(event="job.disc_replaced") == []
+
+
+def test_identify_of_a_different_cd_abandons_the_held_one(job_log: LineCapture) -> None:
+    """A CD with another disc id is another disc: a new job, and the held CD's job is abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    held = _cd_job("job_held", status=JobStatus.AWAITING_REVIEW)
+    db.rows["jobs"] = [held]
+    hub = _Hub()
+
+    resp = _identify_cd(db, hub, "a-different-disc-id")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] != "job_held"
+    assert held.status is JobStatus.ABANDONED
+    (line,) = job_log.lines(event="job.disc_replaced")
+    assert line["job_id"] == "job_held"
+
+
+def test_identify_does_not_reuse_a_held_cd_on_another_drive() -> None:
+    """The disc id match is per drive: the same CD held on drv_y does not take drv_x's scan."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    elsewhere = _cd_job("job_elsewhere", status=JobStatus.AWAITING_REVIEW, drive_id="drv_y")
+    db.rows["jobs"] = [elsewhere]
+
+    resp = _identify_cd(db, _Hub(), _CD_DISC_ID)
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] != "job_elsewhere"
+    assert elsewhere.status is JobStatus.AWAITING_REVIEW
+
+
 def test_identify_terminal_match_mints_fresh() -> None:
     """A fingerprint matching only a terminal (RIPPED) job must mint a brand-new
     Job — terminal jobs are excluded from the reuse candidates."""
