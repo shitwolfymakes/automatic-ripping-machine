@@ -136,3 +136,15 @@ def test_candidate_tokens() -> None:
     assert candidate_tokens("Indiana Jones and the Temple of Doom") == frozenset({"indiana", "jones", "temple", "doom"})
     assert candidate_tokens("Rocky IV") == frozenset({"rocky", "4"})
     assert candidate_tokens("") == frozenset()
+
+
+@pytest.mark.parametrize("text", ["Kolchak The Night Stalker (1974 - 1975)", "Kolchak The Night Stalker 1974 1975"])
+def test_a_year_range_is_a_first_year_not_title_text(text: str) -> None:
+    parsed = parse_title(text, now_year=2026)
+    assert parsed.core == "Kolchak The Night Stalker"
+    assert [(y.year, y.bare) for y in parsed.years] == [(1974, False)]
+
+
+def test_disc_of_n_survives_rip_tags() -> None:
+    parsed = parse_title("Show Disc 1 of 4 BD50 Untouched", now_year=2026)
+    assert (parsed.core, parsed.disc, parsed.disc_total) == ("Show", 1, 4)

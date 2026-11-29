@@ -36,6 +36,18 @@ _ROMAN_NUMERALS = {
     "x": "10",
 }
 
+# Ordinal words and digits compare equal: `Third` and `3rd` are both `3rd`.
+_ORDINAL_WORDS = dict(
+    zip(
+        (
+            "first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth thirteenth fourteenth "
+            "fifteenth sixteenth seventeenth eighteenth nineteenth twentieth"
+        ).split(),
+        (f"{n}{'st' if n == 1 else 'nd' if n == 2 else 'rd' if n == 3 else 'th'}" for n in range(1, 21)),
+        strict=True,
+    )
+)
+
 # `blu-ray` is folded to one token before splitting, so `blu` and `ray` are not noise words on their own.
 FORMAT_NOISE = frozenset(
     {
@@ -44,9 +56,10 @@ FORMAT_NOISE = frozenset(
         "bluray",
         "tm",
         "bd",
-        "bd25",
-        "bd50",
+        "untouched",
+        "remux",
         "uhd",
+        "hd",
         "4k",
         "hdr",
         "dvd",
@@ -63,7 +76,9 @@ FORMAT_NOISE = frozenset(
         "fullscreen",
     }
 )
-_SKU_RE = re.compile(r"sku\d*")
+_SKU_RE = re.compile(r"sku\d*|bd\d+")
+_YEAR_RANGE_RE = re.compile(r"\s*(\d{4})\s*[-–—]\s*(\d{4})\s*")
+_ORDINAL_RE = re.compile(r"\d+(?:st|nd|rd|th)")
 EDITION_WORDS = frozenset(
     {
         "extended",
@@ -80,6 +95,7 @@ EDITION_WORDS = frozenset(
         "anniversary",
         "ultimate",
         "imax",
+        "ultra",
         "final",
         "limited",
     }
@@ -92,6 +108,7 @@ TRUNCATION_PREFIX_MIN = 4
 _MIN_BARE_YEAR = 1900
 _MAX_NUMBER_DIGITS = 4
 _COUNT_MAX = 999
+_RANGE_MIN_TOKENS = 3
 _WORD_NUMBERS = {
     "one": 1,
     "two": 2,
@@ -220,7 +237,7 @@ def _tokenize(text: str, now_year: int) -> list[Token]:
     for match in _WORD_RE.finditer(text):
         surface = match.group()
         norm = surface.casefold()
-        norm = _ROMAN_NUMERALS.get(norm, norm)
+        norm = _ORDINAL_WORDS.get(norm, _ROMAN_NUMERALS.get(norm, norm))
         gap = text[previous_end : match.start()]
         sep = bool(tokens) and bool(_SEPARATOR_RE.search(gap.replace("_", " ")))
         tokens.append(Token(surface, norm, _classify(norm, now_year), sep))
@@ -249,6 +266,9 @@ def _extract_brackets(text: str, now_year: int) -> tuple[str, _Brackets]:
     def replace(match: re.Match[str]) -> str:
         inner = match.group(1)
         year = _is_year_text(inner, now_year)
+        range_match = _YEAR_RANGE_RE.fullmatch(inner)
+        if year is None and range_match and _is_year_text(range_match.group(2), now_year) is not None:
+            year = _is_year_text(range_match.group(1), now_year)
         if year is not None:
             found.years.append(year)
             return " "
@@ -330,9 +350,21 @@ def _strip_tail_noise(tokens: list[Token]) -> tuple[list[Token], list[Token]]:
     end = len(tokens)
     while end > 0 and tokens[end - 1].kind in _OPTIONAL_KINDS:
         end -= 1
+    # `40th Anniversary Edition`: an ordinal right before an edition word belongs to the edition.
+    if 1 < end < len(tokens) and tokens[end].kind is TokenKind.EDITION and _ORDINAL_RE.fullmatch(tokens[end - 1].norm):
+        end -= 1
     head, run = tokens[:end], tokens[end:]
     if run and any(_is_title_word(t) for t in head):
         return head, run
+    return tokens, []
+
+
+def _strip_year_range(tokens: list[Token]) -> tuple[list[Token], list[int]]:
+    """A trailing `1974 1975` (a range with its dash lost) after a title word is a release year, not title text."""
+    if len(tokens) >= _RANGE_MIN_TOKENS and all(t.kind is TokenKind.YEAR for t in tokens[-2:]):
+        first, last = int(tokens[-2].norm), int(tokens[-1].norm)
+        if first < last and any(_is_title_word(t) for t in tokens[:-2]):
+            return tokens[:-2], [first]
     return tokens, []
 
 
@@ -380,6 +412,7 @@ def parse_title(text: str, *, now_year: int, truncated: bool = False) -> ParsedT
     `truncated`: the text is a volume label that hit the 32-character limit."""
     folded, brackets = _extract_brackets(_fold(text), now_year)
     tokens, stripped, markers = _strip_tail(_tokenize(folded, now_year))
+    tokens, range_years = _strip_year_range(tokens)
     stripped = brackets.noise + stripped
     required = _required_tokens(tokens)
     required_ids = {id(t) for t in required}
@@ -391,7 +424,7 @@ def parse_title(text: str, *, now_year: int, truncated: bool = False) -> ParsedT
         tokens=tuple(tokens),
         required=_unique(t.norm for t in required),
         optional=_unique(t.norm for t in [*optional, *stripped]),
-        years=_title_years(tokens, required, brackets.years),
+        years=_title_years(tokens, required, [*brackets.years, *range_years]),
         season=markers.season,
         disc=markers.disc,
         disc_total=markers.disc_total,

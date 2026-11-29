@@ -142,6 +142,13 @@ def _fit(disc: str, candidate: str, *, truncated: bool = False) -> tuple[float, 
         ("君の名は", "君の名は", 1.0),
         ("君の名は", "Your Name", 0.0),
         ("X", "", 0.0),
+        (
+            "Close Encounters of the Third Kind 40th Anniversary Edition – 4K Ultra HD",
+            "Close Encounters of the Third Kind",
+            1.0,
+        ),
+        ("CLOSE ENCOUNTERS OF 3RD KIND", "Close Encounters of the Third Kind", 1.0),
+        ("Friday the 13th", "Friday the 13th", 1.0),
     ],
 )
 def test_title_score(disc: str, candidate: str, expected: float) -> None:
