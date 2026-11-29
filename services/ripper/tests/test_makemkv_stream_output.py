@@ -294,23 +294,44 @@ async def test_unparseable_msg_only_logs_debug(caplog: pytest.LogCaptureFixture)
     assert [r.levelno for r in caplog.records if r.levelno > logging.DEBUG] == []
 
 
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
 async def test_msg_5003_without_title_index_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """The first MSG:5003 error already warns with its text, so its missing title number is noted at debug."""
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = 'MSG:5003,0,1,"Failed to save","Failed to save %1","abc"'
     state = await _run([line.encode()])
     assert state.titles == {}
     _assert_one(caplog, logging.DEBUG, f"MSG:5003 without an eligible title number: {line}")
-    _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save")
+    assert _warnings(caplog) == ["makemkvcon error: Failed to save"]
     assert state.diagnostics == ["Failed to save"]
 
 
-async def test_msg_5003_without_any_args_logs_at_debug(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_later_msg_5003_without_an_eligible_title_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A MSG:5003 after the first is not warned as an error; with no eligible title to carry its reason, it warns
+    once on its own so the job log still shows it."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    first = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
+    later = 'MSG:5003,0,2,"Failed to save title 5","fmt","5","/raw/a_t05.mkv"'
+    state = await _run([first.encode(), later.encode()], eligible_source_indexes=[0, 1])
+    assert state.titles[0].fail_reason == "Failed to save title 0"
+    assert _warnings(caplog) == [
+        "makemkvcon error: Failed to save title 0",
+        f"MSG:5003 without an eligible title number: {later}",
+        "makemkvcon: 1 more MSG 5003 errors after the first",
+    ]
+
+
+async def test_a_msg_5003_with_no_text_or_title_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A MSG:5003 too short to render as an error is not warned as one, so it warns on its own."""
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = "MSG:5003,0,0,bare"
     state = await _run([line.encode()])
     assert state.titles == {}
     assert state.diagnostics == []
-    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without an eligible title number: {line}")
+    assert _warnings(caplog) == [f"MSG:5003 without an eligible title number: {line}"]
 
 
 async def test_msg_5003_with_index_sets_unescaped_fail_reason() -> None:
@@ -462,29 +483,38 @@ async def test_apply_msg_true_for_msg_false_for_non_msg(caplog: pytest.LogCaptur
 def test_record_title_failure_with_index_stores_unescaped_reason() -> None:
     state = ParserState()
     line = r'MSG:5003,0,2,"Failed \"x\" to save","fmt","3","y"'
-    _parser(state, eligible=[0, 2, 5, 6])._record_title_failure(line, ["3", "y"])
+    assert _parser(state, eligible=[0, 2, 5, 6])._record_title_failure(line, ["3", "y"]) is True
     assert state.titles[6].fail_reason == 'Failed "x" to save'
 
 
-def test_record_title_failure_without_index_logs_at_debug_and_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
+def test_record_title_failure_without_index_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
     line = 'MSG:5003,0,2,"nope","fmt"'
-    _parser(state, eligible=[0])._record_title_failure(line, [])
+    assert _parser(state, eligible=[0])._record_title_failure(line, []) is False
     assert state == ParserState()
-    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without an eligible title number: {line}")
+    assert caplog.records == []
 
 
 @pytest.mark.parametrize("number", ["-1", "1"])
-def test_record_title_failure_outside_the_eligible_list_logs_and_leaves_state(
-    caplog: pytest.LogCaptureFixture, number: str
-) -> None:
-    caplog.set_level(logging.DEBUG, logger=LOGGER)
+def test_record_title_failure_outside_the_eligible_list_leaves_state(number: str) -> None:
     state = ParserState()
     line = f'MSG:5003,0,2,"Failed to save title {number}","fmt","{number}","/raw/x.mkv"'
-    _parser(state, eligible=[4])._record_title_failure(line, [number, "/raw/x.mkv"])
+    assert _parser(state, eligible=[4])._record_title_failure(line, [number, "/raw/x.mkv"]) is False
     assert state == ParserState()
-    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without an eligible title number: {line}")
+
+
+@pytest.mark.parametrize(
+    ("line", "attributed"),
+    [
+        ('MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"', True),
+        ('MSG:5003,0,2,"Failed to save title 3","fmt","3","/raw/a_t03.mkv"', False),
+        ('MSG:2018,0,1,"write error","fmt","x"', True),
+        ("MSG:abc", True),
+    ],
+)
+def test_capture_title_failure_is_false_only_for_a_5003_without_an_eligible_title(line: str, attributed: bool) -> None:
+    assert _parser(ParserState(), eligible=[4])._capture_title_failure(line) is attributed
 
 
 async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeypatch: pytest.MonkeyPatch) -> None:
