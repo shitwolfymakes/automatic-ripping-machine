@@ -134,8 +134,12 @@ class TVDBClient:
         except httpx.HTTPError as e:
             raise LookupError(f"tvdb transport error: {e}") from e
 
-    async def search_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
-        body = await self._get_authed("/search", {"query": title, "type": "series"})
+    async def search_candidates(self, title: str, limit: int = 10, page: int = 1) -> list[MetadataResult]:
+        """`page` is a window of `limit` rows: the search is item-offset, so page N starts at (N-1)*limit."""
+        params: dict[str, Any] = {"query": title, "type": "series"}
+        if page > 1:
+            params["offset"] = (page - 1) * limit
+        body = await self._get_authed("/search", params)
         data = body.get("data") if isinstance(body, dict) else None
         if not isinstance(data, list):
             raise LookupError("tvdb malformed response")

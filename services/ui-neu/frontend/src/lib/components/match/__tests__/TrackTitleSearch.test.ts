@@ -66,7 +66,7 @@ describe('TrackTitleSearch', () => {
 			});
 			await fireEvent.click(screen.getByText('Search'));
 			await waitFor(() => {
-				expect(mockSearchMetadata).toHaveBeenCalledWith('t00', undefined, undefined, null);
+				expect(mockSearchMetadata).toHaveBeenCalledWith('t00');
 				expect(screen.getByText('Found Title')).toBeInTheDocument();
 			});
 		});
@@ -135,13 +135,6 @@ describe('TrackTitleSearch', () => {
 				expect(mockClearTrackTitle).toHaveBeenCalledWith('job_7', 'trk_9');
 				expect(onclear).toHaveBeenCalled();
 			});
-		});
-
-		it('renders year input with pre-filled value', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ year: 2023 }) }
-			});
-			expect(screen.getByDisplayValue('2023')).toBeInTheDocument();
 		});
 
 		it('applies a track title edit via bulk-PATCH wrap', async () => {
