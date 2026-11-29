@@ -27,11 +27,12 @@ import os
 import ssl
 import sys
 import tempfile
+import time
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from arm_common import configure_service_logging, with_log_context
+from arm_common import configure_service_logging, log_event, with_log_context
 from arm_common.encoders import EncoderSpec
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_common.schemas import (
@@ -378,7 +379,6 @@ async def _report_complete(
         size_bytes=size,
         duration_seconds=duration,
     )
-    logger.debug("task complete output=%s size=%d", relative, size)
 
 
 _COVER_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png"}
@@ -393,7 +393,7 @@ async def _download_cover_art(api: BackendClient, task_id: str, workdir: Path) -
         logger.warning("cover art download failed; encoding without it: %s", exc)
         return None
     if fetched is None:
-        logger.info("no cover art for this track")
+        logger.debug("no cover art for this track")
         return None
     content, content_type = fetched
     suffix = _COVER_SUFFIXES.get(content_type)
@@ -436,6 +436,28 @@ async def _encode_and_report(
     tool = preset.tool
     duration = registered.source_track.duration_seconds
 
+    log_event(
+        logger,
+        "transcode.claimed",
+        f"transcode task claimed: track {registered.source_track.index} ({registered.source_track.kind}), "
+        f"source {raw_input}",
+        task_id=task_id,
+        track_index=registered.source_track.index,
+        track_kind=str(registered.source_track.kind),
+        source_path=str(raw_input),
+        output_path=str(final_output),
+    )
+    log_event(
+        logger,
+        "transcode.started",
+        f"transcode started: tool {tool.value}, preset {preset.name!r}"
+        + (f" ({preset.preset_ref})" if preset.preset_ref else ""),
+        task_id=task_id,
+        tool=tool.value,
+        preset=preset.name,
+        preset_ref=preset.preset_ref,
+    )
+    started = time.monotonic()
     state = ProgressState()
     try:
         async with (
@@ -455,10 +477,28 @@ async def _encode_and_report(
             )
     except CancelRequested:
         await api.fail(task_id, last_error="cancelled by user")
-        logger.info("task cancelled cleanly")
+        log_event(
+            logger,
+            "transcode.cancelled",
+            "transcode cancelled by user",
+            task_id=task_id,
+            elapsed_seconds=round(time.monotonic() - started, 1),
+        )
         return 0
     except Exception as exc:
-        logger.exception("encoder failed: %s", exc)
+        logger.error(
+            "transcode failed: %s",
+            exc,
+            exc_info=True,
+            extra={
+                "event": "transcode.failed",
+                "fields": {
+                    "task_id": task_id,
+                    "reason": _clip_error(str(exc)),
+                    "elapsed_seconds": round(time.monotonic() - started, 1),
+                },
+            },
+        )
         await api.fail(task_id, last_error=_clip_error(str(exc)))
         return 1
     else:
@@ -469,6 +509,16 @@ async def _encode_and_report(
             final_output=final_output,
             size=size,
             duration=duration,
+        )
+        elapsed = round(time.monotonic() - started, 1)
+        log_event(
+            logger,
+            "transcode.completed",
+            f"transcode completed in {elapsed}s: {final_output} ({size} bytes)",
+            task_id=task_id,
+            output_path=str(final_output),
+            size_bytes=size,
+            elapsed_seconds=elapsed,
         )
         return 0
 
