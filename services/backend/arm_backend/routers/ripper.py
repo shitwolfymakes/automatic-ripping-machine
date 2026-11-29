@@ -35,7 +35,7 @@ from arm_backend.identity.proposals import preferred_titles, record_preset
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
-from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
+from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
 from arm_backend.rip_snapshot import skip_unticked
 from arm_backend.title_map_service import (
@@ -932,12 +932,26 @@ def _fail_track(track: Track, req: TrackUpdateRequest) -> None:
         track.last_error = req.last_error
 
 
-# Target status -> (the one status it may be reached from, how to apply the request to the track).
-_TRACK_TRANSITIONS: dict[TrackStatus, tuple[TrackStatus, Callable[[Track, TrackUpdateRequest], None]]] = {
-    TrackStatus.IN_PROGRESS: (TrackStatus.QUEUED, _start_track),
-    TrackStatus.DONE: (TrackStatus.IN_PROGRESS, _finish_track),
-    TrackStatus.FAILED: (TrackStatus.IN_PROGRESS, _fail_track),
+def _drop_track(track: Track, req: TrackUpdateRequest) -> None:
+    """The operator dropped the title mid-rip (cancelled, or unticked before a per-title rip reached it): it leaves
+    the rip's outcome and its output, as an unticked title does."""
+    track.excluded = True
+
+
+_QUEUED = frozenset({TrackStatus.QUEUED})
+_IN_PROGRESS = frozenset({TrackStatus.IN_PROGRESS})
+
+# Target status -> (the statuses it may be reached from, how to apply the request to the track).
+_TRACK_TRANSITIONS: dict[TrackStatus, tuple[frozenset[TrackStatus], Callable[[Track, TrackUpdateRequest], None]]] = {
+    TrackStatus.IN_PROGRESS: (_QUEUED, _start_track),
+    TrackStatus.DONE: (_IN_PROGRESS, _finish_track),
+    TrackStatus.FAILED: (_IN_PROGRESS, _fail_track),
+    TrackStatus.CANCELLED: (_QUEUED | _IN_PROGRESS, _drop_track),
+    TrackStatus.SKIPPED: (_QUEUED, _drop_track),
 }
+
+# Targets only a RIPPING job's track may reach: the operator drops a title from a rip under way.
+_DROPS_MID_RIP = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
 
 
 # Targets a RIPPING job's QUEUED track may reach directly (see transition_permitted).
@@ -954,9 +968,11 @@ def transition_permitted(current: TrackStatus, target: TrackStatus, job_status: 
     it would strand a finished file as queued for good. Every other move (out
     of done/failed, queued -> done/failed on a job that is not ripping, a
     target PATCH does not allow) stays rejected: a settled track is final,
-    and a job that is not ripping has no live rip to report."""
-    allowed_from = _TRACK_TRANSITIONS[target][0]
-    if current == allowed_from:
+    and a job that is not ripping has no live rip to report. A title is
+    dropped (cancelled or skipped) only from a rip under way."""
+    if target in _DROPS_MID_RIP and job_status != JobStatus.RIPPING:
+        return False
+    if current in _TRACK_TRANSITIONS[target][0]:
         return True
     return current == TrackStatus.QUEUED and target in _SETTLES_FROM_QUEUED and job_status == JobStatus.RIPPING
 
@@ -995,6 +1011,16 @@ async def _emit_track_event(session: AsyncSession, hub: WSHub, track: Track, new
                 "job_id": track.job_id,
                 "last_error": track.last_error,
             },
+            job_id=track.job_id,
+            track_id=track.id,
+            session=session,
+        )
+        await session.commit()
+    elif new_status in _DROPS_MID_RIP:
+        await hub.emit(
+            topic="ripper.events",
+            event_type="track.dropped",
+            payload={"track_id": track.id, "job_id": track.job_id, "status": new_status.value},
             job_id=track.job_id,
             track_id=track.id,
             session=session,
@@ -1061,6 +1087,14 @@ async def rip_complete(
 
         tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
         done, failed, total = rip_outcome_counts(tracks)
+        if every_title_cancelled(tracks):
+            # The operator cancelled every title the rip was for: nothing ripped and nothing failed, so the job
+            # ends as the operator left it, abandoned. The ripper is the caller and has stopped already.
+            await abandon_job_transition(session, hub, job, command_ripper=False)
+            await session.commit()
+            await session.refresh(job)
+            job_events.log_rip_all_cancelled(job)
+            return JobView.model_validate(job)
 
         job.status = _finished_status(job, done=done, failed=failed, total=total)
         if job.status == JobStatus.FAILED:

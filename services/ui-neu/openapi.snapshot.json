@@ -1745,6 +1745,65 @@
         }
       }
     },
+    "/api/jobs/{job_id}/tracks/{track_id}/cancel-rip": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Track Rip",
+        "description": "Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
+        "operationId": "cancel_track_rip_api_jobs__job_id__tracks__track_id__cancel_rip_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-start-review": {
       "post": {
         "tags": [
@@ -20389,7 +20448,8 @@
           "in_progress",
           "done",
           "failed",
-          "skipped"
+          "skipped",
+          "cancelled"
         ],
         "title": "TrackStatus"
       },
@@ -20809,6 +20869,11 @@
               }
             ],
             "title": "Version Name"
+          },
+          "can_cancel_rip": {
+            "type": "boolean",
+            "title": "Can Cancel Rip",
+            "default": false
           }
         },
         "type": "object",

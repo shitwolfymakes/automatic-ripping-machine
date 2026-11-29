@@ -524,6 +524,9 @@ class TrackView(BaseModel):
     # The name the track's output takes among the kept versions of one film ("Director's Cut", "3D"); None for a
     # title that is no named version. Display-only, set by get_job_detail.
     version_name: str | None = None
+    # The operator may cancel this title's rip (D95): the job is ripping and the title has not settled. Display-only,
+    # set by get_job_detail; the cancel-rip endpoint enforces the same rule.
+    can_cancel_rip: bool = False
 
 
 class RipStartResponse(BaseModel):
