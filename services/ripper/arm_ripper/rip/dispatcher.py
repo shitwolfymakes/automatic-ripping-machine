@@ -75,7 +75,7 @@ async def rip_all(
     title's file is cut short, so it is reported unfinished and `stop` is set.
     A resume passes every track so the `mkv all` output positions still line
     up, and the skipped tracks get no callbacks (their new files are deleted).
-    `options.per_title` (`ARM_RIP_INVOCATION=per_title`) rips only the ticked (not SKIPPED), unsettled
+    `options.per_title` (the job's rip invocation is per_title) rips only the ticked (not SKIPPED), unsettled
     titles instead, one invocation each. `options.end_on_completion` ends each makemkvcon run once it is complete
     and its files are closed, rather than at its exit.
 

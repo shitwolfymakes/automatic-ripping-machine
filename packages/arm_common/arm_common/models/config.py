@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, RipMethod
 
 # MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
 # `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
@@ -114,6 +114,12 @@ class Config(SQLModel, table=True):
             "on_previously_ripped",
             server_default=PreviouslyRippedAction.HOLD.value,
         ),
+    )
+    # How a DVD/Blu-ray is read: Auto picks per title or the whole disc at Start from the ticks. A new job snapshots
+    # the drive's value (Drive.rip_method, NULL follows this) and keeps it. VARCHAR, validated app-side by RipMethod.
+    rip_method: RipMethod = Field(
+        default=RipMethod.AUTO,
+        sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.AUTO.value),
     )
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.

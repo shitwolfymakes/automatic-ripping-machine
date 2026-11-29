@@ -165,6 +165,9 @@
     "config.rip_end_on_completion_message": {
       "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
     },
+    "config.rip_method": {
+      "none": "Explained by the help text under the field; no docs page covers how MakeMKV reads a DVD or Blu-ray."
+    },
     "config.ripping_paused": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -239,6 +242,9 @@
     },
     "form.drive.rip_end_on_completion_message": {
       "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
+    },
+    "form.drive.rip_method": {
+      "none": "Explained by the help text under the field; no docs page covers how MakeMKV reads a DVD or Blu-ray."
     },
     "form.drive.rip_speed": {
       "none": "Explained by the help text under the field; no docs page covers drive read speed."
