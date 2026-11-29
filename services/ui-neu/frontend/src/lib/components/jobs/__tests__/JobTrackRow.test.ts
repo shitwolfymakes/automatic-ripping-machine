@@ -84,6 +84,12 @@ function previewItem(trackId: string, outputName: string): NamingPreviewItem {
 }
 
 const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+/** The Title cell's text without the category select's options. */
+const titleText = () => {
+	const copy = cell('Title').cloneNode(true) as HTMLElement;
+	copy.querySelector('[data-testid="track-category"]')?.remove();
+	return text(copy);
+};
 const row = () => document.querySelector<HTMLElement>('tr.table-row')!;
 const cell = (label: string) => row().querySelector<HTMLElement>(`td[data-label="${label}"]`)!;
 
@@ -164,7 +170,7 @@ describe('JobTrackRow', () => {
 	});
 
 	describe('the Title column', () => {
-		it('shows a titled track with its poster, year, IMDb link, edition and role', () => {
+		it('shows a titled track with its poster, year, IMDb link and edition', () => {
 			renderRow(pilot());
 			const title = cell('Title');
 			expect(text(title)).toContain('Pilot (2008)');
@@ -174,7 +180,6 @@ describe('JobTrackRow', () => {
 				'https://www.imdb.com/title/tt0959621'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
-			expect(within(title).getByText('Episode')).toBeInTheDocument();
 		});
 
 		it('lets an admin name a version of the film, and hides the edit from a title that is not one', async () => {
@@ -193,6 +198,16 @@ describe('JobTrackRow', () => {
 			setRole('admin');
 		});
 
+		it('lets an admin set the category and hides the select from a non-admin', () => {
+			renderRow(pilot());
+			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
+			cleanup();
+			setRole('guest');
+			renderRow(pilot());
+			expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
+			setRole('admin');
+		});
+
 		it('swaps a broken track poster for the poster fallback', async () => {
 			renderRow(pilot());
 			const img = cell('Title').querySelector('img[data-poster]') as HTMLImageElement;
@@ -203,18 +218,18 @@ describe('JobTrackRow', () => {
 
 		it('shows an untitled track under the job title and year', () => {
 			renderRow(failed());
-			expect(text(cell('Title'))).toBe('Test Movie (2024)');
+			expect(titleText()).toBe('Test Movie (2024)');
 			expect(cell('Title').querySelector('img')).toBeNull();
 		});
 
 		it('shows an untitled track under Untitled when the job has no title or year', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'done' }), { job: { title: null, year: null } });
-			expect(text(cell('Title'))).toBe('Untitled');
+			expect(titleText()).toBe('Untitled');
 		});
 
 		it('shows a titled track without extras as just its title', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'done', title: 'Bare' }));
-			expect(text(cell('Title'))).toBe('Bare');
+			expect(titleText()).toBe('Bare');
 			expect(cell('Title').querySelector('img')).toBeNull();
 			expect(cell('Title').querySelector('a')).toBeNull();
 		});

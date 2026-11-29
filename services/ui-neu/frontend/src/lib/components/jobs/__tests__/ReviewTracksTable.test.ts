@@ -25,6 +25,25 @@ const track = (o: Partial<TrackView>): TrackView =>
 afterEach(cleanup);
 
 describe('ReviewTracksTable', () => {
+	it('lets an admin set a title category and sends the role edit', async () => {
+		const onrefresh = vi.fn();
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'movie' }),
+				tracks: [track({ id: 'trk_3', index: 3, category: 'extra', duration_seconds: 300 })],
+				isVideo: true,
+				isTv: false,
+				isMusic: false,
+				onrefresh
+			}
+		});
+		const select = screen.getByRole('combobox', { name: 'Category for track 3' });
+		expect(select).toHaveValue('auto');
+		await fireEvent.change(select, { target: { value: 'trailer' } });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_3', { role: 'trailer' }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
 	it('shows the scan estimate as the length before the rip', () => {
 		renderComponent(ReviewTracksTable, {
 			props: {

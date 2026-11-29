@@ -1,4 +1,4 @@
-import type { TrackRole } from '$lib/types/api.gen';
+import type { TrackEditRequest, TrackRole } from '$lib/types/api.gen';
 
 /** The label of every track role; the Record type makes a role the API adds a
  * compile error until it is labelled here. */
@@ -30,4 +30,23 @@ export type ExtraRole = (typeof EXTRA_ROLES)[number];
 /** Label of an extra role, else null (main, episode, an unknown value). */
 export function extraRoleLabel(role: string | null | undefined): string | null {
 	return EXTRA_ROLES.find((r) => r === role) ? TRACK_ROLE_LABEL[role as ExtraRole] : null;
+}
+
+/** The categories an operator can give a title, in menu order; a TV show offers Episode in place of Main feature. */
+export function categoryChoices(isTv: boolean): TrackRole[] {
+	return [
+		isTv ? 'episode' : 'main',
+		'trailer',
+		'featurette',
+		'deleted_scene',
+		'behind_the_scenes',
+		'interview',
+		'short',
+		'extra'
+	];
+}
+
+/** The edit that sets a title's category: a pick, or `auto` to hand the choice back to the automatic sources. */
+export function categoryEdit(value: string): Pick<TrackEditRequest, 'role' | 'revert_fields'> {
+	return value === 'auto' ? { revert_fields: ['role'] } : { role: value as TrackRole };
 }
