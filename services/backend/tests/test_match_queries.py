@@ -109,3 +109,25 @@ def test_no_query_is_a_trimmed_chain_of_another() -> None:
 def test_queries_never_end_in_format_noise_or_markers(label: str) -> None:
     for query in _queries(label=label):
         assert query.text.split()[-1].lower() not in {"ntsc", "uhd", "16x9", "sku12"}
+
+
+CE3K = "Close Encounters of the Third Kind 40th Anniversary Edition – 4K Ultra HD"
+
+
+def test_an_ordinal_edition_tail_is_not_searched_with_the_title() -> None:
+    queries = _queries(bd_title=CE3K, iso_name="CLOSE_ENCOUNTERS_OF_3RD_KIND.iso")
+    assert "Close Encounters of the Third Kind" in _texts(queries)
+
+
+@pytest.mark.parametrize(
+    ("title", "query"),
+    [
+        ("Jaws 25th Anniversary Edition", "Jaws"),
+        ("Alien 2nd Edition", "Alien"),
+        ("The 13th Warrior", "The 13th Warrior"),
+        ("Friday the 13th", "Friday the 13th"),
+        ("Friday the 13th Part 2", "Friday the 13th Part 2"),
+    ],
+)
+def test_only_an_ordinal_before_an_edition_word_leaves_the_query(title: str, query: str) -> None:
+    assert _texts(_queries(bd_title=title))[0] == query

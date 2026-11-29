@@ -47,6 +47,7 @@ FORMAT_NOISE = frozenset(
         "bd25",
         "bd50",
         "uhd",
+        "hd",
         "4k",
         "hdr",
         "dvd",
@@ -64,6 +65,7 @@ FORMAT_NOISE = frozenset(
     }
 )
 _SKU_RE = re.compile(r"sku\d*")
+_ORDINAL_RE = re.compile(r"\d+(?:st|nd|rd|th)")
 EDITION_WORDS = frozenset(
     {
         "extended",
@@ -80,6 +82,7 @@ EDITION_WORDS = frozenset(
         "anniversary",
         "ultimate",
         "imax",
+        "ultra",
         "final",
         "limited",
     }
@@ -329,6 +332,9 @@ def _strip_tail_noise(tokens: list[Token]) -> tuple[list[Token], list[Token]]:
     """Split off a trailing run of noise / edition tokens, unless nothing would be left of the title."""
     end = len(tokens)
     while end > 0 and tokens[end - 1].kind in _OPTIONAL_KINDS:
+        end -= 1
+    # `40th Anniversary Edition`: an ordinal right before an edition word belongs to the edition.
+    if 1 < end < len(tokens) and tokens[end].kind is TokenKind.EDITION and _ORDINAL_RE.fullmatch(tokens[end - 1].norm):
         end -= 1
     head, run = tokens[:end], tokens[end:]
     if run and any(_is_title_word(t) for t in head):
