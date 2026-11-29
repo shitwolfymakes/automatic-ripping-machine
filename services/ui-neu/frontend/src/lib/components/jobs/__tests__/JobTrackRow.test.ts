@@ -457,9 +457,10 @@ describe('JobTrackRow', () => {
 			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
 		});
 
-		it('offers Set by hand while editing', () => {
+		it('offers the Match / Manual switch while editing', () => {
 			renderRow(pilot(), { editing: true });
-			expect(screen.getByRole('button', { name: 'Set by hand' })).toBeInTheDocument();
+			expect(screen.getByRole('radio', { name: 'Match' })).toHaveAttribute('aria-checked', 'true');
+			expect(screen.getByRole('radio', { name: 'Manual' })).toBeInTheDocument();
 		});
 
 		it('calls oncloseedit from its close button', async () => {
@@ -473,8 +474,7 @@ describe('JobTrackRow', () => {
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderRow(pilot(), { editing: true });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByText('Picked'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(ontitleapplied).toHaveBeenCalledTimes(1));
 		});
 	});
