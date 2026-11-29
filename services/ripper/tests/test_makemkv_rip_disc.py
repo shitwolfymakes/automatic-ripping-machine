@@ -730,6 +730,39 @@ async def test_rip_disc_stop_kills_makemkvcon_and_reports_the_lost_drive(monkeyp
     assert result.titles == {}
 
 
+class _BlockingStream(_FakeStream):
+    """stdout of a makemkvcon still running: its lines, then nothing until the process is killed."""
+
+    async def readline(self) -> bytes:
+        if self._lines:
+            return self._lines.pop(0)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+async def test_rip_disc_stop_still_counts_the_repeated_errors(monkeypatch, tmp_path, caplog):
+    """A stop kills makemkvcon before its stdout ends: the repeated errors it printed are still counted."""
+    caplog.set_level(logging.WARNING, logger="arm_ripper.rip.makemkv")
+    proc = _HangingProc()
+    proc.stdout = _BlockingStream([f'MSG:2003,0,1,"read error {n}","fmt","x"\n'.encode() for n in range(4)])
+
+    async def fake_create_subprocess_exec(*_args: Any, **_kwargs: Any) -> _FakeProc:
+        return proc
+
+    monkeypatch.setattr(makemkv_rip.asyncio, "create_subprocess_exec", fake_create_subprocess_exec)
+    stop = asyncio.Event()
+    rip = asyncio.create_task(
+        rip_disc(device_path="/dev/sr0", output_dir=tmp_path, eligible_source_indexes=[0], stop=stop)
+    )
+    await asyncio.sleep(0.01)
+    stop.set()
+    result = await asyncio.wait_for(rip, timeout=2.0)
+
+    assert result.overall_error == makemkv_process.STOPPED_ERROR
+    warnings = [r.getMessage() for r in caplog.records if r.name == "arm_ripper.rip.makemkv"]
+    assert warnings == ["makemkvcon error: read error 0", "makemkvcon: 3 more MSG 2003 errors after the first"]
+
+
 async def test_rip_disc_with_an_unset_stop_runs_to_completion(monkeypatch, tmp_path):
     _stub_subprocess(monkeypatch, ['MSG:5036,0,1,"Copy complete. 1 titles saved.","",""'])
     _write_title_file(tmp_path, 0)
