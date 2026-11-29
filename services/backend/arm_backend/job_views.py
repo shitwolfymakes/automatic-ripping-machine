@@ -10,6 +10,7 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.output_category import output_category
+from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_backend.version_naming import version_names
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
@@ -40,6 +41,10 @@ from arm_common.schemas import (
 from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 
+# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
+_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
 
@@ -51,10 +56,11 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     `Track.index` of the row in `IN_PROGRESS`. The dispatcher transitions
     one track at a time, so at most one is `IN_PROGRESS` per job; if more
     than one ever appeared (e.g. mid-rewrite of the dispatcher) we'd pick
-    the lowest-index one as a sane default. SKIPPED tracks (unticked at Start of a
-    per-title rip, never read) are no rip work: they are left out of the total and the ordinals.
+    the lowest-index one as a sane default. SKIPPED tracks (unticked before a
+    per-title rip reached them, never read) and CANCELLED ones (dropped by the
+    operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status != TrackStatus.SKIPPED), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -247,10 +253,13 @@ def _track_view(
     unrippable: frozenset[str] = frozenset(),
     media_type: MediaType | None = None,
     version_name: str | None = None,
+    job_status: JobStatus | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode
-    task, the review facts of a structure scan (3D, unrippable), its output category and its version name."""
+    task, the review facts of a structure scan (3D, unrippable), its output category, its version name and
+    whether its rip can be cancelled."""
     tv = TrackView.model_validate(track)
+    tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     tv.category = output_category(track, media_type)
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
@@ -309,7 +318,9 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     return JobDetailView(
         job=job_view,
         tracks=[
-            _track_view(t, latest_task, stages, stereo_3d, unrippable, job.media_type, version_by_track.get(t.id))
+            _track_view(
+                t, latest_task, stages, stereo_3d, unrippable, job.media_type, version_by_track.get(t.id), job.status
+            )
             for t in tracks
         ],
         titles_read=_titles_read(job),

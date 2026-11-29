@@ -10,6 +10,7 @@ from arm_common.schemas import TrackView
 from arm_ripper.drive_ready import Probe, ReadyOutcome, is_drive_transient, probe_drive, wait_until_readable
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.result import RipResult
+from arm_ripper.rip.title_cancel import CANCELLED_ERROR
 from arm_ripper.rip.track_callbacks import OnTrackDone
 
 logger = logging.getLogger("arm_ripper.rip.dispatcher")
@@ -32,7 +33,9 @@ class _Held:
 
 def _failure_is_transient(device_path: str, result: RipResult, probe: Callable[[str], Probe]) -> bool:
     """Whether a failed attempt looks like the drive's doing and worth another try on a drive that recovers."""
-    return result.error != STOPPED_ERROR and is_drive_transient(result.error, probe(device_path).state)
+    return result.error not in (STOPPED_ERROR, CANCELLED_ERROR) and is_drive_transient(
+        result.error, probe(device_path).state
+    )
 
 
 async def rip_title_with_retry(

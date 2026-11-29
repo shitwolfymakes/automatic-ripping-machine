@@ -27,7 +27,7 @@ describe('tickTitle', () => {
 	it('words each meaning', () => {
 		expect(tickTitle('rip-and-transcode')).toBe('Rip and transcode this title');
 		expect(tickTitle('transcode-only')).toBe('Include this title in the transcode');
-		expect(tickTitle('not-ripped')).toBe('Not ripped: it was unticked when the rip started');
+		expect(tickTitle('not-ripped')).toBe('Not ripped: it was unticked or cancelled before it was read');
 	});
 });
 

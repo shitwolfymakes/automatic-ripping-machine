@@ -5,6 +5,8 @@ import functools
 import logging
 from pathlib import Path
 
+import httpx
+
 from arm_common import DiscType, RipInvocation, TrackKind, TrackStatus, with_log_context
 from arm_common.schemas import RipStartResponse, TrackView
 from arm_ripper.backend_retry import BackendRetry
@@ -14,6 +16,7 @@ from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_err
 from arm_ripper.eject import Ejector
 from arm_ripper.rip import RipResult, rip_all
 from arm_ripper.rip.options import RipOptions
+from arm_ripper.rip.title_cancel import TitleCancels
 from arm_ripper.rip.track_callbacks import TransferStats
 from arm_ripper.source import is_file_source
 from arm_ripper.ws_client import WSClient
@@ -54,9 +57,15 @@ def _resumable(disc_type: DiscType, device_path: str, tracks: list[TrackView]) -
     )
 
 
+# The outcomes an operator may drop a title with mid-rip: cancelled (D95), or skipped (unticked before a per-title rip
+# reached it).
+DROP_OUTCOMES = frozenset({TrackStatus.CANCELLED, TrackStatus.SKIPPED})
+
+
 def _skipped_ids(tracks: list[TrackView]) -> set[str]:
-    """The ids of the tracks the backend marked SKIPPED at Start: never read, so settled from the first pass."""
-    return {t.id for t in tracks if t.status == TrackStatus.SKIPPED}
+    """The ids of the tracks the backend holds SKIPPED or CANCELLED: never to be read, so settled from the first
+    pass."""
+    return {t.id for t in tracks if t.status in DROP_OUTCOMES}
 
 
 def _done_fields(result: RipResult) -> dict[str, object]:
@@ -146,24 +155,56 @@ class DiscRip:
             scan_min_length_seconds=floor,
         )
         self._resumes = 0
+        # The titles the operator dropped mid-rip. The lock keeps a drop and a title's own report from crossing on
+        # the backend: whichever lands first settles the track, and the other stands down.
+        self._cancels = TitleCancels()
+        self._report_lock = asyncio.Lock()
+        self._settled: set[str] = set(self._skip)
+
+    async def cancel_title(self, track_id: str, outcome: TrackStatus) -> None:
+        """Drop a title from the rip with `outcome` (CANCELLED or SKIPPED): mark the track so, and stop or skip its
+        read. A per-title run of the title is stopped; a queued title is skipped when the loop reaches it; in one
+        `mkv all` run the read goes on and the title's output is discarded once reported. A title already settled
+        is left alone, as is a skip (an untick) of a title whose read has begun."""
+        with with_log_context(track_id=track_id):
+            async with self._report_lock:
+                if track_id not in {t.id for t in self._tracks} or track_id in self._settled:
+                    logger.info("track %s is not in this rip or already settled; not dropping it", track_id)
+                    return
+                if outcome is TrackStatus.SKIPPED and track_id in self._started:
+                    logger.info("track %s was unticked after its read began; it is ripped", track_id)
+                    return
+                self._cancels.cancel(track_id)
+                self._settled.add(track_id)
+                self._unfinished.discard(track_id)
+                try:
+                    await self._backend.patch_track(track_id, status=outcome)
+                except httpx.HTTPStatusError as exc:
+                    logger.warning("track %s: the backend refused the %s mark (%s)", track_id, outcome.value, exc)
+                    return
+                logger.info("track %s %s by the operator", track_id, outcome.value)
 
     async def _on_track_start(self, track: TrackView) -> None:
-        """Mark a queued track IN_PROGRESS, once across every pass."""
-        if track.status != TrackStatus.QUEUED or track.id in self._started:
-            return
-        self._started.add(track.id)
-        with with_log_context(track_id=track.id):
-            await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
+        """Mark a queued track IN_PROGRESS, once across every pass; a dropped title stays as dropped."""
+        async with self._report_lock:
+            if track.status != TrackStatus.QUEUED or track.id in self._started or self._cancels.cancelled(track.id):
+                return
+            self._started.add(track.id)
+            with with_log_context(track_id=track.id):
+                await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
 
     async def _on_track_done(self, track: TrackView, result: RipResult) -> None:
-        """Record a finished title as done, left for a resume, or failed."""
-        with with_log_context(track_id=track.id):
-            if result.ok:
-                await self._record_ripped(track, result)
-            elif self._drive_left_under_it():
-                self._leave_for_resume(track, result)
-            else:
-                await self._record_failed(track, result)
+        """Record a finished title as done, left for a resume, or failed; a dropped title's output is discarded."""
+        async with self._report_lock:
+            with with_log_context(track_id=track.id):
+                if self._cancels.cancelled(track.id):
+                    _discard_output(track, result)
+                elif result.ok:
+                    await self._record_ripped(track, result)
+                elif self._drive_left_under_it():
+                    self._leave_for_resume(track, result)
+                else:
+                    await self._record_failed(track, result)
 
     def _drive_left_under_it(self) -> bool:
         """Whether a failed title's drive went away under it (so it is left for a resume): only a resumable rip whose
@@ -174,6 +215,7 @@ class DiscRip:
         """Keep a ripped title's file and patch the track DONE."""
         if result.output_path is not None:
             self._kept.add(Path(result.output_path))
+        self._settled.add(track.id)
         await self._backend.patch_track(track.id, **_done_fields(result))
         logger.debug(
             "track %s done size=%s duration=%s",
@@ -192,6 +234,7 @@ class DiscRip:
 
     async def _record_failed(self, track: TrackView, result: RipResult) -> None:
         """Patch the track FAILED with the rip's error."""
+        self._settled.add(track.id)
         await self._backend.patch_track(
             track.id,
             status=TrackStatus.FAILED,
@@ -255,13 +298,15 @@ class DiscRip:
         reason = _disconnect_reason(self._resumes)
         logger.error("%s; %d title(s) not ripped", reason, len(self._unfinished))
         for track in self._tracks:
-            if track.id not in self._unfinished:
-                continue
-            with with_log_context(track_id=track.id):
-                if track.id not in self._started:
-                    self._started.add(track.id)
-                    await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
-                await self._backend.patch_track(track.id, status=TrackStatus.FAILED, last_error=reason)
+            async with self._report_lock:
+                if track.id not in self._unfinished:
+                    continue
+                self._settled.add(track.id)
+                with with_log_context(track_id=track.id):
+                    if track.id not in self._started:
+                        self._started.add(track.id)
+                        await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
+                    await self._backend.patch_track(track.id, status=TrackStatus.FAILED, last_error=reason)
 
     async def run(self) -> None:
         """Rip the disc through its resumes, then finish it."""
@@ -307,6 +352,7 @@ class DiscRip:
                 skip_track_ids=self._skip,
                 drive_lost=(functools.partial(self._drive_gone, self._rip_path) if self._resumable else None),
                 options=self._options,
+                cancels=self._cancels,
             )
         finally:
             if watcher is not None:
@@ -345,6 +391,13 @@ class DiscRip:
         # the rip (USB replug); the path captured at rip start is a hint only.
         await self._ejector.eject(self._device.current or self._start_path)
         await asyncio.sleep(EJECT_GRACE_SECONDS)
+
+
+def _discard_output(track: TrackView, result: RipResult) -> None:
+    """Remove the file a dropped title's read left; the track is already marked dropped."""
+    if result.output_path is not None:
+        Path(result.output_path).unlink(missing_ok=True)
+    logger.info("track %s was dropped by the operator; its output is discarded", track.id)
 
 
 def _next_resume_dir(output_dir: Path) -> Path:

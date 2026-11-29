@@ -21,6 +21,7 @@ import type {
 	ManualTriggerResponse,
 	RipAgainResponse,
 	TrackStageView,
+	TrackView,
 	WholeDiscRipRequest
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, post } from './client';
@@ -91,6 +92,11 @@ export function abandonJob(id: string): Promise<JobView> {
 
 export function cancelJobTranscodes(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
+/** Cancel one title's rip while the job rips (D95); the ripper stops or skips it and marks it cancelled. */
+export function cancelTrackRip(jobId: string, trackId: string): Promise<TrackView> {
+	return apiFetch<TrackView>(`/api/jobs/${jobId}/tracks/${trackId}/cancel-rip`, { method: 'POST' });
 }
 
 export function deleteJob(id: string, deleteRaw = false): Promise<void> {

@@ -14,6 +14,7 @@ from arm_ripper.rip.makemkv_backup import rip_backup
 from arm_ripper.rip.optical_rip import rip_optical
 from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
+from arm_ripper.rip.title_cancel import TitleCancels
 from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
     OnTrackProgress,
@@ -66,6 +67,7 @@ async def rip_all(
     skip_track_ids: Collection[str] = (),
     drive_lost: Callable[[], bool] | None = None,
     options: RipOptions = RipOptions(),
+    cancels: TitleCancels | None = None,
 ) -> None:
     """Rip every track in `tracks` and invoke the lifecycle callbacks.
 
@@ -80,7 +82,8 @@ async def rip_all(
     up, and the skipped tracks get no callbacks (their new files are deleted).
     `options.per_title` (`ARM_RIP_INVOCATION=per_title`) rips only the ticked (not SKIPPED), unsettled
     titles instead, one invocation each. `options.end_on_completion` ends each makemkvcon run once it is complete
-    and its files are closed, rather than at its exit.
+    and its files are closed, rather than at its exit. `cancels` holds the titles the operator drops mid-rip; only a
+    per-title rip acts on it (see `rip_optical`).
 
     Per disc_type:
     - DVD / BD: one `makemkvcon mkv ... all` invocation for the whole
@@ -117,6 +120,7 @@ async def rip_all(
             skip_track_ids=skip_track_ids,
             drive_lost=drive_lost,
             options=options,
+            cancels=cancels,
         )
         return
 

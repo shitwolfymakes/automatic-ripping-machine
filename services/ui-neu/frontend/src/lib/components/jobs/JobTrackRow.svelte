@@ -41,6 +41,10 @@
 		ontitleapplied: () => void;
 		/** A failed staging copy was re-queued. */
 		onstageretried: () => void;
+		/** Asks to cancel this title's rip (the table confirms it). */
+		oncancelrip?: () => void;
+		/** This title's rip cancel is in flight. */
+		cancellingRip?: boolean;
 		/** A CD's stored song titles, one row per track number. */
 		musicTracks?: MusicTrackRow[];
 		canEditSongs?: boolean;
@@ -63,6 +67,8 @@
 		excludeError = null,
 		ontitleapplied,
 		onstageretried,
+		oncancelrip,
+		cancellingRip = false,
 		musicTracks = [],
 		canEditSongs = false,
 		onsongsave
@@ -232,6 +238,11 @@
 			<StatusBadge status={track.status} />
 			{#if track.attempts > 1}
 				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+			{/if}
+			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+					{cancellingRip ? 'Cancelling...' : 'Cancel'}
+				</button>
 			{/if}
 		</span>
 	</td>
