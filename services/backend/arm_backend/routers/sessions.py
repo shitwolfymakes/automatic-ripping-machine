@@ -14,12 +14,14 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.path_template import (
     TemplateValidationError,
+    default_extras_templates,
     expand_without_optional,
+    validate_extras_templates,
     validate_template,
 )
 from arm_backend.routers._template_validation import validate_template_or_http
 from arm_common import Drive, RipPreset, Session, SessionApplication, TranscodePreset, User
-from arm_common.enums import transcode_preset_media_types
+from arm_common.enums import MediaType, transcode_preset_media_types
 from arm_common.schemas import (
     SessionCloneRequest,
     SessionCreateRequest,
@@ -96,12 +98,16 @@ async def create_session(
             ),
         )
 
+    extras_templates = req.extras_templates
+    if extras_templates is None and req.media_type is MediaType.MOVIE:
+        extras_templates = default_extras_templates(transcode_preset is not None)
     try:
         validate_template(
             req.output_path_template,
             req.media_type,
             has_transcode_preset=transcode_preset is not None,
         )
+        validate_extras_templates(extras_templates, req.media_type, transcode_preset is not None)
     except TemplateValidationError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
@@ -112,6 +118,7 @@ async def create_session(
         rip_preset_id=req.rip_preset_id,
         transcode_preset_id=req.transcode_preset_id,
         output_path_template=req.output_path_template,
+        extras_templates=extras_templates,
         overrides_json=req.overrides_json,
         created_by_user_id=user.id,
     )
@@ -164,13 +171,17 @@ async def update_session(
         )
 
     new_template = fields.get("output_path_template", row.output_path_template)
-    if "output_path_template" in fields or "transcode_preset_id" in fields:
+    new_extras = fields.get("extras_templates", row.extras_templates)
+    if {"output_path_template", "extras_templates", "transcode_preset_id"} & fields.keys():
         try:
-            validate_template(
-                new_template,
-                row.media_type,
-                has_transcode_preset=transcode_preset is not None,
-            )
+            if {"output_path_template", "transcode_preset_id"} & fields.keys():
+                validate_template(
+                    new_template,
+                    row.media_type,
+                    has_transcode_preset=transcode_preset is not None,
+                )
+            if {"extras_templates", "transcode_preset_id"} & fields.keys():
+                validate_extras_templates(new_extras, row.media_type, transcode_preset is not None)
         except TemplateValidationError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
 
@@ -240,6 +251,7 @@ async def clone_session(
         rip_preset_id=src.rip_preset_id,
         transcode_preset_id=src.transcode_preset_id,
         output_path_template=src.output_path_template,
+        extras_templates=dict(src.extras_templates) if src.extras_templates is not None else None,
         overrides_json=dict(src.overrides_json) if src.overrides_json is not None else None,
         created_by_user_id=user.id,
     )
@@ -254,8 +266,8 @@ async def preview_template(
     req: TemplatePreviewRequest,
     _: User = Depends(require_jwt),
 ) -> TemplatePreviewResponse:
-    expansion = validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    expansion = validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     return TemplatePreviewResponse(
         expansion=expansion,
-        expansion_without_optional=expand_without_optional(req.template, req.media_type),
+        expansion_without_optional=expand_without_optional(req.template, req.media_type, req.scope),
     )

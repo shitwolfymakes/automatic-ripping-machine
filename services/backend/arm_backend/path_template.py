@@ -11,7 +11,8 @@ raise `TemplateValidationError`.
 
 import re
 
-from arm_common.enums import MediaType
+from arm_common.enums import EXTRA_ROLES, MediaType, TrackRole
+from arm_common.schemas.naming import TemplateScope
 
 _TOKEN_RE = re.compile(r"\{(\w+)(\?)?\}")
 # An optional token, optionally wrapped by one ()/[] pair that contains only it,
@@ -21,6 +22,37 @@ _OPTIONAL_RE = re.compile(r" ?(?:\(\{(\w+)\?\}\)|\[\{(\w+)\?\}\]|\{(\w+)\?\})")
 
 class TemplateValidationError(ValueError):
     pass
+
+
+# The token only an extras template may use: the extra's own title (TheDiscDB's or the operator's), else `Track NN`.
+EXTRA_TITLE_TOKEN = "extra_title"
+
+# The folder each extra kind goes in, under the movie's folder (Plex's names; it has no `Extras` folder).
+_EXTRA_FOLDERS: dict[TrackRole, str] = {
+    TrackRole.TRAILER: "Trailers",
+    TrackRole.FEATURETTE: "Featurettes",
+    TrackRole.DELETED_SCENE: "Deleted Scenes",
+    TrackRole.BEHIND_THE_SCENES: "Behind The Scenes",
+    TrackRole.INTERVIEW: "Interviews",
+    TrackRole.SHORT: "Shorts",
+    TrackRole.EXTRA: "Other",
+}
+
+# The "Folder" preset: every extra kind in its own folder beside the film. New movie sessions start from it.
+DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = {
+    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}} - {{transcode_slug}}.{{ext}}"
+    for role in EXTRA_ROLES
+}
+
+# The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`.
+DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = {
+    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}" for role in EXTRA_ROLES
+}
+
+
+def default_extras_templates(has_transcode_preset: bool) -> dict[str, str]:
+    """A fresh copy of the folder defaults that fit a session with or without a transcode preset."""
+    return dict(DEFAULT_EXTRAS_TEMPLATES if has_transcode_preset else DEFAULT_EXTRAS_TEMPLATES_NO_PRESET)
 
 
 # Per-media-type allowed tokens.
@@ -93,14 +125,28 @@ _SYNTHETIC_CONTEXTS: dict[MediaType, dict[str, str]] = {
 }
 
 
-def synthetic_context(media_type: MediaType) -> dict[str, str]:
+def _allowed_tokens(media_type: MediaType, scope: TemplateScope) -> set[str]:
+    """The tokens a template of `scope` may use; only a movie session has extras templates."""
+    allowed = _ALLOWED_TOKENS_BY_MEDIA[media_type]
+    if scope == "main":
+        return allowed
+    if media_type is not MediaType.MOVIE:
+        raise TemplateValidationError(f"extras templates are not supported for media_type={media_type.value}")
+    return allowed | {EXTRA_TITLE_TOKEN}
+
+
+def synthetic_context(media_type: MediaType, scope: TemplateScope = "main") -> dict[str, str]:
     """Return a copy of the synthetic stand-in values for a media type.
 
     Public accessor over the save-time-validation context. Callers (e.g. the
     naming-preview router) may merge real values on top; returning a copy keeps
-    the module-level table immutable.
+    the module-level table immutable. An extras template also gets `{extra_title}`.
     """
-    return dict(_SYNTHETIC_CONTEXTS[media_type])
+    ctx = dict(_SYNTHETIC_CONTEXTS[media_type])
+    if scope == "extra":
+        _allowed_tokens(media_type, scope)
+        ctx[EXTRA_TITLE_TOKEN] = "Theatrical Trailer"
+    return ctx
 
 
 class _StrictDict(dict[str, str]):
@@ -158,24 +204,29 @@ def required_tokens(template: str) -> set[str]:
 
 
 # Tokens that always have a value when allowed, so `?` on them is meaningless.
-NEVER_OPTIONAL = frozenset({"ext", "transcode_slug"})
+NEVER_OPTIONAL = frozenset({"ext", "transcode_slug", EXTRA_TITLE_TOKEN})
 
 
-def expand_without_optional(template: str, media_type: MediaType) -> str | None:
+def expand_without_optional(template: str, media_type: MediaType, scope: TemplateScope = "main") -> str | None:
     """Synthetic expansion with every optional token empty; None if the template has none."""
     opt = optional_tokens(template)
     if not opt:
         return None
-    ctx = synthetic_context(media_type)
+    ctx = synthetic_context(media_type, scope)
     for tok in opt:
         ctx[tok] = ""
     return expand_template(template, ctx)
 
 
-def validate_template(template: str, media_type: MediaType, has_transcode_preset: bool) -> str:
-    """Reject templates with disallowed/empty tokens. Returns the synthetic expansion as a preview hint."""
+def validate_template(
+    template: str, media_type: MediaType, has_transcode_preset: bool, scope: TemplateScope = "main"
+) -> str:
+    """Reject templates with disallowed/empty tokens. Returns the synthetic expansion as a preview hint.
+
+    `scope` "extra" validates one entry of a session's extras templates: the movie tokens plus `{extra_title}`,
+    which the main template may not use."""
     tokens = referenced_tokens(template)
-    allowed = _ALLOWED_TOKENS_BY_MEDIA[media_type]
+    allowed = _allowed_tokens(media_type, scope)
 
     illegal = tokens - allowed
     if illegal:
@@ -193,15 +244,40 @@ def validate_template(template: str, media_type: MediaType, has_transcode_preset
 
     # Synthetic ctx is fully populated, so this only fails for a literally empty
     # template (also caught by the schema's min_length).
-    expansion = expand_template(template, _SYNTHETIC_CONTEXTS[media_type])
+    expansion = expand_template(template, synthetic_context(media_type, scope))
     # Raises if nothing is left once every optional token is empty.
-    expand_without_optional(template, media_type)
+    expand_without_optional(template, media_type, scope)
     return expansion
+
+
+def validate_extras_templates(
+    templates: dict[str, str] | None, media_type: MediaType, has_transcode_preset: bool
+) -> None:
+    """Check a session's extras templates: a movie session carries one valid template per extra role, any other
+    media type carries none."""
+    if media_type is not MediaType.MOVIE:
+        if templates is not None:
+            raise TemplateValidationError(f"extras_templates is only for movie sessions, not {media_type.value}")
+        return
+    if templates is None:
+        raise TemplateValidationError("extras_templates is required for a movie session")
+    expected = {role.value for role in EXTRA_ROLES}
+    if set(templates) != expected:
+        raise TemplateValidationError(f"extras_templates needs exactly these roles: {sorted(expected)}")
+    for role in sorted(expected):
+        try:
+            validate_template(templates[role], media_type, has_transcode_preset, "extra")
+        except TemplateValidationError as exc:
+            raise TemplateValidationError(f"extras_templates[{role}]: {exc}") from exc
 
 
 # Human-readable description per token, surfaced by GET /api/naming/variables.
 _TOKEN_DESCRIPTIONS: dict[str, str] = {
     "title": "Movie/feature title",
+    "extra_title": (
+        "The extra's own title (from TheDiscDB, or typed on the track), or Track NN when it has none. "
+        "Extras templates only"
+    ),
     "show": "TV show name",
     "year": "Release year. Write {year?} to drop it, with its brackets, when the year is unknown",
     "season": "Season number, zero-padded",
@@ -228,9 +304,9 @@ _TOKEN_DESCRIPTIONS: dict[str, str] = {
 }
 
 
-def tokens_for_media(media_type: MediaType) -> list[dict[str, str]]:
-    """Return the allowed tokens for a media type with descriptions, sorted."""
+def tokens_for_media(media_type: MediaType, scope: TemplateScope = "main") -> list[dict[str, str]]:
+    """Return the allowed tokens for a media type and template scope with descriptions, sorted."""
     return [
         {"token": tok, "description": _TOKEN_DESCRIPTIONS.get(tok, "")}
-        for tok in sorted(_ALLOWED_TOKENS_BY_MEDIA[media_type])
+        for tok in sorted(_allowed_tokens(media_type, scope))
     ]

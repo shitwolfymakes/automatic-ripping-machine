@@ -12,6 +12,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
+from arm_common.schemas.naming import TemplateScope
 from arm_common.enums import (
     ContainerFormat,
     IdentificationMode,
@@ -130,6 +131,8 @@ class SessionView(BaseModel):
     rip_preset_id: str
     transcode_preset_id: str | None
     output_path_template: str
+    # Path template per extra role (trailer, featurette, ...); movie sessions only, null for other media types.
+    extras_templates: dict[str, str] | None
     overrides_json: dict[str, Any] | None
     created_by_user_id: str | None
     created_at: datetime | None
@@ -142,6 +145,8 @@ class SessionCreateRequest(BaseModel):
     rip_preset_id: str
     transcode_preset_id: str | None = None
     output_path_template: str = Field(min_length=1)
+    # A movie session starts from the folder defaults when this is omitted; any other media type takes none.
+    extras_templates: dict[str, str] | None = None
     overrides_json: dict[str, Any] | None = None
 
 
@@ -150,6 +155,7 @@ class SessionUpdateRequest(BaseModel):
     rip_preset_id: str | None = None
     transcode_preset_id: str | None = None
     output_path_template: str | None = Field(default=None, min_length=1)
+    extras_templates: dict[str, str] | None = None
     overrides_json: dict[str, Any] | None = None
 
 
@@ -240,6 +246,7 @@ class TemplatePreviewRequest(BaseModel):
     template: str = Field(min_length=1)
     media_type: MediaType
     has_transcode_preset: bool = True
+    scope: TemplateScope = "main"
 
 
 class TemplatePreviewResponse(BaseModel):

@@ -225,6 +225,19 @@ class TrackRole(StrEnum):
     EXTRA = "extra"
 
 
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# template (`sessions.extras_templates`).
+EXTRA_ROLES: tuple[TrackRole, ...] = (
+    TrackRole.TRAILER,
+    TrackRole.FEATURETTE,
+    TrackRole.DELETED_SCENE,
+    TrackRole.BEHIND_THE_SCENES,
+    TrackRole.INTERVIEW,
+    TrackRole.SHORT,
+    TrackRole.EXTRA,
+)
+
+
 class TitleClass(StrEnum):
     """What the classifier (arm_common.title_classes) decides about one scanned
     Blu-ray title."""

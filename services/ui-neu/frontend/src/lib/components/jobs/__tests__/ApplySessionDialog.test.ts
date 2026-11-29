@@ -50,6 +50,7 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		rip_preset_id: 'rip_1',
 		transcode_preset_id: 'tx_1',
 		output_path_template: '{title}/{title}.mkv',
+		extras_templates: null,
 		overrides_json: null,
 		created_by_user_id: null,
 		created_at: null,
