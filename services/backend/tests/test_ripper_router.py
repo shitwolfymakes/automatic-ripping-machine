@@ -2033,6 +2033,7 @@ def test_disc_removed_leaves_a_ripping_or_finished_job_alone(status: JobStatus) 
 def test_disc_removed_unknown_job_404() -> None:
     r = _post_disc_removed(FakeSession(), _Hub())
     assert r.status_code == 404
+    assert r.json() == {"detail": f"unknown job_id: {_REMOVED_ID}"}
 
 
 def test_disc_removed_requires_the_service_token() -> None:
