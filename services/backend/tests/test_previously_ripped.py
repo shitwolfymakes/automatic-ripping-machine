@@ -242,6 +242,44 @@ def test_a_failed_or_abandoned_earlier_job_is_not_a_previous_rip() -> None:
         assert "previously_ripped" not in r.json()["metadata_json"]
 
 
+def test_a_cd_ripped_before_is_not_held_as_a_previous_rip() -> None:
+    """An earlier rip is found by fingerprint, and a CD scan has none: a CD
+    ripped before (same MusicBrainz disc id, another drive) is identified as a
+    new disc, not held."""
+    disc_id = "Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-"
+    scan = {
+        "disc_type": "cd",
+        "volume_label": "",
+        "titles": [{"index": 1, "duration_seconds": 200}],
+        "fingerprints": [],
+        "raw": {},
+        "musicbrainz_disc_id": disc_id,
+        "cd_toc": "1 2 30000 150 15000",
+    }
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(PreviouslyRippedAction.HOLD)]
+    db.rows["jobs"] = [_prior(meta={"scan_result": scan})]
+    app = FastAPI()
+    app.state.signing_key = secrets.token_bytes(32)
+    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music", payload={}))
+    app.state.ws_hub = _Hub()
+    app.include_router(ripper_router.router)
+
+    async def _override_session() -> FakeSession:
+        return db
+
+    app.dependency_overrides[get_session] = _override_session
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_new", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+    assert r.status_code == 200
+    assert r.json()["id"] != _PRIOR
+    assert "previously_ripped" not in r.json()["metadata_json"]
+
+
 def test_reject_creates_no_job_records_the_event_and_notes_the_drive(job_log: LineCapture) -> None:
     db = _db(PreviouslyRippedAction.REJECT)
     hub = _Hub()
