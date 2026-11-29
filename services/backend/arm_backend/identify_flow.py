@@ -11,6 +11,7 @@ from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
+from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
@@ -272,6 +273,8 @@ class IdentifyFlow:
             self.already_identified = True
             self.prior_status = job.status
         else:
+            # Not a disc any waiting job on this drive knows: those jobs' disc is gone.
+            await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,

@@ -1980,7 +1980,8 @@ def test_recovery_abandon_transitions_and_emits() -> None:
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA0000H05/recovery-abandon", headers=_SERVICE_AUTH)
     assert r.status_code == 200
     assert r.json()["status"] == "abandoned"
-    assert any(e["event_type"] == "rip.abandoned" for e in hub.events)
+    # The ripper is the caller: it gets no job.abandoned command.
+    assert [e["event_type"] for e in hub.events] == ["rip.abandoned"]
     # The abandon is saved, not just flushed and rolled back with the request.
     assert db.committed == 1
 
@@ -2789,6 +2790,69 @@ def test_identify_reuses_pre_rip_job_no_duplicate() -> None:
     assert new_jobs == []  # no duplicate Job
     new_fps = [r for r in db.added if type(r).__name__ == "DiscFingerprint"]
     assert new_fps == []  # no duplicate fingerprint rows
+
+
+def _identify_with_fingerprint(db: FakeSession, hub: _Hub, value: str) -> Any:
+    scan = _scan_dict("dvd")
+    scan["fingerprints"] = [{"algo": "crc64", "value": value}]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result=None), hub=hub)) as client:
+        return client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+
+def test_identify_of_a_different_disc_abandons_the_drives_waiting_jobs(job_log: LineCapture) -> None:
+    """A drive holds one disc: a new disc identified on it means the drive's
+    jobs still waiting to rip lost theirs. They are abandoned (no ripper
+    command; the ripper is the caller) with a job-log line saying why. A
+    ripping job, and waiting jobs on other drives, are left alone."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
+    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    ripping = _job("job_ripping", status=JobStatus.RIPPING, disc_type="dvd")
+    elsewhere = _job("job_elsewhere", status=JobStatus.AWAITING_USER_ID, disc_type="dvd")
+    elsewhere.drive_id = "drv_y"
+    db.rows["jobs"] = [held, ripping, elsewhere]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    hub = _Hub()
+
+    resp = _identify_with_fingerprint(db, hub, "xyz")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] not in {"job_held", "job_ripping", "job_elsewhere"}
+    assert held.status is JobStatus.ABANDONED
+    assert ripping.status is JobStatus.RIPPING
+    assert elsewhere.status is JobStatus.AWAITING_USER_ID
+    abandoned = [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [("rip.abandoned", "job_held")]
+    (line,) = job_log.lines(event="job.disc_replaced")
+    assert line["msg"] == "a different disc went into the drive; job abandoned"
+    assert line["job_id"] == "job_held"
+
+
+def test_identify_of_the_same_disc_keeps_its_hold() -> None:
+    """The same disc seen again (a re-seat or a spin-up) lands in its waiting
+    job unchanged: still held, per-job pause and countdown anchor kept."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
+    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    held.manual_pause = True
+    held.wait_start_time = anchor
+    db.rows["jobs"] = [held]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    hub = _Hub()
+
+    resp = _identify_with_fingerprint(db, hub, "abc")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] == "job_held"
+    assert held.status is JobStatus.AWAITING_REVIEW
+    assert held.manual_pause is True
+    assert held.wait_start_time == anchor
+    assert not [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
 
 
 def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints() -> None:
