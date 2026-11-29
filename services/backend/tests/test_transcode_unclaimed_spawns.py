@@ -20,10 +20,16 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_t
 from arm_backend.ws import WSHub
 from arm_common import GpuStatus, GpuVendor, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
+from tests._staged_sources import staged_by_default
 from tests.test_transcode_dispatcher import _app_with_one_task, _db_factory, _settings
 from tests.test_transcode_dispatcher_gpu import _build_db
 
 _STALE = 90  # ARM_TRANSCODE_STALE_THRESHOLD_SECONDS in `_settings`
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 class _Clock:
