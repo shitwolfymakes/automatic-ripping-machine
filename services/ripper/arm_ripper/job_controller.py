@@ -8,6 +8,7 @@ import httpx
 
 from arm_common import DiscType, Job, JobStatus, ScanFailureReason, log_event, with_log_context
 from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
+from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
 from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, TitlesReport, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
@@ -26,7 +27,7 @@ from arm_ripper.rip_events import disc_type_label, rip_started_message
 from arm_ripper.disc_scan import scan_or_none
 from arm_ripper.drive_poll import DriveState, read_drive_status
 from arm_ripper.source import is_file_source
-from arm_ripper.titles_read import TitlesRead
+from arm_ripper.titles_read import TitlesRead, probe_timeout_failure
 from arm_ripper.ws_client import WSClient
 
 logger = logging.getLogger("arm_ripper.job_controller")
@@ -91,6 +92,7 @@ class JobController:
         ws: WSClient | None = None,
         device_path: str | DriveHandle | None = None,
         default_min_length_seconds: int = DEFAULT_MIN_TITLE_LENGTH_SECONDS,
+        probe_timeout_seconds: float = float(DEFAULT_PROBE_TIMEOUT_SECONDS),
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
@@ -101,7 +103,9 @@ class JobController:
         self._wipe_tasks: set[asyncio.Task[None]] = set()
         # MakeMKV's title read for a disc whose card came from the playlist structure: runs while the operator
         # reviews, and a rip waits for it.
-        self._titles = TitlesRead(self._backend)
+        self._titles = TitlesRead(self._backend, probe_timeout_seconds)
+        # The most time the pre-job scan may take in all (D92); the title read has the same limit on its own clock.
+        self._probe_timeout_seconds = probe_timeout_seconds
         self._drive_id = drive_id
         self._ws = ws
         # Each ripper container owns exactly one optical drive. The node it
@@ -491,9 +495,7 @@ class JobController:
             # protected discs with a stale key.
             await self._makemkv.prepare()
             min_title_length, scan_timeout, scan_idle = await self._scan_settings()
-            scan_result = await scan_or_none(
-                device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
-            )
+            scan_result = await self._scan_within_probe_limit(device_path, min_title_length, scan_timeout, scan_idle)
             if scan_result is None:
                 return
 
@@ -511,6 +513,26 @@ class JobController:
                 await self._after_identify(job, device_path)
             finally:
                 await self._titles.cancel(job.id)
+
+    async def _scan_within_probe_limit(
+        self, device_path: str, min_title_length: int, scan_timeout: float, scan_idle: float
+    ) -> ScanResult | None:
+        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit (their makemkvcon
+        and 7z children are killed on cancel). A scan the limit stopped comes back as a failed result, so the
+        backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries it."""
+        limit = asyncio.timeout(self._probe_timeout_seconds)
+        try:
+            async with limit:
+                return await scan_or_none(
+                    device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            logger.error(
+                "disc probe exceeded %gs device=%s; stopping the scan", self._probe_timeout_seconds, device_path
+            )
+            return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
     async def _after_identify(self, job: Job, device_path: str) -> None:
         """Park the identified job at its gates, then rip it."""

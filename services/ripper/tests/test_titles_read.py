@@ -190,6 +190,42 @@ async def test_wait_raises_when_the_waiting_task_is_cancelled(monkeypatch: pytes
     await read.cancel(JOB)
 
 
+async def test_a_title_read_past_the_probe_limit_is_stopped_and_posted_as_a_probe_timeout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cancelled: list[bool] = []
+
+    async def _hang(_device_path: str, _min_title_length_seconds: int, **_options: object) -> list[ScanTitle]:
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        return []
+
+    monkeypatch.setattr(titles_read_module, "scan_titles", _hang)
+    backend = _Backend()
+    read = TitlesRead(backend, probe_timeout_seconds=0.05)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 1200, 180)
+
+    assert await asyncio.wait_for(read.wait(JOB), timeout=2.0) is False
+
+    assert cancelled == [True]
+    failure = backend.reports[0][1].failure
+    assert failure == ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail="disc probe exceeded 0.05s")
+
+
+async def test_a_title_read_under_the_probe_limit_is_unaffected(monkeypatch: pytest.MonkeyPatch) -> None:
+    titles = [ScanTitle(index=0, duration_seconds=7200)]
+    _scan_titles(monkeypatch, titles)
+    backend = _Backend()
+    read = TitlesRead(backend, probe_timeout_seconds=5.0)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 1200, 180)
+
+    assert await read.wait(JOB) is True
+    assert backend.reports[0][1] == TitlesReport(titles=titles)
+
+
 async def test_a_drive_read_error_is_posted_as_the_failure_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     _scan_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",)))
     backend = _Backend()
