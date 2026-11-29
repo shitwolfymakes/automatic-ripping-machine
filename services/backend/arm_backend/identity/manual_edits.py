@@ -4,7 +4,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.config import settings
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import (
     record_manual_job,
@@ -178,7 +177,7 @@ async def apply_manual_edits(
         resolver_track_ids = outcome.track_ids
     await db.flush()
     await _emit_track_updates(db, hub, job.id, edited_track_ids, resolver_track_ids)
-    await skip_unticked_mid_rip(db, hub, job, unticked, settings.ARM_RIP_INVOCATION)
+    await skip_unticked_mid_rip(db, hub, job, unticked, job.rip_invocation)
     await db.commit()
     await db.refresh(job)
     if stage_runner is not None and identity_snapshot(job) != before_identity:

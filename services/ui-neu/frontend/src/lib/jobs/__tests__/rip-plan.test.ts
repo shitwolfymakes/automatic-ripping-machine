@@ -1,10 +1,70 @@
 import { describe, it, expect } from 'vitest';
 import { createTrack } from '$lib/__fixtures__/job';
-import { ripPlanLine, ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle, type RipPlanSummary } from '../rip-plan';
+import {
+	plannedInvocation,
+	ripPlanLine,
+	ripPlanSummary,
+	ripPlanWarning,
+	tickMeaning,
+	tickTitle,
+	type PlanJob,
+	type RipPlanSummary
+} from '../rip-plan';
 
 const GB = 1024 ** 3;
+/** A job that has not started plans from its method; one that has records the invocation it ran. */
 const job = (rip_invocation: 'mkv_all' | 'per_title' | undefined, status = 'awaiting_review') =>
-	({ rip_invocation, status }) as Parameters<typeof tickMeaning>[1];
+	({
+		rip_method: rip_invocation ?? null,
+		rip_invocation: status === 'awaiting_review' ? null : rip_invocation,
+		status
+	}) as PlanJob;
+
+describe('plannedInvocation', () => {
+	const planned = (
+		rip_method: PlanJob['rip_method'],
+		rip_invocation: PlanJob['rip_invocation'],
+		status = 'awaiting_review'
+	) => plannedInvocation({ rip_method, rip_invocation, status } as PlanJob);
+
+	it.each([
+		['mkv_all', null, 'mkv_all'],
+		['per_title', null, 'per_title'],
+		['auto', null, 'per_title'],
+		[null, null, null]
+	] as const)('before Start a %s method plans %s', (method, invocation, expected) => {
+		expect(planned(method, invocation)).toBe(expected);
+	});
+
+	it.each([
+		['auto', 'mkv_all'],
+		['auto', 'per_title'],
+		['per_title', 'mkv_all']
+	] as const)('after Start, the %s job that ran %s plans what it ran', (method, ran) => {
+		expect(planned(method, ran, 'ripping')).toBe(ran);
+	});
+});
+
+describe('an Auto job', () => {
+	const auto = (status = 'awaiting_review', rip_invocation: PlanJob['rip_invocation'] = null) =>
+		({ rip_method: 'auto', rip_invocation, status }) as PlanJob;
+
+	it('ticks decide what rips before Start, as in a per-title rip', () => {
+		expect(tickMeaning({ status: 'queued' }, auto())).toBe('rip-and-transcode');
+	});
+
+	it('plans a per-title rip, so no full-disc warning', () => {
+		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), auto());
+		expect(s).toMatchObject({ mode: 'per_title', bytes: 10 * GB });
+		expect(ripPlanWarning(s!)).toBeNull();
+	});
+
+	it('after Start reports the invocation it chose: a full-disc pass warns about its unticked titles', () => {
+		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), auto('ripping', 'mkv_all'));
+		expect(s).toMatchObject({ mode: 'mkv_all', started: true, bytes: 30 * GB });
+		expect(tickMeaning({ status: 'queued' }, auto('ripping', 'mkv_all'))).toBe('transcode-only');
+	});
+});
 
 describe('tickMeaning', () => {
 	it.each([

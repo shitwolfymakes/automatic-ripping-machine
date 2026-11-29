@@ -10,7 +10,6 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import jobs as jobs_router
@@ -241,8 +240,8 @@ def test_a_rip_with_a_failure_and_the_rest_cancelled_ends_failed(monkeypatch: py
 
 
 def _untick(monkeypatch: pytest.MonkeyPatch, invocation: RipInvocation, track: Track) -> _CommandHub:
-    monkeypatch.setattr(settings, "ARM_RIP_INVOCATION", invocation)
-    _, app, hub, admin, _ = _jobs_app(JobStatus.RIPPING, [track])
+    db, app, hub, admin, _ = _jobs_app(JobStatus.RIPPING, [track])
+    db.rows["jobs"][0].rip_invocation = invocation  # the invocation Start froze
     with TestClient(app) as client:
         r = client.patch(
             f"/api/jobs/{_JOB}",

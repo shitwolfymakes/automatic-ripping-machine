@@ -363,8 +363,7 @@ describe('DiscReviewFacts', () => {
 		const four = [0, 1, 2, 3].map((i) =>
 			createTrack({ id: `t${i}`, index: i, expected_size_bytes: 10 * GB, excluded: i > 1 })
 		);
-		const gate = (rip_invocation: JobView['rip_invocation']) =>
-			createJob({ status: 'awaiting_review', rip_invocation });
+		const gate = (rip_method: JobView['rip_method']) => createJob({ status: 'awaiting_review', rip_method });
 
 		it('says what a per-title rip writes, without a warning', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });

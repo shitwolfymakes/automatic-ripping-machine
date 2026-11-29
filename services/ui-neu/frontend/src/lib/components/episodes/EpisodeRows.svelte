@@ -13,7 +13,7 @@
 	}
 	interface Props {
 		/** The job the rows belong to: its rip mode and state say what a tick does. */
-		job: Pick<JobView, 'rip_invocation' | 'status'>;
+		job: Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
 		rows: EpisodeRow[];
 		fileNames: Map<string, FileName>;
 		matching?: boolean;

@@ -27,7 +27,7 @@ function show(
 	const onrefresh = over.onrefresh ?? vi.fn();
 	renderComponent(VersionSetChoice, {
 		props: {
-			job: createJob({ status: over.status ?? 'awaiting_review', rip_invocation: 'per_title' }),
+			job: createJob({ status: over.status ?? 'awaiting_review', rip_method: 'per_title' }),
 			set: setOf(tracks),
 			tracks,
 			canEdit: over.canEdit ?? true,

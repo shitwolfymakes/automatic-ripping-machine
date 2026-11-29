@@ -380,7 +380,7 @@ async def rip_optical(
 ) -> None:
     """Single-invocation DVD/BD rip with per-title attribution.
 
-    `options.per_title` (`ARM_RIP_INVOCATION=per_title`) instead runs one `mkv … <title>` per ticked (not SKIPPED),
+    `options.per_title` (the job's rip invocation is per_title) instead runs one `mkv … <title>` per ticked (not SKIPPED),
     unsettled eligible title, each into its own folder. There, a title in `cancels` is skipped when the loop reaches
     it, and dropping the title being ripped stops its makemkvcon and moves on to the next. One `mkv all` run is never
     stopped for a dropped title: the caller discards that title's result. `options.keep_3d_refs` names the 3D titles that keep their MVC

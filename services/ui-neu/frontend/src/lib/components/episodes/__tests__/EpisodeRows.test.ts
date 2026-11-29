@@ -38,13 +38,13 @@ function box(status: TrackStatus, job: Parameters<typeof createJob>[0]): HTMLEle
 
 describe('EpisodeRows include box', () => {
 	it('rips and transcodes in per-title mode before the rip', () => {
-		const b = box('queued', { status: 'awaiting_review', rip_invocation: 'per_title' });
+		const b = box('queued', { status: 'awaiting_review', rip_method: 'per_title' });
 		expect(b).toHaveAttribute('title', 'Rip and transcode this title');
 		expect(b).toBeEnabled();
 	});
 
 	it('only includes the title in the transcode in mkv all mode', () => {
-		expect(box('queued', { status: 'awaiting_review', rip_invocation: 'mkv_all' })).toHaveAttribute(
+		expect(box('queued', { status: 'awaiting_review', rip_method: 'mkv_all' })).toHaveAttribute(
 			'title',
 			'Include this title in the transcode'
 		);

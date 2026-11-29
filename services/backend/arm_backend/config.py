@@ -5,9 +5,6 @@ from typing import Annotated, Literal
 from pydantic import field_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
-from arm_common import RipInvocation
-from arm_common.schemas.jobs import set_rip_invocation_source
-
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore")
@@ -116,12 +113,6 @@ class Settings(BaseSettings):
     # labelled "ARM" via the AppriseAsset app_id. Set this in compose/.env to a
     # public ARM logo URL to brand the notifications.
     ARM_NOTIFY_IMAGE_URL: str = ""
-
-    # How a DVD/BD rip reads the disc, fresh or resumed (after a restart, or a
-    # drive that dropped off the bus): `mkv_all` runs one `mkv all` over the
-    # whole disc, `per_title` one `mkv … <title>` per selected title behind a
-    # drive-readiness gate. Sent to the ripper in every rip-start/resume.
-    ARM_RIP_INVOCATION: RipInvocation = RipInvocation.MKV_ALL
 
     # Backend container's own host-side mount paths. Required to spawn
     # transcoders via the docker socket: paths in `client.containers.run`'s
@@ -347,6 +338,3 @@ def root_host_path(name: str, s: Settings) -> str | None:
 
 
 settings = Settings()  # type: ignore[call-arg]  # fields loaded from env by pydantic-settings
-
-# Every JobView the backend builds (response or event) reports this install's rip invocation.
-set_rip_invocation_source(lambda: settings.ARM_RIP_INVOCATION)

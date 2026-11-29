@@ -36,6 +36,7 @@ from arm_backend.identity.sources.thediscdb import (
 )
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotStore
 from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.rip_settings import resolve_rip_method
 from arm_backend.review_tracks import persist_miss_tracks, persist_review_tracks
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -258,6 +259,9 @@ class IdentifyFlow:
                 disc_type=scan.disc_type,
                 status=JobStatus.CREATED,
                 tick_one_version=cfg.tick_one_version if scan.disc_type in VIDEO_DISC_TYPES else None,
+                # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
+                # by then (D52).
+                rip_method=resolve_rip_method(cfg, drive) if scan.disc_type in VIDEO_DISC_TYPES else None,
             )
             self.session.add(job)
             await self.session.flush()

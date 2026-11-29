@@ -36,7 +36,7 @@ async def command_drop(db: AsyncSession, hub: WSHub, job: Job, track_id: str, ou
 
 
 async def skip_unticked_mid_rip(
-    db: AsyncSession, hub: WSHub, job: Job, tracks: Iterable[Track], invocation: RipInvocation
+    db: AsyncSession, hub: WSHub, job: Job, tracks: Iterable[Track], invocation: RipInvocation | None
 ) -> None:
     """A per-title rip reads each title only when it reaches it, and a title unticked at Start is never read. Give a
     queued video title unticked during the rip the same: the ripper skips it if it has not begun reading it. A rip
