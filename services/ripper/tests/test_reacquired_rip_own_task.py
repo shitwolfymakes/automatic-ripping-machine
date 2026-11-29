@@ -95,7 +95,7 @@ async def test_abandon_cancels_only_the_reacquired_rip(fast_heartbeat: None) -> 
         rip = controller._active_task
         assert rip is not None and rip is not beat
 
-        controller._handle_abandon("job_test", delete_raw=False)
+        controller._handle_abandon("job_test", delete_raw=False, eject=False)
         await _wait_for(lambda: rip.done())
 
         assert rip.cancelled()
@@ -136,7 +136,7 @@ async def test_boot_resume_returns_to_its_caller_and_abandon_spares_it(monkeypat
         rip = controller._active_task
         assert rip is not None and rip is not caller
 
-        controller._handle_abandon("job_test", delete_raw=False)
+        controller._handle_abandon("job_test", delete_raw=False, eject=False)
         await _wait_for(lambda: rip.done())
 
         assert rip.cancelled()
@@ -162,7 +162,7 @@ async def test_boot_repark_returns_to_its_caller_while_it_waits_for_start() -> N
     assert task is not None
     await asyncio.wait_for(waiting.wait(), 2.0)
     assert not controller.is_idle()
-    controller._handle_abandon("job_test", delete_raw=False)
+    controller._handle_abandon("job_test", delete_raw=False, eject=False)
     await _wait_for(lambda: task.done())
     assert controller.is_idle()
 
@@ -234,7 +234,7 @@ async def test_manual_trigger_racing_a_pickup_is_ignored_and_abandon_cancels_the
     picked = await controller.pickup(job, "/dev/sr0")  # same loop step: the manual handler has not run yet
     assert picked is not None
     await asyncio.sleep(0)
-    controller._handle_abandon(job.id, delete_raw=False)
+    controller._handle_abandon(job.id, delete_raw=False, eject=False)
     release.set()
     await asyncio.wait_for(manual, 2.0)
     await asyncio.wait_for(asyncio.gather(picked, return_exceptions=True), 2.0)
@@ -293,7 +293,7 @@ async def test_insert_awaiting_config_while_a_pickup_starts_is_ignored_and_aband
     picked = await controller.pickup(job, "/dev/sr0")  # its task's first step comes after the insert's
     assert picked is not None
     await asyncio.sleep(0)
-    controller._handle_abandon(job.id, delete_raw=False)
+    controller._handle_abandon(job.id, delete_raw=False, eject=False)
     release.set()
     await asyncio.wait_for(insert, 2.0)
     await asyncio.wait_for(asyncio.gather(picked, return_exceptions=True), 2.0)

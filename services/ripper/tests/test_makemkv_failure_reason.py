@@ -48,7 +48,7 @@ async def test_a_title_lost_with_its_folder_reports_the_create_error(monkeypatch
     (tmp_path / "A1_t00.mkv").write_bytes(b"title 0 ok")
 
     result = await rip_disc(
-        device_path="/dev/sr0", output_dir=tmp_path, eligible_source_indexes=[0, 1], hash_outputs=False
+        device_path="/dev/sr0", output_dir=tmp_path, eligible_source_indexes=[0, 1]
     )
 
     assert result.overall_error is None
