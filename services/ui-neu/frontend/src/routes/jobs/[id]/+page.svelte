@@ -312,6 +312,7 @@
 					excludeError={jobDetail.excludeError}
 					ontitleapplied={() => jobDetail.load()}
 					onstageretried={() => jobDetail.load()}
+					onripcancelled={() => jobDetail.load()}
 					musicTracks={jobDetail.musicTracks}
 					canEditSongs={$isAdmin && jobDetail.canResolve}
 					onsongsave={saveSong}
