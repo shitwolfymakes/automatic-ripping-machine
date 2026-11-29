@@ -3,6 +3,7 @@ ticked tracks."""
 
 import asyncio
 import logging
+import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,6 +22,7 @@ from arm_ripper.rip.makemkv_rip import (
 from arm_ripper.rip.makemkv_settle import suspect_output
 from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
+from arm_ripper.rip.title_cancel import CANCELLED_ERROR, TitleCancels
 from arm_ripper.rip.title_retry import rip_title_with_retry
 from arm_ripper.rip.track_callbacks import OnTrackDone, OnTrackProgress, OnTrackStart, TransferStats, active_index
 
@@ -374,11 +376,14 @@ async def rip_optical(
     skip_track_ids: Collection[str] = (),
     drive_lost: Callable[[], bool] | None = None,
     options: RipOptions = RipOptions(),
+    cancels: TitleCancels | None = None,
 ) -> None:
     """Single-invocation DVD/BD rip with per-title attribution.
 
     `options.per_title` (`ARM_RIP_INVOCATION=per_title`) instead runs one `mkv … <title>` per ticked (not SKIPPED),
-    unsettled eligible title, each into its own folder. `options.keep_3d_refs` names the 3D titles that keep their MVC
+    unsettled eligible title, each into its own folder. There, a title in `cancels` is skipped when the loop reaches
+    it, and dropping the title being ripped stops its makemkvcon and moves on to the next. One `mkv all` run is never
+    stopped for a dropped title: the caller discards that title's result. `options.keep_3d_refs` names the 3D titles that keep their MVC
     view: per title, each one's run selects MVC video; in one `mkv all` run, any of them does so for the whole run.
     `options.end_on_completion` ends each makemkvcon run once it
     is complete and its files are closed, instead of at its exit.
@@ -442,6 +447,7 @@ async def rip_optical(
             drive_lost=drive_lost,
             end_on_completion=options.end_on_completion,
             keep_3d_titles=keep_3d_titles,
+            cancels=cancels if cancels is not None else TitleCancels(),
         )
         return
     await _OpticalRip(
@@ -487,9 +493,31 @@ class _TitleRun:
     drive_lost: Callable[[], bool] | None
     end_on_completion: bool
     keep_3d: bool
+    cancel: asyncio.Event
 
     async def attempt(self, on_done: OnTrackDone) -> None:
-        """Run makemkvcon once for the title, reporting its result through `on_done`."""
+        """Run makemkvcon once for the title, reporting its result through `on_done`. The operator dropping the title
+        (`cancel`) stops the run, and the title is reported cancelled."""
+        if not self.cancel.is_set():
+            rip = asyncio.ensure_future(self._run(on_done))
+            dropped = asyncio.ensure_future(self.cancel.wait())
+            try:
+                await asyncio.wait({rip, dropped}, return_when=asyncio.FIRST_COMPLETED)
+            except BaseException:
+                rip.cancel()
+                raise
+            finally:
+                dropped.cancel()
+            if rip.done():
+                rip.result()
+                return
+            # Cancelling the run kills its makemkvcon before it unwinds.
+            rip.cancel()
+            await asyncio.wait({rip})
+        logger.info("title %d cancelled by the operator; its makemkvcon run is stopped", self.title)
+        await on_done(self.track, RipResult(ok=False, error=CANCELLED_ERROR))
+
+    async def _run(self, on_done: OnTrackDone) -> None:
         await _OpticalRip(
             device_path=self.device_path,
             output_dir=self.output_dir,
@@ -577,6 +605,7 @@ async def _rip_each_title(
     drive_lost: Callable[[], bool] | None,
     end_on_completion: bool,
     keep_3d_titles: Collection[int],
+    cancels: TitleCancels,
 ) -> None:
     """One `mkv … <title>` per selected, unsettled eligible title, each into `output_dir/title-NN`, in source order.
 
@@ -586,7 +615,9 @@ async def _rip_each_title(
     Selected titles MakeMKV would not rip (below the minimum length) fail with the same reason a full pass gives them.
     A title in `keep_3d_titles` is ripped with MVC video selected; the others under MakeMKV's default. Each run
     passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what the scan
-    numbered; `min_length_seconds` (never below it) picks which titles are ripped.
+    numbered; `min_length_seconds` (never below it) picks which titles are ripped. A title the operator dropped
+    (`cancels`) before the loop reached it is skipped; one dropped while it rips has its run stopped and its folder
+    removed, and the loop goes on to the next title.
     """
     pending = [idx for idx in eligible if idx not in skipped]
     # Unticked (SKIPPED) titles are no rip work; the ones an earlier pass settled stay in as done work.
@@ -598,6 +629,11 @@ async def _rip_each_title(
                 pending[n:], track_by_index, on_track_start, on_track_done, STOPPED_ERROR, start=False
             )
             return
+        track = track_by_index[idx]
+        if cancels.cancelled(track.id):
+            logger.info("title %d was dropped before it was reached; skipping it", idx)
+            disc.settle(idx)
+            continue
         outcome = await wait_until_readable(device_path)
         if outcome is not ReadyOutcome.READY:
             await _give_up_on_drive(pending[n:], outcome, track_by_index, on_track_start, on_track_done)
@@ -606,7 +642,7 @@ async def _rip_each_title(
         title_run = _TitleRun(
             device_path=device_path,
             output_dir=folder,
-            track=track_by_index[idx],
+            track=track,
             title=idx,
             on_track_start=on_track_start,
             on_track_progress=_disc_wide(on_track_progress, disc, idx),
@@ -615,14 +651,17 @@ async def _rip_each_title(
             drive_lost=drive_lost,
             end_on_completion=end_on_completion,
             keep_3d=idx in keep_3d_titles,
+            cancel=cancels.event(track.id),
         )
         await rip_title_with_retry(
-            track=track_by_index[idx],
+            track=track,
             device_path=device_path,
             folder=folder,
             run_attempt=title_run.attempt,
             on_track_done=on_track_done,
         )
+        if cancels.cancelled(track.id):
+            shutil.rmtree(folder, ignore_errors=True)
         disc.settle(idx)
     await _fail_below_minimum(track_by_index, eligible, skipped, min_length_seconds, on_track_start, on_track_done)
 
