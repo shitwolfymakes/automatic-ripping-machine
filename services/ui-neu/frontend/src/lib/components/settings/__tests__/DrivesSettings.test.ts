@@ -201,6 +201,23 @@ describe('DrivesSettings', () => {
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 	});
 
+	it('names the global rip method in the drive panel, Auto when it is absent', async () => {
+		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent('Default (Auto)');
+	});
+
+	it('names a per-title global rip method in the drive panel', async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { rip_method: 'per_title' } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent(
+			'Default (Always per title)'
+		);
+	});
+
 	it('names the global end-on-completion setting in the drive panel, Off when it is absent', async () => {
 		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
