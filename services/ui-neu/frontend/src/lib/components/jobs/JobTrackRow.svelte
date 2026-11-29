@@ -4,8 +4,8 @@
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
@@ -125,9 +125,6 @@
 		{#if classLabel}
 			<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 		{/if}
-		{#if track.role}
-			<span class="job-detail-track-meta-pill">{TRACK_ROLE_LABEL[track.role]}</span>
-		{/if}
 	</div>
 {/snippet}
 
@@ -168,6 +165,11 @@
 						canEdit={$isAdmin}
 						onsaved={onedited}
 					/>
+				</div>
+			{/if}
+			{#if $isAdmin}
+				<div class="job-detail-track-category" data-testid="track-category">
+					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={onedited} />
 				</div>
 			{/if}
 		</td>
@@ -335,6 +337,11 @@
 		margin-top: 0.25rem;
 		font-size: 0.75rem;
 		color: var(--color-text-secondary);
+	}
+	.job-detail-track-category {
+		position: relative;
+		z-index: 1;
+		margin-top: 0.25rem;
 	}
 	.job-detail-track-meta-pill {
 		border-radius: var(--radius-sm);

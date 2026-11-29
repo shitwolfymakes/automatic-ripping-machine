@@ -19,6 +19,7 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import VersionSetChoice from './VersionSetChoice.svelte';
+	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -130,6 +131,11 @@
 						>
 					{/each}
 				</div>
+				{#if track && $isAdmin && isVideo}
+					<div class="mt-1">
+						<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
+					</div>
+				{/if}
 			{/if}
 		</td>
 		{#if isTv}

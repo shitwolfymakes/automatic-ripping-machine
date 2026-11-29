@@ -1763,6 +1763,29 @@ def test_patch_track_edition_is_stored_as_a_manual_proposal(signing_key: bytes) 
     assert track.identity_provenance == {"edition": "manual"}
 
 
+def test_patch_revert_role_hands_the_category_back_to_the_automatic_sources(signing_key: bytes) -> None:
+    """Auto on a row's Category select: a manual role is set, then reverted, and the track is back to no role."""
+    db = FakeSession()
+    _seed_job_with_track(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "role": "trailer"}]},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+        assert db.rows["tracks"][0].role == TrackRole.TRAILER
+        assert db.rows["tracks"][0].identity_provenance == {"role": "manual"}
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "revert_fields": ["role"]}]},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert db.rows["tracks"][0].role is None
+
+
 def test_patch_revert_drops_the_manual_edition(signing_key: bytes) -> None:
     db = FakeSession()
     _seed_job_with_track(db)
