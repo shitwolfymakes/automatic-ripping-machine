@@ -1,8 +1,8 @@
-"""A transcoder that never checks in must not strand a container.
+"""A transcoder spawn must not strand a container or misreport its failure.
 
-The spawn used to leave the first container running while the task stayed
-queued, so the next tick's respawn collided with its own container name (409)
-and burned the task's attempts with a misleading "failed before spawn".
+A leftover container of the same task (a crashed backend, a start error) used
+to make the next spawn collide with its own container name (409) and burn the
+task's attempts with a misleading "failed before spawn".
 """
 
 from __future__ import annotations
@@ -48,61 +48,46 @@ def _in_use() -> docker.errors.APIError:
     return _api_error(409, f'Conflict. The container name "/{_NAME}" is already in use by container "abc"')
 
 
-async def test_waiting_for_checkin_does_not_respawn() -> None:
-    db = _one_encode_task_db()
-    d = _disp(db, MAX_PARALLEL_TRANSCODES=2)
-    d._docker.containers.run.return_value = MagicMock()
-    assert await d.spawn_pending(db) == 1
-    assert await d.spawn_pending(db) == 0
-    assert d._docker.containers.run.call_count == 1
-    assert db.rows["transcode_tasks"][0].attempts == 0
-
-
-async def test_checkin_timeout_removes_the_container_and_counts_an_attempt(monkeypatch) -> None:
-    db = _one_encode_task_db()
-    d = _disp(db, MAX_PARALLEL_TRANSCODES=2, ARM_TRANSCODE_CHECKIN_TIMEOUT_SECONDS=60)
-    d._docker.containers.run.return_value = MagicMock()
-    await d.spawn_pending(db)
-    leftover = _leftover(logs=_TLS_LOG)
-    d._docker.containers.get.return_value = leftover
-    now = tdmod.time.monotonic()
-    monkeypatch.setattr(tdmod.time, "monotonic", lambda: now + 61)
-
-    await d.spawn_pending(db)
-
-    d._docker.containers.get.assert_called_with(_NAME)
-    leftover.stop.assert_called_once()
-    leftover.remove.assert_called_once_with(force=True)
-    task = db.rows["transcode_tasks"][0]
-    assert task.status == TranscodeTaskStatus.QUEUED
-    assert task.attempts == 1
-    assert task.last_error is not None
-    assert task.last_error.startswith("transcoder did not check in within 60 s")
-    assert "CERTIFICATE_VERIFY_FAILED" in task.last_error
-    # The next tick spawns a fresh container instead of 409ing on the old one.
-    d._docker.containers.run.reset_mock()
-    await d.spawn_pending(db)
-    assert d._docker.containers.run.call_count == 1
-
-
-async def test_checkin_timeout_on_the_last_attempt_fails_the_task_honestly(monkeypatch, caplog) -> None:
+async def test_an_unclaimed_spawn_on_its_last_attempt_fails_with_its_container_errors(caplog) -> None:
     db = _one_encode_task_db(attempts=2)
-    d = _disp(db, MAX_PARALLEL_TRANSCODES=2, ARM_TRANSCODE_CHECKIN_TIMEOUT_SECONDS=60, ARM_TRANSCODE_MAX_ATTEMPTS=3)
+    d = _disp(db, MAX_PARALLEL_TRANSCODES=2, ARM_TRANSCODE_MAX_ATTEMPTS=3)
+    now = 1000.0
+    d._clock = lambda: now
     d._docker.containers.run.return_value = MagicMock()
     await d.spawn_pending(db)
-    d._docker.containers.get.return_value = _leftover(logs=_TLS_LOG)
-    now = tdmod.time.monotonic()
-    monkeypatch.setattr(tdmod.time, "monotonic", lambda: now + 61)
+    d._docker.containers.list.return_value = [_leftover(logs=_TLS_LOG)]
+    now += d._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS + 1
 
     with caplog.at_level("DEBUG", logger="arm_backend.transcode_dispatcher"):
-        await d.spawn_pending(db)
+        await d.sweep_unclaimed_spawns(db)
 
     task = db.rows["transcode_tasks"][0]
     assert task.status == TranscodeTaskStatus.FAILED
-    assert "did not check in within 60 s" in task.last_error
-    assert "attempts=3" in task.last_error
+    assert task.last_error is not None
+    assert task.last_error.startswith("transcoder never claimed the task within")
+    assert "CERTIFICATE_VERIFY_FAILED" in task.last_error
+    assert task.last_error.endswith("(attempts=3)")
+    assert d.last_spawn_error is not None and "CERTIFICATE_VERIFY_FAILED" in d.last_spawn_error
     assert "before spawn" not in caplog.text
-    assert "after spawn" in caplog.text
+
+
+async def test_an_unreadable_log_still_stops_the_unclaimed_container() -> None:
+    db = _one_encode_task_db()
+    d = _disp(db, MAX_PARALLEL_TRANSCODES=2)
+    now = 1000.0
+    d._clock = lambda: now
+    d._docker.containers.run.return_value = MagicMock()
+    await d.spawn_pending(db)
+    container = _leftover()
+    container.logs.side_effect = RuntimeError("log driver gone")
+    d._docker.containers.list.return_value = [container]
+    now += d._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS + 1
+
+    assert await d.sweep_unclaimed_spawns(db) == 1
+
+    container.stop.assert_called_once()
+    assert d.last_spawn_error is not None and "last errors" not in d.last_spawn_error
+    assert db.rows["transcode_tasks"][0].attempts == 1
 
 
 async def test_a_name_conflict_with_our_own_leftover_is_removed_and_recreated() -> None:
