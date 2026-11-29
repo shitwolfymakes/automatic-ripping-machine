@@ -4,16 +4,22 @@ import TrackTitleSearch from '../TrackTitleSearch.svelte';
 import { createTrack } from '../../../__fixtures__/job';
 import type { MetadataCandidate } from '$lib/types/api.gen';
 
+vi.mock('$lib/stores/auth', async () => {
+	const { derived, writable } = await import('svelte/store');
+	const _role = writable<string | null>('admin');
+	return { role: { subscribe: _role.subscribe }, isAdmin: derived(_role, (r) => r === 'admin') };
+});
+
 vi.mock('$lib/api/jobs', () => ({
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	clearTrackTitle: vi.fn(() => Promise.resolve()),
 	updateTrack: vi.fn(() => Promise.resolve())
 }));
 
-import { searchMetadata, clearTrackTitle, updateTrack } from '$lib/api/jobs';
+import { searchMetadata, updateTrack } from '$lib/api/jobs';
 const mockSearchMetadata = vi.mocked(searchMetadata);
-const mockClearTrackTitle = vi.mocked(clearTrackTitle);
 const mockUpdateTrack = vi.mocked(updateTrack);
 
 function createCandidate(overrides: Partial<MetadataCandidate> = {}): MetadataCandidate {
@@ -27,351 +33,168 @@ function createCandidate(overrides: Partial<MetadataCandidate> = {}): MetadataCa
 	};
 }
 
+const type = (el: HTMLElement, value: string) => fireEvent.input(el, { target: { value } });
+const mode = (name: 'Match' | 'Manual') => screen.getByRole('radio', { name });
+
+async function search(candidates: MetadataCandidate[]) {
+	mockSearchMetadata.mockResolvedValue({ candidates });
+	await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+	await screen.findByRole('button', { name: 'Use this match' });
+}
+
 describe('TrackTitleSearch', () => {
 	afterEach(() => {
 		cleanup();
 		vi.clearAllMocks();
 	});
 
-	describe('rendering', () => {
-		it('renders search form with pre-filled track title', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ title: 'Track Title' }) }
-			});
+	describe('the Match / Manual switch', () => {
+		it('opens on Match with the standard search form', () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ title: 'Track Title' }) } });
+			expect(mode('Match')).toHaveAttribute('aria-checked', 'true');
+			expect(mode('Manual')).toHaveAttribute('aria-checked', 'false');
 			expect(screen.getByDisplayValue('Track Title')).toBeInTheDocument();
+			expect(screen.getByPlaceholderText('IMDb ID (tt...)')).toBeInTheDocument();
+			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
 		});
 
-		it('renders search button', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack() }
-			});
-			expect(screen.getByText('Search')).toBeInTheDocument();
-		});
-
-		it('falls back to source_ref basename when no title', () => {
+		it('seeds the title box from the source file when the track has no title', () => {
 			renderComponent(TrackTitleSearch, {
 				props: { jobId: 'job_1', track: createTrack({ title: null, source_ref: 'title_02.mkv' }) }
 			});
 			expect(screen.getByDisplayValue('title_02')).toBeInTheDocument();
 		});
+
+		it('Manual swaps the search for the title fields and Match swaps it back', async () => {
+			renderComponent(TrackTitleSearch, {
+				props: { jobId: 'job_1', track: createTrack({ title: 'Mine', year: 1999, edition: 'Cut' }) }
+			});
+			await fireEvent.click(mode('Manual'));
+			expect(mode('Manual')).toHaveAttribute('aria-checked', 'true');
+			expect(screen.queryByRole('button', { name: 'Search' })).toBeNull();
+			expect(screen.getByLabelText('Title')).toHaveValue('Mine');
+			expect(screen.getByLabelText('Year')).toHaveValue('1999');
+			expect(screen.getByLabelText('Type')).toHaveValue('movie');
+			expect(screen.getByLabelText('Edition')).toHaveValue('Cut');
+			expect(screen.getByLabelText('Poster URL')).toHaveValue('');
+			await fireEvent.click(mode('Match'));
+			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
+			expect(screen.queryByLabelText('Edition')).toBeNull();
+		});
+
+		it('starts Manual as Series on an episode track', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ role: 'episode' }) } });
+			await fireEvent.click(mode('Manual'));
+			expect(screen.getByLabelText('Type')).toHaveValue('series');
+		});
 	});
 
-	describe('interactions', () => {
-		it('calls searchMetadata on search', async () => {
-			mockSearchMetadata.mockResolvedValue({
-				candidates: [createCandidate({ title: 'Found Title', provider_id: 'tt2222' })]
-			});
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack() }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => {
-				expect(mockSearchMetadata).toHaveBeenCalledWith('t00');
-				expect(screen.getByText('Found Title')).toBeInTheDocument();
-			});
+	describe('Match: the standard search applied to the track', () => {
+		it('searches with the track kind and shows the standard results panel', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ role: 'episode' }) } });
+			await search([createCandidate({ title: 'Found' })]);
+			expect(mockSearchMetadata.mock.calls[0].slice(0, 2)).toEqual(['t00', 'tv']);
+			expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+			expect(screen.getAllByText('Found').length).toBeGreaterThan(0);
 		});
 
-		it('shows no results message', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [] });
+		it('Use this match updates the track with the match, keeping its edition', async () => {
+			const onapply = vi.fn();
 			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack() }
+				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', edition: 'Extended' }), onapply }
 			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => {
-				expect(screen.getByText(/No results found/)).toBeInTheDocument();
+			await search([createCandidate({ title: 'Picked', year: 2021, poster_url: 'http://p/x.jpg' })]);
+			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
+			await waitFor(() => expect(onapply).toHaveBeenCalledTimes(1));
+			expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', {
+				title: 'Picked',
+				year: 2021,
+				role: 'main',
+				poster_url: 'http://p/x.jpg',
+				edition: 'Extended'
 			});
+			expect(await screen.findByText('Track title updated')).toBeInTheDocument();
 		});
 
-		it('shows error on search failure', async () => {
-			mockSearchMetadata.mockRejectedValue(new Error('Search failed'));
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack() }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => {
-				expect(screen.getByText('Search failed')).toBeInTheDocument();
-			});
+		it('a series match sends role episode', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack({ id: 'trk_5' }) } });
+			await search([createCandidate({ title: 'Show', kind: 'tv' })]);
+			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
+			await waitFor(() =>
+				expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', expect.objectContaining({ role: 'episode' }))
+			);
 		});
 
-		it('shows detail editor when result is selected', async () => {
-			mockSearchMetadata.mockResolvedValue({
-				candidates: [createCandidate({ title: 'Picked', provider_id: 'tt3333' })]
-			});
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack() }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked'));
-			await waitFor(() => {
-				expect(screen.getByDisplayValue('Picked')).toBeInTheDocument();
-				expect(screen.getByText('Apply')).toBeInTheDocument();
-			});
-		});
-
-		it('renders close button when onclose provided', () => {
-			const onclose = vi.fn();
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack(), onclose }
-			});
-			const closeBtn = screen.getByTitle('Close');
-			expect(closeBtn).toBeInTheDocument();
-		});
-
-		it('renders Clear Override button when track has title', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ title: 'Override Title' }) }
-			});
-			expect(screen.getByText('Clear Override')).toBeInTheDocument();
-		});
-
-		it('calls clearTrackTitle on Clear Override click', async () => {
-			const onclear = vi.fn();
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_7', track: createTrack({ id: 'trk_9', title: 'Override' }), onclear }
-			});
-			await fireEvent.click(screen.getByText('Clear Override'));
-			await waitFor(() => {
-				expect(mockClearTrackTitle).toHaveBeenCalledWith('job_7', 'trk_9');
-				expect(onclear).toHaveBeenCalled();
-			});
-		});
-
-		it('applies a track title edit via bulk-PATCH wrap', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Picked', year: 2021 })] });
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5' }) }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked'));
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => {
+		it('Edit before using applies the typed title and edition', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack({ id: 'trk_5' }) } });
+			await search([createCandidate({ title: 'Picked' })]);
+			await fireEvent.click(screen.getByRole('button', { name: 'Edit before using' }));
+			await type(screen.getByLabelText('Title', { selector: 'input:not([aria-label])' }), 'Typed');
+			await type(screen.getByLabelText('Edition'), 'Director');
+			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
+			await waitFor(() =>
 				expect(mockUpdateTrack).toHaveBeenCalledWith(
 					'job_3',
 					'trk_5',
-					expect.objectContaining({ title: 'Picked', year: 2021 })
-				);
-			});
+					expect.objectContaining({ title: 'Typed', edition: 'Director' })
+				)
+			);
 		});
 
-		it('opens a picked result with the track edition and keeps it on Apply', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Picked' })] });
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', edition: 'Extended' }) }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked'));
-			expect(screen.getByLabelText('Edition')).toHaveValue('Extended');
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-			expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ edition: 'Extended' });
+		it('shows the failure and does not call onapply when the update fails', async () => {
+			mockUpdateTrack.mockRejectedValueOnce(new Error('nope'));
+			const onapply = vi.fn();
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack(), onapply } });
+			await search([createCandidate()]);
+			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
+			expect(await screen.findByText('nope')).toHaveAttribute('data-tone', 'error');
+			expect(onapply).not.toHaveBeenCalled();
 		});
 
-		it('keeps a typed title and edition when the parent passes a new track object', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Picked' })] });
-			const track = createTrack({ id: 'trk_5', edition: 'Extended' });
-			const { rerender } = renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track } });
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked'));
-			await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Typed Title' } });
-			await fireEvent.input(screen.getByLabelText('Edition'), { target: { value: 'Typed Cut' } });
-			await rerender({ jobId: 'job_3', track: { ...track } });
-			expect(screen.getByLabelText('Title')).toHaveValue('Typed Title');
-			expect(screen.getByLabelText('Edition')).toHaveValue('Typed Cut');
-		});
-
-		it('applying with Type=Series sends role: episode', async () => {
-			mockSearchMetadata.mockResolvedValue({
-				candidates: [createCandidate({ title: 'Picked Show', kind: 'series' })]
-			});
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5' }) }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked Show')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked Show'));
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => {
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', expect.objectContaining({ role: 'episode' }));
-			});
-		});
-
-		it('applying with Type=Movie sends role: main', async () => {
-			mockSearchMetadata.mockResolvedValue({
-				candidates: [createCandidate({ title: 'Picked Movie', kind: 'movie' })]
-			});
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5' }) }
-			});
-			await fireEvent.click(screen.getByText('Search'));
-			await waitFor(() => expect(screen.getByText('Picked Movie')).toBeInTheDocument());
-			await fireEvent.click(screen.getByText('Picked Movie'));
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => {
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', expect.objectContaining({ role: 'main' }));
-			});
-		});
-
-		it('shows the no-results message without a "Set manually" button', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [] } as any);
-			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ title: '' }) } });
-			await fireEvent.input(screen.getByPlaceholderText('Title...'), { target: { value: 'Nope' } });
-			await fireEvent.click(screen.getByRole('button', { name: /search/i }));
-			await waitFor(() => expect(screen.getByText(/No results/i)).toBeInTheDocument());
-			expect(screen.queryByText('Set manually')).not.toBeInTheDocument();
-		});
-	});
-
-	describe('Set by hand', () => {
-		it('opens the edit fields with no search and saves title, year and edition without imdb or poster', async () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', title: null, source_ref: 'title_02.mkv' }) }
-			});
-			expect(screen.queryByText('Apply')).not.toBeInTheDocument();
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
-			expect(mockSearchMetadata).not.toHaveBeenCalled();
-			await fireEvent.input(screen.getByLabelText('Title'), { target: { value: ' The Mole People ' } });
-			await fireEvent.input(screen.getByLabelText('Year'), { target: { value: '1956' } });
-			await fireEvent.input(screen.getByLabelText('Edition'), { target: { value: " Director's Cut " } });
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => {
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', {
-					title: 'The Mole People',
-					year: 1956,
-					role: 'main',
-					poster_url: undefined,
-					edition: "Director's Cut"
-				});
-			});
-		});
-
-		it('starts from the search fields, the track kind and the track edition', async () => {
-			renderComponent(TrackTitleSearch, {
-				props: {
-					jobId: 'job_3',
-					track: createTrack({ title: 'Show', year: 2001, role: 'episode', edition: 'Directors Cut' })
-				}
-			});
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
-			expect(screen.getByLabelText('Title')).toHaveValue('Show');
-			expect(screen.getByLabelText('Year')).toHaveValue('2001');
-			expect(screen.getByLabelText('Type')).toHaveValue('series');
-			expect(screen.getByLabelText('Edition')).toHaveValue('Directors Cut');
-		});
-
-		it('opens with an empty edition for a track that has none', async () => {
-			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack({ edition: null }) } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
-			expect(screen.getByLabelText('Edition')).toHaveValue('');
-		});
-
-		it('sends a null edition when the stored one is blanked', async () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', title: 'Alien', edition: 'Directors Cut' }) }
-			});
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
-			await fireEvent.input(screen.getByLabelText('Edition'), { target: { value: '' } });
-			await fireEvent.click(screen.getByText('Apply'));
-			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-			expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ edition: null });
-		});
-
-		it('Back closes the form', async () => {
-			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack() } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
-			await fireEvent.click(screen.getByText('Back'));
-			expect(screen.queryByText('Apply')).not.toBeInTheDocument();
-		});
-
-		it('a search closes the form', async () => {
-			mockSearchMetadata.mockResolvedValue({ candidates: [createCandidate({ title: 'Found' })] });
-			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack() } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Set by hand' }));
+		it('keeps Load more from the shared panel', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack() } });
+			mockSearchMetadata.mockResolvedValueOnce({ candidates: [createCandidate({ title: 'One' })], has_more: true });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await waitFor(() => expect(screen.getByText('Found')).toBeInTheDocument());
-			expect(screen.queryByText('Apply')).not.toBeInTheDocument();
+			mockSearchMetadata.mockResolvedValueOnce({
+				candidates: [createCandidate({ title: 'Two', provider_id: 'tt2' })],
+				has_more: false
+			});
+			await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
+			await waitFor(() => expect(screen.getByText('2 RESULTS')).toBeInTheDocument());
+			expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
 		});
 	});
 
-	describe('track options (custom filename + episode)', () => {
-		it('saves a custom_filename via updateTrack', async () => {
+	describe('Manual: entering the fields directly', () => {
+		it('Apply sends the typed fields', async () => {
+			const onapply = vi.fn();
 			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_9', track: createTrack({ id: 'trk_7' }) }
+				props: { jobId: 'job_3', track: createTrack({ id: 'trk_5', title: null, source_ref: 'a.mkv' }), onapply }
 			});
-			const input = screen.getByPlaceholderText('Custom filename (optional)');
-			await fireEvent.input(input, { target: { value: 'My Feature.mkv' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-			await waitFor(() =>
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_9', 'trk_7', {
-					custom_filename: 'My Feature.mkv'
-				})
-			);
+			await fireEvent.click(mode('Manual'));
+			await type(screen.getByLabelText('Title'), '  Typed  ');
+			await type(screen.getByLabelText('Year'), '2001');
+			await fireEvent.change(screen.getByLabelText('Type'), { target: { value: 'series' } });
+			await type(screen.getByLabelText('Edition'), 'Cut');
+			await type(screen.getByLabelText('Poster URL'), 'http://p/y.jpg');
+			await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+			await waitFor(() => expect(onapply).toHaveBeenCalledTimes(1));
+			expect(mockUpdateTrack).toHaveBeenCalledWith('job_3', 'trk_5', {
+				title: 'Typed',
+				year: 2001,
+				role: 'episode',
+				poster_url: 'http://p/y.jpg',
+				edition: 'Cut'
+			});
 		});
 
-		it('hides episode inputs for non-series tracks', () => {
+		it('Apply is disabled while the title is blank', async () => {
 			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_9', track: createTrack({ role: 'main' }) }
+				props: { jobId: 'job_3', track: createTrack({ title: null, source_ref: 'a.mkv' }) }
 			});
-			expect(screen.queryByPlaceholderText('Episode #')).toBeNull();
-		});
-
-		it('shows episode inputs for series tracks and sends them', async () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_9', track: createTrack({ id: 'trk_8', role: 'episode' }) }
-			});
-			await fireEvent.input(screen.getByPlaceholderText('Episode #'), { target: { value: '3' } });
-			await fireEvent.input(screen.getByPlaceholderText('Episode name'), {
-				target: { value: 'The One' }
-			});
-			await fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-			await waitFor(() =>
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_9', 'trk_8', {
-					custom_filename: null,
-					episode_number: 3,
-					episode_name: 'The One'
-				})
-			);
-		});
-
-		it('coerces a non-numeric episode # to null', async () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_9', track: createTrack({ id: 'trk_9', role: 'episode' }) }
-			});
-			await fireEvent.input(screen.getByPlaceholderText('Episode #'), { target: { value: 'abc' } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Save options' }));
-			await waitFor(() =>
-				expect(mockUpdateTrack).toHaveBeenCalledWith('job_9', 'trk_9', {
-					custom_filename: null,
-					episode_number: null,
-					episode_name: null
-				})
-			);
-		});
-	});
-
-	describe('episode inputs: role, then job media type', () => {
-		it('shows episode inputs for an episode-role track', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ role: 'episode' }), mediaType: 'movie' }
-			});
-			expect(screen.queryByLabelText(/^episode$/i)).not.toBeNull();
-		});
-
-		it('falls back to the job media type when role is unset', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ role: null }), mediaType: 'tv' }
-			});
-			expect(screen.queryByLabelText(/^episode$/i)).not.toBeNull();
-		});
-
-		it('hides episode inputs for a main-feature track on a TV disc', () => {
-			renderComponent(TrackTitleSearch, {
-				props: { jobId: 'job_1', track: createTrack({ role: 'main' }), mediaType: 'tv' }
-			});
-			expect(screen.queryByLabelText(/^episode$/i)).toBeNull();
+			await fireEvent.click(mode('Manual'));
+			await type(screen.getByLabelText('Title'), '   ');
+			expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
 		});
 	});
 });
