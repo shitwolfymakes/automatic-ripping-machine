@@ -21,9 +21,8 @@ _PRGT_SAVING_TITLE_RE = re.compile(r"\btitle\s+#?(\d+)\b", re.IGNORECASE)
 #  2003 — error while reading the disc (e.g. "Scsi error - MEDIUM ERROR")
 #  2018 — error while writing an output file (e.g. disk full)
 #  2019 — error while creating an output file (e.g. its folder is gone)
-#  2024 — a further disc/file I/O error code in the same family
 #  5010 — Failed to open disc (makemkvcon exits 11)
-FAILURE_CAUSE_CODES = frozenset({2003, 2018, 2019, 2024, 5010})
+FAILURE_CAUSE_CODES = frozenset({2003, 2018, 2019, 5010})
 
 # MSG codes we recognise for per-title outcomes. 5003 carries the
 # failure reason; we don't need a success code because file existence
@@ -43,9 +42,10 @@ _DIAGNOSTIC_MSG_CODES = frozenset({1002, 3032, TITLE_FAIL_CODE, 5037}) | FAILURE
 # their flags field (MakeMKV sends them with 0 or 0x1000000, a bit it also sets
 # on "Title #N was added"), so they are listed by code.
 _ERROR_MSG_CODES = FAILURE_CAUSE_CODES | {3032, TITLE_FAIL_CODE}
-# The flags field's dialog kind, AP_UIMSG_BOXERROR: MakeMKV would show the
-# message in an error box (e.g. MSG:5037 "Copy complete. 1 titles saved, 4 failed.").
-_MSG_BOX_KIND_MASK = 0xFFF
+# The flags field's dialog kind (makemkv-oss apdefs.h AP_UIMSG_BOX_MASK) and
+# AP_UIMSG_BOXERROR: MakeMKV would show the message in an error box (e.g.
+# MSG:5037 "Copy complete. 1 titles saved, 4 failed.").
+_MSG_BOX_MASK = 3854
 _MSG_BOX_ERROR = 516
 
 # The longest MakeMKV cause appended to a title's failure reason.
@@ -114,14 +114,14 @@ def parse_failure_cause(line: str) -> str | None:
     return msg[2]
 
 
-def parse_error_msg(line: str) -> str | None:
-    """The rendered text of a MSG: line that reports an error, by its code or its error-box flags; else None."""
+def parse_error_msg(line: str) -> tuple[int, str] | None:
+    """`(code, rendered_text)` of a MSG: line that reports an error, by its code or its error-box flags; else None."""
     msg = _parse_rendered_msg(line)
     if msg is None:
         return None
     code, flags, text = msg
-    if code in _ERROR_MSG_CODES or flags & _MSG_BOX_KIND_MASK == _MSG_BOX_ERROR:
-        return text
+    if code in _ERROR_MSG_CODES or flags & _MSG_BOX_MASK == _MSG_BOX_ERROR:
+        return code, text
     return None
 
 
