@@ -29,6 +29,9 @@ from arm_ripper.rip_events import title_progress_message, title_started_message
 
 logger = logging.getLogger("arm_ripper.rip.makemkv")
 
+# A damaged disc sends one MSG:2003 per bad sector; the first few of a code name the cause.
+MAX_DIAGNOSTICS_PER_CODE = 3
+
 OnTitleStart = Callable[[int], Awaitable[None]]
 # Fired the instant title N's save phase is known to be complete:
 # either when PRGC:5017,N+1 transitions us off title N (MakeMKV has
@@ -92,6 +95,11 @@ class ParserState:
     # FAILURE_CAUSE_CODES) seen since the current title started; a MSG:5003
     # names it after its own text.
     pending_cause: str | None = None
+    # How many diagnostics of each MSG code were kept (at most
+    # MAX_DIAGNOSTICS_PER_CODE) and how many error MSG lines of each code were
+    # seen (the first is logged at warning, the rest counted in one summary).
+    diagnostic_counts: dict[int, int] = field(default_factory=dict)
+    error_counts: dict[int, int] = field(default_factory=dict)
 
 
 async def _call_safely(label: str, callback: Callable[..., Awaitable[None]], *args: Any) -> None:
@@ -305,7 +313,7 @@ class _LineParser:
         if line.startswith("MSG:"):
             diag = parse_diagnostic_msg(line)
             if diag is not None:
-                self._state.diagnostics.append(diag[1])
+                self._keep_diagnostic(*diag)
             cause = parse_failure_cause(line)
             if cause is not None:
                 self._state.pending_cause = cause
@@ -314,15 +322,37 @@ class _LineParser:
                 code, args = parsed
                 if code == TITLE_FAIL_CODE:
                     self._record_title_failure(line, args)
-            _log_msg(line)
+            self._log_msg(line)
             return True
         return False
+
+    def _keep_diagnostic(self, code: int, text: str) -> None:
+        """Add a diagnostic to the state unless MAX_DIAGNOSTICS_PER_CODE of its code are already kept."""
+        kept = self._state.diagnostic_counts.get(code, 0)
+        if kept < MAX_DIAGNOSTICS_PER_CODE:
+            self._state.diagnostic_counts[code] = kept + 1
+            self._state.diagnostics.append(text)
+
+    def _log_msg(self, line: str) -> None:
+        """Log a MSG line: the first error of its code as rendered text at warning, anything else raw at debug."""
+        error = parse_error_msg(line)
+        if error is None:
+            logger.debug("makemkvcon: %s", line)
+            return
+        code, text = error
+        seen = self._state.error_counts.get(code, 0) + 1
+        self._state.error_counts[code] = seen
+        if seen == 1:
+            logger.warning("makemkvcon error: %s", text)
+        else:
+            logger.debug("makemkvcon: %s", line)
 
     def _record_title_failure(self, line: str, args: list[str]) -> None:
         """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on the
         eligible title at its output number.
 
-        Warns when the number is missing or past the eligible list.
+        A failure without an eligible title number is logged at debug only: its text is already in the error
+        warning and the diagnostics.
         """
         number = extract_output_number_from_msg5003(args)
         rendered = next(iter(QUOTED_ARG_RE.finditer(line)), None)
@@ -332,16 +362,14 @@ class _LineParser:
             ts = self._state.titles.setdefault(self._eligible[number], _TitleState())
             ts.fail_reason = reason
         else:
-            logger.warning("MSG:5003 without an eligible title number: %s", line)
+            logger.debug("MSG:5003 without an eligible title number: %s", line)
 
 
-def _log_msg(line: str) -> None:
-    """Log a MSG line: the rendered text at warning when MakeMKV reports an error, else the raw line at debug."""
-    error_text = parse_error_msg(line)
-    if error_text is None:
-        logger.debug("makemkvcon: %s", line)
-    else:
-        logger.warning("makemkvcon error: %s", error_text)
+def _log_repeated_errors(state: ParserState) -> None:
+    """Log one warning per MSG code whose errors came more than once, counting those after the first."""
+    for code, seen in state.error_counts.items():
+        if seen > 1:
+            logger.warning("makemkvcon: %d more MSG %d errors after the first", seen - 1, code)
 
 
 async def stream_output(
@@ -356,6 +384,7 @@ async def stream_output(
     while True:
         raw = await proc.stdout.readline()
         if not raw:
+            _log_repeated_errors(state)
             return
         line = raw.decode(errors="replace").rstrip()
         if not line:
