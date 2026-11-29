@@ -10,9 +10,13 @@
 		overrideChoice,
 		parseOverrideChoice,
 		parsePrescanInput,
+		parseRipMethodChoice,
 		parseRipSpeed,
 		PRESCAN_FIELDS,
 		prescanInputTexts,
+		RIP_METHOD_LABELS,
+		RIP_METHODS,
+		ripMethodChoice,
 		type GlobalRipSettings,
 		type PrescanField,
 		type PrescanKey
@@ -40,7 +44,7 @@
 		open = $bindable(false),
 		sessions,
 		globalDefaults = {},
-		globalRip = { rip_end_on_completion_message: false },
+		globalRip = { rip_method: 'auto', rip_end_on_completion_message: false },
 		onupdate
 	}: Props = $props();
 
@@ -49,6 +53,8 @@
 	let speedInput = $state('');
 	let savingSpeed = $state(false);
 	let savingPrescan = $state(false);
+	let savingRipMethod = $state(false);
+	let ripMethodError = $state<string | null>(null);
 	let savingEndOnCompletion = $state(false);
 	let endOnCompletionError = $state<string | null>(null);
 
@@ -107,6 +113,19 @@
 		if (e.key === 'Escape') {
 			speedInput = numberInputText(drive.rip_speed);
 			open = false;
+		}
+	}
+
+	async function saveRipMethod(choice: string) {
+		savingRipMethod = true;
+		ripMethodError = null;
+		try {
+			await updateDrive(drive.id, { rip_method: parseRipMethodChoice(choice) });
+			onupdate?.();
+		} catch (e) {
+			ripMethodError = errorMessage(e, 'Failed to save the setting');
+		} finally {
+			savingRipMethod = false;
 		}
 	}
 
@@ -175,6 +194,29 @@
 				/>
 			</div>
 			<p class="field-help">Empty = max speed. Lower values help with read errors on problematic discs.</p>
+		</div>
+
+		<div class="field">
+			<FieldLabel for="rip-method-{drive.id}" label="Rip method" docsId={FIELD_IDS.rip_method} />
+			<select
+				id="rip-method-{drive.id}"
+				data-testid="drive-rip-method"
+				value={ripMethodChoice(drive.rip_method)}
+				onchange={(e) => saveRipMethod((e.currentTarget as HTMLSelectElement).value)}
+				disabled={savingRipMethod}
+			>
+				<option value="">Default ({RIP_METHOD_LABELS[globalRip.rip_method]})</option>
+				{#each RIP_METHODS as method (method)}
+					<option value={method}>{RIP_METHOD_LABELS[method]}</option>
+				{/each}
+			</select>
+			<p class="field-help">
+				How MakeMKV reads a DVD or Blu-ray on this drive. Applies to the next disc inserted. Default follows the Ripping
+				setting.
+			</p>
+			{#if ripMethodError}
+				<p class="field-error" data-testid="drive-rip-method-error">{ripMethodError}</p>
+			{/if}
 		</div>
 
 		<div class="field">

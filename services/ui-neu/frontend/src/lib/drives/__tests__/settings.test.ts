@@ -5,9 +5,13 @@ import {
 	overrideChoice,
 	parseOverrideChoice,
 	parsePrescanInput,
+	parseRipMethodChoice,
 	parseRipSpeed,
 	PRESCAN_FIELDS,
-	prescanInputTexts
+	prescanInputTexts,
+	RIP_METHOD_LABELS,
+	RIP_METHODS,
+	ripMethodChoice
 } from '../settings';
 
 describe('prescanInputTexts', () => {
@@ -128,5 +132,25 @@ describe('override choices', () => {
 	it('names the global value the default option follows', () => {
 		expect(onOffLabel(true)).toBe('On');
 		expect(onOffLabel(false)).toBe('Off');
+	});
+});
+
+describe('rip method choices', () => {
+	it('lists the methods with the names the drive card and job page share', () => {
+		expect(RIP_METHODS).toEqual(['auto', 'mkv_all', 'per_title']);
+		expect(RIP_METHOD_LABELS).toEqual({ auto: 'Auto', mkv_all: 'Always full disc', per_title: 'Always per title' });
+	});
+
+	it('shows a stored method as itself and no override as the default', () => {
+		expect(ripMethodChoice('mkv_all')).toBe('mkv_all');
+		expect(ripMethodChoice(null)).toBe('');
+		expect(ripMethodChoice(undefined)).toBe('');
+	});
+
+	it('saves a method as itself and the default, or anything unknown, as null, which clears the override', () => {
+		expect(parseRipMethodChoice('per_title')).toBe('per_title');
+		expect(parseRipMethodChoice('auto')).toBe('auto');
+		expect(parseRipMethodChoice('')).toBeNull();
+		expect(parseRipMethodChoice('sometimes')).toBeNull();
 	});
 });

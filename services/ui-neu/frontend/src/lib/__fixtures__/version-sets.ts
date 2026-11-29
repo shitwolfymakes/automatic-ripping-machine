@@ -84,7 +84,7 @@ export function bladeRunnerDetail(titles: TitlesReadView = { state: 'ready' }): 
 	const job = createJob({
 		status: 'awaiting_review',
 		disc_type: 'bluray',
-		rip_invocation: 'per_title',
+		rip_method: 'per_title',
 		media_type: 'movie',
 		title: 'Feature Title',
 		year: 2017

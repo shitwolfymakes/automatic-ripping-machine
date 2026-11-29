@@ -108,7 +108,7 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{
 			title: 'Disc reading',
 			blurb: 'How MakeMKV reads a DVD or Blu-ray.',
-			keys: ['rip_end_on_completion_message']
+			keys: ['rip_method', 'rip_end_on_completion_message']
 		},
 		{
 			title: 'Title selection',

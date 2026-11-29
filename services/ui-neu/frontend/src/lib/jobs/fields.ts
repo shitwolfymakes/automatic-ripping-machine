@@ -1,4 +1,4 @@
-import type { JobView } from '$lib/types/api.gen';
+import type { JobView, RipInvocation, RipMethod } from '$lib/types/api.gen';
 import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata, type JobMetadata } from '$lib/jobs/metadata';
 import { discTypeLabel } from '$lib/jobs/type';
@@ -48,6 +48,12 @@ function editableNumberField(label: string, edit: EditableJobField, value: numbe
 	};
 }
 
+/** How the rip read the disc: "Full disc" or "Per title", and "(Auto)" when the job's method chose it. */
+function ripMethodFact(invocation: RipInvocation, method: RipMethod | null | undefined): string {
+	const read = invocation === 'per_title' ? 'Per title' : 'Full disc';
+	return method === 'auto' ? `${read} (Auto)` : read;
+}
+
 function baseFields(job: JobView, drives?: Record<string, DriveSummary> | null): MetadataField[] {
 	const fields: MetadataField[] = [
 		{ label: 'Disc Type', value: discTypeLabel(job.disc_type) },
@@ -55,6 +61,9 @@ function baseFields(job: JobView, drives?: Record<string, DriveSummary> | null):
 		editableNumberField('Year', 'year', job.year),
 		{ label: 'Drive', value: driveLabel(job.drive_id, drives), mono: true }
 	];
+	if (job.rip_invocation) {
+		fields.push({ label: 'Rip method', value: ripMethodFact(job.rip_invocation, job.rip_method) });
+	}
 	if (job.resumed_from_crash) {
 		fields.push({ label: 'Recovery', value: 'Resumed from crash' });
 	}

@@ -8,11 +8,17 @@ export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
 /** The job states before the rip starts: ticks still decide what rips in per-title mode. */
 const PRE_RIP = new Set(['created', 'awaiting_user_id', 'identified', 'awaiting_review']);
 
-type PlanJob = Pick<JobView, 'rip_invocation' | 'status'>;
+export type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
 
-/** The job's rip mode; a job that does not say rips as one `mkv all` invocation. */
-function modeOf(job: PlanJob): RipInvocation {
-	return job.rip_invocation ?? 'mkv_all';
+/**
+ * How the job reads the disc: the invocation Start chose once it has, else the one its method plans. Under Auto an
+ * unticked title is not ripped, and when every title is ticked the full-disc pass writes the same set, so Auto
+ * plans per title. Null for a job with neither (a disc that is not a DVD/Blu-ray, or one from before the setting).
+ */
+export function plannedInvocation(job: PlanJob): RipInvocation | null {
+	if (job.rip_invocation) return job.rip_invocation;
+	if (!job.rip_method) return null;
+	return job.rip_method === 'mkv_all' ? 'mkv_all' : 'per_title';
 }
 
 function isStarted(job: PlanJob): boolean {
@@ -22,7 +28,7 @@ function isStarted(job: PlanJob): boolean {
 /** What the title's tick does: rips and transcodes, only transcodes, or was never ripped. */
 export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): TickMeaning {
 	if (track.status === 'skipped') return 'not-ripped';
-	if (!isStarted(job) && modeOf(job) === 'per_title') return 'rip-and-transcode';
+	if (!isStarted(job) && plannedInvocation(job) === 'per_title') return 'rip-and-transcode';
 	return 'transcode-only';
 }
 
@@ -65,10 +71,11 @@ function totalBytes(tracks: readonly TrackView[]): number | null {
 	return sum;
 }
 
-/** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. */
+/** The plan of a DVD/Blu-ray rip; null for a CD, a data disc, a whole-disc track or a job with no rip method. */
 export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipPlanSummary | null {
 	if (tracks.length === 0 || tracks.some((t) => t.kind !== 'video_title')) return null;
-	const mode = modeOf(job);
+	const mode = plannedInvocation(job);
+	if (mode == null) return null;
 	const ticked = tracks.filter((t) => !t.excluded);
 	const rips = mode === 'per_title' ? ticked : tracks;
 	return {
@@ -92,7 +99,7 @@ export function ripPlanLine(s: RipPlanSummary): string {
 	return `Rips all ${s.titles} titles${sizeClause(s.bytes)}. ${s.ticked} transcode.`;
 }
 
-/** The notice for unticked titles in `mkv all` mode, which still rips them; else null. */
+/** The notice for unticked titles when the job always reads the full disc, which still rips them; else null. */
 export function ripPlanWarning(s: RipPlanSummary): string | null {
 	if (s.mode !== 'mkv_all' || s.unticked === 0) return null;
 	const size = s.bytes == null ? '' : ` (about ${formatBytes(s.bytes)})`;

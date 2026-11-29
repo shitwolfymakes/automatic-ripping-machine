@@ -14,7 +14,7 @@ const server = vi.hoisted(() => ({ tracks: [] as TrackView[] }));
 
 vi.mock('$lib/api/jobs', async () => {
 	const { createJob } = await import('../../../__fixtures__/job');
-	const job = () => createJob({ status: 'awaiting_review', rip_invocation: 'mkv_all' });
+	const job = () => createJob({ status: 'awaiting_review', rip_method: 'mkv_all' });
 	return {
 		fetchJob: vi.fn(() => Promise.resolve({ job: job(), tracks: server.tracks, fingerprints: [] })),
 		fetchNamingPreview: vi.fn(() => Promise.resolve({ items: [] })),
@@ -44,7 +44,7 @@ describe('DiscReviewWidget tick counts', () => {
 	it('updates the Rip row and the totals line right after a title is unticked', async () => {
 		server.tracks = [video(0, false), video(1, false), video(2, true), video(3, true)];
 		renderComponent(DiscReviewWidget, {
-			props: { job: createJob({ status: 'awaiting_review', rip_invocation: 'mkv_all' }), paused: false }
+			props: { job: createJob({ status: 'awaiting_review', rip_method: 'mkv_all' }), paused: false }
 		});
 		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent(/Rips all 4 titles.*2 transcode/));
 		await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
