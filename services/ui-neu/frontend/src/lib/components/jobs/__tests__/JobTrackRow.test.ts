@@ -174,7 +174,7 @@ describe('JobTrackRow', () => {
 				'https://www.imdb.com/title/tt0959621'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
-			expect(within(title).getByText('episode')).toBeInTheDocument();
+			expect(within(title).getByText('Episode')).toBeInTheDocument();
 		});
 
 		it('lets an admin name a version of the film, and hides the edit from a title that is not one', async () => {

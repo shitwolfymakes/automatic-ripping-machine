@@ -5,6 +5,7 @@
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
@@ -125,7 +126,7 @@
 			<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 		{/if}
 		{#if track.role}
-			<span class="job-detail-track-meta-pill">{track.role}</span>
+			<span class="job-detail-track-meta-pill">{TRACK_ROLE_LABEL[track.role]}</span>
 		{/if}
 	</div>
 {/snippet}
