@@ -85,8 +85,8 @@ async def _woken_within(event: asyncio.Event, timeout: float) -> bool:
 
 
 class ResolutionWaiter:
-    """Parks a held job until it leaves its gate: WS wake, periodic REST poll, review countdown, disc removal,
-    timeout."""
+    """Parks a held job until it leaves its gate: WS wake, periodic REST poll, review countdown, an end from outside
+    (disc removed or a disc inserted), timeout."""
 
     def __init__(
         self,
@@ -107,8 +107,9 @@ class ResolutionWaiter:
         self._resolution_events: dict[str, asyncio.Event] = {}
         # Jobs whose countdown hold for a guessed placement was already logged.
         self._held_for_guess: set[str] = set()
-        # Parked jobs whose disc left the drive; their wait ends on the next wake.
-        self._disc_removed: set[str] = set()
+        # Parked jobs whose wait was ended from outside, mapped to whether the end is a disc removal the backend
+        # must hear about (False: a disc went in and is being identified again). Their wait ends on the next wake.
+        self._ended: dict[str, bool] = {}
 
     def wake(self, job_id: str) -> bool:
         """Set the wait event of the pipeline parked on this job, if one is; True when there was one."""
@@ -118,12 +119,17 @@ class ResolutionWaiter:
         event.set()
         return True
 
-    def end_for_disc_removal(self) -> list[str]:
-        """Mark every parked job as having lost its disc and wake its wait, which then reports the removal to the
-        backend and gives up. Returns the jobs newly marked (a drive parks at most one)."""
-        newly = [job_id for job_id in self._resolution_events if job_id not in self._disc_removed]
+    def is_parked(self) -> bool:
+        """True while a pipeline is parked on a held job."""
+        return bool(self._resolution_events)
+
+    def end_parked(self, *, report_removal: bool) -> list[str]:
+        """End every parked wait not already ended and wake it. With `report_removal` the wait first tells the
+        backend the disc left (and follows the job's status from the reply); without, it just gives up. Returns the
+        jobs newly ended (a drive parks at most one)."""
+        newly = [job_id for job_id in self._resolution_events if job_id not in self._ended]
         for job_id in newly:
-            self._disc_removed.add(job_id)
+            self._ended[job_id] = report_removal
             self._resolution_events[job_id].set()
         return newly
 
@@ -147,7 +153,7 @@ class ResolutionWaiter:
             return await self._wait_for_resolution(job_id, event, spec)
         finally:
             self._resolution_events.pop(job_id, None)
-            self._disc_removed.discard(job_id)
+            self._ended.pop(job_id, None)
 
     def _classify_wait(self, view: JobView | None, job_id: str, spec: WaitSpec) -> tuple[str, JobView | None]:
         """Decide the wait outcome from a freshly-fetched job view.
@@ -203,9 +209,8 @@ class ResolutionWaiter:
         view), ("abandon", None) or ("wait", None); a wake that finds the job still parked re-arms the Event."""
         # A timeout is the periodic sanity poll that handles torn WS connections.
         woke_via_ws = await _woken_within(event, POLL_MAX_SECONDS)
-        if job_id in self._disc_removed:
-            await self._report_disc_removed(job_id)
-            return ("abandon", None)
+        if job_id in self._ended:
+            return await self._ended_outcome(job_id, spec)
         view = await self._safe_get_job(job_id)
         outcome, proceed_view = self._classify_wait(view, job_id, spec)
         if outcome != "wait":
@@ -253,13 +258,24 @@ class ResolutionWaiter:
             self._held_for_guess.add(job_id)
             logger.info("job %s: countdown held, its episode placement is a guess", job_id)
 
-    async def _report_disc_removed(self, job_id: str) -> None:
-        """Tell the backend the disc left while the job waited, so it abandons the job. A failure is logged; the job
-        then stays in its waiting status until the operator acts."""
+    async def _ended_outcome(self, job_id: str, spec: WaitSpec) -> tuple[str, JobView | None]:
+        """The outcome of a wait ended from outside. A disc removal is reported first and the backend's reply
+        decides: abandoned gives up, while a job the operator already started (RIPPING) proceeds to its rip."""
+        if not self._ended[job_id]:
+            return ("abandon", None)
+        view = await self._report_disc_removed(job_id)
+        if view is None:
+            return ("abandon", None)
+        return self._classify_wait(view, job_id, spec)
+
+    async def _report_disc_removed(self, job_id: str) -> JobView | None:
+        """Tell the backend the disc left while the job waited, so it abandons the job if still waiting; the job as
+        the backend left it, or None when the report failed (logged; the job then waits for the operator)."""
         try:
-            await self._client.disc_removed(job_id)
+            return await self._client.disc_removed(job_id)
         except httpx.HTTPError as e:
             logger.warning("disc-removed report for job %s failed (%s); it waits for the operator", job_id, e)
+            return None
 
     async def _safe_get_job(self, job_id: str) -> JobView | None:
         try:

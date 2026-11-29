@@ -13,7 +13,13 @@ A genuine insertion therefore settles as NOT_READY -> DISC_OK, and at the
 
 from __future__ import annotations
 
-from arm_ripper.drive_poll import DEFAULT_NOT_READY_REARM_POLLS, DriveState, InsertDetector, RemovalDetector
+from arm_ripper.drive_poll import (
+    DEFAULT_NOT_READY_REARM_POLLS,
+    DriveState,
+    InsertDetector,
+    RemovalDetector,
+    not_ready_removal_polls,
+)
 
 
 def _feed(detector: InsertDetector, states: list[DriveState]) -> list[bool]:
@@ -113,20 +119,42 @@ def _feed_removal(detector: RemovalDetector, states: list[DriveState]) -> list[b
 
 
 def test_removal_reports_after_the_debounce_and_keeps_reporting_while_empty():
-    det = RemovalDetector(removed_polls=3)
+    det = RemovalDetector(removed_polls=3, not_ready_polls=15)
     states = [DriveState.DISC_OK, DriveState.TRAY_OPEN, DriveState.NO_DISC, DriveState.NO_DISC, DriveState.TRAY_OPEN]
     assert _feed_removal(det, states) == [False, False, False, True, True]
 
 
 def test_removal_streak_is_broken_by_any_other_reading():
-    """A spin-flap NOT_READY, an unreadable NO_INFO or a seated disc means the
-    tray did not stay empty: the count starts over."""
+    """A NOT_READY, an unreadable NO_INFO, a seated disc or an absent drive
+    means the tray did not stay empty: the short count starts over."""
     for other in (DriveState.NOT_READY, DriveState.NO_INFO, DriveState.DISC_OK, DriveState.ABSENT):
-        det = RemovalDetector(removed_polls=2)
+        det = RemovalDetector(removed_polls=2, not_ready_polls=15)
         assert _feed_removal(det, [DriveState.NO_DISC, other, DriveState.NO_DISC]) == [False, False, False]
 
 
 def test_removal_default_debounce_matches_the_not_ready_rearm():
-    det = RemovalDetector()
+    det = RemovalDetector(not_ready_polls=15)
     reports = _feed_removal(det, [DriveState.NO_DISC] * DEFAULT_NOT_READY_REARM_POLLS)
     assert reports == [False] * (DEFAULT_NOT_READY_REARM_POLLS - 1) + [True]
+
+
+def test_removal_reports_a_tray_left_open():
+    """A real drive flashes TRAY_OPEN for ~2 s, then reads NOT_READY for as
+    long as the tray stays open: NOT_READY sustained past the long window
+    counts as the disc gone."""
+    det = RemovalDetector(removed_polls=3, not_ready_polls=5)
+    states = [DriveState.DISC_OK, DriveState.TRAY_OPEN] + [DriveState.NOT_READY] * 5
+    assert _feed_removal(det, states) == [False] * 5 + [True, True]
+
+
+def test_removal_ignores_a_spin_up_shorter_than_the_window():
+    """A spun-down drive waking reads NOT_READY for a few seconds with the disc seated."""
+    det = RemovalDetector(removed_polls=3, not_ready_polls=5)
+    states = [DriveState.DISC_OK] + [DriveState.NOT_READY] * 4 + [DriveState.DISC_OK] + [DriveState.NOT_READY] * 4
+    assert not any(_feed_removal(det, states))
+
+
+def test_not_ready_window_polls_cover_the_window_at_the_poll_interval():
+    assert not_ready_removal_polls(2.0) == 15
+    assert not_ready_removal_polls(7.0) == 5
+    assert not_ready_removal_polls(60.0) == 1

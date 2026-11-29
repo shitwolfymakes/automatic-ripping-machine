@@ -114,6 +114,7 @@ class FakeClient:
         self.rip_start_error: Exception | None = None
         self.disc_removed_calls: list[str] = []
         self.disc_removed_error: Exception | None = None
+        self.disc_removed_status = JobStatus.ABANDONED
 
     async def post_titles(self, job_id: str, report: TitlesReport) -> None:
         self.events.append("titles")
@@ -165,7 +166,7 @@ class FakeClient:
         self.disc_removed_calls.append(job_id)
         if self.disc_removed_error is not None:
             raise self.disc_removed_error
-        return _view(JobStatus.ABANDONED)
+        return _view(self.disc_removed_status)
 
     async def rip_complete(self, job_id: str) -> JobView:
         self.rip_complete_calls.append(job_id)
@@ -2806,3 +2807,84 @@ async def test_disc_removed_with_no_drive_bound_does_nothing():
     controller = JobController(FakeClient(), "drv_test")
     controller.on_disc_removed()
     assert controller.is_idle()
+
+
+def _job_with_id(job_id: str, status: JobStatus) -> Job:
+    job = _job(status)
+    job.id = job_id
+    return job
+
+
+async def test_a_new_disc_inserted_while_parked_ends_the_wait_and_runs_the_new_disc(stub_scan, stub_eject):
+    """Tray opened, disc swapped, tray closed while held: the insert ends the
+    parked wait without reporting a removal (the backend abandons the old job
+    when it identifies the new disc) and the new disc runs the normal pipeline."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    old = await _park(controller, "/dev/sr0")
+
+    client.identify_responses.append(_job_with_id("job_new", JobStatus.IDENTIFIED))
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert old.done() and not old.cancelled()
+    assert len(client.identify_calls) == 2
+    assert client.rip_start_calls == ["job_new"]
+    assert client.disc_removed_calls == []
+
+
+async def test_the_same_disc_reseated_while_parked_parks_again_on_its_job(stub_scan, stub_eject):
+    """A re-seat or a spin-up false insert re-identifies the same disc, the
+    backend hands back the same held job, and the ripper parks on it again."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    old = await _park(controller, "/dev/sr0")
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    again = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.1)
+
+    assert old.done()
+    assert not again.done()
+    assert not controller.is_idle()
+    assert client.rip_start_calls == []
+    assert client.disc_removed_calls == []
+    again.cancel()
+
+
+async def test_a_job_parked_again_after_a_failed_removal_report_waits(stub_scan, stub_eject):
+    """The removal mark is per wait: the same job parked again later (same disc
+    back in) waits normally instead of ending on the old mark."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    first = await _park(controller, "/dev/sr0")
+    controller.on_disc_removed()
+    await asyncio.wait_for(first, timeout=2.0)
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    second = await _park(controller, "/dev/sr0")
+    await asyncio.sleep(0.05)
+
+    assert not second.done()
+    assert client.disc_removed_calls == ["job_test"]
+    second.cancel()
+
+
+async def test_a_start_that_beat_the_removal_report_is_not_abandoned(stub_scan, stub_eject):
+    """The operator's Start landed before the removal report: the backend keeps
+    the job RIPPING, and the ripper follows it into the rip (whose own
+    drive-loss handling copes) instead of treating it as abandoned."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_status = JobStatus.RIPPING
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    controller.on_disc_removed()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == ["job_test"]
