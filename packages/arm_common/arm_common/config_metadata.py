@@ -378,12 +378,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     ),
     ConfigFieldMeta(
         key="auto_transcode_on_idle",
-        group="Transcoding",
+        group="Defaults",
         tier="operator",
-        label="Auto-apply default session after rip",
-        help="When a rip completes, automatically apply the drive's default session "
-        "(queue its transcodes). An explicit per-rip session choice always applies, "
-        "and the default session still shapes the rip either way.",
+        label="Apply these defaults automatically after each rip",
+        help="When a rip completes, apply its default session (the drive's default when it fits the disc, "
+        "else the media-type route) and queue its transcodes. A session chosen for one rip always applies.",
         type="bool",
         editable=True,
     ),
@@ -452,7 +451,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     # cadence is being dialled in on real hardware.
     ConfigFieldMeta(
         key="drive_scan_interval_seconds",
-        group="System",
+        group="Drives",
         tier="operator",
         label="Drive scan interval (seconds)",
         help="How often the backend re-enumerates optical drives from sysfs.",
@@ -461,7 +460,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     ),
     ConfigFieldMeta(
         key="drive_detected_prune_days",
-        group="System",
+        group="Drives",
         tier="operator",
         label="Forget unseen drives after (days)",
         help="Detected-but-never-enrolled drives absent this long are dropped from the list.",

@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend import job_events
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
@@ -34,6 +35,7 @@ from arm_backend.path_template import (
 from arm_backend.identity.ids import current_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
+from arm_backend.log_safely import log_safely
 from arm_common import (
     Config,
     Gpu,
@@ -628,6 +630,29 @@ class AggregateOutcome(NamedTuple):
 
     transitioned_to: SessionApplicationStatus | None
     event_type: str | None  # "session.completed" / "session.partial" / "session.failed"
+    done: int = 0  # task counts once the application settled; 0 while it has not
+    failed: int = 0
+    total: int = 0
+
+
+# Settled by `aggregate_session_application` once every task finished; a
+# re-queued failed task puts the application back in flight.
+_REOPENABLE_APPLICATION_STATUSES: frozenset[SessionApplicationStatus] = frozenset(
+    {SessionApplicationStatus.FAILED, SessionApplicationStatus.DONE_PARTIAL, SessionApplicationStatus.DONE}
+)
+
+
+def reopen_session_application(application: SessionApplication) -> bool:
+    """Put a settled application back to RUNNING (completed_at cleared) after
+    one of its failed tasks was re-queued, so the job reads as transcoding
+    again and the aggregate settles it afresh when the retry finishes.
+    Returns whether it changed; an application still in flight is left as is.
+    The caller commits."""
+    if application.status not in _REOPENABLE_APPLICATION_STATUSES:
+        return False
+    application.status = SessionApplicationStatus.RUNNING
+    application.completed_at = None
+    return True
 
 
 async def aggregate_session_application(
@@ -670,7 +695,13 @@ async def aggregate_session_application(
 
     application.status = target
     application.completed_at = datetime.now(UTC)
-    return AggregateOutcome(transitioned_to=target, event_type=event)
+    return AggregateOutcome(
+        transitioned_to=target,
+        event_type=event,
+        done=done_count,
+        failed=len(statuses) - done_count,
+        total=len(statuses),
+    )
 
 
 async def emit_session_outcome(
@@ -710,9 +741,30 @@ async def emit_task_failed(hub: "WSHub", db: AsyncSession, task: TranscodeTask) 
     )
 
 
-async def settle_session_application(db: AsyncSession, hub: "WSHub", application: SessionApplication) -> None:
+async def settle_session_application(
+    db: AsyncSession, hub: "WSHub", application: SessionApplication
+) -> AggregateOutcome:
     """Recompute the application's status from its tasks and announce a terminal
-    transition; the caller commits."""
+    transition. The caller commits, logs its task's own milestone, then passes the
+    outcome to `log_session_settled`."""
     outcome = await aggregate_session_application(db, application)
     if outcome.event_type is not None:
         await emit_session_outcome(hub, db, application, outcome.event_type)
+    return outcome
+
+
+async def log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
+    """Log `session.completed` for a committed terminal transition; nothing when the
+    application did not settle. A failure in the logging is logged, never raised."""
+    if outcome.event_type is not None:
+        await log_safely("session.completed", _log_session_settled(db, application, outcome))
+
+
+async def _log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
+    """Log `session.completed` with the settled application's task counts."""
+    job = (await db.execute(select(Job).where(col(Job.id) == application.job_id))).scalar_one_or_none()
+    if job is None:
+        return
+    job_events.log_session_completed(
+        job, outcome.done, outcome.failed, outcome.total, session_application_id=application.id
+    )
