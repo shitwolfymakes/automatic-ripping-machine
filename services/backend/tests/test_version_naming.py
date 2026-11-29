@@ -273,3 +273,46 @@ def test_an_edited_edition_reaches_apply_and_preview(signing_key: bytes) -> None
     assert compute_outputs(job, tracks, session, None)[1].output_path.endswith(
         "{edition-Angle 2} - Angle 2 - Track 02.mkv"
     )
+
+
+def _theatrical_dc_3d(**typed: str | None) -> list[Track]:
+    return [
+        _track(0, "00800.mpls", TitleClass.EDITION, edition=typed.get("t")),
+        _track(1, "00801.mpls", TitleClass.EDITION, edition=typed.get("dc")),
+        _track(2, "00802.mpls", TitleClass.VIEW, "00800.mpls"),
+    ]
+
+
+def test_editions_and_a_3d_view_get_three_distinct_names() -> None:
+    tracks = _theatrical_dc_3d(t="Theatrical", dc="Director's Cut")
+    assert _names(tracks, ("00802.mpls",)) == {0: "Theatrical", 1: "Director's Cut", 2: "Theatrical 3D"}
+    paths = _paths(tracks, stereo=("00802.mpls",))
+    assert len(set(paths)) == 3
+    assert "{edition-Theatrical 3D}" in paths[2]
+
+
+def test_untyped_editions_and_a_3d_view_keep_distinct_names() -> None:
+    assert _names(_theatrical_dc_3d(), ("00802.mpls",)) == {0: "Edition 0", 1: "Edition 1", 2: "Edition 0 3D"}
+
+
+def test_a_3d_cut_of_a_view_only_set_stays_2d_and_3d() -> None:
+    tracks = [_track(0, "00800.mpls"), _track(1, "00801.mpls", TitleClass.VIEW, "00800.mpls")]
+    assert _names(tracks, ("00800.mpls",)) == {0: "3D", 1: "2D"}
+
+
+def test_editions_with_angles_name_the_angle_only_when_the_set_has_one() -> None:
+    tracks = [
+        _track(0, "a.mpls", TitleClass.EDITION, edition="Theatrical"),
+        _track(1, "b.mpls", TitleClass.EDITION, edition="Director's Cut"),
+        _track(2, "b.mpls:2", TitleClass.ANGLE, "b.mpls"),
+    ]
+    assert _names(tracks) == {0: "Theatrical Angle 1", 1: "Director's Cut Angle 1", 2: "Director's Cut Angle 2"}
+    assert _names(tracks[:2]) == {0: "Theatrical", 1: "Director's Cut"}
+
+
+def test_names_in_a_set_are_unique() -> None:
+    tracks = [
+        _track(0, "a.mpls", TitleClass.EDITION, edition="Cut"),
+        _track(1, "b.mpls", TitleClass.EDITION, edition="Cut"),
+    ]
+    assert _names(tracks) == {0: "Cut", 1: "Cut 2"}

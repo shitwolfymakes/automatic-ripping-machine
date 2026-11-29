@@ -526,3 +526,43 @@ def test_build_claims_joins_an_entry_whose_playlist_has_two_angles_to_neither() 
     scan = _bd_structure_scan(("00334.mpls", 9800, 1), ("00102.mpls", 287, 0))
     claims = build_claims(match, scan, now=NOW)
     assert set(claims.tracks) == {"00102.mpls"}  # no `selected` claim lands on either angle
+
+
+def _movie_entry(source_file: str, title: str, type_name: str = "MainMovie") -> dict[str, Any]:
+    return {"SourceFile": source_file, "Duration": "1:57:00", "Item": {"Title": title, "Type": type_name}}
+
+
+def _movie_scan(*files: str) -> ScanResult:
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[ScanTitle(index=i, duration_seconds=7020, source_file=f) for i, f in enumerate(files)],
+    )
+
+
+def test_build_claims_two_main_movies_claim_their_titles_as_editions() -> None:
+    entries = [_movie_entry("00800.mpls", "Theatrical"), _movie_entry("00801.mpls", "Director's Cut")]
+    result = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
+    assert result.tracks["0"].edition == "Theatrical"
+    assert result.tracks["1"].edition == "Director's Cut"
+
+
+def test_build_claims_a_single_main_movie_claims_no_edition() -> None:
+    entries = [_movie_entry("00800.mpls", "Round Midnight"), _movie_entry("00801.mpls", "Making Of", "Featurette")]
+    result = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
+    assert "edition" not in result.tracks["0"].model_fields_set
+    assert "edition" not in result.tracks["1"].model_fields_set
+
+
+def test_build_claims_edition_claim_loses_to_a_higher_source() -> None:
+    from arm_backend.identity.resolver import resolve
+    from arm_common.schemas.identity import IdentityClaims, SourceClaims, TrackClaim
+
+    entries = [_movie_entry("00800.mpls", "Theatrical"), _movie_entry("00801.mpls", "Director's Cut")]
+    disc = build_claims(_match(entries), _movie_scan("00800.mpls", "00801.mpls"), now=NOW)
+    manual = SourceClaims(run_at=NOW, status="ok", tracks={"1": TrackClaim(edition="Final Cut")})
+    res = resolve(
+        IdentityClaims(sources={"thediscdb": disc, "manual": manual}),
+        tiers={"thediscdb": 2, "manual": 0},
+    )
+    assert res.tracks["0"]["edition"].value == "Theatrical"
+    assert res.tracks["1"]["edition"].value == "Final Cut"

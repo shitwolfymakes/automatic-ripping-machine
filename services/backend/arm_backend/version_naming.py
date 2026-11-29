@@ -3,7 +3,8 @@
 A version set is a kept title and the alternates that point at it (angles, a 2D/3D twin, a shorter cut,
 every edition). A set with one kept member needs no name; with two or more, each kept member is named so
 the files differ and Plex can group them. The name is the operator's edition when there is one, else one
-derived from the title's class: "Angle 2", "3D", "2D", "Shorter Cut".
+derived from the parts that tell the set's titles apart: its cut, its view and its angle ("Theatrical 3D",
+"Angle 2", "3D", "2D", "Shorter Cut").
 """
 
 from __future__ import annotations
@@ -52,20 +53,59 @@ def _view_name(track: Track, stereo_3d: Collection[str]) -> str:
     return "3D" if track.source_ref in stereo_3d else "2D"
 
 
-def _generated_name(track: Track, members: Collection[Track], stereo_3d: Collection[str]) -> str:
-    """The name a title takes from its place in the set: its view, its angle, or what it is a cut of."""
-    parts: list[str] = []
-    if _has_views(members):
-        parts.append(_view_name(track, stereo_3d))
-    if _has_angles(members):
-        parts.append(f"Angle {_angle(track)}")
-    if parts:
-        return " ".join(parts)
+def _edition_label(track: Track, by_ref: dict[str, Track]) -> str | None:
+    """The cut a title is: its edition, else "Edition N" for an EDITION title; a view or angle of a title is
+    the same cut as that title. None for a title that is no named cut."""
+    if track.edition:
+        return track.edition
+    if track.title_class is TitleClass.EDITION:
+        return f"Edition {track.index}"
+    base = by_ref.get(track.title_class_ref or "")
+    if base is not None and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
+        return _edition_label(base, by_ref)
+    return None
+
+
+def _class_name(track: Track) -> str:
     if track.title_class is TitleClass.SUBSET:
         return "Shorter Cut"
     if track.title_class is TitleClass.VARIANT:
         return "With Intro"
-    return f"Edition {track.index}" if track.title_class is TitleClass.EDITION else "Main"
+    return "Main"
+
+
+def _generated_name(
+    track: Track, members: Collection[Track], kept: Collection[Track], stereo_3d: Collection[str]
+) -> str:
+    """The name a title takes from its place in the set, built from the parts that tell the set's titles
+    apart: its cut (edition), its view (2D/3D) and its angle. A set that differs only by view or angle is
+    named by that part alone."""
+    if track.edition and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
+        return track.edition  # the operator named this very version
+    by_ref = {t.source_ref: t for t in members}
+    labels = {_edition_label(t, by_ref) for t in kept}
+    parts: list[str] = []
+    if len(labels) > 1:
+        # The default 2D view is left off a named cut: `Director's Cut`, `Theatrical 3D`.
+        parts.append(_edition_label(track, by_ref) or _class_name(track))
+        if _has_views(members) and track.source_ref in stereo_3d:
+            parts.append("3D")
+    elif _has_views(members):
+        parts.append(_view_name(track, stereo_3d))
+    if _has_angles(members):
+        parts.append(f"Angle {_angle(track)}")
+    return " ".join(parts) or _edition_label(track, by_ref) or _class_name(track)
+
+
+def _unique(names: dict[str, str], kept: Sequence[Track]) -> None:
+    """Make the names of one set differ: a repeat takes its track number."""
+    seen: set[str] = set()
+    for t in kept:
+        name = names[t.id]
+        if name in seen:
+            name = sanitize_path_component(f"{name} {t.index + 1}")
+            names[t.id] = name
+        seen.add(name)
 
 
 def version_names(tracks: Sequence[Track], stereo_3d: Collection[str] = ()) -> dict[str, str]:
@@ -77,8 +117,8 @@ def version_names(tracks: Sequence[Track], stereo_3d: Collection[str] = ()) -> d
         if len(kept) < 2:
             continue
         for t in kept:
-            raw = t.edition or _generated_name(t, members, stereo_3d)
-            names[t.id] = sanitize_path_component(raw.translate(_BRACES))
+            names[t.id] = sanitize_path_component(_generated_name(t, members, kept, stereo_3d).translate(_BRACES))
+        _unique(names, kept)
     return names
 
 
