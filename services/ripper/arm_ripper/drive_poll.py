@@ -134,9 +134,10 @@ class InsertDetector:
 # slow Blu-ray drive up to ~15 s); 30 s is twice the slowest of those, so a
 # held disc's spin-up never counts as a removal, while an open tray is
 # noticed within half a minute. At the default 2 s poll that is 15 polls.
-# A spin-up that outlasts the insert re-arm (DEFAULT_NOT_READY_REARM_POLLS,
-# 6 s at the default poll) does count as an insert: the disc is identified
-# again, and the backend hands back the job it already holds for that disc.
+# A spin-up that outlasts the insert re-arm (ARM_NOT_READY_REARM_POLLS polls,
+# 6 s at the defaults) does count as an insert: the disc is identified again,
+# and the backend hands back the job it already holds when the disc matches
+# it by fingerprint or, for a CD, by MusicBrainz disc id.
 NOT_READY_REMOVAL_SECONDS = 30.0
 
 
