@@ -428,3 +428,49 @@ async def test_brief_empty_readings_are_not_reported(monkeypatch) -> None:
     )
     await s.run()
     assert s.controller.removed == 0
+
+
+async def test_a_tray_left_open_is_reported_after_the_not_ready_window(monkeypatch) -> None:
+    """TRAY_OPEN flash then NOT_READY while the tray stays open: reported once
+    NOT_READY has lasted the long window (15 polls at the 2 s interval)."""
+    monkeypatch.setattr(drive_poller.settings, "POLL_INTERVAL_SECONDS", 2.0)
+    s = Script(
+        monkeypatch, [(SR0, DriveState.DISC_OK), (SR0, DriveState.TRAY_OPEN)] + [(SR0, DriveState.NOT_READY)] * 14
+    )
+    await s.run()
+    assert s.controller.removed == 1
+
+
+async def test_a_spin_up_is_not_reported_as_a_removal(monkeypatch) -> None:
+    monkeypatch.setattr(drive_poller.settings, "POLL_INTERVAL_SECONDS", 2.0)
+    s = Script(
+        monkeypatch, [(SR0, DriveState.DISC_OK)] + [(SR0, DriveState.NOT_READY)] * 14 + [(SR0, DriveState.DISC_OK)]
+    )
+    await s.run()
+    assert s.controller.removed == 0
+
+
+async def test_an_insert_while_the_last_pipeline_still_runs_reaches_the_controller(monkeypatch) -> None:
+    """A disc swapped or re-seated while a pipeline is parked: the insert is
+    handed to the controller, which decides (it ends a parked wait), instead
+    of being dropped by the poller."""
+    s = Script(
+        monkeypatch,
+        [
+            (SR0, DriveState.DISC_OK),
+            (SR0, DriveState.TRAY_OPEN),
+            (SR0, DriveState.NOT_READY),
+            (SR0, DriveState.DISC_OK),
+        ],
+    )
+    parked = asyncio.Event()
+
+    async def _parked_insert(device: str) -> None:
+        s.controller.inserted.append(device)
+        if len(s.controller.inserted) == 1:
+            await parked.wait()
+
+    s.controller.handle_disc_inserted = _parked_insert  # type: ignore[method-assign]
+    await s.run()
+    parked.set()
+    assert s.controller.inserted == ["/dev/sr0", "/dev/sr0"]

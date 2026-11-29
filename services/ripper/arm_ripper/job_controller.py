@@ -290,7 +290,7 @@ class JobController:
         progress is left alone (the rip path handles drive loss itself), and an ISO or disc folder has no tray."""
         if self._device_path is None or is_file_source(self._device_path):
             return
-        for job_id in self._waiter.end_for_disc_removal():
+        for job_id in self._waiter.end_parked(report_removal=True):
             logger.info("disc removed while job %s waited to rip; ending the wait", job_id)
 
     async def handle_manual_trigger(self, session_id: str | None) -> None:
@@ -308,7 +308,11 @@ class JobController:
         await self._run_pipeline(self._device_path, pending_session_id=session_id)
 
     async def handle_disc_inserted(self, device_path: str) -> None:
-        if self.is_active:
+        """Run the pipeline for the disc just inserted. With a pipeline parked on a held job, the insert may be a
+        swapped disc, the same disc re-seated or a spin-up: end the parked wait and identify the disc now seated,
+        so the backend hands back the same held job or abandons it for the new disc's job. A rip in progress
+        ignores the insert."""
+        if self.is_active and not self._waiter.is_parked():
             logger.debug("disc-inserted ignored: drive already busy")
             return
         # Auto-rip-on-insert is the global Config switch; default true so
@@ -316,6 +320,8 @@ class JobController:
         if not await self._auto_rip_enabled():
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
+        for job_id in self._waiter.end_parked(report_removal=False):
+            logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
         await self._run_pipeline(device_path, pending_session_id=None)
 
     async def _auto_rip_enabled(self) -> bool:
