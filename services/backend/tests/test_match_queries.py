@@ -131,3 +131,15 @@ def test_an_ordinal_edition_tail_is_not_searched_with_the_title() -> None:
 )
 def test_only_an_ordinal_before_an_edition_word_leaves_the_query(title: str, query: str) -> None:
     assert _texts(_queries(bd_title=title))[0] == query
+
+
+def test_a_folder_name_with_year_range_disc_of_and_rip_tags_searches_the_bare_title() -> None:
+    queries = _queries(bd_title="Kolchak The Night Stalker 1974 1975 Disc 1 of 4 BD50 Untouched")
+    assert _texts(queries)[0] == "Kolchak The Night Stalker"
+
+
+def test_the_dashed_folder_name_gives_the_same_single_query() -> None:
+    queries = _queries(
+        bd_title="Kolchak - The Night Stalker (1974 - 1975) - Disc 1 of 4 - BD50 - Untouched",
+    )
+    assert queries == [Query("Kolchak The Night Stalker", "bd_title", "v1")]
