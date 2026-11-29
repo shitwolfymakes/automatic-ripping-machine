@@ -14,6 +14,7 @@ const form: SessionForm = {
 	ripId: 'rip-1',
 	tcId: 'tc-1',
 	template: '{title}',
+	extras: null,
 	overrides: { a: 1 }
 };
 
@@ -36,6 +37,16 @@ describe('parseOverrides', () => {
 });
 
 describe('sessionUpdate', () => {
+	it('carries the extras map of a movie session', () => {
+		const extras = { trailer: '{title}/Trailers/{extra_title}' };
+		expect(sessionUpdate({ ...form, extras })).toMatchObject({ extras_templates: extras });
+		expect(sessionCreate({ ...form, extras })).toMatchObject({ media_type: 'movie', extras_templates: extras });
+	});
+
+	it('leaves extras_templates out when there is no map', () => {
+		expect(sessionUpdate(form)).not.toHaveProperty('extras_templates');
+	});
+
 	it('gives the five fields and no media_type', () => {
 		expect(sessionUpdate(form)).toEqual({
 			name: 'Movies',

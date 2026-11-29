@@ -15,6 +15,7 @@ from arm_backend.db import get_session
 from arm_backend.path_template import (
     TemplateValidationError,
     default_extras_templates,
+    switch_extras_presets,
     expand_without_optional,
     validate_extras_templates,
     validate_template,
@@ -172,6 +173,15 @@ async def update_session(
 
     new_template = fields.get("output_path_template", row.output_path_template)
     new_extras = fields.get("extras_templates", row.extras_templates)
+    if "extras_templates" not in fields and "transcode_preset_id" in fields and new_extras is not None:
+        # Gaining or losing a transcode preset moves the preset templates to the matching variant; the
+        # operator's own templates stay and are validated below.
+        new_extras = switch_extras_presets(
+            new_extras,
+            had_transcode_preset=row.transcode_preset_id is not None,
+            has_transcode_preset=transcode_preset is not None,
+        )
+        fields["extras_templates"] = new_extras
     if {"output_path_template", "extras_templates", "transcode_preset_id"} & fields.keys():
         try:
             if {"output_path_template", "transcode_preset_id"} & fields.keys():
