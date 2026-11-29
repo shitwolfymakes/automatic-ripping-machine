@@ -310,21 +310,19 @@ class _LineParser:
 
     async def _apply_msg(self, line: str) -> bool:
         """A MSG line: keep diagnostics and the pending failure cause, capture a MSG:5003 title failure, and log it."""
-        if line.startswith("MSG:"):
-            diag = parse_diagnostic_msg(line)
-            if diag is not None:
-                self._keep_diagnostic(*diag)
-            cause = parse_failure_cause(line)
-            if cause is not None:
-                self._state.pending_cause = cause
-            parsed = parse_msg_args(line)
-            if parsed is not None:
-                code, args = parsed
-                if code == TITLE_FAIL_CODE:
-                    self._record_title_failure(line, args)
-            self._log_msg(line)
-            return True
-        return False
+        if not line.startswith("MSG:"):
+            return False
+        diag = parse_diagnostic_msg(line)
+        if diag is not None:
+            self._keep_diagnostic(*diag)
+        cause = parse_failure_cause(line)
+        if cause is not None:
+            self._state.pending_cause = cause
+        attributed = self._capture_title_failure(line)
+        warned = self._log_msg(line)
+        if not attributed:
+            _log_unattributed_failure(line, already_warned=warned)
+        return True
 
     def _keep_diagnostic(self, code: int, text: str) -> None:
         """Add a diagnostic to the state unless MAX_DIAGNOSTICS_PER_CODE of its code are already kept."""
@@ -333,36 +331,47 @@ class _LineParser:
             self._state.diagnostic_counts[code] = kept + 1
             self._state.diagnostics.append(text)
 
-    def _log_msg(self, line: str) -> None:
-        """Log a MSG line: the first error of its code as rendered text at warning, anything else raw at debug."""
+    def _log_msg(self, line: str) -> bool:
+        """Log a MSG line: the first error of its code as rendered text at warning, anything else raw at debug.
+        True when it logged the warning."""
         error = parse_error_msg(line)
         if error is None:
             logger.debug("makemkvcon: %s", line)
-            return
+            return False
         code, text = error
         seen = self._state.error_counts.get(code, 0) + 1
         self._state.error_counts[code] = seen
         if seen == 1:
             logger.warning("makemkvcon error: %s", text)
-        else:
-            logger.debug("makemkvcon: %s", line)
+            return True
+        logger.debug("makemkvcon: %s", line)
+        return False
 
-    def _record_title_failure(self, line: str, args: list[str]) -> None:
-        """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on the
-        eligible title at its output number.
+    def _capture_title_failure(self, line: str) -> bool:
+        """Record a MSG:5003 failure on its title. False only for a MSG:5003 with no eligible title to carry it."""
+        parsed = parse_msg_args(line)
+        if parsed is None or parsed[0] != TITLE_FAIL_CODE:
+            return True
+        return self._record_title_failure(line, parsed[1])
 
-        A failure without an eligible title number is logged at debug only: its text is already in the error
-        warning and the diagnostics.
-        """
+    def _record_title_failure(self, line: str, args: list[str]) -> bool:
+        """Store a MSG:5003 failure reason, with the pending MakeMKV cause, on the eligible title at its output
+        number. False when the failure has no eligible title number, so nothing was stored."""
         number = extract_output_number_from_msg5003(args)
+        if number is None or not 0 <= number < len(self._eligible):
+            return False
         rendered = next(iter(QUOTED_ARG_RE.finditer(line)), None)
         failure = rendered.group(1).replace('\\"', '"') if rendered else "save failed"
-        reason = title_failure_reason(failure, args, self._state.pending_cause)
-        if number is not None and 0 <= number < len(self._eligible):
-            ts = self._state.titles.setdefault(self._eligible[number], _TitleState())
-            ts.fail_reason = reason
-        else:
-            logger.debug("MSG:5003 without an eligible title number: %s", line)
+        ts = self._state.titles.setdefault(self._eligible[number], _TitleState())
+        ts.fail_reason = title_failure_reason(failure, args, self._state.pending_cause)
+        return True
+
+
+def _log_unattributed_failure(line: str, *, already_warned: bool) -> None:
+    """Log a MSG:5003 that no eligible title carries, so the job log shows it once at warning: at debug when its
+    line was already warned as the first error of its code, at warning otherwise."""
+    level = logging.DEBUG if already_warned else logging.WARNING
+    logger.log(level, "MSG:5003 without an eligible title number: %s", line)
 
 
 def _log_repeated_errors(state: ParserState) -> None:
