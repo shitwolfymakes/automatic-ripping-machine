@@ -5223,7 +5223,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'timed_out' | 'makemkv_expired' | 'makemkv_error' | 'no_disc';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'makemkv_expired' | 'makemkv_error' | 'no_disc';
 
 /**
  * ScanResult

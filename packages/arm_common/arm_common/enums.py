@@ -12,6 +12,8 @@ class DiscType(StrEnum):
 class ScanFailureReason(StrEnum):
     VOLUME_KEY_UNKNOWN = "volume_key_unknown"
     DISC_OPEN_FAILED = "disc_open_failed"
+    # The drive reported read (medium) errors while MakeMKV scanned the disc.
+    DRIVE_READ_ERROR = "drive_read_error"
     TIMED_OUT = "timed_out"
     MAKEMKV_EXPIRED = "makemkv_expired"
     MAKEMKV_ERROR = "makemkv_error"

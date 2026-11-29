@@ -17925,6 +17925,7 @@
         "enum": [
           "volume_key_unknown",
           "disc_open_failed",
+          "drive_read_error",
           "timed_out",
           "makemkv_expired",
           "makemkv_error",

@@ -24,6 +24,9 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
         "MakeMKV could not open this disc. Check that it is clean and undamaged and that the drive can read it, "
         "then re-insert it."
     ),
+    ScanFailureReason.DRIVE_READ_ERROR: (
+        "The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again."
+    ),
     ScanFailureReason.TIMED_OUT: (
         "MakeMKV took too long to read this disc and was stopped. Re-insert the disc to try again; if it keeps "
         "happening, check the disc and the drive."
