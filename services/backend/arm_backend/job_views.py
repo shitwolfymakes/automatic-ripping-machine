@@ -12,7 +12,9 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.gpu_claim import gpu_claimed_task_ids
 from arm_backend.job_failure import scan_failure_text
+from arm_backend.output_category import output_category
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.version_naming import version_names
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -24,7 +26,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from arm_common.schemas import (
     DiscFingerprintView,
@@ -294,10 +296,14 @@ def _track_view(
     stages: dict[str, TrackStage],
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
+    media_type: MediaType | None = None,
+    version_name: str | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode
-    task and the review facts of a structure scan (3D, unrippable)."""
+    task, the review facts of a structure scan (3D, unrippable), its output category and its version name."""
     tv = TrackView.model_validate(track)
+    tv.category = output_category(track, media_type)
+    tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
     tv.unrippable = track.source_ref in unrippable
     stage = stages.get(track.id)
@@ -351,9 +357,13 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     scan = stored_scan(job)
     stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
     unrippable = frozenset() if scan is None else unrippable_refs(scan)
+    version_by_track = version_names(tracks, stereo_3d)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, stages, stereo_3d, unrippable) for t in tracks],
+        tracks=[
+            _track_view(t, latest_task, stages, stereo_3d, unrippable, job.media_type, version_by_track.get(t.id))
+            for t in tracks
+        ],
         titles_read=_titles_read(job),
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),

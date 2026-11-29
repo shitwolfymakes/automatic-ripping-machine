@@ -195,7 +195,14 @@ describe('JobTracksTable', () => {
 	it('tells the main feature, an alternate cut, a 3D version and an extra apart', () => {
 		const untitled = { title: null, status: 'done' as const };
 		renderTable([
-			createTrack({ ...untitled, id: 'trk_1', index: 1, source_ref: '00800.mpls', duration_seconds: 9000 }),
+			createTrack({
+				...untitled,
+				id: 'trk_1',
+				index: 1,
+				source_ref: '00800.mpls',
+				duration_seconds: 9000,
+				category: 'main'
+			}),
 			createTrack({
 				...untitled,
 				id: 'trk_2',
@@ -203,6 +210,7 @@ describe('JobTracksTable', () => {
 				source_ref: '00801.mpls',
 				title_class: 'subset',
 				title_class_ref: '00800.mpls',
+				category: 'main',
 				duration_seconds: 8700
 			}),
 			createTrack({
@@ -212,10 +220,18 @@ describe('JobTracksTable', () => {
 				source_ref: '00802.mpls',
 				title_class: 'view',
 				title_class_ref: '00800.mpls',
+				category: 'main',
 				stereo_3d: true,
 				duration_seconds: 9000
 			}),
-			createTrack({ ...untitled, id: 'trk_4', index: 4, source_ref: '00803.mpls', duration_seconds: 600 })
+			createTrack({
+				...untitled,
+				id: 'trk_4',
+				index: 4,
+				source_ref: '00803.mpls',
+				duration_seconds: 600,
+				category: 'extra'
+			})
 		]);
 		const labels = trackRows().map((r) => text(cellOf(r, 'Title')));
 		expect(labels[0]).toContain('Main feature');

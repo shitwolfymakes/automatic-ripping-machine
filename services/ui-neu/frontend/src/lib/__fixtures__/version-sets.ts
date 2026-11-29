@@ -20,6 +20,7 @@ export function bladeRunnerTracks(): TrackView[] {
 			title: 'Feature Title',
 			year: 2017,
 			title_class: 'primary',
+			category: 'main',
 			status: 'queued',
 			duration_seconds: null,
 			expected_size_bytes: 40 * GB,
@@ -41,7 +42,7 @@ export function bladeRunnerTracks(): TrackView[] {
 			expected_duration_seconds: 4620,
 			expected_size_bytes: 25 * GB
 		}),
-		t(2, '00102.mpls', { expected_duration_seconds: 287, expected_size_bytes: 0.3 * GB }),
+		t(2, '00102.mpls', { category: 'extra', expected_duration_seconds: 287, expected_size_bytes: 0.3 * GB }),
 		t(3, '00334.mpls:1', { stereo_3d: true }),
 		t(4, '00334.mpls:2', { stereo_3d: true, title_class: 'angle', title_class_ref: '00334.mpls:1', excluded: true }),
 		t(5, '00342.mpls', {
@@ -62,6 +63,7 @@ export function bladeRunnerTracks(): TrackView[] {
 		t(8, '00400.mpls', { title_class: 'edition', expected_duration_seconds: 10500 }),
 		t(9, '00103.mpls', {
 			title_class: 'duplicate',
+			category: 'extra',
 			title_class_ref: '00102.mpls',
 			excluded: true,
 			expected_duration_seconds: 287,
