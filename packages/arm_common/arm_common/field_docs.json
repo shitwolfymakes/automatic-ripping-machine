@@ -903,15 +903,6 @@
     "notify.tgram.topic": {
       "type": "external",
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
-    },
-    "form.drive.disc_enum_timeout": {
-      "none": "Explained by the help text under the field; no docs page covers pre-scan tuning."
-    },
-    "form.drive.prescan_cache_mb": {
-      "none": "Explained by the help text under the field; no docs page covers pre-scan tuning."
-    },
-    "form.drive.prescan_retries": {
-      "none": "Explained by the help text under the field; no docs page covers pre-scan tuning."
     }
   }
 }
