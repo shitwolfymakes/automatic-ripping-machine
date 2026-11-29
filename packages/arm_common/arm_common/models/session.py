@@ -28,6 +28,8 @@ class Session(SQLModel, table=True):
         sa_column=Column(String, ForeignKey("transcode_presets.id", ondelete="RESTRICT"), nullable=True)
     )
     output_path_template: str = Field(sa_column=Column(String, nullable=False))
+    # One path template per extra role (keyed by TrackRole value): required for movie sessions, NULL otherwise.
+    extras_templates: dict[str, str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     overrides_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     created_by_user_id: str | None = Field(
         sa_column=Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
