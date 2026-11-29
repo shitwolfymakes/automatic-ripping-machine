@@ -48,10 +48,11 @@ def _eligible_source_indexes(track_by_index: dict[int, TrackView], min_length_se
     # sorted ascending. MakeMKV's `mkv all` output files carry an
     # output-position suffix (`_t00`, `_t01`, ...) rather than the
     # source title index, so the file numbered NN post-rip belongs to
-    # this list's entry NN. Tracks with no
-    # `duration_seconds` (rare — scan didn't find one) are treated as
-    # eligible to avoid dropping them silently; if MakeMKV skips them,
-    # they fall through to "produced no .mkv" downstream.
+    # this list's entry NN. Tracks with no `duration_seconds` (rare —
+    # scan didn't find one) are treated as eligible to avoid dropping
+    # them silently. MakeMKV numbers only the titles it rips, so if it
+    # skips one of them every later output number is one lower than its
+    # entry here and those files are credited to the entry before.
     return sorted(
         idx
         for idx, t in track_by_index.items()
