@@ -723,7 +723,7 @@ def test_naming_preview_422_when_optional_tokens_empty_the_path(signing_key: byt
     assert "empty" in r.json()["detail"]
 
 
-def test_variables_for_extras_scope_add_extra_title_for_movies_only(signing_key: bytes) -> None:
+def test_variables_for_extras_scope_add_extra_title_for_movies_and_tv_only(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
@@ -731,8 +731,9 @@ def test_variables_for_extras_scope_add_extra_title_for_movies_only(signing_key:
         main = client.get("/api/naming/variables", headers=_auth(token)).json()["variables"]
         extra = client.get("/api/naming/variables", params={"scope": "extra"}, headers=_auth(token)).json()["variables"]
     assert "extra_title" not in {v["token"] for v in main["movie"]}
-    assert set(extra) == {"movie"}
+    assert set(extra) == {"movie", "tv"}
     assert "extra_title" in {v["token"] for v in extra["movie"]}
+    assert "extra_title" in {v["token"] for v in extra["tv"]}
 
 
 def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
@@ -759,11 +760,24 @@ def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: 
     assert r.status_code == 200, r.text
     body = r.json()
     roles = {"trailer", "featurette", "deleted_scene", "behind_the_scenes", "interview", "short", "extra"}
-    for variant in ("transcode", "rip_only"):
-        assert set(body[variant]["folders"]) == roles
-        assert set(body[variant]["suffix"]) == roles
-    assert (
-        body["transcode"]["folders"]["trailer"] == "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
+    assert set(body) == {"movie", "tv"}
+    for media in ("movie", "tv"):
+        for variant in ("transcode", "rip_only"):
+            assert set(body[media][variant]["folders"]) == roles
+            assert set(body[media][variant]["suffix"]) == roles
+    movie, tv = body["movie"], body["tv"]
+    assert movie["transcode"]["folders"]["trailer"] == (
+        "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
     )
-    assert body["transcode"]["suffix"]["trailer"] == "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
-    assert body["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
+    assert movie["transcode"]["suffix"]["trailer"] == (
+        "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
+    )
+    assert movie["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
+    # A show's extras sit in the show folder, not in a season.
+    assert tv["transcode"]["folders"]["featurette"] == (
+        "{show} ({year?})/Featurettes/{extra_title} - {transcode_slug}.{ext}"
+    )
+    assert tv["transcode"]["suffix"]["featurette"] == (
+        "{show} ({year?})/{extra_title} - {transcode_slug}-featurette.{ext}"
+    )
+    assert tv["rip_only"]["folders"]["extra"] == "{show} ({year?})/Other/{extra_title}"

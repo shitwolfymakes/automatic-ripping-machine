@@ -7,9 +7,10 @@ import { previewTemplate } from '$lib/api/sessions';
 import ExtrasEditor from '../ExtrasEditor.svelte';
 import { EXTRAS_PRESETS } from '../../../sessions/__tests__/extras-fixture';
 
-const presets = EXTRAS_PRESETS.transcode;
+const presets = EXTRAS_PRESETS.movie.transcode;
 const props = (over = {}) => ({
 	templates: { ...presets.folders },
+	mediaType: 'movie',
 	presets,
 	hasTranscodePreset: true,
 	onchange: vi.fn(),
@@ -65,4 +66,18 @@ it('shows a template that matches no preset as Custom and previews it in the ext
 			expect.objectContaining({ template: '{title}/mine', media_type: 'movie', scope: 'extra' })
 		)
 	);
+});
+
+it("previews a show's extras against the TV tokens", async () => {
+	const tv = EXTRAS_PRESETS.tv.transcode;
+	renderComponent(
+		ExtrasEditor,
+		props({ mediaType: 'tv', presets: tv, templates: { ...tv.folders, trailer: '{show}/mine' } })
+	);
+	await vi.waitFor(() =>
+		expect(previewTemplate).toHaveBeenCalledWith(
+			expect.objectContaining({ template: '{show}/mine', media_type: 'tv', scope: 'extra' })
+		)
+	);
+	expect(screen.getByText(/in the show's folder/)).toBeInTheDocument();
 });

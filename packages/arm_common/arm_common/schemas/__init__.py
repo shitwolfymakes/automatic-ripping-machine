@@ -141,6 +141,7 @@ from arm_common.schemas.naming import (
     NamingVariable,
     NamingVariablesResponse,
     ExtrasPresetSet,
+    ExtrasPresetVariants,
     ExtrasPresetsResponse,
 )
 from arm_common.schemas.ripper import (
@@ -397,6 +398,7 @@ __all__ = [
     "NotificationTestResult",
     "NamingVariablesResponse",
     "ExtrasPresetSet",
+    "ExtrasPresetVariants",
     "ExtrasPresetsResponse",
     "PasswordChangeRequest",
     "PathStatus",

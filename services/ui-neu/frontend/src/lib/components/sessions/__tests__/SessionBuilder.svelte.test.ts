@@ -173,7 +173,7 @@ it('offers a movie transcode preset to a TV session, and never a music one', asy
 	expect(labels).not.toContain('FLAC');
 });
 
-const { transcode: WITH_TC, rip_only: RIP_ONLY } = EXTRAS_PRESETS;
+const { transcode: WITH_TC, rip_only: RIP_ONLY } = EXTRAS_PRESETS.movie;
 
 async function fillMovie() {
 	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'My Movies' } });
@@ -254,18 +254,32 @@ it('editing a movie session shows its stored map and sends it back on update', a
 	);
 });
 
-it('hides the Extras section for TV and music and sends no map', async () => {
+it('shows the Extras section for TV on the show-folder presets and sends the TV map', async () => {
 	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
-	renderComponent(SessionBuilder, props({ ripPresets: [rip('r1'), rip('r2', 'tv'), rip('r3', 'music')] }));
+	renderComponent(SessionBuilder, props({ ripPresets: [rip('r1'), rip('r2', 'tv')] }));
 	await screen.findByTestId('session-extras');
-	for (const [name, ripId] of [
-		['TV', 'r2'],
-		['Music', 'r3']
-	] as const) {
-		await fireEvent.click(screen.getByRole('button', { name }));
-		expect(screen.queryByTestId('session-extras')).toBeNull();
-		await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: ripId } });
-	}
+	await fireEvent.click(screen.getByRole('button', { name: 'TV' }));
+	await screen.findByTestId('session-extras');
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r2' } });
+	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'Shows' } });
+	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: '{show}/{track}.{ext}' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Suffix' }));
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(createSession).toHaveBeenCalledWith(
+			expect.objectContaining({ extras_templates: EXTRAS_PRESETS.tv.rip_only.suffix })
+		)
+	);
+	expect(EXTRAS_PRESETS.tv.rip_only.suffix.featurette).toMatch(/^\{show\}/);
+});
+
+it('hides the Extras section for music and sends no map', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props({ ripPresets: [rip('r1'), rip('r3', 'music')] }));
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(screen.getByRole('button', { name: 'Music' }));
+	expect(screen.queryByTestId('session-extras')).toBeNull();
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r3' } });
 	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'Tunes' } });
 	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: '{artist}/{album}' } });
 	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
