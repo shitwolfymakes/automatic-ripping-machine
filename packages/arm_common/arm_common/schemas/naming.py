@@ -57,3 +57,16 @@ class NamingPreviewRequest(BaseModel):
 
 class NamingPreviewResponse(BaseModel):
     rendered: str
+
+
+class ExtrasPresetSet(BaseModel):
+    # One template per extra role, keyed by the role's value (trailer, featurette, ...).
+    folders: dict[str, str]
+    suffix: dict[str, str]
+
+
+class ExtrasPresetsResponse(BaseModel):
+    # The editor's "Folders" and "Suffix" presets, for a session with a transcode preset and for one that only rips
+    # (which has no `{transcode_slug}` or `{ext}`).
+    transcode: ExtrasPresetSet
+    rip_only: ExtrasPresetSet

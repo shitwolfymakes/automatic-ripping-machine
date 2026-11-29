@@ -1,6 +1,7 @@
 // What the session builder makes of its form: the field rules, the
 // overrides field read as JSON, and the create and update requests.
 import type { MediaType, SessionCreateRequest, SessionUpdateRequest } from '$lib/types/api.gen';
+import type { ExtrasTemplates } from './extras-presets';
 import { NAME_REQUIRED, type FieldErrors } from '$lib/ui/form-validation';
 
 /** The builder's checked inputs, by element id, in form order. */
@@ -14,6 +15,7 @@ export const FIELD_IDS = {
 	rip_preset: 'form.session.rip_preset',
 	transcode_preset: 'form.session.transcode_preset',
 	output_path: 'form.session.output_path',
+	extras: 'form.session.extras',
 	overrides: 'form.session.overrides'
 } as const;
 
@@ -62,6 +64,8 @@ export interface SessionForm {
 	/** The transcode preset's id, or '' for none. */
 	tcId: string;
 	template: string;
+	/** The extras templates of a movie session; null for any other media type. */
+	extras: ExtrasTemplates | null;
 	overrides: Record<string, unknown> | null;
 }
 
@@ -74,6 +78,7 @@ export function sessionUpdate(form: SessionForm) {
 		rip_preset_id: form.ripId,
 		transcode_preset_id: form.tcId || null,
 		output_path_template: form.template,
+		...(form.extras ? { extras_templates: form.extras } : {}),
 		overrides_json: form.overrides
 	} satisfies SessionUpdateRequest;
 }

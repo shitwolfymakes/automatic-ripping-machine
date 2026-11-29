@@ -5837,6 +5837,34 @@
         }
       }
     },
+    "/api/naming/extras-presets": {
+      "get": {
+        "tags": [
+          "naming"
+        ],
+        "summary": "Naming Extras Presets",
+        "description": "The session editor's \"Folders\" and \"Suffix\" presets for the extras templates.",
+        "operationId": "naming_extras_presets_api_naming_extras_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtrasPresetsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "UserJWT": []
+          },
+          {}
+        ]
+      }
+    },
     "/api/jobs/{job_id}/naming-preview": {
       "get": {
         "tags": [
@@ -11977,6 +12005,46 @@
         "additionalProperties": true,
         "type": "object",
         "title": "ExternalIds"
+      },
+      "ExtrasPresetSet": {
+        "properties": {
+          "folders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Folders"
+          },
+          "suffix": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suffix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "suffix"
+        ],
+        "title": "ExtrasPresetSet"
+      },
+      "ExtrasPresetsResponse": {
+        "properties": {
+          "transcode": {
+            "$ref": "#/components/schemas/ExtrasPresetSet"
+          },
+          "rip_only": {
+            "$ref": "#/components/schemas/ExtrasPresetSet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transcode",
+          "rip_only"
+        ],
+        "title": "ExtrasPresetsResponse"
       },
       "FailTaskRequest": {
         "properties": {

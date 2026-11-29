@@ -16,7 +16,9 @@ from arm_backend.auto_session import load_transcode_preset
 from arm_backend.session_routing import resolve_routed_session_id
 from arm_backend.path_template import (
     TemplateValidationError,
+    default_extras_templates,
     expand_template,
+    suffix_extras_templates,
     synthetic_context,
     tokens_for_media,
 )
@@ -35,6 +37,8 @@ from arm_common.schemas import (
     NamingValidateResponse,
     NamingVariable,
     NamingVariablesResponse,
+    ExtrasPresetSet,
+    ExtrasPresetsResponse,
 )
 
 router = APIRouter(tags=["naming"])
@@ -52,6 +56,15 @@ async def naming_variables(
         types = [mt for mt in types if mt is MediaType.MOVIE]
     variables = {mt.value: [NamingVariable(**tok) for tok in tokens_for_media(mt, scope)] for mt in types}
     return NamingVariablesResponse(variables=variables)
+
+
+@router.get("/api/naming/extras-presets", response_model=ExtrasPresetsResponse)
+async def naming_extras_presets(_: User = Depends(require_jwt)) -> ExtrasPresetsResponse:
+    """The session editor's "Folders" and "Suffix" presets for the extras templates."""
+    return ExtrasPresetsResponse(
+        transcode=ExtrasPresetSet(folders=default_extras_templates(True), suffix=suffix_extras_templates(True)),
+        rip_only=ExtrasPresetSet(folders=default_extras_templates(False), suffix=suffix_extras_templates(False)),
+    )
 
 
 async def _preview_session(db: AsyncSession, job: Job, session_id: str | None) -> Session | None:
