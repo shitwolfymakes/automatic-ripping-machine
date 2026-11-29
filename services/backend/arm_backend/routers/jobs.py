@@ -23,11 +23,12 @@ from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import hold_or_release, identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_events import log_job_abandoned, log_titles_retry
+from arm_backend.job_events import log_job_abandoned, log_job_transcodes_cancelled, log_titles_retry
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_files import delete_job_files, remove_staging_dir
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
+from arm_backend.transcode_cancel import cancel_transcode_task
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
@@ -295,6 +296,35 @@ async def abandon_job(
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
     return job
+
+
+@router.post("/{job_id}/cancel-transcodes", response_model=JobView)
+async def cancel_job_transcodes(
+    job_id: JobIdParam,
+    request: Request,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+) -> JobView:
+    """Cancel every running or queued transcode task of the job, each the way
+    `DELETE /api/transcodes/{id}` does (a running one stops its container; a
+    queued one, dispatcher-held included, is deleted). 409 when none is active."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tasks_by_job = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1]
+    active = [
+        t
+        for t in tasks_by_job.get(job.id, [])
+        if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+    ]
+    if not active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    for task in active:
+        await cancel_transcode_task(db, request, task)
+    await db.commit()
+    await db.refresh(job)
+    log_job_transcodes_cancelled(job, len(active))
+    return (await job_list_views(db, [job]))[0]
 
 
 @router.post("/{job_id}/rip-start-review", response_model=JobView)

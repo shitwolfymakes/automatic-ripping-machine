@@ -262,6 +262,17 @@ describe('Transcoder Page', () => {
 			await waitFor(() => expect(screen.getByText('transcode dispatcher unavailable')).toBeInTheDocument());
 		});
 
+		it('offers Cancel on a running task and deletes it through the same API after the confirm', async () => {
+			vi.mocked(deleteTranscoderJob).mockClear();
+			renderComponent(TranscoderPage);
+			await waitFor(() => expect(screen.getByText('movie1.mkv')).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByText('Cancel this transcode task?')).toBeInTheDocument();
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel task' }));
+			await waitFor(() => expect(deleteTranscoderJob).toHaveBeenCalledTimes(1));
+		});
+
 		it('does not call delete when the confirm dialog is cancelled', async () => {
 			vi.mocked(deleteTranscoderJob).mockClear();
 			renderComponent(TranscoderPage);
