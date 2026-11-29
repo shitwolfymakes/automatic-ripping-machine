@@ -54,7 +54,7 @@ async def _run(args: list[str], timeout: float, *, capture: bool) -> tuple[str, 
             stderr=asyncio.subprocess.DEVNULL,
         )
     except OSError as e:
-        logger.debug("7z spawn failed for %s: %s", args[-2:], e)
+        logger.warning("7z spawn failed for %s: %s", args[-2:], e)
         return FAILED, b""
     try:
         if capture:
@@ -63,6 +63,7 @@ async def _run(args: list[str], timeout: float, *, capture: bool) -> tuple[str, 
             out = b""
             await asyncio.wait_for(proc.wait(), timeout)
     except asyncio.TimeoutError:
+        logger.warning("7z read of %s timed out after %.0fs; the disc may be unreadable", args[-2:], timeout)
         return TIMEOUT, b""
     finally:
         await _reap(proc)

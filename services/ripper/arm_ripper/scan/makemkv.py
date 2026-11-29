@@ -43,6 +43,11 @@ OPERATION_COMPLETED_PREFIX = "MSG:5011,"
 # Disc-open failure messages. The code and text come from the issue report.
 VOLUME_KEY_UNKNOWN_PREFIX = "MSG:3303,"
 DISC_OPEN_FAILED_TEXT = "failed to open disc"
+# Read errors from the drive: MSG:2003 "Error '%1' occurred while reading '%2' at offset '%3'", whose %1 is the
+# drive's own text (e.g. "Scsi error - MEDIUM ERROR"). The code is makemkv_robot.FAILURE_CAUSE_CODES' read
+# error; the text match also catches the drive's wording when it comes under another code.
+READ_ERROR_PREFIX = "MSG:2003,"
+READ_ERROR_TEXT = "medium error"
 
 _EXPIRED_DETAIL = (
     "makemkvcon refused: binary is past its hard-coded expiry (MSG:5021 'application version is too old'); "
@@ -136,6 +141,8 @@ def _classify_line(line: str) -> _LineEvent:
         return _LineEvent(_EventKind.REASON, ScanFailureReason.VOLUME_KEY_UNKNOWN)
     if line.startswith("MSG:") and DISC_OPEN_FAILED_TEXT in line.lower():
         return _LineEvent(_EventKind.REASON, ScanFailureReason.DISC_OPEN_FAILED)
+    if line.startswith(READ_ERROR_PREFIX) or (line.startswith("MSG:") and READ_ERROR_TEXT in line.lower()):
+        return _LineEvent(_EventKind.REASON, ScanFailureReason.DRIVE_READ_ERROR)
     if line.startswith(_PROGRESS_PREFIXES):
         return _LineEvent(_EventKind.PROGRESS)
     return _LineEvent(_EventKind.OTHER)
@@ -345,6 +352,10 @@ def _failure_of(run: _InfoRun) -> MakemkvScanFailed | None:
         return _failed(ScanFailureReason.MAKEMKV_EXPIRED, _EXPIRED_DETAIL, watch)
     if watch.scan_complete:
         return None
+    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR:
+        # Unlike the other reasons this fails the scan however it ended: a disc the drive cannot read lists no
+        # titles whether makemkvcon exits 0 or prints TCOUNT:0, and that is no empty disc.
+        return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.reason and (watch.tcount_zero or watch.timed_out or run.returncode != 0):
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.timed_out:

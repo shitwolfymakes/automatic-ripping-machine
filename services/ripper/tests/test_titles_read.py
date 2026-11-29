@@ -188,3 +188,14 @@ async def test_wait_raises_when_the_waiting_task_is_cancelled(monkeypatch: pytes
     with pytest.raises(asyncio.CancelledError):
         await waiter
     await read.cancel(JOB)
+
+
+async def test_a_drive_read_error_is_posted_as_the_failure_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    _scan_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",)))
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 1200, 180)
+    assert await read.wait(JOB) is False
+    failure = backend.reports[0][1].failure
+    assert failure is not None
+    assert failure.reason is ScanFailureReason.DRIVE_READ_ERROR
