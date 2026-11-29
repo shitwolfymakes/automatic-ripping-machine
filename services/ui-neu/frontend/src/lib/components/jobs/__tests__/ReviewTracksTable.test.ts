@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, cleanup, fireEvent } from '$lib/testing/render';
-import { updateTrack } from '$lib/api/jobs';
+import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
+import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { TrackView } from '$lib/types/api.gen';
 import { createJob } from '../../../__fixtures__/job';
@@ -29,6 +29,7 @@ describe('ReviewTracksTable', () => {
 				job: createJob({ media_type: 'tv' }),
 				tracks: [track({ expected_duration_seconds: 3093 })],
 				isVideo: true,
+				isTv: true,
 				isMusic: false
 			}
 		});
@@ -54,6 +55,7 @@ describe('ReviewTracksTable', () => {
 					track({ id: 'trk_6', index: 6, source_ref: '6', duration_seconds: 2990 })
 				],
 				isVideo: true,
+				isTv: true,
 				isMusic: false
 			}
 		});
@@ -73,6 +75,7 @@ describe('ReviewTracksTable', () => {
 				tracks: [track({ id: 'trk_0', role: 'episode', episode_number: 1, episode_name: 'The Ripper' })],
 				fileNames: new Map([['trk_0', 'Kolchak - S01E01 - The Ripper.mkv']]),
 				isVideo: true,
+				isTv: true,
 				isMusic: false
 			}
 		});
@@ -82,11 +85,38 @@ describe('ReviewTracksTable', () => {
 
 	it('the Include box leaves a track out of the output', async () => {
 		renderComponent(ReviewTracksTable, {
-			props: { job: createJob({ media_type: 'tv' }), tracks: [track({ id: 'trk_0' })], isVideo: true, isMusic: false }
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [track({ id: 'trk_0' })],
+				isVideo: true,
+				isTv: true,
+				isMusic: false
+			}
 		});
 		const box = screen.getByRole('checkbox', { name: 'Include track 0' });
 		expect(box).toBeChecked();
 		await fireEvent.click(box);
 		expect(updateTrack).toHaveBeenCalledWith(expect.anything(), 'trk_0', { excluded: true });
+	});
+
+	it('keeps a typed title and edition in the open editor when the tracks reload', async () => {
+		vi.mocked(searchMetadata).mockResolvedValue({
+			candidates: [{ title: 'Picked', year: 2024, kind: 'movie', poster_url: null, provider_id: 'tt1111' }]
+		});
+		const job = createJob({ media_type: 'movie' });
+		const tracks = [track({ id: 'trk_0', title: 'Feature', edition: 'Extended' })];
+		const { rerender } = renderComponent(ReviewTracksTable, {
+			props: { job, tracks, isVideo: true, isMusic: false }
+		});
+		await fireEvent.click(screen.getByTitle('Search title'));
+		await fireEvent.click(screen.getByText('Search'));
+		await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
+		await fireEvent.click(screen.getByText('Picked'));
+		await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Typed Title' } });
+		await fireEvent.input(screen.getByLabelText('Edition'), { target: { value: 'Typed Cut' } });
+		// The dashboard card reloads the job detail on each job event: new track objects.
+		await rerender({ job, tracks: tracks.map((t) => ({ ...t })), isVideo: true, isMusic: false });
+		expect(screen.getByLabelText('Title')).toHaveValue('Typed Title');
+		expect(screen.getByLabelText('Edition')).toHaveValue('Typed Cut');
 	});
 });
