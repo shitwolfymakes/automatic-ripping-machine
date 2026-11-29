@@ -159,7 +159,11 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
         "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
-        defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {_track_number(track):02d}"}
+        defaults = {
+            "artist": UNKNOWN_ARTIST,
+            "album": UNKNOWN_ALBUM,
+            "track_title": f"Track {_track_number(track):02d}",
+        }
         tokens = {key: value or defaults[key] for key, value in tokens.items()}
     return tokens
 

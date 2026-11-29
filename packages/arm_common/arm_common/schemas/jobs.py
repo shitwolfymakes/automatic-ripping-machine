@@ -268,6 +268,8 @@ def set_rip_invocation_source(source: Callable[[], RipInvocation]) -> None:
 
 def _current_rip_invocation() -> RipInvocation:
     return _rip_invocation_source()
+
+
 class JobView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
