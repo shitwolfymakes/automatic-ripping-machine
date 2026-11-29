@@ -294,23 +294,23 @@ async def test_unparseable_msg_only_logs_debug(caplog: pytest.LogCaptureFixture)
     assert [r.levelno for r in caplog.records if r.levelno > logging.DEBUG] == []
 
 
-async def test_msg_5003_without_title_index_warns(caplog: pytest.LogCaptureFixture) -> None:
+async def test_msg_5003_without_title_index_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = 'MSG:5003,0,1,"Failed to save","Failed to save %1","abc"'
     state = await _run([line.encode()])
     assert state.titles == {}
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without parseable title index: {line}")
     _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save")
     assert state.diagnostics == ["Failed to save"]
 
 
-async def test_msg_5003_without_any_args_warns(caplog: pytest.LogCaptureFixture) -> None:
+async def test_msg_5003_without_any_args_logs_at_debug(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = "MSG:5003,0,0,bare"
     state = await _run([line.encode()])
     assert state.titles == {}
     assert state.diagnostics == []
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without parseable title index: {line}")
 
 
 async def test_msg_5003_with_index_sets_unescaped_fail_reason() -> None:
@@ -466,13 +466,13 @@ def test_record_title_failure_with_index_stores_unescaped_reason() -> None:
     assert state.titles[3].fail_reason == 'Failed "x" to save'
 
 
-def test_record_title_failure_without_index_warns_and_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
+def test_record_title_failure_without_index_logs_at_debug_and_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
     line = 'MSG:5003,0,2,"nope","fmt"'
     _parser(state)._record_title_failure(line, [])
     assert state == ParserState()
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without parseable title index: {line}")
 
 
 async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -588,3 +588,24 @@ async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
     expected = "Error 'Scsi error - MEDIUM ERROR' occurred"
     assert state.titles[0].fail_reason == f"Failed to save title 0: {expected}"
     assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"
+
+
+async def test_repeated_errors_of_a_code_warn_once_and_are_counted_at_the_end(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    lines = [f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(5)]
+    lines += [b'MSG:5037,516,0,"Copy complete. 0 titles saved, 1 failed.","fmt"']
+    state = await _run(lines)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        "makemkvcon error: write error 0",
+        "makemkvcon error: Copy complete. 0 titles saved, 1 failed.",
+        "makemkvcon: 4 more MSG 2018 errors after the first",
+    ]
+    assert state.error_counts == {2018: 5, 5037: 1}
+    assert state.diagnostics == [
+        "write error 0",
+        "write error 1",
+        "write error 2",
+        "Copy complete. 0 titles saved, 1 failed.",
+    ]
+    assert state.diagnostic_counts == {2018: 3, 5037: 1}

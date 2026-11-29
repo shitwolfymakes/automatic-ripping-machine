@@ -101,3 +101,51 @@ async def test_a_failed_run_keeps_its_error_text_bounded(monkeypatch):
     assert error is not None
     assert error.startswith("makemkvcon failed: exit=1: Error 'Scsi error - MEDIUM ERROR' occurred while reading")
     assert len(error) <= makemkv_process.MAX_ERROR_CHARS
+
+
+def _read_error(offset: int) -> str:
+    return (
+        f"MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '{offset}'\","
+        f'"Error \'%1\' occurred while reading \'%2\' at offset \'%3\'","Scsi error - MEDIUM ERROR","/dev/sr0","{offset}"'
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_burst_of_read_errors_logs_one_warning_and_a_count(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    _stub_subprocess(monkeypatch, [_read_error(n) for n in range(5000)], returncode=1)
+    state = makemkv_stream.ParserState()
+
+    await makemkv_process.run_makemkvcon(["makemkvcon"], state)
+
+    warnings = [r.getMessage() for r in caplog.records if r.name == LOGGER and r.levelno == logging.WARNING]
+    assert warnings == [
+        "makemkvcon error: Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '0'",
+        "makemkvcon: 4999 more MSG 2003 errors after the first",
+    ]
+    assert state.diagnostics == [
+        f"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '{n}'" for n in range(3)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_a_save_failure_without_a_title_number_logs_one_warning(monkeypatch, caplog):
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    _stub_subprocess(monkeypatch, ['MSG:5003,0,1,"Failed to save","Failed to save %1","abc"'], returncode=0)
+
+    await makemkv_process.run_makemkvcon(["makemkvcon"], makemkv_stream.ParserState())
+
+    warnings = [r.getMessage() for r in caplog.records if r.name == LOGGER and r.levelno == logging.WARNING]
+    assert warnings == ["makemkvcon error: Failed to save"]
+
+
+@pytest.mark.asyncio
+async def test_an_error_box_message_with_other_flag_bits_set_is_still_an_error(monkeypatch, caplog):
+    # 548 = AP_UIMSG_BOXERROR (516) | AP_UIMSG_DEBUG (32); AP_UIMSG_BOX_MASK (3854) leaves out the debug bit.
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    _stub_subprocess(monkeypatch, ['MSG:5037,548,2,"Copy complete. 0 titles saved, 1 failed.","fmt","0","1"'])
+
+    await makemkv_process.run_makemkvcon(["makemkvcon"], makemkv_stream.ParserState())
+
+    warnings = [r.getMessage() for r in caplog.records if r.name == LOGGER and r.levelno == logging.WARNING]
+    assert warnings == ["makemkvcon error: Copy complete. 0 titles saved, 1 failed."]

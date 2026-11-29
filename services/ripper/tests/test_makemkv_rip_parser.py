@@ -126,10 +126,6 @@ _CAUSE_LINES = {
         "'/raw/job_z/A1_t01.mkv'\",\"Error '%1' occurred while creating '%2'\","
         '"Posix error - No such file or directory","/raw/job_z/A1_t01.mkv"'
     ),
-    2024: (
-        "MSG:2024,0,1,\"Error 'Posix error - Input/output error' occurred\",\"Error '%1' occurred\","
-        '"Posix error - Input/output error"'
-    ),
     5010: 'MSG:5010,0,0,"Failed to open disc","Failed to open disc"',
 }
 
@@ -141,7 +137,7 @@ def test_failure_cause_codes_are_parsed_as_causes_and_diagnostics(code):
     assert text is not None
     assert text == line.split('"')[1]
     assert parse_diagnostic_msg(line) == (code, text)
-    assert parse_error_msg(line) == text
+    assert parse_error_msg(line) == (code, text)
 
 
 def test_failure_cause_skips_other_codes_and_non_msg_lines():
@@ -151,13 +147,13 @@ def test_failure_cause_skips_other_codes_and_non_msg_lines():
 
 
 def test_error_msg_includes_title_failures_and_region_mismatch():
-    assert parse_error_msg('MSG:5003,0,2,"Failed to save title 0","fmt","0","x"') == "Failed to save title 0"
-    assert parse_error_msg('MSG:3032,260,0,"Region mismatch","fmt"') == "Region mismatch"
+    assert parse_error_msg('MSG:5003,0,2,"Failed to save title 0","fmt","0","x"') == (5003, "Failed to save title 0")
+    assert parse_error_msg('MSG:3032,260,0,"Region mismatch","fmt"') == (3032, "Region mismatch")
 
 
 def test_error_msg_includes_messages_flagged_as_an_error_box():
     line = 'MSG:5037,516,2,"Copy complete. 1 titles saved, 4 failed.","fmt","1","4"'
-    assert parse_error_msg(line) == "Copy complete. 1 titles saved, 4 failed."
+    assert parse_error_msg(line) == (5037, "Copy complete. 1 titles saved, 4 failed.")
 
 
 def test_error_msg_skips_informational_messages():
