@@ -48,7 +48,7 @@ def _in_use() -> docker.errors.APIError:
     return _api_error(409, f'Conflict. The container name "/{_NAME}" is already in use by container "abc"')
 
 
-async def test_an_unclaimed_spawn_on_its_last_attempt_fails_the_task_honestly(caplog) -> None:
+async def test_an_unclaimed_spawn_on_its_last_attempt_fails_with_its_container_errors(caplog) -> None:
     db = _one_encode_task_db(attempts=2)
     d = _disp(db, MAX_PARALLEL_TRANSCODES=2, ARM_TRANSCODE_MAX_ATTEMPTS=3)
     now = 1000.0
@@ -65,8 +65,29 @@ async def test_an_unclaimed_spawn_on_its_last_attempt_fails_the_task_honestly(ca
     assert task.status == TranscodeTaskStatus.FAILED
     assert task.last_error is not None
     assert task.last_error.startswith("transcoder never claimed the task within")
+    assert "CERTIFICATE_VERIFY_FAILED" in task.last_error
     assert task.last_error.endswith("(attempts=3)")
+    assert d.last_spawn_error is not None and "CERTIFICATE_VERIFY_FAILED" in d.last_spawn_error
     assert "before spawn" not in caplog.text
+
+
+async def test_an_unreadable_log_still_stops_the_unclaimed_container() -> None:
+    db = _one_encode_task_db()
+    d = _disp(db, MAX_PARALLEL_TRANSCODES=2)
+    now = 1000.0
+    d._clock = lambda: now
+    d._docker.containers.run.return_value = MagicMock()
+    await d.spawn_pending(db)
+    container = _leftover()
+    container.logs.side_effect = RuntimeError("log driver gone")
+    d._docker.containers.list.return_value = [container]
+    now += d._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS + 1
+
+    assert await d.sweep_unclaimed_spawns(db) == 1
+
+    container.stop.assert_called_once()
+    assert d.last_spawn_error is not None and "last errors" not in d.last_spawn_error
+    assert db.rows["transcode_tasks"][0].attempts == 1
 
 
 async def test_a_name_conflict_with_our_own_leftover_is_removed_and_recreated() -> None:

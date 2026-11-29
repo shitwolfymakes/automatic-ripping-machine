@@ -121,6 +121,15 @@ def _error_tail(raw: bytes | str) -> str:
     return " | ".join(distinct)[:200]
 
 
+def _container_error_tail(container: Any) -> str:
+    """`_error_tail` of a container's log, or "" when it cannot be read. Never raises."""
+    try:
+        return _error_tail(container.logs(tail=_LOG_TAIL_LINES))
+    except Exception as exc:  # noqa: BLE001 - the log is only a hint
+        logger.debug("could not read the log of container %s: %s", getattr(container, "id", "?"), exc)
+        return ""
+
+
 # Why a deployment cannot run encode work (or a GPU probe) at all: shared by
 # `probe()` and the GPU probe endpoints so both report the same reason.
 NO_DOCKER_CLIENT_DETAIL = "no docker client (ripper-only deployment or docker unavailable)"
@@ -727,10 +736,12 @@ class TranscodeDispatcher:
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
             f"see its log arm-transcode-{task_id[-12:]}.log"
         )
-        self.last_spawn_error = reason
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
         # Stop it first, so a late claim cannot race the next spawn of the task.
-        await asyncio.to_thread(self._stop_task_containers, task_id)
+        tail = await asyncio.to_thread(self._stop_task_containers, task_id)
+        if tail:
+            reason += f"; its last errors: {tail}"
+        self.last_spawn_error = reason
         task = await _load_queued_task(db, task_id, lock=True)
         if task is None:
             logger.warning("transcode task claimed while its unclaimed spawn was stopping task_id=%s", task_id)
@@ -739,21 +750,28 @@ class TranscodeDispatcher:
         await release_gpu_for_task(db, task_id)
         await self._count_attempt(db, task, reason)
 
-    def _stop_task_containers(self, task_id: str) -> None:
-        """Stop any container still running for `task_id`; best effort. Blocking."""
+    def _stop_task_containers(self, task_id: str) -> str:
+        """Stop any container still running for `task_id` and return the last
+        error lines of its log ("" if none); best effort. Blocking."""
         if self._docker_client is None:
-            return
+            return ""
+        tails: list[str] = []
         try:
-            self._stop_labelled_containers(task_id)
+            self._stop_labelled_containers(task_id, error_tails=tails)
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
+        return " | ".join(t for t in tails if t)
 
-    def _stop_labelled_containers(self, task_id: str) -> list[str]:
+    def _stop_labelled_containers(self, task_id: str, *, error_tails: list[str] | None = None) -> list[str]:
         """Stop every container labelled with `task_id` and return their ids.
+        With `error_tails`, each one's last error log lines are appended to it
+        before the stop (auto_remove deletes the log with the container).
         Raises whatever docker raises. Blocking; needs a docker client."""
         assert self._docker_client is not None
         stopped: list[str] = []
         for container in self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}):
+            if error_tails is not None:
+                error_tails.append(_container_error_tail(container))
             container.stop(timeout=5)
             stopped.append(container.id)
         return stopped
