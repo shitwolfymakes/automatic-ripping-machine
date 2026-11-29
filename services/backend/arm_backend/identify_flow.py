@@ -206,6 +206,8 @@ class IdentifyFlow:
         self.reuse_job: Job | None = None
         self.previous: Job | None = None
         self.job: Job | None = None
+        # Waiting jobs this identify abandoned because their disc was replaced; logged once committed.
+        self.replaced: list[Job] = []
         self.already_identified = False
         self.prior_status: JobStatus | None = None
         self.hints: tuple[Source, ...] = ()
@@ -274,7 +276,7 @@ class IdentifyFlow:
             self.prior_status = job.status
         else:
             # Not a disc any waiting job on this drive knows: those jobs' disc is gone.
-            await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
+            self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,
@@ -459,6 +461,11 @@ class IdentifyFlow:
         if job.status == JobStatus.AWAITING_USER_ID or self.waits_for_identify:
             return "rip.needs_user_input"
         return "rip.awaiting_review"
+
+    def _log_replaced_jobs(self) -> None:
+        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
+        for replaced in self.replaced:
+            job_events.log_disc_replaced(replaced)
 
     async def _emit_held_event(self, job: Job, scan: ScanResult) -> None:
         if job.status in (JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW):
@@ -706,6 +713,7 @@ class IdentifyFlow:
             await self._identify_new_disc(job, cfg, scan)
 
         await self._save(job, scan)
+        self._log_replaced_jobs()
         await self._emit_held_event(job, scan)
         await self._schedule_episode_stage(job)
         return job
