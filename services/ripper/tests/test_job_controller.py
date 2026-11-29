@@ -2211,6 +2211,38 @@ async def test_disc_removed_report_failure_still_frees_the_drive(stub_scan, stub
     assert any("disc-removed report for job job_test failed" in r.getMessage() for r in caplog.records)
 
 
+class _StillParkedAfterRemovalClient(_AlwaysParkedClient):
+    """Answers the removal report with the job still parked, and fails a second report instead of letting a wait
+    that re-reports spin the event loop (no test timeout could interrupt it)."""
+
+    async def disc_removed(self, job_id: str) -> JobView:
+        await asyncio.sleep(0)
+        if self.disc_removed_calls:
+            raise AssertionError("disc removal reported twice")
+        return await super().disc_removed(job_id)
+
+
+async def test_a_removal_reply_still_waiting_frees_the_drive_after_one_report(stub_scan, stub_eject, caplog):
+    """The backend answers the removal report with the job still parked: the drive is released like a failed
+    report (the job waits for the operator) instead of re-reporting the removal on every cycle."""
+    client = _StillParkedAfterRemovalClient(JobStatus.AWAITING_REVIEW)
+    client.disc_removed_status = JobStatus.AWAITING_REVIEW
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+
+    with caplog.at_level(logging.WARNING, logger="arm_ripper.job_controller"):
+        controller.on_disc_removed()
+        await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert client.rip_start_calls == []
+    assert controller.is_idle()
+    assert [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING] == [
+        "job job_test still awaiting_review after the disc-removed report; it waits for the operator"
+    ]
+
+
 async def test_disc_removed_during_a_rip_does_nothing(stub_scan, stub_eject):
     """The rip path owns drive loss mid-rip: no backend call, no cancel."""
     client = FakeClient()

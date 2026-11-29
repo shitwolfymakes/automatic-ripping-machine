@@ -259,13 +259,20 @@ class ResolutionWaiter:
 
     async def _ended_outcome(self, job_id: str, spec: WaitSpec) -> tuple[str, JobView | None]:
         """The outcome of a wait ended from outside. A disc removal is reported first and the backend's reply
-        decides: abandoned gives up, while a job the operator already started (RIPPING) proceeds to its rip."""
+        decides: abandoned gives up, while a job the operator already started (RIPPING) proceeds to its rip. A job
+        the backend left waiting releases the drive like a failed report: the job waits for the operator."""
         if not self._ended[job_id]:
             return ("abandon", None)
         view = await self._report_disc_removed(job_id)
         if view is None:
             return ("abandon", None)
-        return self._classify_wait(view, job_id, spec)
+        outcome, proceed_view = self._classify_wait(view, job_id, spec)
+        if outcome == "wait":
+            logger.warning(
+                "job %s still %s after the disc-removed report; it waits for the operator", job_id, spec.label
+            )
+            return ("abandon", None)
+        return (outcome, proceed_view)
 
     async def _report_disc_removed(self, job_id: str) -> JobView | None:
         """Tell the backend the disc left while the job waited, so it abandons the job if still waiting; the job as
