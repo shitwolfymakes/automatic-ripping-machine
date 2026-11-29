@@ -632,6 +632,25 @@ async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
     assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"
 
 
+async def test_the_last_of_several_causes_in_a_title_names_its_failure() -> None:
+    """A read error then a write error before the title fails: the failure carries the write error, the cause
+    MakeMKV reported last."""
+    read = (
+        "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '1'\","
+        '"fmt","a","/dev/sr0","1"'
+    )
+    write = (
+        "MSG:2018,0,3,\"Error 'No space left on device' occurred while writing data to '/raw/a_t00.mkv' at offset "
+        '\'9\'","fmt","a","/raw/a_t00.mkv","9"'
+    )
+    failure = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', read.encode(), write.encode(), failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0])
+    assert state.titles[0].fail_reason == (
+        "Failed to save title 0: Error 'No space left on device' occurred while writing data to the file at offset '9'"
+    )
+
+
 async def test_repeated_errors_of_a_code_warn_once_and_are_counted_at_the_end(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     lines = [f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(5)]
