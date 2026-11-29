@@ -10,7 +10,7 @@ from __future__ import annotations
 import pytest
 
 from arm_ripper.rip.makemkv_rip import rip_disc
-from arm_ripper.rip.optical_rip import _finished_file
+from arm_ripper.rip.optical_rip import _delete_skipped_outputs, _finished_file
 from tests.test_makemkv_rip_disc import _stub_subprocess
 
 JOB = "/raw/job_x"
@@ -74,3 +74,13 @@ def test_a_finished_title_is_matched_to_the_file_with_its_number(tmp_path):
     assert _finished_file(tmp_path, 3, 1) == (tmp_path / "Disc_t01.mkv", 3)
     assert _finished_file(tmp_path, 5, 2) == (tmp_path / "Disc_t02.mkv", 4)
     assert _finished_file(tmp_path, 0, 0) is None
+
+
+def test_a_resume_pass_deletes_the_files_numbered_for_settled_titles_across_a_gap(tmp_path):
+    # Title 0 (output 0) wrote no file this pass; title 7 (output 2) was settled by an earlier pass.
+    for name in ("Disc_t01.mkv", "Disc_t02.mkv"):
+        (tmp_path / name).write_bytes(b"x")
+
+    _delete_skipped_outputs(tmp_path, [0, 4, 7], {7})
+
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["Disc_t01.mkv"]
