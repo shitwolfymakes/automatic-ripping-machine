@@ -146,7 +146,9 @@ async def test_a_drive_that_comes_back_on_a_new_node_resumes_the_rest(monkeypatc
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
     client: _Client = env["client"]
@@ -180,7 +182,9 @@ async def test_a_drive_that_stays_away_finishes_partial_saying_why(monkeypatch, 
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
     client: _Client = env["client"]
@@ -206,7 +210,9 @@ async def test_a_title_failure_with_the_drive_still_there_fails_the_title(monkey
         job_id=_JOB,
         disc_type=DiscType.DVD,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
     assert len(calls) == 1
     assert env["client"].statuses("trk_1") == [TrackStatus.IN_PROGRESS, TrackStatus.FAILED]
@@ -233,7 +239,9 @@ async def test_a_title_failure_on_a_node_that_no_longer_answers_is_held_for_the_
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
     assert len(calls) == 1
     error = [f["last_error"] for t, f in env["client"].patches if "last_error" in f]
@@ -260,7 +268,7 @@ async def test_cds_and_disc_backups_are_not_resumed(monkeypatch, env) -> None:
             disc_type=disc_type,
             device_path="/dev/sr0",
             rip_start=RipStartResponse(
-                end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+                rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
             ),
         )
         assert env["client"].statuses("trk_0") == [TrackStatus.IN_PROGRESS, TrackStatus.FAILED]
@@ -301,7 +309,9 @@ async def test_a_title_makemkvcon_moved_on_from_is_resumed_not_kept(monkeypatch,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
     client: _Client = env["client"]
@@ -331,7 +341,9 @@ async def _run_one_pass(
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
 
@@ -509,7 +521,9 @@ def _disc_rip(controller: JobController) -> disc_rip_module.DiscRip:
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=[]),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=[]
+        ),
     )
 
 
@@ -715,7 +729,9 @@ async def test_a_restart_resume_rips_into_the_first_unused_resume_folder(monkeyp
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
     assert calls[0]["output_dir"] == raw / "resume-2"
@@ -729,7 +745,9 @@ async def test_a_fresh_rip_reads_the_whole_disc_into_the_job_folder(monkeypatch,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
     )
 
     assert calls[0]["skip_track_ids"] == set()
@@ -850,7 +868,11 @@ async def test_the_rip_start_end_on_completion_flag_reaches_every_rip_pass(monke
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
         rip_start=RipStartResponse(
-            end_on_completion_message=flag, job_id=_JOB, rip_preset_id="rpr", tracks=[_sized(0, 100)]
+            rip_invocation=None,
+            end_on_completion_message=flag,
+            job_id=_JOB,
+            rip_preset_id="rpr",
+            tracks=[_sized(0, 100)],
         ),
     )
 

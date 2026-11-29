@@ -278,6 +278,19 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         setup_order=2,
     ),
     ConfigFieldMeta(
+        key="rip_method",
+        group="Ripping",
+        tier="operator",
+        label="Rip method",
+        help="Auto rips only the ticked titles when you untick one, and the whole disc in one pass when every title "
+        "is ticked. Always full disc reads every title in one pass; unticked titles are still ripped. Always per "
+        "title reads each ticked title in its own pass.",
+        type="enum",
+        editable=True,
+        enum_values=["auto", "mkv_all", "per_title"],
+        enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
+    ),
+    ConfigFieldMeta(
         key="rip_end_on_completion_message",
         group="Ripping",
         tier="operator",

@@ -121,6 +121,7 @@ class FakeClient:
     async def rip_start(self, job_id: str) -> RipStartResponse:
         self.rip_start_calls.append(job_id)
         return RipStartResponse(
+            rip_invocation=None,
             end_on_completion_message=False,
             job_id=job_id,
             rip_preset_id="rpr_builtin_movie_archive",
@@ -133,6 +134,7 @@ class FakeClient:
     async def resume(self, job_id: str) -> RipStartResponse:
         self.resume_calls.append(job_id)
         return RipStartResponse(
+            rip_invocation=None,
             end_on_completion_message=False,
             job_id=job_id,
             rip_preset_id="rpr_builtin_movie_archive",
@@ -1845,7 +1847,9 @@ async def test_fail_unfinished_starts_unstarted_tracks_then_fails_them(caplog, r
         job_id="job_x",
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(end_on_completion_message=False, job_id="job_x", rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id="job_x", rip_preset_id="rpr", tracks=tracks
+        ),
     )
     rip._unfinished = {"trk_1", "trk_2"}
     rip._started = {"trk_1"}
@@ -2061,6 +2065,7 @@ async def _run_rip_as(disc_type: DiscType, monkeypatch, caplog) -> None:
 
     async def rip_start(job_id: str) -> RipStartResponse:
         return RipStartResponse(
+            rip_invocation=None,
             end_on_completion_message=False,
             job_id=job_id,
             rip_preset_id="rpr_builtin_music_standard",

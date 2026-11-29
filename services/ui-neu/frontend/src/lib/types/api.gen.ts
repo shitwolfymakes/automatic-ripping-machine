@@ -613,6 +613,7 @@ export type ConfigUpdateRequest = {
      * Block On Miss
      */
     block_on_miss?: boolean | null;
+    rip_method?: RipMethod | null;
     /**
      * Rip End On Completion Message
      */
@@ -764,6 +765,7 @@ export type ConfigView = {
      * Block On Miss
      */
     block_on_miss: boolean;
+    rip_method: RipMethod;
     /**
      * Rip End On Completion Message
      */
@@ -1229,6 +1231,7 @@ export type Drive = {
      * Uhd Capable
      */
     uhd_capable?: boolean | null;
+    rip_method?: RipMethod | null;
     /**
      * Rip End On Completion Message
      */
@@ -1462,6 +1465,7 @@ export type DriveUpdateRequest = {
      */
     rip_speed?: number | null;
     drive_mode?: DriveMode | null;
+    rip_method?: RipMethod | null;
     /**
      * Uhd Capable
      */
@@ -1515,6 +1519,7 @@ export type DriveView = {
      */
     rip_speed: number | null;
     drive_mode: DriveMode | null;
+    rip_method: RipMethod | null;
     /**
      * Uhd Capable
      */
@@ -2690,6 +2695,8 @@ export type Job = {
      * Pending Session Id
      */
     pending_session_id?: string | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     /**
      * Disc Number
      */
@@ -3083,7 +3090,8 @@ export type JobView = {
     manual_pause?: boolean;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
-    rip_invocation?: RipInvocation;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -4512,9 +4520,17 @@ export type RipAgainResponse = {
 /**
  * RipInvocation
  *
- * How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title.
+ * How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The
+ * one the job's `RipMethod` chose at Start.
  */
 export type RipInvocation = 'mkv_all' | 'per_title';
+
+/**
+ * RipMethod
+ *
+ * How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way.
+ */
+export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
 
 /**
  * RipPresetCreateRequest
@@ -4654,7 +4670,7 @@ export type RipStartResponse = {
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
-    rip_invocation?: RipInvocation;
+    rip_invocation: RipInvocation | null;
     /**
      * End On Completion Message
      */
@@ -6471,7 +6487,8 @@ export type JobViewWritable = {
     manual_pause?: boolean;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
-    rip_invocation?: RipInvocation;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
 };
 
 /**

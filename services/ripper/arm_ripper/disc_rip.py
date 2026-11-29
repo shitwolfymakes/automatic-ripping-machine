@@ -287,7 +287,7 @@ class DiscRip:
         await self._finish()
 
     async def _run_pass(self) -> None:
-        """One pass over the disc on its current node (`mkv all`, or per title as `ARM_RIP_INVOCATION` says), with a
+        """One pass over the disc on its current node (`mkv all`, or per title as the job's rip invocation says), with a
         watcher that stops makemkvcon if the drive leaves that node (resumable rips only)."""
         watcher = asyncio.create_task(self._watch_drive(self._rip_path)) if self._resumable else None
         try:

@@ -15,11 +15,10 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import jobs as jobs_router
-from arm_common import DiscType, Job, JobStatus, RipInvocation, Track, TrackKind, TrackStatus, User
+from arm_common import DiscType, Job, JobStatus, RipInvocation, RipMethod, Track, TrackKind, TrackStatus, User
 
 from tests._fakes import FakeSession
 
@@ -281,14 +280,14 @@ def test_skipped_tracks_are_no_rip_work(signing_key: bytes) -> None:
 
 
 @pytest.mark.parametrize("invocation", [RipInvocation.MKV_ALL, RipInvocation.PER_TITLE])
-def test_job_list_reports_the_rip_invocation(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, invocation: RipInvocation
-) -> None:
-    monkeypatch.setattr(settings, "ARM_RIP_INVOCATION", invocation)
+def test_job_list_reports_the_jobs_rip_method_and_invocation(signing_key: bytes, invocation: RipInvocation) -> None:
     db = FakeSession()
     _seed_admin(db)
-    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    job = _make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)
+    job.rip_method, job.rip_invocation = RipMethod.AUTO, invocation
+    db.rows["jobs"] = [job]
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.get("/api/jobs", headers=_auth(token))
+    assert r.json()[0]["rip_method"] == "auto"
     assert r.json()[0]["rip_invocation"] == invocation.value
