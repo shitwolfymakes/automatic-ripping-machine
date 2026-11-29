@@ -2289,6 +2289,22 @@ def test_identify_of_a_different_disc_abandons_the_drives_waiting_jobs(job_log: 
     assert line["job_id"] == "job_held"
 
 
+def test_a_failed_identify_logs_no_disc_replaced_line(job_log: LineCapture) -> None:
+    """The abandon of a replaced disc's job is part of identify's transaction: when identify fails before it
+    commits, the abandon rolls back, so no job-log line may say the job was abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
+    db.rows["jobs"] = [_job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.commit_raises = RuntimeError("database went away")
+
+    with pytest.raises(RuntimeError, match="database went away"):
+        _identify_with_fingerprint(db, _Hub(), "xyz")
+
+    assert job_log.lines(event="job.disc_replaced") == []
+
+
 def test_identify_of_the_same_disc_keeps_its_hold() -> None:
     """The same disc seen again (a re-seat or a spin-up) lands in its waiting
     job unchanged: still held, per-job pause and countdown anchor kept."""
