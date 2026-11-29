@@ -66,7 +66,8 @@ def read_drive_status(device_path: str) -> DriveState:
 # reliable "the tray was opened" signal is a sustained NOT_READY run. This
 # is the number of consecutive NOT_READY readings (≈ this × POLL_INTERVAL
 # seconds) past which we assume the disc was swapped and re-arm. A seated
-# disc's spin transition clears in one or two polls, well under this.
+# disc's spin-up can last longer than this and re-arms too; see
+# NOT_READY_REMOVAL_SECONDS.
 # default fallback; production passes settings.ARM_NOT_READY_REARM_POLLS
 DEFAULT_NOT_READY_REARM_POLLS = 3
 
@@ -133,6 +134,9 @@ class InsertDetector:
 # slow Blu-ray drive up to ~15 s); 30 s is twice the slowest of those, so a
 # held disc's spin-up never counts as a removal, while an open tray is
 # noticed within half a minute. At the default 2 s poll that is 15 polls.
+# A spin-up that outlasts the insert re-arm (DEFAULT_NOT_READY_REARM_POLLS,
+# 6 s at the default poll) does count as an insert: the disc is identified
+# again, and the backend hands back the job it already holds for that disc.
 NOT_READY_REMOVAL_SECONDS = 30.0
 
 
