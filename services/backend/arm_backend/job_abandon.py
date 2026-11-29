@@ -1,6 +1,7 @@
 """The shared job-abandon transition: status -> ABANDONED, its parked
 session applications cancelled, plus the WS events, used by `routers/jobs.py` `abandon_job`, `iso_rips.cancel_iso_rip`
-and the ripper's `recovery-abandon` and `disc-removed` endpoints so the callers never drift apart. Neither commits here — each caller
+the ripper's `recovery-abandon` and `disc-removed` endpoints and identify's replaced-disc cleanup so the callers
+never drift apart. Neither commits here — each caller
 owns its own commit point.
 """
 
@@ -13,6 +14,7 @@ from arm_backend.config import settings, staging_root
 from arm_backend.job_files import remove_staging_dir
 from sqlmodel import col, select
 
+from arm_backend import job_events
 from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.stager import cancel_job_staging
 from arm_common import Job, JobStatus
@@ -116,3 +118,13 @@ async def abandon_job_transition(
         job_id=job.id,
         session=db,
     )
+
+
+async def abandon_jobs_whose_disc_was_replaced(db: AsyncSession, hub: WSHub, drive_id: str) -> None:
+    """A different disc is being identified on this drive, so the drive's jobs still waiting to rip lost their disc:
+    abandon each, with no ripper command (the ripper is the caller), and say why in its job log."""
+    on_drive = (await db.execute(select(Job).where(col(Job.drive_id) == drive_id))).scalars().all()
+    for job in on_drive:
+        if abandons_on_disc_removal(job.status):
+            await abandon_job_transition(db, hub, job, command_ripper=False)
+            job_events.log_disc_replaced(job)
