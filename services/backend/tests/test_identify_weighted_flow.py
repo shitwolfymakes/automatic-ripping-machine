@@ -339,3 +339,92 @@ def test_a_thediscdb_hit_the_disc_text_contradicts_still_applies_and_is_flagged(
     assert out["title"] == "Cats"  # the content hash wins; the scorer never vetoes it
     match = out["metadata_json"]["identify_match"]
     assert match["text_disagrees"] is True and "text_disagrees" in match["candidates"][0]["flags"]
+
+
+# --- the "pick the best" switch ------------------------------------------------------------------------------------
+
+TOTAL_RECALL = MetadataResult(title="Total Recall", year=1990, kind="movie", payload={"id": 861}, provider="tmdb")
+
+
+class _Refetching(_Weighted):
+    """A weighted dispatcher that also answers the shortlist row's provider lookup."""
+
+    def __init__(self, *args: Any, found: MetadataResult | None = TOTAL_RECALL, **kw: Any) -> None:
+        super().__init__(*args, **kw)
+        self.found = found
+        self.refetched: list[Any] = []
+
+    async def refetch(self, candidate: Any, _cfg: Any) -> MetadataResult | None:
+        self.refetched.append(candidate)
+        return self.found
+
+
+def _close(**kw: Any) -> IdentifyMatch:
+    return _match(
+        "shortlist",
+        _candidate("Total Recall", 1990, 72.0),
+        _candidate("Total Recall", 2012, 69.5),
+        shortlist=2,
+        runner_up=69.5,
+        **kw,
+    )
+
+
+def test_pick_best_applies_the_top_row_of_a_close_shortlist() -> None:
+    dispatcher = _Refetching(None, _close(pickable=True))
+    out = _post(_db(movie_auto_pick_best=True), dispatcher).json()
+    assert (out["status"], out["title"], out["year"]) == ("identified", "Total Recall", 1990)
+    assert [c.title for c in dispatcher.refetched] == ["Total Recall"] and dispatcher.refetched[0].year == 1990
+    meta = out["metadata_json"]
+    assert "identity_suggestion" not in meta
+    assert meta["identify_match"]["picked"] == 0 and meta["identify_match"]["auto_picked"] is True
+    assert meta["identify_match"]["decision"] == "shortlist"
+
+
+def test_pick_best_logs_that_the_top_row_was_auto_picked(job_log: LineCapture) -> None:
+    _post(_db(movie_auto_pick_best=True), _Refetching(None, _close(pickable=True)))
+    [line] = job_log.lines(event="identify.auto_picked")
+    assert "applied the top one, 'Total Recall (1990)'" in line["msg"]
+
+
+def test_pick_best_off_keeps_the_shortlist() -> None:
+    dispatcher = _Refetching(None, _close(pickable=True))
+    out = _post(_db(movie_auto_pick_best=False), dispatcher).json()
+    assert out["status"] == "awaiting_review" and out["metadata_json"]["identity_suggestion"]["reason"] == "close"
+    assert dispatcher.refetched == []
+    assert not out["metadata_json"]["identify_match"].get("auto_picked")
+
+
+def test_pick_best_holds_when_the_guards_say_the_shortlist_is_not_pickable() -> None:
+    dispatcher = _Refetching(None, _close(pickable=False))
+    out = _post(_db(movie_auto_pick_best=True), dispatcher).json()
+    assert out["status"] == "awaiting_review" and out["metadata_json"]["identity_suggestion"]["reason"] == "close"
+    assert dispatcher.refetched == []
+
+
+def test_pick_best_needs_the_auto_apply_switch_too() -> None:
+    dispatcher = _Refetching(None, _close(pickable=True))
+    out = _post(_db(movie_auto_apply=False, movie_auto_pick_best=True), dispatcher).json()
+    assert out["status"] == "awaiting_review" and out["metadata_json"]["identity_suggestion"]["reason"] == "close"
+    assert dispatcher.refetched == []
+
+
+def test_pick_best_follows_the_switch_of_the_rows_media_type() -> None:
+    tv = MetadataResult(title="Fargo", year=2014, kind="tv", payload={"id": 1}, provider="tmdb")
+    match = _match(
+        "shortlist",
+        _candidate("Fargo", 2014, 72.0).model_copy(update={"kind": "tv"}),
+        _candidate("Fargo", 1996, 69.5),
+        shortlist=2,
+        pickable=True,
+    )
+    movie_only = _post(_db(movie_auto_pick_best=True), _Refetching(None, match, found=tv)).json()
+    assert movie_only["metadata_json"]["identity_suggestion"]["reason"] == "close"
+    episode = _post(_db(episode_auto_pick_best=True), _Refetching(None, match, found=tv)).json()
+    assert (episode["status"], episode["title"]) == ("identified", "Fargo")
+
+
+def test_pick_best_keeps_the_shortlist_when_the_provider_cannot_be_reached() -> None:
+    out = _post(_db(movie_auto_pick_best=True), _Refetching(None, _close(pickable=True), found=None)).json()
+    assert out["status"] == "awaiting_review" and out["metadata_json"]["identity_suggestion"]["reason"] == "close"
+    assert not out["metadata_json"]["identify_match"].get("auto_picked")

@@ -74,10 +74,9 @@ def suggest_identity(
     return md
 
 
-def suggest_shortlist(metadata_json: dict[str, Any] | None, match: IdentifyMatch, *, now: datetime) -> dict[str, Any]:
-    """Store the shortlist's rows (`match.candidates[:match.shortlist]`) for the operator to pick from. The top-level
-    fields repeat the first row; none of them carries a provider record, so an accept asks the provider again."""
-    rows = [
+def shortlist_rows(match: IdentifyMatch) -> list[SuggestionCandidate]:
+    """The rows to offer: `match.candidates[:match.shortlist]`, none with a provider record."""
+    return [
         SuggestionCandidate(
             title=c.title,
             year=c.year,
@@ -90,6 +89,12 @@ def suggest_shortlist(metadata_json: dict[str, Any] | None, match: IdentifyMatch
         )
         for c in match.candidates[: match.shortlist]
     ]
+
+
+def suggest_shortlist(metadata_json: dict[str, Any] | None, match: IdentifyMatch, *, now: datetime) -> dict[str, Any]:
+    """Store the shortlist's rows for the operator to pick from. The top-level fields repeat the first row; none of
+    them carries a provider record, so an accept asks the provider again."""
+    rows = shortlist_rows(match)
     top = rows[0]
     suggestion = IdentitySuggestion(
         reason="close",

@@ -78,6 +78,8 @@ def test_config_view_exposes_the_identification_settings(signing_key: bytes) -> 
     assert body["search_provider_music"] == "musicbrainz"
     assert body["movie_auto_apply"] is True
     assert body["music_auto_apply"] is True
+    assert body["movie_auto_pick_best"] is False
+    assert body["episode_auto_pick_best"] is False
     assert body["crc64service_enabled"] is True
     assert "metadata_provider" not in body
 
@@ -93,6 +95,8 @@ def test_config_view_defaults_when_the_new_columns_are_none(signing_key: bytes) 
         "search_provider_music",
         "movie_auto_apply",
         "music_auto_apply",
+        "movie_auto_pick_best",
+        "episode_auto_pick_best",
         "crc64service_enabled",
     ):
         setattr(row, key, None)
@@ -104,6 +108,7 @@ def test_config_view_defaults_when_the_new_columns_are_none(signing_key: bytes) 
     assert body["movie_sources"] == ["tmdb", "omdb"]
     assert body["search_provider_music"] == "musicbrainz"
     assert body["crc64service_enabled"] is True
+    assert body["movie_auto_pick_best"] is False and body["episode_auto_pick_best"] is False
 
 
 def test_patch_ranked_lists_and_toggles(signing_key: bytes) -> None:
@@ -147,7 +152,23 @@ def test_patch_auto_apply_toggles_false_round_trip(signing_key: bytes) -> None:
     assert row.movie_auto_apply is False and row.music_auto_apply is False
 
 
-@pytest.mark.parametrize("key", ["movie_auto_apply", "music_auto_apply"])
+def test_patch_auto_pick_best_round_trip(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/config", json={"movie_auto_pick_best": True, "episode_auto_pick_best": True}, headers=_auth(token)
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["movie_auto_pick_best"] is True and r.json()["episode_auto_pick_best"] is True
+    row = db.rows["config"][0]
+    assert row.movie_auto_pick_best is True and row.episode_auto_pick_best is True
+
+
+@pytest.mark.parametrize(
+    "key", ["movie_auto_apply", "music_auto_apply", "movie_auto_pick_best", "episode_auto_pick_best"]
+)
 def test_patch_auto_apply_toggle_null_is_rejected(signing_key: bytes, key: str) -> None:
     db = FakeSession()
     _seed(db)

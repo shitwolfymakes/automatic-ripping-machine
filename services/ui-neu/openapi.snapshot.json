@@ -9768,6 +9768,17 @@
             ],
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "anyOf": [
               {
@@ -9924,6 +9935,17 @@
               }
             ],
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "anyOf": [
@@ -10101,6 +10123,10 @@
             "type": "boolean",
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "type": "boolean",
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "type": "boolean",
             "title": "Ripping Paused"
@@ -10169,6 +10195,10 @@
           "movie_auto_apply": {
             "type": "boolean",
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "type": "boolean",
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "type": "boolean",
@@ -10276,6 +10306,7 @@
           "disc_hint_sources",
           "episode_match_tolerance_seconds",
           "episode_auto_apply",
+          "episode_auto_pick_best",
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
@@ -10292,6 +10323,7 @@
           "search_provider_tv",
           "search_provider_music",
           "movie_auto_apply",
+          "movie_auto_pick_best",
           "music_auto_apply",
           "crc64service_enabled",
           "updated_by_user_id",
@@ -12920,6 +12952,11 @@
             "title": "Text Disagrees",
             "default": false
           },
+          "pickable": {
+            "type": "boolean",
+            "title": "Pickable",
+            "default": false
+          },
           "evidence": {
             "$ref": "#/components/schemas/MatchEvidence"
           },
@@ -12955,6 +12992,11 @@
               }
             ],
             "title": "Picked"
+          },
+          "auto_picked": {
+            "type": "boolean",
+            "title": "Auto Picked",
+            "default": false
           },
           "runner_up": {
             "anyOf": [
