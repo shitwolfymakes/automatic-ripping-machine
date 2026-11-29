@@ -354,55 +354,9 @@ class _SpawnPass:
             if is_passthrough_preset(preset):
                 await self._run_passthrough_isolated(task, task_id)
                 return
-            if await self._awaiting_checkin(task_id):
-                return
             if not await self._admit_encode():
                 return
             await self._claim_and_spawn(task, task_id, preset)
-
-    async def _awaiting_checkin(self, task_id: str) -> bool:
-        """True while a container spawned for this still-queued task has not
-        claimed it: respawning would collide with its container name. Past
-        `ARM_TRANSCODE_CHECKIN_TIMEOUT_SECONDS` the container is discarded
-        and an attempt counted; the next tick then spawns afresh."""
-        entry = self._dispatcher._awaiting_checkin.get(task_id)
-        if entry is None:
-            return False
-        name, spawned_at = entry
-        limit = self._dispatcher._settings.ARM_TRANSCODE_CHECKIN_TIMEOUT_SECONDS
-        if time.monotonic() - spawned_at >= limit:
-            await self._expire_checkin(task_id, name, limit)
-        return True
-
-    async def _expire_checkin(self, task_id: str, name: str, limit: int) -> None:
-        dispatcher = self._dispatcher
-        tail = await asyncio.to_thread(dispatcher._discard_container, name, task_id)
-        del dispatcher._awaiting_checkin[task_id]
-        if not await self._still_queued(task_id):
-            # The removal takes seconds; a /claim that committed meanwhile owns the task and its GPU. The
-            # stale-claim sweep recovers it if its transcoder went with the container.
-            logger.warning("transcode task_id=%s claimed while its container %s was being removed", task_id, name)
-            return
-        reason = f"transcoder did not check in within {limit} s"
-        if tail:
-            reason += f": {tail}"
-        dispatcher.last_spawn_error = reason[:300]
-        logger.error("transcode container %s for task_id=%s removed: %s", name, task_id, reason)
-        try:
-            await release_gpu_for_task(self._db, task_id)
-            await dispatcher._count_failed_spawn(self._db, task_id, reason, spawned=True)
-        except Exception:
-            logger.exception("could not count the check-in timeout task_id=%s", task_id)
-            await self._db.rollback()
-
-    async def _still_queued(self, task_id: str) -> bool:
-        """Whether `task_id` is still QUEUED, read fresh (no transcoder has claimed it)."""
-        task = (
-            await self._db.execute(
-                select(TranscodeTask).where(col(TranscodeTask.id) == task_id).execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
-        return task is not None and task.status == TranscodeTaskStatus.QUEUED
 
     def _note_held_for_staging(self, task: TranscodeTask, stage: TrackStage | None) -> None:
         """Count a task held for its stage; a task with no stage row at all is logged once."""
@@ -563,9 +517,6 @@ class TranscodeDispatcher:
         # Surfaced by /api/system/diagnostics so a crash-looping or
         # un-pullable transcoder is visible in the UI, not only in the log.
         self.last_spawn_error: str | None = None
-        # task id -> (container name, monotonic spawn time) for containers
-        # spawned for a task that is still queued, i.e. has not checked in.
-        self._awaiting_checkin: dict[str, tuple[str, float]] = {}
         # (detail, monotonic time) of the last "spawns held" log line.
         self._probe_hold_logged: tuple[str | None, float] | None = None
         # Task ids already logged as held for having no stage row at all.
@@ -990,9 +941,7 @@ class TranscodeDispatcher:
         for family, issues in invalid.items():
             logger.info("skipping %s for task %s: %s", family, task.id, issue_messages(issues))
 
-    async def _fail_queued_task(
-        self, db: AsyncSession, task: TranscodeTask, reason: str, *, spawned: bool = False
-    ) -> None:
+    async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
         `task.failed`, settle its session application, commit, then log
         `transcode.failed` and any `session.completed` to the job log."""
@@ -1000,7 +949,7 @@ class TranscodeDispatcher:
 
         task.status = TranscodeTaskStatus.FAILED
         task.last_error = reason
-        logger.debug("transcode task failed %s spawn task_id=%s: %s", "after" if spawned else "before", task.id, reason)
+        logger.debug("transcode task failed while queued task_id=%s: %s", task.id, reason)
         await emit_task_failed(self._hub, db, task)
         application = (
             await db.execute(
@@ -1106,7 +1055,6 @@ class TranscodeDispatcher:
         )
         assert self._docker_client is not None
         container = self._run_container(run_kwargs, task.id)
-        self._awaiting_checkin[task.id] = (hostname, time.monotonic())
         logger.debug(
             "transcode spawned task_id=%s container=%s image=%s gpu=%s",
             task.id,
