@@ -16,7 +16,8 @@ describe('review-rows mappers', () => {
 				excluded: false,
 				duration_seconds: 60,
 				output_path: 'o.mkv',
-				source_ref: 's'
+				source_ref: 's',
+				category: 'extra'
 			} as any,
 			none
 		);
@@ -39,7 +40,8 @@ describe('review-rows mappers', () => {
 			angle: null,
 			stereo3d: false,
 			unrippable: false,
-			featureLabel: 'Extra'
+			category: 'extra',
+			versionName: null
 		});
 	});
 
@@ -53,6 +55,8 @@ describe('review-rows mappers', () => {
 				stereo_3d: true,
 				unrippable: true,
 				title_class: 'primary',
+				category: 'main',
+				version_name: "Director's Cut",
 				expected_duration_seconds: 9807
 			} as any,
 			none
@@ -61,7 +65,8 @@ describe('review-rows mappers', () => {
 			angle: 2,
 			stereo3d: true,
 			unrippable: true,
-			featureLabel: 'Main feature',
+			category: 'main',
+			versionName: "Director's Cut",
 			sourceName: '00334.mpls:2'
 		});
 	});
@@ -150,7 +155,8 @@ describe('review-rows mappers', () => {
 			angle: null,
 			stereo3d: false,
 			unrippable: false,
-			featureLabel: null
+			category: null,
+			versionName: null
 		});
 	});
 	it('a scanned title carries its angle and 3D flag', () => {
@@ -196,16 +202,34 @@ describe('nonEpisode', () => {
 });
 
 describe('rowChips', () => {
-	const base = { featureLabel: null, angle: null, classLabel: null, stereo3d: false, unrippable: false };
+	const base = { category: null, versionName: null, angle: null, classLabel: null, stereo3d: false, unrippable: false };
 
 	it('is empty for a plain title', () => {
 		expect(rowChips(base, false)).toEqual([]);
 	});
 
 	it('names the main feature or extra for a film, and not for a series', () => {
-		const row = { ...base, featureLabel: 'Extra' };
+		const row = { ...base, category: 'extra' as const };
 		expect(rowChips(row, false)).toEqual([{ testid: 'track-feature-label', text: 'Extra', tone: 'plain' }]);
 		expect(rowChips(row, true)).toEqual([]);
+	});
+
+	it.each([
+		['main', 'Main feature'],
+		['trailer', 'Trailer'],
+		['featurette', 'Featurette'],
+		['deleted_scene', 'Deleted scene'],
+		['behind_the_scenes', 'Behind the scenes'],
+		['interview', 'Interview'],
+		['short', 'Short']
+	] as const)('labels the %s category', (category, text) => {
+		expect(rowChips({ ...base, category }, false)).toEqual([{ testid: 'track-feature-label', text, tone: 'plain' }]);
+	});
+
+	it('names a version of the film by its version name, and an episode on a film by nothing', () => {
+		const main = { ...base, category: 'main' as const };
+		expect(rowChips({ ...main, versionName: 'Theatrical 3D' }, false)[0].text).toBe('Theatrical 3D');
+		expect(rowChips({ ...base, category: 'episode' as const }, false)).toEqual([]);
 	});
 
 	it('names the angle only when the class label does not', () => {
@@ -215,7 +239,7 @@ describe('rowChips', () => {
 	});
 
 	it('adds 3D and the unrippable warning, in order', () => {
-		const chips = rowChips({ ...base, featureLabel: 'Main feature', stereo3d: true, unrippable: true }, false);
+		const chips = rowChips({ ...base, category: 'main' as const, stereo3d: true, unrippable: true }, false);
 		expect(chips.map((c) => c.testid)).toEqual(['track-feature-label', 'track-3d', 'track-unrippable']);
 		expect(chips[2].tone).toBe('warning');
 	});

@@ -89,3 +89,9 @@ def test_a_job_without_a_structure_scan_is_ready_with_nothing_flagged(signing_ke
     with TestClient(app) as client:
         body = client.get(f"/api/jobs/{JOB_ID}", headers=_auth(token)).json()
     assert body["titles_read"] == {"state": "ready", "failure": None, "message": None}
+
+
+def test_every_track_carries_its_category(signing_key: bytes) -> None:
+    tracks = _by_ref(_detail(signing_key, br3d_structure_scan()))
+    assert tracks[EXTRA]["category"] == "extra"
+    assert {tracks[ref]["category"] for ref in (PICK, OTHER_ANGLE, SUBSET)} == {"main"}

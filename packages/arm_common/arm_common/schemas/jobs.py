@@ -543,6 +543,12 @@ class TrackView(BaseModel):
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
     # Display-only, set by get_job_detail.
     stage: TrackStageView | None = None
+    # What the track's output is (the film, an episode, one kind of extra): its role, else the length rule of
+    # `arm_backend.output_category`. Display-only, set by get_job_detail; None elsewhere.
+    category: TrackRole | None = None
+    # The name the track's output takes among the kept versions of one film ("Director's Cut", "3D"); None for a
+    # title that is no named version. Display-only, set by get_job_detail.
+    version_name: str | None = None
 
 
 class RipStartResponse(BaseModel):

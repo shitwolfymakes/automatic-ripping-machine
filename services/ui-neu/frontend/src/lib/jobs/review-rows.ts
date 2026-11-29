@@ -1,16 +1,9 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
-import {
-	UNRIPPABLE_LABEL,
-	featureLabel,
-	sourceName,
-	titleClassLabel,
-	type RefIndex,
-	type TitleClassLabel
-} from './title-class';
+import { UNRIPPABLE_LABEL, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
 import { parseTitleRef } from './version-sets';
-import { extraRoleLabel } from './track-roles';
+import { TRACK_ROLE_LABEL, extraRoleLabel } from './track-roles';
 
 // One row shape covering both review-card lifecycle stages. A row is editable iff
 // it has a real materialized-track id; scanned-title rows (trackId === null) are
@@ -42,8 +35,10 @@ export type ReviewRow = {
 	stereo3d: boolean;
 	/** MakeMKV's list does not hold the title: it cannot be ripped. */
 	unrippable: boolean;
-	/** "Main feature" or "Extra" for a title that stands on its own, else null. */
-	featureLabel: string | null;
+	/** What the title's output is (the film, an episode, a kind of extra), as the backend settles it; null for a scan title. */
+	category: TrackRole | null;
+	/** The name the title takes among the kept versions of one film, else null. */
+	versionName: string | null;
 };
 
 export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
@@ -67,7 +62,8 @@ export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
 		angle: parseTitleRef(t.source_ref)?.angle ?? null,
 		stereo3d: t.stereo_3d ?? false,
 		unrippable: t.unrippable ?? false,
-		featureLabel: featureLabel(t)
+		category: t.category ?? null,
+		versionName: t.version_name ?? null
 	};
 }
 
@@ -96,7 +92,8 @@ export function scanTitleToRow(s: ScanTitle): ReviewRow {
 		angle: s.angle ?? null,
 		stereo3d: s.stereo_3d ?? false,
 		unrippable: false,
-		featureLabel: null
+		category: null,
+		versionName: null
 	};
 }
 
@@ -112,16 +109,19 @@ export interface RowChip {
 }
 
 /**
- * The chips that tell a title's row from its siblings: main feature or extra (films only), the angle
+ * The chips that tell a title's row from its siblings: its category (films only: the film, with its version name, or the kind of extra), the angle
  * a ref names when the class label does not, 3D, and a title MakeMKV cannot rip. The review card and
  * the job page's Tracks table both show these.
  */
 export function rowChips(
-	row: Pick<ReviewRow, 'featureLabel' | 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>,
+	row: Pick<ReviewRow, 'category' | 'versionName' | 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>,
 	isTv: boolean
 ): RowChip[] {
 	const chips: RowChip[] = [];
-	if (!isTv && row.featureLabel) chips.push({ testid: 'track-feature-label', text: row.featureLabel, tone: 'plain' });
+	if (!isTv && row.category && row.category !== 'episode') {
+		const text = row.category === 'main' ? (row.versionName ?? TRACK_ROLE_LABEL.main) : TRACK_ROLE_LABEL[row.category];
+		chips.push({ testid: 'track-feature-label', text, tone: 'plain' });
+	}
 	if (row.angle && !row.classLabel) chips.push({ testid: 'track-angle', text: `Angle ${row.angle}`, tone: 'info' });
 	if (row.stereo3d) chips.push({ testid: 'track-3d', text: '3D', tone: 'info' });
 	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: UNRIPPABLE_LABEL, tone: 'warning' });

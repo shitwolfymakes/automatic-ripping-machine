@@ -6608,6 +6608,11 @@ export type TrackView = {
      */
     unrippable?: boolean;
     stage?: TrackStageView | null;
+    category?: TrackRole | null;
+    /**
+     * Version Name
+     */
+    version_name?: string | null;
 };
 
 /**
