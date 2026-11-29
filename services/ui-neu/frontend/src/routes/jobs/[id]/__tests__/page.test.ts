@@ -1076,8 +1076,8 @@ describe('Job detail page: CD identity', () => {
 		expect(screen.queryByRole('button', { name: 'Edit Album' })).not.toBeInTheDocument();
 	});
 
-	// A CD not yet identified takes its identity a field at a time; the
-	// Backend counts it as identified once nothing is missing.
+	// A CD not yet identified takes its identity a field at a time, in any
+	// order; each save identifies it with what is known.
 	const unidentified = (flags = {}) => ({
 		title: 'AUDIO_CD',
 		year: null,
@@ -1111,21 +1111,49 @@ describe('Job detail page: CD identity', () => {
 		);
 	});
 
-	it.each([
-		[{ album: false, artist: true }, 'Still missing: the artist.'],
-		[{ album: true, artist: true }, 'Still missing: the album and the artist.']
-	])('says what a CD not yet identified still lacks (%j)', async (gaps, text) => {
-		await renderCd({ status: 'awaiting_user_id', ...unidentified(), cd_identity_gaps: gaps }, { role: 'guest' });
-		const note = screen.getByTestId('cd-identity-missing');
+	it('tells the operator how a CD MusicBrainz missed gets its files named', async () => {
+		await renderCd({ status: 'identified', ...unidentified({ unidentified: true }) }, { role: 'guest' });
+		const note = screen.getByTestId('cd-unidentified-note');
 		expect(note).toHaveClass('alert', 'alert-info');
 		expect(note).toHaveTextContent(
-			'ARM counts this CD as identified once it has an album and an artist; track titles are optional.'
+			"This CD wasn't found in MusicBrainz. ARM rips it unidentified and names the files with what is known when the rip is applied: Unknown Artist, Unknown Album and Track NN for anything blank. Edits made after that don't rename files already written."
 		);
-		expect(note).toHaveTextContent(text);
 	});
 
-	it('shows no missing-identity note once nothing is missing', async () => {
+	it('shows no unidentified note on an identified CD', async () => {
 		await renderCd({});
-		expect(screen.queryByTestId('cd-identity-missing')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
+	});
+
+	it('shows no CD note on a CD MusicBrainz found but held for confirmation', async () => {
+		const meta = {
+			scan_result: cdMeta.scan_result,
+			flags: { unidentified: true },
+			identity_suggestion: {
+				provider: 'musicbrainz',
+				title: 'Two Windows',
+				year: 2020,
+				kind: 'music',
+				poster_url: null,
+				external_ids: {},
+				overview: null,
+				payload: {},
+				suggested_at: '2026-10-15T10:00:00Z'
+			}
+		} as unknown as JobView['metadata_json'];
+		await renderCd({ status: 'awaiting_review', title: 'AUDIO_CD', year: null, metadata_json: meta });
+		expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
+		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
+	});
+
+	it('shows no CD note on a video disc flagged unidentified', async () => {
+		auth.__setRole('admin');
+		mockFetchJob.mockResolvedValue({
+			...createJobDetail(),
+			job: createJob({ id: 'job_42', disc_type: 'dvd', status: 'identified', ...unidentified({ unidentified: true }) })
+		});
+		renderComponent(Page);
+		await screen.findAllByText('AUDIO_CD');
+		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
 	});
 });

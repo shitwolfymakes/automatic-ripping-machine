@@ -48,7 +48,7 @@ from arm_common import (
     Session,
 )
 from arm_common.logging import with_log_context
-from arm_common.enums import VIDEO_DISC_TYPES, DriveKind, PreviouslyRippedAction
+from arm_common.enums import VIDEO_DISC_TYPES, DiscType, DriveKind, PreviouslyRippedAction
 from arm_common.models import Track
 from arm_common.schemas import (
     ScanFailure,
@@ -584,13 +584,25 @@ class IdentifyFlow:
         if scan.disc_type in VIDEO_DISC_TYPES:
             job.title = _video_miss_title(scan, miss_title)
             await self._park_video_miss(job, cfg, scan)
+        elif scan.disc_type == DiscType.CD:
+            job.title = miss_title
+            self._apply_cd_miss(job)
         else:
             job.title = miss_title
             self._apply_plain_miss(job, cfg)
 
+    def _apply_cd_miss(self, job: Job) -> None:
+        # A CD MusicBrainz doesn't know never parks for identity, whatever
+        # block_on_miss says (that setting covers every disc but an audio
+        # CD): it rips flagged unidentified, and its files are named at
+        # apply time with what is known (defaults for anything blank).
+        job.status = JobStatus.IDENTIFIED
+        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
+        self._log_miss(job, job_events.MISS_RIPS_UNIDENTIFIED)
+
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
-        # A CD (or any non-video disc): blocking waits for the operator to
-        # identify it; otherwise it rips as an unidentified placeholder.
+        # A disc neither video nor CD (data): blocking waits for the operator
+        # to identify it; otherwise it rips as an unidentified placeholder.
         diagnostic = self._miss_diagnostic()
         if cfg.block_on_miss:
             job.status = JobStatus.AWAITING_USER_ID

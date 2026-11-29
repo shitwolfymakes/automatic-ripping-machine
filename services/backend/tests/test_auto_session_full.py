@@ -18,6 +18,7 @@ from arm_backend import session_drain as sdx
 from arm_backend.auto_session import apply_session_internal, maybe_auto_apply_session
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
+from arm_backend.session_routing import auto_apply_held_back
 from arm_common import (
     Config,
     Drive,
@@ -31,6 +32,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+from arm_common.enums import DiscType
 
 from tests._fakes import FakeSession
 from tests.test_auto_session import CapturingHub, _seed
@@ -613,6 +615,20 @@ async def test_skipped_route_log_names_the_reason(
 
     records = [r for r in caplog.records if r.name == "arm_backend.auto_session" and r.levelname == "INFO"]
     assert [r.getMessage() for r in records] == [f"{reason}: routed session ses_x not applied"]
+
+
+@pytest.mark.parametrize(
+    ("disc_type", "reason"), [(DiscType.DVD, "waiting for the disc to be identified"), (DiscType.CD, None)]
+)
+async def test_only_a_video_disc_waits_for_identity_before_auto_apply(disc_type: DiscType, reason: str | None) -> None:
+    """An unidentified DVD holds its auto-apply back for a match. An
+    unidentified CD does not: its files are named with what is known."""
+    db = FakeSession()
+    job = _seed(db)
+    job.disc_type = disc_type
+    _unidentified(db, job)
+    db.rows["config"] = [Config(id=1, auto_transcode_on_idle=True)]
+    assert await auto_apply_held_back(db, job) == reason  # type: ignore[arg-type]
 
 
 async def _never_applied(*_a: Any, **_k: Any) -> None:

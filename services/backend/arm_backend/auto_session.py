@@ -45,12 +45,14 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.transcode_apply import (
     ResolvedTask,
+    claim_default_album_dir,
     compute_outputs,
     encoder_available,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
     transcode_enabled_now,
+    uses_default_music_identity,
 )
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.ws import WSHub
@@ -847,8 +849,10 @@ async def fan_out_tasks_for_application(
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    paths = [r.output_path for r in resolved]
     media_root = Path(settings.MEDIA_ROOT)
+    if uses_default_music_identity(job):
+        resolved = await claim_default_album_dir(db, job, resolved, media_root)
+    paths = [r.output_path for r in resolved]
     collisions = await find_collisions(db, paths, media_root)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
         return blocked

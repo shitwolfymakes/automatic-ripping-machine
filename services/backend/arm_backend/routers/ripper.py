@@ -70,10 +70,10 @@ from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
     IsoPrepareReport,
-    flag_is_set,
     no_countdown_reason,
     HeldJobView,
     IdentifyRequest,
@@ -1113,9 +1113,11 @@ async def rip_complete(
 
 def _waits_for_identity(job: Job) -> bool:
     """Whether a finished rip holds its after-rip pass for resolve: an
-    unidentified non-video disc (a CD that missed with block_on_miss off).
-    An unidentified DVD or Blu-ray does not; its auto-apply waits instead."""
-    return job.disc_type not in VIDEO_DISC_TYPES and flag_is_set(job.metadata_json, "unidentified")
+    unidentified disc neither video nor CD (a data disc that missed with
+    block_on_miss off). An unidentified DVD or Blu-ray does not; its
+    auto-apply waits instead. An unidentified CD does not either: it is
+    applied at once (see waits_for_identity_after_rip)."""
+    return job.disc_type not in VIDEO_DISC_TYPES and waits_for_identity_after_rip(job.disc_type, job.metadata_json)
 
 
 def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStatus:

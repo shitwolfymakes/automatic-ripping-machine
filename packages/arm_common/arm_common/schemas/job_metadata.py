@@ -287,6 +287,10 @@ class JobMetadata(BaseModel):
     identify_attempts: list[dict[str, Any]] | None = None
     # The weighted search's breakdown, kept after an apply (unlike the miss attempts above).
     identify_match: IdentifyMatch | None = None
+    # A CD named with a default artist or album: which numbered album folder
+    # its first apply claimed (0 = the plain folder, n = "<folder> (n)"), so
+    # its later sessions and retries land in the same one.
+    default_album_index: int | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
