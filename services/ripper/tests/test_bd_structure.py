@@ -214,3 +214,13 @@ async def test_logs_counts_and_elapsed(
         and r.getMessage().endswith("reason=ok")
         for r in caplog.records
     )
+
+
+async def test_a_failed_structure_read_warns(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+    async def _boom(_p: str) -> tuple[BdStructure, str]:
+        raise OSError("Input/output error")
+
+    monkeypatch.setattr(bd_structure, "_read_disc", _boom)
+    with caplog.at_level(logging.DEBUG, logger="arm_ripper.scan.bd_structure"):
+        await scan_structure("/dev/sr0")
+    assert any(r.levelno == logging.WARNING and "Input/output error" in r.getMessage() for r in caplog.records)

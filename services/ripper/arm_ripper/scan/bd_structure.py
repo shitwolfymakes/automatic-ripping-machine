@@ -71,7 +71,7 @@ async def scan_structure(device_path: str) -> BdStructure:
         else:
             structure, reason = await _read_disc(device_path)
     except Exception as e:  # noqa: BLE001 — soft-fail: this read is optional
-        logger.debug("bd structure read failed for %s: %s", device_path, e)
+        logger.warning("bd structure read failed for %s: %s", device_path, e)
         structure, reason = BdStructure(), "error"
     elapsed_ms = int((time.monotonic() - started) * 1000)
     logger.info(

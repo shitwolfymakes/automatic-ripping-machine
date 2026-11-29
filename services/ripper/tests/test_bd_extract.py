@@ -41,3 +41,12 @@ async def test_list_file_sizes_without_7z(tmp_path: Path, monkeypatch: pytest.Mo
 async def test_list_file_sizes_timeout_is_empty(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     fake_7zz(tmp_path, monkeypatch, "exec /bin/sleep 5")
     assert await bd_extract.list_file_sizes("/dev/sr0", 0.2, "x") == ({}, bd_extract.TIMEOUT)
+
+
+async def test_a_timed_out_read_is_logged_at_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake_7zz(tmp_path, monkeypatch, "exec /bin/sleep 5")
+    with caplog.at_level("DEBUG", logger="arm_ripper.scan.bd_extract"):
+        await bd_extract.list_file_sizes("/dev/sr0", 0.2, "x")
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
