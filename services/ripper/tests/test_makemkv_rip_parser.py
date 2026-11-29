@@ -261,9 +261,11 @@ def test_msg_args_handles_escaped_quotes_in_args():
     assert '"weird name".mkv' in args[1]
 
 
-def test_extract_title_index_returns_none_for_no_int_args():
+def test_extract_output_number_from_msg5003_returns_none_for_no_int_args():
     # Defensive — if MakeMKV ever changes 5003's arg order so no int
-    # appears, the parser must not crash; the dispatcher logs a warn.
+    # appears, the parser must not crash; the streamer then logs the
+    # MSG:5003 as one without an eligible title number (a warning, unless
+    # its line was already warned as the first MSG:5003 error).
     assert extract_output_number_from_msg5003(["foo", "bar.mkv"]) is None
 
 
