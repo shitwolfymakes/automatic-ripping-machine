@@ -44,6 +44,8 @@ export const SOURCE_LISTS: { key: string; heading: string }[] = [
 export const TRUST_OPTIONS: { key: string; label: string }[] = [
 	{ key: 'movie_auto_apply', label: 'Apply confident matches | Movies' },
 	{ key: 'episode_auto_apply', label: 'Apply confident matches | TV shows' },
+	{ key: 'movie_auto_pick_best', label: 'Pick the best close match | Movies' },
+	{ key: 'episode_auto_pick_best', label: 'Pick the best close match | TV shows' },
 	{ key: 'music_auto_apply', label: 'Apply confident matches | Music' }
 ];
 

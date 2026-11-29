@@ -143,7 +143,9 @@
 		<p class="field-help identity-card-footer" id="identity-help-trust">
 			When off, a match waits on the job page for you to confirm it and the disc is held with no countdown; a TV show's
 			episode placement is then a guess too: still placed, shown amber, and it holds the countdown. Ripping > Review
-			first still holds every disc.
+			first still holds every disc. Pick the best close match applies the top row when several titles fit closely,
+			unless the top two score the same or the top title fits the disc's name poorly; it needs Apply confident matches
+			on.
 		</p>
 	</div>
 

@@ -71,6 +71,16 @@ def decide(scored: Iterable[ScoredCandidate], thresholds: Thresholds = DEFAULT_T
     return Verdict(Decision.SHORTLIST, top, _shortlist(ranked, thresholds), runner_up)
 
 
+def auto_pickable(verdict: Verdict, thresholds: Thresholds = DEFAULT_THRESHOLDS) -> bool:
+    """A shortlist whose top row may be applied without the operator: it leads the runner-up by some margin (a tie
+    stays a choice) and its title fits (`T1 >= title_min`, so runtime and year alone never pick a title)."""
+    top = verdict.winner
+    if verdict.decision is not Decision.SHORTLIST or top is None or not verdict.shortlist:
+        return False
+    runner_up = verdict.runner_up_score if verdict.runner_up_score is not None else 0.0
+    return top.score > runner_up and top.title_fit >= thresholds.title_min
+
+
 def text_disagrees(scored: ScoredCandidate, thresholds: Thresholds = DEFAULT_THRESHOLDS) -> bool:
     """An exact hit (content hash, fingerprint) whose text, year and runtime score too low to agree with it."""
     return scored.score < thresholds.text_disagrees_below

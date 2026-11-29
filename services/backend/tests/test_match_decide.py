@@ -1,6 +1,6 @@
 from arm_common.enums import MediaType
 
-from arm_backend.metadata.match.decide import DEFAULT_THRESHOLDS, Decision, decide, text_disagrees
+from arm_backend.metadata.match.decide import DEFAULT_THRESHOLDS, Decision, auto_pickable, decide, text_disagrees
 from arm_backend.metadata.match.score import Candidate, ScoredCandidate, ScoreParts
 
 
@@ -78,3 +78,26 @@ def test_text_disagrees_below_twenty() -> None:
 def test_thresholds_are_the_approved_constants() -> None:
     t = DEFAULT_THRESHOLDS
     assert (t.accept, t.margin, t.floor, t.title_min, t.max_shortlist, t.band) == (65, 10, 40, 0.7, 5, 25)
+
+
+def test_a_close_shortlist_with_a_lead_and_a_fitting_title_is_auto_pickable() -> None:
+    verdict = decide([_scored("A", 72), _scored("B", 69.5)])
+    assert verdict.decision is Decision.SHORTLIST
+    assert auto_pickable(verdict)
+
+
+def test_a_tie_for_the_lead_is_not_auto_pickable() -> None:
+    verdict = decide([_scored("A", 70), _scored("B", 70, rank=1)])
+    assert verdict.decision is Decision.SHORTLIST
+    assert not auto_pickable(verdict)
+
+
+def test_a_weak_title_fit_is_not_auto_pickable() -> None:
+    assert not auto_pickable(decide([_scored("A", 72, t=0.69), _scored("B", 69.5)]))
+    assert auto_pickable(decide([_scored("A", 72, t=0.7), _scored("B", 69.5)]))
+
+
+def test_an_accept_or_a_miss_is_not_auto_pickable() -> None:
+    assert not auto_pickable(decide([_scored("A", 80), _scored("B", 60)]))
+    assert not auto_pickable(decide([_scored("A", 30)]))
+    assert not auto_pickable(decide([]))

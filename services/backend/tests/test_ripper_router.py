@@ -165,6 +165,8 @@ def _config(
     movie_auto_apply: bool = True,
     episode_auto_apply: bool = True,
     music_auto_apply: bool = True,
+    movie_auto_pick_best: bool = False,
+    episode_auto_pick_best: bool = False,
     miss_media_type: MissMediaType = MissMediaType.MOVIE,
     miss_titles_kept: MissTitlesKept = MissTitlesKept.ALL,
 ) -> Config:
@@ -181,6 +183,8 @@ def _config(
         movie_auto_apply=movie_auto_apply,
         episode_auto_apply=episode_auto_apply,
         music_auto_apply=music_auto_apply,
+        movie_auto_pick_best=movie_auto_pick_best,
+        episode_auto_pick_best=episode_auto_pick_best,
         miss_media_type=miss_media_type,
         miss_titles_kept=miss_titles_kept,
         **({"disc_hint_sources": disc_hint_sources} if disc_hint_sources is not None else {}),

@@ -23,6 +23,8 @@ describe('sectionFields layout hints', () => {
 		'episode_match_tolerance_seconds',
 		'movie_auto_apply',
 		'episode_auto_apply',
+		'movie_auto_pick_best',
+		'episode_auto_pick_best',
 		'music_auto_apply',
 		'disc_hint_sources'
 	];

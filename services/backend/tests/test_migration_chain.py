@@ -220,3 +220,16 @@ def test_model_indexes_match_migrations() -> None:
                 str(where) if where is not None else "",
             )
     assert modelled == _migrated_indexes()
+
+
+def test_0066_adds_the_auto_pick_best_switches_off_by_default() -> None:
+    from arm_common import Config as ConfigModel
+
+    sql = _render_sql("0065_rip_method", "0066_auto_pick_best")
+    for name in ("movie_auto_pick_best", "episode_auto_pick_best"):
+        assert f"ALTER TABLE config ADD COLUMN {name} BOOLEAN DEFAULT false NOT NULL" in sql
+        column = ConfigModel.__table__.columns[name]
+        assert not column.nullable and column.server_default is not None
+    down = _render_sql("0066_auto_pick_best", "0065_rip_method", downgrade=True)
+    assert "ALTER TABLE config DROP COLUMN movie_auto_pick_best" in down
+    assert "ALTER TABLE config DROP COLUMN episode_auto_pick_best" in down

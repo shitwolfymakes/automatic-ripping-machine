@@ -67,6 +67,9 @@ class Config(SQLModel, table=True):
         default=300, sa_column=Column(Integer, nullable=False, server_default="300")
     )
     episode_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    episode_auto_pick_best: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="false")
+    )
     # Identification settings: ranked online sources per
     # media type, the job page's search provider per type, per-type auto-apply
     # gates, and the ARM community CRC64 database switch. The TV list is
@@ -85,6 +88,7 @@ class Config(SQLModel, table=True):
         default="musicbrainz", sa_column=Column(String, nullable=False, server_default="musicbrainz")
     )
     movie_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    movie_auto_pick_best: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
     music_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     crc64service_enabled: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     # See DEFAULT_MUSICBRAINZ_USER_AGENT above — a bare token 403s; operators are
