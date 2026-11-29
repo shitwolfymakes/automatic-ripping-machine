@@ -355,3 +355,9 @@ def log_job_abandoned(job: Job, delete_raw: bool) -> None:
     """The operator abandoned the job; the ripper gives the disc back."""
     with with_log_context(job_id=job.id):
         log_event(logger, "job.abandoned", "abandoned by the operator", delete_raw=delete_raw)
+
+
+def log_job_transcodes_cancelled(job: Job, count: int) -> None:
+    """The operator cancelled every running or queued transcode task of the job."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count)

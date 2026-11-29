@@ -2999,6 +2999,10 @@ export type JobActions = {
      */
     can_abandon: boolean;
     /**
+     * Can Cancel Transcode
+     */
+    can_cancel_transcode: boolean;
+    /**
      * Can Delete
      */
     can_delete: boolean;
@@ -6794,9 +6798,9 @@ export type TranscodePresetView = {
  * are terminal. `None` on `JobView` means no session was applied (the job
  * is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
- * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
- * claimed): while it is above 0 the job cannot be deleted.
+ * mean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks
+ * still in progress or queued (dispatcher-held included): while it is above 0
+ * the job offers cancel-transcodes and no delete.
  */
 export type TranscodeProgressSummary = {
     /**
@@ -6820,9 +6824,9 @@ export type TranscodeProgressSummary = {
      */
     percent: number;
     /**
-     * Tasks Active
+     * Tasks Cancellable
      */
-    tasks_active?: number;
+    tasks_cancellable?: number;
 };
 
 /**
@@ -8194,6 +8198,36 @@ export type AbandonJobApiJobsJobIdAbandonPostResponses = {
 };
 
 export type AbandonJobApiJobsJobIdAbandonPostResponse = AbandonJobApiJobsJobIdAbandonPostResponses[keyof AbandonJobApiJobsJobIdAbandonPostResponses];
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/cancel-transcodes';
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostError = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors];
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponse = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses];
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostData = {
     body?: never;
