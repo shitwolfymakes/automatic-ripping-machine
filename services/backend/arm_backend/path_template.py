@@ -49,49 +49,65 @@ _EXTRA_SUFFIXES: dict[TrackRole, str] = {
     TrackRole.EXTRA: "-other",
 }
 
-_MOVIE_DIR = "{title} ({year?})"
+# The folder every extra of a title goes under: the movie's folder, or the show's (Plex and Jellyfin read a show's
+# extras from folders in the show folder, so a disc's extras need no season).
+_EXTRAS_PARENT: dict[MediaType, str] = {
+    MediaType.MOVIE: "{title} ({year?})",
+    MediaType.TV: "{show} ({year?})",
+}
+# The media types whose sessions carry extras templates.
+EXTRAS_MEDIA_TYPES: tuple[MediaType, ...] = tuple(_EXTRAS_PARENT)
 
 
-def _folders_presets(*, with_preset: bool) -> dict[str, str]:
+def _folders_presets(media_type: MediaType, *, with_preset: bool) -> dict[str, str]:
     tail = " - {transcode_slug}.{ext}" if with_preset else ""
-    return {role.value: f"{_MOVIE_DIR}/{_EXTRA_FOLDERS[role]}/{{extra_title}}{tail}" for role in EXTRA_ROLES}
+    parent = _EXTRAS_PARENT[media_type]
+    return {role.value: f"{parent}/{_EXTRA_FOLDERS[role]}/{{extra_title}}{tail}" for role in EXTRA_ROLES}
 
 
-def _suffix_presets(*, with_preset: bool) -> dict[str, str]:
+def _suffix_presets(media_type: MediaType, *, with_preset: bool) -> dict[str, str]:
     head, tail = (" - {transcode_slug}", ".{ext}") if with_preset else ("", "")
-    return {role.value: f"{_MOVIE_DIR}/{{extra_title}}{head}{_EXTRA_SUFFIXES[role]}{tail}" for role in EXTRA_ROLES}
+    parent = _EXTRAS_PARENT[media_type]
+    return {role.value: f"{parent}/{{extra_title}}{head}{_EXTRA_SUFFIXES[role]}{tail}" for role in EXTRA_ROLES}
 
 
 # The "Folder" preset: every extra kind in its own folder beside the film. New movie sessions start from it.
-DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = _folders_presets(with_preset=True)
+DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = _folders_presets(MediaType.MOVIE, with_preset=True)
 
 # The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`.
-DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _folders_presets(with_preset=False)
+DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _folders_presets(MediaType.MOVIE, with_preset=False)
 
 # The "Suffix" preset: Plex's inline extras, beside the film with the kind as the file name's ending.
-SUFFIX_EXTRAS_TEMPLATES: dict[str, str] = _suffix_presets(with_preset=True)
-SUFFIX_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _suffix_presets(with_preset=False)
+SUFFIX_EXTRAS_TEMPLATES: dict[str, str] = _suffix_presets(MediaType.MOVIE, with_preset=True)
+SUFFIX_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _suffix_presets(MediaType.MOVIE, with_preset=False)
+
+# The same presets for a TV session, under the show's folder.
+DEFAULT_TV_EXTRAS_TEMPLATES: dict[str, str] = _folders_presets(MediaType.TV, with_preset=True)
 
 
-def default_extras_templates(has_transcode_preset: bool) -> dict[str, str]:
-    """A fresh copy of the folder defaults that fit a session with or without a transcode preset."""
-    return dict(DEFAULT_EXTRAS_TEMPLATES if has_transcode_preset else DEFAULT_EXTRAS_TEMPLATES_NO_PRESET)
+def default_extras_templates(media_type: MediaType, has_transcode_preset: bool) -> dict[str, str]:
+    """A fresh copy of the folder defaults for a session of `media_type`, with or without a transcode preset."""
+    return _folders_presets(media_type, with_preset=has_transcode_preset)
 
 
-def suffix_extras_templates(has_transcode_preset: bool) -> dict[str, str]:
-    """A fresh copy of the suffix preset that fits a session with or without a transcode preset."""
-    return dict(SUFFIX_EXTRAS_TEMPLATES if has_transcode_preset else SUFFIX_EXTRAS_TEMPLATES_NO_PRESET)
+def suffix_extras_templates(media_type: MediaType, has_transcode_preset: bool) -> dict[str, str]:
+    """A fresh copy of the suffix preset for a session of `media_type`, with or without a transcode preset."""
+    return _suffix_presets(media_type, with_preset=has_transcode_preset)
 
 
 def switch_extras_presets(
-    templates: dict[str, str], *, had_transcode_preset: bool, has_transcode_preset: bool
+    templates: dict[str, str], media_type: MediaType, *, had_transcode_preset: bool, has_transcode_preset: bool
 ) -> dict[str, str]:
     """Move each template that is still a preset of the old variant (with or without a transcode preset) to the
     same preset of the new one; a customised template is kept as it is."""
     if had_transcode_preset == has_transcode_preset:
         return dict(templates)
-    old_folders, new_folders = (default_extras_templates(v) for v in (had_transcode_preset, has_transcode_preset))
-    old_suffix, new_suffix = (suffix_extras_templates(v) for v in (had_transcode_preset, has_transcode_preset))
+    old_folders, new_folders = (
+        default_extras_templates(media_type, v) for v in (had_transcode_preset, has_transcode_preset)
+    )
+    old_suffix, new_suffix = (
+        suffix_extras_templates(media_type, v) for v in (had_transcode_preset, has_transcode_preset)
+    )
     out: dict[str, str] = {}
     for role, template in templates.items():
         if template == old_folders.get(role):
@@ -174,11 +190,11 @@ _SYNTHETIC_CONTEXTS: dict[MediaType, dict[str, str]] = {
 
 
 def _allowed_tokens(media_type: MediaType, scope: TemplateScope) -> set[str]:
-    """The tokens a template of `scope` may use; only a movie session has extras templates."""
+    """The tokens a template of `scope` may use; only a movie or TV session has extras templates."""
     allowed = _ALLOWED_TOKENS_BY_MEDIA[media_type]
     if scope == "main":
         return allowed
-    if media_type is not MediaType.MOVIE:
+    if media_type not in EXTRAS_MEDIA_TYPES:
         raise TemplateValidationError(f"extras templates are not supported for media_type={media_type.value}")
     return allowed | {EXTRA_TITLE_TOKEN}
 
@@ -301,14 +317,14 @@ def validate_template(
 def validate_extras_templates(
     templates: dict[str, str] | None, media_type: MediaType, has_transcode_preset: bool
 ) -> None:
-    """Check a session's extras templates: a movie session carries one valid template per extra role, any other
-    media type carries none."""
-    if media_type is not MediaType.MOVIE:
+    """Check a session's extras templates: a movie or TV session carries one valid template per extra role, any
+    other media type carries none."""
+    if media_type not in EXTRAS_MEDIA_TYPES:
         if templates is not None:
-            raise TemplateValidationError(f"extras_templates is only for movie sessions, not {media_type.value}")
+            raise TemplateValidationError(f"extras_templates is only for movie and tv sessions, not {media_type.value}")
         return
     if templates is None:
-        raise TemplateValidationError("extras_templates is required for a movie session")
+        raise TemplateValidationError(f"extras_templates is required for a {media_type.value} session")
     expected = {role.value for role in EXTRA_ROLES}
     if set(templates) != expected:
         raise TemplateValidationError(f"extras_templates needs exactly these roles: {sorted(expected)}")

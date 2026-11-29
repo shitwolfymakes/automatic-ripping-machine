@@ -37,7 +37,7 @@ from arm_common import (
 
 from arm_backend.constants import ADMIN_USERNAME, CONFIG_SINGLETON_ID, GUEST_USERNAME
 from arm_backend.min_title_length import env_min_title_length_seconds
-from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_TV_EXTRAS_TEMPLATES
 from arm_backend.notification_dispatcher import DEFAULT_INBOX_EVENT_TYPES
 from arm_backend.notifications.inbox_listener import INBOX_CHANNEL_ID
 
@@ -406,6 +406,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_tv_all_tracks",
         "transcode_preset_id": "tpr_builtin_tv_plex_1080p_h265",
         "output_path_template": "{show} ({year?})/Season {season}/{show} - S{season}D{disc}T{track} ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_TV_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_music_flac",

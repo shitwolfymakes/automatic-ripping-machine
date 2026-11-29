@@ -1,4 +1,4 @@
-// The extras templates of a movie session and the two presets the editor offers for them. The preset strings
+// The extras templates of a movie or TV session and the two presets the editor offers for them. The preset strings
 // come from the backend (GET /api/naming/extras-presets); this only matches and moves them.
 import type { ExtrasPresetSet, ExtrasPresetsResponse } from '$lib/types/api.gen';
 
@@ -7,9 +7,21 @@ export type ExtrasTemplates = Record<string, string>;
 
 export type ExtrasPresetName = 'folders' | 'suffix';
 
-/** The presets that fit a session with or without a transcode preset. */
-export function presetSet(presets: ExtrasPresetsResponse, hasTranscodePreset: boolean): ExtrasPresetSet {
-	return hasTranscodePreset ? presets.transcode : presets.rip_only;
+/** The media types whose sessions carry extras templates. */
+export type ExtrasMediaType = keyof ExtrasPresetsResponse;
+
+export function hasExtras(mediaType: string): mediaType is ExtrasMediaType {
+	return mediaType === 'movie' || mediaType === 'tv';
+}
+
+/** The presets that fit a session of this media type with or without a transcode preset. */
+export function presetSet(
+	presets: ExtrasPresetsResponse,
+	mediaType: ExtrasMediaType,
+	hasTranscodePreset: boolean
+): ExtrasPresetSet {
+	const variants = presets[mediaType];
+	return hasTranscodePreset ? variants.transcode : variants.rip_only;
 }
 
 /** The preset a role's template is exactly, or null for a template of the operator's own. */
@@ -34,12 +46,13 @@ export function allOnPreset(set: ExtrasPresetSet, name: ExtrasPresetName): Extra
 export function switchVariant(
 	templates: ExtrasTemplates,
 	presets: ExtrasPresetsResponse,
+	mediaType: ExtrasMediaType,
 	hadTranscodePreset: boolean,
 	hasTranscodePreset: boolean
 ): ExtrasTemplates {
 	if (hadTranscodePreset === hasTranscodePreset) return templates;
-	const from = presetSet(presets, hadTranscodePreset);
-	const to = presetSet(presets, hasTranscodePreset);
+	const from = presetSet(presets, mediaType, hadTranscodePreset);
+	const to = presetSet(presets, mediaType, hasTranscodePreset);
 	return Object.fromEntries(
 		Object.entries(templates).map(([role, template]) => {
 			const name = matchingPreset(role, template, from);
