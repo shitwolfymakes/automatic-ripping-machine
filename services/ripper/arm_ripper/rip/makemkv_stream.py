@@ -411,20 +411,24 @@ async def stream_output(
 ) -> None:
     assert proc.stdout is not None
     parser = _LineParser(proc, state, callbacks, eligible_source_indexes or [], gate_disc_progress)
-    while True:
-        raw = await proc.stdout.readline()
-        if not raw:
-            _log_repeated_errors(state)
-            return
-        line = raw.decode(errors="replace").rstrip()
-        if not line:
-            continue
-        # Raw makemkvcon line → DEBUG service log, then per-job log via
-        # the backend's tailer. ~30 k lines per BD rip; gated on
-        # ARM_LOG_LEVEL=debug so it's free in INFO-mode operation.
-        logger.debug("makemkv-raw: %s", line)
-        state.last_line_at = state.clock()
-        await parser.feed(line)
+    # The count of repeated errors is logged however the stream ends: stdout closing, or the streamer cancelled on
+    # a timeout, a stop or a cancelled caller.
+    try:
+        while True:
+            raw = await proc.stdout.readline()
+            if not raw:
+                return
+            line = raw.decode(errors="replace").rstrip()
+            if not line:
+                continue
+            # Raw makemkvcon line → DEBUG service log, then per-job log via
+            # the backend's tailer. ~30 k lines per BD rip; gated on
+            # ARM_LOG_LEVEL=debug so it's free in INFO-mode operation.
+            logger.debug("makemkv-raw: %s", line)
+            state.last_line_at = state.clock()
+            await parser.feed(line)
+    finally:
+        _log_repeated_errors(state)
 
 
 async def finish_pending_titles(state: ParserState, on_title_done: OnTitleDone | None) -> None:
