@@ -279,6 +279,27 @@ def log_track_failed(job: Job, track: Track, tracks: Sequence[Track]) -> None:
         )
 
 
+def log_track_rip_cancelled(job: Job, track: Track, tracks: Sequence[Track]) -> None:
+    """The operator cancelled one title of the rip under way (D95); the ripper stops or skips its read."""
+    label = track_label(job, track, tracks)
+    with with_log_context(job_id=job.id, track_id=track.id):
+        log_event(
+            logger,
+            "track.rip_cancelled",
+            f"{_track_name(label)} rip cancelled by the operator",
+            track_index=label.index,
+            track_total=label.total,
+            title=label.title,
+            track_status=track.status.value,
+        )
+
+
+def log_rip_all_cancelled(job: Job) -> None:
+    """Every title the rip was for was cancelled, so the job ended abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "rip.all_cancelled", "every title was cancelled; job abandoned")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -355,3 +376,9 @@ def log_job_abandoned(job: Job, delete_raw: bool) -> None:
     """The operator abandoned the job; the ripper gives the disc back."""
     with with_log_context(job_id=job.id):
         log_event(logger, "job.abandoned", "abandoned by the operator", delete_raw=delete_raw)
+
+
+def log_job_transcodes_cancelled(job: Job, count: int) -> None:
+    """The operator cancelled every running or queued transcode task of the job."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count)

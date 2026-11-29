@@ -21,6 +21,7 @@ import type {
 	ManualTriggerResponse,
 	RipAgainResponse,
 	TrackStageView,
+	TrackView,
 	WholeDiscRipRequest
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, post } from './client';
@@ -87,6 +88,15 @@ export function fetchJob(id: string): Promise<JobDetailView> {
 
 export function abandonJob(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
+}
+
+export function cancelJobTranscodes(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
+/** Cancel one title's rip while the job rips (D95); the ripper stops or skips it and marks it cancelled. */
+export function cancelTrackRip(jobId: string, trackId: string): Promise<TrackView> {
+	return apiFetch<TrackView>(`/api/jobs/${jobId}/tracks/${trackId}/cancel-rip`, { method: 'POST' });
 }
 
 export function deleteJob(id: string, deleteRaw = false): Promise<void> {
@@ -230,12 +240,12 @@ export function searchMetadata(
 	query: string,
 	type?: 'movie' | 'tv',
 	provider?: MatchProvider,
-	year?: number | null
+	page = 1
 ): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ title: query });
 	if (type) params.set('type', type);
 	if (provider) params.set('provider', provider);
-	if (year != null) params.set('year', String(year));
+	if (page > 1) params.set('page', String(page));
 	return apiFetch<MetadataSearchResponse>(`/api/metadata/search?${params}`);
 }
 
@@ -266,7 +276,8 @@ export function searchMusicMetadata(
 		format?: string;
 		country?: string;
 		status?: string;
-	}
+	},
+	page = 1
 ): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ query });
 	if (opts?.artist) params.set('artist', opts.artist);
@@ -275,6 +286,7 @@ export function searchMusicMetadata(
 	if (opts?.format) params.set('format', opts.format);
 	if (opts?.country) params.set('country', opts.country);
 	if (opts?.status) params.set('status', opts.status);
+	if (page > 1) params.set('page', String(page));
 	return apiFetch<MetadataSearchResponse>(`/api/metadata/music/search?${params}`);
 }
 

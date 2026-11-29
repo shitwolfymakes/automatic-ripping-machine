@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView } from '$lib/types/api.gen';
-	import { abandonJob, deleteJob, ripAgain } from '$lib/api/jobs';
+	import { abandonJob, cancelJobTranscodes, deleteJob, ripAgain } from '$lib/api/jobs';
 	import { isRipped } from '$lib/jobs/status-groups';
 	import { onDestroy } from 'svelte';
 	import { TimedFeedback } from '$lib/stores/timed-feedback.svelte';
@@ -19,9 +19,10 @@
 	const feedback = new TimedFeedback(3000);
 	onDestroy(() => feedback.dispose());
 	// The destructive action waiting on its confirm dialog, if any.
-	let confirming = $state<'abandon' | 'delete' | null>(null);
+	let confirming = $state<'abandon' | 'cancel-transcode' | 'delete' | null>(null);
 
 	let canAbandon = $derived(job.actions.can_abandon);
+	let canCancelTranscode = $derived(job.actions.can_cancel_transcode);
 	let canDelete = $derived(job.actions.can_delete);
 	// A ripped disc that the previously-ripped setting would hold or reject
 	// on its next insert: let it through (or start the copy already held).
@@ -56,6 +57,13 @@
 		});
 	}
 
+	async function cancelTranscode() {
+		await runAction('cancel-transcode', 'Failed to cancel transcode', async () => {
+			await cancelJobTranscodes(job.id);
+			return 'Transcode cancelled';
+		});
+	}
+
 	async function handleRipAgain() {
 		await runAction('rip-again', 'Failed to rip again', async () => {
 			const out = await ripAgain(job.id);
@@ -84,6 +92,12 @@
 			confirmLabel: 'Abandon',
 			run: abandon
 		},
+		'cancel-transcode': {
+			title: 'Cancel transcode',
+			message: (label: string) => `Cancel the transcodes of job "${label}"?`,
+			confirmLabel: 'Cancel transcode',
+			run: cancelTranscode
+		},
 		delete: {
 			title: 'Delete job',
 			message: (label: string) => `Delete job "${label}"? This cannot be undone.`,
@@ -92,13 +106,13 @@
 		}
 	};
 
-	function confirmPending(kind: 'abandon' | 'delete') {
+	function confirmPending(kind: keyof typeof CONFIRMS) {
 		confirming = null;
 		CONFIRMS[kind].run();
 	}
 </script>
 
-{#if canAbandon || canDelete || canRipAgain}
+{#if canAbandon || canCancelTranscode || canDelete || canRipAgain}
 	<div class="cluster job-actions-row">
 		{#if canRipAgain}
 			<button
@@ -119,6 +133,16 @@
 				class="btn btn-sm btn-warning"
 			>
 				{loading === 'abandon' ? 'Abandoning...' : 'Abandon'}
+			</button>
+		{/if}
+		{#if canCancelTranscode}
+			<button
+				type="button"
+				onclick={() => (confirming = 'cancel-transcode')}
+				disabled={loading !== null}
+				class="btn btn-sm btn-danger"
+			>
+				{loading === 'cancel-transcode' ? 'Cancelling...' : 'Cancel transcode'}
 			</button>
 		{/if}
 		{#if canDelete}

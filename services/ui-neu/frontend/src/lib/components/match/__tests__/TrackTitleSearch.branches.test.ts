@@ -71,7 +71,6 @@ function deferred<T = void>() {
 
 const searchButton = () => screen.getByRole('button', { name: /^(Search|\.\.\.)$/ });
 const titleInput = () => screen.getByPlaceholderText('Title...') as HTMLInputElement;
-const yearInput = () => screen.getByPlaceholderText('Year') as HTMLInputElement;
 const imdbInputEl = () => screen.getByPlaceholderText('tt...') as HTMLInputElement;
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
@@ -130,21 +129,19 @@ describe('TrackTitleSearch seeding', () => {
 		expect(titleInput().value).toBe('');
 	});
 
-	it('seeds the year, custom filename, episode number and episode name', () => {
+	it('seeds the custom filename, episode number and episode name', () => {
 		show({
 			track: { year: 1999, custom_filename: 'Cut.mkv', episode_number: 4, episode_name: 'Pilot', role: 'episode' }
 		});
-		expect(yearInput().value).toBe('1999');
 		expect(field('Custom filename').value).toBe('Cut.mkv');
 		expect(field('Episode').value).toBe('4');
 		expect(field('Episode name').value).toBe('Pilot');
 	});
 
-	it('seeds empty strings when year, filename, episode number and episode name are null', () => {
+	it('seeds empty strings when filename, episode number and episode name are null', () => {
 		show({
 			track: { year: null, custom_filename: null, episode_number: null, episode_name: null, role: 'episode' }
 		});
-		expect(yearInput().value).toBe('');
 		expect(field('Custom filename').value).toBe('');
 		expect(field('Episode').value).toBe('');
 		expect(field('Episode name').value).toBe('');
@@ -256,29 +253,11 @@ describe('TrackTitleSearch IMDb search', () => {
 // ---- search: text path ------------------------------------------------
 
 describe('TrackTitleSearch text search', () => {
-	it('sends the trimmed query and the trimmed four-digit year to searchMetadata', async () => {
+	it('sends the trimmed query to searchMetadata', async () => {
 		show();
-		await type(yearInput(), ' 2020 ');
 		await runTextSearch([cand()], '  Some Film  ');
 		expect(mockSearch).toHaveBeenCalledTimes(1);
-		expect(mockSearch.mock.calls[0]).toEqual(['Some Film', undefined, undefined, 2020]);
-	});
-
-	it('sends the year seeded from the track', async () => {
-		show({ track: { year: 1999 } });
-		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', undefined, undefined, 1999]);
-	});
-
-	it.each([
-		['blank', ''],
-		['not four digits', '99'],
-		['not a number', 'abcd']
-	])('sends no year when the Year field is %s', async (_n, value) => {
-		show();
-		await type(yearInput(), value);
-		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', undefined, undefined, null]);
+		expect(mockSearch.mock.calls[0]).toEqual(['Some Film']);
 	});
 
 	it('shows "No results found." for no candidates', async () => {
@@ -336,13 +315,12 @@ describe('TrackTitleSearch text search', () => {
 describe('TrackTitleSearch search triggers', () => {
 	it.each([
 		['title', titleInput],
-		['year', yearInput],
 		['IMDb', imdbInputEl]
 	])('Enter in the %s input searches', async (_n, get) => {
 		mockSearch.mockResolvedValue({ candidates: [] } as never);
 		show({ track: { title: 'Seeded' } });
 		await fireEvent.keyDown(get(), { key: 'Enter' });
-		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded', undefined, undefined, null));
+		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded'));
 	});
 
 	it('another key does not search', async () => {
@@ -410,13 +388,11 @@ describe('TrackTitleSearch search triggers', () => {
 // ---- result cards -----------------------------------------------------
 
 describe('TrackTitleSearch result cards', () => {
-	it('shows at most 8 cards', async () => {
+	it('shows every result card', async () => {
 		show();
 		const many = Array.from({ length: 10 }, (_, i) => cand({ title: `R${i}`, year: null }));
 		await runTextSearch(many, 'q');
-		expect(screen.getByText('R7')).toBeInTheDocument();
-		expect(screen.queryByText('R8')).toBeNull();
-		expect(screen.queryByText('R9')).toBeNull();
+		expect(screen.getByText('R9')).toBeInTheDocument();
 	});
 
 	it('titles each card with the year when it has one and without it otherwise', async () => {
@@ -749,5 +725,62 @@ describe('TrackTitleSearch clear override', () => {
 		await fireEvent.click(clearButton());
 		expect(await screen.findByText('Reverted to job title')).toHaveAttribute('data-tone', 'success');
 		expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+	});
+});
+
+describe('TrackTitleSearch load more', () => {
+	afterEach(cleanup);
+	const loadMore = () => screen.queryByRole('button', { name: 'Load more' });
+
+	it('is hidden when the provider has no further page', async () => {
+		show();
+		mockSearch.mockResolvedValue({ candidates: [cand({ title: 'One' })], has_more: false } as never);
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		expect(loadMore()).toBeNull();
+	});
+
+	it('appends the next page without repeating a row, then hides on the last page', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce({
+			candidates: [cand({ title: 'One', provider_id: 'tt1' })],
+			has_more: true
+		} as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		mockSearch.mockResolvedValueOnce({
+			candidates: [cand({ title: 'One again', provider_id: 'tt1' }), cand({ title: 'Two', provider_id: 'tt2' })],
+			has_more: false
+		} as never);
+		await fireEvent.click(loadMore()!);
+		await screen.findByText('Two');
+		expect(screen.queryByText('One again')).toBeNull();
+		expect(mockSearch).toHaveBeenLastCalledWith('q', undefined, undefined, 2);
+		expect(loadMore()).toBeNull();
+	});
+
+	it('shows the loading state while a page is fetching and hides when the query is edited', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One' })], has_more: true } as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		const pending = deferred<{ candidates: MetadataCandidate[]; has_more: boolean }>();
+		mockSearch.mockReturnValueOnce(pending.promise as never);
+		await fireEvent.click(loadMore()!);
+		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();
+		pending.resolve({ candidates: [], has_more: true });
+		await waitFor(() => expect(loadMore()).toBeNull());
+	});
+
+	it('hides when the query is edited', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One' })], has_more: true } as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		await type(titleInput(), 'q2');
+		expect(loadMore()).toBeNull();
 	});
 });

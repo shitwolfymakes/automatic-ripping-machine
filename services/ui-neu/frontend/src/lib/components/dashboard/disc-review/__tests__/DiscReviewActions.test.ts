@@ -54,7 +54,14 @@ function row(state: EpisodeState): EpisodeStatus {
 // A job whose status offers every admin action at once.
 function jobWith(flags: Partial<JobView['actions']>): JobView {
 	return createJob({
-		actions: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: false, ...flags }
+		actions: {
+			can_resolve: false,
+			can_apply: false,
+			can_abandon: false,
+			can_cancel_transcode: false,
+			can_delete: false,
+			...flags
+		}
 	});
 }
 

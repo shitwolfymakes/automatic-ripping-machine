@@ -1030,31 +1030,7 @@ def test_search_candidates_carry_provider_and_facts(signing_key: bytes) -> None:
 
 
 @respx.mock
-def test_search_year_sorts_nearest_first_and_drops_nothing(signing_key: bytes) -> None:
-    shows = [
-        {"show": {"id": 1, "name": "Night Stalker", "premiered": "2005-09-29"}},
-        {"show": {"id": 2, "name": "No Year"}},
-        {"show": {"id": 3, "name": "Kolchak", "premiered": "1974-09-13"}},
-        {"show": {"id": 4, "name": "The Night Stalker", "premiered": "1972-01-11"}},
-        {"show": {"id": 5, "name": "Also 1974", "premiered": "1974-01-01"}},
-    ]
-    route = respx.get("https://api.tvmaze.com/search/shows").mock(return_value=httpx.Response(200, json=shows))
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as c:
-        r = c.get(
-            "/api/metadata/search",
-            params={"title": "night stalker", "type": "tv", "provider": "tvmaze", "year": 1974},
-            headers=_auth(token),
-        )
-    titles = [c["title"] for c in r.json()["candidates"]]
-    assert titles == ["Kolchak", "Also 1974", "The Night Stalker", "Night Stalker", "No Year"]
-    assert "year" not in route.calls.last.request.url.params
-
-
-@respx.mock
-def test_search_without_year_keeps_provider_order(signing_key: bytes) -> None:
+def test_search_keeps_provider_order_not_year_order(signing_key: bytes) -> None:
     respx.get("https://api.tvmaze.com/search/shows").mock(
         return_value=httpx.Response(
             200,
@@ -1069,6 +1045,101 @@ def test_search_without_year_keeps_provider_order(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get(
-            "/api/metadata/search", params={"title": "x", "type": "tv", "provider": "tvmaze"}, headers=_auth(token)
+            "/api/metadata/search",
+            params={"title": "x", "type": "tv", "provider": "tvmaze", "year": 1974},
+            headers=_auth(token),
         )
     assert [c["title"] for c in r.json()["candidates"]] == ["B", "A"]
+
+
+def _search(signing_key: bytes, params: dict[str, object]) -> httpx.Response:
+    db = FakeSession()
+    _seed(db, omdb_api_key="k", tmdb_api_key="k", tvdb_api_key="k")
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        return c.get("/api/metadata/search", params=params, headers=_auth(token))
+
+
+@respx.mock
+def test_search_has_more_false_for_tvmaze_and_it_never_pages(signing_key: bytes) -> None:
+    shows = [{"show": {"id": i, "name": f"S{i}"}} for i in range(12)]
+    route = respx.get("https://api.tvmaze.com/search/shows").mock(return_value=httpx.Response(200, json=shows))
+    r = _search(signing_key, {"title": "s", "type": "tv", "provider": "tvmaze", "page": 2})
+    assert r.json()["has_more"] is False
+    assert "page" not in route.calls.last.request.url.params
+
+
+@respx.mock
+def test_search_omdb_forwards_page_and_reports_has_more(signing_key: bytes) -> None:
+    items = [{"Title": f"M{i}", "Year": "2000", "imdbID": f"tt{i}", "Type": "movie"} for i in range(10)]
+    route = respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(200, json={"Response": "True", "Search": items})
+    )
+    r = _search(signing_key, {"title": "m", "type": "movie", "provider": "omdb", "page": 2})
+    assert route.calls.last.request.url.params["page"] == "2"
+    assert r.json()["has_more"] is True
+    assert len(r.json()["candidates"]) == 10
+
+
+@respx.mock
+def test_search_omdb_short_page_has_no_more(signing_key: bytes) -> None:
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200, json={"Response": "True", "Search": [{"Title": "M", "Year": "2000", "imdbID": "tt1"}]}
+        )
+    )
+    assert _search(signing_key, {"title": "m", "type": "movie", "provider": "omdb"}).json()["has_more"] is False
+
+
+@respx.mock
+def test_search_omdb_past_the_last_page_is_empty_without_more(signing_key: bytes) -> None:
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(200, json={"Response": "False", "Error": "Movie not found!"})
+    )
+    body = _search(signing_key, {"title": "m", "type": "movie", "provider": "omdb", "page": 9}).json()
+    assert body["candidates"] == [] and body["has_more"] is False
+
+
+@respx.mock
+def test_search_tmdb_forwards_page_with_a_full_page_limit(signing_key: bytes) -> None:
+    results = [{"id": i, "title": f"T{i}", "release_date": "2001-01-01"} for i in range(20)]
+    route = respx.get("https://api.themoviedb.org/3/search/movie").mock(
+        return_value=httpx.Response(200, json={"results": results, "total_pages": 5})
+    )
+    respx.get(url__regex=r"https://api\.themoviedb\.org/3/movie/\d+.*").mock(return_value=httpx.Response(200, json={}))
+    body = _search(signing_key, {"title": "t", "type": "movie", "provider": "tmdb", "page": 3}).json()
+    assert route.calls.last.request.url.params["page"] == "3"
+    assert len(body["candidates"]) == 20 and body["has_more"] is True
+    assert [c["title"] for c in body["candidates"]] == [f"T{i}" for i in range(20)]
+
+
+@respx.mock
+def test_search_tvdb_forwards_page_as_an_offset(signing_key: bytes) -> None:
+    respx.post("https://api4.thetvdb.com/v4/login").mock(
+        return_value=httpx.Response(200, json={"data": {"token": "t"}})
+    )
+    data = [{"tvdb_id": str(i), "name": f"S{i}", "year": "2004"} for i in range(10)]
+    route = respx.get("https://api4.thetvdb.com/v4/search").mock(return_value=httpx.Response(200, json={"data": data}))
+    body = _search(signing_key, {"title": "s", "type": "tv", "provider": "tvdb", "page": 3}).json()
+    assert route.calls.last.request.url.params["offset"] == "20"
+    assert body["has_more"] is True
+
+
+def test_search_page_must_be_positive_and_bounded(signing_key: bytes) -> None:
+    for page in (0, 51):
+        assert _search(signing_key, {"title": "x", "provider": "tvmaze", "type": "tv", "page": page}).status_code == 422
+
+
+@respx.mock
+def test_music_search_forwards_page_as_an_offset_and_reports_has_more(signing_key: bytes) -> None:
+    releases = [{"id": f"r{i}", "title": f"Album {i}", "date": "1999"} for i in range(10)]
+    route = respx.get("https://musicbrainz.org/ws/2/release").mock(
+        return_value=httpx.Response(200, json={"releases": releases})
+    )
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        body = c.get("/api/metadata/music/search", params={"query": "album", "page": 3}, headers=_auth(token)).json()
+    assert route.calls.last.request.url.params["offset"] == "20"
+    assert body["has_more"] is True

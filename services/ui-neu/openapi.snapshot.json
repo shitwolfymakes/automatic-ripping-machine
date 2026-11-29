@@ -1696,6 +1696,114 @@
         }
       }
     },
+    "/api/jobs/{job_id}/cancel-transcodes": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Job Transcodes",
+        "description": "Cancel every running or queued transcode task of the job, each the way\n`DELETE /api/transcodes/{id}` does (a running one stops its container; a\nqueued one, dispatcher-held included, is deleted). 409 when none is active.",
+        "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/tracks/{track_id}/cancel-rip": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Track Rip",
+        "description": "Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a\ntitle it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the\ntitle's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.\nAccepted, not done: the returned track is as it stands until the ripper acts.",
+        "operationId": "cancel_track_rip_api_jobs__job_id__tracks__track_id__cancel_rip_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-start-review": {
       "post": {
         "tags": [
@@ -5434,19 +5542,15 @@
             }
           },
           {
-            "name": "year",
+            "name": "page",
             "in": "query",
             "required": false,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "integer"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Year"
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
             }
           }
         ],
@@ -5741,6 +5845,18 @@
                 }
               ],
               "title": "Status"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 50,
+              "minimum": 1,
+              "default": 1,
+              "title": "Page"
             }
           }
         ],
@@ -13906,6 +14022,10 @@
             "type": "boolean",
             "title": "Can Abandon"
           },
+          "can_cancel_transcode": {
+            "type": "boolean",
+            "title": "Can Cancel Transcode"
+          },
           "can_delete": {
             "type": "boolean",
             "title": "Can Delete"
@@ -13916,6 +14036,7 @@
           "can_resolve",
           "can_apply",
           "can_abandon",
+          "can_cancel_transcode",
           "can_delete"
         ],
         "title": "JobActions",
@@ -15882,6 +16003,11 @@
               }
             ],
             "title": "Detail"
+          },
+          "has_more": {
+            "type": "boolean",
+            "title": "Has More",
+            "default": false
           }
         },
         "type": "object",
@@ -20434,7 +20560,8 @@
           "in_progress",
           "done",
           "failed",
-          "skipped"
+          "skipped",
+          "cancelled"
         ],
         "title": "TrackStatus"
       },
@@ -20854,6 +20981,11 @@
               }
             ],
             "title": "Version Name"
+          },
+          "can_cancel_rip": {
+            "type": "boolean",
+            "title": "Can Cancel Rip",
+            "default": false
           }
         },
         "type": "object",
@@ -21174,9 +21306,9 @@
             "type": "number",
             "title": "Percent"
           },
-          "tasks_active": {
+          "tasks_cancellable": {
             "type": "integer",
-            "title": "Tasks Active",
+            "title": "Tasks Cancellable",
             "default": 0
           }
         },
@@ -21189,7 +21321,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued with a GPU\nclaimed): while it is above 0 the job cannot be deleted."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks\nstill in progress or queued (dispatcher-held included): while it is above 0\nthe job offers cancel-transcodes and no delete."
       },
       "TranscodeStatsView": {
         "properties": {

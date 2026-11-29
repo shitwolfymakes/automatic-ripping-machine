@@ -250,8 +250,10 @@ class MusicBrainzClient:
         format: str | None = None,
         country: str | None = None,
         status: str | None = None,
+        page: int = 1,
     ) -> list[MetadataResult]:
-        """Lucene release search for interactive lookup. Returns up to `limit`.
+        """Lucene release search for interactive lookup. Returns up to `limit`
+        results from page `page` (an offset of (page-1)*limit).
         Each present filter is AND-ed into the Lucene query."""
         lucene = _lucene_query(
             query,
@@ -266,7 +268,7 @@ class MusicBrainzClient:
         )
         body = await self._get(
             "/release",
-            params={"query": lucene, "fmt": "json", "limit": limit},
+            params={"query": lucene, "fmt": "json", "limit": limit, "offset": (page - 1) * limit},
         )
         results: list[MetadataResult] = []
         for rel in (body.get("releases") or [])[:limit]:

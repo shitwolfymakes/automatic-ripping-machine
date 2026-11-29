@@ -27,7 +27,7 @@ function isStarted(job: PlanJob): boolean {
 
 /** What the title's tick does: rips and transcodes, only transcodes, or was never ripped. */
 export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): TickMeaning {
-	if (track.status === 'skipped') return 'not-ripped';
+	if (track.status === 'skipped' || track.status === 'cancelled') return 'not-ripped';
 	if (!isStarted(job) && plannedInvocation(job) === 'per_title') return 'rip-and-transcode';
 	return 'transcode-only';
 }
@@ -35,7 +35,7 @@ export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): Tic
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',
-	'not-ripped': 'Not ripped: it was unticked when the rip started'
+	'not-ripped': 'Not ripped: it was unticked or cancelled before it was read'
 };
 
 /** The checkbox's title text. */

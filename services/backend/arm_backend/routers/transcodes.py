@@ -18,8 +18,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
-from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.transcode_apply import reopen_session_application
+from arm_backend.transcode_cancel import cancel_transcode_task
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
@@ -222,43 +222,6 @@ async def delete_transcode(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_task_id: {task_id}")
-
-    if row.status == TranscodeTaskStatus.IN_PROGRESS:
-        dispatcher = getattr(request.app.state, "transcode_dispatcher", None)
-        if dispatcher is None:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="transcode dispatcher unavailable; cannot stop a running task",
-            )
-        # Non-blocking. cancel_running's tail deletes the row + emits
-        # task.deleted; we return 204 right away so the UI updates fast.
-        asyncio.create_task(dispatcher.cancel_running(task_id))
-        return
-
-    # QUEUED or terminal (DONE/FAILED): delete synchronously and emit.
-    application = (
-        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))
-    ).scalar_one_or_none()
-    job_id = application.job_id if application is not None else None
-    track_id = row.source_track_id
-    application_id = row.session_application_id
-
-    # A QUEUED task may already hold a GPU (claimed at spawn, before the
-    # transcoder's /claim); the FK only nulls the claim, so release it.
-    await release_gpu_for_task(db, task_id)
-    await db.delete(row)
-
-    hub = getattr(request.app.state, "ws_hub", None)
-    if hub is not None:
-        await hub.emit(
-            topic="transcode.events",
-            event_type="task.deleted",
-            payload={"task_id": task_id, "session_application_id": application_id},
-            job_id=job_id,
-            track_id=track_id,
-            session=db,
-        )
+    row = await _require_task(db, task_id)
+    await cancel_transcode_task(db, request, row)
     await db.commit()

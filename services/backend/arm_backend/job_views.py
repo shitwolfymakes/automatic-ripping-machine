@@ -1,8 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
-from collections.abc import Collection
 from datetime import UTC, datetime
-from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -12,9 +10,10 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.output_category import output_category
+from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_backend.version_naming import version_names
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -26,7 +25,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.schemas import (
     DiscFingerprintView,
@@ -42,6 +41,10 @@ from arm_common.schemas import (
 from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 
+# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
+_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
 
@@ -53,10 +56,11 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     `Track.index` of the row in `IN_PROGRESS`. The dispatcher transitions
     one track at a time, so at most one is `IN_PROGRESS` per job; if more
     than one ever appeared (e.g. mid-rewrite of the dispatcher) we'd pick
-    the lowest-index one as a sane default. SKIPPED tracks (unticked at Start of a
-    per-title rip, never read) are no rip work: they are left out of the total and the ordinals.
+    the lowest-index one as a sane default. SKIPPED tracks (unticked before a
+    per-title rip reached them, never read) and CANCELLED ones (dropped by the
+    operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status != TrackStatus.SKIPPED), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -119,7 +123,6 @@ def _summarize_transcode_progress(
     tasks: list[TranscodeTask],
     *,
     parked_settled: bool = False,
-    gpu_claimed_task_ids: Collection[str] = frozenset(),
 ) -> TranscodeProgressSummary | None:
     """Roll a job's session_applications (+ their tasks) into one job-level
     transcode state. Returns None when no session has been applied.
@@ -132,9 +135,6 @@ def _summarize_transcode_progress(
     application with no tasks is then not in flight, only parked (its reason
     is shown through `parked_session_ids`), so it is left out of the rollup;
     otherwise a ripped job would read "Transcoding 0/0" forever.
-
-    `gpu_claimed_task_ids`: the tasks a GPU row is claimed by, which
-    `tasks_active` needs to tell a spawned queued task from a held one.
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
@@ -154,8 +154,8 @@ def _summarize_transcode_progress(
     tasks_total = len(tasks)
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
-    tasks_active = sum(
-        1 for t in tasks if transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in gpu_claimed_task_ids)
+    tasks_cancellable = sum(
+        1 for t in tasks if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
     )
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
@@ -176,7 +176,7 @@ def _summarize_transcode_progress(
         tasks_done=tasks_done,
         tasks_failed=tasks_failed,
         percent=round(percent, 1),
-        tasks_active=tasks_active,
+        tasks_cancellable=tasks_cancellable,
     )
 
 
@@ -210,7 +210,6 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
     tracks_by_job = await _tracks_for_ripping(session, jobs)
     job_ids = [j.id for j in jobs]
     sas_by_job, transcode_tasks_by_job = await apps_and_tasks_for(session, job_ids)
-    gpu_claimed = await gpu_claimed_queued_tasks(session, chain.from_iterable(transcode_tasks_by_job.values()))
 
     views: list[JobView] = []
     for j in jobs:
@@ -221,7 +220,6 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
             sas_by_job.get(j.id, []),
             transcode_tasks_by_job.get(j.id, []),
             parked_settled=_parked_apps_are_settled(j),
-            gpu_claimed_task_ids=gpu_claimed,
         )
         view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
         views.append(view)
@@ -255,10 +253,13 @@ def _track_view(
     unrippable: frozenset[str] = frozenset(),
     media_type: MediaType | None = None,
     version_name: str | None = None,
+    job_status: JobStatus | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode
-    task, the review facts of a structure scan (3D, unrippable), its output category and its version name."""
+    task, the review facts of a structure scan (3D, unrippable), its output category, its version name and
+    whether its rip can be cancelled."""
     tv = TrackView.model_validate(track)
+    tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     tv.category = output_category(track, media_type)
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
@@ -306,7 +307,6 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         sas,
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
-        gpu_claimed_task_ids=await gpu_claimed_queued_tasks(session, job_tasks),
     )
     job_view.parked_session_ids = _parked_session_ids(sas)
     latest_task = _latest_task_by_track(job_tasks)
@@ -318,7 +318,9 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     return JobDetailView(
         job=job_view,
         tracks=[
-            _track_view(t, latest_task, stages, stereo_3d, unrippable, job.media_type, version_by_track.get(t.id))
+            _track_view(
+                t, latest_task, stages, stereo_3d, unrippable, job.media_type, version_by_track.get(t.id), job.status
+            )
             for t in tracks
         ],
         titles_read=_titles_read(job),

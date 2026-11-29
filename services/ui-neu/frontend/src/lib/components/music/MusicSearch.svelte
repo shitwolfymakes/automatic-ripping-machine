@@ -6,6 +6,7 @@
 	import { musicReleaseBody } from '$lib/jobs/resolve';
 	import type { MusicSearchOpts } from '$lib/music/search';
 	import { visibleTracksFor, discTotalSeconds, releaseTotalMs, pairTracks, releasePatchBody } from '$lib/music/release';
+	import { appendCandidates } from '$lib/stores/metadata-search.svelte';
 	import { MusicFlipCards } from '$lib/stores/music-flip-cards.svelte';
 	import { MusicReleaseApply } from '$lib/stores/music-release-apply.svelte';
 	import { MusicReleaseFields } from '$lib/stores/music-release-fields.svelte';
@@ -23,6 +24,11 @@
 	let searching = $state(false);
 	let results = $state<MetadataCandidate[]>([]);
 	let searchError = $state<string | null>(null);
+	// The search the listed results came from, for "Load more".
+	let searched = $state<{ q: string; opts: MusicSearchOpts } | null>(null);
+	let hasMore = $state(false);
+	let loadingMore = $state(false);
+	let page = 1;
 
 	let detail = $state<MetadataReleaseDetail | null>(null);
 	let loadingDetail = $state(false);
@@ -48,6 +54,9 @@
 		if (release.applying) return;
 		searching = true;
 		results = [];
+		hasMore = false;
+		page = 1;
+		searched = { q, opts };
 		searchError = null;
 		loadError = null;
 		detail = null;
@@ -55,12 +64,29 @@
 		try {
 			const resp = await searchMusicMetadata(q, opts);
 			results = resp.candidates;
+			hasMore = resp.has_more === true;
 			if (resp.detail) searchError = resp.detail;
 			else if (results.length === 0) searchError = 'No results found.';
 		} catch (e) {
 			searchError = errorMessage(e, 'Search failed');
 		} finally {
 			searching = false;
+		}
+	}
+
+	async function handleLoadMore() {
+		if (!searched || loadingMore) return;
+		loadingMore = true;
+		searchError = null;
+		try {
+			const resp = await searchMusicMetadata(searched.q, searched.opts, page + 1);
+			page += 1;
+			results = appendCandidates(results, resp.candidates);
+			hasMore = resp.has_more === true && resp.candidates.length > 0;
+		} catch (e) {
+			searchError = errorMessage(e, 'Search failed');
+		} finally {
+			loadingMore = false;
 		}
 	}
 
@@ -136,6 +162,11 @@
 				/>
 			{/each}
 		</div>
+		{#if hasMore}
+			<button type="button" class="btn btn-ghost btn-sm" onclick={handleLoadMore} disabled={loadingMore}>
+				{loadingMore ? 'Loading...' : 'Load more'}
+			</button>
+		{/if}
 	{/if}
 
 	<!-- Detail / apply -->

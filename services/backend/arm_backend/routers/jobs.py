@@ -23,17 +23,24 @@ from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import hold_or_release, identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_events import log_job_abandoned, log_titles_retry
+from arm_backend.job_events import (
+    log_job_abandoned,
+    log_job_transcodes_cancelled,
+    log_titles_retry,
+    log_track_rip_cancelled,
+)
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_files import delete_job_files, remove_staging_dir
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
+from arm_backend.transcode_cancel import cancel_transcode_task
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.rip_item_cancel import command_drop, rip_cancellable
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
@@ -53,6 +60,7 @@ from arm_common import (
     MediaType,
     Session,
     TrackStage,
+    TrackStatus,
     TranscodeTaskStatus,
     User,
 )
@@ -76,6 +84,7 @@ from arm_common.schemas import (
     ResolveResponse,
     SessionApplicationView,
     TrackStageView,
+    TrackView,
     TranscodeTaskView,
     WholeDiscRipRequest,
 )
@@ -296,6 +305,72 @@ async def abandon_job(
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
     return job
+
+
+@router.post("/{job_id}/cancel-transcodes", response_model=JobView)
+async def cancel_job_transcodes(
+    job_id: JobIdParam,
+    request: Request,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+) -> JobView:
+    """Cancel every running or queued transcode task of the job, each the way
+    `DELETE /api/transcodes/{id}` does (a running one stops its container; a
+    queued one, dispatcher-held included, is deleted). 409 when none is active."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tasks_by_job = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1]
+    active = [
+        t
+        for t in tasks_by_job.get(job.id, [])
+        if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+    ]
+    if not active:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    for task in active:
+        await cancel_transcode_task(db, request, task)
+    await db.commit()
+    await db.refresh(job)
+    log_job_transcodes_cancelled(job, len(active))
+    return (await job_list_views(db, [job]))[0]
+
+
+@router.post("/{job_id}/tracks/{track_id}/cancel-rip", response_model=TrackView, status_code=status.HTTP_202_ACCEPTED)
+async def cancel_track_rip(
+    job_id: JobIdParam,
+    track_id: TrackIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> TrackView:
+    """Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
+    title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
+    Accepted, not done: the returned track is as it stands until the ripper acts."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    track = next((t for t in tracks if t.id == track_id), None)
+    if track is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown track_id {track_id} for job {job_id}"
+        )
+    if not rip_cancellable(job.status, track.status) or job.drive_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"only a title still to be ripped can be cancelled while the job rips "
+                f"(job {enum_value_str(job.status)}, track {enum_value_str(track.status)})"
+            ),
+        )
+    await command_drop(db, hub, job, track.id, TrackStatus.CANCELLED)
+    await db.commit()
+    log_track_rip_cancelled(job, track, tracks)
+    view = TrackView.model_validate(track)
+    view.can_cancel_rip = True
+    return view
 
 
 @router.post("/{job_id}/rip-start-review", response_model=JobView)

@@ -952,6 +952,7 @@ async def test_a_ripped_titles_done_line_is_debug(caplog) -> None:
     result = RipResult(ok=True, output_path=None, size_bytes=8, duration_seconds=3)
     dr = disc_rip_module.DiscRip.__new__(disc_rip_module.DiscRip)
     dr._kept = set()
+    dr._settled = set()
     dr._backend = _PatchSpy()
     with caplog.at_level(logging.DEBUG, logger="arm_ripper.job_controller"):
         await dr._record_ripped(track, result)
