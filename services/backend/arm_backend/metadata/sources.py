@@ -40,6 +40,7 @@ class OnlineSource(Protocol):
     # key-check route's `_KEY_ATTR` map to it, so the Keys tab cannot end up
     # checking one key while the source reads another.
     requires_key: str | None
+    page_size: int | None
 
     def configured(self, cfg: Config | None) -> str | None:
         """None when usable; otherwise the skip reason (e.g. "no tmdb key")."""
@@ -47,7 +48,9 @@ class OnlineSource(Protocol):
 
     # Capabilities are optional methods; `capability()` finds them. Each takes
     # `cfg` first. Names and signatures:
-    #   search_candidates(cfg, kind, title, limit=10, *, enrich=True) -> list[MetadataResult]
+    #   search_candidates(cfg, kind, title, limit=10, *, enrich=True, page=1) -> list[MetadataResult]
+    #     A source that pages sets `page_size` (rows per page) and takes `page`; the search route pages
+    #     with `limit=page_size` and reports `has_more` when a page comes back full. No `page_size`: one page only.
     #     `enrich=False` skips any per-row detail call the search box wants (TMDb's); automatic
     #     identify scores the bare list and asks for details only for the rows that need them.
     #   lookup_imdb(cfg, imdb_id) -> MetadataResult | None
@@ -55,7 +58,7 @@ class OnlineSource(Protocol):
     #   lookup_disc_id(cfg, disc_id, toc=None) -> MetadataResult | None
     #   lookup_fingerprint(cfg, algo, value) -> MetadataResult | None
     #   search_releases(cfg, query, *, artist, track_count, release_type,
-    #                   format, country, status) -> list[MetadataResult]
+    #                   format, country, status, page=1) -> list[MetadataResult]
 
 
 def capability(source: object, name: str) -> Callable[..., Any] | None:
@@ -73,6 +76,8 @@ class _Adapter:
     id: str
     media_types: frozenset[str] = frozenset()
     requires_key: str | None = None
+    # Rows per search page, or None when the source cannot page (TVmaze).
+    page_size: int | None = None
 
     def __init__(self, http: httpx.AsyncClient) -> None:
         self._http = http
@@ -93,18 +98,27 @@ class TmdbSource(_Adapter):
     id = "tmdb"
     media_types = frozenset({"movie", "tv"})
     requires_key: str | None = "tmdb_api_key"
+    page_size: int | None = 20
 
     def _client(self, cfg: Config) -> TMDBClient:
         return TMDBClient(self._key(cfg), self._http)
 
     async def search_candidates(
-        self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, year: int | None = None
+        self,
+        cfg: Config,
+        kind: Kind,
+        title: str,
+        limit: int = 10,
+        *,
+        enrich: bool = True,
+        year: int | None = None,
+        page: int = 1,
     ) -> list[MetadataResult]:
         """`year` narrows a movie search (TMDb's `year=` filter); a TV search ignores it."""
         client = self._client(cfg)
         if kind == "tv":
-            return await client.search_tv_candidates(title, limit=limit, enrich=enrich)
-        return await client.search_movie_candidates(title, year, limit=limit, enrich=enrich)
+            return await client.search_tv_candidates(title, limit=limit, enrich=enrich, page=page)
+        return await client.search_movie_candidates(title, year, limit=limit, enrich=enrich, page=page)
 
     async def lookup_imdb(self, cfg: Config, imdb_id: str) -> MetadataResult | None:
         return await self._client(cfg).find_by_imdb_id(imdb_id)
@@ -117,14 +131,15 @@ class OmdbSource(_Adapter):
     id = "omdb"
     media_types = frozenset({"movie", "tv"})
     requires_key: str | None = "omdb_api_key"
+    page_size: int | None = 10
 
     def _client(self, cfg: Config) -> OMDBClient:
         return OMDBClient(self._key(cfg), self._http)
 
     async def search_candidates(
-        self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
+        self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, page: int = 1
     ) -> list[MetadataResult]:
-        return await self._client(cfg).search_candidates(title, kind=kind, limit=limit)
+        return await self._client(cfg).search_candidates(title, kind=kind, limit=limit, page=page)
 
     async def lookup_imdb(self, cfg: Config, imdb_id: str) -> MetadataResult | None:
         return await self._client(cfg).lookup_by_imdb_id(imdb_id)
@@ -159,6 +174,7 @@ class TvdbSource(_Adapter):
     id = "tvdb"
     media_types = frozenset({"tv"})
     requires_key: str | None = "tvdb_api_key"
+    page_size: int | None = 10
 
     def __init__(self, http: httpx.AsyncClient) -> None:
         super().__init__(http)
@@ -178,11 +194,11 @@ class TvdbSource(_Adapter):
         return self._cached
 
     async def search_candidates(
-        self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
+        self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, page: int = 1
     ) -> list[MetadataResult]:
         if kind != "tv":
             return []
-        return await self._client(cfg).search_candidates(title, limit=limit)
+        return await self._client(cfg).search_candidates(title, limit=limit, page=page)
 
     async def lookup_imdb(self, cfg: Config | None, imdb_id: str) -> MetadataResult | None:
         return await self._client(cfg).lookup_by_imdb_id(imdb_id)
@@ -194,6 +210,7 @@ class TvdbSource(_Adapter):
 class MusicBrainzSource(_Adapter):
     id = "musicbrainz"
     media_types = frozenset({"music"})
+    page_size: int | None = 10
 
     def _client(self) -> MusicBrainzClient:
         return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._http)
@@ -212,6 +229,7 @@ class MusicBrainzSource(_Adapter):
         format: str | None = None,
         country: str | None = None,
         status: str | None = None,
+        page: int = 1,
     ) -> list[MetadataResult]:
         return await self._client().search_releases(
             query,
@@ -221,6 +239,7 @@ class MusicBrainzSource(_Adapter):
             format=format,
             country=country,
             status=status,
+            page=page,
         )
 
 

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import MusicSearch from '../MusicSearch.svelte';
 import { createJob, createTrack } from '../../../__fixtures__/job';
+import type { MetadataCandidate } from '$lib/types/api.gen';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -520,5 +521,67 @@ describe('guest write-control gating', () => {
 		await fireEvent.click(screen.getByText('Abbey Road'));
 		await waitFor(() => screen.getByText('Come Together'));
 		expect(screen.getByRole('button', { name: 'Apply' })).toBeInTheDocument();
+	});
+});
+
+describe('load more', () => {
+	const album = (id: string, title: string) =>
+		({ title, provider_id: id, kind: 'music', year: 1999 }) as unknown as MetadataCandidate;
+	const open = async () => {
+		renderComponent(MusicSearch, {
+			props: { job: createJob({ id: 'job_1', disc_type: 'cd', title: 'Abbey Road' }), discTracks: [] }
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+	};
+	const loadMore = () => screen.queryByRole('button', { name: 'Load more' });
+
+	it('is hidden when the provider has no further page', async () => {
+		mockSearch.mockResolvedValue({ candidates: [album('r1', 'First')], has_more: false });
+		await open();
+		await screen.findByText('First');
+		expect(loadMore()).toBeNull();
+	});
+
+	it('appends the next page with the same query and options, skipping repeats, then hides', async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
+		await open();
+		await screen.findByText('First');
+		mockSearch.mockResolvedValueOnce({
+			candidates: [album('r1', 'First again'), album('r2', 'Second')],
+			has_more: false
+		});
+		await fireEvent.click(loadMore()!);
+		await screen.findByText('Second');
+		expect(screen.queryByText('First again')).toBeNull();
+		expect(mockSearch.mock.calls[1][0]).toBe(mockSearch.mock.calls[0][0]);
+		expect(mockSearch.mock.calls[1][1]).toEqual(mockSearch.mock.calls[0][1]);
+		expect(mockSearch.mock.calls[1][2]).toBe(2);
+		expect(loadMore()).toBeNull();
+	});
+
+	it('shows the loading state while a page is fetching', async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
+		await open();
+		await screen.findByText('First');
+		let resolve!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+		await fireEvent.click(loadMore()!);
+		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();
+		resolve({ candidates: [], has_more: false });
+		await waitFor(() => expect(loadMore()).toBeNull());
+	});
+
+	it('a new search starts over at page 1', async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
+		await open();
+		await screen.findByText('First');
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r2', 'Second')], has_more: true });
+		await fireEvent.click(loadMore()!);
+		await screen.findByText('Second');
+		mockSearch.mockResolvedValueOnce({ candidates: [album('r9', 'Fresh')], has_more: true });
+		await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
+		await screen.findByText('Fresh');
+		expect(screen.queryByText('First')).toBeNull();
+		expect(mockSearch.mock.calls[2][2]).toBeUndefined();
 	});
 });

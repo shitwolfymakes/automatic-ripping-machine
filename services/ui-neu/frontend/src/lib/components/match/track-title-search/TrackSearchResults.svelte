@@ -4,17 +4,23 @@
 	import PosterImage from '../../shared/PosterImage.svelte';
 
 	interface Props {
-		/** The search's results; the first 8 are drawn. */
+		/** The search's results. */
 		results: MetadataCandidate[];
 		/** A card was clicked. */
 		onselect: (result: MetadataCandidate) => void;
+		/** The provider has a next page for this search. */
+		canLoadMore: boolean;
+		/** The next page is being fetched. */
+		loadingMore: boolean;
+		/** "Load more" was clicked. */
+		onloadmore: () => void;
 	}
 
-	let { results, onselect }: Props = $props();
+	let { results, onselect, canLoadMore, loadingMore, onloadmore }: Props = $props();
 </script>
 
 <div class="flex flex-wrap items-stretch gap-1.5">
-	{#each results.slice(0, 8) as result, i (i)}
+	{#each results as result, i (i)}
 		<button
 			type="button"
 			onclick={() => onselect(result)}
@@ -31,6 +37,11 @@
 		</button>
 	{/each}
 </div>
+{#if canLoadMore}
+	<button type="button" class="btn btn-ghost btn-sm" onclick={onloadmore} disabled={loadingMore}>
+		{loadingMore ? 'Loading...' : 'Load more'}
+	</button>
+{/if}
 
 <style>
 	.track-title-search-result {

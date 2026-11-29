@@ -7,7 +7,12 @@
 	import TrackOutputOptions from './track-title-search/TrackOutputOptions.svelte';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
 	import { isSeriesKind } from '$lib/match/match';
-	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
+	import {
+		MetadataSearch,
+		IMDB_LOOKUP,
+		appendCandidates,
+		type SearchMessages
+	} from '$lib/stores/metadata-search.svelte';
 
 	interface Props {
 		jobId: string;
@@ -23,11 +28,12 @@
 	let { jobId, track, mediaType = null, onapply, onclear, onclose }: Props = $props();
 
 	let query = $state(track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? ''));
-	let yearInput = $state(track.year != null ? String(track.year) : '');
 	let imdbInput = $state('');
-	// The Year field as a search filter: a four-digit year, else none.
-	let parsedSearchYear = $derived(/^\d{4}$/.test(yearInput.trim()) ? Number(yearInput.trim()) : null);
 	const search = new MetadataSearch();
+	// The query the listed results came from; "Load more" pages that search, and
+	// is offered only while the form still matches it.
+	let searchedQuery = $state<string | null>(null);
+	let canLoadMore = $derived(search.hasMore && searchedQuery === query.trim());
 	let results = $state<MetadataCandidate[]>([]);
 
 	let detail = $state<MetadataCandidate | null>(null);
@@ -53,7 +59,7 @@
 		detail = null;
 		results = [];
 		editTitle = query.trim();
-		editYear = yearInput.trim();
+		editYear = track.year != null ? String(track.year) : '';
 		editType = isSeries ? 'series' : 'movie';
 		editPosterUrl = '';
 		editEdition = track.edition ?? '';
@@ -70,6 +76,8 @@
 		const imdb = imdbInput.trim();
 		if (imdb) {
 			results = [];
+			searchedQuery = null;
+			search.reset();
 			detail = null;
 			await search.run(
 				() => fetchMediaDetail(imdb),
@@ -82,10 +90,22 @@
 		}
 		if (!query.trim()) return;
 		detail = null;
+		const q = query.trim();
+		searchedQuery = q;
 		await search.run(
-			() => searchMetadata(query.trim(), undefined, undefined, parsedSearchYear),
+			() => searchMetadata(q),
 			TEXT_SEARCH,
 			(found) => (results = found)
+		);
+	}
+
+	async function handleLoadMore() {
+		const q = searchedQuery;
+		if (q == null) return;
+		await search.loadMore(
+			(page) => searchMetadata(q, undefined, undefined, page),
+			'Search failed',
+			(found) => (results = appendCandidates(results, found))
 		);
 	}
 
@@ -180,13 +200,6 @@
 		/>
 		<input
 			type="text"
-			bind:value={yearInput}
-			onkeydown={handleSearchKeydown}
-			placeholder="Year"
-			class="field-control w-16"
-		/>
-		<input
-			type="text"
 			bind:value={imdbInput}
 			onkeydown={handleSearchKeydown}
 			placeholder="tt..."
@@ -228,7 +241,13 @@
 
 	<!-- Results -->
 	{#if !detail && results.length > 0}
-		<TrackSearchResults {results} onselect={handleSelect} />
+		<TrackSearchResults
+			{results}
+			onselect={handleSelect}
+			{canLoadMore}
+			loadingMore={search.loadingMore}
+			onloadmore={handleLoadMore}
+		/>
 	{/if}
 
 	<!-- Detail / Edit -->
