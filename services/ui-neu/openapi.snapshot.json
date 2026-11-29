@@ -9471,6 +9471,16 @@
             ],
             "title": "Block On Miss"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rip_end_on_completion_message": {
             "anyOf": [
               {
@@ -9894,6 +9904,9 @@
             "type": "boolean",
             "title": "Block On Miss"
           },
+          "rip_method": {
+            "$ref": "#/components/schemas/RipMethod"
+          },
           "rip_end_on_completion_message": {
             "type": "boolean",
             "title": "Rip End On Completion Message"
@@ -10128,6 +10141,7 @@
           "auto_transcode_on_idle",
           "auto_rip_on_insert",
           "block_on_miss",
+          "rip_method",
           "rip_end_on_completion_message",
           "community_keydb_enabled",
           "drive_scan_interval_seconds",
@@ -10788,6 +10802,16 @@
             ],
             "title": "Uhd Capable"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rip_end_on_completion_message": {
             "anyOf": [
               {
@@ -11232,6 +11256,16 @@
               }
             ]
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "uhd_capable": {
             "anyOf": [
               {
@@ -11378,6 +11412,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/DriveMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
               },
               {
                 "type": "null"
@@ -11601,6 +11645,7 @@
           "default_session_id",
           "rip_speed",
           "drive_mode",
+          "rip_method",
           "uhd_capable",
           "rip_end_on_completion_message",
           "prescan_timeout",
@@ -13659,6 +13704,26 @@
             ],
             "title": "Tick One Version"
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rip_invocation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "disc_number": {
             "anyOf": [
               {
@@ -14566,8 +14631,25 @@
               }
             ]
           },
+          "rip_method": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipMethod"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rip_invocation": {
-            "$ref": "#/components/schemas/RipInvocation"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "actions": {
             "$ref": "#/components/schemas/JobActions",
@@ -17478,7 +17560,17 @@
           "per_title"
         ],
         "title": "RipInvocation",
-        "description": "How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title."
+        "description": "How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The\none the job's `RipMethod` chose at Start."
+      },
+      "RipMethod": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "mkv_all",
+          "per_title"
+        ],
+        "title": "RipMethod",
+        "description": "How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."
       },
       "RipPresetCreateRequest": {
         "properties": {
@@ -17749,8 +17841,14 @@
             "title": "Min Length Seconds"
           },
           "rip_invocation": {
-            "$ref": "#/components/schemas/RipInvocation",
-            "default": "mkv_all"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RipInvocation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "end_on_completion_message": {
             "type": "boolean",
@@ -17787,6 +17885,7 @@
           "job_id",
           "rip_preset_id",
           "tracks",
+          "rip_invocation",
           "end_on_completion_message"
         ],
         "title": "RipStartResponse"

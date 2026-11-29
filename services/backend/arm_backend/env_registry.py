@@ -88,7 +88,6 @@ ENV_REGISTRY: dict[str, EnvVarMeta] = {
         "ARM_RIPPER_PROBE_TIMEOUT_SECONDS",
         "ARM_RIPPER_OPTICAL_SR_MAX",
         "ARM_RIPPER_OPTICAL_SG_MAX",
-        "ARM_RIP_INVOCATION",
     ),
     **_group(
         "Transcode",

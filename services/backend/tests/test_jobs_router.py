@@ -18,7 +18,6 @@ from fastapi.testclient import TestClient
 import pytest
 from sqlalchemy.exc import IntegrityError
 
-from arm_backend.config import settings
 from arm_backend.auto_session import ApplySessionOutcome, SessionNotFoundError
 from arm_backend.db import get_session
 from arm_backend.identity.proposals import record_manual_job
@@ -37,6 +36,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     RipInvocation,
+    RipMethod,
     Session,
     SessionApplication,
     SessionApplicationStatus,
@@ -52,6 +52,7 @@ from arm_common import StageStatus, TrackStage
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
+from tests.bd_structure_scans import br3d_structure_scan
 
 
 @pytest.fixture
@@ -145,6 +146,8 @@ def _job(
     title: str | None = "X",
     year: int | None = 2000,
     meta: dict | None = None,
+    rip_method: RipMethod | None = None,
+    rip_invocation: RipInvocation | None = None,
 ) -> Job:
     return Job(
         id=job_id,
@@ -155,6 +158,8 @@ def _job(
         status=status,
         metadata_json=meta if meta is not None else {},
         resumed_from_crash=False,
+        rip_method=rip_method,
+        rip_invocation=rip_invocation,
     )
 
 
@@ -2862,38 +2867,82 @@ def test_abandon_without_delete_raw_keeps_the_staging_dir(
     assert staged.exists()
 
 
-def _start_review_tracks(db: FakeSession) -> tuple[Track, Track]:
-    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW)]
+def _start_review_tracks(db: FakeSession, method: RipMethod, *, tick_second: bool = False) -> tuple[Track, Track, Job]:
+    """A held disc of two eligible titles, the first ticked; `tick_second` ticks both."""
+    scan = {"disc_type": "dvd", "titles": [{"index": i, "duration_seconds": 7200} for i in (1, 2)]}
+    job = _job(status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan}, rip_method=method)
+    db.rows["jobs"] = [job]
     ticked = _track("trk_01JZXR7K3M5Q8N4VWA0000T01", status=TrackStatus.QUEUED)
-    unticked = _track("trk_01JZXR7K3M5Q8N4VWA0000T02", status=TrackStatus.QUEUED, index=2)
-    unticked.excluded = True
-    db.rows["tracks"] = [ticked, unticked]
-    return ticked, unticked
+    second = _track("trk_01JZXR7K3M5Q8N4VWA0000T02", status=TrackStatus.QUEUED, index=2)
+    second.excluded = not tick_second
+    db.rows["tracks"] = [ticked, second]
+    return ticked, second, job
 
 
-def test_rip_start_review_per_title_skips_the_unticked_titles(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "ARM_RIP_INVOCATION", RipInvocation.PER_TITLE)
-    db = FakeSession()
+def _start_review(signing_key: bytes, db: FakeSession) -> Any:
     app, token = _make_app(signing_key, db)
-    ticked, unticked = _start_review_tracks(db)
     with TestClient(app) as client:
-        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review", headers=_auth(token))
+        return client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review", headers=_auth(token))
+
+
+def test_rip_start_review_auto_with_an_unticked_eligible_title_rips_per_title(signing_key: bytes) -> None:
+    db = FakeSession()
+    ticked, unticked, job = _start_review_tracks(db, RipMethod.AUTO)
+    r = _start_review(signing_key, db)
     assert r.status_code == 200
     assert (ticked.status, unticked.status) == (TrackStatus.QUEUED, TrackStatus.SKIPPED)
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+    assert r.json()["rip_invocation"] == "per_title"
 
 
-def test_rip_start_review_mkv_all_keeps_the_unticked_titles_queued(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(settings, "ARM_RIP_INVOCATION", RipInvocation.MKV_ALL)
+def test_rip_start_review_auto_with_every_eligible_title_ticked_rips_the_whole_disc(signing_key: bytes) -> None:
     db = FakeSession()
-    app, token = _make_app(signing_key, db)
-    _, unticked = _start_review_tracks(db)
-    with TestClient(app) as client:
-        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review", headers=_auth(token))
+    _, second, job = _start_review_tracks(db, RipMethod.AUTO, tick_second=True)
+    r = _start_review(signing_key, db)
     assert r.status_code == 200
+    assert second.status == TrackStatus.QUEUED
+    assert job.rip_invocation is RipInvocation.MKV_ALL
+
+
+def test_rip_start_review_always_per_title_skips_the_unticked_titles(signing_key: bytes) -> None:
+    db = FakeSession()
+    ticked, unticked, job = _start_review_tracks(db, RipMethod.PER_TITLE)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert (ticked.status, unticked.status) == (TrackStatus.QUEUED, TrackStatus.SKIPPED)
+    assert job.rip_invocation is RipInvocation.PER_TITLE
+
+
+def test_rip_start_review_always_full_disc_keeps_the_unticked_titles_queued(signing_key: bytes) -> None:
+    db = FakeSession()
+    _, unticked, job = _start_review_tracks(db, RipMethod.MKV_ALL)
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert unticked.status == TrackStatus.QUEUED
+    assert job.rip_invocation is RipInvocation.MKV_ALL
+
+
+def test_rip_start_review_uses_the_method_the_job_took_not_the_current_setting(signing_key: bytes) -> None:
+    """D52: the method is fixed at job creation; a later change to the global setting does not reach a held job."""
+    db = FakeSession()
+    _, unticked, job = _start_review_tracks(db, RipMethod.MKV_ALL)
+    db.rows["config"] = [Config(id=1, rip_method=RipMethod.PER_TITLE)]
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert unticked.status == TrackStatus.QUEUED
+    assert job.rip_method is RipMethod.MKV_ALL
+
+
+def test_rip_start_review_before_makemkvs_titles_arrive_chooses_nothing_yet(signing_key: bytes) -> None:
+    """Start waits for the title map: the invocation stays unset (and nothing is SKIPPED) until the ripper's
+    rip-start, which the 409 holds back until the titles are in, freezes the plan."""
+    db = FakeSession()
+    _, unticked, job = _start_review_tracks(db, RipMethod.AUTO)
+    job.metadata_json = {"scan_result": br3d_structure_scan().model_dump(mode="json")}
+    unticked.source_ref = "00800.mpls:1"
+    r = _start_review(signing_key, db)
+    assert r.status_code == 200
+    assert job.rip_invocation is None
     assert unticked.status == TrackStatus.QUEUED
 
 
@@ -2933,14 +2982,31 @@ def test_ticking_a_track_that_was_read_is_allowed(signing_key: bytes, status: Tr
     assert track.excluded is False
 
 
-def test_job_detail_reports_the_rip_invocation(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(settings, "ARM_RIP_INVOCATION", RipInvocation.PER_TITLE)
+def test_job_detail_reports_the_jobs_rip_method_and_invocation(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["jobs"] = [
+        _job(
+            "job_01JZXR7K3M5Q8N4VWA00000001",
+            status=JobStatus.RIPPED,
+            rip_method=RipMethod.AUTO,
+            rip_invocation=RipInvocation.PER_TITLE,
+        )
+    ]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.json()["job"]["rip_method"] == "auto"
+    assert r.json()["job"]["rip_invocation"] == "per_title"
+
+
+def test_job_detail_of_a_job_that_never_chose_reports_none(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)]
     with TestClient(app) as client:
         r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
-    assert r.json()["job"]["rip_invocation"] == "per_title"
+    assert r.json()["job"]["rip_method"] is None
+    assert r.json()["job"]["rip_invocation"] is None
 
 
 # --- retry_track_stage -------------------------------------------------------

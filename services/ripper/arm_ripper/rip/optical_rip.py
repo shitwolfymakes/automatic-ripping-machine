@@ -377,7 +377,7 @@ async def rip_optical(
 ) -> None:
     """Single-invocation DVD/BD rip with per-title attribution.
 
-    `options.per_title` (`ARM_RIP_INVOCATION=per_title`) instead runs one `mkv … <title>` per ticked (not SKIPPED),
+    `options.per_title` (the job's rip invocation is per_title) instead runs one `mkv … <title>` per ticked (not SKIPPED),
     unsettled eligible title, each into its own folder. `options.keep_3d_refs` names the 3D titles that keep their MVC
     view: per title, each one's run selects MVC video; in one `mkv all` run, any of them does so for the whole run.
     `options.end_on_completion` ends each makemkvcon run once it

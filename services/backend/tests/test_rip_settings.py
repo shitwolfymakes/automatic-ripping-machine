@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from arm_backend.rip_settings import resolve_end_on_completion
-from arm_common import Config, Drive
+from arm_backend.rip_settings import resolve_end_on_completion, resolve_rip_method
+from arm_common import Config, Drive, RipMethod
 
 
 def _drive(value: bool | None) -> Drive:
@@ -38,3 +38,25 @@ def test_a_job_without_a_drive_follows_the_global() -> None:
 def test_no_config_row_reads_as_the_shipped_default_off() -> None:
     assert resolve_end_on_completion(None, None) is False
     assert resolve_end_on_completion(None, _drive(True)) is True
+
+
+@pytest.mark.parametrize(
+    ("global_value", "drive_value", "expected"),
+    [
+        (RipMethod.AUTO, None, RipMethod.AUTO),
+        (RipMethod.MKV_ALL, None, RipMethod.MKV_ALL),
+        (RipMethod.AUTO, RipMethod.PER_TITLE, RipMethod.PER_TITLE),
+        (RipMethod.PER_TITLE, RipMethod.MKV_ALL, RipMethod.MKV_ALL),
+    ],
+)
+def test_the_rip_method_follows_the_drive_override_else_the_global(
+    global_value: RipMethod, drive_value: RipMethod | None, expected: RipMethod
+) -> None:
+    cfg = Config(id=1, rip_method=global_value)
+    drive = Drive(id="drv_x", hostname="h", device_path="/dev/sr0", rip_method=drive_value)
+    assert resolve_rip_method(cfg, drive) is expected
+
+
+def test_the_rip_method_without_a_drive_or_config_reads_as_the_shipped_default_auto() -> None:
+    assert resolve_rip_method(Config(id=1, rip_method=RipMethod.MKV_ALL), None) is RipMethod.MKV_ALL
+    assert resolve_rip_method(None, None) is RipMethod.AUTO

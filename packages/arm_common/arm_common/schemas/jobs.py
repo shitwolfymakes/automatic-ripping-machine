@@ -1,5 +1,4 @@
 from datetime import datetime
-from collections.abc import Callable
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
@@ -14,6 +13,7 @@ from arm_common.enums import (
     JobStatus,
     MediaType,
     RipInvocation,
+    RipMethod,
     SessionApplicationStatus,
     StageStatus,
     TitleClass,
@@ -252,24 +252,6 @@ def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> Job
     )
 
 
-def _mkv_all() -> RipInvocation:
-    return RipInvocation.MKV_ALL
-
-
-_rip_invocation_source: Callable[[], RipInvocation] = _mkv_all
-
-
-def set_rip_invocation_source(source: Callable[[], RipInvocation]) -> None:
-    """Install where every `JobView` reads the install's rip invocation. The backend sets it once, to its
-    `ARM_RIP_INVOCATION` setting, so each JobView it builds (a response, a WebSocket payload) carries the real value."""
-    global _rip_invocation_source
-    _rip_invocation_source = source
-
-
-def _current_rip_invocation() -> RipInvocation:
-    return _rip_invocation_source()
-
-
 class JobView(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
@@ -318,9 +300,11 @@ class JobView(BaseModel):
     # Populated by the jobs list + detail endpoints by aggregating the job's
     # session_applications. None when no session has been applied.
     transcode_progress: TranscodeProgressSummary | None = None
-    # How this install reads a DVD/BD (the ARM_RIP_INVOCATION experiment): per_title rips only the ticked titles,
-    # mkv_all writes every title. Read from the backend's setting when the view is built.
-    rip_invocation: RipInvocation = Field(default_factory=_current_rip_invocation)
+    # How the job reads a DVD/BD: the method it took when it was created, and the invocation Start chose from it and
+    # the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
+    # DVD/BD, and for the invocation before Start.
+    rip_method: RipMethod | None = None
+    rip_invocation: RipInvocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -530,9 +514,9 @@ class RipStartResponse(BaseModel):
     # `overrides_json["min_length_seconds"]`. None means no override.
     # Surfaced here so the ripper doesn't have to read Session state itself.
     min_length_seconds: int | None = None
-    # How this rip reads the disc, on a fresh rip and on every resume (after a
-    # restart, or when the drive drops off the bus and comes back). From backend settings.
-    rip_invocation: RipInvocation = RipInvocation.MKV_ALL
+    # How this rip reads the disc, on a fresh rip and on every resume (after a restart, or when the drive drops off
+    # the bus and comes back): the invocation the job's Start chose, None for a disc that is not a DVD/BD.
+    rip_invocation: RipInvocation | None
     # Whether each makemkvcon run of this rip may be ended once it reports the copy complete and its files are closed.
     # Resolved per request (the drive's override, else the global setting), so a resume sees the current answer.
     end_on_completion_message: bool

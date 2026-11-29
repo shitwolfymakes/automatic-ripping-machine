@@ -13,7 +13,6 @@ from arm_backend.auth import (
     require_service_token,
 )
 from arm_backend.session_drain import after_rip, cancel_parked_applications
-from arm_backend.config import settings
 from arm_backend.crash_recovery import reset_job_for_recovery
 from arm_backend.db import get_session
 from arm_backend.early_staging import stage_finished_track
@@ -34,10 +33,10 @@ from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import preferred_titles, record_preset
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
-from arm_backend.rip_snapshot import skip_unticked
+from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
 from arm_backend.title_map_service import (
     NotAStructureScan,
     keep_3d_refs,
@@ -449,16 +448,6 @@ async def _job_tracks(session: AsyncSession, job_id: str) -> Sequence[Track]:
     )
 
 
-async def _title_length_floor(session: AsyncSession, job: Job) -> int:
-    """The minimum title length the job's scan listed titles with, or the configured one for a scan that did not
-    record it."""
-    recorded = ((job.metadata_json or {}).get("scan_result") or {}).get("min_title_length_seconds")
-    if recorded is not None:
-        return int(recorded)
-    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    return env_min_title_length_seconds() if cfg is None else min_title_length_seconds(cfg)
-
-
 async def _end_on_completion(session: AsyncSession, job: Job) -> bool:
     """The job's end-on-completion setting: its drive's override, else the global. Resolved on every rip-start and
     resume, so turning it off reaches the next resume of a job that misbehaves."""
@@ -482,11 +471,11 @@ async def _rip_start_response(
         rip_preset_id=preset_id,
         tracks=[TrackView.model_validate(t).model_copy(update={"stereo_3d": t.source_ref in stereo}) for t in tracks],
         min_length_seconds=min_length_seconds,
-        rip_invocation=settings.ARM_RIP_INVOCATION,
+        rip_invocation=job.rip_invocation,
         end_on_completion_message=await _end_on_completion(session, job),
         title_numbers=title_numbers(scan, tracks),
         keep_3d_refs=keep_3d_refs(scan, tracks, prefers_3d),
-        min_title_length_seconds=await _title_length_floor(session, job),
+        min_title_length_seconds=await title_length_floor(session, job),
     )
 
 
@@ -637,9 +626,10 @@ async def rip_start(
             # An IDENTIFIED job with tracks is a miss that rips straight away:
             # this request begins its rip. The operator's Start (already RIPPING)
             # announced its own; a countdown release keeps the review hold's.
-            # The countdown's auto-start reaches here without the operator's Start; the skip is idempotent.
+            # The countdown's auto-start reaches here without the operator's Start, and a Start made before
+            # MakeMKV's titles arrived chose nothing; freezing the plan is a no-op once it is chosen.
             begins_rip = job.status == JobStatus.IDENTIFIED
-            await skip_unticked(session, job, settings.ARM_RIP_INVOCATION)
+            await freeze_rip_plan(session, job, min_length_seconds)
             await _ensure_ripping(session, job)
             await session.commit()
             if begins_rip:
@@ -653,7 +643,7 @@ async def rip_start(
         await _begin_rip(session, job, new_tracks)
         # Every DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now,
         # as Start skips the unticked titles of a held disc.
-        await skip_unticked(session, job, settings.ARM_RIP_INVOCATION)
+        await freeze_rip_plan(session, job, min_length_seconds)
         await session.commit()
 
         refreshed = await _job_tracks(session, job.id)
