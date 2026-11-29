@@ -2243,6 +2243,22 @@ async def test_a_removal_reply_still_waiting_frees_the_drive_after_one_report(st
     ]
 
 
+async def test_a_repeat_end_keeps_the_first_end_of_the_wait(stub_scan, stub_eject):
+    """A disc removal ends the wait; a disc-inserted end before the wait wakes neither re-ends it nor turns the
+    removal into a silent give-up, so the backend still hears about the removal."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+    waiter = controller._waiter
+
+    assert waiter.end_parked(report_removal=True) == ["job_test"]
+    assert waiter.end_parked(report_removal=False) == []
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+
+
 async def test_disc_removed_during_a_rip_does_nothing(stub_scan, stub_eject):
     """The rip path owns drive loss mid-rip: no backend call, no cancel."""
     client = FakeClient()
