@@ -2350,6 +2350,89 @@ async def test_the_same_disc_reseated_while_parked_parks_again_on_its_job(stub_s
     again.cancel()
 
 
+# --- inserts from a real drive poller while a job waits to rip ------------------
+
+_RIPPER_ENV = {
+    "ARM_DRIVE_DEV": "/dev/sr0",
+    "ARM_DRIVE_ID": "drv_test",
+    "ARM_BACKEND_URL": "https://backend",
+    "ARM_SERVICE_TOKEN": "tok",
+}
+
+
+@pytest.fixture
+def poller_for(monkeypatch):
+    """Builds a real DrivePoller on /dev/sr0 handing its inserts to a controller, re-arming after 3 NOT_READY polls.
+    The poller reads the ripper settings, which need a drive configured."""
+    for name, value in _RIPPER_ENV.items():
+        if name not in os.environ:
+            monkeypatch.setenv(name, value)
+    from arm_ripper import drive_poller
+    from arm_ripper.drive_handle import DriveHandle
+
+    monkeypatch.setattr(drive_poller.settings, "ARM_NOT_READY_REARM_POLLS", 3)
+
+    def _build(controller: JobController, client: FakeClient):
+        return drive_poller.DrivePoller(controller, DriveHandle("/dev/sr0"), client=client, drive_id="drv_test")
+
+    return _build
+
+
+async def _feed_poller(poller, states: list[DriveState]) -> None:
+    """Feed each reading to the poller's insert path, then let any pipeline it started run up to its next wait."""
+    for state in states:
+        poller._start_rip_on_insert(state)
+    await asyncio.sleep(0.1)
+
+
+async def _parked_poller(poller_for, client: FakeClient) -> tuple[JobController, object, asyncio.Task[None]]:
+    """A controller whose first insert parked at the review gate, the poller feeding it, and the parked pipeline."""
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    poller = poller_for(controller, client)
+    await _feed_poller(poller, [DriveState.DISC_OK])
+    (parked,) = poller._insert_tasks
+    return controller, poller, parked
+
+
+async def test_a_swap_whose_tray_flash_fell_between_polls_ends_the_wait(stub_scan, stub_eject, poller_for):
+    """A real eject and reinsert can read only NOT_READY between two DISC_OK readings (the ~2 s TRAY_OPEN flash
+    landed between polls): the parked wait ends and the disc now seated is identified and run."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    _controller, poller, parked = await _parked_poller(poller_for, client)
+
+    client.identify_responses.append(_job_with_id("job_new", JobStatus.IDENTIFIED))
+    await _feed_poller(poller, [DriveState.NOT_READY] * 4 + [DriveState.DISC_OK])
+
+    assert parked.done() and not parked.cancelled()
+    assert len(client.identify_calls) == 2
+    assert client.rip_start_calls == ["job_new"]
+    assert client.disc_removed_calls == []
+
+
+@pytest.mark.parametrize("not_ready_polls", [3, 7, 14])
+async def test_a_long_spin_up_while_parked_parks_again_on_the_same_job(
+    stub_scan, stub_eject, poller_for, not_ready_polls
+):
+    """A held disc spinning up reads NOT_READY long enough to re-arm the insert detector: the parked wait ends,
+    the disc is identified once more, and with the backend handing back the same job the ripper parks on it again
+    without starting a rip or reporting a removal."""
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    controller, poller, parked = await _parked_poller(poller_for, client)
+
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    await _feed_poller(poller, [DriveState.NOT_READY] * not_ready_polls + [DriveState.DISC_OK])
+
+    assert parked.done() and not parked.cancelled()
+    assert len(client.identify_calls) == 2
+    (again,) = poller._insert_tasks
+    assert not again.done()
+    assert not controller.is_idle()
+    assert client.rip_start_calls == []
+    assert client.disc_removed_calls == []
+    again.cancel()
+
+
 async def test_a_job_parked_again_after_a_failed_removal_report_waits(stub_scan, stub_eject):
     """The removal mark is per wait: the same job parked again later (same disc
     back in) waits normally instead of ending on the old mark."""
