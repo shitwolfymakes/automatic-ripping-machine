@@ -1,6 +1,7 @@
 """Failing a job with a reason the operator can read."""
 
 import logging
+import re
 from datetime import datetime, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -42,8 +43,20 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
 }
 
 
+_PROBE_LIMIT_SECONDS = re.compile(r"exceeded (\d+(?:\.\d+)?)s")
+
+
+def _probe_timeout_text(failure: ScanFailure) -> str:
+    """Pure: the probe time-limit sentence, naming the limit in minutes when the detail carries it in seconds."""
+    match = _PROBE_LIMIT_SECONDS.search(failure.detail)
+    limit = f"longer than {round(float(match.group(1)) / 60)} minutes" if match else "too long"
+    return f"Reading the disc took {limit}; ARM stopped. Eject, check the disc and insert it again."
+
+
 def scan_failure_text(failure: ScanFailure) -> str:
     """Pure: the sentence that tells the operator why the scan failed and what to try."""
+    if failure.reason is ScanFailureReason.PROBE_TIMEOUT:
+        return _probe_timeout_text(failure)
     return _FAILURE_TEXT[failure.reason]
 
 

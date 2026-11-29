@@ -12,6 +12,7 @@ import logging
 import httpx
 
 from arm_common import ScanFailureReason
+from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
 from arm_common.schemas import ScanFailure, TitlesReport
 from arm_ripper.backend_retry import BackendRetry
 from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError, scan_titles
@@ -21,11 +22,20 @@ logger = logging.getLogger("arm_ripper.titles_read")
 NO_TITLES_FAILURE = "MakeMKV listed no titles on this disc"
 
 
+def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
+    """The failure of a disc probe (scan or title read) that ran past its overall limit."""
+    return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
+
+
 class TitlesRead:
     """One background title read per job: started after identify, awaited before the rip."""
 
-    def __init__(self, backend: BackendRetry) -> None:
+    def __init__(
+        self, backend: BackendRetry, probe_timeout_seconds: float = float(DEFAULT_PROBE_TIMEOUT_SECONDS)
+    ) -> None:
         self._backend = backend
+        # The most time one read may take in all, on top of the scan ceiling and idle limit it runs with.
+        self._probe_timeout_seconds = probe_timeout_seconds
         self._tasks: dict[str, asyncio.Task[bool]] = {}
 
     def start(
@@ -71,8 +81,20 @@ class TitlesRead:
             return False
         return report.failure is None
 
-    @staticmethod
     async def _report(
+        self, device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float
+    ) -> TitlesReport:
+        """What the read found, or why it failed; a read still going at the probe limit is stopped (makemkvcon
+        killed) and reported as a probe timeout, which nothing retries on its own."""
+        try:
+            async with asyncio.timeout(self._probe_timeout_seconds):
+                return await self._read_report(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
+        except TimeoutError:
+            logger.warning("makemkv title read exceeded the probe limit device=%s", device_path)
+            return TitlesReport(failure=probe_timeout_failure(self._probe_timeout_seconds))
+
+    @staticmethod
+    async def _read_report(
         device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float
     ) -> TitlesReport:
         try:
