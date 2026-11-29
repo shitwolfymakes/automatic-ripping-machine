@@ -1,8 +1,7 @@
-"""The shared job-abandon transition: status -> ABANDONED, its parked
-session applications cancelled, plus the WS events, used by `routers/jobs.py` `abandon_job`, `iso_rips.cancel_iso_rip`
-the ripper's `recovery-abandon` and `disc-removed` endpoints and identify's replaced-disc cleanup so the callers
-never drift apart. Neither commits here — each caller
-owns its own commit point.
+"""The shared job-abandon transition: status -> ABANDONED, its parked session applications cancelled, plus the WS
+events. `routers/jobs.py` `abandon_job`, `iso_rips.cancel_iso_rip`, the ripper's `recovery-abandon` and
+`disc-removed` endpoints and identify's replaced-disc cleanup all abandon through it, so they never drift apart.
+Nothing in this module commits: each caller owns its commit point.
 """
 
 from __future__ import annotations
