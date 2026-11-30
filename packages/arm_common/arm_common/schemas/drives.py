@@ -67,10 +67,11 @@ class DriveView(BaseModel):
     source_path: str | None = None
 
 
-# The MakeMKV scan (`makemkvcon info`) timeout a drive uses unless it sets its
-# own. Large UHD discs (40+ titles) can need longer; a timeout leaves the disc
-# unscanned.
-DEFAULT_SCAN_TIMEOUT_SECONDS = 300
+# The MakeMKV scan (`makemkvcon info`) ceiling a drive uses unless it sets its
+# own: the scan never runs longer than this, and stops sooner once makemkvcon
+# goes quiet (SCAN_IDLE_TIMEOUT_SECONDS in the ripper). Large UHD discs (40+
+# titles) can need longer; a timeout leaves the disc unscanned.
+DEFAULT_SCAN_TIMEOUT_SECONDS = 1200
 SCAN_TIMEOUT_MIN_SECONDS = 30
 SCAN_TIMEOUT_MAX_SECONDS = 3600
 

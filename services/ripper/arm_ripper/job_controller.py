@@ -18,7 +18,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_ripper.makemkv_minlength import DEFAULT_MIN_TITLE_LENGTH_SECONDS
 from arm_ripper.ripper_config import ripper_config_or_none
-from arm_ripper.scan.makemkv import SCAN_TIMEOUT_SECONDS
+from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
 from arm_ripper.resolution_wait import IDENTIFY_WAIT, RESOLUTION_TIMEOUT_UNSET, REVIEW_WAIT, ResolutionWaiter, WaitSpec
 from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_tool
 from arm_ripper.rip_events import disc_type_label, rip_started_message
@@ -352,10 +352,10 @@ class JobController:
         and the default timeout when the config can't be read."""
         fallback = self._default_min_length_seconds
         cfg = await ripper_config_or_none(
-            self._client, "scan settings lookup", f"using {fallback}s minimum and {SCAN_TIMEOUT_SECONDS:.0f}s timeout"
+            self._client, "scan settings lookup", f"using {fallback}s minimum and {SCAN_MAX_SECONDS:.0f}s timeout"
         )
         if cfg is None:
-            return fallback, SCAN_TIMEOUT_SECONDS
+            return fallback, SCAN_MAX_SECONDS
         return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds)
 
     async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
