@@ -61,29 +61,32 @@ async function type(el: HTMLElement, value: string) {
 	await fireEvent.input(el, { target: { value } });
 }
 
-const saveButton = () => screen.getByRole('button', { name: /^(Save options|Saving\.\.\.)$/ }) as HTMLButtonElement;
 const clearButton = () =>
 	screen.getByRole('button', { name: /^(Clear Override|Clearing\.\.\.)$/ }) as HTMLButtonElement;
 
 // ---- seeding ----------------------------------------------------------
 
+const manual = () => fireEvent.click(screen.getByRole('radio', { name: 'Manual' }));
+
 describe('TrackTitleSearch seeding', () => {
-	it('seeds the custom filename, episode number and episode name', () => {
-		show({
-			track: { year: 1999, custom_filename: 'Cut.mkv', episode_number: 4, episode_name: 'Pilot', role: 'episode' }
-		});
-		expect(field('Custom filename').value).toBe('Cut.mkv');
+	it('seeds the episode number and episode name', async () => {
+		show({ track: { year: 1999, episode_number: 4, episode_name: 'Pilot', role: 'episode' } });
+		await manual();
 		expect(field('Episode').value).toBe('4');
 		expect(field('Episode name').value).toBe('Pilot');
 	});
 
-	it('seeds empty strings when filename, episode number and episode name are null', () => {
-		show({
-			track: { year: null, custom_filename: null, episode_number: null, episode_name: null, role: 'episode' }
-		});
-		expect(field('Custom filename').value).toBe('');
+	it('seeds empty strings when the episode number and episode name are null', async () => {
+		show({ track: { year: null, episode_number: null, episode_name: null, role: 'episode' } });
+		await manual();
 		expect(field('Episode').value).toBe('');
 		expect(field('Episode name').value).toBe('');
+	});
+
+	it('has no custom filename field: the Filename cell edits it', async () => {
+		show({ track: { role: 'episode' } });
+		await manual();
+		expect(screen.queryByLabelText('Custom filename')).toBeNull();
 	});
 
 	it.each([
@@ -91,8 +94,9 @@ describe('TrackTitleSearch seeding', () => {
 		['shows', { role: null }, 'tv' as MediaType | null, true],
 		['hides', { role: 'main' as const }, 'tv' as MediaType | null, false],
 		['hides', { role: null }, null, false]
-	])('%s the episode inputs for role %j on media type %s', (_w, track, mediaType, visible) => {
+	])('%s the episode inputs for role %j on media type %s', async (_w, track, mediaType, visible) => {
 		show({ track, mediaType });
+		await manual();
 		expect(screen.queryByLabelText('Episode') !== null).toBe(visible);
 		expect(screen.queryByLabelText('Episode name') !== null).toBe(visible);
 	});
@@ -120,87 +124,55 @@ describe('TrackTitleSearch header', () => {
 		cleanup();
 		const onclose = vi.fn();
 		show({ onclose });
-		await fireEvent.click(screen.getByTitle('Close'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
 		expect(onclose).toHaveBeenCalledTimes(1);
 	});
 });
 
-// ---- save options -----------------------------------------------------
+// ---- episode fields ---------------------------------------------------
 
-describe('TrackTitleSearch save options', () => {
-	it('sends the trimmed custom filename, or null when blank, and no episode keys on a non-series track', async () => {
-		show({ track: { id: 'trk_2', role: 'main' } });
-		await type(field('Custom filename'), '  Cut.mkv  ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual(['job_1', 'trk_2', { custom_filename: 'Cut.mkv' }]);
-		await type(field('Custom filename'), '   ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(2));
-		expect(mockUpdateTrack.mock.calls[1]).toStrictEqual(['job_1', 'trk_2', { custom_filename: null }]);
-	});
+describe('TrackTitleSearch episode fields', () => {
+	const apply = () => fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 
-	it('sends the episode number and trimmed episode name on a series track', async () => {
-		show({ track: { id: 'trk_2', role: 'episode' } });
-		await type(field('Custom filename'), 'F');
+	it("sends the episode number and trimmed episode name with a series track's title", async () => {
+		show({ track: { id: 'trk_2', role: 'episode', title: 'Show' } });
+		await manual();
 		await type(field('Episode'), ' 4 ');
 		await type(field('Episode name'), '  The One  ');
-		await fireEvent.click(saveButton());
+		await apply();
 		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual([
-			'job_1',
-			'trk_2',
-			{ custom_filename: 'F', episode_number: 4, episode_name: 'The One' }
-		]);
+		expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ episode_number: 4, episode_name: 'The One' });
 	});
 
 	it.each([
 		['blank', ''],
 		['not a number', 'abc']
 	])('sends a null episode number and episode name when they are %s', async (_n, value) => {
-		show({ track: { id: 'trk_2', role: 'episode' } });
+		show({ track: { id: 'trk_2', role: 'episode', title: 'Show' } });
+		await manual();
 		await type(field('Episode'), value);
 		await type(field('Episode name'), '   ');
-		await fireEvent.click(saveButton());
+		await apply();
 		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual([
-			'job_1',
-			'trk_2',
-			{ custom_filename: null, episode_number: null, episode_name: null }
-		]);
+		expect(mockUpdateTrack.mock.calls[0][2]).toMatchObject({ episode_number: null, episode_name: null });
 	});
 
-	it('shows "Saving..." and disables the button while pending', async () => {
-		show();
-		const d = deferred();
-		mockUpdateTrack.mockReturnValue(d.promise as never);
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(saveButton()).toHaveTextContent('Saving...'));
-		expect(saveButton()).toBeDisabled();
-		d.resolve();
-		await waitFor(() => expect(saveButton()).toHaveTextContent('Save options'));
+	it('sends no episode keys on a non-series track', async () => {
+		show({ track: { id: 'trk_2', role: 'main', title: 'Film' } });
+		await manual();
+		await apply();
+		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
+		expect(Object.keys(mockUpdateTrack.mock.calls[0][2])).not.toContain('episode_number');
+		expect(Object.keys(mockUpdateTrack.mock.calls[0][2])).not.toContain('episode_name');
 	});
 
-	it('shows the outcome line', async () => {
+	it('shows the failure and does not call onapply', async () => {
 		const onapply = vi.fn();
-		show({ onapply });
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('Track options saved')).toHaveAttribute('data-tone', 'success');
-		expect(onapply).toHaveBeenCalledTimes(1);
-		mockUpdateTrack.mockRejectedValue(new Error('save failure'));
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('save failure')).toHaveAttribute('data-tone', 'error');
-	});
-
-	it.each([
-		['the Error message', new Error('save broke'), 'save broke'],
-		['"Save failed" for a non-Error', 'boom', 'Save failed']
-	])('shows %s on failure and does not call onapply', async (_n, err, shown) => {
-		const onapply = vi.fn();
-		show({ onapply });
-		mockUpdateTrack.mockRejectedValue(err);
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText(shown)).toBeInTheDocument();
+		show({ track: { title: 'Film' }, onapply });
+		await manual();
+		mockUpdateTrack.mockRejectedValue(new Error('save broke'));
+		await apply();
+		expect(await screen.findByText('save broke')).toHaveAttribute('data-tone', 'error');
 		expect(onapply).not.toHaveBeenCalled();
 	});
 });

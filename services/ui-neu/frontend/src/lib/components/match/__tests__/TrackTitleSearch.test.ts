@@ -10,6 +10,12 @@ vi.mock('$lib/stores/auth', async () => {
 	return { role: { subscribe: _role.subscribe }, isAdmin: derived(_role, (r) => r === 'admin') };
 });
 
+vi.mock('$lib/stores/config', async () => {
+	const { writable } = await import('svelte/store');
+	const keyed = writable({ tmdb: true, omdb: true, tvdb: true });
+	return { searchProviders: writable({ movie: 'omdb', tv: 'tmdb' }), keyedSources: { subscribe: keyed.subscribe } };
+});
+
 vi.mock('$lib/api/jobs', () => ({
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
@@ -38,6 +44,7 @@ const mode = (name: 'Match' | 'Manual') => screen.getByRole('radio', { name });
 
 async function search(candidates: MetadataCandidate[]) {
 	mockSearchMetadata.mockResolvedValue({ candidates });
+	await type(screen.getByRole('textbox', { name: 'Title' }), 'query');
 	await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 	await screen.findByRole('button', { name: 'Use this match' });
 }
@@ -53,16 +60,27 @@ describe('TrackTitleSearch', () => {
 			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ title: 'Track Title' }) } });
 			expect(mode('Match')).toHaveAttribute('aria-checked', 'true');
 			expect(mode('Manual')).toHaveAttribute('aria-checked', 'false');
-			expect(screen.getByDisplayValue('Track Title')).toBeInTheDocument();
+			expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('');
 			expect(screen.getByPlaceholderText('IMDb ID (tt...)')).toBeInTheDocument();
 			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
 		});
 
-		it('seeds the title box from the source file when the track has no title', () => {
+		it('starts the search box empty, whatever the track is called, and searches nothing on open', () => {
 			renderComponent(TrackTitleSearch, {
 				props: { jobId: 'job_1', track: createTrack({ title: null, source_ref: 'title_02.mkv' }) }
 			});
-			expect(screen.getByDisplayValue('title_02')).toBeInTheDocument();
+			expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('');
+			expect(screen.queryByDisplayValue('title_02')).toBeNull();
+			expect(mockSearchMetadata).not.toHaveBeenCalled();
+			expect(screen.getByRole('button', { name: 'Search' })).toBeDisabled();
+		});
+
+		it('names the selected provider in the search box and follows a change', async () => {
+			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ title: 'Track Title' }) } });
+			const box = screen.getByRole('textbox', { name: 'Title' });
+			expect(box).toHaveAttribute('placeholder', 'Type here to search OMDb');
+			await fireEvent.change(screen.getByRole('combobox', { name: 'Search with' }), { target: { value: 'tmdb' } });
+			expect(box).toHaveAttribute('placeholder', 'Type here to search TMDb');
 		});
 
 		it('Manual swaps the search for the title fields and Match swaps it back', async () => {
@@ -93,8 +111,8 @@ describe('TrackTitleSearch', () => {
 		it('searches with the track kind and shows the standard results panel', async () => {
 			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack({ role: 'episode' }) } });
 			await search([createCandidate({ title: 'Found' })]);
-			expect(mockSearchMetadata.mock.calls[0].slice(0, 2)).toEqual(['t00', 'tv']);
-			expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+			expect(mockSearchMetadata.mock.calls[0].slice(0, 2)).toEqual(['query', 'tv']);
+			expect(screen.getByText(/1 result for/i)).toBeInTheDocument();
 			expect(screen.getAllByText('Found').length).toBeGreaterThan(0);
 		});
 
@@ -154,13 +172,14 @@ describe('TrackTitleSearch', () => {
 		it('keeps Load more from the shared panel', async () => {
 			renderComponent(TrackTitleSearch, { props: { jobId: 'job_1', track: createTrack() } });
 			mockSearchMetadata.mockResolvedValueOnce({ candidates: [createCandidate({ title: 'One' })], has_more: true });
+			await type(screen.getByRole('textbox', { name: 'Title' }), 'query');
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			mockSearchMetadata.mockResolvedValueOnce({
 				candidates: [createCandidate({ title: 'Two', provider_id: 'tt2' })],
 				has_more: false
 			});
 			await fireEvent.click(await screen.findByRole('button', { name: 'Load more' }));
-			await waitFor(() => expect(screen.getByText('2 RESULTS')).toBeInTheDocument());
+			await waitFor(() => expect(screen.getByText(/2 results for/i)).toBeInTheDocument());
 			expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
 		});
 	});
@@ -195,6 +214,20 @@ describe('TrackTitleSearch', () => {
 			await fireEvent.click(mode('Manual'));
 			await type(screen.getByLabelText('Title'), '   ');
 			expect(screen.getByRole('button', { name: 'Apply' })).toBeDisabled();
+			expect(screen.getByText('Add a title to apply.')).toBeInTheDocument();
+			await type(screen.getByLabelText('Title'), 'Typed');
+			expect(screen.getByRole('button', { name: 'Apply' })).toBeEnabled();
+			expect(screen.queryByText('Add a title to apply.')).toBeNull();
+		});
+
+		it('explains the edition in Manual', async () => {
+			renderComponent(TrackTitleSearch, {
+				props: { jobId: 'job_3', track: createTrack({ title: 'Mine' }) }
+			});
+			await fireEvent.click(mode('Manual'));
+			expect(screen.getByLabelText('Edition')).toHaveAccessibleDescription(
+				'Names this version of the film in the rows and in output file names.'
+			);
 		});
 	});
 });

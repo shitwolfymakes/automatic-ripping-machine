@@ -573,7 +573,7 @@ describe('TitleSearch', () => {
 			});
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb');
-			expect(await screen.findByText('1 RESULT')).toBeInTheDocument();
+			expect(await screen.findByText(/1 result for/i)).toBeInTheDocument();
 			expect(screen.getByRole('heading', { name: 'Kolchak: The Night Stalker' })).toBeInTheDocument();
 		});
 
@@ -658,8 +658,8 @@ describe('TitleSearch', () => {
 				props: { job: createJob({ status: 'awaiting_user_id', title: 'Kolchak', media_type: 'tv' }) }
 			});
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Close results' }));
+			expect(screen.queryByText(/1 result for/i)).toBeNull();
 		});
 	});
 

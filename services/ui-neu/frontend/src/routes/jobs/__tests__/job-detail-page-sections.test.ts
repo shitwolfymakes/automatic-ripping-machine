@@ -1325,6 +1325,7 @@ describe('tracks table', () => {
 			loadJobPage();
 			await screen.findByText('Tracks (1)');
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalled());

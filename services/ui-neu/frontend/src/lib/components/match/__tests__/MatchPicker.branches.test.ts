@@ -57,7 +57,7 @@ describe('MatchPicker empty list', () => {
 
 	it('shows 0 RESULTS, no detail pane and fetches nothing', () => {
 		renderComponent(MatchPicker, { props: props({ results: [] }) });
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/0 results for/i)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).not.toHaveBeenCalled();
@@ -70,7 +70,7 @@ describe('MatchPicker empty list', () => {
 		expect(mockDetails).toHaveBeenCalledTimes(1);
 		await rerender(props({ results: [] }));
 		await settle();
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/0 results for/i)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).toHaveBeenCalledTimes(1);

@@ -315,10 +315,10 @@ describe('VersionSetChoice edition names', () => {
 		const tracks = three().map((t) => ({ ...t, excluded: false }));
 		const onrefresh = show(tracks);
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
-		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
+		const edits = screen.getAllByRole('button', { name: 'Edit edition name' });
 		expect(edits).toHaveLength(3);
 		await fireEvent.click(edits[0]);
-		const input = screen.getByRole('textbox', { name: 'Edition name' });
+		const input = screen.getByRole('textbox', { name: 'edition name' });
 		await fireEvent.input(input, { target: { value: 'Theatrical' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(onrefresh).toHaveBeenCalled());

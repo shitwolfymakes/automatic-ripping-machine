@@ -158,7 +158,7 @@ describe('TitleSearch branches', () => {
 			await screen.findByRole('heading', { name: 'Found' });
 			await second.rerender({ job: resolvable({ media_type: 'tv' }) });
 			expect(screen.queryByRole('heading', { name: 'Found' })).toBeNull();
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			expect(screen.queryByText(/1 result for /i)).toBeNull();
 		});
 
 		it('sends undefined when the Settings default is not among the type sources', async () => {
@@ -192,7 +192,7 @@ describe('TitleSearch branches', () => {
 			expect(await screen.findByRole('heading', { name: 'First' })).toBeInTheDocument();
 			expect(mockFetchDetail).toHaveBeenCalledWith('tt0133093');
 			expect(mockSearch).not.toHaveBeenCalled();
-			expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+			expect(screen.getByText(/1 result for /i)).toBeInTheDocument();
 			expect(screen.queryByText('Second')).toBeNull();
 		});
 
@@ -278,7 +278,7 @@ describe('TitleSearch branches', () => {
 			mockSearch.mockReturnValueOnce(new Promise(() => {}));
 			await search();
 			expect(screen.queryByRole('heading', { name: 'Old' })).toBeNull();
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			expect(screen.queryByText(/1 result for /i)).toBeNull();
 		});
 
 		it('a new search clears the previous error line before the answer lands', async () => {
@@ -737,7 +737,7 @@ describe('TitleSearch load more', () => {
 			has_more: false
 		});
 		await fireEvent.click(loadMore()!);
-		await waitFor(() => expect(screen.getByText('3 RESULTS')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/3 results for/i)).toBeInTheDocument());
 		expect(mockSearch).toHaveBeenLastCalledWith('Q', 'movie', 'omdb', 2);
 		expect(loadMore()).toBeNull();
 	});

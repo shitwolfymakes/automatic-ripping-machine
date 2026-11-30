@@ -3,12 +3,11 @@
 	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
-	import { trackTitleBody } from '$lib/jobs/track-edit';
+	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
 	import { clearTrackTitle, updateTrack } from '$lib/api/jobs';
 	import { isAdmin } from '$lib/stores/auth';
 	import { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
 	import type { TitleApplyValues } from '$lib/jobs/resolve';
-	import TrackOutputOptions from './track-title-search/TrackOutputOptions.svelte';
 	import TitleSearchPanel from './TitleSearchPanel.svelte';
 	import EditBeforeUsing from './EditBeforeUsing.svelte';
 	import TitleEditFields from './TitleEditFields.svelte';
@@ -43,6 +42,8 @@
 	// fields as the disc's, plus the track's edition.
 	const draft = new TitleEditDraft();
 	let editEdition = $state(track.edition ?? '');
+	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
+	let editEpisodeName = $state(track.episode_name ?? '');
 
 	function openManual() {
 		draft.title = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
@@ -65,17 +66,16 @@
 		applying = true;
 		feedback = null;
 		try {
-			await updateTrack(
-				jobId,
-				track.id,
-				trackTitleBody({
+			await updateTrack(jobId, track.id, {
+				...trackTitleBody({
 					title: v.title,
 					year: v.year,
 					type: v.isSeries ? 'series' : 'movie',
 					posterUrl: v.poster ?? '',
 					edition: editEdition
-				})
-			);
+				}),
+				...(isSeries && trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
+			});
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -114,7 +114,7 @@
 	}
 </script>
 
-<div class="stack-sm stack panel-section">
+<div class="stack-sm stack">
 	<div class="flex items-center justify-between">
 		<h5 class="eyebrow">
 			Track {track.index} Title Override
@@ -131,21 +131,20 @@
 				</button>
 			{/if}
 			{#if onclose}
-				<button type="button" onclick={onclose} title="Close" class="btn btn-icon">
+				<button type="button" onclick={onclose} title="Close" aria-label="Close" class="btn btn-icon">
 					<Glyph name="x" class="h-4 w-4" />
 				</button>
 			{/if}
 		</div>
 	</div>
 
-	<div>
-		<SegmentedSwitch label="Title" name="Title source" options={MODES} value={mode} onchoose={chooseMode} />
-	</div>
+	<div>{@render modeSwitch()}</div>
 
 	{#if mode === 'match'}
 		<TitleSearchPanel
 			searchType={isSeries ? 'tv' : 'movie'}
-			initialQuery={track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '')}
+			initialQuery=""
+			providerPlaceholder
 			canUse={$isAdmin}
 			useLabel="Use this match"
 			{applying}
@@ -176,23 +175,46 @@
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
+				{#if !draft.title.trim()}
+					<span class="field-help">Add a title to apply.</span>
+				{/if}
 			</div>
 		</div>
 	{/if}
-
-	<!-- Track output options: custom filename + (series) episode -->
-	<TrackOutputOptions {jobId} {track} {isSeries} onfeedback={(f) => (feedback = f)} onsaved={() => onapply?.()} />
 
 	{#if feedback}
 		<p class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</p>
 	{/if}
 </div>
 
+{#snippet modeSwitch()}
+	<SegmentedSwitch label="Title" name="Title source" options={MODES} value={mode} onchoose={chooseMode} />
+{/snippet}
+
+{#snippet episodeFields()}
+	{#if isSeries}
+		<label class="field">
+			<span class="field-label">Episode</span>
+			<input type="text" bind:value={editEpisodeNum} placeholder="Episode #" />
+		</label>
+		<label class="field">
+			<span class="field-label">Episode name</span>
+			<input type="text" bind:value={editEpisodeName} placeholder="Episode name" />
+		</label>
+	{/if}
+{/snippet}
+
 {#snippet editionField()}
-	<label class="field sm:col-span-2">
-		<span class="field-label">Edition</span>
-		<input type="text" bind:value={editEdition} />
-	</label>
+	<div class="field sm:col-span-2">
+		<label class="field">
+			<span class="field-label">Edition</span>
+			<input type="text" bind:value={editEdition} aria-describedby="edition-help-{track.id}" />
+		</label>
+		<span id="edition-help-{track.id}" class="field-help"
+			>Names this version of the film in the rows and in output file names.</span
+		>
+	</div>
+	{@render episodeFields()}
 {/snippet}
 
 <style>

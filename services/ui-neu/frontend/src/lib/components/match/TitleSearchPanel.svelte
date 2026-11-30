@@ -36,13 +36,26 @@
 		onuse: (c: MetadataCandidate, at: SearchRowAt) => void;
 		/** A row was selected or its details arrived. */
 		onselect?: (c: MetadataCandidate, index: number) => void;
+		/** The title box says which provider a search goes to, instead of "Title...". */
+		providerPlaceholder?: boolean;
 		/** The results were closed or replaced by a new search. */
 		onreset?: () => void;
 		/** Rendered in the detail pane, given the selected row and where it sits. */
 		detail?: Snippet<[MetadataCandidate, SearchRowAt]>;
 	}
 
-	let { searchType, initialQuery, canUse, useLabel, applying, onuse, onselect, onreset, detail }: Props = $props();
+	let {
+		searchType,
+		initialQuery,
+		canUse,
+		useLabel,
+		applying,
+		onuse,
+		onselect,
+		onreset,
+		detail,
+		providerPlaceholder = false
+	}: Props = $props();
 
 	// Source picker: the provider for this search. Defaults to the Settings
 	// choice for the search type (until the operator picks one); a type change
@@ -161,7 +174,7 @@
 				bind:value={query}
 				onkeydown={handleSearchKeydown}
 				onfocus={(e) => (e.target as HTMLInputElement).select()}
-				placeholder="Title..."
+				placeholder={providerPlaceholder ? `Type here to search ${providerLabel}` : 'Title...'}
 				aria-label="Title"
 				class="field-control flex-1"
 			/>
@@ -213,16 +226,26 @@
 			{#snippet children(current: MetadataCandidate)}
 				{@render detail?.(current, { row: selectedIndex, list: listGen })}
 			{/snippet}
+			{#snippet footer()}
+				{#if canLoadMore}
+					<button
+						type="button"
+						class="btn btn-ghost btn-sm title-search-load-more"
+						onclick={handleLoadMore}
+						disabled={search.loadingMore}
+					>
+						{search.loadingMore ? 'Loading...' : 'Load more'}
+					</button>
+				{/if}
+			{/snippet}
 		</MatchPicker>
-		{#if canLoadMore}
-			<button type="button" class="btn btn-ghost btn-sm" onclick={handleLoadMore} disabled={search.loadingMore}>
-				{search.loadingMore ? 'Loading...' : 'Load more'}
-			</button>
-		{/if}
 	{/if}
 </div>
 
 <style>
+	.title-search-load-more {
+		align-self: flex-start;
+	}
 	/* source picker joined to the title box as one control */
 	.title-search-query > input {
 		min-width: 0;
