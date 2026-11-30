@@ -10,6 +10,7 @@ os.environ.setdefault("ARM_BACKEND_URL", "https://backend.invalid")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 
 import asyncio  # noqa: E402
+from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
@@ -302,7 +303,11 @@ async def test_failure_carries_cinfo_disc_type_without_sniffing(monkeypatch: pyt
     assert excinfo.value.disc_type is DiscType.BLURAY
 
 
-async def test_failure_without_cinfo_sniffs_the_device_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_failure_without_cinfo_sniffs_an_iso_image_layout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    iso = tmp_path / "movie.iso"
+    iso.write_bytes(b"\0")
     seen: list[str] = []
 
     def _sniff(path: str) -> DiscType | None:
@@ -313,10 +318,23 @@ async def test_failure_without_cinfo_sniffs_the_device_layout(monkeypatch: pytes
     _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
-        await scan_disc("/dev/sr0", 120)
+        await scan_disc(str(iso), 120)
 
     assert excinfo.value.disc_type is DiscType.BLURAY
-    assert seen == ["/dev/sr0"]
+    assert seen == [str(iso)]
+
+
+async def test_failure_without_cinfo_never_sniffs_a_device_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(_path: str) -> DiscType | None:
+        raise AssertionError("sniff must not read a physical disc")
+
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", _boom)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.disc_type is None
 
 
 async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch: pytest.MonkeyPatch) -> None:

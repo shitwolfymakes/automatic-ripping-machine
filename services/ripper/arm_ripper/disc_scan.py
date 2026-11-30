@@ -46,7 +46,7 @@ async def scan_or_none(
 
 def _failed_scan_result(failure: MakemkvScanFailed) -> ScanResult:
     """Pure: the scan result that carries a MakeMKV failure to the backend, which fails a job with it. The disc
-    type is what the failure learned (CINFO or layout sniff), else UNKNOWN."""
+    type is what the failure learned (CINFO, or an ISO image's layout), else UNKNOWN."""
     return ScanResult(
         disc_type=failure.disc_type or DiscType.UNKNOWN,
         failure=ScanFailure(reason=failure.reason, detail=failure.detail, output_tail=list(failure.tail)),

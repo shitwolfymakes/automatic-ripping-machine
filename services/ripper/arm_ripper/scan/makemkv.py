@@ -14,7 +14,7 @@ from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
 from arm_ripper.scan.data import sniff_video_image
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
-from arm_ripper.source import makemkv_source_url
+from arm_ripper.source import is_iso_source, makemkv_source_url
 
 logger = logging.getLogger("arm_ripper.scan.makemkv")
 
@@ -77,7 +77,7 @@ class MakemkvScanFailed(ScanError):
         self.reason = reason
         self.detail = detail
         self.tail = tail
-        # What kind of disc failed: MakeMKV's CINFO:1, else a layout sniff; None when neither knew.
+        # What kind of disc failed: MakeMKV's CINFO:1, else an ISO image's layout sniff; None when neither knew.
         self.disc_type = disc_type
 
 
@@ -372,11 +372,13 @@ def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
 
 
 async def _failed_disc_type(device_path: str, stdout: list[str]) -> DiscType | None:
-    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else the video layout the
-    disc's directory names reveal; None when neither says."""
+    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else (for an ISO image) the
+    video layout its directory names reveal; None when neither says. A physical disc is never byte-sniffed."""
     _label, _titles, cinfo_type = parse_makemkvcon_info(stdout)
     if cinfo_type is not None:
         return cinfo_type
+    if not is_iso_source(device_path):
+        return None
     return await asyncio.to_thread(sniff_video_image, device_path)
 
 
