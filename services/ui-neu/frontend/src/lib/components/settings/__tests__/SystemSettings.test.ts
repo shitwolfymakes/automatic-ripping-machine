@@ -222,6 +222,19 @@ describe('SystemSettings', () => {
 		expect(fetchSystemDiagnostics).toHaveBeenCalledTimes(1);
 	});
 
+	it('shows the commit the backend was built from beside the version', async () => {
+		vi.mocked(fetchSystemEnvironment).mockResolvedValueOnce({
+			version: '3.1.0',
+			commit: '43506aa25c1d',
+			summary: { host_paths_set: true, transcode_capable: true, gpus: [] },
+			groups: [],
+			containers: []
+		});
+		renderSystem();
+		const summary = await screen.findByTestId('system-summary');
+		expect(summary).toHaveTextContent('Version 3.1.0 (43506aa25c1d) |');
+	});
+
 	it('summarises unknown host paths and no GPUs', async () => {
 		vi.mocked(fetchSystemEnvironment).mockResolvedValueOnce({
 			version: '3.1.0',

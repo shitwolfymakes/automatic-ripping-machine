@@ -5520,6 +5520,10 @@ export type SystemEnvironmentResponse = {
      * Version
      */
     version: string;
+    /**
+     * Commit
+     */
+    commit?: string | null;
     summary: EnvironmentSummary;
     /**
      * Groups

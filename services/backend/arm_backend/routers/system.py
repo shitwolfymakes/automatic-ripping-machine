@@ -169,6 +169,12 @@ def _app_version() -> str:
         return "0.0.0+unknown"
 
 
+def _app_commit() -> str | None:
+    """The commit the image was built from: the ARM_COMMIT build arg, baked into the image's environment; None when
+    the build recorded none."""
+    return os.environ.get("ARM_COMMIT", "").strip() or None
+
+
 @router.get("/version", response_model=SystemVersionResponse)
 async def system_version(_: User = Depends(require_jwt)) -> SystemVersionResponse:
     running = _app_version()
@@ -213,6 +219,7 @@ async def environment(
     transcode_views = await asyncio.to_thread(transcode_container_views, settings, gpus, _variant_present(request))
     return SystemEnvironmentResponse(
         version=_app_version(),
+        commit=_app_commit(),
         summary=EnvironmentSummary(
             host_paths_set=manager.host_paths_set() if manager else None,
             transcode_capable=effective_transcode_capable(settings),

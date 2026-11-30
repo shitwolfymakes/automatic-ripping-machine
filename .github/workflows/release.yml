@@ -127,6 +127,7 @@ jobs:
           # Optional MakeMKV mirror (ripper build; ignored by the others).
           build-args: |
             MAKEMKV_MIRROR_URL=${{ vars.MAKEMKV_MIRROR_URL }}
+            ARM_COMMIT=${{ github.sha }}
           secrets: |
             makemkv_mirror_password=${{ secrets.MAKEMKV_MIRROR_PASSWORD }}
           # Cache scoped per service+target; a transcode variant also reads the

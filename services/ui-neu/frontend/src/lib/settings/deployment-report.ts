@@ -91,6 +91,14 @@ function healthSection(health: SystemDiagnosticsResponse): string[] {
 	return ['### Health', ...lines, ''];
 }
 
+/** The running version with the commit the backend was built from, a full hash shortened to 12 characters; the
+ * version alone when the build recorded no commit. */
+export function versionLabel(version: string, commit: string | null | undefined): string {
+	if (!commit) return version;
+	const shown = /^[0-9a-f]{40}$/.test(commit) ? commit.slice(0, 12) : commit;
+	return `${version} (${shown})`;
+}
+
 export function buildDeploymentReport(
 	env: SystemEnvironmentResponse,
 	health: SystemDiagnosticsResponse | null,
@@ -100,7 +108,7 @@ export function buildDeploymentReport(
 	const out: string[] = [
 		`> ${REPORT_SHARING_NOTICE}`,
 		'',
-		`## ARM deployment report | ${env.version} | ${now.toISOString()}`,
+		`## ARM deployment report | ${versionLabel(env.version, env.commit)} | ${now.toISOString()}`,
 		'',
 		'**Summary**',
 		`- Host paths set: ${yesNo(env.summary.host_paths_set)}`,

@@ -9,7 +9,7 @@
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
 	import { fetchDiagnostics } from '$lib/api/diagnostics';
 	import { ApiError } from '$lib/api/client';
-	import { buildDeploymentReport, REPORT_SHARING_NOTICE } from '$lib/settings/deployment-report';
+	import { buildDeploymentReport, REPORT_SHARING_NOTICE, versionLabel } from '$lib/settings/deployment-report';
 	import type {
 		DiagnosticsServiceView,
 		SystemDiagnosticsResponse,
@@ -65,7 +65,8 @@
 
 		{#if env}
 			<p class="settings-page-system-summary" data-testid="system-summary">
-				Version {env.version} | Host paths set: {yesNo(env.summary.host_paths_set)} | Transcode capable:
+				Version {versionLabel(env.version, env.commit)} | Host paths set: {yesNo(env.summary.host_paths_set)} | Transcode
+				capable:
 				{yesNo(env.summary.transcode_capable)} | GPUs: {env.summary.gpus.length ? env.summary.gpus.join(', ') : 'none'}
 			</p>
 		{:else if envError}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDeploymentReport } from '../deployment-report';
+import { buildDeploymentReport, versionLabel } from '../deployment-report';
 import type { DiagnosticsServiceView, SystemDiagnosticsResponse, SystemEnvironmentResponse } from '$lib/types/api.gen';
 
 const now = new Date('2026-11-20T12:00:00Z');
@@ -97,6 +97,11 @@ describe('buildDeploymentReport', () => {
 		);
 		expect(blank).toBe('');
 		expect(heading).toBe('## ARM deployment report | v3.1.0 | 2026-11-20T12:00:00.000Z');
+	});
+
+	it('names the commit beside the version in the heading', () => {
+		const heading = buildDeploymentReport({ ...makeEnv(), commit: '43506aa25c1d' }, null, [], now).split('\n')[2];
+		expect(heading).toBe('## ARM deployment report | v3.1.0 (43506aa25c1d) | 2026-11-20T12:00:00.000Z');
 	});
 
 	it('renders a summary', () => {
@@ -233,5 +238,21 @@ describe('buildDeploymentReport', () => {
 		const out = buildDeploymentReport(env, null, [], now);
 		expect(out).toContain('EMPTY_VAR=\n');
 		expect(out).toContain('  EMPTY_ENV=\n');
+	});
+});
+
+describe('versionLabel', () => {
+	it('is the version alone when the build recorded no commit', () => {
+		expect(versionLabel('3.1.0', null)).toBe('3.1.0');
+		expect(versionLabel('3.1.0', undefined)).toBe('3.1.0');
+	});
+
+	it('names a short commit as given, dirty marker included', () => {
+		expect(versionLabel('3.1.0', '43506aa25c1d')).toBe('3.1.0 (43506aa25c1d)');
+		expect(versionLabel('3.1.0', '43506aa25c1d-dirty')).toBe('3.1.0 (43506aa25c1d-dirty)');
+	});
+
+	it('shortens a full commit hash to 12 characters', () => {
+		expect(versionLabel('3.1.0', '43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f')).toBe('3.1.0 (43506aa25c1d)');
 	});
 });
