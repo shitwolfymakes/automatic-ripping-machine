@@ -22,12 +22,21 @@ const SESSIONS = [
 
 const FIELDS = [
 	{
-		label: /Pre-scan Timeout/,
+		label: /Scan time limit/,
 		key: 'prescan_timeout',
 		min: 30,
 		max: 3600,
 		unit: '(s)',
-		tooltip: 'Community recommends 600 for slow or damaged DVD/BD media'
+		tooltip:
+			'The longest a scan may run in total, even while MakeMKV keeps printing output. Community recommends 600 for slow or damaged DVD/BD media'
+	},
+	{
+		label: /Scan idle limit/,
+		key: 'scan_idle_timeout_seconds',
+		min: 30,
+		max: 3600,
+		unit: '(s)',
+		tooltip: 'How long MakeMKV may print nothing before the scan is abandoned. It cannot exceed the scan time limit'
 	}
 ] as const;
 
@@ -286,18 +295,18 @@ describe('DriveSettingsPanel prescan fields', () => {
 	});
 
 	it('uses the global defaults as placeholders', () => {
-		renderPanel({}, { globalDefaults: { prescan_timeout: 600 } });
-		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['600']);
+		renderPanel({}, { globalDefaults: { prescan_timeout: 600, scan_idle_timeout_seconds: 180 } });
+		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['600', '180']);
 	});
 
 	it('has blank placeholders when no global defaults are set', () => {
 		renderPanel();
-		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['']);
+		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['', '']);
 	});
 
 	it('fills each input from the drive', async () => {
-		await renderSyncedPanel({ prescan_timeout: 600 });
-		expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600']);
+		await renderSyncedPanel({ prescan_timeout: 600, scan_idle_timeout_seconds: 90 });
+		expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600', '90']);
 	});
 
 	describe.each(FIELDS)('$key', (f) => {
@@ -386,16 +395,16 @@ describe('DriveSettingsPanel sync', () => {
 		await rerender({ drive: createDrive({ rip_speed: 8, prescan_timeout: 900 }) });
 		await rerender({ open: true });
 		expect(input(/Rip Speed/).value).toBe('8');
-		expect(input(/Pre-scan Timeout/).value).toBe('900');
+		expect(input(/Scan time limit/).value).toBe('900');
 	});
 
 	it('keeps typed text when the drive updates while open', async () => {
 		const { rerender } = renderPanel({ rip_speed: 4, prescan_timeout: 600 });
 		await typeInto(input(/Rip Speed/), '9');
-		await typeInto(input(/Pre-scan Timeout/), '777');
+		await typeInto(input(/Scan time limit/), '777');
 		await rerender({ drive: createDrive({ rip_speed: 8, prescan_timeout: 900 }) });
 		expect(input(/Rip Speed/).value).toBe('9');
-		expect(input(/Pre-scan Timeout/).value).toBe('777');
+		expect(input(/Scan time limit/).value).toBe('777');
 	});
 });
 
@@ -407,7 +416,7 @@ describe('DriveSettingsPanel onupdate', () => {
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
 		await typeAndBlur(input(/Rip Speed/), '8');
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(2));
-		await typeAndBlur(input(/Pre-scan Timeout/), '120');
+		await typeAndBlur(input(/Scan time limit/), '120');
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(3));
 	});
 
@@ -415,7 +424,7 @@ describe('DriveSettingsPanel onupdate', () => {
 		renderPanel();
 		await fireEvent.change(sessionSelect(), { target: { value: 'ses_1' } });
 		await typeAndBlur(input(/Rip Speed/), '8');
-		await typeAndBlur(input(/Pre-scan Timeout/), '120');
+		await typeAndBlur(input(/Scan time limit/), '120');
 		await waitFor(() => expect(updateDriveMock).toHaveBeenCalledTimes(3));
 	});
 });

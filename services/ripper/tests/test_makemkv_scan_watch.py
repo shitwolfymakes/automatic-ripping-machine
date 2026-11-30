@@ -476,10 +476,9 @@ _UHD_SILENT_START = 170.0  # the real capture: HK download, then 170 s with no o
 
 @pytest.mark.parametrize(("idle", "survives"), [(180.0, True), (120.0, False)])
 def test_a_170s_silence_before_any_titles_survives_the_default_idle_window_but_not_a_120s_one(
-    monkeypatch: pytest.MonkeyPatch, idle: float, survives: bool
+    idle: float, survives: bool
 ) -> None:
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", idle)
-    watch = _fresh()
+    watch = _ScanWatch(started_at=0.0, last_line_at=0.0, idle_seconds=idle)
     watch.observe('MSG:3338,0,0,"Downloading latest HK ..."', 17.0)
 
     assert (watch.deadline() > 17.0 + _UHD_SILENT_START) is survives

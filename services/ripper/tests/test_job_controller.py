@@ -102,6 +102,7 @@ class FakeClient:
         self.makemkv_sdf_enabled: bool = True
         self.min_title_length_seconds: int = 120
         self.scan_timeout_seconds: int = 300
+        self.scan_idle_timeout_seconds: int = 180
 
     async def identify(
         self,
@@ -157,6 +158,7 @@ class FakeClient:
             makemkv_sdf_enabled=self.makemkv_sdf_enabled,
             min_title_length_seconds=self.min_title_length_seconds,
             scan_timeout_seconds=self.scan_timeout_seconds,
+            scan_idle_timeout_seconds=self.scan_idle_timeout_seconds,
         )
 
     async def report_keydb_status(self, *, state, vuk_count=None, age_days=None) -> None:
@@ -2265,11 +2267,15 @@ async def test_pipeline_scans_with_the_fallback_minimum_when_the_config_is_unrea
 # --- the scan uses the drive's scan timeout (#325) ---------------------------
 
 
-def _capture_scan_timeout(monkeypatch) -> list[float]:
+def _capture_scan_timeout(monkeypatch, idles: list[float | None] | None = None) -> list[float]:
     seen: list[float] = []
 
-    async def _scan(_device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float) -> ScanResult:
+    async def _scan(
+        _device_path: str, _min_title_length_seconds: int, *, timeout_seconds: float, idle_seconds: float | None
+    ) -> ScanResult:
         seen.append(timeout_seconds)
+        if idles is not None:
+            idles.append(idle_seconds)
         return ScanResult(disc_type=DiscType.DVD, volume_label="T", titles=[ScanTitle(index=0, duration_seconds=3600)])
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
@@ -2286,6 +2292,32 @@ async def test_pipeline_scans_with_the_drive_scan_timeout(monkeypatch, stub_ejec
     await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
     assert seen == [900]
+
+
+async def test_pipeline_scans_with_the_drive_scan_idle_limit(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.scan_idle_timeout_seconds = 90
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert idles == [90]
+
+
+async def test_pipeline_scans_with_the_default_idle_limit_when_the_config_is_unreachable(monkeypatch, stub_eject):
+    idles: list[float | None] = []
+    _capture_scan_timeout(monkeypatch, idles)
+    client = FakeClient()
+    client.get_ripper_config_error = httpx.ConnectError("backend down")
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
+
+    assert idles == [180]
 
 
 async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreachable(monkeypatch, stub_eject):

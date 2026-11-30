@@ -25,13 +25,17 @@ SCAN_NOT_READY_BACKOFFS = (2.0, 4.0, 8.0, 12.0)  # between attempts 1→2, 2→3
 
 
 async def scan_or_none(
-    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_MAX_SECONDS
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> ScanResult | None:
     """Scan the disc, listing titles down to `min_title_length_seconds`. A MakeMKV scan failure comes back as a
     result carrying `failure`, so the pipeline can fail a job with the reason; None after a log line when the scan
     fails otherwise or the drive goes absent mid-scan (which ends the pipeline). Any other OSError propagates."""
     try:
-        return await _scan_with_ready_retry(device_path, min_title_length_seconds, timeout_seconds)
+        return await _scan_with_ready_retry(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
     except MakemkvScanFailed as e:
         return _failed_scan_result(e)
     except ScanError as e:
@@ -64,7 +68,10 @@ def _worth_rescanning(result: ScanResult) -> bool:
 
 
 async def _scan_with_ready_retry(
-    device_path: str, min_title_length_seconds: int, timeout_seconds: float = SCAN_MAX_SECONDS
+    device_path: str,
+    min_title_length_seconds: int,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> ScanResult:
     """Scan the disc, retrying when a DISC_OK drive yields zero titles on a video disc.
 
@@ -81,7 +88,9 @@ async def _scan_with_ready_retry(
     """
     last: ScanResult | None = None
     for attempt in range(1, SCAN_NOT_READY_MAX_ATTEMPTS + 1):
-        result = await scan_disc(device_path, min_title_length_seconds, timeout_seconds=timeout_seconds)
+        result = await scan_disc(
+            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
+        )
         last = result
         if not _worth_rescanning(result):
             return result

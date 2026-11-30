@@ -98,6 +98,8 @@ class Drive(SQLModel, table=True):
     drive_mode: DriveMode | None = Field(sa_column=enum_column(DriveMode, "drive_mode", nullable=True))
     uhd_capable: bool | None = Field(default=None)
     prescan_timeout: int | None = Field(default=None)
+    # NULL follows DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS.
+    scan_idle_timeout_seconds: int | None = Field(default=None)
     # Never read by the ripper and no longer in the API (#325); the columns
     # stay until a migration drops them.
     prescan_cache_mb: int | None = Field(default=None)
