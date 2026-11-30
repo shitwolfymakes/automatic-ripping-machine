@@ -1269,6 +1269,80 @@ async def test_scan_retry_recovers_transient_not_ready(monkeypatch):
     assert calls["n"] == 2
 
 
+async def test_scan_retry_does_not_rescan_a_drive_read_error(monkeypatch):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(_p, _m, **_options):
+        calls["n"] += 1
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",))
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert calls["n"] == 1
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+
+
+async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
+    """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
+    import arm_ripper.scan.dispatcher as dispatcher_module
+    import arm_ripper.scan.makemkv as makemkv_module
+
+    async def _no_cd(_p):
+        return None
+
+    async def _no_data(_p):
+        raise AssertionError("blkid / data fallback must not run")
+
+    monkeypatch.setattr(dispatcher_module, "scan_cd", _no_cd)
+    monkeypatch.setattr(dispatcher_module, "scan_data", _no_data)
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+    monkeypatch.setattr(makemkv_module, "sniff_video_image", lambda _p: None)
+    runs = {"n": 0}
+    output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
+
+    class _Lines:
+        def __init__(self, data):
+            self._lines = data.splitlines(keepends=True)
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            if not self._lines:
+                raise StopAsyncIteration
+            return self._lines.pop(0)
+
+    class _Proc:
+        def __init__(self):
+            self.stdout, self.stderr, self.returncode = _Lines(output), _Lines(b""), None
+
+        def kill(self):
+            pass
+
+        async def wait(self):
+            self.returncode = 0
+            return 0
+
+    async def _spawn(*_a, **_kw):
+        runs["n"] += 1
+        return _Proc()
+
+    monkeypatch.setattr(makemkv_module.asyncio, "create_subprocess_exec", _spawn)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+
+    assert runs["n"] == 1
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert out.disc_type is not DiscType.DATA
+
+
 async def test_scan_retry_exhausts_and_logs_marker(monkeypatch, caplog):
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     monkeypatch.setattr(disc_scan_module, "scan_disc", lambda _p, _m, **_options: _async_return(_empty_scan()))

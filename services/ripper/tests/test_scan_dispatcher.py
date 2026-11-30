@@ -191,6 +191,17 @@ async def test_undecryptable_disc_is_not_a_data_disc(monkeypatch: pytest.MonkeyP
     assert calls.data_calls == 0
 
 
+async def test_a_drive_read_error_disc_is_never_a_data_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",), DiscType.DVD)
+    calls = _Calls(monkeypatch, makemkv=failure, data=ScanResult(disc_type=DiscType.DATA, volume_label="UDF"))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_dispatcher.scan("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert calls.data_calls == 0
+
+
 async def test_makemkv_failure_still_tries_cd_and_returns_it(monkeypatch: pytest.MonkeyPatch) -> None:
     cd = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc")
     calls = _Calls(monkeypatch, makemkv=_KEY_UNKNOWN, cd=cd)
