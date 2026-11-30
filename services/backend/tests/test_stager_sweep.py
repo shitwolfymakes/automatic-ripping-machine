@@ -79,7 +79,7 @@ async def test_a_placement_whose_commit_was_lost_is_requeued_for_the_worker_to_a
     assert await _sweep(env) == 1
     stage = await load_stage(env, stage_id)
     assert (stage.status, stage.bytes_durable) == (StageStatus.PENDING, 0)
-    assert dest.exists()  # kept: the worker hashes raw once and commits STAGED
+    assert dest.exists()  # kept: the worker checks raw is unchanged and commits STAGED
 
 
 async def test_a_partial_copy_is_requeued_keeping_its_checkpoint(env: Env) -> None:

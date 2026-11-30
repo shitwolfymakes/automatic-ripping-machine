@@ -1,10 +1,11 @@
-"""The stager: copies ripped tracks from /raw into staging, one at a time (#708, D4).
+"""The stager: copies ripped tracks from /raw into staging, one at a time.
 
 A `TrackStager` worker runs in the backend. It claims a PENDING `track_stages`
 row whose track finished ripping, places the file (a hard link when raw and
-staging share a mount, else a resumable checkpointed copy), records the SHA-256
-of the bytes it read from raw, and commits STAGED. Every disk write is behind a
-checkpoint the database has seen, so a crash resumes instead of restarting.
+staging share a mount, else a resumable checkpointed copy whose size and the
+source's stamp are checked before the rename), and commits STAGED. Every disk
+write is behind a checkpoint the database has seen, so a crash resumes instead
+of restarting.
 
 Layout, top to bottom: pure decisions, the claim, the blocking placement, the
 progress publisher, one run (`_StageRun`), the worker loop, the startup sweep.
@@ -446,7 +447,7 @@ class _StageRun:
         await emit_stage_event(self.hub, db, "stage.failed", stage)
 
     async def _commit_staged(self, result: PlaceResult) -> None:
-        """The file is placed and verified: STAGED."""
+        """The file is placed at the stamped size: STAGED."""
         async with self.stage_txn() as (db, stage):
             stage.status = StageStatus.STAGED
             stage.staged_at = datetime.now(UTC)

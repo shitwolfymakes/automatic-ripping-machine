@@ -1,6 +1,6 @@
 """Drop `tracks.sha256`: track content hashing is gone.
 
-Staged and moved files are verified by size now, so nothing writes or reads
+Staged and moved files are checked by size, so nothing writes or reads
 the digest. Downgrade re-adds the column, nullable and empty.
 
 Revision ID: 0058_drop_track_sha256
