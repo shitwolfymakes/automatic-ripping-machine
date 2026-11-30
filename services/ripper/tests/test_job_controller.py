@@ -763,6 +763,29 @@ async def test_cancel_scan_ignores_a_finished_task(eject_spy):
     assert controller.cancel_scan() is False
 
 
+async def test_cancel_scan_leaves_a_pipeline_whose_identify_is_in_flight(stub_scan, stub_eject):
+    """Once identify is sent the backend may already have made the job, so the pipeline must go on to own it."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowIdentify(FakeClient):
+        async def identify(self, **kwargs) -> Job:
+            entered.set()
+            await release.wait()
+            return await super().identify(**kwargs)
+
+    client = _SlowIdentify()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(entered.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is False
+    release.set()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+
 async def test_spawn_eject_creates_task_that_ejects_the_device(eject_spy):
     """With a device path and no running task, _spawn_eject runs Ejector.eject(device_path) in a new task."""
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")

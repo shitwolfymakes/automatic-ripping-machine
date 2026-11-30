@@ -119,6 +119,9 @@ class JobController:
         # the raw dir for cleanup. Set by `_claim` and `_start_pipeline` only.
         self._active_task: asyncio.Task[None] | None = None
         self._active_job_id: str | None = None
+        # True from the moment the claimed pipeline sends identify: the backend may have made the job before the
+        # id comes back, so the scan phase is over and `cancel_scan` must leave the task alone. Cleared by `_claim`.
+        self._identify_sent = False
         # Abandon-triggered eject runs fire-and-forget (the WS handler is
         # sync); kept here so overlapping abandon signals don't stack
         # umount/eject subprocess retries. Set inside `_spawn_eject` only.
@@ -144,9 +147,10 @@ class JobController:
         return self._active_task is None
 
     def cancel_scan(self) -> bool:
-        """Cancel the pre-job scan phase: the claimed task has no job yet. Returns whether a task was cancelled."""
+        """Cancel the pre-job scan phase: the claimed task has no job yet and has not sent identify. Returns whether a
+        task was cancelled."""
         task = self._active_task
-        if task is None or self._active_job_id is not None or task.done():
+        if task is None or self._active_job_id is not None or self._identify_sent or task.done():
             return False
         task.cancel()
         return True
@@ -164,6 +168,7 @@ class JobController:
             finally:
                 self._active_task = None
                 self._active_job_id = None
+                self._identify_sent = False
 
     def _start_pipeline(self, job_id: str, body: Callable[[], Awaitable[None]], what: str) -> asyncio.Task[None] | None:
         """Run `body` for `job_id` as the drive's pipeline in a task of its own and return that task, or None while
@@ -384,6 +389,7 @@ class JobController:
             if scan_result is None:
                 return
 
+            self._identify_sent = True
             job = await self._identify_or_none(scan_result, device_path, pending_session_id=pending_session_id)
             if job is None:
                 return
