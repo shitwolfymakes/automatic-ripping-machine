@@ -209,7 +209,7 @@ class _LineParser:
         fractions = parse_progress_fractions(line)
         if fractions is None:
             return False
-        self._note_save_full(fractions[0])
+        self._note_save_full(*fractions)
         if self._saving():
             await self._report_progress(*fractions)
         return True
@@ -241,10 +241,11 @@ class _LineParser:
         """The save phase has begun (or this run has no analyse phase to skip)."""
         return self._state.save_phase_started or self._state.current_title is not None or not self._gate_disc_progress
 
-    def _note_save_full(self, cur_frac: float) -> None:
-        """The first PRGV of the save phase with `current` at `max`: record when the save reached 100 %."""
+    def _note_save_full(self, cur_frac: float, total_frac: float) -> None:
+        """The first PRGV of the save phase with both `current` and `total` at `max`: record when the whole run's save
+        reached 100 %. `current` alone reaches `max` at the end of every title of an `mkv all` run."""
         in_save_phase = self._state.save_phase_started or self._state.current_title is not None
-        if cur_frac >= 1.0 and in_save_phase and self._state.save_full_at is None:
+        if cur_frac >= 1.0 and total_frac >= 1.0 and in_save_phase and self._state.save_full_at is None:
             self._state.save_full_at = self._state.last_line_at
             self._state.completed.set()
 

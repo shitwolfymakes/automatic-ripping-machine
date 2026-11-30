@@ -1,5 +1,6 @@
 """Rips one title, retrying it once when the drive, not the title, made it fail."""
 
+import asyncio
 import logging
 import shutil
 from collections.abc import Awaitable, Callable
@@ -11,6 +12,7 @@ from arm_ripper.drive_ready import Probe, ReadyOutcome, is_drive_transient, prob
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.track_callbacks import OnTrackDone
+from arm_ripper.source import is_file_source
 
 logger = logging.getLogger("arm_ripper.rip.dispatcher")
 
@@ -30,9 +32,13 @@ class _Held:
         self.result = result
 
 
-def _failure_is_transient(device_path: str, result: RipResult, probe: Callable[[str], Probe]) -> bool:
-    """Whether a failed attempt looks like the drive's doing and worth another try on a drive that recovers."""
-    return result.error != STOPPED_ERROR and is_drive_transient(result.error, probe(device_path).state)
+async def _failure_is_transient(device_path: str, result: RipResult, probe: Callable[[str], Probe]) -> bool:
+    """Whether a failed attempt looks like the drive's doing and worth another try on a drive that recovers. An ISO
+    or disc folder has no drive, so its failures never are. The probe's blocking I/O runs in a worker thread."""
+    if result.error == STOPPED_ERROR or is_file_source(device_path):
+        return False
+    probed = await asyncio.to_thread(probe, device_path)
+    return is_drive_transient(result.error, probed.state)
 
 
 async def rip_title_with_retry(
@@ -56,7 +62,7 @@ async def rip_title_with_retry(
         held = _Held()
         await run_attempt(held)
         result = held.result or RipResult(ok=False, error="the rip reported no result for this title")
-        if result.ok or attempt >= TITLE_RETRIES or not _failure_is_transient(device_path, result, probe):
+        if result.ok or attempt >= TITLE_RETRIES or not await _failure_is_transient(device_path, result, probe):
             break
         logger.warning("track %s failed with the drive not ready (%s); waiting to retry", track.id, result.error)
         if await wait_ready(device_path) is not ReadyOutcome.READY:
