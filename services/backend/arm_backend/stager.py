@@ -31,7 +31,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
-from arm_backend.staging import emit_stage_event
+from arm_backend.staging import emit_stage_event, staged_path_for_source
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
     INPROGRESS_SUFFIX,
@@ -58,6 +58,7 @@ PROGRESS_INTERVAL_SECONDS = 2.0
 # How long `cancel_job` waits for a copy to stop at its next chunk boundary.
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
+SOURCE_OUTSIDE_RAW = "raw source outside the job's raw folder"
 _ERROR_CHARS = 300
 
 DbFactory = Callable[[], AsyncSession]
@@ -837,6 +838,24 @@ _SWEEP_HANDLERS: dict[SweepAction, Callable[[TrackStage], None]] = {
 }
 
 
+def _move_to_staging_root(stage: TrackStage, root: Path, settings: Settings) -> bool:
+    """A row whose destination lies outside the current staging root (the root was changed): point it at the
+    current root and stage it again there, leaving the old files alone. True when it moved."""
+    if Path(stage.dest_path).is_relative_to(root):
+        return False
+    try:
+        stage.dest_path = str(staged_path_for_source(settings, stage.job_id, stage.source_path))
+    except ValueError:
+        stage.status = StageStatus.FAILED
+        stage.last_error = SOURCE_OUTSIDE_RAW
+        return True
+    stage.status = StageStatus.PENDING
+    stage.bytes_durable = 0
+    stage.linked = None
+    stage.staged_at = None
+    return True
+
+
 def _sweep_stage_row(stage: TrackStage) -> bool:
     """Apply the sweep to one row; True when it changed."""
     action = classify_stage(stage.status, observe_stage(stage))
@@ -879,8 +898,9 @@ async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
 
     Attempts are never incremented here. The caller commits."""
     stages = (await db.execute(select(TrackStage))).scalars().all()
-    changed = sum(_sweep_stage_row(stage) for stage in stages)
+    root = staging_root(settings)
+    changed = sum(_move_to_staging_root(stage, root, settings) or _sweep_stage_row(stage) for stage in stages)
     await db.flush()
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
     job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
-    return changed + _delete_orphans(_orphan_temp_files(staging_root(settings), job_ids, live))
+    return changed + _delete_orphans(_orphan_temp_files(root, job_ids, live))

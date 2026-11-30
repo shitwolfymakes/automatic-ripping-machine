@@ -131,14 +131,9 @@ async def add_stage(
     status: StageStatus = StageStatus.PENDING,
     **fields: Any,
 ) -> TrackStage:
-    stage = TrackStage(
-        track_id=track.id,
-        job_id=track.job_id,
-        status=status,
-        source_path=str(track.output_path),
-        dest_path=str(env.settings.RAW_ROOT + f"/.staging/{track.job_id}/{track.id}.mkv"),
-        **fields,
-    )
+    fields.setdefault("source_path", str(track.output_path))
+    fields.setdefault("dest_path", str(env.settings.RAW_ROOT + f"/.staging/{track.job_id}/{track.id}.mkv"))
+    stage = TrackStage(track_id=track.id, job_id=track.job_id, status=status, **fields)
     db.add(stage)
     await db.flush()
     return stage
