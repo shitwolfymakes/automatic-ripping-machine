@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
 import Page from '../+page.svelte';
-import { createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
 
 // --- Mocks ---
@@ -44,7 +44,8 @@ vi.mock('$lib/api/jobs', () => ({
 				disc_type: 'bluray'
 			}),
 			tracks: [createTrack({ id: 'trk_1', source_ref: 'title_01.mkv', status: 'done' })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		})
 	),
 	updateTrack: vi.fn(() => Promise.resolve()),
@@ -238,7 +239,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValueOnce({
 			job: createJob({ id: 'job_cd', disc_type: 'cd', status: 'ripped', title: 'Abbey Road' }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Match CD' })).toBeInTheDocument());
@@ -279,7 +281,8 @@ describe('Job detail page (v3)', () => {
 			fingerprints: [
 				{ algo: 'crc64', value: 'ABCDEF0123456789' },
 				{ algo: 'matrix256', value: 'c0ffee' + 'ab'.repeat(29) }
-			]
+			],
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({
 			job_output_dir: 'Album',
@@ -324,7 +327,8 @@ describe('Job detail page (v3)', () => {
 				metadata_json: { music: { tracks: [{ title: 'Opening', length_ms: 95000 }] } }
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 
 		renderComponent(Page);
@@ -348,7 +352,8 @@ describe('Job detail page (v3)', () => {
 				}
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 
@@ -369,7 +374,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Bare', status: 'ripped', metadata_json: {} }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Bare' })).toBeInTheDocument());
@@ -388,7 +394,8 @@ describe('Job detail page (v3)', () => {
 					poster_url: 'https://example.test/p.jpg'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
@@ -412,7 +419,8 @@ describe('Job detail page (v3)', () => {
 				}),
 				createTrack({ id: 'trk_2', status: 'done', transcode_status: 'done', transcode_fps: 45.67 })
 			],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (2)')).toBeInTheDocument());
@@ -432,7 +440,8 @@ describe('Job detail page (v3)', () => {
 					episode_name: 'The One With The Test'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({ job_output_dir: '', job_output_name: '', items: [] });
 		renderComponent(Page);
@@ -445,7 +454,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'episode', episode_number: 3, episode_name: 'Ep 3' })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({
 			job_output_dir: '/media/tv/Show/Season 01',
@@ -469,7 +479,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done' })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
@@ -480,7 +491,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: null })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
@@ -491,7 +503,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'main' })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
@@ -502,7 +515,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', title: 'Feature', edition: "Director's Cut" })],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
@@ -522,7 +536,8 @@ describe('Job detail page (v3)', () => {
 				}
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument());
@@ -538,7 +553,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped', disc_type: 'bluray', metadata_json: {} }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument());
@@ -557,7 +573,8 @@ describe('Job detail page (v3)', () => {
 				metadata_json: { imdb_id: 'tt0000000' }
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Abbey Road' })).toBeInTheDocument());
@@ -576,7 +593,8 @@ describe('Job detail page (v3)', () => {
 			tracks: [
 				createTrack({ id: 'trk_1', source_ref: 'title_01.mkv', status: 'done', transcode_status: 'failed' } as any)
 			],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		} as any);
 		renderComponent(Page);
 		// "Transcode" is the column header; the track's Transcode cell renders the
@@ -589,7 +607,8 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValueOnce({
 			job: createJob({ id: 'job_42', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_2', source_ref: 'title_02.mkv', status: 'done', transcode_status: null } as any)],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		} as any);
 		renderComponent(Page);
 		// The track's Transcode cell shows a dash (no transcode task yet).
@@ -603,7 +622,8 @@ describe('Job detail page (v3)', () => {
 		const failed = (failure_reason: string | null) => ({
 			job: createJob({ id: 'job_42', status: 'failed', title: 'MY_DISC', disc_type: 'bluray', failure_reason }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 
 		it('shows the reason in the shared alert inside the header', async () => {
@@ -656,7 +676,8 @@ describe('Job detail page (v3)', () => {
 				} as never
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		});
 
 		it('shows the banner in the header and Use this title reloads the job', async () => {

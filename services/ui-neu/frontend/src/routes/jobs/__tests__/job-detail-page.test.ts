@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
 import JobDetailPage from '../[id]/+page.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, JobDetailView, SessionView, ApplySessionResponse } from '$lib/types/api.gen';
 
 vi.mock('$app/stores', async () => {
@@ -46,7 +46,8 @@ const { buildDetail } = vi.hoisted(() => {
 					status: 'done'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			decision: createDecision()
 		})
 	};
 });

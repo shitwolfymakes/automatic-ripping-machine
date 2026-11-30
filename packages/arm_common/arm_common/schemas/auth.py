@@ -12,11 +12,21 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from arm_common.enums import (
+    ContainerFormat,
+    DiscType,
+    IdentificationMode,
+    MediaType,
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
+    OutputMode,
     RetentionPolicy,
     RipMethod,
+    RipPresetReason,
+    SessionNote,
+    SessionReason,
+    TrackSelection,
+    TranscodeTool,
     UserRole,
 )
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
@@ -50,6 +60,72 @@ class TitlesReadView(BaseModel):
     message: str | None = None
 
 
+class SessionDecisionView(BaseModel):
+    """The session routing chose for a job, the rung that chose it and the rungs it passed over."""
+
+    id: str
+    name: str
+    media_type: MediaType
+    reason: SessionReason
+    notes: list[SessionNote]
+    is_builtin: bool
+
+
+class AutomaticDecisionView(BaseModel):
+    """What routing alone gives (the pick ignored): the session panel's Automatic row."""
+
+    id: str | None
+    name: str | None
+    reason: SessionReason
+    notes: list[SessionNote]
+
+
+class RipPresetDecisionView(BaseModel):
+    id: str
+    name: str
+    reason: RipPresetReason
+    track_selection: TrackSelection
+    output_mode: OutputMode
+    identification_mode: IdentificationMode
+    # The session's own override; None when the scan's minimum applies.
+    min_length_seconds: int | None
+
+
+class TranscodePresetDecisionView(BaseModel):
+    id: str
+    name: str
+    tool: TranscodeTool
+    container: ContainerFormat
+    # No encode: the files are moved as ripped.
+    passthrough: bool
+
+
+class AfterRipView(BaseModel):
+    """Whether rip-complete may queue the session unattended; `held_back` says why not."""
+
+    auto: bool
+    held_back: str | None
+
+
+class DecisionWarning(BaseModel):
+    code: Literal["needs_bluray", "no_session"]
+
+
+class JobDecisionView(BaseModel):
+    """What governs the job's rip and what follows it, derived from its routed session."""
+
+    session: SessionDecisionView | None
+    # Equals `session` when the job has no pick.
+    automatic: AutomaticDecisionView
+    routing_media_type: MediaType | None
+    disc_type: DiscType
+    # None when no rip preset resolves (an unknown disc type with no session, or a dangling preset id).
+    rip_preset: RipPresetDecisionView | None
+    transcode_preset: TranscodePresetDecisionView | None
+    after_rip: AfterRipView
+    warnings: list[DecisionWarning]
+
+
 class JobDetailView(BaseModel):
     job: JobView
     tracks: list[TrackView]
@@ -58,6 +134,7 @@ class JobDetailView(BaseModel):
     # None when there is none or it has since been deleted.
     previous_rip: PreviousRipView | None = None
     titles_read: TitlesReadView = Field(default_factory=lambda: TitlesReadView(state="ready"))
+    decision: JobDecisionView
 
 
 class ConfigView(BaseModel):

@@ -1,0 +1,260 @@
+"""`decide_session`: which rung routed the session and which rungs it passed over, and the
+`JobDecisionView` built from it."""
+
+from __future__ import annotations
+
+import pytest
+
+from arm_backend.job_views import _job_decision_view
+from arm_backend.session_routing import decide_session
+from arm_backend.track_selection import backup_needs_bluray
+from arm_common import (
+    Config,
+    DiscType,
+    Drive,
+    DriveKind,
+    DriveStatus,
+    Job,
+    JobStatus,
+    MediaType,
+    RipPreset,
+    Session,
+    SessionRoute,
+)
+from arm_common.enums import (
+    IdentificationMode,
+    OutputMode,
+    RipPresetReason,
+    SessionNote,
+    SessionReason,
+    TrackSelection,
+)
+from tests._fakes import FakeSession
+
+
+def _job(
+    pending: str | None = None,
+    *,
+    media_type: MediaType | None = MediaType.MOVIE,
+    disc_type: DiscType = DiscType.DVD,
+) -> Job:
+    return Job(
+        id="job_01JZXR7K3M5Q8N4VWA00000001",
+        drive_id="drv_x",
+        disc_type=disc_type,
+        media_type=media_type,
+        status=JobStatus.AWAITING_REVIEW,
+        metadata_json={},
+        pending_session_id=pending,
+    )
+
+
+def _session(sid: str, media_type: MediaType = MediaType.MOVIE, rip_preset_id: str = "rpr_x") -> Session:
+    return Session(
+        id=sid,
+        name=sid,
+        media_type=media_type,
+        rip_preset_id=rip_preset_id,
+        is_builtin=False,
+        output_path_template="{title}",
+    )
+
+
+def _preset(pid: str, output_mode: OutputMode = OutputMode.TRACKS) -> RipPreset:
+    return RipPreset(
+        id=pid,
+        name=pid,
+        media_type=MediaType.MOVIE,
+        track_selection=TrackSelection.ARCHIVE,
+        identification_mode=IdentificationMode.REQUIRED,
+        output_mode=output_mode,
+    )
+
+
+def _seed(
+    db: FakeSession,
+    *,
+    default_session_id: str | None = None,
+    kind: DriveKind = DriveKind.OPTICAL,
+    routes: list[SessionRoute] | None = None,
+    sessions: list[Session] | None = None,
+    presets: list[RipPreset] | None = None,
+) -> None:
+    db.rows["drives"] = [
+        Drive(
+            id="drv_x",
+            hostname="h",
+            device_path="/dev/sr0",
+            status=DriveStatus.ONLINE,
+            kind=kind,
+            default_session_id=default_session_id,
+        )
+    ]
+    db.rows["config"] = [Config(id=1, auto_transcode_on_idle=True, auto_rip_on_insert=True, block_on_miss=True)]
+    db.rows["session_routes"] = routes or []
+    db.rows["sessions"] = sessions or []
+    db.rows["rip_presets"] = presets or []
+
+
+@pytest.mark.asyncio
+async def test_pick_wins_with_no_notes() -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")])
+    d = await decide_session(db, _job("ses_pick"))  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == ("ses_pick", SessionReason.PICKED, ())
+
+
+@pytest.mark.asyncio
+async def test_ignore_pick_routes_as_if_unpicked() -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")])
+    d = await decide_session(db, _job("ses_pick"), ignore_pick=True)  # type: ignore[arg-type]
+    assert (d.session_id, d.reason) == ("ses_default", SessionReason.DRIVE_DEFAULT)
+
+
+@pytest.mark.asyncio
+async def test_drive_default_used() -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_default", sessions=[_session("ses_default")])
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == ("ses_default", SessionReason.DRIVE_DEFAULT, ())
+
+
+@pytest.mark.asyncio
+async def test_drive_default_incompatible_is_noted_and_routes_decide() -> None:
+    db = FakeSession()
+    _seed(
+        db,
+        default_session_id="ses_movie",
+        sessions=[_session("ses_movie")],
+        routes=[SessionRoute(id="srt_a", media_type=MediaType.MUSIC, disc_type=DiscType.CD, session_id="ses_music")],
+    )
+    job = _job(media_type=MediaType.MUSIC, disc_type=DiscType.CD)
+    d = await decide_session(db, job)  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == (
+        "ses_music",
+        SessionReason.ROUTE,
+        (SessionNote.DRIVE_DEFAULT_INCOMPATIBLE,),
+    )
+
+
+@pytest.mark.asyncio
+async def test_drive_default_missing_is_noted() -> None:
+    db = FakeSession()
+    _seed(db, default_session_id="ses_gone")
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == (
+        None,
+        SessionReason.NONE,
+        (SessionNote.DRIVE_DEFAULT_MISSING, SessionNote.NO_ROUTE),
+    )
+
+
+@pytest.mark.asyncio
+async def test_no_drive_default_is_noted() -> None:
+    db = FakeSession()
+    _seed(db)
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert d.notes == (SessionNote.NO_DRIVE_DEFAULT, SessionNote.NO_ROUTE)
+
+
+@pytest.mark.asyncio
+async def test_virtual_drive_is_noted_instead_of_no_default() -> None:
+    db = FakeSession()
+    _seed(db, kind=DriveKind.VIRTUAL)
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert d.notes == (SessionNote.VIRTUAL_DRIVE, SessionNote.NO_ROUTE)
+
+
+@pytest.mark.asyncio
+async def test_exact_route() -> None:
+    db = FakeSession()
+    _seed(
+        db,
+        routes=[SessionRoute(id="srt_a", media_type=MediaType.MOVIE, disc_type=DiscType.DVD, session_id="ses_dvd")],
+    )
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == ("ses_dvd", SessionReason.ROUTE, (SessionNote.NO_DRIVE_DEFAULT,))
+
+
+@pytest.mark.asyncio
+async def test_wildcard_route() -> None:
+    db = FakeSession()
+    _seed(db, routes=[SessionRoute(id="srt_w", media_type=MediaType.MOVIE, disc_type=None, session_id="ses_any")])
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert (d.session_id, d.reason) == ("ses_any", SessionReason.ROUTE_ANY_DISC)
+
+
+@pytest.mark.asyncio
+async def test_media_type_unknown_skips_routes() -> None:
+    db = FakeSession()
+    _seed(db, routes=[SessionRoute(id="srt_w", media_type=MediaType.MOVIE, disc_type=None, session_id="ses_any")])
+    d = await decide_session(db, _job(media_type=None))  # type: ignore[arg-type]
+    assert (d.session_id, d.reason, d.notes) == (
+        None,
+        SessionReason.NONE,
+        (SessionNote.NO_DRIVE_DEFAULT, SessionNote.MEDIA_TYPE_UNKNOWN),
+    )
+
+
+@pytest.mark.asyncio
+async def test_nothing_routes() -> None:
+    db = FakeSession()
+    _seed(db)
+    d = await decide_session(db, _job())  # type: ignore[arg-type]
+    assert (d.session_id, d.reason) == (None, SessionReason.NONE)
+    assert SessionNote.NO_ROUTE in d.notes
+
+
+def test_backup_needs_bluray() -> None:
+    folder = _preset("rpr_folder", OutputMode.FOLDER)
+    assert backup_needs_bluray(folder, DiscType.DVD)
+    assert not backup_needs_bluray(folder, DiscType.BLURAY)
+    assert not backup_needs_bluray(_preset("rpr_tracks"), DiscType.DVD)
+
+
+@pytest.mark.asyncio
+async def test_view_disc_type_default_with_no_session() -> None:
+    db = FakeSession()
+    _seed(db, presets=[_preset("rpr_builtin_movie_archive")])
+    view = await _job_decision_view(db, _job())  # type: ignore[arg-type]
+    assert view.session is None
+    assert view.rip_preset is not None
+    assert (view.rip_preset.id, view.rip_preset.reason) == (
+        "rpr_builtin_movie_archive",
+        RipPresetReason.DISC_TYPE_DEFAULT,
+    )
+    assert [w.code for w in view.warnings] == ["no_session"]
+    assert view.transcode_preset is None
+    assert view.after_rip.auto
+
+
+@pytest.mark.asyncio
+async def test_view_session_preset_and_needs_bluray() -> None:
+    db = FakeSession()
+    _seed(
+        db,
+        default_session_id="ses_backup",
+        sessions=[_session("ses_backup", rip_preset_id="rpr_folder")],
+        presets=[_preset("rpr_folder", OutputMode.FOLDER)],
+    )
+    view = await _job_decision_view(db, _job(disc_type=DiscType.DVD))  # type: ignore[arg-type]
+    assert view.session is not None and view.session.reason == SessionReason.DRIVE_DEFAULT
+    assert view.rip_preset is not None and view.rip_preset.reason == RipPresetReason.SESSION
+    assert [w.code for w in view.warnings] == ["needs_bluray"]
+    assert view.automatic.id == "ses_backup"
+
+
+@pytest.mark.asyncio
+async def test_view_automatic_ignores_the_pick() -> None:
+    db = FakeSession()
+    _seed(
+        db,
+        default_session_id="ses_default",
+        sessions=[_session("ses_default"), _session("ses_pick")],
+        presets=[_preset("rpr_x")],
+    )
+    view = await _job_decision_view(db, _job("ses_pick"))  # type: ignore[arg-type]
+    assert view.session is not None and view.session.id == "ses_pick"
+    assert view.session.reason == SessionReason.PICKED
+    assert (view.automatic.id, view.automatic.reason) == ("ses_default", SessionReason.DRIVE_DEFAULT)
