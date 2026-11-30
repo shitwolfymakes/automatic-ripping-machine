@@ -8,10 +8,12 @@ from typing import Any
 
 
 import pytest
+from sqlalchemy import Select
 
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    load_rip_preset,
     media_mismatch_detail,
 )
 from arm_backend.session_drain import fan_out_waiting_identify_applications
@@ -176,6 +178,56 @@ def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             output_path_template="{title} ({year})/{title} - {transcode_slug}.{ext}",
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_the_sessions_preset() -> None:
+    db = FakeSession()
+    _seed(db)
+
+    preset = await load_rip_preset(db, db.rows["sessions"][0])
+
+    assert preset is not None
+    assert preset.id == "rpr_x"
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_none_for_a_dangling_id() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"] = []
+
+    assert await load_rip_preset(db, db.rows["sessions"][0]) is None
+
+
+@pytest.mark.asyncio
+async def test_direct_apply_selects_the_rip_preset_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The apply loads the rip preset once and hands it to the fan-out."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    rip_preset_selects: list[object] = []
+    execute = db.execute
+
+    async def counting_execute(stmt: Any) -> Any:
+        if isinstance(stmt, Select) and stmt.get_final_froms()[0] is RipPreset.__table__:
+            rip_preset_selects.append(stmt)
+        return await execute(stmt)
+
+    monkeypatch.setattr(db, "execute", counting_execute)
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason is None
+    assert len(rip_preset_selects) == 1
 
 
 @pytest.mark.asyncio
@@ -565,6 +617,36 @@ async def test_backup_session_applied_before_the_rip_still_parks(tmp_path: Path)
 
     assert outcome.skipped_reason == "no_tracks"
     assert outcome.tasks == []
+
+
+@pytest.mark.asyncio
+async def test_parked_backup_session_on_a_job_ripped_as_titles_is_a_media_mismatch_at_drain(
+    tmp_path: Path,
+) -> None:
+    """Applied before the rip, the backup session parks; the rip then runs as
+    titles. The drain (resolve fan-out, rip-complete, redrain) must refuse it
+    like the post-rip apply does, not file title_t01.mkv as an extension-less
+    "Iron Man (2008)" file."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)  # ripped, one VIDEO_TITLE track
+    _add_backup_session(db)
+    parked = SessionApplication(
+        id="sap_backup",
+        session_id="ses_builtin_bd_backup",
+        job_id=job.id,
+        status=SessionApplicationStatus.WAITING_IDENTIFY,
+        overwrite=False,
+    )
+    db.rows["session_applications"] = [parked]
+    hub = CapturingHub()
+
+    outcomes = await fan_out_waiting_identify_applications(db, job=job, hub=hub)  # type: ignore[arg-type]
+
+    assert [(o.skipped_reason, o.tasks) for o in outcomes] == [("media_mismatch", [])]
+    assert outcomes[0].error_detail is not None and "no backup track" in outcomes[0].error_detail
+    assert parked.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert db.rows["transcode_tasks"] == []
 
 
 def test_media_mismatch_detail_survives_raw_string_media_type() -> None:
