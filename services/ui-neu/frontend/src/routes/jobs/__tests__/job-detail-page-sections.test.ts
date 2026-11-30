@@ -963,27 +963,29 @@ describe('rip progress', () => {
 		(call?.[1] as (env: { payload: Record<string, unknown> }) => void)({ payload });
 	}
 
-	it('waits for the first progress report while ripping, and subscribes to this job', async () => {
-		loadJobPage(ripping());
-		const section = await screen.findByTestId('job-rip-progress');
-		expect(within(section).getByRole('heading', { name: 'Ripping' })).toBeInTheDocument();
-		expect(within(section).getByText('Waiting for the first progress report')).toBeInTheDocument();
+	it('subscribes to this job while ripping, with the stage rail as the only progress bar', async () => {
+		const { container } = loadJobPage(ripping());
+		await waitFor(() => expect(container.querySelector('.stage-rail-readout-label')).toHaveTextContent('Ripping'));
+		expect(screen.queryByTestId('job-rip-progress')).not.toBeInTheDocument();
+		expect(screen.queryByTestId('live-progress-line')).not.toBeInTheDocument();
 		expect(subscribedTopics()).toContain(`ripper.progress.${JOB}`);
 	});
 
-	it('the rip progress card shows the live sample', async () => {
-		loadJobPage(ripping());
-		const section = await screen.findByTestId('job-rip-progress');
-		emitRip({ progress_pct: 42, eta_seconds: 600, bytes_done: 1_000_000_000, bytes_total: 2_000_000_000 });
-		expect(await within(section).findByText('10m left')).toBeInTheDocument();
-		expect(within(section).getByTestId('live-progress-line')).toBeInTheDocument();
-		expect(section.querySelector('.mono')).not.toBeNull();
+	it('the stage rail shows the live percent and time left', async () => {
+		const { container } = loadJobPage(
+			detailOf({ status: 'ripping', rip_progress: null }, [
+				createTrack({ id: 'trk_1', index: 1, status: 'done' }),
+				createTrack({ id: 'trk_2', index: 2, status: 'in_progress' })
+			])
+		);
+		await waitFor(() => expect(container.querySelector('.stage-rail-readout-label')).toHaveTextContent('Ripping'));
+		emitRip({ progress_pct: 42, eta_seconds: 600 });
+		await waitFor(() => expect(container.querySelector('.stage-rail-figure')).toHaveTextContent('42% | 10m left'));
 	});
 
-	it('shows no rip section and does not subscribe when the job is not ripping', async () => {
+	it('does not subscribe when the job is not ripping', async () => {
 		loadJobPage();
 		await heading('Test Movie');
-		expect(screen.queryByTestId('job-rip-progress')).not.toBeInTheDocument();
 		expect(subscribedTopics()).not.toContain(`ripper.progress.${JOB}`);
 	});
 
@@ -993,11 +995,10 @@ describe('rip progress', () => {
 		vi.mocked(wsClient.subscribe).mockImplementation(() => unsubscribe);
 		mockFetchJob.mockResolvedValueOnce(ripping());
 		mockFetchJob.mockResolvedValue(detailOf());
-		renderComponent(Page);
-		await screen.findByTestId('job-rip-progress');
+		const { container } = renderComponent(Page);
+		await waitFor(() => expect(container.querySelector('.stage-rail-readout-label')).toHaveTextContent('Ripping'));
 		await vi.advanceTimersByTimeAsync(5000);
-		await waitFor(() => expect(screen.queryByTestId('job-rip-progress')).not.toBeInTheDocument());
-		expect(unsubscribe).toHaveBeenCalled();
+		await waitFor(() => expect(unsubscribe).toHaveBeenCalled());
 	});
 });
 
@@ -1010,7 +1011,6 @@ describe('stage rail', () => {
 				createTrack({ id: 'trk_3', index: 3, status: 'queued' })
 			])
 		);
-		await screen.findByTestId('job-rip-progress');
 		expect(await screen.findByText('title 2 of 3')).toBeInTheDocument();
 	});
 
