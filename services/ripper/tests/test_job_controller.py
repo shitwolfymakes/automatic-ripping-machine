@@ -966,6 +966,21 @@ async def test_makemkv_key_lookup_failure_falls_back_to_none(monkeypatch, stub_s
 
 
 @pytest.mark.asyncio
+async def test_manual_trigger_without_a_device_is_ignored(caplog, stub_scan, stub_eject):
+    """A manual trigger on a controller with no device bound warns and starts no pipeline."""
+    caplog.set_level(logging.WARNING, logger="arm_ripper.job_controller")
+    client = FakeClient()
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
+
+    assert client.identify_calls == []
+    assert controller.is_idle()
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["manual.trigger ignored: no device_path bound to controller"]
+
+
+@pytest.mark.asyncio
 async def test_pipeline_spawns_keydb_refresh_nonfatal(monkeypatch, stub_scan, stub_eject):
     # The keydb refresh is fire-and-forget and must not abort the rip even if it raises.
     calls = []
@@ -1481,7 +1496,10 @@ async def test_pickup_claims_gate_and_runs_rip(caplog):
     controller = JobController(FakeClient(), "drv_test")
     calls = _spy_run_rip(controller)
 
-    await controller.pickup(_view(JobStatus.IDENTIFIED), "/dev/sr0")
+    task = await controller.pickup(_view(JobStatus.IDENTIFIED), "/dev/sr0")
+    assert task is not None
+    assert not controller.is_idle()  # busy from the moment the task exists
+    await task
 
     assert calls == [("job_test", "/dev/sr0", False, "job_test")]
     assert controller.is_idle()
@@ -1501,11 +1519,34 @@ async def test_pickup_releases_gate_when_run_rip_raises():
 
     controller._run_rip = boom  # type: ignore[method-assign]
 
-    with pytest.raises(RuntimeError, match="boom"):
-        await controller.pickup(_view(JobStatus.IDENTIFIED), "/dev/sr0")
+    task = await controller.pickup(_view(JobStatus.IDENTIFIED), "/dev/sr0")
+    assert task is not None
+    await task  # the error ends the rip's own task, logged; it never reaches the caller
 
     assert controller.is_idle()
     assert controller._active_job_id is None
+
+
+@pytest.mark.asyncio
+async def test_abandon_before_pickup_task_first_runs_releases_the_claim():
+    """An abandon landing before the rip's task has run a step cancels it before `_claim` is entered, so no
+    `finally` of its own releases the claim; the drive must still read idle afterwards."""
+    controller = JobController(FakeClient(), "drv_test")
+    calls = _spy_run_rip(controller)
+    controller._disc_seated = lambda: False  # type: ignore[method-assign]
+    controller._spawn_eject = lambda: None  # type: ignore[method-assign]
+    job = _view(JobStatus.IDENTIFIED)
+
+    task = await controller.pickup(job, "/dev/sr0")
+    assert task is not None
+    controller._handle_abandon(job.id, delete_raw=False)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    assert calls == []
+    assert controller.is_idle()
+    assert controller._active_job_id is None
+    assert await controller.pickup(job, "/dev/sr0") is not None
 
 
 def _fake_resolution(controller: JobController, result: JobView | None) -> list[tuple[str, object]]:
@@ -1526,7 +1567,9 @@ async def test_recover_held_job_unresolved_returns(caplog):
     calls = _spy_run_rip(controller)
     waits = _fake_resolution(controller, None)
 
-    await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    task = await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    assert task is not None
+    await task
 
     assert waits == [("job_test", resolution_wait_module.REVIEW_WAIT)]
     assert calls == []
@@ -1545,7 +1588,9 @@ async def test_recover_held_job_other_status_not_ripped(caplog):
     calls = _spy_run_rip(controller)
     waits = _fake_resolution(controller, _view(JobStatus.ABANDONED))
 
-    await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    task = await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    assert task is not None
+    await task
 
     assert waits == [("job_test", resolution_wait_module.REVIEW_WAIT)]
     assert calls == []
@@ -1563,7 +1608,9 @@ async def test_recover_held_job_runs_rip_with_resolved_job(status):
     calls = _spy_run_rip(controller)
     waits = _fake_resolution(controller, _view(status, title="Resolved"))
 
-    await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    task = await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    assert task is not None
+    await task
 
     assert waits == [("job_test", resolution_wait_module.REVIEW_WAIT)]
     assert calls == [("job_test", "/dev/sr0", False, "job_test")]
@@ -1581,8 +1628,9 @@ async def test_recover_held_job_releases_gate_when_run_rip_raises():
 
     controller._run_rip = boom  # type: ignore[method-assign]
 
-    with pytest.raises(RuntimeError, match="boom"):
-        await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    task = await controller.recover_held_job(_view(JobStatus.AWAITING_REVIEW), "/dev/sr0")
+    assert task is not None
+    await task  # logged in the task, not raised to the caller
 
     assert controller.is_idle()
     assert controller._active_job_id is None
@@ -1864,7 +1912,7 @@ async def test_disc_inserted_while_busy_is_ignored(caplog, stub_scan, stub_eject
     caplog.set_level(logging.DEBUG, logger="arm_ripper.job_controller")
     client = FakeClient()
     controller = JobController(client, "drv_test")
-    async with controller._active_lock:
+    async with controller._claim("job_busy"):
         assert controller.is_active
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
