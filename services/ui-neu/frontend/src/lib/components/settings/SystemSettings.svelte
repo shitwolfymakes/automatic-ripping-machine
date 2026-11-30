@@ -9,7 +9,7 @@
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
 	import { fetchDiagnostics } from '$lib/api/diagnostics';
 	import { ApiError } from '$lib/api/client';
-	import { buildDeploymentReport, REPORT_SHARING_NOTICE, versionLabel } from '$lib/settings/deployment-report';
+	import { buildDeploymentReport, REPORT_SHARING_NOTICE, shortCommit } from '$lib/settings/deployment-report';
 	import type {
 		DiagnosticsServiceView,
 		SystemDiagnosticsResponse,
@@ -64,11 +64,42 @@
 		{/if}
 
 		{#if env}
-			<p class="settings-page-system-summary" data-testid="system-summary">
-				Version {versionLabel(env.version, env.commit)} | Host paths set: {yesNo(env.summary.host_paths_set)} | Transcode
-				capable:
-				{yesNo(env.summary.transcode_capable)} | GPUs: {env.summary.gpus.length ? env.summary.gpus.join(', ') : 'none'}
-			</p>
+			<div class="panel overflow-x-auto" data-testid="system-summary">
+				<table class="table">
+					<thead>
+						<tr>
+							<th class="table-header">Item</th>
+							<th class="table-header">Value</th>
+						</tr>
+					</thead>
+					<tbody>
+						<tr class="table-row">
+							<td class="table-cell">Version</td>
+							<td class="table-cell" data-testid="summary-version"><span class="mono">{env.version}</span></td>
+						</tr>
+						<tr class="table-row">
+							<td class="table-cell">Commit</td>
+							<td class="table-cell" data-testid="summary-commit">
+								<span class="mono">{shortCommit(env.commit) ?? 'not recorded'}</span>
+							</td>
+						</tr>
+						<tr class="table-row">
+							<td class="table-cell">Host paths set</td>
+							<td class="table-cell" data-testid="summary-host-paths">{yesNo(env.summary.host_paths_set)}</td>
+						</tr>
+						<tr class="table-row">
+							<td class="table-cell">Transcode capable</td>
+							<td class="table-cell" data-testid="summary-transcode">{yesNo(env.summary.transcode_capable)}</td>
+						</tr>
+						<tr class="table-row">
+							<td class="table-cell">GPUs</td>
+							<td class="table-cell" data-testid="summary-gpus">
+								<span class="mono">{env.summary.gpus.length ? env.summary.gpus.join(', ') : 'none'}</span>
+							</td>
+						</tr>
+					</tbody>
+				</table>
+			</div>
 		{:else if envError}
 			<p class="field-error" data-testid="environment-error">{envError}</p>
 		{:else if envForbidden}
@@ -88,8 +119,8 @@
 		</section>
 
 		{#if env}
-			<EnvironmentSection groups={env.groups} {logLevels} {logError} />
 			<ContainersSection containers={env.containers} />
+			<EnvironmentSection groups={env.groups} {logLevels} {logError} />
 		{:else if envError || envForbidden}
 			<!-- Log levels do not depend on the environment endpoint. -->
 			<EnvironmentSection groups={[{ name: 'Logging', vars: [] }]} {logLevels} {logError} />
