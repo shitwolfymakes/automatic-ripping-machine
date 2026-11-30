@@ -813,6 +813,7 @@ describe('action note', () => {
 		transcode_preset_id: null,
 		output_path_template: '{title}/{title}.mkv',
 		extras_templates: null,
+		tick_one_version: true,
 		overrides_json: null,
 		created_by_user_id: null,
 		created_at: null,

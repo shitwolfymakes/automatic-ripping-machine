@@ -19,8 +19,8 @@
 #     Neon Skyline 3D is a structure-scan job: its tracks are keyed by title ref
 #     (`00800.mpls:2` = angle 2 of playlist 00800). The other two keep MakeMKV's
 #     title numbers, as a Blu-ray read through the MakeMKV fallback does.
-#   - jobs.tick_one_version (0057): true on the video jobs before Start (as the
-#     migration backfills them), false ("every version") on The Final Expedition
+#   - jobs.tick_one_version (0057): true on the video jobs before Start (the sessions' default,
+#     0067), false ("every version", set on the card) on The Final Expedition
 #   - failed jobs carrying jobs.failure_reason (six operator texts; Scratched Disc
 #     keeps it NULL like a job that failed before 0054)
 #   - drives.scanning (drive 2) and the per-drive rip_end_on_completion_message
@@ -470,11 +470,15 @@ INSERT INTO disc_fingerprints (id, job_id, algo, value, created_at) VALUES
  ('${F[4]}', '${J[9]}', 'aacs',        'aacs-3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d', now()-interval '2 min'),
  ('${F[5]}', '${J[10]}', 'aacs',       'aacs-decoy0decoy0decoy0decoy0decoy0de', now()-interval '3 min');
 
--- The version policy (0057): what identify snapshots for a video disc before Start.
+-- The version policy (0057): what identify takes from the job's session (default true) for a video disc before Start.
 UPDATE jobs SET tick_one_version = true
  WHERE metadata_json->>'seed' = 'true' AND disc_type IN ('dvd', 'bluray')
    AND status IN ('created', 'awaiting_user_id', 'identified', 'awaiting_review');
-UPDATE jobs SET tick_one_version = false WHERE id = '${J[10]}';
+-- The operator chose "Every version" on the card, so a change of session leaves it.
+UPDATE jobs SET tick_one_version = false,
+ metadata_json = metadata_json || jsonb_build_object(
+   'flags', COALESCE(metadata_json->'flags', '{}'::jsonb) || '{"versions_overridden": true}'::jsonb)
+ WHERE id = '${J[10]}';
 
 COMMIT;
 EOF

@@ -16,6 +16,7 @@ export const FIELD_IDS = {
 	transcode_preset: 'form.session.transcode_preset',
 	output_path: 'form.session.output_path',
 	extras: 'form.session.extras',
+	versions: 'form.session.versions',
 	overrides: 'form.session.overrides'
 } as const;
 
@@ -66,6 +67,8 @@ export interface SessionForm {
 	template: string;
 	/** The extras templates of a movie or TV session; null for any other media type. */
 	extras: ExtrasTemplates | null;
+	/** One version per film (true) or every version (false). */
+	oneVersion: boolean;
 	overrides: Record<string, unknown> | null;
 }
 
@@ -79,6 +82,7 @@ export function sessionUpdate(form: SessionForm) {
 		transcode_preset_id: form.tcId || null,
 		output_path_template: form.template,
 		...(form.extras ? { extras_templates: form.extras } : {}),
+		tick_one_version: form.oneVersion,
 		overrides_json: form.overrides
 	} satisfies SessionUpdateRequest;
 }
