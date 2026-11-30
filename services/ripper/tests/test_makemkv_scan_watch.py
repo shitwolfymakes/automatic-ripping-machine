@@ -403,10 +403,10 @@ async def test_watch_idle_timeout_fires_when_lines_stop() -> None:
     assert watch.timed_out is True
 
 
-async def test_watch_idle_timeout_after_a_line_then_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_watch_idle_timeout_after_a_line_then_silence() -> None:
     """A real wait elapses: one line arrives, then nothing for the (shrunk) idle window."""
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", 0.05)
-    watch = _fresh(time.monotonic())
+    now = time.monotonic()
+    watch = _ScanWatch(started_at=now, last_line_at=now, idle_seconds=0.05)
     queue = _queue_of(_Chunk(True, "a"))
 
     assert await _watch(queue, watch, time.monotonic) is False
