@@ -946,9 +946,10 @@ def test_delete_with_delete_raw_removes_the_staging_dir_and_only_that_jobs(
     assert other.exists()  # a sibling job's staged copy, and the staging root, stay
 
 
-def test_delete_without_delete_raw_leaves_the_staging_dir(
+def test_delete_without_delete_raw_still_removes_the_staging_dir(
     signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """Raw and media stay on request; the staged copies are never read again, so they go with the job."""
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     staged = _stage_file(raw_root, _JOB_A)
@@ -959,7 +960,29 @@ def test_delete_without_delete_raw_leaves_the_staging_dir(
     app, token = _make_app(signing_key, db, _CapturingHub())
     with TestClient(app) as client:
         assert client.delete(f"/api/jobs/{_JOB_A}", headers=_auth(token)).status_code == 204
-    assert staged.exists()
+    assert not staged.parent.exists()
+    assert (raw_root / ".staging").exists()
+
+
+def test_bulk_delete_without_raw_still_removes_each_terminal_jobs_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_root = tmp_path / "raw"
+    raw_root.mkdir()
+    done = _stage_file(raw_root, _JOB_A)
+    running = _stage_file(raw_root, "job_01JZXR7K3M5Q8N4VWA00000008")
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [
+        _make_job(_JOB_A, status=JobStatus.RIPPED),
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000008", status=JobStatus.RIPPING),
+    ]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        assert client.delete("/api/jobs", headers=_auth(token)).status_code == 200
+    assert not done.parent.exists()
+    assert running.exists()
 
 
 def test_bulk_delete_with_raw_removes_each_terminal_jobs_staging_dir(

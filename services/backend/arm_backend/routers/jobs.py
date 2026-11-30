@@ -517,36 +517,42 @@ async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str])
     }
 
 
-async def _clean_up_job_files(
-    db: AsyncSession, job_id: str, *, raw_root: Path, media_root: Path, staging_root: Path
-) -> dict[str, int]:
-    """Delete a job's raw dir, staging dir and recorded media outputs. Returns the counters."""
+async def _clean_up_job_files(db: AsyncSession, job_id: str, *, raw_root: Path, media_root: Path) -> dict[str, int]:
+    """Delete a job's raw dir and recorded media outputs. Returns the counters."""
     media_outputs = await _resolve_media_outputs(db, job_id)
-    counters = delete_job_files(job_id, media_outputs, raw_root=raw_root, media_root=media_root)
-    counters["staging_dir_removed"] = remove_staging_dir(job_id, staging_root)
-    return counters
+    return delete_job_files(job_id, media_outputs, raw_root=raw_root, media_root=media_root)
 
 
-def _log_delete_summary(job_id: str, counters: dict[str, int] | None) -> None:
+async def _drop_job_staging(job_id: str, staging: Path) -> int:
+    """Stop the job's staging and remove its staged copies, which nothing reads once the job is gone.
+
+    The copy stops first, so it cannot recreate files inside the folder. Returns 1 when the folder went."""
+    await cancel_job_staging(job_id)
+    return remove_staging_dir(job_id, staging)
+
+
+def _log_delete_summary(job_id: str, staging_dir_removed: int, counters: dict[str, int] | None) -> None:
     """Log the one-line summary of a single job delete."""
     if counters is None:
-        logger.info("delete job_id=%s delete_raw=False", job_id)
+        logger.info("delete job_id=%s delete_raw=False staging_dir_removed=%d", job_id, staging_dir_removed)
         return
     logger.info(
         "delete job_id=%s delete_raw=True raw_dir_removed=%d staging_dir_removed=%d "
         "media_files_removed=%d media_dirs_pruned=%d",
         job_id,
         counters["raw_dir_removed"],
-        counters["staging_dir_removed"],
+        staging_dir_removed,
         counters["media_files_removed"],
         counters["media_dirs_pruned"],
     )
 
 
-def _log_bulk_delete_summary(deleted: int, skipped: int, totals: dict[str, int] | None) -> None:
+def _log_bulk_delete_summary(deleted: int, skipped: int, staging_dirs: int, totals: dict[str, int] | None) -> None:
     """Log the one-line summary of a bulk delete."""
     if totals is None:
-        logger.info("delete-all jobs deleted=%d skipped=%d delete_raw=False", deleted, skipped)
+        logger.info(
+            "delete-all jobs deleted=%d skipped=%d delete_raw=False staging_dirs=%d", deleted, skipped, staging_dirs
+        )
         return
     logger.info(
         "delete-all jobs deleted=%d skipped=%d delete_raw=True raw_dirs=%d staging_dirs=%d "
@@ -554,7 +560,7 @@ def _log_bulk_delete_summary(deleted: int, skipped: int, totals: dict[str, int] 
         deleted,
         skipped,
         totals["raw_dir_removed"],
-        totals["staging_dir_removed"],
+        staging_dirs,
         totals["media_files_removed"],
         totals["media_dirs_pruned"],
     )
@@ -584,6 +590,8 @@ async def delete_job(
     no dependency on the ripper container being up. Per-file unlink for
     media (sibling re-rips share the `media/<Title>/` parent dir); empty
     parents are pruned after the unlink phase.
+
+    The job's staging is stopped and `<staging>/{job_id}/` removed either way.
     """
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
@@ -599,21 +607,17 @@ async def delete_job(
             detail="job is still transcoding; cancel its transcodes first",
         )
 
-    await cancel_job_staging(job.id)
+    staging_dir_removed = await _drop_job_staging(job.id, staging_root(settings))
     counters: dict[str, int] | None = None
     if delete_raw:
         counters = await _clean_up_job_files(
-            db,
-            job.id,
-            raw_root=Path(settings.RAW_ROOT),
-            media_root=Path(settings.MEDIA_ROOT),
-            staging_root=staging_root(settings),
+            db, job.id, raw_root=Path(settings.RAW_ROOT), media_root=Path(settings.MEDIA_ROOT)
         )
 
     await db.delete(job)
     await db.commit()
     _delete_per_job_log(job_id)
-    _log_delete_summary(job_id, counters)
+    _log_delete_summary(job_id, staging_dir_removed, counters)
 
 
 @router.delete("", response_model=BulkDeleteJobsResponse)
@@ -632,6 +636,7 @@ async def delete_all_jobs(
     `delete_raw=true` runs the filesystem cleanup (raw rmtree + media file
     unlink + empty-parent prune) for each deleted job. Cleanups are
     independent — a failure on one job is logged and the next continues.
+    Each deleted job's staged copies go either way.
     """
     req = req or BulkDeleteJobsRequest()
 
@@ -646,16 +651,15 @@ async def delete_all_jobs(
     staging = staging_root(settings)
     deleted_ids: list[str] = []
     skipped: list[str] = []
-    totals = {"raw_dir_removed": 0, "staging_dir_removed": 0, "media_files_removed": 0, "media_dirs_pruned": 0}
+    totals = {"raw_dir_removed": 0, "media_files_removed": 0, "media_dirs_pruned": 0}
+    staging_dirs = 0
     for job in candidates:
         if job.status not in TERMINAL_JOB_STATUSES or job.id in transcoding:
             skipped.append(job.id)
             continue
-        await cancel_job_staging(job.id)
+        staging_dirs += await _drop_job_staging(job.id, staging)
         if delete_raw:
-            counters = await _clean_up_job_files(
-                db, job.id, raw_root=raw_root, media_root=media_root, staging_root=staging
-            )
+            counters = await _clean_up_job_files(db, job.id, raw_root=raw_root, media_root=media_root)
             for k, v in counters.items():
                 totals[k] += v
         await db.delete(job)
@@ -664,7 +668,7 @@ async def delete_all_jobs(
     await db.commit()
     for jid in deleted_ids:
         _delete_per_job_log(jid)
-    _log_bulk_delete_summary(len(deleted_ids), len(skipped), totals if delete_raw else None)
+    _log_bulk_delete_summary(len(deleted_ids), len(skipped), staging_dirs, totals if delete_raw else None)
     return BulkDeleteJobsResponse(deleted_ids=deleted_ids, skipped_non_terminal=skipped)
 
 
