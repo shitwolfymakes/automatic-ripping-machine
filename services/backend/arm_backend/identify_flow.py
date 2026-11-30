@@ -337,8 +337,10 @@ class IdentifyFlow:
             self.already_identified = True
             self.prior_status = job.status
         else:
-            # Not a disc any waiting job on this drive knows: those jobs' disc is gone.
-            self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
+            # Not a disc any waiting job on this drive knows: those jobs' disc is gone. A failed scan says nothing
+            # about which disc is in the drive, so it leaves them alone.
+            if scan.failure is None:
+                self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,
