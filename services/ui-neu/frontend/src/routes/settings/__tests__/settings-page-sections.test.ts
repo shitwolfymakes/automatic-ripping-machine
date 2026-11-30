@@ -35,10 +35,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
-		prescan_cache_mb: null,
 		prescan_timeout: null,
-		prescan_retries: null,
-		disc_enum_timeout: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -120,6 +117,7 @@ const mockConfig = {
 	search_provider_movie: 'omdb',
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
+	default_scan_timeout_seconds: 300,
 	transcode_enabled: true,
 	auto_transcode_on_idle: false,
 	notifications_enabled: false
@@ -628,7 +626,7 @@ describe('Settings page sections', () => {
 			expect(screen.getByText(/notifications are disabled/i)).toBeInTheDocument();
 		});
 
-		it('ignores a second toggle while the first is still saving', async () => {
+		it('saves a second toggle made while the first is still saving once it settles', async () => {
 			const pending = deferred<{ success: boolean }>();
 			vi.mocked(saveArmConfig).mockReturnValueOnce(pending.promise);
 			await openTab('Notifications');
@@ -636,10 +634,14 @@ describe('Settings page sections', () => {
 			await waitFor(() => expect(master()).toHaveAttribute('aria-checked', 'true'));
 			await fireEvent.click(master());
 			expect(saveArmConfig).toHaveBeenCalledTimes(1);
-			expect(master()).toHaveAttribute('aria-checked', 'true');
+			expect(master()).toHaveAttribute('aria-checked', 'false');
 			pending.resolve({ success: true });
 			await settle();
-			expect(master()).toHaveAttribute('aria-checked', 'true');
+			expect(vi.mocked(saveArmConfig).mock.calls.map((c) => c[0])).toEqual([
+				{ notifications_enabled: true },
+				{ notifications_enabled: false }
+			]);
+			expect(master()).toHaveAttribute('aria-checked', 'false');
 		});
 	});
 
@@ -947,36 +949,23 @@ describe('Settings page sections', () => {
 			expect(screen.queryByTestId('drive-lifecycle-panel')).toBeNull();
 		});
 
-		it('an enrolled card takes the prescan defaults from arm_config', async () => {
+		it('an enrolled card takes the scan timeout placeholder from config', async () => {
 			vi.mocked(fetchDrives).mockResolvedValue([drive({ display_name: 'Main Drive' })]);
-			settingsOnce({
-				arm_config: {
-					PRESCAN_CACHE_MB: '64',
-					PRESCAN_TIMEOUT: '600',
-					PRESCAN_RETRIES: '5',
-					DISC_ENUM_TIMEOUT: '120'
-				}
-			});
+			settingsOnce({ config: { ...mockConfig, default_scan_timeout_seconds: 600 } });
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '64');
 			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '600');
-			expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '5');
-			expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '120');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Auto)');
 		});
 
-		it('an enrolled card falls back to the built-in prescan defaults and a manual global rip mode', async () => {
+		it('an enrolled card shows the default scan timeout and a manual global rip mode', async () => {
 			vi.mocked(fetchDrives).mockResolvedValue([drive({ display_name: 'Main Drive' })]);
 			settingsOnce({ config: { ...mockConfig, auto_rip_on_insert: false } });
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '1');
 			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
-			expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '3');
-			expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '60');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 		});
 
