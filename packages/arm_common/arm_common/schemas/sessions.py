@@ -9,7 +9,7 @@ be smuggled in.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.schemas.naming import TemplateScope
@@ -133,6 +133,8 @@ class SessionView(BaseModel):
     output_path_template: str
     # Path template per extra role (trailer, featurette, ...); movie sessions only, null for other media types.
     extras_templates: dict[str, str] | None
+    # One per film (true) or every version (false) of a film a video disc holds more than once.
+    tick_one_version: bool
     overrides_json: dict[str, Any] | None
     created_by_user_id: str | None
     created_at: datetime | None
@@ -147,6 +149,7 @@ class SessionCreateRequest(BaseModel):
     output_path_template: str = Field(min_length=1)
     # A movie session starts from the folder defaults when this is omitted; any other media type takes none.
     extras_templates: dict[str, str] | None = None
+    tick_one_version: bool = True
     overrides_json: dict[str, Any] | None = None
 
 
@@ -156,7 +159,15 @@ class SessionUpdateRequest(BaseModel):
     transcode_preset_id: str | None = None
     output_path_template: str | None = Field(default=None, min_length=1)
     extras_templates: dict[str, str] | None = None
+    tick_one_version: bool | None = None
     overrides_json: dict[str, Any] | None = None
+
+    @field_validator("tick_one_version")
+    @classmethod
+    def _tick_one_version_is_set(cls, value: bool | None) -> bool | None:
+        if value is None:
+            raise ValueError("tick_one_version cannot be cleared")
+        return value
 
 
 class SessionCloneRequest(BaseModel):

@@ -295,3 +295,38 @@ it('says so when the extras presets fail to load', async () => {
 	expect(await screen.findByText('presets down')).toBeInTheDocument();
 	expect(screen.queryByTestId('session-extras')).toBeNull();
 });
+
+it('Versions defaults to One per film and is sent on create', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props());
+	const versions = screen.getByLabelText('Versions');
+	expect(versions).toHaveValue('one');
+	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'My Movies' } });
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r1' } });
+	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: 'movies/{title}.{ext}' } });
+	await fireEvent.change(versions, { target: { value: 'all' } });
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() => expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ tick_one_version: false })));
+});
+
+it('editing a session shows its Versions default and sends it back on update', async () => {
+	vi.mocked(updateSession).mockResolvedValue({ id: 'ses1' } as any);
+	const session = {
+		id: 'ses1',
+		name: 'S',
+		media_type: 'movie',
+		rip_preset_id: 'r1',
+		transcode_preset_id: null,
+		output_path_template: 'out/{title}',
+		extras_templates: { ...RIP_ONLY.folders },
+		tick_one_version: false,
+		overrides_json: null,
+		is_builtin: false
+	} as any;
+	renderComponent(SessionBuilder, props({ session }));
+	expect(screen.getByLabelText('Versions')).toHaveValue('all');
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(updateSession).toHaveBeenCalledWith('ses1', expect.objectContaining({ tick_one_version: false }))
+	);
+});

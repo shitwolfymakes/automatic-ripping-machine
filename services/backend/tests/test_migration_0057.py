@@ -4,7 +4,7 @@ Rendered offline like test_migration_chain."""
 
 from __future__ import annotations
 
-from arm_common import Config, Job
+from arm_common import Job
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0056_rip_end_on_completion"
@@ -32,9 +32,7 @@ def test_0057_backfills_video_jobs_before_start() -> None:
 
 
 def test_0057_matches_the_models() -> None:
-    config = Config.__table__.columns["tick_one_version"]  # type: ignore[attr-defined]
     job = Job.__table__.columns["tick_one_version"]  # type: ignore[attr-defined]
-    assert not config.nullable
     assert job.nullable
 
 

@@ -121,6 +121,7 @@ async def create_session(
         transcode_preset_id=req.transcode_preset_id,
         output_path_template=req.output_path_template,
         extras_templates=extras_templates,
+        tick_one_version=req.tick_one_version,
         overrides_json=req.overrides_json,
         created_by_user_id=user.id,
     )
@@ -264,6 +265,7 @@ async def clone_session(
         transcode_preset_id=src.transcode_preset_id,
         output_path_template=src.output_path_template,
         extras_templates=dict(src.extras_templates) if src.extras_templates is not None else None,
+        tick_one_version=src.tick_one_version,
         overrides_json=dict(src.overrides_json) if src.overrides_json is not None else None,
         created_by_user_id=user.id,
     )

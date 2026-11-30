@@ -120,6 +120,7 @@ describe('SessionBuilder save', () => {
 				rip_preset_id: 'r1',
 				transcode_preset_id: null,
 				output_path_template: 'movies/{title}.{ext}',
+				tick_one_version: true,
 				overrides_json: null
 			})
 		);
@@ -136,6 +137,7 @@ describe('SessionBuilder save', () => {
 				rip_preset_id: 'r1',
 				transcode_preset_id: null,
 				output_path_template: 'out/{title}',
+				tick_one_version: true,
 				overrides_json: null
 			})
 		);

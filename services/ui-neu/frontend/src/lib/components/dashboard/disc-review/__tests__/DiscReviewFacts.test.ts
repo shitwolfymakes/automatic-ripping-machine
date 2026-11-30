@@ -421,6 +421,23 @@ describe('DiscReviewFacts: Versions row', () => {
 		expect(within(screen.getByTestId('versions-row')).getByText('Every version')).toBeInTheDocument();
 	});
 
+	it('says the value is from the session until the operator changes it', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByTestId('versions-hint')).toHaveTextContent(
+			'from the session'
+		);
+	});
+
+	it('says the value was changed for this job once the operator set it', () => {
+		const job = createJob({
+			status: 'awaiting_review',
+			tick_one_version: false,
+			metadata_json: { flags: { versions_overridden: true } }
+		});
+		renderFacts(job, { tracks: tracks() });
+		expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
+	});
+
 	it('is a select for an admin, and a change reports the new policy', async () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {

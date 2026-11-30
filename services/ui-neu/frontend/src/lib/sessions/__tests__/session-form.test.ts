@@ -15,6 +15,7 @@ const form: SessionForm = {
 	tcId: 'tc-1',
 	template: '{title}',
 	extras: null,
+	oneVersion: true,
 	overrides: { a: 1 }
 };
 
@@ -47,12 +48,13 @@ describe('sessionUpdate', () => {
 		expect(sessionUpdate(form)).not.toHaveProperty('extras_templates');
 	});
 
-	it('gives the five fields and no media_type', () => {
+	it('gives the six fields and no media_type', () => {
 		expect(sessionUpdate(form)).toEqual({
 			name: 'Movies',
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
+			tick_one_version: true,
 			overrides_json: { a: 1 }
 		});
 	});
@@ -63,13 +65,14 @@ describe('sessionUpdate', () => {
 });
 
 describe('sessionCreate', () => {
-	it('gives the five fields plus media_type', () => {
+	it('gives the six fields plus media_type', () => {
 		expect(sessionCreate(form)).toEqual({
 			name: 'Movies',
 			media_type: 'movie',
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
+			tick_one_version: true,
 			overrides_json: { a: 1 }
 		});
 	});
