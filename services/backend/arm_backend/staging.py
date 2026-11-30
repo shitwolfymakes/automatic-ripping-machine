@@ -167,6 +167,19 @@ async def release_if_settled(db: AsyncSession, track_id: str) -> list[Path]:
     return [Path(s.dest_path) for s in released]
 
 
+async def drop_stages(db: AsyncSession, track_ids: Sequence[str]) -> list[Path]:
+    """Delete the stage rows of tracks that left DONE (re-queued to rip again); return their files.
+
+    A staged copy holds the bytes of the rip being redone, so it must not be encoded. The deletes join the
+    caller's transaction; the caller commits, then passes the files to `unlink_staged_copies`."""
+    if not track_ids:
+        return []
+    stages = (await db.execute(select(TrackStage).where(col(TrackStage.track_id).in_(list(track_ids))))).scalars().all()
+    for stage in stages:
+        await db.delete(stage)
+    return [Path(s.dest_path) for s in stages]
+
+
 class StageNotRetryable(Exception):
     """The stage is not FAILED, so there is nothing to retry."""
 
