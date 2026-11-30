@@ -3940,7 +3940,7 @@ def test_get_config_resolves_the_drive_scan_timeout(override: int | None, expect
 
 @pytest.mark.parametrize(("override", "expected"), [(None, 180), (90, 90)])
 def test_get_config_resolves_the_drive_scan_idle_limit(override: int | None, expected: int) -> None:
-    """D73: the drive's idle limit override, else the 180 s the watcher always used."""
+    """The drive's idle limit override, else the 180 s the watcher always used."""
     db = FakeSession()
     db.rows["config"] = [_config()]
     db.rows["drives"] = [Drive(id="drv_1", hostname="h", device_path="/dev/sr0", scan_idle_timeout_seconds=override)]

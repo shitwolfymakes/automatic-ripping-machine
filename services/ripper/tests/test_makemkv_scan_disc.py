@@ -122,7 +122,7 @@ async def test_idle_timeout_kills_reaps_and_reports_timed_out(monkeypatch: pytes
 
 
 async def test_a_configured_idle_limit_ends_a_silent_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """D73: the drive's idle limit replaces the 180 s default as the silence the watcher tolerates."""
+    """The drive's idle limit replaces the 180 s default as the silence the watcher tolerates."""
     proc = _Proc(_HangingStream())
     _spawn(monkeypatch, proc)
 
@@ -146,7 +146,7 @@ async def test_no_idle_limit_gives_the_180_second_default(monkeypatch: pytest.Mo
 
 
 async def test_the_drives_scan_timeout_caps_the_whole_scan(monkeypatch: pytest.MonkeyPatch) -> None:
-    """D44: the drive's scan timeout (#325) is the watcher's hard ceiling; the idle window stays the ripper's."""
+    """The drive's scan timeout (#325) is the watcher's hard ceiling."""
     proc = _Proc(_HangingStream())
     _spawn(monkeypatch, proc)
 
