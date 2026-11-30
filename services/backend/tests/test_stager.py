@@ -199,6 +199,27 @@ def test_place_staged_resumes_a_copy_from_its_durable_offset(tmp_path: Path, mon
     assert result == PlaceResult(size=len(BYTES * 4), linked=False)
 
 
+def test_place_staged_resumes_across_devices_without_losing_the_partial_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    src, dst = tmp_path / "raw.mkv", tmp_path / "stage" / "t.mkv"
+    src.write_bytes(BYTES * 4)
+    dst.parent.mkdir()
+    fileops.inprogress_path(dst).write_bytes((BYTES * 4)[:20])
+
+    def cross_device(*_a: Any, **_k: Any) -> None:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(fileops.os, "link", cross_device)
+    checkpoints: list[int] = []
+    progress = _progress()
+    result = place_staged(_plan(src, dst, resume_from=20), threading.Event(), progress, checkpoints.append)
+    assert dst.read_bytes() == BYTES * 4
+    assert result == PlaceResult(size=len(BYTES * 4), linked=False)
+    assert 0 not in checkpoints  # the copy went on from byte 20, it did not start over
+    assert progress.done == len(BYTES * 4) and progress.linked is False
+
+
 def test_place_staged_adopts_a_finished_placement_without_reading_raw(tmp_path: Path) -> None:
     src, dst = tmp_path / "raw.mkv", tmp_path / "stage" / "t.mkv"
     src.write_bytes(BYTES)
