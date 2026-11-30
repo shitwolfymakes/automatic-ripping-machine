@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
+from arm_ripper.source import is_file_source
 
 # How long a title waits for the drive: enough for the 30-60 s "becoming ready" a re-bound drive reports.
 READY_BUDGET_SECONDS = 60.0
@@ -106,11 +107,14 @@ async def wait_until_readable(
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
 ) -> ReadyOutcome:
     """Probe the drive now and again after each backoff pause, until it can deliver bytes, loses its disc or goes
-    away; TIMED_OUT once `budget_seconds` of pauses have passed."""
+    away; TIMED_OUT once `budget_seconds` of pauses have passed. An ISO or disc folder has no drive and is READY at
+    once. Each probe's blocking ioctl and read run in a worker thread, so a stalled drive never holds the event loop."""
+    if is_file_source(device_path):
+        return ReadyOutcome.READY
     for pause in (0.0, *backoff_schedule(budget_seconds)):
         if pause:
             await sleep(pause)
-        outcome = decide(probe(device_path))
+        outcome = decide(await asyncio.to_thread(probe, device_path))
         if outcome is not None:
             return outcome
     return ReadyOutcome.TIMED_OUT

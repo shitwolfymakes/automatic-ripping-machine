@@ -2,6 +2,7 @@
 
 import errno
 import os
+import threading
 
 import pytest
 
@@ -151,3 +152,31 @@ async def test_the_wait_ends_early_when_the_drive_loses_its_disc_or_goes_away(
     clock = _Clock([_SETTLING, Probe(state, False)])
     assert await drive_ready.wait_until_readable("/dev/sr0", probe=clock.probe, sleep=clock.sleep) is outcome
     assert clock.pauses == [2.0]
+
+
+@pytest.mark.parametrize("kind", ["iso", "folder"])
+async def test_an_iso_or_folder_source_is_ready_without_probing(tmp_path, kind: str) -> None:
+    if kind == "iso":
+        source = tmp_path / "disc.iso"
+        source.write_bytes(b"x")
+    else:
+        source = tmp_path / "disc"
+        (source / "BDMV").mkdir(parents=True)
+    clock = _Clock([_SETTLING])
+
+    def probe(_path: str) -> Probe:
+        raise AssertionError("a file source has no drive to probe")
+
+    assert await drive_ready.wait_until_readable(str(source), probe=probe, sleep=clock.sleep) is ReadyOutcome.READY
+    assert clock.pauses == []
+
+
+async def test_the_probe_runs_off_the_event_loop_thread() -> None:
+    threads: list[int] = []
+
+    def probe(_path: str) -> Probe:
+        threads.append(threading.get_ident())
+        return _READY
+
+    await drive_ready.wait_until_readable("/dev/sr0", probe=probe)
+    assert threads and threads[0] != threading.get_ident()
