@@ -356,7 +356,8 @@ class JobController:
         if not await self._auto_rip_enabled():
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
-        for job_id in self._waiter.end_parked(report_removal=False):
+        ended = self._waiter.end_parked(report_removal=False)
+        for job_id in ended:
             logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
         await self._run_pipeline(
             device_path, pending_session_id=None, trigger="disc-inserted", after_parked=bool(ended)
@@ -379,11 +380,15 @@ class JobController:
             return fallback, SCAN_TIMEOUT_SECONDS
         return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds)
 
-    async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
+    async def _run_pipeline(
+        self, device_path: str, *, pending_session_id: str | None, trigger: str, after_parked: bool = False
+    ) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
         pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
-        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable."""
-        if self.is_active:
+        drive first (a pickup's task that has not run yet included) keeps its claim and stays abandonable.
+        `after_parked`: the caller just ended the drive's parked wait, so this queues behind that pipeline's exit
+        instead of returning."""
+        if self.is_active and not after_parked:
             logger.info("%s ignored: drive busy with another rip", trigger)
             return
         async with self._claim(None):
