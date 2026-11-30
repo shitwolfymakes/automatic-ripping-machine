@@ -2,7 +2,7 @@
 // without chapters, a 2D/3D twin, a copy with an extra intro). The pick and the alternates that
 // point at it are one set; the card shows the set as one choice. Pure: components render these.
 import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
-import { formatMinSec, formatTrackDuration } from '$lib/utils/format';
+import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { DecoyGroup } from './title-class';
 import type { ReviewRow } from './review-rows';
 
@@ -122,6 +122,12 @@ export function anglesFor(set: VersionSet, view: View): number[] {
 	return [...new Set(angles)].sort((a, b) => a - b);
 }
 
+/** Every angle the set offers across its views, ascending. */
+export function anglesOf(set: VersionSet): number[] {
+	const angles = gridMembers(set).map((m) => m.angle ?? 1);
+	return [...new Set(angles)].sort((a, b) => a - b);
+}
+
 /** The member at a view and angle, or null. */
 export function gridMember(set: VersionSet, view: View, angle: number): VersionMember | null {
 	return gridMembers(set).find((m) => m.view === view && (m.angle ?? 1) === angle) ?? null;
@@ -129,7 +135,9 @@ export function gridMember(set: VersionSet, view: View, angle: number): VersionM
 
 /**
  * Where a view or an angle choice lands from the current member. The view and the angle are
- * independent: a new view keeps the angle when it has it, else takes its first angle.
+ * independent, and the axis just picked wins when the pair has no title: a new view keeps the angle
+ * when it has it, else takes its first angle; a new angle stays in the view when it has it, else
+ * moves to the first view that does.
  */
 export function targetFor(
 	set: VersionSet,
@@ -137,7 +145,10 @@ export function targetFor(
 	pick: { view?: View; angle?: number }
 ): VersionMember | null {
 	const angle = current.angle ?? 1;
-	if (pick.angle !== undefined) return gridMember(set, current.view, pick.angle);
+	if (pick.angle !== undefined) {
+		const wanted = pick.angle;
+		return gridMember(set, current.view, wanted) ?? gridMembers(set).find((m) => (m.angle ?? 1) === wanted) ?? null;
+	}
 	if (pick.view === undefined) return current;
 	return gridMember(set, pick.view, angle) ?? gridMember(set, pick.view, anglesFor(set, pick.view)[0]);
 }
@@ -182,17 +193,72 @@ export function tickedMembers(set: VersionSet): VersionMember[] {
 	return set.members.filter((m) => !m.row.excluded);
 }
 
-/** The disclosure row's text: how many versions, and which one is kept. */
+/** The disclosure row's text: how many versions, and which ones are kept. */
 export function versionSummary(set: VersionSet): string {
 	const head = `${set.members.length} versions of the film`;
 	const kept = tickedMembers(set);
 	if (kept.length === 0) return `${head}: none kept`;
-	if (kept.length > 1) return `${head}: keeping ${kept.map((m) => `#${m.row.index}`).join(', ')}`;
-	const [only] = kept;
-	const chips = versionChips(set, only);
-	const named = chips.length ? ` (${chips.join(', ')})` : '';
-	const length = formatTrackDuration(only.row.durationSeconds);
-	return `${head}: keeping #${only.row.index}${named} ${length}, ${only.row.sizeLabel}`;
+	return `${head}: keeping ${kept.map((m) => `#${m.row.index}`).join(', ')}`;
+}
+
+function listed(parts: string[]): string {
+	if (parts.length < 2) return parts.join('');
+	return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
+}
+
+/** What "All versions" keeps, built from the set: both views, both angles, the shorter cut, the extra intro. */
+export function allVersionsLine(set: VersionSet): string {
+	const parts: string[] = [];
+	const views = viewsOf(set).length;
+	const angles = anglesOf(set).length;
+	if (views > 1) parts.push(views === 2 ? 'both views' : `all ${views} views`);
+	if (angles > 1) parts.push(angles === 2 ? 'both angles' : `all ${angles} angles`);
+	const subsets = set.members.filter((m) => m.kind === 'subset').length;
+	if (subsets > 0) parts.push(subsets === 1 ? 'the shorter cut' : `${subsets} shorter cuts`);
+	const variants = set.members.filter((m) => m.kind === 'variant').length;
+	if (variants > 0) parts.push(variants === 1 ? 'the one with the extra intro' : `${variants} with an extra intro`);
+	return parts.length ? `Keeps every version of this film: ${listed(parts)}` : 'Keeps every version of this film';
+}
+
+/** The size of every member together; ~ when any is a scan estimate, - when none is known. */
+export function allVersionsSize(
+	set: VersionSet,
+	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
+): string {
+	let total = 0;
+	let known = false;
+	let estimated = false;
+	for (const member of set.members) {
+		const track = tracks.find((t) => t.id === member.row.trackId);
+		const actual = track?.size_bytes ?? null;
+		const bytes = actual ?? track?.expected_size_bytes ?? null;
+		if (bytes == null) continue;
+		known = true;
+		if (actual == null) estimated = true;
+		total += bytes;
+	}
+	return known ? `${estimated ? '~' : ''}${formatBytes(total)}` : '-';
+}
+
+/**
+ * The ids that stay ticked when "Keep more than one" goes off: every member when all are ticked,
+ * else the one view x angle the ticked grid members stand for (the first view unless only another is
+ * ticked, the lowest ticked angle), else the first ticked other version. Empty when none is ticked.
+ */
+export function foldedChoice(set: VersionSet): string[] {
+	const kept = tickedMembers(set);
+	if (kept.length === 0) return [];
+	if (kept.length === set.members.length) return kept.map((m) => m.row.trackId as string);
+	const grid = kept.filter((m) => GRID_KINDS.has(m.kind));
+	const only = grid.length > 0 ? chosenOnGrid(set, grid) : kept[0];
+	return [only.row.trackId as string];
+}
+
+function chosenOnGrid(set: VersionSet, grid: VersionMember[]): VersionMember {
+	const seen = grid.map((m) => m.view);
+	const view = seen.includes(viewsOf(set)[0]) ? viewsOf(set)[0] : seen[0];
+	const angle = Math.min(...grid.map((m) => m.angle ?? 1));
+	return gridMember(set, view, angle) ?? grid.find((m) => m.view === view) ?? grid[0];
 }
 
 /** One edit list for the whole set: the chosen tracks ticked, every other member unticked. */

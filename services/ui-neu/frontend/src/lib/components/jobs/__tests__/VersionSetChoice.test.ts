@@ -117,7 +117,8 @@ describe('VersionSetChoice', () => {
 			{ ...bladeRunnerTracks()[5], title_class_ref: '00334.mpls:1' }
 		] as TrackView[];
 		show(tracks);
-		expect(screen.getAllByRole('radio')).toHaveLength(2);
+		// the two versions and the All versions pick
+		expect(screen.getAllByRole('radio')).toHaveLength(3);
 	});
 
 	it('keeps more than one through checkboxes, and ticking one saves the whole list', async () => {
@@ -181,10 +182,139 @@ describe('VersionSetChoice', () => {
 	});
 });
 
+// The Neon Skyline 3D seed: main 3D #1 (angle 1), angle 2 #2, shorter cut #3, 2D view #4, extra intro #5.
+const neon = () => bladeRunnerTracks().filter((t) => ['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7'].includes(t.id));
+const keptIds = (call = 0) =>
+	(vi.mocked(patchJob).mock.calls[call][1].tracks ?? []).filter((e) => e.excluded === false).map((e) => e.track_id);
+
+describe('VersionSetChoice, the panel', () => {
+	it('explains the choice and shows the edition help without limiting it to several versions', () => {
+		show(neon());
+		expect(screen.getByText('Which version of the film to keep')).toBeInTheDocument();
+		expect(
+			screen.getByText('Keep all of them, or pick a view and an angle, or one of the other versions.')
+		).toBeInTheDocument();
+		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
+	});
+
+	it('offers All versions with its count, size, sentence and members', () => {
+		show(neon());
+		const all = screen.getByTestId('version-all');
+		expect(all).toHaveTextContent('5 titles');
+		expect(all).toHaveTextContent(/in total/);
+		expect(all).toHaveTextContent(
+			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
+		);
+		expect(all).toHaveTextContent('#3, #4, #5, #6, #7');
+	});
+
+	it('ticks every member from All versions, in one PATCH, without touching the policy', async () => {
+		show(neon());
+		await fireEvent.click(screen.getByRole('radio', { name: 'All versions' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(Object.keys(vi.mocked(patchJob).mock.calls[0][1])).toEqual(['tracks']);
+		expect(keptIds()).toEqual(['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7']);
+	});
+
+	it('shows each row with its length, size, role, source ref and class label', () => {
+		show(neon());
+		const rows = screen.getAllByRole('radio', { name: /Angle 2/ });
+		const angle = rows[0].closest('label') as HTMLElement;
+		expect(angle).toHaveTextContent('Same film, other angle');
+		expect(angle).toHaveTextContent('00334.mpls:2');
+		expect(angle).toHaveTextContent('Angle 2 of #3');
+		expect(angle).toHaveTextContent(/\d+h \d+m \d+s \|/);
+	});
+
+	it('shows how an other version differs from the main version', () => {
+		show(neon());
+		expect(screen.getByText('Same film, 1:49 shorter')).toBeInTheDocument();
+		expect(screen.getByText(/Same film with an extra intro, \d+:\d\d longer/)).toBeInTheDocument();
+	});
+
+	it('combines the view and the angle: a view keeps the current angle', async () => {
+		const tracks = neon();
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		tracks.find((t) => t.id === 'trk_4')!.excluded = false;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('radio', { name: '2D' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		// the 2D view has the one angle, so the view wins and lands on its angle 1
+		expect(keptIds()).toEqual(['trk_6']);
+	});
+
+	it('combines the view and the angle: an angle keeps the current view when it has it', async () => {
+		const tracks = bladeRunnerTracks().filter((t) => !['00400.mpls', '00102.mpls'].includes(t.source_ref));
+		tracks.find((t) => t.source_ref === '00334.mpls:1')!.excluded = true;
+		tracks.find((t) => t.source_ref === '00343.mpls:1')!.excluded = false;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(keptIds()).toEqual(['trk_11']);
+	});
+
+	it('moves to the nearest title when the view has no such angle', async () => {
+		const tracks = neon();
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		tracks.find((t) => t.id === 'trk_6')!.excluded = false;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		// 2D has no angle 2: the angle just chosen wins, in the other view
+		expect(keptIds()).toEqual(['trk_4']);
+	});
+
+	it('shows All versions picked as a radio, with no view or angle checked', () => {
+		show(neon().map((t) => ({ ...t, excluded: false })));
+		expect(screen.getByRole('radio', { name: 'All versions' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: '3D' })).not.toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).not.toBeChecked();
+	});
+
+	it('shows the hint and checkboxes under Keep more than one, All versions included', async () => {
+		show(neon());
+		expect(screen.queryByText('Tick every version to keep.')).toBeNull();
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(screen.getByText('Tick every version to keep.')).toBeInTheDocument();
+		expect(screen.getByRole('checkbox', { name: 'All versions' })).not.toBeChecked();
+		expect(screen.queryAllByRole('radio')).toHaveLength(0);
+	});
+
+	it('folds many ticked back to the one view and angle they stand for', async () => {
+		const tracks = neon();
+		// angle 2 of 3D and the 2D view ticked: the main view wins, with the lowest angle ticked (1),
+		// as the mock folds a mixed pick to 3D at angle 1
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		for (const id of ['trk_4', 'trk_6']) tracks.find((t) => t.id === id)!.excluded = false;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(keptIds()).toEqual(['trk_3']);
+	});
+
+	it('folds only an other version back to that version, and leaves All versions alone', async () => {
+		const tracks = neon();
+		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
+		for (const id of ['trk_5', 'trk_7']) tracks.find((t) => t.id === id)!.excluded = false;
+		show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(keptIds()).toEqual(['trk_5']);
+		cleanup();
+		vi.clearAllMocks();
+		show(neon().map((t) => ({ ...t, excluded: false })));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
+		expect(patchJob).not.toHaveBeenCalled();
+		expect(screen.getByRole('radio', { name: 'All versions' })).toBeChecked();
+	});
+});
+
 describe('VersionSetChoice edition names', () => {
 	it('names a kept version in place when more than one is kept', async () => {
 		const tracks = three().map((t) => ({ ...t, excluded: false }));
 		const onrefresh = show(tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
 		expect(edits).toHaveLength(3);
 		await fireEvent.click(edits[0]);
