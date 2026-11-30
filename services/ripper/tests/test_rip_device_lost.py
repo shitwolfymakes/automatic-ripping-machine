@@ -672,6 +672,7 @@ async def test_a_restart_resume_keeps_the_settled_title_and_rips_the_rest_per_ti
 
     calls = _script(monkeypatch, [_rip_unsettled])
     await env["controller"]._execute_rip(
+        restart_resume=True,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
@@ -703,6 +704,7 @@ async def test_a_restart_resume_in_mkv_all_mode_reads_the_whole_disc_again(monke
 
     calls = _script(monkeypatch, [_rip_unsettled])
     await env["controller"]._execute_rip(
+        restart_resume=True,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
@@ -721,11 +723,11 @@ async def test_a_restart_resume_in_mkv_all_mode_reads_the_whole_disc_again(monke
 
 async def test_a_restart_resume_rips_into_the_first_unused_resume_folder(monkeypatch, env) -> None:
     raw: Path = env["raw"]
-    tracks = [_settled(0, raw, expected=100), _sized(1, 10)]
-    (raw / "resume-1").mkdir()
+    tracks = [_settled(0, raw / "resume-1", expected=100), _sized(1, 10)]
 
     calls = _script(monkeypatch, [_rip_unsettled])
     await env["controller"]._execute_rip(
+        restart_resume=True,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
@@ -735,6 +737,83 @@ async def test_a_restart_resume_rips_into_the_first_unused_resume_folder(monkeyp
     )
 
     assert calls[0]["output_dir"] == raw / "resume-2"
+
+
+async def test_a_restart_resume_keeps_only_the_settled_titles_files(monkeypatch, env) -> None:
+    """A restart resume deletes every file and folder no settled title owns, not only stray .mkv files."""
+    raw: Path = env["raw"]
+    tracks = [_settled(0, raw, expected=100), _sized(1, 10)]
+    (raw / "title-01").mkdir()
+    (raw / "title-01" / "Disc_t01.mkv").write_bytes(b"partial")
+    (raw / "title-01" / "makemkv.tmp").write_bytes(b"scratch")
+
+    _script(monkeypatch, [_rip_unsettled])
+    await env["controller"]._execute_rip(
+        restart_resume=True,
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
+    )
+
+    assert (raw / "Disc_t00.mkv").exists()
+    assert not (raw / "title-01").exists()
+
+
+async def test_a_restart_resume_with_nothing_settled_clears_the_job_folder_and_rips_into_it(monkeypatch, env) -> None:
+    """The crash came before any title finished: the half-written title goes, and the rip starts over in the job
+    folder."""
+    raw: Path = env["raw"]
+    raw.mkdir(parents=True)
+    (raw / "Disc_t00.mkv").write_bytes(b"partial")
+    (raw / "Disc_t01.mkv").write_bytes(b"partial")
+    tracks = [_sized(0, 100)]
+
+    calls = _script(monkeypatch, [_rip_unsettled])
+    await env["controller"]._execute_rip(
+        restart_resume=True,
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
+    )
+
+    assert calls[0]["skip_track_ids"] == set()
+    assert calls[0]["output_dir"] == raw
+    assert sorted(f.name for f in raw.iterdir()) == ["Disc_t00.mkv"]
+    assert (raw / "Disc_t00.mkv").read_bytes() == b"x" * 8  # the new rip's file, not the partial one
+
+
+async def _rip_nothing(**_kw: Any) -> None:
+    return None
+
+
+async def test_a_restart_resume_of_a_cd_keeps_nothing(monkeypatch, env) -> None:
+    """abcde reads the whole CD again whatever the backend kept, so a settled track's old file would be left
+    behind: a CD restart resume clears the job folder and rips into it."""
+    raw: Path = env["raw"]
+    settled = _settled(0, raw, expected=8).model_copy(update={"kind": TrackKind.AUDIO_TRACK})
+    tracks = [settled, _track(1, TrackKind.AUDIO_TRACK)]
+    (raw / "abcde.1234").mkdir()
+    (raw / "abcde.1234" / "track02.wav").write_bytes(b"partial")
+
+    calls = _script(monkeypatch, [_rip_nothing])
+    await env["controller"]._execute_rip(
+        restart_resume=True,
+        job_id=_JOB,
+        disc_type=DiscType.CD,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            rip_invocation=None, end_on_completion_message=False, job_id=_JOB, rip_preset_id="rpr", tracks=tracks
+        ),
+    )
+
+    assert calls[0]["output_dir"] == raw
+    assert list(raw.iterdir()) == []
 
 
 async def test_a_fresh_rip_reads_the_whole_disc_into_the_job_folder(monkeypatch, env) -> None:
@@ -844,6 +923,7 @@ async def test_a_restart_resume_keeps_a_skipped_title_settled_beside_a_done_one(
 
     calls = _script(monkeypatch, [_rip_unsettled])
     await env["controller"]._execute_rip(
+        restart_resume=True,
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
