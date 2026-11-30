@@ -17,3 +17,13 @@ export function editionEdit(raw: string): Omit<TrackEditRequest, 'track_id'> {
 	const name = raw.trim();
 	return name ? { edition: name } : { revert_fields: ['edition'] };
 }
+
+/** The edit that blanks a track's edition: the operator's empty name, which wins over the disc's. */
+export function editionClear(): Omit<TrackEditRequest, 'track_id'> {
+	return { edition: '' };
+}
+
+/** The operator typed (or cleared) this track's edition, rather than it coming from the disc. */
+export function editionEdited(track: Pick<TrackView, 'identity_provenance'>): boolean {
+	return track.identity_provenance?.edition === 'manual';
+}

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { plural } from '$lib/utils/plural';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { untrack, type Snippet } from 'svelte';
 	import type { MetadataCandidate } from '$lib/types/api.gen';
 	import { candidateKey, mergeCandidate } from '$lib/match/match';
@@ -19,9 +20,11 @@
 		onuse: (c: MetadataCandidate) => void;
 		/** Rendered in the pane, given the selected row (details merged in). */
 		children?: Snippet<[MetadataCandidate]>;
+		/** Rendered under the results list (Load more). */
+		footer?: Snippet;
 	}
 
-	let { results, query, providerLabel, canUse, useLabel, applying, onclose, onselect, onuse, children }: Props =
+	let { results, query, providerLabel, canUse, useLabel, applying, onclose, onselect, onuse, children, footer }: Props =
 		$props();
 
 	let selectedIndex = $state(0);
@@ -52,16 +55,22 @@
 </script>
 
 <div class="match-picker">
-	<div class="match-picker-head">
-		<span class="match-picker-count">{results.length} {plural(results.length, 'RESULT', 'RESULTS')}</span>
-		<span class="match-picker-query">"{query}" | {providerLabel}</span>
-		<button type="button" class="match-picker-close" onclick={onclose}>Close</button>
-	</div>
 	<div class="match-picker-body">
-		<div class="match-picker-list">
-			{#each results as row, i (i)}
-				<MatchResultRow candidate={row} selected={i === selectedIndex} onselect={() => select(i)} />
-			{/each}
+		<div class="match-picker-col">
+			<div class="match-picker-head">
+				<span class="match-picker-count"
+					>{results.length} {plural(results.length, 'result', 'results')} for {query} on {providerLabel}</span
+				>
+				<button type="button" class="btn btn-icon" aria-label="Close results" title="Close results" onclick={onclose}>
+					<Glyph name="x" class="h-4 w-4" />
+				</button>
+			</div>
+			<div class="match-picker-list">
+				{#each results as row, i (i)}
+					<MatchResultRow candidate={row} selected={i === selectedIndex} onselect={() => select(i)} />
+				{/each}
+			</div>
+			{@render footer?.()}
 		</div>
 		{#if merged && selectedKey}
 			<div class="match-picker-pane">
@@ -88,31 +97,29 @@
 	}
 	.match-picker-head {
 		display: flex;
-		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.75rem;
-		border-bottom: 1px solid var(--color-border);
-		padding: 0.5rem 0.75rem;
 		font-size: 0.75rem;
 	}
 	.match-picker-count {
+		flex: 1;
 		font-weight: 700;
 		letter-spacing: 0.05em;
+		text-transform: uppercase;
 		color: var(--color-primary-text);
-	}
-	.match-picker-query {
-		flex: 1;
-		color: var(--color-text-muted);
-	}
-	.match-picker-close {
-		color: var(--color-text-muted);
-	}
-	.match-picker-close:hover {
-		color: var(--color-text);
 	}
 	.match-picker-body {
 		display: grid;
 		grid-template-columns: minmax(0, 45%) minmax(0, 1fr);
+	}
+	/* the header, the results and Load more share one column beside the detail pane */
+	.match-picker-col {
+		display: flex;
+		min-width: 0;
+		flex-direction: column;
+		gap: 0.5rem;
+		border-right: 1px solid var(--color-border);
+		padding: 0.5rem;
 	}
 	.match-picker-list {
 		display: flex;
@@ -120,8 +127,6 @@
 		flex-direction: column;
 		gap: 0.25rem;
 		overflow-y: auto;
-		border-right: 1px solid var(--color-border);
-		padding: 0.5rem;
 	}
 	.match-picker-pane {
 		padding: 0.75rem 1rem;
@@ -130,7 +135,7 @@
 		.match-picker-body {
 			grid-template-columns: 1fr;
 		}
-		.match-picker-list {
+		.match-picker-col {
 			border-right: 0;
 			border-bottom: 1px solid var(--color-border);
 		}

@@ -368,6 +368,7 @@ describe('ReviewTracksTable title search', () => {
 		expect(panel(1)).toBeInTheDocument();
 		expect(panel(2)).toBeInTheDocument();
 
+		await fireEvent.input(screen.getAllByRole('textbox', { name: 'Title' })[0], { target: { value: 'query' } });
 		await fireEvent.click(screen.getAllByText('Search')[0]);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 

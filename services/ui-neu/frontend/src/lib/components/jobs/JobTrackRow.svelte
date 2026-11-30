@@ -3,6 +3,7 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
@@ -11,6 +12,7 @@
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
+	import { editionEdited } from '$lib/jobs/edition';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -168,6 +170,7 @@
 						jobId={job.id}
 						trackId={track.id}
 						edition={track.edition}
+						edited={editionEdited(track)}
 						canEdit={$isAdmin}
 						onsaved={onedited}
 					/>
@@ -201,7 +204,15 @@
 		title={preview?.output_name ?? ''}
 	>
 		{#if preview?.output_name}
-			<span>{preview.output_name}</span>
+			<FilenameEditor
+				jobId={job.id}
+				trackId={track.id}
+				trackIndex={track.index}
+				name={preview.output_name}
+				custom={!!track.custom_filename}
+				canEdit={$isAdmin && !isSongRow}
+				onsaved={onedited}
+			/>
 			{#if track.custom_filename}
 				<span class="ml-1 badge badge-sm badge-warning">custom</span>
 			{/if}
