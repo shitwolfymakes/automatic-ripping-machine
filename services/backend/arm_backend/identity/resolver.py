@@ -8,7 +8,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
-from arm_common import Job, Track
+from arm_common import Job, Track, TrackStatus
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS, IdentityClaims
 
 from arm_backend.identity.proposals import MANUAL
@@ -193,6 +193,10 @@ def apply_resolution(
         winners = resolution.tracks.get(track.source_ref, {})
         track_changed = 0
         for claim_field, attr in TRACK_CLAIM_FIELDS.items():
+            if attr == "excluded" and track.status == TrackStatus.SKIPPED:
+                # A title left unticked at rip start was never ripped: it stays excluded, as a manual tick would be
+                # refused, since there is no file to transcode.
+                continue
             w = winners.get(claim_field)
             if w is not None:
                 w = Winner(_to_attr_value(claim_field, w.value), w.source)
