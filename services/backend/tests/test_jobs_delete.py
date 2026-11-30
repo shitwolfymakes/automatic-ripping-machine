@@ -11,6 +11,7 @@ Covers the real failure modes:
 
 from __future__ import annotations
 
+import threading
 import secrets
 from pathlib import Path
 from typing import Any
@@ -1076,3 +1077,21 @@ def test_bulk_delete_stops_the_stage_copy_of_each_deleted_job_only(
         r = client.delete("/api/jobs", headers=_auth(token))
     assert r.status_code == 200
     assert spy.cancelled == ["job_01JZXR7K3M5Q8N4VWA00000007"]
+
+
+async def test_the_staging_folder_is_removed_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    threads: list[str] = []
+
+    async def no_stager(_job_id: str) -> None:
+        return None
+
+    def remove(_job_id: str, _staging: Path) -> int:
+        threads.append(threading.current_thread().name)
+        return 1
+
+    monkeypatch.setattr(jobs_router, "cancel_job_staging", no_stager)
+    monkeypatch.setattr(jobs_router, "remove_staging_dir", remove)
+    assert await jobs_router._drop_job_staging(_JOB_A, tmp_path) == 1
+    assert threads and threads[0] != threading.main_thread().name
