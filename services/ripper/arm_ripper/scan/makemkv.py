@@ -11,10 +11,10 @@ from typing import NamedTuple
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
-from arm_ripper.scan.data import sniff_video_image
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
+from arm_ripper.scan.layout import probe_layout
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
-from arm_ripper.source import is_iso_source, makemkv_source_url
+from arm_ripper.source import makemkv_source_url
 
 logger = logging.getLogger("arm_ripper.scan.makemkv")
 
@@ -380,14 +380,12 @@ def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
 
 
 async def _failed_disc_type(device_path: str, stdout: list[str]) -> DiscType | None:
-    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else (for an ISO image) the
-    video layout its directory names reveal; None when neither says. A physical disc is never byte-sniffed."""
+    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else the Blu-ray/DVD tree at
+    the root of the image or disc; None when neither says."""
     _label, _titles, cinfo_type = parse_makemkvcon_info(stdout)
     if cinfo_type is not None:
         return cinfo_type
-    if not is_iso_source(device_path):
-        return None
-    return await asyncio.to_thread(sniff_video_image, device_path)
+    return await probe_layout(device_path)
 
 
 async def scan_disc(
