@@ -1,6 +1,6 @@
 """Resolver: tier > pin > rank; presence semantics; provenance; resets."""
 
-from arm_common import DiscType, Job, JobStatus, Track, TrackKind
+from arm_common import DiscType, Job, JobStatus, Track, TrackKind, TrackStatus
 from arm_common.enums import TrackRole
 from arm_common.schemas.identity import IdentityClaims, JobClaim, SourceClaims, TrackClaim
 
@@ -146,6 +146,18 @@ def test_apply_role_and_excluded_are_not_guarded() -> None:
     apply_resolution(_job(), [track], res)
     assert (track.role, track.excluded) == (TrackRole.MAIN, False)
 
+
+
+def test_apply_never_reticks_a_title_skipped_at_rip_start() -> None:
+    # A SKIPPED title was never ripped: a later disc map or a lost proposer must not untick it, or the job counts
+    # a title it has no file for.
+    selected = resolve(_claims(thediscdb=SourceClaims(tracks={"1": TrackClaim(selected=True)})), tiers=TIERS)
+    reticked = _track(excluded=True, status=TrackStatus.SKIPPED)
+    assert apply_resolution(_job(), [reticked], selected) == 0
+    assert reticked.excluded is True
+    lost = _track(excluded=True, status=TrackStatus.SKIPPED, identity_provenance={"excluded": "preset"})
+    apply_resolution(_job(), [lost], resolve(IdentityClaims(), tiers=TIERS))
+    assert lost.excluded is True
 
 def test_manual_selected_false_beats_thediscdb_selected_on_unguarded_field() -> None:
     """Migration 0039 seeds a manual `selected=False` for a legacy operator
