@@ -193,13 +193,13 @@ def apply_resolution(
         winners = resolution.tracks.get(track.source_ref, {})
         track_changed = 0
         for claim_field, attr in TRACK_CLAIM_FIELDS.items():
-            if attr == "excluded" and track.status == TrackStatus.SKIPPED:
-                # A title left unticked at rip start was never ripped: it stays excluded, as a manual tick would be
-                # refused, since there is no file to transcode.
-                continue
             w = winners.get(claim_field)
             if w is not None:
                 w = Winner(_to_attr_value(claim_field, w.value), w.source)
+            if attr == "excluded" and track.status == TrackStatus.SKIPPED and (w is None or w.value is False):
+                # A title left unticked at rip start was never ripped: nothing may tick it again (a manual tick is
+                # refused too), since there is no file to transcode. Unticking still applies.
+                continue
             track_changed += _apply_one(track, attr, w, prov, resolution.known_sources)
         track.identity_provenance = prov or None
         changed += track_changed
