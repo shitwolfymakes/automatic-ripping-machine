@@ -176,13 +176,10 @@ verify_offload_paths() {
 verify_offload_access() {
     local image="$1" ugid="$2" staging="$3" media="$4" logs="$5"
     # The probe runs inside the container, so its $ and quotes stay literal here.
+    # It is one line: printf %q writes a newline as bash-only $'\n', which a
+    # remote login shell such as dash cannot parse.
     # shellcheck disable=SC2016
-    local probe='f=""; p=".arm-access-probe.$$"
-ls /staging >/dev/null 2>&1 || f="$f read:staging"
-for d in media logs; do
-    { touch "/$d/$p" && rm -f "/$d/$p"; } 2>/dev/null || f="$f write:$d"
-done
-if [ -z "$f" ]; then echo PASS; else echo "FAIL$f"; fi'
+    local probe='f=""; p=".arm-access-probe.$$"; ls /staging >/dev/null 2>&1 || f="$f read:staging"; for d in media logs; do { touch "/$d/$p" && rm -f "/$d/$p"; } 2>/dev/null || f="$f write:$d"; done; if [ -z "$f" ]; then echo PASS; else echo "FAIL$f"; fi'
     local cmd
     cmd="$(printf '%q ' docker run --rm --network none --user "$ugid" --entrypoint sh \
         -v "${staging}:/staging:ro" -v "${media}:/media" -v "${logs}:/logs" \

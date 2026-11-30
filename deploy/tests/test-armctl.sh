@@ -1270,6 +1270,15 @@ check "offload access: a probe that cannot run is FAIL_RUN" "FAIL_RUN" "$(access
 # The remote parses the command string back into the same words.
 eval "set -- $cmd"
 check "offload access: the quoted command keeps the staging mount as one word" "/nfs/My Passport/staging:/staging:ro" "$(for a in "$@"; do [[ "$a" == *:/staging:ro ]] && printf '%s' "$a"; done)"
+probe_word="${*: -1}"
+# The remote's login shell may be dash: no bash-only $'...' quoting.
+lacks "offload access: the command has no bash-only \$'...' quoting" "\$'" "$cmd"
+if command -v dash >/dev/null 2>&1; then
+    # shellcheck disable=SC2016  # $a is expanded by dash, not here
+    dash_words="$(dash -c "for a in $cmd; do printf '%s\n' \"\$a\"; done")"
+    has "offload access: dash reads the staging mount as one word" "/nfs/My Passport/staging:/staging:ro" "$dash_words"
+    check "offload access: dash reads the probe script unchanged" "$probe_word" "$(tail -n1 <<<"$dash_words")"
+fi
 
 # --- dispatch -----------------------------------------------------------------
 rc=0; (ARM_DIR="${TMPROOT}/settings/arm"; current_uid() { echo 1000; }; armctl_main frobnicate) >/dev/null 2>&1 || rc=$?
