@@ -268,15 +268,24 @@ prepare_makemkv_dir() {  # <makemkv_dir>
 # Seed when the volume has no sentinel, or the seed's sentinel is newer
 # (update_sdf.sh touches the volume's on every refresh, so a refreshed
 # volume wins). The sentinel's mtime is copied so the comparison stays stable.
+# Both files are written to a fresh temp file in the volume and renamed into
+# place (like update_sdf.sh): another ripper reading sdf.bin keeps the old
+# file, and a symlink the arm user planted in the volume is replaced, never
+# written through as root.
 seed_makemkv_sdf() {  # <seed_dir> <makemkv_dir>
-    local seed="$1" dir="$2"
+    local seed="$1" dir="$2" tmp
     [[ -s "${seed}/sdf.bin" && -e "${seed}/.sdf_refreshed" ]] || return 0
     if [[ -e "${dir}/.sdf_refreshed" && ! "${seed}/.sdf_refreshed" -nt "${dir}/.sdf_refreshed" ]]; then
         return 0
     fi
-    cp "${seed}/sdf.bin" "${dir}/sdf.bin"
-    cp "${seed}/.sdf_refreshed" "${dir}/.sdf_refreshed"
-    touch -r "${seed}/.sdf_refreshed" "${dir}/.sdf_refreshed"
+    tmp="$(mktemp "${dir}/sdf.bin.XXXXXX")"
+    cp "${seed}/sdf.bin" "${tmp}"
+    chmod 0644 "${tmp}"
+    mv -fT "${tmp}" "${dir}/sdf.bin"
+    tmp="$(mktemp "${dir}/.sdf_refreshed.XXXXXX")"
+    chmod 0644 "${tmp}"
+    touch -h -r "${seed}/.sdf_refreshed" "${tmp}"
+    mv -fT "${tmp}" "${dir}/.sdf_refreshed"
 }
 
 # Test seam: lets services/_common/test-entrypoint-render.sh source the
