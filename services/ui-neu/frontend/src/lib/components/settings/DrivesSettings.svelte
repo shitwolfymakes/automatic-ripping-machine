@@ -47,7 +47,10 @@
 							transcodePresets={options.transcodePresets}
 							globalAutoRip={settings?.config?.auto_rip_on_insert !== false}
 							onupdate={() => onrefresh()}
-							globalDefaults={{ prescan_timeout: settings?.config?.default_scan_timeout_seconds }}
+							globalDefaults={{
+								prescan_timeout: settings?.config?.default_scan_timeout_seconds,
+								scan_idle_timeout_seconds: settings?.config?.default_scan_idle_timeout_seconds
+							}}
 						/>
 					{/each}
 				</div>

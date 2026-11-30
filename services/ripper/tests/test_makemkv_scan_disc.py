@@ -121,6 +121,30 @@ async def test_idle_timeout_kills_reaps_and_reports_timed_out(monkeypatch: pytes
     assert proc.waited is True
 
 
+async def test_a_configured_idle_limit_ends_a_silent_scan(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D73: the drive's idle limit replaces the 180 s default as the silence the watcher tolerates."""
+    proc = _Proc(_HangingStream())
+    _spawn(monkeypatch, proc)
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120, idle_seconds=0.05)
+
+    assert excinfo.value.reason is ScanFailureReason.TIMED_OUT
+    assert "no output for 0.05s" in excinfo.value.detail
+    assert proc.killed is True
+
+
+async def test_no_idle_limit_gives_the_180_second_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = _Proc(_HangingStream())
+    _spawn(monkeypatch, proc)
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        # The ceiling is below the default idle window, so the ceiling ends the scan; its detail names both limits.
+        await scan_disc("/dev/sr0", 120, timeout_seconds=0.05)
+
+    assert "no output for 180s" in excinfo.value.detail
+
+
 async def test_the_drives_scan_timeout_caps_the_whole_scan(monkeypatch: pytest.MonkeyPatch) -> None:
     """D44: the drive's scan timeout (#325) is the watcher's hard ceiling; the idle window stays the ripper's."""
     proc = _Proc(_HangingStream())

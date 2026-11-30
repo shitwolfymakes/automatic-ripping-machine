@@ -58,7 +58,7 @@ export function numberInputText(value: number | null | undefined): string {
 }
 
 /** The drive fields that hold a prescan override. */
-export type PrescanKey = 'prescan_timeout';
+export type PrescanKey = 'prescan_timeout' | 'scan_idle_timeout_seconds';
 
 /** One prescan override input: the drive field it edits and how it is shown. */
 export interface PrescanField {
@@ -77,17 +77,29 @@ export interface PrescanField {
 export const PRESCAN_FIELDS: readonly PrescanField[] = [
 	{
 		key: 'prescan_timeout',
-		label: 'Pre-scan Timeout',
+		label: 'Scan time limit',
 		unit: 's',
 		min: 30,
 		max: 3600,
-		tooltip: 'Community recommends 600 for slow or damaged DVD/BD media'
+		tooltip:
+			'The longest a scan may run in total, even while MakeMKV keeps printing output. Community recommends 600 for slow or damaged DVD/BD media'
+	},
+	{
+		key: 'scan_idle_timeout_seconds',
+		label: 'Scan idle limit',
+		unit: 's',
+		min: 30,
+		max: 3600,
+		tooltip: 'How long MakeMKV may print nothing before the scan is abandoned. It cannot exceed the scan time limit'
 	}
 ];
 
 /** The text each prescan input shows for a drive: blank when it has no override. */
 export function prescanInputTexts(d: { [K in PrescanKey]?: number | null } | undefined): Record<PrescanKey, string> {
-	return { prescan_timeout: numberInputText(d?.prescan_timeout) };
+	return {
+		prescan_timeout: numberInputText(d?.prescan_timeout),
+		scan_idle_timeout_seconds: numberInputText(d?.scan_idle_timeout_seconds)
+	};
 }
 
 /** The drive settings fields, the friendly name and 4K setting included, in the field docs registry. */
@@ -96,5 +108,6 @@ export const FIELD_IDS = {
 	default_session: 'form.drive.default_session',
 	rip_speed: 'form.drive.rip_speed',
 	prescan_timeout: 'form.drive.prescan_timeout',
+	scan_idle_timeout_seconds: 'form.drive.scan_idle_timeout_seconds',
 	uhd_capable: 'form.drive.uhd_capable'
 } as const satisfies Record<'name' | 'default_session' | 'rip_speed' | 'uhd_capable' | PrescanKey, string>;
