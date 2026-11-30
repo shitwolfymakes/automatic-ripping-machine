@@ -169,6 +169,33 @@ async def test_a_selected_title_below_the_minimum_length_fails_without_being_rea
     assert "trk_2" in rig.started
 
 
+async def test_a_title_below_the_minimum_is_failed_when_the_drive_drops_before_the_loop_ends(
+    monkeypatch, tmp_path
+) -> None:
+    """A resume rips only the titles still queued, so a ticked title too short to rip must be reported failed
+    however the loop ends, not left queued for the next resume to skip."""
+    rig = _Rig(monkeypatch)
+    rig.stop = asyncio.Event()
+    rig.stop_after = 1
+    await rig.rip(tmp_path, [_track(1), _track(2), _track(3, duration=30)])
+
+    failed = {tid: err for tid, ok, err in rig.done if not ok}
+    assert failed["trk_2"] == STOPPED_ERROR
+    assert "below minlength=60s" in (failed["trk_3"] or "")
+
+
+@pytest.mark.parametrize("gate", [ReadyOutcome.ABSENT, ReadyOutcome.TIMED_OUT])
+async def test_a_title_below_the_minimum_is_failed_when_the_drive_gate_gives_up(
+    monkeypatch, tmp_path, gate: ReadyOutcome
+) -> None:
+    rig = _Rig(monkeypatch, gates=[gate])
+    await rig.rip(tmp_path, [_track(1), _track(2, duration=30)])
+
+    assert rig.calls == []
+    failed = {tid: err for tid, ok, err in rig.done if not ok}
+    assert "below minlength=60s" in (failed["trk_2"] or "")
+
+
 async def test_a_drive_transient_failure_is_retried_once_and_the_title_is_done(monkeypatch, tmp_path) -> None:
     rig = _Rig(monkeypatch)
     rig.failures = {1: [_NOT_READY_ERROR]}

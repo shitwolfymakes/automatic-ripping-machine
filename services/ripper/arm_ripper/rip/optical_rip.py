@@ -558,7 +558,8 @@ async def _rip_each_title(
     Settled and SKIPPED titles are never read. Each title waits for the drive to be readable first, and one that
     fails because the drive was not ready is tried once more. Progress is reported disc-wide. Once `stop` is set (the
     drive dropped), the titles not yet reached are reported stopped so the caller leaves them for its next resume.
-    Selected titles MakeMKV would not rip (below the minimum length) fail with the same reason a full pass gives them.
+    Selected titles MakeMKV would not rip (below the minimum length) fail first, with the same reason a full pass gives
+    them, so no ending of the loop leaves them queued.
     Each run passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what
     the scan numbered; `min_length_seconds` (never below it) picks which titles are ripped.
     """
@@ -566,6 +567,7 @@ async def _rip_each_title(
     # Unticked (SKIPPED) titles are no rip work; the ones an earlier pass settled stay in as done work.
     ticked = {idx: track_by_index[idx] for idx in eligible if track_by_index[idx].status is not TrackStatus.SKIPPED}
     disc = DiscProgress({idx: track.expected_size_bytes for idx, track in ticked.items()}, skipped)
+    await _fail_below_minimum(track_by_index, eligible, skipped, min_length_seconds, on_track_start, on_track_done)
     for n, idx in enumerate(pending):
         if stop is not None and stop.is_set():
             await _report_unreached(
@@ -597,7 +599,6 @@ async def _rip_each_title(
             on_track_done=on_track_done,
         )
         disc.settle(idx)
-    await _fail_below_minimum(track_by_index, eligible, skipped, min_length_seconds, on_track_start, on_track_done)
 
 
 def _delete_skipped_outputs(output_dir: Path, eligible_source_indexes: list[int], skipped: set[int]) -> None:
