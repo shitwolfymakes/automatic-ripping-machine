@@ -172,6 +172,7 @@ async def test_fan_out_numbers_an_unidentified_cds_album_folder(tmp_path: Path) 
         application=None,
         job=job,
         sess=sess,
+        rip_preset=db.rows["rip_presets"][0],
         transcode_preset=db.rows["transcode_presets"][0],
         tracks=[track],
         hub=None,
