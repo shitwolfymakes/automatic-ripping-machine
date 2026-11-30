@@ -6,7 +6,8 @@ from typing import Any
 
 import httpx
 
-from arm_common import DiscType, Job, JobStatus, log_event, with_log_context
+from arm_common import DiscType, Job, JobStatus, ScanFailureReason, log_event, with_log_context
+from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
 from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
@@ -28,6 +29,11 @@ from arm_ripper.source import is_file_source
 from arm_ripper.ws_client import WSClient
 
 logger = logging.getLogger("arm_ripper.job_controller")
+
+
+def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
+    """Pure: the failure of a pre-job scan that ran past the overall probe limit."""
+    return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
 
 
 def _command_payload(envelope: WSEnvelope) -> dict[str, Any]:
@@ -77,6 +83,7 @@ class JobController:
         ws: WSClient | None = None,
         device_path: str | DriveHandle | None = None,
         default_min_length_seconds: int = DEFAULT_MIN_TITLE_LENGTH_SECONDS,
+        probe_timeout_seconds: float = float(DEFAULT_PROBE_TIMEOUT_SECONDS),
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
@@ -85,6 +92,8 @@ class JobController:
         # Getting MakeMKV ready for a disc: key refresh plus the background KEYDB/SDF refreshes.
         self._makemkv = MakeMKVPrep(client)
         self._wipe_tasks: set[asyncio.Task[None]] = set()
+        # The most time the pre-job scan may take in all, its rescans and 7-Zip and fingerprint reads included.
+        self._probe_timeout_seconds = probe_timeout_seconds
         self._drive_id = drive_id
         self._ws = ws
         # Each ripper container owns exactly one optical drive. The node it
@@ -368,6 +377,26 @@ class JobController:
             return fallback, SCAN_MAX_SECONDS, SCAN_IDLE_TIMEOUT_SECONDS
         return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds), float(cfg.scan_idle_timeout_seconds)
 
+    async def _scan_within_probe_limit(
+        self, device_path: str, min_title_length: int, scan_timeout: float, scan_idle: float
+    ) -> ScanResult | None:
+        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit (their makemkvcon
+        and 7z children are killed on cancel). A scan the limit stopped comes back as a failed result, so the
+        backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries it."""
+        limit = asyncio.timeout(self._probe_timeout_seconds)
+        try:
+            async with limit:
+                return await scan_or_none(
+                    device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            logger.error(
+                "disc probe exceeded %gs device=%s; stopping the scan", self._probe_timeout_seconds, device_path
+            )
+            return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
+
     async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
         pipeline owns the drive. Nothing awaits between the busy check and the claim, so a pipeline that claimed the
@@ -382,9 +411,7 @@ class JobController:
             # protected discs with a stale key.
             await self._makemkv.prepare()
             min_title_length, scan_timeout, scan_idle = await self._scan_settings()
-            scan_result = await scan_or_none(
-                device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
-            )
+            scan_result = await self._scan_within_probe_limit(device_path, min_title_length, scan_timeout, scan_idle)
             if scan_result is None:
                 return
 
