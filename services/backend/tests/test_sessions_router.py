@@ -331,6 +331,56 @@ def test_clone_session_creates_non_builtin(signing_key: bytes) -> None:
     assert out["created_by_user_id"] == "usr_admin"
 
 
+def _create_body(**extra: Any) -> dict[str, Any]:
+    return {
+        "name": "Versions",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "transcode_preset_id": "tpr_plex",
+        "output_path_template": "{title} ({year})/{title} - {transcode_slug}.{ext}",
+        **extra,
+    }
+
+
+def test_a_session_ticks_one_version_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=_create_body(), headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["tick_one_version"] is True
+
+
+def test_the_versions_default_round_trips_through_create_patch_and_clone(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        created = client.post("/api/sessions", json=_create_body(tick_one_version=False), headers=_auth(token))
+        assert created.status_code == 201, created.text
+        sid = created.json()["id"]
+        assert created.json()["tick_one_version"] is False
+        assert client.get(f"/api/sessions/{sid}", headers=_auth(token)).json()["tick_one_version"] is False
+        patched = client.patch(f"/api/sessions/{sid}", json={"tick_one_version": True}, headers=_auth(token))
+        assert patched.status_code == 200, patched.text
+        assert patched.json()["tick_one_version"] is True
+        client.patch(f"/api/sessions/{sid}", json={"tick_one_version": False}, headers=_auth(token))
+        clone = client.post(f"/api/sessions/{sid}/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert clone.status_code == 201, clone.text
+    assert clone.json()["tick_one_version"] is False
+
+
+def test_the_versions_default_cannot_be_cleared(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        sid = client.post("/api/sessions", json=_create_body(), headers=_auth(token)).json()["id"]
+        r = client.patch(f"/api/sessions/{sid}", json={"tick_one_version": None}, headers=_auth(token))
+    assert r.status_code == 422
+
+
 def test_preview_template_returns_synthetic_expansion(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)

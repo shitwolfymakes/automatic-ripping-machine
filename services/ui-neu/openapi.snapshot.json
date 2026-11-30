@@ -9812,17 +9812,6 @@
             ],
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "anyOf": [
               {
@@ -10139,10 +10128,6 @@
             "type": "integer",
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "type": "boolean",
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "$ref": "#/components/schemas/PreviouslyRippedAction"
           },
@@ -10310,7 +10295,6 @@
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
-          "tick_one_version",
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
@@ -14212,6 +14196,11 @@
           "blocked_miss": {
             "type": "boolean",
             "title": "Blocked Miss",
+            "default": false
+          },
+          "versions_overridden": {
+            "type": "boolean",
+            "title": "Versions Overridden",
             "default": false
           }
         },
@@ -18668,6 +18657,11 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version",
+            "default": true
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -18838,6 +18832,17 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -18904,6 +18909,10 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -18962,6 +18971,7 @@
           "transcode_preset_id",
           "output_path_template",
           "extras_templates",
+          "tick_one_version",
           "overrides_json",
           "created_by_user_id",
           "created_at",

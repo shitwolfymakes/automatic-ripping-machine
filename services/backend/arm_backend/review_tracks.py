@@ -13,7 +13,7 @@ from arm_backend.identity.proposals import preferred_titles, record_preset
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, resolve_rip_preset_for_job
 from arm_backend.title_map_service import map_onto_tracks
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
-from arm_backend.version_policy import selection_policy
+from arm_backend.version_policy import adopt_session_versions, selection_policy
 from arm_common import Job, RipPreset
 from arm_common.enums import MissTitlesKept
 from arm_common.models import Track
@@ -57,6 +57,8 @@ async def _persist_tracks(
     existing = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
     existing_refs = {t.source_ref for t in existing}
     added: list[Track] = []
+    # The identified media type may route another session than identify saw.
+    await adopt_session_versions(db, job)
     try:
         review_tracks = pick(preset, {"preferred": preferred_titles(job), **await selection_policy(db, job)})
     except DiscBackupNeedsBluray as exc:

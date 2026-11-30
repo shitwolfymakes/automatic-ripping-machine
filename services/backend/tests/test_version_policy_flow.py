@@ -82,10 +82,20 @@ def _session(preset: TranscodePreset | None) -> Session:
 # --- snapshot at creation ---
 
 
-def _identify(db: FakeSession, scan: ScanResult, **config: Any) -> Any:
-    db.rows["drives"] = [_drive()]
+def _default_session(db: FakeSession, drive: Any, tick_one_version: bool) -> None:
+    """The session the drive routes to its jobs, with the versions default under test."""
+    sess = _session(None)
+    sess.tick_one_version = tick_one_version
+    db.rows["sessions"] = [sess]
+    drive.default_session_id = sess.id
+
+
+def _identify(db: FakeSession, scan: ScanResult, tick_one_version: bool | None = None, **config: Any) -> Any:
+    drive = _drive()
+    if tick_one_version is not None:
+        _default_session(db, drive, tick_one_version)
+    db.rows["drives"] = [drive]
     db.rows["config"] = [_config(hold_for_review=True)]
-    db.rows["config"][0].tick_one_version = config.get("tick_one_version", True)
 
     app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
     with TestClient(app) as client:
@@ -103,9 +113,7 @@ def _with_rip_preset(db: FakeSession) -> None:
 
 
 @pytest.mark.parametrize("default, expected_ticks", [(True, {EXTRA, PICK}), (False, _ALL)])
-def test_a_new_blu_ray_job_snapshots_the_global_default_and_ticks_by_it(
-    default: bool, expected_ticks: set[str]
-) -> None:
+def test_a_new_blu_ray_job_takes_its_sessions_default_and_ticks_by_it(default: bool, expected_ticks: set[str]) -> None:
     db = FakeSession()
     _with_rip_preset(db)
     _identify(db, br3d_structure_scan(), tick_one_version=default)
@@ -115,19 +123,27 @@ def test_a_new_blu_ray_job_snapshots_the_global_default_and_ticks_by_it(
     assert {r for r, t in tracks.items() if not t.excluded} == expected_ticks
 
 
-def test_a_dvd_job_snapshots_the_default_and_a_cd_job_does_not() -> None:
+def test_a_dvd_job_takes_its_sessions_default_and_a_cd_job_has_none() -> None:
     from tests.test_ripper_router import _scan_dict
 
     for disc_type, expected in (("dvd", False), ("cd", None)):
         db = FakeSession()
         _with_rip_preset(db)
-        db.rows["drives"] = [_drive()]
+        drive = _drive()
+        _default_session(db, drive, False)
+        db.rows["drives"] = [drive]
         db.rows["config"] = [_config()]
-        db.rows["config"][0].tick_one_version = False
         scan = _scan_dict(disc_type)
         with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
             client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
         assert db.rows["jobs"][0].tick_one_version is expected
+
+
+def test_a_job_with_no_session_ticks_one_version() -> None:
+    db = FakeSession()
+    _with_rip_preset(db)
+    _identify(db, br3d_structure_scan())
+    assert db.rows["jobs"][0].tick_one_version is True
 
 
 # --- the title map arrives ---
@@ -509,3 +525,49 @@ async def test_parking_a_passthrough_session_before_the_rip_moves_the_pick_to_3d
     assert outcome.application is not None
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
     assert {t.source_ref for t in db.rows["tracks"] if not t.excluded} == {"00101.mpls"}
+
+
+# --- the session's default follows the job until the operator sets it ---
+
+
+@pytest.mark.anyio
+async def test_a_job_re_derives_its_policy_when_another_session_is_parked() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), db=db)
+    job.tick_one_version = True
+    every = _session(None)
+    every.tick_one_version = False
+    db.rows["sessions"] = [every]
+    outcome = await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id=every.id,
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert outcome.application is not None
+    assert job.tick_one_version is False
+    assert _ticked(db) == _ALL
+
+
+@pytest.mark.anyio
+async def test_an_operators_choice_survives_a_change_of_session() -> None:
+    db = FakeSession()
+    job = _structure_job(br3d_structure_scan(), db=db)
+    job.tick_one_version = True
+    db.rows["sessions"] = [_session(None)]
+    db.rows["sessions"][0].tick_one_version = False
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    with TestClient(app) as client:
+        r = client.patch(f"/api/jobs/{JOB_ID}", json={"tick_one_version": True}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert job.metadata_json["flags"]["versions_overridden"] is True
+    await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id="ses_x",
+        created_by_user_id=None,
+        source="manual",  # type: ignore[arg-type]
+    )
+    assert job.tick_one_version is True
+    assert _ticked(db) == {EXTRA, PICK}

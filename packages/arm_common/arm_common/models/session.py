@@ -30,6 +30,10 @@ class Session(SQLModel, table=True):
     output_path_template: str = Field(sa_column=Column(String, nullable=False))
     # One path template per extra role (keyed by TrackRole value): required for movie sessions, NULL otherwise.
     extras_templates: dict[str, str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # The default for a video disc ripped under this session: when a disc holds the same film more than once
+    # (angles, 3D and 2D, a copy without chapters), tick one version of it. The job takes it at identify
+    # (`Job.tick_one_version`) and the review card edits it.
+    tick_one_version: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     overrides_json: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
     created_by_user_id: str | None = Field(
         sa_column=Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
