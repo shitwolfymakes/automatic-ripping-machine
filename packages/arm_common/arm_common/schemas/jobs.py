@@ -13,6 +13,8 @@ from arm_common.enums import (
     DiscType,
     JobStatus,
     MediaType,
+    RipInvocation,
+    RipMethod,
     SessionApplicationStatus,
     TrackKind,
     TrackRole,
@@ -278,6 +280,11 @@ class JobView(BaseModel):
     # Populated by the jobs list + detail endpoints by aggregating the job's
     # session_applications. None when no session has been applied.
     transcode_progress: TranscodeProgressSummary | None = None
+    # How the job reads a DVD/BD: the method it took when it was created, and the invocation Start chose from it and
+    # the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
+    # DVD/BD, and for the invocation before Start.
+    rip_method: RipMethod | None = None
+    rip_invocation: RipInvocation | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -450,6 +457,12 @@ class RipStartResponse(BaseModel):
     # configured setting for an older scan). The rip never goes below it, so
     # it writes no title the scan did not list. None from an older backend.
     min_title_length_seconds: int | None = None
+    # How this rip reads the disc, on a fresh rip and on every resume (after a restart, or when the drive drops off
+    # the bus and comes back): the invocation the job's Start chose, None for a disc that is not a DVD/BD.
+    rip_invocation: RipInvocation | None
+    # Whether each makemkvcon run of this rip may be ended once it reports the copy complete and its files are closed.
+    # Resolved per request (the drive's override, else the global setting), so a resume sees the current answer.
+    end_on_completion_message: bool
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine

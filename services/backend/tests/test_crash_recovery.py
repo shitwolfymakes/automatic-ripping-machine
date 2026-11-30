@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 
@@ -84,21 +85,77 @@ async def test_reset_idempotent_on_already_queued_tracks() -> None:
     assert job.resumed_from_crash is True
 
 
+def _finished_file(tmp_path: Path, name: str, size: int) -> str:
+    path = tmp_path / name
+    path.write_bytes(b"x" * size)
+    return str(path)
+
+
 @pytest.mark.asyncio
-async def test_reset_handles_done_and_failed_tracks() -> None:
+async def test_reset_keeps_a_done_track_whose_file_is_at_its_recorded_size(tmp_path: Path) -> None:
     db = FakeSession()
     job = _make_job()
     db.rows["jobs"] = [job]
     done = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.DONE, attempts=1)
-    failed = _make_track(track_id="trk_2", job_id=job.id, status=TrackStatus.FAILED, attempts=2)
-    queued = _make_track(track_id="trk_3", job_id=job.id, status=TrackStatus.QUEUED, attempts=0)
-    db.rows["tracks"] = [done, failed, queued]
+    done.output_path = _finished_file(tmp_path, "title_t00.mkv", 16)
+    done.size_bytes = 16
+    db.rows["tracks"] = [done]
+
+    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+
+    assert touched == 0
+    assert done.status == TrackStatus.DONE
+    assert done.attempts == 1
+    assert job.resumed_from_crash is True
+
+
+@pytest.mark.asyncio
+async def test_reset_requeues_a_done_track_whose_file_is_short(tmp_path: Path) -> None:
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    done = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    done.output_path = _finished_file(tmp_path, "title_t00.mkv", 8)
+    done.size_bytes = 16
+    db.rows["tracks"] = [done]
+
+    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+
+    assert touched == 1
+    assert done.status == TrackStatus.QUEUED
+    assert done.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_reset_requeues_a_done_track_whose_file_is_missing_or_unrecorded(tmp_path: Path) -> None:
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    missing = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    missing.output_path = str(tmp_path / "gone.mkv")
+    missing.size_bytes = 16
+    unrecorded = _make_track(track_id="trk_2", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    db.rows["tracks"] = [missing, unrecorded]
 
     touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
 
     assert touched == 2
-    assert done.status == TrackStatus.QUEUED
-    assert done.attempts == 2
+    assert missing.status == TrackStatus.QUEUED
+    assert unrecorded.status == TrackStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_reset_requeues_failed_tracks() -> None:
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    failed = _make_track(track_id="trk_2", job_id=job.id, status=TrackStatus.FAILED, attempts=2)
+    queued = _make_track(track_id="trk_3", job_id=job.id, status=TrackStatus.QUEUED, attempts=0)
+    db.rows["tracks"] = [failed, queued]
+
+    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+
+    assert touched == 1
     assert failed.status == TrackStatus.QUEUED
     assert failed.attempts == 3
     assert queued.attempts == 0
@@ -216,15 +273,18 @@ async def test_sweep_skipping_every_job_commits_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began() -> None:
+async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began(tmp_path: Path) -> None:
     """The host rebooted mid-rip and docker restarted the ripper, whose boot
     probe gave up without resuming (disc not ready). The reconcile adopts the
     running container, but it started after the rip began, so the job is a
-    crashed rip: every track, DONE included, goes back to queued."""
+    crashed rip: the unfinished track goes back to queued, and a DONE track
+    whose file is intact stays DONE."""
     db = FakeSession()
     job = _make_job()
     db.rows["jobs"] = [job]
     done = _make_track(track_id="trk_done", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    done.output_path = _finished_file(tmp_path, "title_t00.mkv", 8)
+    done.size_bytes = 8
     ripping = _make_track(track_id="trk_rip", job_id=job.id, status=TrackStatus.IN_PROGRESS, attempts=1)
     db.rows["tracks"] = [done, ripping]
 
@@ -232,6 +292,21 @@ async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began()
 
     assert swept == 1
     assert job.resumed_from_crash is True
-    assert done.status == TrackStatus.QUEUED
+    assert done.status == TrackStatus.DONE
     assert ripping.status == TrackStatus.QUEUED
     assert db.committed == 1
+
+
+@pytest.mark.asyncio
+async def test_reset_leaves_a_skipped_track_skipped() -> None:
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    track = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.SKIPPED, attempts=1)
+    db.rows["tracks"] = [track]
+
+    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+
+    assert touched == 0
+    assert track.status == TrackStatus.SKIPPED
+    assert track.attempts == 1

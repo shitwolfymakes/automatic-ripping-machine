@@ -29,6 +29,10 @@ class _FakeHttp:
         self.calls.append((url, json))
         return _FakeResponse()
 
+    async def patch(self, url: str, json: dict[str, Any]) -> _FakeResponse:
+        self.calls.append((url, json))
+        return _FakeResponse()
+
 
 @pytest.fixture
 def client(monkeypatch: pytest.MonkeyPatch) -> tuple[BackendClient, _FakeHttp]:
@@ -37,6 +41,7 @@ def client(monkeypatch: pytest.MonkeyPatch) -> tuple[BackendClient, _FakeHttp]:
     fake = _FakeHttp()
     c._client = fake  # type: ignore[assignment]
     monkeypatch.setattr(api_client.RegisterTranscoderResponse, "model_validate", staticmethod(lambda d: d))
+    monkeypatch.setattr(api_client.TranscodeTaskView, "model_validate", staticmethod(lambda d: d))
     return c, fake
 
 
@@ -107,3 +112,11 @@ async def test_cover_art_raises_on_a_backend_error() -> None:
             await api.cover_art("t1")
     finally:
         await api.close()
+
+
+async def test_complete_patches_the_output_with_no_checksum(client: tuple[BackendClient, _FakeHttp]) -> None:
+    c, fake = client
+    await c.complete("t1", output_path="/out/a.mkv", size_bytes=9, duration_seconds=3)
+    url, body = fake.calls[0]
+    assert url == "/api/transcoder/tasks/t1/complete"
+    assert body == {"output_path": "/out/a.mkv", "size_bytes": 9, "duration_seconds": 3}

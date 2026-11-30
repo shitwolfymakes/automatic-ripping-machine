@@ -23,6 +23,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
+		rip_end_on_completion_message: null,
 		prescan_timeout: null,
 		scan_idle_timeout_seconds: null,
 		created_at: null,
@@ -199,6 +200,38 @@ describe('DrivesSettings', () => {
 		render({ drives: [mainDrive()], settings: settingsData({ config: { auto_rip_on_insert: false } as never }) });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
+	});
+
+	it('names the global rip method in the drive panel, Auto when it is absent', async () => {
+		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent('Default (Auto)');
+	});
+
+	it('names a per-title global rip method in the drive panel', async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { rip_method: 'per_title' } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent(
+			'Default (Always per title)'
+		);
+	});
+
+	it('names the global end-on-completion setting in the drive panel, Off when it is absent', async () => {
+		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-end-on-completion').querySelector('option')).toHaveTextContent('Default (Off)');
+	});
+
+	it('names an On global end-on-completion setting in the drive panel', async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { rip_end_on_completion_message: true } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByTestId('drive-end-on-completion').querySelector('option')).toHaveTextContent('Default (On)');
 	});
 
 	it('offers only the scan time limit and idle limit, the prescan settings the ripper reads', async () => {

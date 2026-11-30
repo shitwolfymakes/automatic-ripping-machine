@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, RipMethod
 
 # MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
 # `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
@@ -93,6 +93,11 @@ class Config(SQLModel, table=True):
     auto_transcode_on_idle: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     auto_rip_on_insert: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
     block_on_miss: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
+    # Global default for ending a makemkvcon run once it reports the copy complete and its files are closed, instead of
+    # at its exit. A drive's own value (Drive.rip_end_on_completion_message) overrides it; NULL there follows this.
+    rip_end_on_completion_message: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="false")
+    )
     ripping_paused: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     # Timed pre-rip review gate: when on, an inserted disc scans + identifies then
     # parks in AWAITING_REVIEW for `manual_wait_seconds` before auto-starting the
@@ -109,6 +114,12 @@ class Config(SQLModel, table=True):
             "on_previously_ripped",
             server_default=PreviouslyRippedAction.HOLD.value,
         ),
+    )
+    # How a DVD/Blu-ray is read: Auto picks per title or the whole disc at Start from the ticks. A new job snapshots
+    # the drive's value (Drive.rip_method, NULL follows this) and keeps it. VARCHAR, validated app-side by RipMethod.
+    rip_method: RipMethod = Field(
+        default=RipMethod.AUTO,
+        sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.AUTO.value),
     )
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.

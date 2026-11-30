@@ -1,20 +1,27 @@
-"""The DVD and Blu-ray rip: one makemkvcon run for the whole disc, attributed back to the selected tracks."""
+"""The DVD and Blu-ray rip: one makemkvcon run for the whole disc, or one per ticked title, attributed back to the
+ticked tracks."""
 
 import asyncio
 import logging
 from collections.abc import Callable, Collection
+from dataclasses import dataclass
 from pathlib import Path
 
+from arm_common.enums import TrackStatus
 from arm_common.schemas import TrackView
 
+from arm_ripper.drive_ready import ReadyOutcome, wait_until_readable
+from arm_ripper.rip.disc_progress import DiscProgress
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.makemkv_rip import (
     RipDiscResult,
     output_files_by_number,
     rip_disc,
 )
+from arm_ripper.rip.makemkv_settle import suspect_output
+from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
-from arm_ripper.rip.title_hasher import OnHashed, TitleHasher
+from arm_ripper.rip.title_retry import rip_title_with_retry
 from arm_ripper.rip.track_callbacks import OnTrackDone, OnTrackProgress, OnTrackStart, TransferStats, active_index
 
 # Log under the dispatcher's name: these lines have always come from that logger.
@@ -77,7 +84,7 @@ def _first_eligible_track(track_by_index: dict[int, TrackView], eligible: list[i
 
 
 def _no_output_error(title_idx: int, track: TrackView, min_length_seconds: int, eligible: list[int]) -> str:
-    """Why a selected title has no result: MakeMKV skipped it as too short, or it produced nothing for it."""
+    """Why a ticked title has no result: MakeMKV skipped it as too short, or it produced nothing for it."""
     duration = _scan_duration(track)
     if not _meets_min_length(duration, min_length_seconds):
         return f"track duration {duration}s below minlength={min_length_seconds}s; makemkvcon skipped it"
@@ -128,8 +135,12 @@ class _OpticalRip:
         min_length_seconds: int,
         stop: asyncio.Event | None,
         drive_lost: Callable[[], bool] | None,
+        title: int | None = None,
+        end_on_completion: bool = False,
     ) -> None:
         self._device_path = device_path
+        self._title = title
+        self._end_on_completion = end_on_completion
         self._output_dir = output_dir
         self._track_by_index = track_by_index
         self._eligible = eligible
@@ -145,7 +156,6 @@ class _OpticalRip:
         # streamer's mid-rip on_title_done callback. The post-rip
         # attribution loop skips these to avoid double-PATCHing.
         self._done_emitted: set[int] = set(skipped)
-        self._hasher = TitleHasher()
 
     def _drive_dropped(self) -> bool:
         """The drive left the bus under this rip. The first time
@@ -156,6 +166,12 @@ class _OpticalRip:
             logger.warning("drive dropped off the bus mid-rip; stopping makemkvcon")
             self._stop.set()
         return self._stop.is_set()
+
+    def _audit(self, title_idx: int, track: TrackView, path: Path, size: int) -> None:
+        """Log a finished output that looks short or unfinalised. Only logs: a failed check never fails the title."""
+        problems = suspect_output(path, size, track.expected_size_bytes)
+        if problems:
+            logger.warning("title %d output %s looks suspect: %s", title_idx, path.name, "; ".join(problems))
 
     async def _on_title_start(self, title_idx: int) -> None:
         track = self._track_by_index.get(title_idx)
@@ -188,35 +204,10 @@ class _OpticalRip:
             return None
         return self._track_by_index[active_index(self._eligible, self._done_emitted)]
 
-    def _finalise_after_hash(self, track: TrackView, result: RipResult) -> OnHashed:
-        async def then(digest: str | None) -> None:
-            await self._on_track_done(
-                track,
-                RipResult(
-                    ok=True,
-                    output_path=result.output_path,
-                    size_bytes=result.size_bytes,
-                    duration_seconds=result.duration_seconds,
-                    sha256=digest,
-                ),
-            )
-
-        return then
-
-    async def _on_verify_progress(self, done: int, total: int, rate: float | None) -> None:
-        first_track = _first_eligible_track(self._track_by_index, self._eligible)
-        if self._on_track_progress is None or first_track is None:
-            return
-        stats: TransferStats = {"bytes_done": done, "bytes_total": total, "rate_bps": rate, "phase": "verifying"}
-        await self._on_track_progress(first_track, min(done / total, 1.0) if total else 0.0, stats)
-
     async def _on_title_done(self, title_idx: int) -> None:
         """Mid-rip per-title finalisation. Stat the .mkv produced for
-        this title's output position and hand it to the background
-        hasher, which PATCHes the Track DONE with size, output_path and
-        sha256 once the file is hashed. The hash never runs on the
-        streamer: a 27 GB main feature would block it for minutes and
-        starve the next title's PRGC of attention.
+        this title's output position and PATCH the Track DONE with its
+        size and output_path as soon as makemkvcon has closed the file.
 
         Files are matched positionally to `eligible_source_indexes`
         (same convention as the post-rip attribution loop): the file
@@ -243,6 +234,7 @@ class _OpticalRip:
         if found is None:
             return
         file_path, size = found
+        self._audit(title_idx, track, file_path, size)
         await self._ensure_started(title_idx, track)
         result = RipResult(
             ok=True,
@@ -251,7 +243,7 @@ class _OpticalRip:
             duration_seconds=track.duration_seconds or track.expected_duration_seconds,
         )
         self._done_emitted.add(title_idx)
-        self._hasher.submit(file_path, size, self._finalise_after_hash(track, result))
+        await self._on_track_done(track, result)
 
     async def _ensure_started(self, title_idx: int, track: TrackView) -> None:
         """Guarantee on_track_start has fired for this track before any
@@ -264,51 +256,42 @@ class _OpticalRip:
         await self._on_track_start(track)
 
     async def run(self) -> None:
-        """Run makemkvcon once, then report every selected track exactly once."""
-        try:
-            disc_result = await rip_disc(
-                device_path=self._device_path,
-                output_dir=self._output_dir,
-                minlength_seconds=self._min_length_seconds,
-                eligible_source_indexes=self._eligible,
-                on_title_start=self._on_title_start,
-                on_disc_progress=self._on_disc_progress,
-                on_title_done=self._on_title_done,
-                hash_outputs=False,
-                stop=self._stop,
-            )
-            _delete_skipped_outputs(self._output_dir, self._eligible, self._skipped)
-            if disc_result.overall_error is None and self._drive_dropped():
-                # makemkvcon exited on its own after the drive dropped: a title
-                # not finalised above may be cut short, so none of them count.
-                disc_result = RipDiscResult(overall_error=STOPPED_ERROR, titles={})
+        """Run makemkvcon once, then report every ticked (not SKIPPED) track exactly once."""
+        disc_result = await rip_disc(
+            device_path=self._device_path,
+            output_dir=self._output_dir,
+            minlength_seconds=self._min_length_seconds,
+            eligible_source_indexes=self._eligible,
+            on_title_start=self._on_title_start,
+            on_disc_progress=self._on_disc_progress,
+            on_title_done=self._on_title_done,
+            stop=self._stop,
+            title=self._title,
+            end_on_completion=self._end_on_completion,
+        )
+        _delete_skipped_outputs(self._output_dir, self._eligible, self._skipped)
+        if disc_result.overall_error is None and self._drive_dropped():
+            # makemkvcon exited on its own after the drive dropped: a title
+            # not finalised above may be cut short, so none of them count.
+            disc_result = RipDiscResult(overall_error=STOPPED_ERROR, titles={})
 
-            if disc_result.overall_error is not None:
-                await self._fail_unfinished(disc_result.overall_error)
-                return
+        if disc_result.overall_error is not None:
+            await self._fail_unfinished(disc_result.overall_error)
+            return
 
-            await self._attribute(disc_result)
-
-            await self._hasher.finish(self._on_verify_progress)
-        except BaseException:
-            # Abandoned mid-rip (CancelledError) or a PATCH that gave up: stop
-            # hashing files that are about to be wiped.
-            self._hasher.cancel()
-            raise
+        await self._attribute(disc_result)
 
     async def _attribute(self, disc_result: RipDiscResult) -> None:
-        """Report each selected track the live path didn't finish, from rip_disc's per-title results; hand each good
-        file to the hasher."""
+        """Report each ticked track the live path didn't finish, from rip_disc's per-title results."""
         # Per-title attribution for tracks the live path didn't already
         # finalise (e.g. below-minlength tracks MakeMKV skipped, or
         # eligible tracks that didn't produce a file). Tracks already in
-        # `done_emitted` were handed to the hasher by `_on_title_done`
+        # `done_emitted` were reported by `_on_title_done`
         # mid-rip and are skipped here to avoid double-PATCHing.
         # - If rip_disc reports a result for it: use that. (Includes
         #   ok=False for eligible titles that didn't render — the live
         #   path can't report failures since it's only triggered by PRGC
-        #   transitions on successful saves.) A successful file goes to
-        #   the hasher like a live one.
+        #   transitions on successful saves.)
         # - Otherwise: the track was below `min_length_seconds`, so MakeMKV
         #   never attempted it. FAILED with a clear reason so the operator
         #   can lower the session minimum or the minimum title length
@@ -334,6 +317,8 @@ class _OpticalRip:
             # (null until a previous rip set it — usually null here);
             # `track.expected_duration_seconds` is the scan-time estimate
             # populated by `select_tracks` at rip-start.
+            if result.size_bytes is not None:
+                self._audit(title_idx, track, output_path, result.size_bytes)
             if result.duration_seconds is None:
                 result = RipResult(
                     ok=True,
@@ -342,20 +327,17 @@ class _OpticalRip:
                     duration_seconds=track.duration_seconds or track.expected_duration_seconds,
                 )
             self._done_emitted.add(title_idx)
-            self._hasher.submit(output_path, result.size_bytes or 0, self._finalise_after_hash(track, result))
+            await self._on_track_done(track, result)
 
     async def _fail_unfinished(self, error: str) -> None:
-        """Fail every selected track the live path didn't finish with the rip-level error, once the files already handed
-        to the hasher are hashed."""
-        # Rip-level failure — mark every selected track FAILED with the
+        """Fail every ticked track the live path didn't finish with the rip-level error."""
+        # Rip-level failure — mark every ticked track FAILED with the
         # disc-level error so the operator knows what happened. Each
         # track must transit IN_PROGRESS first per the backend's state
-        # machine. Tracks already handed to the hasher via the live
-        # path (titles that finalised before the rip aborted) are
-        # PATCHed DONE once hashed — partial success is still success
-        # for those files.
+        # machine. Tracks the live path already reported DONE (titles
+        # that finalised before the rip aborted) stay done — partial
+        # success is still success for those files.
         logger.warning("rip_disc failed: %s", error)
-        await self._hasher.finish(self._on_verify_progress)
         for title_idx, track in self._track_by_index.items():
             if title_idx in self._done_emitted:
                 continue
@@ -375,8 +357,13 @@ async def rip_optical(
     stop: asyncio.Event | None = None,
     skip_track_ids: Collection[str] = (),
     drive_lost: Callable[[], bool] | None = None,
+    options: RipOptions = RipOptions(),
 ) -> None:
     """Single-invocation DVD/BD rip with per-title attribution.
+
+    `options.per_title` (the job's rip invocation is per_title) instead runs one `mkv … <title>` per ticked (not SKIPPED),
+    unsettled eligible title, each into its own folder. `options.end_on_completion` ends each makemkvcon run once it
+    is complete and its files are closed, instead of at its exit.
 
     The makemkvcon invocation rips every title ≥ minlength to
     `output_dir`. The caller settles minlength never below the minimum
@@ -416,6 +403,25 @@ async def rip_optical(
     # drive dropped off the bus): makemkvcon rips them again, as `mkv all`
     # does, but they get no callbacks and their new files are deleted.
     skipped = {idx for idx, t in track_by_index.items() if t.id in skip_track_ids}
+    if options.per_title:
+        await _rip_each_title(
+            device_path=device_path,
+            output_dir=output_dir,
+            track_by_index=track_by_index,
+            eligible=eligible_source_indexes,
+            skipped=skipped,
+            on_track_start=on_track_start,
+            on_track_done=on_track_done,
+            on_track_progress=on_track_progress,
+            min_length_seconds=min_length_seconds,
+            title_min_length_seconds=(
+                options.scan_min_length_seconds if options.scan_min_length_seconds is not None else min_length_seconds
+            ),
+            stop=stop,
+            drive_lost=drive_lost,
+            end_on_completion=options.end_on_completion,
+        )
+        return
     await _OpticalRip(
         device_path=device_path,
         output_dir=output_dir,
@@ -428,7 +434,170 @@ async def rip_optical(
         min_length_seconds=min_length_seconds,
         stop=stop,
         drive_lost=drive_lost,
+        end_on_completion=options.end_on_completion,
     ).run()
+
+
+def _disc_wide(on_track_progress: OnTrackProgress | None, disc: DiscProgress, title: int) -> OnTrackProgress | None:
+    """`on_track_progress` reporting the disc-wide fraction for a title's own fraction; None when nothing listens."""
+    if on_track_progress is None:
+        return None
+
+    async def report(track: TrackView, fraction: float, stats: TransferStats | None = None, /) -> None:
+        await on_track_progress(track, disc.fraction(title, fraction), stats)
+
+    return report
+
+
+@dataclass(frozen=True)
+class _TitleRun:
+    """What one title's makemkvcon run needs; `attempt` runs it, as often as the retry asks."""
+
+    device_path: str
+    output_dir: Path
+    track: TrackView
+    title: int
+    on_track_start: OnTrackStart
+    on_track_progress: OnTrackProgress | None
+    min_length_seconds: int
+    stop: asyncio.Event | None
+    drive_lost: Callable[[], bool] | None
+    end_on_completion: bool
+
+    async def attempt(self, on_done: OnTrackDone) -> None:
+        """Run makemkvcon once for the title, reporting its result through `on_done`."""
+        await _OpticalRip(
+            device_path=self.device_path,
+            output_dir=self.output_dir,
+            track_by_index={self.title: self.track},
+            eligible=[self.title],
+            skipped=set(),
+            on_track_start=self.on_track_start,
+            on_track_done=on_done,
+            on_track_progress=self.on_track_progress,
+            min_length_seconds=self.min_length_seconds,
+            stop=self.stop,
+            drive_lost=self.drive_lost,
+            title=self.title,
+            end_on_completion=self.end_on_completion,
+        ).run()
+
+
+async def _report_unreached(
+    titles: list[int],
+    track_by_index: dict[int, TrackView],
+    on_track_start: OnTrackStart,
+    on_track_done: OnTrackDone,
+    error: str,
+    *,
+    start: bool,
+) -> None:
+    """Report each of `titles`, which the loop never reached, as failed with `error`; `start` first moves a track
+    to in-progress, which a failure needs unless the caller leaves the title for a resume."""
+    for idx in titles:
+        track = track_by_index[idx]
+        if start:
+            await on_track_start(track)
+        await on_track_done(track, RipResult(ok=False, error=error))
+
+
+async def _give_up_on_drive(
+    titles: list[int],
+    outcome: ReadyOutcome,
+    track_by_index: dict[int, TrackView],
+    on_track_start: OnTrackStart,
+    on_track_done: OnTrackDone,
+) -> None:
+    """The drive will not deliver bytes for the remaining `titles`. One that has gone away is reported stopped, for the
+    caller's drop-and-resume path; any other is a failure of those titles."""
+    logger.warning("drive not ready (%s); %d title(s) not ripped", outcome.value, len(titles))
+    if outcome is ReadyOutcome.ABSENT:
+        await _report_unreached(titles, track_by_index, on_track_start, on_track_done, STOPPED_ERROR, start=False)
+        return
+    error = f"the drive was not ready to rip this title ({outcome.value})"
+    await _report_unreached(titles, track_by_index, on_track_start, on_track_done, error, start=True)
+
+
+async def _fail_below_minimum(
+    track_by_index: dict[int, TrackView],
+    eligible: list[int],
+    skipped: set[int],
+    min_length_seconds: int,
+    on_track_start: OnTrackStart,
+    on_track_done: OnTrackDone,
+) -> None:
+    """Fail each ticked title MakeMKV would not rip (below the minimum length), as a full pass does."""
+    for idx, track in track_by_index.items():
+        if idx in skipped or idx in eligible:
+            continue
+        await on_track_start(track)
+        await on_track_done(
+            track, RipResult(ok=False, error=_no_output_error(idx, track, min_length_seconds, eligible))
+        )
+
+
+async def _rip_each_title(
+    *,
+    device_path: str,
+    output_dir: Path,
+    track_by_index: dict[int, TrackView],
+    eligible: list[int],
+    skipped: set[int],
+    on_track_start: OnTrackStart,
+    on_track_done: OnTrackDone,
+    on_track_progress: OnTrackProgress | None,
+    min_length_seconds: int,
+    title_min_length_seconds: int,
+    stop: asyncio.Event | None,
+    drive_lost: Callable[[], bool] | None,
+    end_on_completion: bool,
+) -> None:
+    """One `mkv … <title>` per selected, unsettled eligible title, each into `output_dir/title-NN`, in source order.
+
+    Settled and SKIPPED titles are never read. Each title waits for the drive to be readable first, and one that
+    fails because the drive was not ready is tried once more. Progress is reported disc-wide. Once `stop` is set (the
+    drive dropped), the titles not yet reached are reported stopped so the caller leaves them for its next resume.
+    Selected titles MakeMKV would not rip (below the minimum length) fail first, with the same reason a full pass gives
+    them, so no ending of the loop leaves them queued.
+    Each run passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what
+    the scan numbered; `min_length_seconds` (never below it) picks which titles are ripped.
+    """
+    pending = [idx for idx in eligible if idx not in skipped]
+    # Unticked (SKIPPED) titles are no rip work; the ones an earlier pass settled stay in as done work.
+    ticked = {idx: track_by_index[idx] for idx in eligible if track_by_index[idx].status is not TrackStatus.SKIPPED}
+    disc = DiscProgress({idx: track.expected_size_bytes for idx, track in ticked.items()}, skipped)
+    await _fail_below_minimum(track_by_index, eligible, skipped, min_length_seconds, on_track_start, on_track_done)
+    for n, idx in enumerate(pending):
+        if stop is not None and stop.is_set():
+            await _report_unreached(
+                pending[n:], track_by_index, on_track_start, on_track_done, STOPPED_ERROR, start=False
+            )
+            return
+        outcome = await wait_until_readable(device_path)
+        if outcome is not ReadyOutcome.READY:
+            await _give_up_on_drive(pending[n:], outcome, track_by_index, on_track_start, on_track_done)
+            return
+        folder = output_dir / f"title-{idx:02d}"
+        title_run = _TitleRun(
+            device_path=device_path,
+            output_dir=folder,
+            track=track_by_index[idx],
+            title=idx,
+            on_track_start=on_track_start,
+            on_track_progress=_disc_wide(on_track_progress, disc, idx),
+            min_length_seconds=title_min_length_seconds,
+            stop=stop,
+            drive_lost=drive_lost,
+            end_on_completion=end_on_completion,
+        )
+        await rip_title_with_retry(
+            track=track_by_index[idx],
+            device_path=device_path,
+            folder=folder,
+            run_attempt=title_run.attempt,
+            on_track_done=on_track_done,
+        )
+        disc.settle(idx)
 
 
 def _delete_skipped_outputs(output_dir: Path, eligible_source_indexes: list[int], skipped: set[int]) -> None:

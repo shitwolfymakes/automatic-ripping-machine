@@ -1,5 +1,18 @@
 import { describe, it, expect } from 'vitest';
-import { numberInputText, parsePrescanInput, parseRipSpeed, PRESCAN_FIELDS, prescanInputTexts } from '../settings';
+import {
+	numberInputText,
+	onOffLabel,
+	overrideChoice,
+	parseOverrideChoice,
+	parsePrescanInput,
+	parseRipMethodChoice,
+	parseRipSpeed,
+	PRESCAN_FIELDS,
+	prescanInputTexts,
+	RIP_METHOD_LABELS,
+	RIP_METHODS,
+	ripMethodChoice
+} from '../settings';
 
 describe('prescanInputTexts', () => {
 	it('shows a blank input when there is no drive', () => {
@@ -99,5 +112,45 @@ describe('numberInputText', () => {
 	it('writes null and undefined as blank', () => {
 		expect(numberInputText(null)).toBe('');
 		expect(numberInputText(undefined)).toBe('');
+	});
+});
+
+describe('override choices', () => {
+	it('shows a stored override as On or Off and no override as the default', () => {
+		expect(overrideChoice(true)).toBe('on');
+		expect(overrideChoice(false)).toBe('off');
+		expect(overrideChoice(null)).toBe('');
+		expect(overrideChoice(undefined)).toBe('');
+	});
+
+	it('saves On and Off as booleans and the default as null, which clears the override', () => {
+		expect(parseOverrideChoice('on')).toBe(true);
+		expect(parseOverrideChoice('off')).toBe(false);
+		expect(parseOverrideChoice('')).toBeNull();
+	});
+
+	it('names the global value the default option follows', () => {
+		expect(onOffLabel(true)).toBe('On');
+		expect(onOffLabel(false)).toBe('Off');
+	});
+});
+
+describe('rip method choices', () => {
+	it('lists the methods with the names the drive card and job page share', () => {
+		expect(RIP_METHODS).toEqual(['auto', 'mkv_all', 'per_title']);
+		expect(RIP_METHOD_LABELS).toEqual({ auto: 'Auto', mkv_all: 'Always full disc', per_title: 'Always per title' });
+	});
+
+	it('shows a stored method as itself and no override as the default', () => {
+		expect(ripMethodChoice('mkv_all')).toBe('mkv_all');
+		expect(ripMethodChoice(null)).toBe('');
+		expect(ripMethodChoice(undefined)).toBe('');
+	});
+
+	it('saves a method as itself and the default, or anything unknown, as null, which clears the override', () => {
+		expect(parseRipMethodChoice('per_title')).toBe('per_title');
+		expect(parseRipMethodChoice('auto')).toBe('auto');
+		expect(parseRipMethodChoice('')).toBeNull();
+		expect(parseRipMethodChoice('sometimes')).toBeNull();
 	});
 });

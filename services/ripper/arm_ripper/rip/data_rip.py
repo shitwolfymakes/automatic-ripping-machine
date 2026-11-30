@@ -4,7 +4,6 @@ import logging
 import os
 from pathlib import Path
 
-from arm_ripper.rip.hashing import sha256_file
 from arm_ripper.rip.poller import Poller, start_byte_reporter, stop_all
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.track_callbacks import OnByteProgress
@@ -113,5 +112,4 @@ async def rip_data(device_path: str, output_dir: Path, on_progress: OnByteProgre
     if on_progress is not None:
         with contextlib.suppress(Exception):
             await on_progress(size, total or size)
-    digest = await sha256_file(output_path)
-    return RipResult(ok=True, output_path=output_path, size_bytes=size, sha256=digest)
+    return RipResult(ok=True, output_path=output_path, size_bytes=size)
