@@ -1304,7 +1304,11 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
     monkeypatch.setattr(dispatcher_module, "scan_data", _no_data)
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
     monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
-    monkeypatch.setattr(makemkv_module, "sniff_video_image", lambda _p: None)
+
+    async def _no_layout(_p):
+        return None
+
+    monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
     runs = {"n": 0}
     output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
 

@@ -27,6 +27,17 @@ from arm_ripper.scan.makemkv import (
 )  # noqa: E402
 
 
+async def _no_layout(_path: str) -> DiscType | None:
+    return None
+
+
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout unless a test says otherwise."""
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
+
+
 class _Stream:
     def __init__(self, data: bytes) -> None:
         self._lines = data.splitlines(keepends=True)
@@ -314,11 +325,11 @@ async def test_scan_records_the_minimum_it_listed_titles_with(monkeypatch: pytes
     assert result.min_title_length_seconds == 45
 
 
-async def test_failure_carries_cinfo_disc_type_without_sniffing(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _boom(_path: str) -> DiscType | None:
+async def test_failure_carries_cinfo_disc_type_without_a_layout_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _boom(_path: str) -> DiscType | None:
         raise AssertionError("CINFO:1 already says what the disc is")
 
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", _boom)
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _boom)
     _spawn(monkeypatch, _Proc(_Stream(b'CINFO:1,6209,"Blu-ray disc"\nMSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
@@ -327,18 +338,18 @@ async def test_failure_carries_cinfo_disc_type_without_sniffing(monkeypatch: pyt
     assert excinfo.value.disc_type is DiscType.BLURAY
 
 
-async def test_failure_without_cinfo_sniffs_an_iso_image_layout(
+async def test_failure_without_cinfo_checks_an_iso_image_layout(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     iso = tmp_path / "movie.iso"
     iso.write_bytes(b"\0")
     seen: list[str] = []
 
-    def _sniff(path: str) -> DiscType | None:
+    async def _probe(path: str) -> DiscType | None:
         seen.append(path)
         return DiscType.BLURAY
 
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", _sniff)
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _probe)
     _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
@@ -348,21 +359,26 @@ async def test_failure_without_cinfo_sniffs_an_iso_image_layout(
     assert seen == [str(iso)]
 
 
-async def test_failure_without_cinfo_never_sniffs_a_device_node(monkeypatch: pytest.MonkeyPatch) -> None:
-    def _boom(_path: str) -> DiscType | None:
-        raise AssertionError("sniff must not read a physical disc")
+async def test_failure_without_cinfo_checks_a_physical_disc_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An undecryptable physical Blu-ray fails as a Blu-ray, so the failed job says what the disc is."""
+    seen: list[str] = []
 
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", _boom)
+    async def _probe(path: str) -> DiscType | None:
+        seen.append(path)
+        return DiscType.BLURAY
+
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _probe)
     _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
         await scan_disc("/dev/sr0", 120)
 
-    assert excinfo.value.disc_type is None
+    assert excinfo.value.disc_type is DiscType.BLURAY
+    assert seen == ["/dev/sr0"]
 
 
 async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
     _spawn(monkeypatch, _Proc(_Stream(b""), returncode=1))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
@@ -382,7 +398,7 @@ async def test_medium_errors_with_no_titles_are_a_drive_read_error(
     monkeypatch: pytest.MonkeyPatch, tail: bytes
 ) -> None:
     """The drive's read errors fail the scan with their own reason even when makemkvcon prints TCOUNT:0 or exits 0."""
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
     _spawn(monkeypatch, _Proc(_Stream(_MEDIUM_ERROR + tail), returncode=0))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
@@ -399,7 +415,7 @@ async def test_a_plain_tcount_zero_is_still_not_a_failure(monkeypatch: pytest.Mo
 
 
 async def test_a_medium_error_text_under_another_code_is_a_drive_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    monkeypatch.setattr(makemkv_mod, "probe_layout", _no_layout)
     _spawn(monkeypatch, _Proc(_Stream(b'MSG:1005,0,1,"Scsi error - MEDIUM ERROR"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
