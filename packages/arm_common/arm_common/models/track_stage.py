@@ -13,7 +13,7 @@ def _track_stage_id() -> str:
 
 
 class TrackStage(SQLModel, table=True):
-    """One track's copy from /raw into staging; one row per track (D7)."""
+    """One track's copy from /raw into staging; one row per track."""
 
     __tablename__ = "track_stages"
 

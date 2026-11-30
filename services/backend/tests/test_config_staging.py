@@ -1,4 +1,4 @@
-"""`staging_root` and `effective_staging_host_path`: where the backend reaches staging (D26)."""
+"""`staging_root` and `effective_staging_host_path`: where the backend reaches staging."""
 
 from __future__ import annotations
 
