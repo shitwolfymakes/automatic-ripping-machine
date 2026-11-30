@@ -190,16 +190,16 @@ def place_staged(
 ) -> PlaceResult:
     """Put the source at the destination: adopt a finished placement, else link, else copy.
 
-    The stager never renames, because raw must survive for a re-stage."""
+    A checkpointed temp file means an earlier run already found the link refused, so the copy resumes
+    straight away (a link attempt would delete the temp file first). The stager never renames, because
+    raw must survive for a re-stage."""
     if plan.resume_from == 0 and is_placed(plan.stamp, plan.dest):
         return _adopt_placed(plan.source, plan.dest, plan.stamp)
-    try:
-        result = place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
-    except LinkUnavailable:
-        progress.linked = False
-    else:
-        progress.linked = True
-        return result
+    if plan.resume_from == 0 or not inprogress_path(plan.dest).exists():
+        linked = _try_link(plan, progress)
+        if linked is not None:
+            return linked
+    progress.linked = False
     return copy_file_resumable(
         plan.source,
         plan.dest,
@@ -209,6 +209,16 @@ def place_staged(
         on_bytes=progress.add,
         on_checkpoint=on_checkpoint,
     )
+
+
+def _try_link(plan: _Plan, progress: _StageProgress) -> PlaceResult | None:
+    """Hard-link the source into place; None when the link is refused."""
+    try:
+        result = place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
+    except LinkUnavailable:
+        return None
+    progress.linked = True
+    return result
 
 
 def _remove_staged_files(dest: Path) -> None:
