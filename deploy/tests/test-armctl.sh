@@ -271,7 +271,13 @@ check "staging: a saved answer becomes the default" "/mnt/saved-staging" \
 check "staging: offload without a staging folder is an error" "yes" \
     "$( (PROFILE=offload; STAGING_PATH=""; require_offload_staging) >/dev/null 2>&1 || echo yes )"
 check "staging: offload with a staging folder is accepted" "ok" \
-    "$( (PROFILE=offload; STAGING_PATH=/mnt/nas/s; require_offload_staging; echo ok) 2>&1 )"
+    "$( (PROFILE=offload; RAW_PATH=/mnt/r; STAGING_PATH=/mnt/nas/s; require_offload_staging; echo ok) 2>&1 )"
+check "staging: offload with staging inside raw is an error" "yes" \
+    "$( (PROFILE=offload; RAW_PATH=/mnt/r; STAGING_PATH=/mnt/r/stage; require_offload_staging) >/dev/null 2>&1 || echo yes )"
+check "staging: offload with staging equal to raw is an error" "yes" \
+    "$( (PROFILE=offload; RAW_PATH=/mnt/r/; STAGING_PATH=/mnt/r; require_offload_staging) >/dev/null 2>&1 || echo yes )"
+check "staging: offload with staging beside raw is accepted" "ok" \
+    "$( (PROFILE=offload; RAW_PATH=/mnt/r; STAGING_PATH=/mnt/r2; require_offload_staging; echo ok) 2>&1 )"
 check "staging: a local profile may leave it empty" "ok" \
     "$( (PROFILE=full; STAGING_PATH=""; require_offload_staging; echo ok) 2>&1 )"
 
