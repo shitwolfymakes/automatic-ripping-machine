@@ -1690,6 +1690,52 @@ async def test_failed_scan_is_identified_logged_under_the_job_and_ejected(monkey
     assert controller._active_job_id is None
 
 
+async def test_a_scan_past_the_probe_limit_fails_the_job_ejects_and_is_not_retried(monkeypatch, eject_spy):
+    started: list[str] = []
+    cancelled: list[str] = []
+
+    async def _hang(device_path, _min_title_length_seconds, **_options):
+        started.append(device_path)
+        try:
+            await asyncio.sleep(60)
+        except asyncio.CancelledError:
+            cancelled.append(device_path)
+            raise
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _hang)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.FAILED))
+    controller = JobController(client, "drv_test", probe_timeout_seconds=0.05)
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    failure = client.identify_calls[0].failure
+    assert failure is not None
+    assert failure.reason is ScanFailureReason.PROBE_TIMEOUT
+    assert failure.detail == "disc probe exceeded 0.05s"
+    assert started == ["/dev/sr0"]  # the limit covers the rescans: nothing starts the scan again
+    assert cancelled == ["/dev/sr0"]
+    assert eject_spy == ["/dev/sr0"]
+    assert client.rip_start_calls == []
+    assert controller._active_job_id is None
+
+
+async def test_a_scan_under_the_probe_limit_is_unaffected(monkeypatch, eject_spy):
+    async def _scan(_device_path, _min_title_length_seconds, **_options):
+        await asyncio.sleep(0.01)
+        return _titled_scan()
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    controller = JobController(FakeClient(), "drv_test", probe_timeout_seconds=5.0)
+
+    result = await controller._scan_within_probe_limit("/dev/sr0", 120, 1200.0, 180.0)
+
+    assert result is not None
+    assert result.failure is None
+    assert result.titles
+    assert eject_spy == []
+
+
 async def test_run_command_kill_survives_process_lookup_error(monkeypatch):
     class _DeadProc:
         returncode = None

@@ -21,6 +21,9 @@ class ScanFailureReason(StrEnum):
     # The drive reported read (medium) errors while MakeMKV scanned the disc.
     DRIVE_READ_ERROR = "drive_read_error"
     TIMED_OUT = "timed_out"
+    # The disc probe as a whole (scan, rescans, structure and fingerprint reads, or the background title read)
+    # ran past its overall limit; the detail carries the limit in seconds.
+    PROBE_TIMEOUT = "probe_timeout"
     MAKEMKV_EXPIRED = "makemkv_expired"
     MAKEMKV_ERROR = "makemkv_error"
 

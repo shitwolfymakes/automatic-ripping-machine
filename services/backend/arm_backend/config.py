@@ -186,6 +186,7 @@ class Settings(BaseSettings):
     ARM_RIPPER_MIN_LENGTH_SECONDS: str = ""
     ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS: str = ""
     ARM_RIPPER_NOT_READY_REARM_POLLS: str = ""
+    ARM_RIPPER_PROBE_TIMEOUT_SECONDS: str = ""
     ARM_RIPPER_OPTICAL_SR_MAX: str = ""
     ARM_RIPPER_OPTICAL_SG_MAX: str = ""
     # Host path of the certs dir the rippers' CA mount comes from. Rippers run
