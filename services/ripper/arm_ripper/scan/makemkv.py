@@ -11,8 +11,8 @@ from typing import NamedTuple
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
-from arm_ripper.scan.data import sniff_video_image
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
+from arm_ripper.scan.layout import probe_layout
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
 from arm_ripper.source import makemkv_source_url
 
@@ -77,7 +77,7 @@ class MakemkvScanFailed(ScanError):
         self.reason = reason
         self.detail = detail
         self.tail = tail
-        # What kind of disc failed: MakeMKV's CINFO:1, else a layout sniff; None when neither knew.
+        # What kind of disc failed: MakeMKV's CINFO:1, else an ISO image's layout sniff; None when neither knew.
         self.disc_type = disc_type
 
 
@@ -352,9 +352,10 @@ def _failure_of(run: _InfoRun) -> MakemkvScanFailed | None:
         return _failed(ScanFailureReason.MAKEMKV_EXPIRED, _EXPIRED_DETAIL, watch)
     if watch.scan_complete:
         return None
-    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR:
-        # Unlike the other reasons this fails the scan however it ended: a disc the drive cannot read lists no
-        # titles whether makemkvcon exits 0 or prints TCOUNT:0, and that is no empty disc.
+    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR and not (watch.titles_seen and run.returncode == 0):
+        # Unlike the other reasons this fails a scan that exited 0 or printed TCOUNT:0: a disc the drive cannot
+        # read lists no titles either way, and that is no empty disc. A clean exit that listed titles is a disc
+        # with a few bad sectors, still rippable.
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.reason and (watch.tcount_zero or watch.timed_out or run.returncode != 0):
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
@@ -379,12 +380,12 @@ def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
 
 
 async def _failed_disc_type(device_path: str, stdout: list[str]) -> DiscType | None:
-    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else the video layout the
-    disc's directory names reveal; None when neither says."""
+    """The disc type of a scan that failed: MakeMKV's CINFO:1 when it got that far, else the Blu-ray/DVD tree at
+    the root of the image or disc; None when neither says."""
     _label, _titles, cinfo_type = parse_makemkvcon_info(stdout)
     if cinfo_type is not None:
         return cinfo_type
-    return await asyncio.to_thread(sniff_video_image, device_path)
+    return await probe_layout(device_path)
 
 
 async def scan_disc(

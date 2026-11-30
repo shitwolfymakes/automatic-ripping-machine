@@ -167,10 +167,22 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
 _PROBE_LIMIT_SECONDS = re.compile(r"exceeded (\d+(?:\.\d+)?)s")
 
 
+def _count(n: int, unit: str) -> str:
+    """Pure: `1 minute`, `2 minutes`."""
+    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
+
+
+def _spoken_limit(seconds: float) -> str:
+    """Pure: a limit in seconds as words: `20 seconds`, `1 minute`, `1 minute 30 seconds`, `25 minutes`."""
+    minutes, secs = divmod(round(seconds), 60)
+    parts = ([_count(minutes, "minute")] if minutes else []) + ([_count(secs, "second")] if secs or not minutes else [])
+    return " ".join(parts)
+
+
 def _probe_timeout_text(failure: ScanFailure) -> str:
-    """Pure: the probe time-limit sentence, naming the limit in minutes when the detail carries it in seconds."""
+    """Pure: the probe time-limit sentence, naming the limit when the detail carries it in seconds."""
     match = _PROBE_LIMIT_SECONDS.search(failure.detail)
-    limit = f"longer than {round(float(match.group(1)) / 60)} minutes" if match else "too long"
+    limit = f"longer than {_spoken_limit(float(match.group(1)))}" if match else "too long"
     return f"Reading the disc took {limit}; ARM stopped. Eject, check the disc and insert it again."
 
 
@@ -728,13 +740,18 @@ class IdentifyFlow:
 
         self.scan = scan = self.req.scan_result
         self.fps = [(fp.algo.lower(), fp.value) for fp in scan.fingerprints if fp.algo and fp.value]
-        # A virtual drive holds one source for its whole life: its parked job is this disc's.
-        decision = await find_reusable_job_for_disc(
-            self.session,
-            drive_id=self.req.drive_id,
-            fingerprints=self.fps,
-            musicbrainz_disc_id=scan.musicbrainz_disc_id or "",
-            same_source=drive.kind == DriveKind.VIRTUAL,
+        # A virtual drive holds one source for its whole life: its parked job is this disc's. A failed scan has
+        # nothing to match it to any job by, and failing it must never fail another job, so it always gets its own.
+        decision = (
+            None
+            if scan.failure is not None
+            else await find_reusable_job_for_disc(
+                self.session,
+                drive_id=self.req.drive_id,
+                fingerprints=self.fps,
+                musicbrainz_disc_id=scan.musicbrainz_disc_id or "",
+                same_source=drive.kind == DriveKind.VIRTUAL,
+            )
         )
         if decision is not None and decision.action == "in_flight":
             # Disc re-scanned while its rip is in flight (restart race) — return the

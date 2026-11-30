@@ -39,6 +39,17 @@ from arm_ripper.scan.makemkv import (  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout."""
+
+    async def _none(_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(mk, "probe_layout", _none)
+
+
 class _FakeClock:
     """A monotonic clock the test moves by hand."""
 
@@ -217,6 +228,29 @@ def test_failure_of_a_seen_reason_names_it(timed_out: bool, returncode: int, lin
 
 def test_failure_of_a_reason_with_a_clean_run_that_found_titles_is_not_a_failure() -> None:
     assert _failure_of(_InfoRun(_watch_of("MSG:3303,0,1,key", "TCOUNT:2"), 0)) is None
+
+
+_MEDIUM_ERROR = "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/BDMV' at offset '1'\""
+
+
+def test_failure_of_a_read_error_in_a_clean_run_that_listed_titles_is_not_a_failure() -> None:
+    """A disc with a few bad sectors lists its titles and exits 0 without MSG:5011: it is rippable."""
+    assert _failure_of(_InfoRun(_watch_of(_MEDIUM_ERROR, "TCOUNT:3"), 0)) is None
+
+
+@pytest.mark.parametrize(
+    ("returncode", "lines"),
+    [
+        (0, (_MEDIUM_ERROR, "TCOUNT:0")),  # nothing listed
+        (0, (_MEDIUM_ERROR,)),  # exit 0 with no title count at all
+        (1, (_MEDIUM_ERROR, "TCOUNT:3")),  # titles listed, but makemkvcon failed
+    ],
+)
+def test_failure_of_a_read_error_without_a_clean_titled_run_names_it(returncode: int, lines: tuple[str, ...]) -> None:
+    failure = _failure_of(_InfoRun(_watch_of(*lines), returncode))
+
+    assert failure is not None
+    assert failure.reason is ScanFailureReason.DRIVE_READ_ERROR
 
 
 def test_failure_of_timeout_without_reason() -> None:
