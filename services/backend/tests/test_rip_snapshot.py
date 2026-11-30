@@ -34,7 +34,7 @@ def _track(
     track_id: str,
     *,
     excluded: bool = True,
-    ref: str = "1",
+    index: int = 1,
     status: TrackStatus = TrackStatus.QUEUED,
     kind: TrackKind = TrackKind.VIDEO_TITLE,
 ) -> Track:
@@ -42,8 +42,8 @@ def _track(
         id=track_id,
         job_id=_JOB_ID,
         kind=kind,
-        index=1,
-        source_ref=ref,
+        index=index,
+        source_ref=str(index),
         status=status,
         excluded=excluded,
     )
@@ -119,15 +119,13 @@ def test_eligible_titles_are_the_scan_titles_at_least_the_minimum() -> None:
     assert eligible_titles(scan, 120) == frozenset({0, 1})
 
 
-def test_ticked_titles_are_the_numbers_the_map_gives_the_ticked_video_titles() -> None:
+def test_ticked_titles_are_the_title_numbers_of_the_ticked_video_titles() -> None:
     tracks = [
-        _track("a", excluded=False, ref="00800.mpls:1"),
-        _track("b", excluded=True, ref="00801.mpls:1"),
-        _track("c", excluded=False, ref="not-in-the-map"),
-        _track("d", excluded=False, ref="00802.mpls:1", kind=TrackKind.AUDIO_TRACK),
+        _track("a", excluded=False, index=0),
+        _track("b", excluded=True, index=1),
+        _track("d", excluded=False, index=2, kind=TrackKind.AUDIO_TRACK),
     ]
-    numbers = {"00800.mpls:1": 0, "00801.mpls:1": 1, "00802.mpls:1": 2}
-    assert ticked_titles(tracks, numbers) == frozenset({0})
+    assert ticked_titles(tracks) == frozenset({0})
 
 
 @pytest.mark.parametrize(
@@ -154,7 +152,7 @@ def test_the_effective_minimum_is_the_session_override_never_below_the_scan_floo
 
 @pytest.mark.asyncio
 async def test_auto_with_an_unticked_eligible_title_skips_it_and_records_per_title() -> None:
-    unticked, ticked = _track("t_unticked", ref="1"), _track("t_ticked", excluded=False, ref="0")
+    unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.AUTO, (0, 7200), (1, 3000), (2, 30))
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.PER_TITLE
@@ -164,8 +162,8 @@ async def test_auto_with_an_unticked_eligible_title_skips_it_and_records_per_tit
 
 @pytest.mark.asyncio
 async def test_auto_with_every_eligible_title_ticked_is_a_full_disc_rip() -> None:
-    below_minimum = _track("t_short", ref="2")
-    ticked = _track("t_ticked", excluded=False, ref="0")
+    below_minimum = _track("t_short", index=2)
+    ticked = _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.AUTO, (0, 7200), (2, 30))
     await freeze_rip_plan(_db(below_minimum, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
@@ -174,7 +172,7 @@ async def test_auto_with_every_eligible_title_ticked_is_a_full_disc_rip() -> Non
 
 @pytest.mark.asyncio
 async def test_auto_counts_an_eligible_title_no_track_has_as_unticked() -> None:
-    ticked = _track("t_ticked", excluded=False, ref="0")
+    ticked = _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.AUTO, (0, 7200), (1, 3000))
     await freeze_rip_plan(_db(ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.PER_TITLE
@@ -182,7 +180,7 @@ async def test_auto_counts_an_eligible_title_no_track_has_as_unticked() -> None:
 
 @pytest.mark.asyncio
 async def test_always_full_disc_skips_nothing_whatever_is_unticked() -> None:
-    unticked, ticked = _track("t_unticked", ref="1"), _track("t_ticked", excluded=False, ref="0")
+    unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.MKV_ALL, (0, 7200), (1, 3000))
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
@@ -191,7 +189,7 @@ async def test_always_full_disc_skips_nothing_whatever_is_unticked() -> None:
 
 @pytest.mark.asyncio
 async def test_always_per_title_skips_the_unticked_even_when_all_eligible_are_ticked() -> None:
-    unticked, ticked = _track("t_unticked", ref="2"), _track("t_ticked", excluded=False, ref="0")
+    unticked, ticked = _track("t_unticked", index=2), _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.PER_TITLE, (0, 7200), (2, 30))
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.PER_TITLE
@@ -200,7 +198,7 @@ async def test_always_per_title_skips_the_unticked_even_when_all_eligible_are_ti
 
 @pytest.mark.asyncio
 async def test_the_session_minimum_raises_what_counts_as_eligible() -> None:
-    unticked, ticked = _track("t_unticked", ref="1"), _track("t_ticked", excluded=False, ref="0")
+    unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.AUTO, (0, 7200), (1, 3000))
     await freeze_rip_plan(_db(unticked, ticked), job, 3600)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
@@ -208,7 +206,7 @@ async def test_the_session_minimum_raises_what_counts_as_eligible() -> None:
 
 @pytest.mark.asyncio
 async def test_the_plan_is_frozen_once_set() -> None:
-    unticked, ticked = _track("t_unticked", ref="1"), _track("t_ticked", excluded=False, ref="0")
+    unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
     job = _job(RipMethod.AUTO, (0, 7200), (1, 3000), invocation=RipInvocation.MKV_ALL)
     await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
@@ -218,10 +216,10 @@ async def test_the_plan_is_frozen_once_set() -> None:
 @pytest.mark.asyncio
 async def test_a_job_without_a_method_or_with_a_non_video_track_chooses_nothing() -> None:
     no_method = _job(None, (0, 7200))
-    await freeze_rip_plan(_db(_track("t", excluded=False, ref="0")), no_method, None)  # type: ignore[arg-type]
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), no_method, None)  # type: ignore[arg-type]
     assert no_method.rip_invocation is None
     audio = _job(RipMethod.AUTO, (0, 7200))
-    await freeze_rip_plan(_db(_track("t", excluded=False, ref="0", kind=TrackKind.AUDIO_TRACK)), audio, None)  # type: ignore[arg-type]
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0, kind=TrackKind.AUDIO_TRACK)), audio, None)  # type: ignore[arg-type]
     assert audio.rip_invocation is None
     assert audio.rip_method is RipMethod.AUTO
 
@@ -231,7 +229,7 @@ async def test_the_floor_is_the_scans_recorded_minimum_else_the_config() -> None
     scan_without_min = ScanResult(disc_type=DiscType.BLURAY, titles=[ScanTitle(index=0, duration_seconds=100)])
     job = _job(RipMethod.AUTO)
     job.metadata_json = {"scan_result": scan_without_min.model_dump(mode="json")}
-    db = _db(_track("t", excluded=False, ref="0"))
+    db = _db(_track("t", excluded=False, index=0))
     db.rows["config"] = [Config(id=1, min_title_length_seconds=90)]
     await freeze_rip_plan(db, job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
