@@ -82,7 +82,8 @@ async def _wait_for_exit(
 ) -> _Ending:
     """Wait for makemkvcon to exit, for `stop` to be set, or for `settled` to finish; says which came first.
 
-    An exit wins over `stop`, and `stop` over `settled`, when more than one is already true.
+    An exit wins over `stop`, and `stop` over `settled`, when more than one is already true. A `settled` that raised
+    is no settle: it is logged and the wait goes on for the exit or `stop`.
     Raises asyncio.TimeoutError when none happens within RIP_TIMEOUT_SECONDS.
     """
     waits: dict[asyncio.Future[Any], _Ending] = {asyncio.ensure_future(proc.wait()): _Ending.EXITED}
@@ -90,8 +91,22 @@ async def _wait_for_exit(
         waits[asyncio.ensure_future(stop.wait())] = _Ending.STOPPED
     if settled is not None:
         waits[settled] = _Ending.SETTLED
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + RIP_TIMEOUT_SECONDS
+    pending = set(waits)
     try:
-        done, _ = await asyncio.wait(waits, timeout=RIP_TIMEOUT_SECONDS, return_when=asyncio.FIRST_COMPLETED)
+        while True:
+            done, pending = await asyncio.wait(
+                pending, timeout=max(0.0, deadline - loop.time()), return_when=asyncio.FIRST_COMPLETED
+            )
+            if settled not in done or settled.exception() is None:
+                break
+            logger.warning(
+                "checking whether makemkvcon finished failed; waiting for it to exit", exc_info=settled.exception()
+            )
+            done.discard(settled)
+            if done:
+                break
     finally:
         for task in waits:
             task.cancel()

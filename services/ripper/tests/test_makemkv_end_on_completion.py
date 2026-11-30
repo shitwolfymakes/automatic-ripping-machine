@@ -452,3 +452,16 @@ async def test_one_title_finishing_in_a_multi_title_run_does_not_end_it(monkeypa
     proc.finish(0)
     await asyncio.wait_for(run, timeout=5)
 
+
+async def test_a_settle_check_that_raises_does_not_end_the_run():
+    proc = _LingeringProc([])
+
+    async def broken() -> None:
+        raise RuntimeError("settle check broke")
+
+    settled = asyncio.ensure_future(broken())
+    wait = asyncio.ensure_future(makemkv_process._wait_for_exit(proc, None, settled))  # type: ignore[arg-type]
+    await _REAL_SLEEP(0.02)
+    assert not wait.done()
+    proc.finish(0)
+    assert await asyncio.wait_for(wait, timeout=5) is makemkv_process._Ending.EXITED
