@@ -70,7 +70,7 @@ const drivesGroup = {
 
 function settingsData(over: Partial<SettingsData> = {}): SettingsData {
 	return {
-		config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 300, default_scan_idle_timeout_seconds: 180 },
+		config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 1200, default_scan_idle_timeout_seconds: 180 },
 		arm_config: {},
 		...over
 	} as unknown as SettingsData;
@@ -204,7 +204,7 @@ describe('DrivesSettings', () => {
 	it('offers only the scan time limit and idle limit, the prescan settings the ripper reads', async () => {
 		render({ drives: [mainDrive()] });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '300');
+		expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '1200');
 		expect(screen.getByLabelText(/Scan idle limit/)).toHaveAttribute('placeholder', '180');
 		expect(screen.queryByLabelText(/Pre-scan Cache/)).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Pre-scan Retries/)).not.toBeInTheDocument();

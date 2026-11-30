@@ -118,7 +118,7 @@ const mockConfig = {
 	search_provider_movie: 'omdb',
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
-	default_scan_timeout_seconds: 300,
+	default_scan_timeout_seconds: 1200,
 	transcode_enabled: true,
 	auto_transcode_on_idle: false,
 	notifications_enabled: false
@@ -966,7 +966,7 @@ describe('Settings page sections', () => {
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '300');
+			expect(screen.getByLabelText(/Scan time limit/)).toHaveAttribute('placeholder', '1200');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 		});
 
