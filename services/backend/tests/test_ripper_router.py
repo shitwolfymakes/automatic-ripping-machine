@@ -2757,6 +2757,29 @@ def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints(
     assert [r for r in db.added if type(r).__name__ == "Job"] == []
 
 
+def test_a_failed_scan_on_a_virtual_drive_leaves_its_parked_job_alone() -> None:
+    """A ripper restarted for a parked rip whose scan fails carries no fingerprints: it gets a failed job of its
+    own, and the parked job, with the operator's edits, stays where it was."""
+    db = FakeSession()
+    drive = _drive()
+    drive.kind = DriveKind.VIRTUAL
+    db.rows["drives"] = [drive]
+    db.rows["config"] = [_config()]
+    existing = _job("job_parked", status=JobStatus.AWAITING_REVIEW, disc_type="bluray")
+    existing.title = "Kolchak: The Night Stalker"
+    db.rows["jobs"] = [existing]
+    app = _make_app(db, dispatcher=_Dispatcher(result=None), hub=_Hub())
+
+    with TestClient(app) as client:
+        resp = client.post("/api/ripper/identify", json=_failed_scan_body(), headers=_SERVICE_AUTH)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] != "job_parked"
+    assert resp.json()["status"] == "failed"
+    assert existing.status is JobStatus.AWAITING_REVIEW
+    assert existing.title == "Kolchak: The Night Stalker"
+
+
 def test_identify_terminal_match_mints_fresh() -> None:
     """A fingerprint matching only a terminal (RIPPED) job must mint a brand-new
     Job — terminal jobs are excluded from the reuse candidates."""
