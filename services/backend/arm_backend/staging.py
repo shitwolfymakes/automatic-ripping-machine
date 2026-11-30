@@ -30,8 +30,12 @@ def dest_path_for(settings: Settings, track: Track) -> Path:
     Raises ValueError when the track has no output path or it lies outside `<raw>/<job_id>`."""
     if not track.output_path:
         raise ValueError(f"track {track.id} has no output_path")
-    relative = Path(track.output_path).relative_to(Path(settings.RAW_ROOT) / track.job_id)
-    return staging_root(settings) / track.job_id / relative
+    return staged_path_for_source(settings, track.job_id, track.output_path)
+
+
+def staged_path_for_source(settings: Settings, job_id: str, source: str) -> Path:
+    """Where the raw file `source` of job `job_id` is staged; ValueError when it lies outside `<raw>/<job_id>`."""
+    return staging_root(settings) / job_id / Path(source).relative_to(Path(settings.RAW_ROOT) / job_id)
 
 
 def stage_payload(stage: TrackStage) -> dict[str, Any]:

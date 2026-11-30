@@ -229,3 +229,28 @@ async def test_observe_reads_the_disk(env: Env) -> None:
 
 def test_every_action_but_keep_has_a_handler() -> None:
     assert set(stager._SWEEP_HANDLERS) == set(SweepAction) - {SweepAction.KEEP}
+
+
+@pytest.mark.parametrize("status", [StageStatus.STAGED, StageStatus.COPYING, StageStatus.FAILED])
+async def test_a_row_under_an_old_staging_root_is_moved_to_the_current_one_and_restaged(
+    env: Env, tmp_path: Path, status: StageStatus
+) -> None:
+    old_dest = tmp_path / "old-staging" / JOB / "trk_a.mkv"
+    stage_id, src, _ = await _seed(env, status=status, dest_path=str(old_dest), bytes_durable=12, linked=True)
+    _put_dest(src, old_dest)
+    assert await _sweep(env) == 1
+    stage = await load_stage(env, stage_id)
+    assert Path(stage.dest_path) == env.raw / ".staging" / JOB / "trk_a.mkv"
+    assert (stage.status, stage.bytes_durable, stage.linked, stage.staged_at) == (StageStatus.PENDING, 0, None, None)
+    assert old_dest.exists()  # the old share is left alone
+
+
+async def test_a_row_under_an_old_root_whose_source_is_outside_raw_fails(env: Env, tmp_path: Path) -> None:
+    stray = tmp_path / "elsewhere.mkv"
+    stray.write_bytes(BYTES)
+    stage_id, _, _ = await _seed(
+        env, status=StageStatus.STAGED, stamped=False, dest_path=str(tmp_path / "old" / "x.mkv"), source_path=str(stray)
+    )
+    assert await _sweep(env) == 1
+    stage = await load_stage(env, stage_id)
+    assert stage.status == StageStatus.FAILED and stage.last_error == "raw source outside the job's raw folder"

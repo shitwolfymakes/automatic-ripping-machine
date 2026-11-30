@@ -10,13 +10,17 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arm_backend import transcode_dispatcher
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, held_for_staging
 from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
     MediaType,
     StageStatus,
+    Track,
+    TrackKind,
     TrackStage,
+    TrackStatus,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -130,15 +134,42 @@ async def test_held_tasks_do_not_consume_the_encode_slots_or_the_scan_cap(caplog
     assert "1 task(s) held waiting for staged files" in caplog.text
 
 
-async def test_a_task_with_no_stage_row_is_logged_once(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_task_with_no_stage_row_gets_one_queued_and_the_stager_woken(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     db = _encode_db([])
+    settings = _settings()
+    job_id = "job_01JZXR7K3M5Q8N4VWA00000001"
+    db.rows["tracks"] = [
+        Track(
+            id="trk_1",
+            job_id=job_id,
+            kind=TrackKind.VIDEO_TITLE,
+            status=TrackStatus.DONE,
+            output_path=f"{settings.RAW_ROOT}/{job_id}/t.mkv",
+        )
+    ]
+    woken: list[int] = []
+    monkeypatch.setattr(transcode_dispatcher, "wake_active_stager", lambda: woken.append(1))
+    disp = TranscodeDispatcher(settings, _db_factory(db), MagicMock(), WSHub())
+
+    with caplog.at_level(logging.INFO, logger="arm_backend.transcode_dispatcher"):
+        assert await disp.spawn_pending(db) == 0
+        await disp.spawn_pending(db)
+
+    assert [(s.track_id, s.status) for s in db.rows["track_stages"]] == [("trk_1", StageStatus.PENDING)]
+    assert woken == [1]
+    assert caplog.text.count("task_id=txt_1 had no stage row; queued one") == 1
+
+
+async def test_a_task_whose_track_cannot_be_staged_stays_held(caplog: pytest.LogCaptureFixture) -> None:
+    db = _encode_db([])
+    db.rows["tracks"] = [Track(id="trk_1", job_id="job_x", kind=TrackKind.VIDEO_TITLE, output_path=None)]
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
 
-    with caplog.at_level(logging.DEBUG, logger="arm_backend.transcode_dispatcher"):
-        await disp.spawn_pending(db)
-        await disp.spawn_pending(db)
-
-    assert caplog.text.count("task_id=txt_1 has no stage row") == 1
+    assert await disp.spawn_pending(db) == 0
+    assert db.rows["track_stages"] == []
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
 
 
 async def test_a_held_task_with_a_stage_row_is_not_logged_as_unstaged(caplog: pytest.LogCaptureFixture) -> None:
@@ -257,3 +288,49 @@ def test_a_staging_path_outside_raw_is_the_staging_mount() -> None:
     volumes = task_volumes(_settings(ARM_HOST_STAGING_PATH="/mnt/fast"))
     assert volumes["/mnt/fast"] == {"bind": "/staging", "mode": "ro"}
     assert "/host/raw" not in volumes
+
+
+_JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
+
+
+def _seed_excluded_copy(db: FakeSession, tmp_path: Path) -> tuple[Path, Path]:
+    """The task's track and a track excluded at review (no task), both staged; returns their copies."""
+    kept, excluded = tmp_path / "t1.mkv", tmp_path / "t9.mkv"
+    kept.write_bytes(b"1")
+    excluded.write_bytes(b"9")
+    db.rows["tracks"] = [
+        Track(id=tid, job_id=_JOB_ID, kind=TrackKind.VIDEO_TITLE, status=TrackStatus.DONE) for tid in ("trk_1", "trk_9")
+    ]
+    db.rows["track_stages"] = [
+        _stage(StageStatus.STAGED, "trk_1", dest=str(kept)),
+        _stage(StageStatus.STAGED, "trk_9", dest=str(excluded)),
+    ]
+    return kept, excluded
+
+
+async def test_a_task_failed_before_spawn_releases_the_copies_no_task_will_read(tmp_path: Path) -> None:
+    db = _encode_db(None)
+    kept, excluded = _seed_excluded_copy(db, tmp_path)
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+
+    await disp._fail_queued_task(db, db.rows["transcode_tasks"][0], "no encoder")
+
+    assert not excluded.exists()
+    assert kept.exists()  # a FAILED task keeps its copy for a retry
+    assert [s.track_id for s in db.rows["track_stages"]] == ["trk_1"]
+
+
+async def test_a_stale_task_hard_failed_by_the_sweep_releases_the_copies_no_task_will_read(tmp_path: Path) -> None:
+    db = _app_with_one_task(
+        TranscodeTaskStatus.IN_PROGRESS,
+        claimed_by="dead-host",
+        claim_heartbeat_at=datetime.now(UTC) - timedelta(seconds=200),
+        attempts=3,
+    )
+    kept, excluded = _seed_excluded_copy(db, tmp_path)
+    disp = TranscodeDispatcher(_settings(ARM_TRANSCODE_MAX_ATTEMPTS=3), _db_factory(db), MagicMock(), WSHub())
+
+    await disp.sweeps.sweep_stale_claims(db)
+
+    assert not excluded.exists() and kept.exists()
+    assert [s.track_id for s in db.rows["track_stages"]] == ["trk_1"]

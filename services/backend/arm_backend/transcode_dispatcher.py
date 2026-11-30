@@ -55,7 +55,8 @@ from arm_backend.transcode_container_spec import (
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
-from arm_backend.staging import stage_for_track
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import ensure_stage_rows, release_if_settled, stage_for_track, unlink_staged_copies
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -65,6 +66,7 @@ from arm_common import (
     GpuVendor,
     SessionApplication,
     StageStatus,
+    Track,
     TrackStage,
     TranscodePreset,
     TranscodeTask,
@@ -171,6 +173,7 @@ class _SpawnPass:
         self.spawned: int = 0
         self.held_encode: int = 0
         self.held_staging: int = 0
+        self.queued_stages: int = 0
         self.encode_examined: int = 0
 
     async def run(self) -> int:
@@ -199,6 +202,8 @@ class _SpawnPass:
         if self.held_staging:
             logger.debug("%d task(s) held waiting for staged files", self.held_staging)
         await self._db.commit()
+        if self.queued_stages:
+            wake_active_stager()
         await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
         return self.spawned
 
@@ -318,8 +323,10 @@ class _SpawnPass:
         with with_log_context(job_id=job_id, session_application_id=task.session_application_id):
             preset = await resolve_preset_for_task(self._db, task)
             stage = await stage_for_track(self._db, task.source_track_id)
+            if stage is None and not is_passthrough_preset(preset):
+                stage = await self._queue_missing_stage(task)
             if held_for_staging(stage, preset):
-                self._note_held_for_staging(task, stage)
+                self.held_staging += 1
                 return
             if is_passthrough_preset(preset):
                 await self._run_passthrough_isolated(task, task_id)
@@ -328,12 +335,26 @@ class _SpawnPass:
                 return
             await self._claim_and_spawn(task, task_id, preset)
 
-    def _note_held_for_staging(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Count a task held for its stage; a task with no stage row at all is logged once."""
-        self.held_staging += 1
-        if stage is None and task.id not in self._dispatcher._unstaged_logged:
+    async def _queue_missing_stage(self, task: TranscodeTask) -> TrackStage | None:
+        """Queue a stage row for an encode task whose track has none (a task queued before staging existed).
+
+        None when the track can't be staged; the task stays held and that is logged once."""
+        track = (
+            await self._db.execute(select(Track).where(col(Track.id) == task.source_track_id))
+        ).scalar_one_or_none()
+        created = (
+            []
+            if track is None
+            else await ensure_stage_rows(self._db, self._dispatcher._settings, [track], self._dispatcher._hub)
+        )
+        if created:
+            self.queued_stages += 1
+            logger.info("task_id=%s had no stage row; queued one", task.id)
+            return created[0]
+        if task.id not in self._dispatcher._unstaged_logged:
             self._dispatcher._unstaged_logged.add(task.id)
-            logger.debug("task_id=%s has no stage row (predates staging); held", task.id)
+            logger.warning("task_id=%s has no stage row and its track can't be staged; held", task.id)
+        return None
 
     async def _claim_and_spawn(self, task: TranscodeTask, task_id: str, preset: TranscodePreset | None) -> None:
         # No separate re-verify needed here: the fresh,
@@ -891,7 +912,8 @@ class TranscodeDispatcher:
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
-        `task.failed`, settle its session application, commit, then log
+        `task.failed`, settle its session application, release the staged copies
+        no task will read again, commit, then log
         `transcode.failed` and any `session.completed` to the job log."""
         from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
@@ -905,7 +927,9 @@ class TranscodeDispatcher:
             )
         ).scalar_one()
         outcome = await settle_session_application(db, self._hub, application)
+        released = await release_if_settled(db, task.source_track_id)
         await db.commit()
+        unlink_staged_copies(released)
         await log_safely("transcode.failed", announce_failed(db, task, reason))
         await log_session_settled(db, application, outcome)
 
