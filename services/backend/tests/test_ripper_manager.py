@@ -161,7 +161,7 @@ def test_container_spec_matches_spec_section_3() -> None:
         "/host/logs": {"bind": "/logs", "mode": "rw"},
         "/host/certs/arm-ca.crt": {"bind": "/etc/ssl/arm/arm-ca.crt", "mode": "ro"},
         "/dev/disk": {"bind": "/host-disk", "mode": "ro"},
-        "arm-makemkv": {"bind": "/home/arm/.MakeMKV", "mode": "rw"},
+        "armv3_arm-makemkv": {"bind": "/home/arm/.MakeMKV", "mode": "rw"},
     }
 
 
