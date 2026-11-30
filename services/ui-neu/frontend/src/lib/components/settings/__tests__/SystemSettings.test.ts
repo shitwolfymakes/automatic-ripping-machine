@@ -132,21 +132,21 @@ describe('SystemSettings', () => {
 		expect(screen.queryByTestId('setting-drive_scan_interval_seconds')).not.toBeInTheDocument();
 	});
 
-	it('orders summary, health, environment, containers, setup walkthrough', async () => {
+	it('orders summary, health, containers, environment, setup walkthrough', async () => {
 		renderSystem();
 		await screen.findByTestId('environment-section');
 		const ids = [
 			'system-summary',
 			'system-health-block',
-			'environment-section',
 			'containers-section',
+			'environment-section',
 			'run-setup-again'
 		];
 		const els = ids.map((id) => screen.getByTestId(id));
 		for (let i = 1; i < els.length; i++) {
 			expect(els[i - 1].compareDocumentPosition(els[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		}
-		expect(screen.getByTestId('system-summary')).toHaveTextContent('Version 3.1.0');
+		expect(screen.getByTestId('summary-version')).toHaveTextContent('3.1.0');
 		expect(screen.getByRole('button', { name: 'Copy deployment report' })).toBeInTheDocument();
 	});
 
@@ -222,17 +222,40 @@ describe('SystemSettings', () => {
 		expect(fetchSystemDiagnostics).toHaveBeenCalledTimes(1);
 	});
 
-	it('shows the commit the backend was built from beside the version', async () => {
+	it('lays the summary out as a table, the commit on its own row', async () => {
 		vi.mocked(fetchSystemEnvironment).mockResolvedValueOnce({
 			version: '3.1.0',
-			commit: '43506aa25c1d',
-			summary: { host_paths_set: true, transcode_capable: true, gpus: [] },
+			commit: '43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f',
+			summary: {
+				host_paths_set: true,
+				transcode_capable: true,
+				gpus: ['nvenc nvidia://0', 'vaapi /dev/dri/renderD128']
+			},
 			groups: [],
 			containers: []
 		});
 		renderSystem();
 		const summary = await screen.findByTestId('system-summary');
-		expect(summary).toHaveTextContent('Version 3.1.0 (43506aa25c1d) |');
+		const rows = within(summary)
+			.getAllByRole('row')
+			.slice(1)
+			.map((r) =>
+				within(r)
+					.getAllByRole('cell')
+					.map((c) => c.textContent?.trim())
+			);
+		expect(rows).toEqual([
+			['Version', '3.1.0'],
+			['Commit', '43506aa25c1d'],
+			['Host paths set', 'yes'],
+			['Transcode capable', 'yes'],
+			['GPUs', 'nvenc nvidia://0, vaapi /dev/dri/renderD128']
+		]);
+	});
+
+	it('says the commit was not recorded when the build has none', async () => {
+		renderSystem();
+		expect(await screen.findByTestId('summary-commit')).toHaveTextContent('not recorded');
 	});
 
 	it('summarises unknown host paths and no GPUs', async () => {
@@ -243,10 +266,10 @@ describe('SystemSettings', () => {
 			containers: []
 		});
 		renderSystem();
-		const summary = await screen.findByTestId('system-summary');
-		expect(summary).toHaveTextContent('Host paths set: unknown');
-		expect(summary).toHaveTextContent('Transcode capable: yes');
-		expect(summary).toHaveTextContent('GPUs: none');
+		await screen.findByTestId('system-summary');
+		expect(screen.getByTestId('summary-host-paths')).toHaveTextContent('unknown');
+		expect(screen.getByTestId('summary-transcode')).toHaveTextContent('yes');
+		expect(screen.getByTestId('summary-gpus')).toHaveTextContent('none');
 	});
 
 	it('falls back to a generic environment error for a non-Error rejection', async () => {

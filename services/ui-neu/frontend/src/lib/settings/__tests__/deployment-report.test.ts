@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildDeploymentReport, versionLabel } from '../deployment-report';
+import { buildDeploymentReport, shortCommit, versionLabel } from '../deployment-report';
 import type { DiagnosticsServiceView, SystemDiagnosticsResponse, SystemEnvironmentResponse } from '$lib/types/api.gen';
 
 const now = new Date('2026-11-20T12:00:00Z');
@@ -254,5 +254,14 @@ describe('versionLabel', () => {
 
 	it('shortens a full commit hash to 12 characters', () => {
 		expect(versionLabel('3.1.0', '43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f')).toBe('3.1.0 (43506aa25c1d)');
+	});
+});
+
+describe('shortCommit', () => {
+	it('shortens a full hash, keeps a short one as given, and is null without one', () => {
+		expect(shortCommit('43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f')).toBe('43506aa25c1d');
+		expect(shortCommit('43506aa25c1d-dirty')).toBe('43506aa25c1d-dirty');
+		expect(shortCommit(null)).toBeNull();
+		expect(shortCommit('')).toBeNull();
 	});
 });
