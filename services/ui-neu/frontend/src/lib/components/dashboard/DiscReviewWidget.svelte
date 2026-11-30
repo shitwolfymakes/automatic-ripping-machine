@@ -227,7 +227,10 @@
 
 			<div class="disc-review-widget-content">
 				<div class="disc-review-widget-title-row">
-					<span class="disc-review-widget-phase-badge" style:--phase-accent={phaseBadge.accent}>{phaseBadge.label}</span
+					<span
+						class="disc-review-widget-phase-badge"
+						style:--phase-accent={phaseBadge.accent}
+						style:--phase-ink={phaseBadge.ink}>{phaseBadge.label}</span
 					>
 					<h3 class="disc-review-widget-title" title={displayTitle}>
 						{displayTitle}
@@ -462,7 +465,7 @@
 		font-weight: 800;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--color-on-primary);
+		color: var(--phase-ink);
 		background: var(--phase-accent);
 	}
 	.disc-review-widget-body {

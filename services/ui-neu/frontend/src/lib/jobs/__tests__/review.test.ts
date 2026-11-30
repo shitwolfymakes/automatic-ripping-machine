@@ -1,4 +1,6 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { BLADE_RUNNER_NO_MATCH } from '$lib/__fixtures__/identify-match';
 import {
 	identitySuggestionOf,
@@ -227,7 +229,41 @@ describe('missing or unknown values', () => {
 	it('reviewPhaseBadge of a job without a status has an empty label', () => {
 		expect(reviewPhaseBadge({ status: undefined, title: null, transcode_progress: null } as any)).toEqual({
 			label: '',
-			accent: 'var(--color-primary)'
+			accent: 'var(--color-primary)',
+			ink: 'var(--color-on-primary)'
 		});
+	});
+});
+
+describe('reviewPhaseBadge contrast', () => {
+	const tokens = readFileSync(resolve(__dirname, '../../styles/tokens.css'), 'utf8');
+	const decl = (name: string) => new RegExp(`${name}:\\s*([^;]+);`).exec(tokens)?.[1].trim() as string;
+	const rgb = (name: string): [number, number, number] => {
+		const v = decl(name);
+		const ref = /^var\((--[\w-]+)\)$/.exec(v);
+		if (ref) return rgb(ref[1]);
+		const m = /^rgb\((\d+),\s*(\d+),\s*(\d+)\)$/.exec(v) as RegExpExecArray;
+		return [Number(m[1]), Number(m[2]), Number(m[3])];
+	};
+	const lum = (c: number[]) => {
+		const [r, g, b] = c.map((v) => {
+			const x = v / 255;
+			return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+		});
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const ratio = (a: number[], b: number[]) => {
+		const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+		return (hi + 0.05) / (lo + 0.05);
+	};
+	const token = (cssVar: string) => /^var\((--[\w-]+)\)$/.exec(cssVar)?.[1] as string;
+
+	const jobs = ['awaiting_review', 'awaiting_user_id', 'identified', 'ripped', 'transcoding'].map((st) => badgeJob(st));
+	jobs.push(heldJob('awaiting_review'));
+
+	it.each(jobs.map((j) => [j.status as string, j]))('%s: ink on fill is at least 4.5:1', (_s, job) => {
+		const b = reviewPhaseBadge(job);
+		// Fills and inks are fixed in :root and unchanged under .dark, so one pair covers both themes.
+		expect(ratio(rgb(token(b.ink)), rgb(token(b.accent)))).toBeGreaterThanOrEqual(4.5);
 	});
 });
