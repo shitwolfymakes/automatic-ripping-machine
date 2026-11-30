@@ -902,9 +902,9 @@ def test_identify_video_miss_as_tv_routes_the_tracks_through_the_tv_session() ->
     assert {t.source_ref: t.excluded for t in _added_tracks(db)} == {"1": False, "2": False, "3": False, "4": True}
 
 
-def test_identify_cd_miss_keeps_awaiting_user_id_without_tracks() -> None:
+def test_identify_data_disc_miss_keeps_awaiting_user_id_without_tracks() -> None:
     db = _miss_db(block_on_miss=True)
-    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan("cd"))
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan("data"))
     assert out["status"] == "awaiting_user_id"
     assert out["media_type"] is None
     assert "unidentified" not in (out["metadata_json"].get("flags") or {})
@@ -1083,7 +1083,7 @@ def test_identify_snapshots_drive_serial_onto_job() -> None:
     assert r.json()["drive_serial"] == "SN-ABC"
 
 
-def test_identify_cd_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
+def test_identify_data_disc_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -1092,7 +1092,7 @@ def test_identify_cd_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> 
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("data")},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200
@@ -1117,7 +1117,7 @@ def test_identify_cd_miss_without_block_marks_identified_unidentified() -> None:
     assert r.json()["metadata_json"]["flags"]["unidentified"] is True
 
 
-@pytest.mark.parametrize(("disc_type", "status"), [("dvd", "awaiting_review"), ("cd", "awaiting_user_id")])
+@pytest.mark.parametrize(("disc_type", "status"), [("dvd", "awaiting_review"), ("data", "awaiting_user_id")])
 def test_identify_timeout_records_diagnostic(job_log: LineCapture, disc_type: str, status: str) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -3156,15 +3156,17 @@ def test_rip_complete_unidentified_video_rip_with_an_excluded_failure_runs_after
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
 
 
-def test_rip_complete_unidentified_cd_parks_awaiting_identify(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A CD placeholder rip (identify missed, block_on_miss=false) that ripped
+def test_rip_complete_unidentified_data_disc_parks_awaiting_identify(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A data-disc placeholder rip (identify missed, block_on_miss=false) that ripped
     clean parks at ripped_awaiting_identify: transcode is gated on identity,
     so neither the parked application nor auto-apply may fire yet."""
     from arm_backend import config as bcfg
 
     bcfg.settings.MEDIA_ROOT = str(tmp_path)
     db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.CD, meta={"unidentified": True})]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.DATA, meta={"unidentified": True})]
     db.rows["drives"] = [_drive()]
     db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
     _seed_parked_session(db)
@@ -4584,7 +4586,7 @@ def test_identify_miss_emits_missed_with_the_attempt_reason(job_log: LineCapture
         r = c.post(
             "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")}, headers=_SERVICE_AUTH
         )
-    assert r.json()["status"] == "awaiting_user_id"
+    assert r.json()["status"] == "identified"
     [missed] = job_log.lines(event="identify.missed")
     assert missed["job_id"] == r.json()["id"]
     assert missed["fields"] == {"provider": "musicbrainz", "reason": "no release fits the track layout"}
