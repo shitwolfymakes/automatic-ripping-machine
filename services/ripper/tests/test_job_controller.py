@@ -1379,25 +1379,125 @@ async def test_scan_retry_iso_source_never_touches_drive_ioctl(monkeypatch, tmp_
     assert calls["n"] == 1
 
 
-async def test_scan_backoff_does_not_recheck_the_drive(monkeypatch):
-    """The poller cancels the scan when the disc leaves, so the back-off wakes straight into the next scan."""
-    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
-    results = deque([_empty_scan(), _titled_scan()])
-    statuses = {"n": 0}
+def _statuses(*states: DriveState):
+    """read_drive_status answering each call from `states` in turn, repeating the last; counts the calls."""
+    calls = {"n": 0}
 
     def _status(_p):
-        statuses["n"] += 1
-        return DriveState.DISC_OK
+        calls["n"] += 1
+        return states[min(calls["n"], len(states)) - 1]
+
+    return _status, calls
+
+
+async def test_scan_retry_rechecks_the_drive_after_the_backoff(monkeypatch):
+    """A drive that went absent during the back-off is not scanned again: the zero-title result stands."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
 
     async def _scan(device_path, _min_title_length_seconds, **_options):
-        return results.popleft()
+        calls["n"] += 1
+        return _empty_scan()
 
+    status, statuses = _statuses(DriveState.DISC_OK, DriveState.ABSENT)
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
-    monkeypatch.setattr(disc_scan_module, "read_drive_status", _status)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
 
     out = await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
-    assert out.titles
-    assert statuses["n"] == 1  # only _zero_titles_are_final's check
+    assert not out.titles
+    assert calls["n"] == 1
+    assert statuses["n"] == 2
+
+
+def _open_failure() -> disc_scan_module.MakemkvScanFailed:
+    return disc_scan_module.MakemkvScanFailed(
+        ScanFailureReason.DISC_OPEN_FAILED, "makemkvcon reported disc_open_failed", ("MSG:5010,x", "TCOUNT:0")
+    )
+
+
+async def test_scan_retry_rescans_a_disc_makemkv_could_not_open_yet(monkeypatch):
+    """A disc reporting DISC_OK before its first read works: MakeMKV can't open it, the rescan lists its titles."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    outcomes = deque([_open_failure(), _titled_scan()])
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        outcome = outcomes.popleft()
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+    assert out is not None and out.titles
+    assert out.failure is None
+    assert calls["n"] == 2
+
+
+async def test_scan_retry_fails_with_the_open_failure_once_the_rescans_run_out(monkeypatch, caplog):
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    with caplog.at_level("ERROR"):
+        out = await disc_scan_module.scan_or_none("/dev/sr0", 120)
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.DISC_OPEN_FAILED
+    assert calls["n"] == disc_scan_module.SCAN_NOT_READY_MAX_ATTEMPTS
+    assert "DISC_UNREADABLE_AFTER_RETRIES" in caplog.text
+
+
+async def test_an_open_failure_on_an_iso_source_is_final(monkeypatch, tmp_path):
+    iso = tmp_path / "movie.iso"
+    iso.write_bytes(b"\0" * 16)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    def _ioctl_on_file(_p):
+        raise OSError(25, "Inappropriate ioctl for device")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", _ioctl_on_file)
+
+    with pytest.raises(disc_scan_module.MakemkvScanFailed):
+        await disc_scan_module._scan_with_ready_retry(str(iso), 120)
+    assert calls["n"] == 1
+
+
+@pytest.mark.parametrize(
+    "states",
+    [
+        (DriveState.ABSENT,),  # gone before the back-off
+        (DriveState.DISC_OK, DriveState.ABSENT),  # gone during the back-off
+    ],
+)
+async def test_a_failed_scan_on_a_drive_that_went_absent_fails_no_job(monkeypatch, states):
+    """The failure is the drive's departure, not the disc: no result carrying a MakeMKV reason."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        raise _open_failure()
+
+    status, _calls = _statuses(*states)
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", status)
+
+    assert await disc_scan_module.scan_or_none("/dev/sr0", 120) is None
+    assert calls["n"] == 1
 
 
 async def test_scan_retry_stops_pre_sleep_when_disc_absent(monkeypatch):
