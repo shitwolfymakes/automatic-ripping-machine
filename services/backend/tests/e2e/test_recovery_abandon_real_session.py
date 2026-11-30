@@ -28,7 +28,7 @@ from tests.e2e.test_dispatcher_real_session import (
     _retype_pg_columns_to_json,
 )
 
-_JOB = "job_01JZXR7K3M5Q8N4VWA0000H05"
+_JOB = "job_01JZXR7K3M5Q8N4VWA00000H05"
 _SERVICE_AUTH = {"Authorization": "Bearer tok-service", "X-ARM-Hostname": "arm-ripper-x"}
 
 
