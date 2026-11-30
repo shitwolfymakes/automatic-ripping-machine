@@ -37,6 +37,7 @@
 	import { countByMediaType } from '$lib/sessions/sessions';
 	import AutoSaveToggle from '$lib/components/settings/AutoSaveToggle.svelte';
 	import AutoSaveSelect from '$lib/components/settings/AutoSaveSelect.svelte';
+	import type { SessionsTarget } from '$lib/settings/tabs';
 	import type { RipPresetView, SessionView, SettingsGroup, TranscodePresetView } from '$lib/types/api.gen';
 
 	interface Props {
@@ -47,9 +48,11 @@
 		onsave?: (key: string, value: unknown) => void;
 		/** The view to open on (a deep link to a Defaults field opens Defaults). */
 		initialView?: View;
+		/** A session or preset to open once the lists have loaded; an unknown id leaves the list. */
+		initialTarget?: SessionsTarget | null;
 	}
 
-	let { defaultsGroup, config = {}, onsave, initialView = 'sessions' }: Props = $props();
+	let { defaultsGroup, config = {}, onsave, initialView = 'sessions', initialTarget = null }: Props = $props();
 
 	// Auto-apply queues transcodes, so a ripper-only deployment hides it; the
 	// other Defaults shape ripping and always show.
@@ -106,7 +109,31 @@
 	let deleteSessionTarget = $state<JoinedSession | null>(null);
 	let deletePresetTarget = $state<RipPresetView | TranscodePresetView | null>(null);
 
-	onMount(data.load);
+	// Opens the session or preset a link points at. An id that is not in the
+	// shown lists opens nothing.
+	function openTarget(target: SessionsTarget) {
+		if (target.kind === 'session') {
+			const s = shownSessions.find((x) => x.id === target.id);
+			if (s) openEditSession(s);
+		} else if (target.kind === 'rip-preset') {
+			const p = data.ripPresets().find((x) => x.id === target.id);
+			if (p) {
+				view = 'rip';
+				openPresetForm(p);
+			}
+		} else {
+			const p = shownTranscodePresets.find((x) => x.id === target.id);
+			if (p) {
+				view = 'transcode';
+				openPresetForm(p);
+			}
+		}
+	}
+
+	onMount(async () => {
+		await data.load();
+		if (initialTarget) openTarget(initialTarget);
+	});
 
 	// Runs a change, then reloads. A change that throws skips the reload
 	// and toasts `failTitle` with what went wrong. Says whether the change worked.
