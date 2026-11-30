@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import threading
 import time
@@ -23,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, update
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -221,6 +222,37 @@ def _try_link(plan: _Plan, progress: _StageProgress) -> PlaceResult | None:
     return result
 
 
+def _start_daemon(name: str, fn: Callable[..., PlaceResult], *args: Any) -> asyncio.Future[PlaceResult]:
+    """Run `fn(*args)` on a new daemon thread; the returned future gets its result or exception.
+
+    Unlike `asyncio.to_thread`, the process never waits for this thread on exit, and a result that
+    arrives after the loop closed is dropped."""
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[PlaceResult] = loop.create_future()
+
+    def deliver(outcome: PlaceResult | BaseException) -> None:
+        if future.done():
+            return
+        if isinstance(outcome, BaseException):
+            future.set_exception(outcome)
+        else:
+            future.set_result(outcome)
+
+    def target() -> None:
+        outcome: PlaceResult | BaseException
+        try:
+            outcome = fn(*args)
+        except BaseException as exc:
+            outcome = exc
+        with contextlib.suppress(RuntimeError):  # the loop is gone
+            loop.call_soon_threadsafe(deliver, outcome)
+
+    threading.Thread(target=target, name=name, daemon=True).start()
+    # A result nobody awaits (the run gave up on the thread) is retrieved here, not reported as lost.
+    future.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return future
+
+
 def _remove_staged_files(dest: Path) -> None:
     """Delete a destination and its temp file."""
     inprogress_path(dest).unlink(missing_ok=True)
@@ -311,7 +343,7 @@ class _StageRun:
         self.hub = hub
         self.clock = clock
         self.cancel = cancel
-        self.stalled = False
+        self.stalled_event = asyncio.Event()
         # Known once the row is read; `job_cancelled` means the job went away (delete or abandon).
         self.job_id: str | None = None
         self.job_cancelled = False
@@ -329,6 +361,10 @@ class _StageRun:
             logger.info("stage_id=%s deleted mid-run; nothing to record", self.stage_id)
         finally:
             self.finished.set()
+
+    @property
+    def stalled(self) -> bool:
+        return self.stalled_event.is_set()
 
     def cancel_for_job(self) -> None:
         """The job is gone: stop the copy at its next chunk boundary and discard what it wrote."""
@@ -374,22 +410,51 @@ class _StageRun:
 
     # -- the blocking part --
 
+    def checkpoint_from_thread(self, loop: asyncio.AbstractEventLoop, offset: int) -> None:
+        """Commit a durable offset from the copy thread, blocking the copy until it lands, so the
+        database never runs ahead of the disk (the copier fsynced before calling). Refused once the
+        run has cancelled the copy: a thread that was given up on must not move the checkpoint of a
+        later run."""
+        if self.cancel.is_set():
+            raise CopyCancelled(f"stage_id={self.stage_id} checkpoint after cancel")
+        asyncio.run_coroutine_threadsafe(self._commit_checkpoint(offset), loop).result()
+
+    async def _await_placement(self, placement: asyncio.Future[Any]) -> PlaceResult:
+        """The placement's result, or `CopyCancelled` once the copy is marked stalled and its thread
+        has not returned."""
+        stalled: asyncio.Future[Any] = asyncio.ensure_future(self.stalled_event.wait())
+        try:
+            await asyncio.wait({placement, stalled}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stalled.cancel()
+        if placement.done():
+            result: PlaceResult = placement.result()
+            return result
+        logger.warning("stage_id=%s copy thread is not returning after a stall; leaving it behind", self.stage_id)
+        raise CopyCancelled(str(self.plan.source))
+
     async def _place(self) -> None:
-        """Run the placement in a thread beside the publisher, then settle the outcome."""
+        """Run the placement in a thread beside the publisher, then settle the outcome.
+
+        The thread is a daemon and the run waits for it only until it stalls: a copy stuck in a
+        syscall on a dead mount cannot be interrupted, so the run settles the stall and moves on, and
+        the process can still exit while that thread hangs."""
         progress = _StageProgress(self.plan.stamp.size, self.clock)
         stop = asyncio.Event()
         publisher = asyncio.ensure_future(_ProgressPublisher(self, progress).run(stop))
         loop = asyncio.get_running_loop()
-
-        def on_checkpoint(offset: int) -> None:
-            # Runs on the worker thread and blocks the copy until the commit lands, so the
-            # database never runs ahead of the disk (the copier fsynced before calling).
-            asyncio.run_coroutine_threadsafe(self._commit_checkpoint(offset), loop).result()
-
-        outcome: PlaceResult | CopyCancelled | OSError
+        placement = _start_daemon(
+            f"stage-{self.stage_id}",
+            place_staged,
+            self.plan,
+            self.cancel,
+            progress,
+            functools.partial(self.checkpoint_from_thread, loop),
+        )
+        outcome: PlaceResult | Exception
         try:
-            outcome = await asyncio.to_thread(place_staged, self.plan, self.cancel, progress, on_checkpoint)
-        except (CopyCancelled, OSError) as exc:
+            outcome = await self._await_placement(placement)
+        except Exception as exc:
             outcome = exc
         finally:
             await self._stop_publisher(publisher, stop)
@@ -408,7 +473,7 @@ class _StageRun:
         except Exception:
             logger.exception("stage progress publisher failed stage_id=%s", self.stage_id)
 
-    async def _settle(self, outcome: PlaceResult | CopyCancelled | OSError) -> None:
+    async def _settle(self, outcome: PlaceResult | Exception) -> None:
         """Pick the terminal transition for how the placement ended."""
         if self.job_cancelled:
             await asyncio.to_thread(_remove_staged_files, self.plan.dest)
@@ -451,8 +516,8 @@ class _StageRun:
             stage.status = StageStatus.STALLED
             stage.last_error = f"no progress for {int(idle_seconds)} s"
             await emit_stage_event(self.hub, db, "stage.stalled", stage)
-        self.stalled = True
         self.cancel.set()
+        self.stalled_event.set()
 
     # -- terminal transitions --
 
@@ -484,8 +549,8 @@ class _StageRun:
         async with self.stage_txn() as (db, stage):
             await self._requeue_or_fail(db, stage, None)
 
-    async def _retry_or_fail(self, failure: OSError) -> None:
-        """A read or write error: try again from the last checkpoint, or give up."""
+    async def _retry_or_fail(self, failure: Exception) -> None:
+        """A read, write or database error: try again from the last checkpoint, or give up."""
         async with self.stage_txn() as (db, stage):
             await self._requeue_or_fail(db, stage, error_text(failure))
 
@@ -531,6 +596,8 @@ class TrackStager:
         self._running = False
         self._cancel = threading.Event()
         self._active: _StageRun | None = None
+        # Claimed stages whose run ended in an error before their outcome was written.
+        self._unsettled: set[str] = set()
 
     def wake(self) -> None:
         """New work may be waiting."""
@@ -563,6 +630,7 @@ class TrackStager:
         self._wake.clear()
         self._cancel = threading.Event()
         try:
+            await self._requeue_unsettled()
             stage_id = await self._claim()
             if stage_id is None:
                 return False
@@ -577,8 +645,35 @@ class TrackStager:
         self._active = run
         try:
             await run.run()
+        except Exception:
+            self._unsettled.add(stage_id)
+            raise
         finally:
             self._active = None
+
+    async def _requeue_unsettled(self) -> None:
+        """Put stages whose run failed to record an outcome back in the queue (or fail them once their
+        attempts are spent), so an error while writing a result never leaves a row COPYING until a restart.
+        A row that still can't be written stays on the list for the next pass."""
+        for stage_id in sorted(self._unsettled):
+            try:
+                await self._requeue_one(stage_id)
+            except Exception as exc:
+                logger.warning("stage_id=%s could not be requeued yet: %s", stage_id, exc)
+                continue
+            self._unsettled.discard(stage_id)
+
+    async def _requeue_one(self, stage_id: str) -> None:
+        async with self._db_factory() as db:
+            stage = (
+                await db.execute(select(TrackStage).where(col(TrackStage.id) == stage_id).with_for_update())
+            ).scalar_one_or_none()
+            if stage is not None and stage.status in (StageStatus.COPYING, StageStatus.STALLED):
+                stage.status = status_after_failure(stage.attempts, self._settings.ARM_STAGE_MAX_ATTEMPTS)
+                stage.last_error = stage.last_error or "the stager failed to record the outcome"
+                if stage.status == StageStatus.FAILED:
+                    await emit_stage_event(self._hub, db, "stage.failed", stage)
+            await db.commit()
 
     async def cancel_job(self, job_id: str, *, wait: float = CANCEL_WAIT_SECONDS) -> None:
         """Stop staging a job that is going away: drop its stage rows, then stop its running copy.

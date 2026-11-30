@@ -825,3 +825,79 @@ async def test_the_active_stager_hook_cancels_a_job_and_tolerates_none(env: Env)
         set_active_stager(None)
     async with env.factory() as db:
         assert await db.get(TrackStage, stage_id) is None
+
+
+# --- a copy that never returns, and errors outside the copy ---------------------------------------
+
+
+async def test_a_copy_stuck_in_the_kernel_is_given_up_on_after_a_stall(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+    fast_ticks: None,
+) -> None:
+    env.settings.ARM_STAGE_STALL_SECONDS = 0
+    stage_id = await seed_stage(env)
+    stuck = threading.Event()
+    daemon: list[bool] = []
+
+    def hung_nfs(plan: _Plan, cancel: threading.Event, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
+        daemon.append(threading.current_thread().daemon)
+        stuck.wait(10)  # a read on a dead mount: the cancel flag is never looked at
+        raise CopyCancelled("released")
+
+    monkeypatch.setattr(stager, "place_staged", hung_nfs)
+    try:
+        assert await asyncio.wait_for(_stager(env)._work_once(), 5) is True
+        stage = await load_stage(env, stage_id)
+        assert stage.status == StageStatus.PENDING
+        assert stage.last_error is not None and stage.last_error.startswith("no progress for ")
+        assert daemon == [True]  # a thread the process does not wait for on exit
+    finally:
+        stuck.set()
+
+
+async def test_a_checkpoint_from_a_copy_given_up_on_is_refused(env: Env) -> None:
+    stage_id = await seed_stage(env, bytes_durable=4)
+    run = stager._StageRun(stage_id, env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    loop = asyncio.get_running_loop()
+    run.cancel.set()
+    with pytest.raises(CopyCancelled):
+        await asyncio.to_thread(run.checkpoint_from_thread, loop, 99)
+    assert (await load_stage(env, stage_id)).bytes_durable == 4
+
+
+async def test_an_unexpected_copy_error_requeues_the_stage(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    stage_id = await seed_stage(env)
+
+    def db_blip(*_a: Any) -> PlaceResult:
+        raise RuntimeError("checkpoint commit failed")
+
+    monkeypatch.setattr(stager, "place_staged", db_blip)
+    await _stager(env)._work_once()
+    stage = await load_stage(env, stage_id)
+    assert (stage.status, stage.attempts) == (StageStatus.PENDING, 1)
+    assert stage.last_error == "RuntimeError: checkpoint commit failed"
+
+
+async def test_a_stage_whose_outcome_could_not_be_written_is_requeued_on_the_next_pass(
+    env: Env,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    stage_id = await seed_stage(env)
+    real_commit = stager._StageRun._commit_staged
+    failures = iter([True])
+
+    async def flaky(self: stager._StageRun, result: PlaceResult) -> None:
+        if next(failures, False):
+            raise RuntimeError("database went away")
+        await real_commit(self, result)
+
+    monkeypatch.setattr(stager._StageRun, "_commit_staged", flaky)
+    worker = _stager(env)
+    with caplog.at_level(logging.ERROR, logger="arm_backend.stager"):
+        await worker._work_once()
+    assert "database went away" in caplog.text
+    assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
+    await worker._work_once()
+    assert (await load_stage(env, stage_id)).status == StageStatus.STAGED
