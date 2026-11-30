@@ -4,6 +4,7 @@
 	import SystemHealth from '$lib/components/shared/SystemHealth.svelte';
 	import FeedbackAlert from '$lib/components/shared/FeedbackAlert.svelte';
 	import EnvironmentSection from '$lib/components/settings/EnvironmentSection.svelte';
+	import TableGroup from './TableGroup.svelte';
 	import ContainersSection from '$lib/components/settings/ContainersSection.svelte';
 	import CopyReportButton from '$lib/components/settings/CopyReportButton.svelte';
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
@@ -44,11 +45,6 @@
 		health ??= await fetchSystemDiagnostics();
 		return buildDeploymentReport(current, health, logLevels, new Date());
 	}
-
-	function yesNo(v: boolean | null): string {
-		if (v === null) return 'unknown';
-		return v ? 'yes' : 'no';
-	}
 </script>
 
 <div class="stack stack-lg" data-page-section>
@@ -64,42 +60,26 @@
 		{/if}
 
 		{#if env}
-			<div class="panel overflow-x-auto" data-testid="system-summary">
-				<table class="table">
-					<thead>
-						<tr>
-							<th class="table-header">Item</th>
-							<th class="table-header">Value</th>
-						</tr>
-					</thead>
-					<tbody>
-						<tr class="table-row">
-							<td class="table-cell">Version</td>
-							<td class="table-cell" data-testid="summary-version"><span class="mono">{env.version}</span></td>
-						</tr>
-						<tr class="table-row">
-							<td class="table-cell">Commit</td>
-							<td class="table-cell" data-testid="summary-commit">
-								<span class="mono">{shortCommit(env.commit) ?? 'not recorded'}</span>
-							</td>
-						</tr>
-						<tr class="table-row">
-							<td class="table-cell">Host paths set</td>
-							<td class="table-cell" data-testid="summary-host-paths">{yesNo(env.summary.host_paths_set)}</td>
-						</tr>
-						<tr class="table-row">
-							<td class="table-cell">Transcode capable</td>
-							<td class="table-cell" data-testid="summary-transcode">{yesNo(env.summary.transcode_capable)}</td>
-						</tr>
-						<tr class="table-row">
-							<td class="table-cell">GPUs</td>
-							<td class="table-cell" data-testid="summary-gpus">
-								<span class="mono">{env.summary.gpus.length ? env.summary.gpus.join(', ') : 'none'}</span>
-							</td>
-						</tr>
-					</tbody>
-				</table>
-			</div>
+			<TableGroup name="Version" testid="system-summary">
+				<thead>
+					<tr>
+						<th class="table-header">Item</th>
+						<th class="table-header">Value</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr class="table-row">
+						<td class="table-cell">Version</td>
+						<td class="table-cell" data-testid="summary-version"><span class="mono">{env.version}</span></td>
+					</tr>
+					<tr class="table-row">
+						<td class="table-cell">Commit</td>
+						<td class="table-cell" data-testid="summary-commit">
+							<span class="mono">{shortCommit(env.commit) ?? 'not recorded'}</span>
+						</td>
+					</tr>
+				</tbody>
+			</TableGroup>
 		{:else if envError}
 			<p class="field-error" data-testid="environment-error">{envError}</p>
 		{:else if envForbidden}
