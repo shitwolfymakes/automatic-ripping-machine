@@ -166,7 +166,7 @@ def test_place_staged_links_on_the_same_filesystem(tmp_path: Path) -> None:
     assert result == PlaceResult(size=len(BYTES), linked=True)
     assert src.samefile(dst) and src.exists()
     assert progress.done == 0
-    assert progress.linked is None
+    assert progress.linked is True  # the published progress says so while the run settles
 
 
 def test_place_staged_copies_when_a_link_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

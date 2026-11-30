@@ -193,9 +193,12 @@ def place_staged(
     if plan.resume_from == 0 and is_placed(plan.stamp, plan.dest):
         return _adopt_placed(plan.source, plan.dest, plan.stamp)
     try:
-        return place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
+        result = place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
     except LinkUnavailable:
         progress.linked = False
+    else:
+        progress.linked = True
+        return result
     return copy_file_resumable(
         plan.source,
         plan.dest,
