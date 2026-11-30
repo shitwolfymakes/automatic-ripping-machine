@@ -173,10 +173,16 @@ choose_storage() {
 }
 
 # A remote transcoder reads staged tracks from storage it shares with this
-# host, and cannot reach this host's raw folder, so offload needs a staging folder.
+# host, and cannot reach this host's raw folder, so offload needs a staging
+# folder, and one outside raw.
 require_offload_staging() {
-    [[ "${PROFILE}" == offload && -z "${STAGING_PATH}" ]] || return 0
-    err "the offload profile needs a staging folder on storage shared with the transcode host: pass --staging-path <dir>"
+    [[ "${PROFILE}" == offload ]] || return 0
+    [[ -n "${STAGING_PATH}" ]] \
+        || err "the offload profile needs a staging folder on storage shared with the transcode host: pass --staging-path <dir>"
+    case "${STAGING_PATH%/}/" in
+        "${RAW_PATH%/}/"*)
+            err "the offload profile needs a staging folder outside the raw folder ${RAW_PATH}: the transcode host never sees raw" ;;
+    esac
 }
 
 # env_merge_new_keys <example> <env>: append every KEY=value line of the
