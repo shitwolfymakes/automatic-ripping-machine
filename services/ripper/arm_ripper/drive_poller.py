@@ -1,5 +1,5 @@
-"""The per-drive poll loop: follow the drive's node across replugs, read its state, report transitions and start the
-pipeline when a disc goes in."""
+"""The per-drive poll loop: follow the drive's node across replugs, read its state, report transitions, start the
+pipeline when a disc goes in and report it when the disc leaves."""
 
 import asyncio
 import logging
@@ -7,10 +7,19 @@ from pathlib import Path
 
 import httpx
 
+from arm_ripper.background_tasks import spawn_tracked
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.config import settings
 from arm_ripper.drive_handle import DriveHandle
-from arm_ripper.drive_poll import DriveErrorKind, DriveState, InsertDetector, classify_drive_error, read_drive_status
+from arm_ripper.drive_poll import (
+    DriveErrorKind,
+    DriveState,
+    InsertDetector,
+    RemovalDetector,
+    classify_drive_error,
+    not_ready_removal_polls,
+    read_drive_status,
+)
 from arm_ripper.drive_resolve import ResolvedDevice, node_port, resolve_drive_device
 from arm_ripper.heartbeat import HEARTBEAT_INTERVAL_SECONDS
 from arm_ripper.job_controller import JobController
@@ -116,7 +125,8 @@ async def _report_node(client: BackendClient, drive_id: str, path: str) -> None:
 
 
 class DrivePoller:
-    """Polls one drive: follows its node, reads its state, reports transitions, starts the pipeline on insert."""
+    """Polls one drive: follows its node, reads its state, reports transitions, starts the pipeline on insert and
+    reports the disc leaving."""
 
     def __init__(self, controller: JobController, handle: DriveHandle, *, client: BackendClient, drive_id: str) -> None:
         self._controller = controller
@@ -124,8 +134,15 @@ class DrivePoller:
         self._client = client
         self._drive_id = drive_id
         self._detector = InsertDetector(not_ready_rearm_polls=settings.ARM_NOT_READY_REARM_POLLS)
+        # An empty tray is debounced over the same window as the NOT_READY re-arm; a tray left open over the
+        # much longer NOT_READY_REMOVAL_SECONDS, which a spin-up never reaches.
+        self._removal = RemovalDetector(
+            removed_polls=settings.ARM_NOT_READY_REARM_POLLS,
+            not_ready_polls=not_ready_removal_polls(settings.POLL_INTERVAL_SECONDS),
+        )
         self._last_state: DriveState | None = None
-        self._active_task: asyncio.Task[None] | None = None
+        # Insert handlers in flight, held so they are not garbage-collected mid-run.
+        self._insert_tasks: set[asyncio.Task[None]] = set()
         self._last_error_kind: DriveErrorKind | None = None
         # Ticks that have run with the drive already known absent: 0 on the first
         # such tick, so it refreshes and later ones are throttled.
@@ -159,6 +176,7 @@ class DrivePoller:
                 logger.info("drive state %s -> %s", self._last_state, state)
                 self._last_state = state
 
+            self._report_removal(state)
             self._start_rip_on_insert(state)
 
             await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)
@@ -187,16 +205,17 @@ class DrivePoller:
         logger.info("drive node moved to %s via %s", resolved.path, resolved.via)
         await _report_node(self._client, self._drive_id, self._handle.current or "")
 
-    def _start_rip_on_insert(self, state: DriveState) -> None:
-        """Feed this reading to the insert detector and start the pipeline on an insert while no earlier one is still
-        running."""
-        if self._active_task is not None and self._active_task.done():
-            self._active_task = None
+    def _report_removal(self, state: DriveState) -> None:
+        """Tell the controller the disc has left once the drive has stayed empty past the debounce."""
+        if self._removal.update(state):
+            self._controller.on_disc_removed()
 
-        # detector.update() must run every poll to track the NOT_READY
-        # streak; only act on the True edge when no rip is already running.
-        if self._detector.update(state) and self._active_task is None and self._handle.current is not None:
-            self._active_task = asyncio.create_task(self._controller.handle_disc_inserted(self._handle.current))
+    def _start_rip_on_insert(self, state: DriveState) -> None:
+        """Feed this reading to the insert detector and hand an insert to the controller, which decides what it means
+        with a pipeline already running (a parked wait ends for the disc now seated; a rip ignores it)."""
+        # detector.update() must run every poll to track the NOT_READY streak.
+        if self._detector.update(state) and self._handle.current is not None:
+            spawn_tracked(self._controller.handle_disc_inserted(self._handle.current), self._insert_tasks)
 
     async def _resolve(self) -> ResolvedDevice | None:
         """Resolve this tick's node from the current hint, counting the ticks the drive has been absent."""

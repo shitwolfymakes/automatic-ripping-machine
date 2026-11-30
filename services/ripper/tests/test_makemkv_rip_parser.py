@@ -1,13 +1,19 @@
 """Parse robot-mode `makemkvcon mkv --robot --progress=-stdout` output."""
 
-from arm_ripper.rip.makemkv_process import compose_error
+import pytest
+
+from arm_ripper.rip.makemkv_process import MAX_ERROR_CHARS, compose_error
 from arm_ripper.rip.makemkv_robot import (
-    extract_title_index_from_msg5003,
+    MAX_CAUSE_CHARS,
+    extract_output_number_from_msg5003,
     parse_diagnostic_msg,
+    parse_error_msg,
+    parse_failure_cause,
     parse_msg_args,
     parse_prgc_save_position,
     parse_prgt_title,
     parse_progress_fractions,
+    title_failure_reason,
 )
 
 
@@ -89,6 +95,98 @@ def testcompose_error_dedups_adjacent_repeats():
     assert "save failed" in composed
 
 
+def test_compose_error_dedups_repeats_anywhere():
+    composed = compose_error("makemkvcon failed", ["read error", "save failed", "read error"])
+    assert composed == "makemkvcon failed: read error; save failed"
+
+
+def test_compose_error_cuts_long_text_to_the_limit():
+    composed = compose_error("makemkvcon failed", [f"read error at {n}" for n in range(200)])
+    assert len(composed) == MAX_ERROR_CHARS
+    assert composed.startswith("makemkvcon failed: read error at 0; read error at 1")
+    assert composed.endswith("...")
+
+
+# --- MakeMKV failure causes ---------------------------------------------------
+
+_CAUSE_LINES = {
+    2003: (
+        "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '2048'\","
+        '"Error \'%1\' occurred while reading \'%2\' at offset \'%3\'","Scsi error - MEDIUM ERROR","/dev/sr0","2048"'
+    ),
+    2018: (
+        "MSG:2018,0,3,\"Error 'Internal error - Operation result is incorrect (178)' occurred while writing data to "
+        "'/raw/job_f/C1_t00.mkv' at offset '301989888'\",\"Error '%1' occurred while writing data to '%2' at offset "
+        '\'%3\'","Internal error - Operation result is incorrect (178)","/raw/job_f/C1_t00.mkv","301989888"'
+    ),
+    2019: (
+        "MSG:2019,16777216,2,\"Error 'Posix error - No such file or directory' occurred while creating "
+        "'/raw/job_z/A1_t01.mkv'\",\"Error '%1' occurred while creating '%2'\","
+        '"Posix error - No such file or directory","/raw/job_z/A1_t01.mkv"'
+    ),
+    5010: 'MSG:5010,0,0,"Failed to open disc","Failed to open disc"',
+}
+
+
+@pytest.mark.parametrize("code", sorted(_CAUSE_LINES))
+def test_failure_cause_codes_are_parsed_as_causes_and_diagnostics(code):
+    line = _CAUSE_LINES[code]
+    text = parse_failure_cause(line)
+    assert text is not None
+    assert text == line.split('"')[1]
+    assert parse_diagnostic_msg(line) == (code, text)
+    assert parse_error_msg(line) == (code, text)
+
+
+def test_failure_cause_skips_other_codes_and_non_msg_lines():
+    assert parse_failure_cause('MSG:5003,0,2,"Failed to save title 0","fmt","0","x"') is None
+    assert parse_failure_cause("PRGV:1,2,4") is None
+    assert parse_failure_cause("MSG:2019,0,0,bare") is None
+
+
+def test_error_msg_includes_title_failures_and_region_mismatch():
+    assert parse_error_msg('MSG:5003,0,2,"Failed to save title 0","fmt","0","x"') == (5003, "Failed to save title 0")
+    assert parse_error_msg('MSG:3032,260,0,"Region mismatch","fmt"') == (3032, "Region mismatch")
+
+
+def test_error_msg_includes_messages_flagged_as_an_error_box():
+    line = 'MSG:5037,516,2,"Copy complete. 1 titles saved, 4 failed.","fmt","1","4"'
+    assert parse_error_msg(line) == (5037, "Copy complete. 1 titles saved, 4 failed.")
+
+
+def test_error_msg_skips_informational_messages():
+    assert parse_error_msg('MSG:5036,260,1,"Copy complete. 5 titles saved.","fmt","5"') is None
+    assert parse_error_msg('MSG:3028,16777216,3,"Title #2 was added (8 cell(s), 0:14:57)","fmt","2"') is None
+    assert parse_error_msg("PRGV:1,2,4") is None
+    assert parse_error_msg("MSG:5003,0,0,bare") is None
+
+
+def test_title_failure_reason_without_a_cause_is_the_failure_text():
+    assert title_failure_reason("Failed to save title 0", ["0", "/raw/a_t00.mkv"], None) == "Failed to save title 0"
+
+
+def test_title_failure_reason_names_the_failed_file_once():
+    reason = title_failure_reason(
+        "Failed to save title 0 to file /raw/a_t00.mkv",
+        ["0", "/raw/a_t00.mkv"],
+        "Error 'Disk full' occurred while writing data to '/raw/a_t00.mkv' at offset '0'",
+    )
+    assert reason == (
+        "Failed to save title 0 to file /raw/a_t00.mkv: "
+        "Error 'Disk full' occurred while writing data to the file at offset '0'"
+    )
+
+
+def test_title_failure_reason_leaves_quoted_non_path_args_alone():
+    reason = title_failure_reason("Failed to save title 0", ["0"], "Error 'x' at offset '0'")
+    assert reason == "Failed to save title 0: Error 'x' at offset '0'"
+
+
+def test_title_failure_reason_cuts_a_long_cause():
+    reason = title_failure_reason("Failed", [], "e" * 500)
+    assert reason == "Failed: " + "e" * (MAX_CAUSE_CHARS - 3) + "..."
+
+
 # --- per-title attribution from the single-invocation stream -----------------
 
 
@@ -139,7 +237,7 @@ def test_msg_args_extracts_5003_title_index():
     assert parsed is not None
     code, args = parsed
     assert code == 5003
-    assert extract_title_index_from_msg5003(args) == 2
+    assert extract_output_number_from_msg5003(args) == 2
 
 
 def test_msg_args_returns_none_for_non_msg_lines():
@@ -163,10 +261,12 @@ def test_msg_args_handles_escaped_quotes_in_args():
     assert '"weird name".mkv' in args[1]
 
 
-def test_extract_title_index_returns_none_for_no_int_args():
+def test_extract_output_number_from_msg5003_returns_none_for_no_int_args():
     # Defensive — if MakeMKV ever changes 5003's arg order so no int
-    # appears, the parser must not crash; the dispatcher logs a warn.
-    assert extract_title_index_from_msg5003(["foo", "bar.mkv"]) is None
+    # appears, the parser must not crash; the streamer then logs the
+    # MSG:5003 as one without an eligible title number (a warning, unless
+    # its line was already warned as the first MSG:5003 error).
+    assert extract_output_number_from_msg5003(["foo", "bar.mkv"]) is None
 
 
 # --- PRGC:5017 — primary per-title signal in `mkv all` mode ------------------

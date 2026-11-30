@@ -171,6 +171,18 @@ def log_identify_held(job: Job, reason: str) -> None:
         log_event(logger, "identify.held", f"held: {reason}", reason=reason)
 
 
+def log_disc_removed(job: Job) -> None:
+    """The disc left the drive while the job waited to rip, so the job was abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.disc_removed", "disc removed from the drive; job abandoned")
+
+
+def log_disc_replaced(job: Job) -> None:
+    """A different disc went into the drive while the job waited to rip, so the job was abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.disc_replaced", "a different disc went into the drive; job abandoned")
+
+
 def log_episodes_matched(
     job: Job,
     matched: int,

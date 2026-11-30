@@ -2,11 +2,15 @@
 re-identify on a disc-in-drive does not mint a duplicate Job; and find an
 earlier rip of the same disc (on any drive) for the on_previously_ripped gate.
 
-Caller (identify) supplies the scan's (algo, value) fingerprints. We look up the
-drive's non-terminal jobs and match by any shared fingerprint:
+Caller (identify) supplies the scan's (algo, value) fingerprints and its
+MusicBrainz disc id. We look up the drive's non-terminal jobs and match by any
+shared fingerprint:
   - pre-rip status  -> reuse  (refresh scan, preserve identity + pending_session_id)
   - ripping         -> in_flight (restart-race; return the live job)
   - no match        -> None  (caller creates a fresh Job)
+A scan with no fingerprints (every audio CD scan) instead matches a pre-rip job
+whose stored scan has the same MusicBrainz disc id, so the held CD seen again
+lands in its job.
 
 FakeSession can't evaluate a multi-table JOIN, so we fetch candidate jobs by
 drive+status, then match fingerprints in Python — mirroring drives.py:_current_job.
@@ -40,10 +44,15 @@ async def find_reusable_job_for_disc(
     *,
     drive_id: str,
     fingerprints: Sequence[tuple[str, str]],
+    musicbrainz_disc_id: str = "",
     same_source: bool = False,
 ) -> ReuseDecision | None:
     """Return a ReuseDecision if a non-terminal job on the same drive shares
     any (algo, value) fingerprint with the caller's scan; else None.
+
+    A scan without fingerprints reuses the drive's waiting job whose stored
+    scan has the same non-empty `musicbrainz_disc_id` (see
+    `waiting_job_with_disc_id`).
 
     `same_source` says the drive only ever holds one disc (a virtual drive
     over an ISO or disc folder): the newest non-terminal job on it is that
@@ -56,7 +65,7 @@ async def find_reusable_job_for_disc(
       3. Match (algo, value) in Python; return on first hit.
     """
     wanted = {(a, v) for a, v in fingerprints if a and v}
-    if not wanted and not same_source:
+    if not wanted and not same_source and not musicbrainz_disc_id:
         return None
 
     # Step 1: candidate jobs — drive_id match + non-terminal status.
@@ -76,6 +85,8 @@ async def find_reusable_job_for_disc(
     if same_source and not wanted:
         newest = max(candidates, key=lambda j: (j.created_at is not None, j.created_at or datetime.min, j.id))
         return ReuseDecision(job=newest, action="reuse" if newest.status in PRE_RIP_JOB_STATUSES else "in_flight")
+    if not wanted:
+        return _reuse_by_disc_id(candidates, musicbrainz_disc_id)
     by_id = {j.id: j for j in candidates}
 
     # Step 2: fingerprints for those jobs.
@@ -97,6 +108,28 @@ async def find_reusable_job_for_disc(
 
     action: Literal["reuse", "in_flight"] = "reuse" if matched_job.status in PRE_RIP_JOB_STATUSES else "in_flight"
     return ReuseDecision(job=matched_job, action=action)
+
+
+def stored_musicbrainz_disc_id(job: Job) -> str:
+    """The MusicBrainz disc id of the scan identify stored on `job`, or "" when it has none."""
+    scan = (job.metadata_json or {}).get("scan_result") or {}
+    return scan.get("musicbrainz_disc_id") or ""
+
+
+def waiting_job_with_disc_id(candidates: Sequence[Job], disc_id: str) -> Job | None:
+    """The first pre-rip job among `candidates` whose stored scan has `disc_id`; None for an empty id or no such job."""
+    if not disc_id:
+        return None
+    return next(
+        (j for j in candidates if j.status in PRE_RIP_JOB_STATUSES and stored_musicbrainz_disc_id(j) == disc_id),
+        None,
+    )
+
+
+def _reuse_by_disc_id(candidates: Sequence[Job], disc_id: str) -> ReuseDecision | None:
+    """Reuse the waiting job that holds the disc with this MusicBrainz disc id, if there is one."""
+    held = waiting_job_with_disc_id(candidates, disc_id)
+    return ReuseDecision(job=held, action="reuse") if held is not None else None
 
 
 async def find_previous_rips(
