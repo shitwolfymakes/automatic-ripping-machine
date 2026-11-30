@@ -786,6 +786,7 @@ check "unattended offload install, stdin at end-of-input: exits 0" "0" "$rc"
 has "unattended offload install: reaches the end" "INSTALL REACHED THE END" "$out"
 has "unattended offload install: the completion table runs" "Remote offload verification (ssh://sam@192.168.0.92)" "$out"
 has "unattended offload install: the table shows the failed ssh row" "ssh + docker access ......... FAIL" "$out"
+has "unattended offload install: folder access is skipped without the image" "data path access ............ SKIPPED" "$out"
 has "unattended offload install: the table shows the failed CA row" "CA fingerprint .............. FAIL" "$out"
 has "unattended offload install: the table shows the failed image row" "transcode image ............. FAIL" "$out"
 has "unattended offload install: the summary lists the skipped host changes" "skipped during this install" "$out"
@@ -1246,6 +1247,29 @@ out="$(upgrade_case upg-badver v3.2.0 ok --version ../.. --bundle /tmp/b.tar.gz)
 has "upgrade: a path-like --version is refused" "is not a valid release tag" "$out"
 has "upgrade: a path-like --version exits 2" "rc=2" "$out"
 lacks "upgrade: a path-like --version fetches nothing" "fetch " "$out"
+
+# --- offload folder access as the transcoder's uid:gid ---------------------------
+# The remote gets one shell-quoted command string over ssh; the fake records it
+# and answers as the probe container would.
+access_case() {  # access_case <answer> <rc> -> verify_offload_access's result
+    ( fake_remote() { printf '%s' "$1" > "${TMPROOT}/access.cmd"; printf '%s\n' "$ACCESS_ANSWER"; return "$ACCESS_RC"; }
+      REMOTE_RUN=(fake_remote); ACCESS_ANSWER="$1"; ACCESS_RC="$2"
+      verify_offload_access "arm-transcode:v3.9.9" "1001:1000" \
+          "/nfs/My Passport/staging" "/nfs/media" "/nfs/logs" )
+}
+check "offload access: a probe that can read and write passes" "PASS" "$(access_case PASS 0)"
+cmd="$(cat "${TMPROOT}/access.cmd")"
+has "offload access: runs as the transcoder's uid:gid" "--user 1001:1000" "$cmd"
+has "offload access: no network for the probe" "--network none" "$cmd"
+has "offload access: staging is mounted read-only, quoted for the remote shell" '/nfs/My\ Passport/staging:/staging:ro' "$cmd"
+has "offload access: media is mounted read-write" "/nfs/media:/media " "$cmd"
+has "offload access: logs is mounted read-write" "/nfs/logs:/logs " "$cmd"
+has "offload access: uses the transcode image" "arm-transcode:v3.9.9" "$cmd"
+check "offload access: names what the uid:gid cannot do" "FAIL read:staging write:media" "$(access_case 'FAIL read:staging write:media' 0)"
+check "offload access: a probe that cannot run is FAIL_RUN" "FAIL_RUN" "$(access_case 'Unable to find image' 125)"
+# The remote parses the command string back into the same words.
+eval "set -- $cmd"
+check "offload access: the quoted command keeps the staging mount as one word" "/nfs/My Passport/staging:/staging:ro" "$(for a in "$@"; do [[ "$a" == *:/staging:ro ]] && printf '%s' "$a"; done)"
 
 # --- dispatch -----------------------------------------------------------------
 rc=0; (ARM_DIR="${TMPROOT}/settings/arm"; current_uid() { echo 1000; }; armctl_main frobnicate) >/dev/null 2>&1 || rc=$?
