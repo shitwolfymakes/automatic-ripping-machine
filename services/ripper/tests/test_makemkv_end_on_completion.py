@@ -418,3 +418,24 @@ async def test_the_line_tolerates_an_output_that_cannot_be_statted(monkeypatch, 
 
     (line,) = _run_end_lines(caplog)
     assert "last_file_write_at=n/a" in line
+
+
+async def test_a_failed_title_reported_after_the_save_reached_100_percent_stops_the_settle(monkeypatch):
+    world, state, settled, watch = _wait_rig(monkeypatch, [False, True])
+
+    def failure_arrives(_seconds: float) -> None:
+        state.copy_complete = CopyComplete(saved=0, failed=1)
+
+    world.on_sleep = failure_arrives
+    with pytest.raises(asyncio.TimeoutError):
+        await asyncio.wait_for(makemkv_process._wait_until_settled(_LingeringProc([]), state, watch), 0.05)  # type: ignore[arg-type]
+    assert settled.saved == []
+
+
+async def test_an_ended_run_that_reported_a_failed_title_is_an_error():
+    proc = _LingeringProc([])
+    proc.finish(-15)
+    state = ParserState()
+    state.copy_complete = CopyComplete(saved=0, failed=1)
+    assert "makemkvcon failed" in (await makemkv_process._exit_error(proc, state, ended_early=True) or "")  # type: ignore[arg-type]
+
