@@ -13,7 +13,7 @@ from arm_backend import stager
 from arm_backend.stager import DiskFacts, SweepAction, classify_stage, observe_stage, sweep_track_stages
 from arm_common import StageStatus
 from arm_common.fileops import SourceStamp, inprogress_path
-from tests._stage_env import Env, add_job, add_stage, add_track, load_stage
+from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage
 
 BYTES = b"ripped bytes"
 
@@ -141,7 +141,7 @@ async def test_orphan_temp_files_go_but_a_live_rows_temp_stays(env: Env, caplog:
     _, _, dest = await _seed(env, status=StageStatus.PENDING)
     dest.parent.mkdir(parents=True)
     inprogress_path(dest).write_bytes(b"mine")
-    orphan = env.raw / ".staging" / "job_gone" / "x.mkv.arm-inprogress"
+    orphan = env.raw / ".staging" / JOB / "sub" / "x.mkv.arm-inprogress"
     orphan.parent.mkdir(parents=True)
     orphan.write_bytes(b"orphan")
     with caplog.at_level(logging.INFO, logger="arm_backend.stager"):
@@ -150,12 +150,32 @@ async def test_orphan_temp_files_go_but_a_live_rows_temp_stays(env: Env, caplog:
     assert "swept staging orphan" in caplog.text
 
 
+async def test_the_sweep_touches_only_the_folders_of_existing_jobs(env: Env) -> None:
+    """Staging may share storage with media or other tools: a temp file outside a known job's folder is not ours."""
+    _, src, dest = await _seed(env, status=StageStatus.STAGED)
+    _put_dest(src, dest, link=True)
+    staging = env.raw / ".staging"
+    foreign = [
+        staging / "Movies" / "Iron Man (2008).mkv.arm-inprogress",
+        staging / "job_01JZXR7K3M5Q8N4VWA0000000Z" / "x.mkv.arm-inprogress",
+        staging / "loose.mkv.arm-inprogress",
+    ]
+    for path in foreign:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"not a stage")
+    assert await _sweep(env) == 0
+    assert all(path.exists() for path in foreign)
+
+
 async def test_an_orphan_that_cannot_be_deleted_is_logged_and_skipped(
     env: Env,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    orphan = env.raw / ".staging" / "job_gone" / "x.mkv.arm-inprogress"
+    async with env.factory() as db:
+        await add_job(db)
+        await db.commit()
+    orphan = env.raw / ".staging" / JOB / "x.mkv.arm-inprogress"
     orphan.parent.mkdir(parents=True)
     orphan.write_bytes(b"orphan")
 
