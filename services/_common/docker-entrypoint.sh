@@ -257,8 +257,9 @@ private_tls_key() {
 prepare_makemkv_dir() {  # <makemkv_dir>
     local dir="$1"
     mkdir -p "${dir}"
-    chown arm:arm "$(dirname "${dir}")"
-    chown -R arm:arm "${dir}"
+    if ! chown arm:arm "$(dirname "${dir}")" || ! chown -R arm:arm "${dir}"; then
+        echo "WARN: could not give the arm user ownership of ${dir}; MakeMKV key and SDF refreshes may fail" >&2
+    fi
 }
 
 # Ripper-only: copy the SDF baked into the image (the seed dir) into the

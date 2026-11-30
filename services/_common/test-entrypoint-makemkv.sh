@@ -64,4 +64,10 @@ prepare_makemkv_dir "${vol}"
 [[ "${CHOWN_LOG[0]}" == "arm:arm ${home}" ]] || fail "home chown: ${CHOWN_LOG[0]}"
 [[ "${CHOWN_LOG[1]}" == "-R arm:arm ${vol}" ]] || fail "recursive chown: ${CHOWN_LOG[1]}"
 
+# --- prepare_makemkv_dir: a failing chown (NFS root_squash, unmapped uid)
+# warns instead of aborting the entrypoint ---
+chown() { return 1; }
+err="$(prepare_makemkv_dir "${vol}" 2>&1)" || fail "chown failure aborted prepare_makemkv_dir"
+[[ "${err}" == *WARN* ]] || fail "chown failure not reported: ${err}"
+
 echo "test-entrypoint-makemkv: OK"
