@@ -147,7 +147,6 @@ def test_apply_role_and_excluded_are_not_guarded() -> None:
     assert (track.role, track.excluded) == (TrackRole.MAIN, False)
 
 
-
 def test_apply_never_reticks_a_title_skipped_at_rip_start() -> None:
     # A SKIPPED title was never ripped: a later disc map or a lost proposer must not untick it, or the job counts
     # a title it has no file for.
@@ -158,6 +157,7 @@ def test_apply_never_reticks_a_title_skipped_at_rip_start() -> None:
     lost = _track(excluded=True, status=TrackStatus.SKIPPED, identity_provenance={"excluded": "preset"})
     apply_resolution(_job(), [lost], resolve(IdentityClaims(), tiers=TIERS))
     assert lost.excluded is True
+
 
 def test_manual_selected_false_beats_thediscdb_selected_on_unguarded_field() -> None:
     """Migration 0039 seeds a manual `selected=False` for a legacy operator
