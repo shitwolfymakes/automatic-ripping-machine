@@ -18,6 +18,7 @@ from arm_backend.db import get_session
 from arm_backend.job_abandon import abandon_job_transition, abandons_on_disc_removal
 from arm_backend.log_safely import log_safely, log_safely_sync
 from arm_backend.metadata import MetadataDispatcher
+from arm_backend.job_failure import fail_job
 from arm_backend.identify_flow import DiscAlreadyRippedError, IdentifyFlow, RippingPausedError, UnknownDriveError
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -52,7 +53,7 @@ from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKi
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
@@ -93,30 +94,6 @@ async def _virtual_source_drive(db: AsyncSession, job: Job) -> Drive | None:
     return drive if drive is not None and drive.kind == DriveKind.VIRTUAL else None
 
 
-async def _fail_titleless_source(db: AsyncSession, hub: WSHub, job: Job, reason: str) -> None:
-    job.status = JobStatus.FAILED
-    job.ripped_at = datetime.now(timezone.utc)
-    db.add(job)
-    await cancel_parked_applications(db, job)
-    await hub.emit(
-        topic="ripper.events",
-        event_type="rip.failed",
-        payload={
-            "job_id": job.id,
-            "drive_id": job.drive_id,
-            "status": job.status.value,
-            "tracks_done": 0,
-            "tracks_failed": 0,
-            "tracks_total": 0,
-            "reason": reason,
-        },
-        job_id=job.id,
-        session=db,
-    )
-    await db.commit()
-    logger.warning("rip-start job_id=%s failed: %s", job.id, reason)
-
-
 def _rip_preset_or_http(exc: RipPresetUnavailable) -> HTTPException:
     code = (
         status.HTTP_422_UNPROCESSABLE_CONTENT if exc.reason == "no_default" else status.HTTP_500_INTERNAL_SERVER_ERROR
@@ -142,20 +119,24 @@ async def get_ripper_config(
     `drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode
     overrides the global Config.auto_rip_on_insert default; NULL follows it
     Rippers that omit it get the global value.
-    The scan timeout resolves the same way: Drive.prescan_timeout, else
-    DEFAULT_SCAN_TIMEOUT_SECONDS.
+    The scan timeout and idle limit resolve the same way: Drive.prescan_timeout, else
+    DEFAULT_SCAN_TIMEOUT_SECONDS; Drive.scan_idle_timeout_seconds, else
+    DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS.
     """
     cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
     if cfg is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="config singleton missing")
     auto_rip = bool(cfg.auto_rip_on_insert)
     scan_timeout = DEFAULT_SCAN_TIMEOUT_SECONDS
+    scan_idle_timeout = DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS
     if drive_id is not None:
         drive = (await session.execute(select(Drive).where(col(Drive.id) == drive_id))).scalar_one_or_none()
         if drive is not None and drive.drive_mode is not None:
             auto_rip = drive.drive_mode == DriveMode.AUTO
         if drive is not None and drive.prescan_timeout is not None:
             scan_timeout = drive.prescan_timeout
+        if drive is not None and drive.scan_idle_timeout_seconds is not None:
+            scan_idle_timeout = drive.scan_idle_timeout_seconds
     return RipperConfigView(
         auto_rip_on_insert=auto_rip,
         makemkv_key=cfg.makemkv_key,
@@ -165,6 +146,7 @@ async def get_ripper_config(
         manual_wait_seconds=int(cfg.manual_wait_seconds) if cfg.manual_wait_seconds is not None else 60,
         min_title_length_seconds=min_title_length_seconds(cfg),
         scan_timeout_seconds=scan_timeout,
+        scan_idle_timeout_seconds=scan_idle_timeout,
     )
 
 
@@ -526,7 +508,7 @@ async def _select_or_fail(
     except DiscBackupNeedsBluray as exc:
         # Fail the job with the reason on its event: the ripper gives up on a
         # 4xx, and the job would otherwise sit IDENTIFIED with nothing to say why.
-        await _fail_titleless_source(session, hub, job, str(exc))
+        await fail_job(session, hub, job, str(exc))
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     virtual = None if new_tracks or scan.titles else await _virtual_source_drive(session, job)
     if virtual is not None:
@@ -536,7 +518,7 @@ async def _select_or_fail(
         # behind the operator's back (that filed the .iso where a movie was
         # expected). The ripper then exits and the watchdog retires the drive.
         reason = FOLDER_NO_TITLES if virtual.source_kind == DriveSourceKind.FOLDER else ISO_NO_TITLES
-        await _fail_titleless_source(session, hub, job, reason)
+        await fail_job(session, hub, job, reason)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=reason)
     if not kept_tracks(new_tracks):
         raise HTTPException(

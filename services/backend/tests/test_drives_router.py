@@ -386,6 +386,7 @@ def test_list_returns_driveview_with_null_tuning(signing_key: bytes) -> None:
         "drive_mode",
         "uhd_capable",
         "prescan_timeout",
+        "scan_idle_timeout_seconds",
     ):
         assert row[f] is None
     for gone in ("prescan_cache_mb", "prescan_retries", "disc_enum_timeout"):
@@ -516,6 +517,85 @@ def test_patch_accepts_a_scan_timeout_on_either_bound(signing_key: bytes, value:
         r = c.patch("/api/drives/drv_x", json={"prescan_timeout": value}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert db.rows["drives"][0].prescan_timeout == value
+
+
+@pytest.mark.parametrize("value", [29, 3601, 0])
+def test_patch_refuses_a_scan_idle_limit_outside_30_to_3600(signing_key: bytes, value: int) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": value}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
+
+
+@pytest.mark.parametrize("value", [30, 1200])
+def test_patch_accepts_a_scan_idle_limit_up_to_the_default_ceiling(signing_key: bytes, value: int) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": value}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["scan_idle_timeout_seconds"] == value
+    assert db.rows["drives"][0].scan_idle_timeout_seconds == value
+
+
+def test_patch_refuses_a_scan_idle_limit_above_the_default_ceiling(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 1201}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
+
+
+def test_patch_refuses_a_scan_idle_limit_above_the_drives_own_ceiling(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].prescan_timeout = 600
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 601}, headers=_auth(token))
+        ok = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": 600}, headers=_auth(token))
+    assert r.status_code == 422
+    assert ok.status_code == 200, ok.text
+    assert db.rows["drives"][0].scan_idle_timeout_seconds == 600
+
+
+def test_patch_accepts_an_idle_limit_and_a_ceiling_together(signing_key: bytes) -> None:
+    """Both are judged as they will be stored, so a higher idle limit may arrive with its higher ceiling."""
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"prescan_timeout": 3000, "scan_idle_timeout_seconds": 2000}
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+
+
+def test_patch_refuses_lowering_the_ceiling_below_the_stored_idle_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].scan_idle_timeout_seconds = 300
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"prescan_timeout": 200}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].prescan_timeout is None
+
+
+def test_patch_clears_a_scan_idle_limit_with_null(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].scan_idle_timeout_seconds = 90
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"scan_idle_timeout_seconds": None}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["drives"][0].scan_idle_timeout_seconds is None
 
 
 def test_patch_clears_a_scan_timeout_with_null(signing_key: bytes) -> None:
