@@ -81,6 +81,21 @@ def test_catalog_blocklist_and_alias_skipped(monkeypatch) -> None:
     assert keys == ["real"]
 
 
+def test_no_live_service_exposes_delivery_control_args() -> None:
+    """apprise gives every plugin `optional` (reports a failed delivery as
+    SUCCESS), `retry`/`wait` (repeat a send inside the sequential dispatch
+    loop) and `redirect` (HTTP transport); none reach the channel form."""
+    cat.build_catalog.cache_clear()
+    blocked = {"optional", "retry", "wait", "redirect"}
+    exposed = {
+        (svc["id"], f["key"])
+        for svc in cat.build_catalog()["services"]
+        for f in svc["advanced_fields"]
+        if f["key"] in blocked
+    }
+    assert exposed == set()
+
+
 def test_catalog_dedup_and_featured(monkeypatch) -> None:
     p1 = _FakePlugin(scheme="discord", name="Discord")
     p2 = _FakePlugin(scheme="discord", name="Discord dup")
