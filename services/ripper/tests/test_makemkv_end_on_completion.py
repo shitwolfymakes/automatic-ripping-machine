@@ -439,3 +439,16 @@ async def test_an_ended_run_that_reported_a_failed_title_is_an_error():
     state.copy_complete = CopyComplete(saved=0, failed=1)
     assert "makemkvcon failed" in (await makemkv_process._exit_error(proc, state, ended_early=True) or "")  # type: ignore[arg-type]
 
+
+async def test_one_title_finishing_in_a_multi_title_run_does_not_end_it(monkeypatch, tmp_path, fast):
+    # `current` reaches max at the end of each title; `total` is still short of it until the last.
+    proc = _LingeringProc([*_SAVE, "PRGV:100,50,100"])
+    _use(monkeypatch, proc)
+    _closed(monkeypatch, tmp_path)
+
+    run = asyncio.ensure_future(_rip(_out(tmp_path)))
+    await _REAL_SLEEP(0.1)
+    assert not run.done() and proc.terminated == 0
+    proc.finish(0)
+    await asyncio.wait_for(run, timeout=5)
+
