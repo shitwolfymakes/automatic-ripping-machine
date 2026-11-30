@@ -385,9 +385,11 @@ class JobController:
     async def _scan_within_probe_limit(
         self, device_path: str, min_title_length: int, scan_timeout: float, scan_idle: float
     ) -> ScanResult | None:
-        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit (their makemkvcon
-        and 7z children are killed on cancel). A scan the limit stopped comes back as a failed result, so the
-        backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries it."""
+        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit. On cancel
+        makemkvcon and the image-unpacking 7z are killed; the fingerprint and BD-meta reads run in worker threads,
+        so a 7z already started there runs to its own timeout. A scan the limit stopped comes back as a failed
+        result, so the backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries
+        it."""
         limit = asyncio.timeout(self._probe_timeout_seconds)
         try:
             async with limit:
