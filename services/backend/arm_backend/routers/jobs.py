@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
 from itertools import chain
@@ -528,7 +529,7 @@ async def _drop_job_staging(job_id: str, staging: Path) -> int:
 
     The copy stops first, so it cannot recreate files inside the folder. Returns 1 when the folder went."""
     await cancel_job_staging(job_id)
-    return remove_staging_dir(job_id, staging)
+    return await asyncio.to_thread(remove_staging_dir, job_id, staging)
 
 
 def _log_delete_summary(job_id: str, staging_dir_removed: int, counters: dict[str, int] | None) -> None:
