@@ -2933,7 +2933,9 @@ def test_identify_of_a_different_disc_abandons_the_drives_waiting_jobs(job_log: 
     assert ripping.status is JobStatus.RIPPING
     assert elsewhere.status is JobStatus.AWAITING_USER_ID
     abandoned = [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
-    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [("rip.abandoned", "job_01JZXR7K3M5Q8N4VWA0000HD01")]
+    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [
+        ("rip.abandoned", "job_01JZXR7K3M5Q8N4VWA0000HD01")
+    ]
     (line,) = job_log.lines(event="job.disc_replaced")
     assert line["msg"] == "a different disc went into the drive; job abandoned"
     assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
