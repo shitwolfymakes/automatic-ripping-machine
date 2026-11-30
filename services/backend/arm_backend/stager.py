@@ -17,7 +17,7 @@ import contextlib
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -30,7 +30,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
 from arm_backend.staging import emit_stage_event
-from arm_common import StageStatus, Track, TrackStage, TrackStatus
+from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
     INPROGRESS_SUFFIX,
     CopyCancelled,
@@ -737,11 +737,19 @@ def _sweep_stage_row(stage: TrackStage) -> bool:
     return True
 
 
-def _orphan_temp_files(root: Path, live_dests: set[str]) -> list[Path]:
-    """`*.arm-inprogress` files under `root` whose final path no PENDING or COPYING row owns."""
-    if not root.exists():
-        return []
-    return [p for p in root.rglob(f"*{INPROGRESS_SUFFIX}") if str(p.with_suffix("")) not in live_dests]
+def _orphan_temp_files(root: Path, job_ids: Sequence[str], live_dests: set[str]) -> list[Path]:
+    """`*.arm-inprogress` files under `root/<job_id>/` for each of `job_ids` whose final path no PENDING or
+    COPYING row owns.
+
+    Only the folders of known jobs: staging may sit on storage that also holds media or other tools' files."""
+    orphans: list[Path] = []
+    for job_id in job_ids:
+        job_dir = root / job_id
+        if job_dir.is_dir():
+            orphans.extend(
+                p for p in job_dir.rglob(f"*{INPROGRESS_SUFFIX}") if str(p.with_suffix("")) not in live_dests
+            )
+    return orphans
 
 
 def _delete_orphans(orphans: list[Path]) -> int:
@@ -765,4 +773,5 @@ async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     changed = sum(_sweep_stage_row(stage) for stage in stages)
     await db.flush()
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
-    return changed + _delete_orphans(_orphan_temp_files(staging_root(settings), live))
+    job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
+    return changed + _delete_orphans(_orphan_temp_files(staging_root(settings), job_ids, live))
