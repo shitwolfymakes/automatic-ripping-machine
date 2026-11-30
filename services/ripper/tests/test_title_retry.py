@@ -1,5 +1,6 @@
 """One title's rip and its single retry when the drive, not the title, made it fail."""
 
+import threading
 from pathlib import Path
 
 import pytest
@@ -130,3 +131,48 @@ async def test_an_attempt_that_reports_nothing_is_a_failure(tmp_path) -> None:
     result = await rig.run(tmp_path)
     assert result.ok is False
     assert rig.reported == [result]
+
+
+async def test_a_failed_title_on_an_iso_source_is_not_retried_or_probed(tmp_path) -> None:
+    iso = tmp_path / "disc.iso"
+    iso.write_bytes(b"x")
+    reported: list[RipResult] = []
+    attempts = 0
+
+    async def attempt(on_done) -> None:
+        nonlocal attempts
+        attempts += 1
+        await on_done(_TRACK, _NOT_READY)
+
+    async def on_done(_track: TrackView, result: RipResult) -> None:
+        reported.append(result)
+
+    def probe(_path: str) -> Probe:
+        raise AssertionError("a file source has no drive to probe")
+
+    async def wait_ready(_path: str) -> ReadyOutcome:
+        raise AssertionError("a file source has no drive to wait for")
+
+    await rip_title_with_retry(
+        track=_TRACK,
+        device_path=str(iso),
+        folder=tmp_path / "title-01",
+        run_attempt=attempt,
+        on_track_done=on_done,
+        probe=probe,
+        wait_ready=wait_ready,
+    )
+    assert (attempts, reported) == (1, [_NOT_READY])
+
+
+async def test_the_failure_probe_runs_off_the_event_loop_thread(tmp_path) -> None:
+    threads: list[int] = []
+    rig = _Rig([_BAD_TITLE])
+
+    def probe(_path: str) -> Probe:
+        threads.append(threading.get_ident())
+        return Probe(DriveState.DISC_OK, True)
+
+    rig.probe = probe  # type: ignore[method-assign]
+    await rig.run(tmp_path)
+    assert threads and threads[0] != threading.get_ident()
