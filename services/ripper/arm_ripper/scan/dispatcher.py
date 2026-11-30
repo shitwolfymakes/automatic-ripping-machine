@@ -1,6 +1,6 @@
 import logging
 
-from arm_common import DiscType, IsoPreparePhase
+from arm_common import DiscType, IsoPreparePhase, ScanFailureReason
 from arm_common.schemas import ScanResult
 
 from arm_ripper import iso_extract, prepare
@@ -88,11 +88,21 @@ async def _makemkv_or_failure(
 async def _fallback(device_path: str, mkv_result: ScanResult | MakemkvScanFailed | None) -> ScanResult:
     """What a disc that is neither MakeMKV-readable nor an audio CD is.
 
-    A MakeMKV failure on a video disc (undecryptable, unopenable, timed out, expired) is re-raised: such a disc
-    is never a data disc, so it must not reach blkid or the data-copy rip. Only a scan that ran and found
-    nothing (or could not run) falls back to the volume label.
+    A MakeMKV failure on a video disc (undecryptable, unreadable, timed out, expired) is re-raised: such a disc
+    is never a data disc, so it must not reach blkid or the data-copy rip. A disc MakeMKV could not open at all
+    may be a data disc, so it is a data disc when blkid reads a label and no video layout shows; otherwise the
+    open failure is re-raised. A scan that ran and found nothing (or could not run) falls back to the volume
+    label.
     """
     if isinstance(mkv_result, MakemkvScanFailed):
+        if mkv_result.reason is not ScanFailureReason.DISC_OPEN_FAILED:
+            raise mkv_result
+        opened = await scan_data(device_path)
+        if opened.disc_type is DiscType.DATA and opened.volume_label:
+            logger.info(
+                "makemkv could not open device=%s; blkid reads it as data volume=%s", device_path, opened.volume_label
+            )
+            return opened
         raise mkv_result
 
     data = await scan_data(device_path)
