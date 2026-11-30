@@ -960,10 +960,11 @@ async def update_track(
         await session.refresh(track)
         await _emit_track_event(session, hub, track, new_status)
         await log_safely(f"track {new_status.value}", _log_track_outcome(session, track, new_status))
+        # The answer is the committed track: a failed early stage rolls the session back, expiring it.
+        view = TrackView.model_validate(track)
         if new_status == TrackStatus.DONE:
             await stage_finished_track(session, hub, track)
-
-        return TrackView.model_validate(track)
+        return view
 
 
 @router.post("/jobs/{job_id}/rip-complete", response_model=JobView)
