@@ -176,7 +176,7 @@ describe('DriveCard', () => {
 		it('shows the tooltip for the scan timeout', async () => {
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByText(/Community recommends 600/)).toBeInTheDocument();
+			expect(screen.getByText(/host-wide disc read limit/)).toBeInTheDocument();
 		});
 
 		it('populates the scan timeout input from the drive', async () => {

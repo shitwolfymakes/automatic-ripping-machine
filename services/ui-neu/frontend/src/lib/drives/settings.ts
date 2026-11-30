@@ -82,7 +82,7 @@ export const PRESCAN_FIELDS: readonly PrescanField[] = [
 		min: 30,
 		max: 3600,
 		tooltip:
-			'The longest a scan may run in total, even while MakeMKV keeps printing output. Community recommends 600 for slow or damaged DVD/BD media'
+			'The longest a scan may run in total, even while MakeMKV keeps printing output. The host-wide disc read limit (25 minutes unless changed) stops it sooner when that is shorter'
 	},
 	{
 		key: 'scan_idle_timeout_seconds',
