@@ -385,12 +385,11 @@ def test_list_returns_driveview_with_null_tuning(signing_key: bytes) -> None:
         "rip_speed",
         "drive_mode",
         "uhd_capable",
-        "prescan_cache_mb",
         "prescan_timeout",
-        "prescan_retries",
-        "disc_enum_timeout",
     ):
         assert row[f] is None
+    for gone in ("prescan_cache_mb", "prescan_retries", "disc_enum_timeout"):
+        assert gone not in row, gone
     assert row["current_job"] is None
     assert "rip_params_json" not in row
     assert "last_seen_at" in row  # raw-Drive field preserved in the view (UI renders it)
@@ -484,10 +483,7 @@ def test_patch_tuning_fields_persisted(signing_key: bytes) -> None:
         "rip_speed": 8,
         "drive_mode": "manual",
         "uhd_capable": True,
-        "prescan_cache_mb": 1024,
         "prescan_timeout": 30,
-        "prescan_retries": 3,
-        "disc_enum_timeout": 60,
     }
     with TestClient(app) as c:
         r = c.patch("/api/drives/drv_x", json=body, headers=_auth(token))
@@ -497,6 +493,51 @@ def test_patch_tuning_fields_persisted(signing_key: bytes) -> None:
         assert row[k] == v
     assert db.rows["drives"][0].rip_speed == 8
     assert db.rows["drives"][0].drive_mode == DriveMode.MANUAL
+
+
+@pytest.mark.parametrize("value", [29, 3601, 0])
+def test_patch_refuses_a_scan_timeout_outside_30_to_3600(signing_key: bytes, value: int) -> None:
+    """#325: the ripper now uses the drive's scan timeout, so it is held to the drive card's 30-3600 s."""
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"prescan_timeout": value}, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows["drives"][0].prescan_timeout is None
+
+
+@pytest.mark.parametrize("value", [30, 3600])
+def test_patch_accepts_a_scan_timeout_on_either_bound(signing_key: bytes, value: int) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"prescan_timeout": value}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["drives"][0].prescan_timeout == value
+
+
+def test_patch_clears_a_scan_timeout_with_null(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].prescan_timeout = 900
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"prescan_timeout": None}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert db.rows["drives"][0].prescan_timeout is None
+
+
+@pytest.mark.parametrize("field", ["prescan_cache_mb", "prescan_retries", "disc_enum_timeout"])
+def test_patch_refuses_the_removed_prescan_fields(signing_key: bytes, field: str) -> None:
+    """#325: nothing ever read these, so the API no longer takes them."""
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={field: 5}, headers=_auth(token))
+    assert r.status_code == 422
 
 
 def test_patch_invalid_drive_mode_422(signing_key: bytes) -> None:

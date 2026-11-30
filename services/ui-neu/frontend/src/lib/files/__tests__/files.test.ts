@@ -4,6 +4,8 @@ import {
 	nextSort,
 	sortRoots,
 	childSubpath,
+	rootLabel,
+	parentFolderLabel,
 	selectionKey,
 	parseSelectionKey,
 	moveTargetFolders,
@@ -90,6 +92,30 @@ describe('sortRoots', () => {
 	it('sorts in place and returns the same array', () => {
 		const input = [root('music'), root('raw')];
 		expect(sortRoots(input)).toBe(input);
+	});
+});
+
+describe('rootLabel', () => {
+	const roots = [{ key: 'raw', label: 'Raw rips' }] as FileRoot[];
+
+	it("is the matching root's label", () => {
+		expect(rootLabel(roots, 'raw')).toBe('Raw rips');
+	});
+
+	it('falls back to the key when no root has it', () => {
+		expect(rootLabel(roots, 'music')).toBe('music');
+		expect(rootLabel([], 'raw')).toBe('raw');
+	});
+});
+
+describe('parentFolderLabel', () => {
+	it('is the root label one level below the root', () => {
+		expect(parentFolderLabel('', 'Media')).toBe('Media');
+	});
+
+	it('is the parent folder name deeper down', () => {
+		expect(parentFolderLabel('Movies/Half Baked (1998)', 'Media')).toBe('Half Baked (1998)');
+		expect(parentFolderLabel('Movies', 'Media')).toBe('Movies');
 	});
 });
 

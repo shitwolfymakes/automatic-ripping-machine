@@ -23,10 +23,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
-		prescan_cache_mb: null,
 		prescan_timeout: null,
-		prescan_retries: null,
-		disc_enum_timeout: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -110,6 +107,16 @@ const mockSchema = {
 					type: 'bool',
 					editable: true,
 					enum_values: null
+				},
+				{
+					key: 'min_title_length_seconds',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Minimum title length (seconds)',
+					help: 'Titles shorter than this are not listed or ripped.',
+					type: 'int',
+					editable: true,
+					enum_values: null
 				}
 			]
 		},
@@ -160,6 +167,16 @@ const mockSchema = {
 					type: 'bool',
 					editable: true,
 					enum_values: null
+				},
+				{
+					key: 'miss_media_type',
+					group: 'Defaults',
+					tier: 'operator',
+					label: 'Treat unidentified video discs as',
+					help: '',
+					type: 'enum',
+					editable: true,
+					enum_values: ['movie', 'tv']
 				}
 			]
 		},
@@ -201,11 +218,13 @@ const mockConfig = {
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
 	block_on_miss: true,
+	min_title_length_seconds: 120,
 	// The column's real default: a ripper-only box still has it true, so the
 	// not-capable branch must render the locked toggle off regardless.
 	transcode_enabled: true,
 	transcode_capable: true,
 	auto_transcode_on_idle: false,
+	miss_media_type: 'movie',
 	max_parallel_transcodes: 2,
 	notifications_enabled: false
 };
@@ -519,6 +538,14 @@ describe('Settings Page', () => {
 			await renderAndWait();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Ripping' }));
 			await waitFor(() => expect(screen.getByRole('checkbox', { name: /auto-rip on insert/i })).toBeInTheDocument());
+		});
+
+		it('renders the minimum title length on the Ripping tab', async () => {
+			await renderAndWait();
+			await fireEvent.click(screen.getByRole('tab', { name: 'Ripping' }));
+			const input = await screen.findByRole('spinbutton', { name: /minimum title length/i });
+			expect(input).toHaveValue(120);
+			expect(screen.getByRole('heading', { name: 'Disc titles' })).toBeInTheDocument();
 		});
 
 		it('does not render a Music tab', async () => {
@@ -917,6 +944,19 @@ describe('Settings Page', () => {
 				'aria-checked',
 				'true'
 			);
+		});
+	});
+
+	describe('Sessions tab Defaults select', () => {
+		it('saves an enum default as soon as it changes', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setTranscoderEnabled(true);
+			await renderAndOpenTab('Sessions');
+			await fireEvent.click(await screen.findByRole('tab', { name: 'Defaults' }));
+			const select = await screen.findByRole('combobox', { name: /treat unidentified video discs as/i });
+			await fireEvent.change(select, { target: { value: 'tv' } });
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ miss_media_type: 'tv' }));
 		});
 	});
 

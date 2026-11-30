@@ -20,6 +20,7 @@ from arm_backend.auto_session import (
     encode_gate_refusal,
     fan_out_tasks_for_application,
     job_tracks,
+    load_rip_preset,
     load_transcode_preset,
     maybe_auto_apply_session,
     media_mismatch_detail,
@@ -37,6 +38,10 @@ _NO_OUTPUTS_DETAIL = (
     "tracks exist but none resolved an output for this session (excluded, or none match its "
     "media_type/track routing); the application stays parked"
 )
+
+# Drain outcomes that keep the operator's pre-rip application as this disc's
+# choice: promoted now, or held until transcoding is switched back on.
+_OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset({None, "transcode_disabled"})
 
 
 class ResolveFanOutOutcome(NamedTuple):
@@ -159,6 +164,15 @@ async def _fan_out_waiting_application(
             error_detail=f"session {app.session_id} no longer exists",
         )
 
+    rip_preset = await load_rip_preset(db, sess)
+    if rip_preset is None:
+        return ResolveFanOutOutcome(
+            application=app,
+            tasks=[],
+            skipped_reason="session_missing",
+            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
+        )
+
     transcode_preset = await load_transcode_preset(db, sess)
     if sess.transcode_preset_id is not None and transcode_preset is None:
         return ResolveFanOutOutcome(
@@ -179,6 +193,7 @@ async def _fan_out_waiting_application(
             application=app,
             job=job,
             sess=sess,
+            rip_preset=rip_preset,
             transcode_preset=transcode_preset,
             tracks=tracks,
             hub=hub,
@@ -232,23 +247,24 @@ async def fan_out_waiting_identify_applications(
 
 
 async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOutOutcome]:
-    """Everything that happens once a job's rip is done and its identity is
-    known: drain parked applications, then the
-    auto-apply hook. Two callers — `rip-complete` for jobs that ripped
-    already identified, and `resolve` when a `ripped_awaiting_identify`
-    placeholder gains its identity. Never raises; returns the drain's
-    outcomes so resolve can report them.
+    """Everything that happens once a job's rip is done:
+    drain parked applications, then the auto-apply hook. Two callers —
+    `rip-complete`, and `resolve` when a ripped job that was still
+    unidentified (a `ripped_awaiting_identify` placeholder, or a ripped job
+    flagged `unidentified`) gains its identity. Never raises; returns the
+    drain's outcomes so resolve can report them.
 
-    If the drain promoted at least one parked application to
-    QUEUED-with-tasks, that IS the operator's explicit choice winning — skip
-    the drive-default auto-apply entirely rather than also queueing it
-    alongside. Without this, a disc with both a parked session (explicit,
-    pre-rip apply) and a drive default (auto_transcode_on_idle) would fan
-    out tasks for both, even though a promoted parked application already
-    represents a deliberate operator decision for this disc.
+    An application the operator applied before the rip wins over the drive
+    default, so the auto-apply is skipped when the drain promoted one to
+    QUEUED-with-tasks, or held one only because transcoding is switched off:
+    switching it back on promotes that application
+    (`redrain_parked_applications`), and an auto-apply parked beside it
+    would queue a second encode of the same disc. Without this, a disc with
+    both a parked session (explicit, pre-rip apply) and a drive default
+    (auto_transcode_on_idle) would fan out tasks for both.
     """
     outcomes = await drain_parked_applications_after_rip(db, job, hub)
-    if any(outcome.skipped_reason is None for outcome in outcomes):
+    if any(outcome.skipped_reason in _OPERATOR_CHOICE_STANDS for outcome in outcomes):
         return outcomes
     await maybe_auto_apply_session(db, job, hub)
     return outcomes
