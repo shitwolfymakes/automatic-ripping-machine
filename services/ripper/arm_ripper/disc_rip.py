@@ -141,6 +141,7 @@ class DiscRip:
         self._options = RipOptions(
             per_title=rip_start.rip_invocation is RipInvocation.PER_TITLE,
             end_on_completion=rip_start.end_on_completion_message,
+            scan_min_length_seconds=floor,
         )
         self._resumes = 0
 
