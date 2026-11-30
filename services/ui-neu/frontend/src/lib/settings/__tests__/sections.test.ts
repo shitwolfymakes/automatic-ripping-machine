@@ -156,6 +156,13 @@ describe('setup step field selection', () => {
 		expect(keys).not.toContain('hold_for_review');
 	});
 
+	it('puts the minimum title length in its own Disc titles section, not a leftover Ripping one', () => {
+		const out = sectionFields('Ripping', [f('auto_rip_on_insert'), f('min_title_length_seconds', { type: 'int' })]);
+		const titles = out.find((s) => s.fields.some((x) => x.key === 'min_title_length_seconds'));
+		expect(titles?.title).toBe('Disc titles');
+		expect(out.map((s) => s.title)).not.toContain('Ripping');
+	});
+
 	it('puts the ISO rip limit in its own ISO Ripping section, not a leftover Ripping one', () => {
 		const out = sectionFields('Ripping', [f('auto_rip_on_insert'), f('max_parallel_iso_rips', { type: 'int' })]);
 		const iso = out.find((s) => s.fields.some((x) => x.key === 'max_parallel_iso_rips'));
@@ -242,5 +249,28 @@ describe('foldSavedConfig', () => {
 		const out = foldSavedConfig(settings, { log_level: 'DEBUG' });
 		expect(out).not.toBe(settings);
 		expect(settings.config).toEqual({ log_level: 'INFO' });
+	});
+});
+
+describe('sectionFields: Transcoding', () => {
+	const meta = (key: string, editable = true) => ({ key, group: 'Transcoding', editable }) as ConfigFieldMeta;
+
+	it('leads with the toggle, hides the capability flag and puts concurrency in its own section', () => {
+		const sections = sectionFields('Transcoding', [
+			meta('transcode_enabled'),
+			meta('transcode_capable', false),
+			meta('max_parallel_transcodes')
+		]);
+		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency']);
+		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
+		expect(sections[1].fields.map((f) => f.key)).toEqual(['max_parallel_transcodes']);
+	});
+});
+
+describe('the Defaults group', () => {
+	it('is rendered on the Sessions tab, so its field links point there', () => {
+		const groups = [{ name: 'Defaults', fields: [{ key: 'auto_transcode_on_idle' }] }] as SettingsGroup[];
+		expect(settingsTabFor('Defaults')).toBe('sessions');
+		expect(settingsFieldHref('auto_transcode_on_idle', groups)).toBe('#sessions/auto_transcode_on_idle');
 	});
 });

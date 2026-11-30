@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import secrets
 from pathlib import Path
+from typing import Any
 
 
 import pytest
@@ -46,6 +47,7 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._logs import LineCapture
 
 
 @pytest.fixture
@@ -527,6 +529,27 @@ def test_resolve_fan_out_transcode_preset_missing_returns_outcome(signing_key: b
     assert "tpr_x" in (out["error_detail"] or "")
 
 
+def test_resolve_fan_out_rip_preset_missing_returns_outcome(signing_key: bytes, tmp_path: Path) -> None:
+    """A parked application whose rip_preset was deleted out from under it
+    surfaces as `skipped_reason='session_missing'` and stays parked."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    _seed(db)
+    db.rows["rip_presets"] = []
+    app, token = _make_app(signing_key, db, tmp_path, hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    out = r.json()["fan_out"][0]
+    assert out["skipped_reason"] == "session_missing"
+    assert "rpr_x" in (out["error_detail"] or "")
+    assert db.rows["transcode_tasks"] == []
+
+
 def test_resolve_before_rip_keeps_application_parked(signing_key: bytes, tmp_path: Path) -> None:
     """Resolve on a job whose rip has not started yet.
 
@@ -690,19 +713,25 @@ def test_resolve_ripped_placeholder_promotes_to_ripped_and_runs_after_rip(signin
     assert any(e["event_type"] == "session.queued" for e in hub.events)
 
 
+@pytest.mark.parametrize("job_status", [JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL])
 @pytest.mark.parametrize(("flags", "expect_after_rip"), [({"unidentified": True}, True), ({}, False)])
-def test_resolve_unidentified_partial_rip_runs_after_rip(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flags: dict, expect_after_rip: bool
+def test_resolve_unidentified_ripped_job_runs_after_rip(
+    signing_key: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    job_status: JobStatus,
+    flags: dict,
+    expect_after_rip: bool,
 ) -> None:
-    """Rip-complete skips after_rip for an unidentified RIPPED_PARTIAL
-    job, so resolve must run it (auto-apply of the pending/default session as
-    well as the drain), not only the parked-application fan-out. An
-    identified partial rip already had after_rip at rip-complete."""
+    """Identifying a ripped disc that was still unidentified clears the flag
+    and runs the after-rip step once, so auto-apply (which waited on the
+    flag) can now queue the routed session under the right name. An
+    identified rip already had its after-rip step at rip-complete."""
     import arm_backend.identity.resolve_service as resolve_service
 
     db = FakeSession()
     hub = _CapturingHub()
-    _seed(db, job_status=JobStatus.RIPPED_PARTIAL)
+    _seed(db, job_status=job_status)
     db.rows["jobs"][0].metadata_json = {"flags": flags}
     calls: list[str] = []
 
@@ -724,5 +753,72 @@ def test_resolve_unidentified_partial_rip_runs_after_rip(
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    assert r.json()["job"]["status"] == "ripped_partial"
+    assert r.json()["job"]["status"] == job_status.value
+    assert r.json()["job"]["metadata_json"]["flags"]["unidentified"] is False
     assert calls == (["after_rip"] if expect_after_rip else ["fan_out"])
+
+
+@pytest.mark.parametrize(
+    ("flags", "path"),
+    [({}, "resolve fan-out"), ({"unidentified": True}, "after-rip drain")],
+)
+def test_resolve_logs_session_applied_once_per_queued_application(
+    signing_key: bytes, tmp_path: Path, job_log: LineCapture, flags: dict[str, bool], path: str
+) -> None:
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.RIPPED_AWAITING_IDENTIFY, extra_sessions=1)
+    db.rows["jobs"][0].metadata_json = dict(flags)
+    app, token = _make_app(signing_key, db, tmp_path, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    lines = job_log.lines(event="session.applied")
+    assert sorted(line["msg"] for line in lines) == [
+        "Extra 0 applied (manual): 1 transcode queued",
+        "My Plex applied (manual): 1 transcode queued",
+    ], path
+    assert {line["job_id"] for line in lines} == {"job_01JZXR7K3M5Q8N4VWA00000001"}
+
+
+@pytest.mark.parametrize("flags", [{}, {"unidentified": True}])
+def test_resolve_survives_a_failing_session_applied_log(
+    signing_key: bytes, tmp_path: Path, job_log: LineCapture, monkeypatch: pytest.MonkeyPatch, flags: dict[str, bool]
+) -> None:
+    from arm_backend import job_events
+
+    def _boom(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("log bug")
+
+    monkeypatch.setattr(job_events, "log_session_applied", _boom)
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.RIPPED_AWAITING_IDENTIFY)
+    db.rows["jobs"][0].metadata_json = dict(flags)
+    app, token = _make_app(signing_key, db, tmp_path, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert job_log.lines(level="error")[-1]["msg"] == "could not log the session.applied milestone"
+
+
+def test_resolve_logs_in_the_jobs_context(signing_key: bytes, tmp_path: Path, job_log: LineCapture) -> None:
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.RIPPED_AWAITING_IDENTIFY)
+    app, token = _make_app(signing_key, db, tmp_path, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    (line,) = [entry for entry in job_log.lines(logger_prefix="arm_backend.identity.resolve_service")]
+    assert line["msg"] == "resolve -> identified title=Iron Man fan_out=1"
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA00000001"

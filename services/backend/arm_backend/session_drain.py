@@ -7,21 +7,25 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
+from collections.abc import Sequence
 from typing import NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend import job_events
 from arm_backend.auto_session import (
     ApplySessionOutcome,
     SkippedReason,
     encode_gate_refusal,
     fan_out_tasks_for_application,
     job_tracks,
+    load_rip_preset,
     load_transcode_preset,
     maybe_auto_apply_session,
     media_mismatch_detail,
 )
+from arm_backend.log_safely import log_safely_sync
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
@@ -34,6 +38,10 @@ _NO_OUTPUTS_DETAIL = (
     "tracks exist but none resolved an output for this session (excluded, or none match its "
     "media_type/track routing); the application stays parked"
 )
+
+# Drain outcomes that keep the operator's pre-rip application as this disc's
+# choice: promoted now, or held until transcoding is switched back on.
+_OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset({None, "transcode_disabled"})
 
 
 class ResolveFanOutOutcome(NamedTuple):
@@ -49,6 +57,7 @@ class ResolveFanOutOutcome(NamedTuple):
     tasks: list[TranscodeTask]
     skipped_reason: SkippedReason | None
     error_detail: str | None
+    session_name: str | None = None  # the applied session's name when the application queued tasks
 
 
 async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
@@ -118,7 +127,24 @@ def _to_resolve_fan_out_outcome(
         tasks=outcome.tasks,
         skipped_reason=None,
         error_detail=None,
+        session_name=sess.name,
     )
+
+
+def log_queued_applications(job: Job, outcomes: Sequence[ResolveFanOutOutcome]) -> None:
+    """Log `session.applied` for each promoted application that queued tasks; parked ones log nothing.
+
+    A parked application is promoted by the operator's earlier manual apply, so its source is manual.
+    """
+    for outcome in outcomes:
+        if outcome.skipped_reason is None:
+            job_events.log_session_applied(
+                job,
+                outcome.session_name or outcome.application.session_id,
+                "manual",
+                len(outcome.tasks),
+                session_application_id=outcome.application.id,
+            )
 
 
 async def _fan_out_waiting_application(
@@ -136,6 +162,15 @@ async def _fan_out_waiting_application(
             tasks=[],
             skipped_reason="session_missing",
             error_detail=f"session {app.session_id} no longer exists",
+        )
+
+    rip_preset = await load_rip_preset(db, sess)
+    if rip_preset is None:
+        return ResolveFanOutOutcome(
+            application=app,
+            tasks=[],
+            skipped_reason="session_missing",
+            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
         )
 
     transcode_preset = await load_transcode_preset(db, sess)
@@ -158,6 +193,7 @@ async def _fan_out_waiting_application(
             application=app,
             job=job,
             sess=sess,
+            rip_preset=rip_preset,
             transcode_preset=transcode_preset,
             tracks=tracks,
             hub=hub,
@@ -211,23 +247,24 @@ async def fan_out_waiting_identify_applications(
 
 
 async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOutOutcome]:
-    """Everything that happens once a job's rip is done and its identity is
-    known: drain parked applications, then the
-    auto-apply hook. Two callers — `rip-complete` for jobs that ripped
-    already identified, and `resolve` when a `ripped_awaiting_identify`
-    placeholder gains its identity. Never raises; returns the drain's
-    outcomes so resolve can report them.
+    """Everything that happens once a job's rip is done:
+    drain parked applications, then the auto-apply hook. Two callers —
+    `rip-complete`, and `resolve` when a ripped job that was still
+    unidentified (a `ripped_awaiting_identify` placeholder, or a ripped job
+    flagged `unidentified`) gains its identity. Never raises; returns the
+    drain's outcomes so resolve can report them.
 
-    If the drain promoted at least one parked application to
-    QUEUED-with-tasks, that IS the operator's explicit choice winning — skip
-    the drive-default auto-apply entirely rather than also queueing it
-    alongside. Without this, a disc with both a parked session (explicit,
-    pre-rip apply) and a drive default (auto_transcode_on_idle) would fan
-    out tasks for both, even though a promoted parked application already
-    represents a deliberate operator decision for this disc.
+    An application the operator applied before the rip wins over the drive
+    default, so the auto-apply is skipped when the drain promoted one to
+    QUEUED-with-tasks, or held one only because transcoding is switched off:
+    switching it back on promotes that application
+    (`redrain_parked_applications`), and an auto-apply parked beside it
+    would queue a second encode of the same disc. Without this, a disc with
+    both a parked session (explicit, pre-rip apply) and a drive default
+    (auto_transcode_on_idle) would fan out tasks for both.
     """
     outcomes = await drain_parked_applications_after_rip(db, job, hub)
-    if any(outcome.skipped_reason is None for outcome in outcomes):
+    if any(outcome.skipped_reason in _OPERATOR_CHOICE_STANDS for outcome in outcomes):
         return outcomes
     await maybe_auto_apply_session(db, job, hub)
     return outcomes
@@ -270,16 +307,9 @@ async def drain_parked_applications_after_rip(
         except Exception:  # noqa: BLE001
             logger.warning("%s: reloading job_id=%s after a failed drain failed", trigger, job_id, exc_info=True)
         return []
+    log_safely_sync("session.applied", log_queued_applications, job, outcomes)
     for outcome in outcomes:
-        if outcome.skipped_reason is None:
-            logger.info(
-                "%s: fanned out parked session_application=%s job_id=%s tasks=%d",
-                trigger,
-                outcome.application.id,
-                job_id,
-                len(outcome.tasks),
-            )
-        else:
+        if outcome.skipped_reason is not None:
             logger.warning(
                 "%s: parked session_application=%s job_id=%s stays parked reason=%s: %s",
                 trigger,

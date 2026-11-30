@@ -5,7 +5,7 @@
   * `_maybe_auto_apply_session` — fired from `rip-complete` when a session is
     ROUTED to the job (`resolve_routed_session_id`: pending choice, else the
     compatibility-gated drive default, else `session_routes`) and
-    `auto_apply_allowed` says unattended queueing is permitted.
+    `auto_apply_held_back` finds nothing holding it back.
 
 Both paths emit a single `session.queued` WS event on success with the
 `source` field set to `"manual"` or `"auto"` so the UI can render where each
@@ -28,11 +28,12 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.config import settings
+from arm_backend import job_events
+from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
 from arm_backend.session_routing import (
-    auto_apply_allowed,
+    auto_apply_held_back,
     media_types_compatible,
     resolve_routed_session_id,
     routing_media_type,
@@ -43,6 +44,7 @@ from arm_backend.transcode_apply import (
     encoder_available,
     find_collisions,
     is_passthrough_preset,
+    reopen_session_application,
     transcode_enabled_now,
 )
 from arm_backend.ws import WSHub
@@ -190,6 +192,11 @@ async def job_tracks(db: AsyncSession, job: Job) -> list[Track]:
     )
 
 
+async def load_rip_preset(db: AsyncSession, sess: Session) -> RipPreset | None:
+    """Load the session's rip preset; None means a dangling `sess.rip_preset_id`."""
+    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))).scalar_one_or_none()
+
+
 async def load_transcode_preset(db: AsyncSession, sess: Session) -> TranscodePreset | None:
     """Load the session's transcode preset; None means no preset or a dangling id (see `sess.transcode_preset_id`)."""
     if sess.transcode_preset_id is None:
@@ -251,13 +258,7 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
         tasks = await _load_tasks(db, existing.id)
         retried = await _retry_failed_tasks(db, tasks)
         if retried > 0:
-            if existing.status in (
-                SessionApplicationStatus.FAILED,
-                SessionApplicationStatus.DONE_PARTIAL,
-                SessionApplicationStatus.DONE,
-            ):
-                existing.status = SessionApplicationStatus.RUNNING
-                existing.completed_at = None
+            reopen_session_application(existing)
             await db.commit()
             tasks = await _load_tasks(db, existing.id)
             logger.info(
@@ -273,6 +274,16 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
             skipped_reason=None,
         )
     return None
+
+
+def _park_until_transcoding_resumes(source: ApplySource, skipped_reason: SkippedReason) -> bool:
+    """Should a refused apply park until transcoding is switched back on?
+
+    Only the unattended apply, and only when the switch is off on a
+    deployment that can transcode: a ripper-only one never will, and a job
+    parked there would read as waiting forever.
+    """
+    return source == "auto" and skipped_reason == "transcode_disabled" and effective_transcode_capable(settings)
 
 
 async def _park_waiting_identify(
@@ -316,32 +327,29 @@ def _missing_backup_track(rip_preset: RipPreset, job: Job, tracks: list[Track]) 
     )
 
 
-def _log_apply_result(
-    outcome: ApplySessionOutcome, session_id: str, job: Job, overwrite: bool, source: ApplySource
-) -> None:
-    """Log how the apply ended: parked with no tracks, parked with no outputs, or fanned out."""
+def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, source: ApplySource) -> None:
+    """Log how the apply ended: parked with no tracks, parked with no outputs, or fanned out (`session.applied`)."""
     if outcome.skipped_reason == "no_tracks":
         logger.info(
             "apply: parked session_id=%s job_id=%s (not ripped yet; fans out at rip-complete) source=%s",
-            session_id,
+            sess.id,
             job.id,
             source,
         )
     elif outcome.skipped_reason == "no_outputs":
         logger.info(
             "apply: parked session_id=%s job_id=%s (tracks exist but none resolved an output; stays parked) source=%s",
-            session_id,
+            sess.id,
             job.id,
             source,
         )
     else:
-        logger.info(
-            "apply session_id=%s job_id=%s tasks=%d overwrite=%s source=%s",
-            session_id,
-            job.id,
-            len(outcome.tasks),
-            overwrite,
+        job_events.log_session_applied(
+            job,
+            sess.name,
             source,
+            len(outcome.tasks),
+            session_application_id=outcome.application.id if outcome.application is not None else None,
         )
 
 
@@ -389,6 +397,11 @@ async def _apply_session_internal(
     # the auto idempotency block on purpose: a repeat auto apply of an
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
+    if refusal is not None and _park_until_transcoding_resumes(source, refusal[0]):
+        # The unattended apply parks instead, so switching transcoding back
+        # on promotes it (`redrain_parked_applications`); a skip left the
+        # rip in /raw with nothing to pick it up.
+        return await _park_waiting_identify(db, session_id, job, created_by_user_id)
     if refusal is not None:
         skipped_reason, error_detail = refusal
         return ApplySessionOutcome(
@@ -416,9 +429,7 @@ async def _apply_session_internal(
             detail=f"job is in status {enum_value_str(job.status)}; cannot apply a session",
         )
 
-    rip_preset = (
-        await db.execute(select(RipPreset).where(col(RipPreset.id) == sess.rip_preset_id))
-    ).scalar_one_or_none()
+    rip_preset = await load_rip_preset(db, sess)
     if rip_preset is None:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -427,31 +438,12 @@ async def _apply_session_internal(
 
     tracks = await job_tracks(db, job)
 
-    # A FOLDER (disc backup) session files the backup folder. On a job that was
-    # ripped as titles its template would file a title's .mkv as an
-    # extension-less "Title (Year)" file, so it is a mismatch, not a fan-out.
-    # Only once ripped: before the rip there is no backup track to look for yet.
-    if _missing_backup_track(rip_preset, job, tracks):
-        logger.warning(
-            "apply: backup session on a job without a backup track session_id=%s job_id=%s source=%s",
-            sess.id,
-            job.id,
-            source,
-        )
-        return ApplySessionOutcome(
-            application=None,
-            tasks=[],
-            collisions=[],
-            idempotent=False,
-            skipped_reason="media_mismatch",
-            error_detail=_NO_BACKUP_TRACK_DETAIL,
-        )
-
     outcome = await fan_out_tasks_for_application(
         db,
         application=None,
         job=job,
         sess=sess,
+        rip_preset=rip_preset,
         transcode_preset=transcode_preset,
         tracks=tracks,
         hub=hub,
@@ -473,7 +465,7 @@ async def _apply_session_internal(
     for task in outcome.tasks:
         await db.refresh(task)
 
-    _log_apply_result(outcome, session_id, job, overwrite, source)
+    _log_apply_result(outcome, sess, job, source)
 
     return outcome
 
@@ -595,6 +587,43 @@ def _media_mismatch_outcome(
             error_detail=media_mismatch_detail(job, sess),
         )
     return None
+
+
+def _no_backup_track_outcome(
+    application: SessionApplication | None,
+    job: Job,
+    sess: Session,
+    rip_preset: RipPreset,
+    tracks: list[Track],
+    source: ApplySource,
+) -> ApplySessionOutcome | None:
+    """The media_mismatch skip for a FOLDER (disc backup) session on a ripped
+    job with no usable backup track, else None.
+
+    The session files the backup folder; on a job ripped as titles its
+    template would file a title's .mkv as an extension-less "Title (Year)"
+    file. Checked here in the shared fan-out, so a session parked before the
+    rip (resolve fan-out, rip-complete drain, redrain) is refused like a
+    direct apply. Only once ripped: before the rip there is no backup track
+    to look for yet. Like a media mismatch it is a hard stop: a passed-in
+    parked application is returned untouched.
+    """
+    if not _missing_backup_track(rip_preset, job, tracks):
+        return None
+    logger.warning(
+        "apply: backup session on a job without a backup track session_id=%s job_id=%s source=%s",
+        sess.id,
+        job.id,
+        source,
+    )
+    return ApplySessionOutcome(
+        application=application,
+        tasks=[],
+        collisions=[],
+        idempotent=False,
+        skipped_reason="media_mismatch",
+        error_detail=_NO_BACKUP_TRACK_DETAIL,
+    )
 
 
 async def _park_before_rip(
@@ -723,6 +752,7 @@ async def fan_out_tasks_for_application(
     application: SessionApplication | None,
     job: Job,
     sess: Session,
+    rip_preset: RipPreset,
     transcode_preset: TranscodePreset | None,
     tracks: list[Track],
     hub: WSHub | None,
@@ -747,6 +777,8 @@ async def fan_out_tasks_for_application(
     """
     if (mismatch := _media_mismatch_outcome(application, job, sess, source)) is not None:
         return mismatch
+    if (no_backup := _no_backup_track_outcome(application, job, sess, rip_preset, tracks, source)) is not None:
+        return no_backup
 
     # Park-for-later is keyed on RIP STATE, not on whether Track rows exist.
     # A pre-rip job can already carry Track rows: identify's hold_for_review
@@ -835,6 +867,13 @@ async def _load_tasks(db: AsyncSession, session_application_id: str) -> list[Tra
     return list(rows)
 
 
+async def _log_skipped_route(db: AsyncSession, job: Job, reason: str) -> None:
+    """Name the routed session auto-apply held back, and why, if there is one."""
+    session_id = await resolve_routed_session_id(db, job)
+    if session_id is not None:
+        logger.info("%s: routed session %s not applied", reason, session_id, extra={"job_id": job.id})
+
+
 async def maybe_auto_apply_session(
     db: AsyncSession,
     job: Job,
@@ -844,11 +883,14 @@ async def maybe_auto_apply_session(
 
     Applies the ROUTED session (`resolve_routed_session_id`: pending choice,
     else the compatibility-gated drive default, else `session_routes`) when
-    `auto_apply_allowed` says unattended queueing is permitted: an explicit
+    `auto_apply_held_back` finds nothing holding it back: an explicit
     per-rip choice always is; the drive default or a route needs
-    `Config.auto_transcode_on_idle`.
+    `Config.auto_transcode_on_idle`. When held back, a routed session that
+    would have applied is named in one info line with the reason instead.
     """
-    if not await auto_apply_allowed(db, job):
+    held_back = await auto_apply_held_back(db, job)
+    if held_back is not None:
+        await _log_skipped_route(db, job, held_back)
         return
     session_id = await resolve_routed_session_id(db, job)
     if session_id is None:

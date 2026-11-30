@@ -8,10 +8,12 @@ from typing import Any
 
 
 import pytest
+from sqlalchemy import Select
 
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    load_rip_preset,
     media_mismatch_detail,
 )
 from arm_backend.session_drain import fan_out_waiting_identify_applications
@@ -42,6 +44,7 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._logs import LineCapture
 
 
 class CapturingHub:
@@ -175,6 +178,56 @@ def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             output_path_template="{title} ({year})/{title} - {transcode_slug}.{ext}",
         )
     )
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_the_sessions_preset() -> None:
+    db = FakeSession()
+    _seed(db)
+
+    preset = await load_rip_preset(db, db.rows["sessions"][0])
+
+    assert preset is not None
+    assert preset.id == "rpr_x"
+
+
+@pytest.mark.asyncio
+async def test_load_rip_preset_returns_none_for_a_dangling_id() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"] = []
+
+    assert await load_rip_preset(db, db.rows["sessions"][0]) is None
+
+
+@pytest.mark.asyncio
+async def test_direct_apply_selects_the_rip_preset_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The apply loads the rip preset once and hands it to the fan-out."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    rip_preset_selects: list[object] = []
+    execute = db.execute
+
+    async def counting_execute(stmt: Any) -> Any:
+        if isinstance(stmt, Select) and stmt.get_final_froms()[0] is RipPreset.__table__:
+            rip_preset_selects.append(stmt)
+        return await execute(stmt)
+
+    monkeypatch.setattr(db, "execute", counting_execute)
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason is None
+    assert len(rip_preset_selects) == 1
 
 
 @pytest.mark.asyncio
@@ -566,6 +619,36 @@ async def test_backup_session_applied_before_the_rip_still_parks(tmp_path: Path)
     assert outcome.tasks == []
 
 
+@pytest.mark.asyncio
+async def test_parked_backup_session_on_a_job_ripped_as_titles_is_a_media_mismatch_at_drain(
+    tmp_path: Path,
+) -> None:
+    """Applied before the rip, the backup session parks; the rip then runs as
+    titles. The drain (resolve fan-out, rip-complete, redrain) must refuse it
+    like the post-rip apply does, not file title_t01.mkv as an extension-less
+    "Iron Man (2008)" file."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)  # ripped, one VIDEO_TITLE track
+    _add_backup_session(db)
+    parked = SessionApplication(
+        id="sap_backup",
+        session_id="ses_builtin_bd_backup",
+        job_id=job.id,
+        status=SessionApplicationStatus.WAITING_IDENTIFY,
+        overwrite=False,
+    )
+    db.rows["session_applications"] = [parked]
+    hub = CapturingHub()
+
+    outcomes = await fan_out_waiting_identify_applications(db, job=job, hub=hub)  # type: ignore[arg-type]
+
+    assert [(o.skipped_reason, o.tasks) for o in outcomes] == [("media_mismatch", [])]
+    assert outcomes[0].error_detail is not None and "no backup track" in outcomes[0].error_detail
+    assert parked.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert db.rows["transcode_tasks"] == []
+
+
 def test_media_mismatch_detail_survives_raw_string_media_type() -> None:
     """A forward-compat row can load `media_type` as a raw `str` instead
     of a `MediaType` member. `media_mismatch_detail` must render it via
@@ -699,12 +782,11 @@ async def test_auto_lookup_tolerates_duplicate_rows(tmp_path: Path, monkeypatch:
 
 
 @pytest.mark.asyncio
-async def test_auto_apply_of_encode_drive_default_skips_and_creates_nothing_when_disabled(tmp_path: Path) -> None:
-    """`maybe_auto_apply_session` (rip-complete's drive-default auto-apply)
-    runs this exact engine with `source="auto"`; with the runtime toggle
-    off, an encode-preset session's auto-apply must skip with
-    `skipped_reason="transcode_disabled"` (which the caller logs at WARN)
-    and persist nothing — no application, no task, no WS event."""
+async def test_auto_apply_of_encode_session_parks_while_transcoding_is_off(tmp_path: Path) -> None:
+    """#607: rip-complete's auto apply of an encode session with transcoding
+    switched off parks a WAITING_IDENTIFY application (no tasks, no WS event),
+    so switching transcoding back on promotes it. It used to skip and persist
+    nothing, which left the rip in /raw with nothing to pick it up."""
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db)
@@ -721,12 +803,65 @@ async def test_auto_apply_of_encode_drive_default_skips_and_creates_nothing_when
         hub=hub,  # type: ignore[arg-type]
     )
 
-    assert outcome.skipped_reason == "transcode_disabled"
-    assert outcome.application is None
+    assert outcome.skipped_reason is None
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert [a.session_id for a in db.rows["session_applications"]] == ["ses_x"]
     assert outcome.tasks == []
-    assert db.rows["session_applications"] == []
     assert db.rows["transcode_tasks"] == []
     assert hub.events == []
+
+
+@pytest.mark.asyncio
+async def test_auto_apply_of_encode_session_on_a_ripper_only_box_skips_and_creates_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deployment that cannot transcode never will without a re-install, so
+    parking there would show a job as waiting forever: the skip stays."""
+    from arm_backend import config as bcfg
+
+    _set_media_root(tmp_path)
+    monkeypatch.setattr(bcfg.settings, "ARM_TRANSCODE_CAPABLE", False)
+    monkeypatch.setattr(bcfg.settings, "ARM_TRANSCODE_DOCKER_HOST", "")
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=True)]
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="auto",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert outcome.application is None
+    assert db.rows["session_applications"] == []
+
+
+@pytest.mark.asyncio
+async def test_manual_apply_of_encode_session_is_still_refused_while_transcoding_is_off(tmp_path: Path) -> None:
+    """Only the unattended rip-complete apply parks; a click on Apply keeps its 422."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["config"] = [Config(id=1, transcode_enabled=False)]
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason == "transcode_disabled"
+    assert db.rows["session_applications"] == []
 
 
 @pytest.mark.asyncio
@@ -915,9 +1050,9 @@ async def test_fan_out_parks_encoder_unavailable_application_but_promotes_passth
 
 
 @pytest.mark.asyncio
-async def test_auto_apply_transcode_disabled_wins_over_encoder_unavailable(tmp_path: Path) -> None:
+async def test_apply_transcode_disabled_wins_over_encoder_unavailable(tmp_path: Path) -> None:
     """When both gates would fire (transcoding off AND no eligible device),
-    the transcode_disabled gate reports first."""
+    the transcode_disabled gate reports first (the manual route's 422)."""
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db)
@@ -931,7 +1066,7 @@ async def test_auto_apply_transcode_disabled_wins_over_encoder_unavailable(tmp_p
         session_id="ses_vendor",
         overwrite=False,
         created_by_user_id=None,
-        source="auto",
+        source="manual",
         hub=hub,  # type: ignore[arg-type]
     )
 
@@ -965,3 +1100,105 @@ async def test_fan_out_transcode_disabled_wins_over_encoder_unavailable(tmp_path
     assert len(outcomes) == 1
     assert outcomes[0].skipped_reason == "transcode_disabled"
     assert outcomes[0].application.status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
+async def test_apply_logs_session_applied(tmp_path: Path, job_log: LineCapture) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+    assert outcome.application is not None
+    (line,) = job_log.lines(event="session.applied")
+    assert line["msg"] == "My Plex applied (manual): 1 transcode queued"
+    assert line["fields"] == {"session": "My Plex", "source": "manual", "task_count": 1}
+    assert line["job_id"] == job.id and line["session_application_id"] == outcome.application.id
+    assert not [entry for entry in job_log.lines() if "apply session_id=" in entry["msg"]]
+
+
+async def test_draining_a_parked_application_logs_session_applied_once(tmp_path: Path, job_log: LineCapture) -> None:
+    from arm_backend.session_drain import drain_parked_applications_after_rip
+
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_parked",
+            session_id="ses_x",
+            job_id=job.id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=False,
+        )
+    ]
+
+    outcomes = await drain_parked_applications_after_rip(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert [o.skipped_reason for o in outcomes] == [None]
+    (line,) = job_log.lines(event="session.applied")
+    assert line["msg"] == "My Plex applied (manual): 1 transcode queued"
+    assert line["session_application_id"] == "sap_parked" and line["job_id"] == job.id
+    assert not [entry for entry in job_log.lines() if "fanned out parked" in entry["msg"]]
+
+
+async def test_a_drained_application_that_stays_parked_logs_no_session_applied(
+    tmp_path: Path, job_log: LineCapture
+) -> None:
+    from arm_backend.session_drain import drain_parked_applications_after_rip
+
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_parked",
+            session_id="ses_gone",
+            job_id=job.id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=False,
+        )
+    ]
+
+    outcomes = await drain_parked_applications_after_rip(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert [o.skipped_reason for o in outcomes] == ["session_missing"]
+    assert job_log.lines(event="session.applied") == []
+    assert job_log.lines(level="warning")[0]["msg"].startswith("after-rip: parked session_application=sap_parked")
+
+
+async def test_draining_survives_a_failing_session_applied_log(
+    tmp_path: Path, job_log: LineCapture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arm_backend import job_events
+    from arm_backend.session_drain import drain_parked_applications_after_rip
+
+    def _boom(*_a: Any, **_k: Any) -> None:
+        raise RuntimeError("log bug")
+
+    monkeypatch.setattr(job_events, "log_session_applied", _boom)
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_parked",
+            session_id="ses_x",
+            job_id=job.id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=False,
+        )
+    ]
+
+    outcomes = await drain_parked_applications_after_rip(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert [o.skipped_reason for o in outcomes] == [None]
+    assert job_log.lines(level="error")[-1]["msg"] == "could not log the session.applied milestone"

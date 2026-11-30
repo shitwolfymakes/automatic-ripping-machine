@@ -14,6 +14,7 @@ import docker.types  # type: ignore[import-untyped]
 from arm_backend.config import Settings
 from arm_backend.container_logging import log_config
 from arm_backend.iso_library import iso_host_path
+from arm_backend.stack_identity import stack_identity_env
 from arm_common import Drive, DriveKind
 
 DOCKER_LABEL_KEY = "arm.drive_id"
@@ -68,6 +69,18 @@ def container_name(drive: Drive) -> str:
     return f"arm-ripper-{serial_slug}-{drive.id[-6:].lower()}"
 
 
+def ripper_volume_pairs(settings: Settings) -> list[tuple[str, str, str]]:
+    """(host, bind, mode) per mount. A list, not a dict: unset host paths are
+    all "" and would collapse as dict keys."""
+    certs_root = Path(certs_path(settings))
+    return [
+        (settings.ARM_HOST_RAW_PATH, "/raw", "rw"),
+        (settings.ARM_HOST_LOGS_PATH, "/logs", "rw"),
+        (str(certs_root / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro"),
+        ("/dev/disk", _HOST_DISK_MOUNT, "ro"),
+    ]
+
+
 def container_spec(settings: Settings, drive: Drive) -> dict[str, Any]:
     """kwargs for `containers.run` — what the ripper needs and nothing more:
     no `devices:` bind (the entrypoint pre-creates nodes), no
@@ -84,21 +97,12 @@ def container_spec(settings: Settings, drive: Drive) -> dict[str, Any]:
     }
     if drive.by_id_name:
         env["ARM_DRIVE_BY_ID"] = drive.by_id_name
-    for key in ("PUID", "PGID", "CDROM_GID"):
-        value = getattr(s, key)
-        if value:
-            env[key] = value
+    env.update(stack_identity_env(s, include_cdrom=True))
     for setting, env_name in _TUNABLE_ENV.items():
         value = getattr(s, setting)
         if value:
             env[env_name] = value
-    certs_root = Path(certs_path(settings))
-    volumes = {
-        s.ARM_HOST_RAW_PATH: {"bind": "/raw", "mode": "rw"},
-        s.ARM_HOST_LOGS_PATH: {"bind": "/logs", "mode": "rw"},
-        str(certs_root / "arm-ca.crt"): {"bind": "/etc/ssl/arm/arm-ca.crt", "mode": "ro"},
-        "/dev/disk": {"bind": _HOST_DISK_MOUNT, "mode": "ro"},
-    }
+    volumes = {host: {"bind": bind, "mode": mode} for host, bind, mode in ripper_volume_pairs(settings)}
     spec: dict[str, Any] = {
         "image": s.ARM_RIPPER_IMAGE,
         "name": name,

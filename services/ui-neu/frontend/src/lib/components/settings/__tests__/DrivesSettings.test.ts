@@ -6,7 +6,8 @@ import { DriveSessionOptions } from '$lib/stores/drive-session-options.svelte';
 import { DriveDiagnostics } from '$lib/stores/drive-diagnostics.svelte';
 import { updateDrive, enrollDrive, rescanDrives } from '$lib/api/drives';
 import type { SettingsData } from '$lib/api/settings';
-import type { DriveView, SessionView } from '$lib/types/api.gen';
+import type { DriveView, SessionView, SettingsGroup } from '$lib/types/api.gen';
+import { saveArmConfig } from '$lib/api/settings';
 
 function drive(over: Partial<DriveView> = {}): DriveView {
 	return {
@@ -22,10 +23,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
-		prescan_cache_mb: null,
 		prescan_timeout: null,
-		prescan_retries: null,
-		disc_enum_timeout: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -53,9 +51,25 @@ vi.mock('$lib/api/drives', () => ({
 	)
 }));
 
+vi.mock('$lib/api/settings', () => ({
+	saveArmConfig: vi.fn(() => Promise.resolve({ success: true }))
+}));
+
+function intField(key: string, label: string) {
+	return { key, group: 'Drives', tier: 'operator', label, help: '', type: 'int', editable: true, enum_values: null };
+}
+
+const drivesGroup = {
+	name: 'Drives',
+	fields: [
+		intField('drive_scan_interval_seconds', 'Drive scan interval (seconds)'),
+		intField('drive_detected_prune_days', 'Forget unseen drives after (days)')
+	]
+} as unknown as SettingsGroup;
+
 function settingsData(over: Partial<SettingsData> = {}): SettingsData {
 	return {
-		config: { auto_rip_on_insert: true },
+		config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 300 },
 		arm_config: {},
 		...over
 	} as unknown as SettingsData;
@@ -87,6 +101,35 @@ afterEach(() => {
 });
 
 describe('DrivesSettings', () => {
+	it('shows the drive scanner tunables as editable fields in a Scanning panel', () => {
+		render({
+			group: drivesGroup,
+			settings: settingsData({ config: { drive_scan_interval_seconds: 30, drive_detected_prune_days: 7 } as never })
+		});
+		const panel = screen.getByTestId('drive-scanning');
+		expect(panel).toHaveTextContent('Scanning');
+		expect(screen.getByRole('spinbutton', { name: /Drive scan interval/ })).toHaveValue(30);
+		expect(screen.getByRole('spinbutton', { name: /Forget unseen drives/ })).toHaveValue(7);
+	});
+
+	it('saves an edited scanner tunable and reports it to onsaved', async () => {
+		const onsaved = vi.fn();
+		render({
+			group: drivesGroup,
+			onsaved,
+			settings: settingsData({ config: { drive_scan_interval_seconds: 30, drive_detected_prune_days: 7 } as never })
+		});
+		await fireEvent.input(screen.getByRole('spinbutton', { name: /Drive scan interval/ }), { target: { value: '60' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await waitFor(() => expect(saveArmConfig).toHaveBeenCalledWith({ drive_scan_interval_seconds: 60 }));
+		expect(onsaved).toHaveBeenCalledWith({ drive_scan_interval_seconds: 60 });
+	});
+
+	it('omits the Scanning panel until the schema group is loaded', () => {
+		render();
+		expect(screen.queryByTestId('drive-scanning')).toBeNull();
+	});
+
 	it('shows the error as an alert instead of the drive lists', () => {
 		render({
 			drives: [
@@ -157,38 +200,33 @@ describe('DrivesSettings', () => {
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 	});
 
-	it('takes the prescan defaults from arm_config', async () => {
-		render({
-			drives: [mainDrive()],
-			settings: settingsData({
-				arm_config: {
-					PRESCAN_CACHE_MB: '64',
-					PRESCAN_TIMEOUT: '600',
-					PRESCAN_RETRIES: '5',
-					DISC_ENUM_TIMEOUT: '120'
-				}
-			})
-		});
-		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '64');
-		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '600');
-		expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '5');
-		expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '120');
-	});
-
-	it('falls back to the built-in prescan defaults when arm_config has no values', async () => {
+	it('offers only the scan timeout, the one prescan setting the ripper reads', async () => {
 		render({ drives: [mainDrive()] });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '1');
 		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
-		expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '3');
-		expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '60');
+		expect(screen.queryByLabelText(/Pre-scan Cache/)).not.toBeInTheDocument();
+		expect(screen.queryByLabelText(/Pre-scan Retries/)).not.toBeInTheDocument();
+		expect(screen.queryByLabelText(/Enum Timeout/)).not.toBeInTheDocument();
+	});
+
+	it("takes the scan timeout placeholder from the backend's published default", async () => {
+		render({
+			drives: [mainDrive()],
+			settings: settingsData({ config: { auto_rip_on_insert: true, default_scan_timeout_seconds: 450 } as never })
+		});
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '450');
+	});
+
+	it('shows no scan timeout placeholder before the config has loaded', async () => {
+		render({ drives: [mainDrive()], settings: undefined as never });
+		await fireEvent.click(screen.getByTitle('Drive settings'));
+		expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '');
 	});
 
 	it('falls back to the built-in defaults when settings carry no config at all', async () => {
 		render({ drives: [mainDrive()], settings: undefined as never });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '1');
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Auto)');
 	});
 
@@ -211,5 +249,11 @@ describe('DrivesSettings', () => {
 		await fireEvent.click(screen.getByTestId('enroll-drv_detected'));
 		await waitFor(() => expect(enrollDrive).toHaveBeenCalledWith('drv_detected'));
 		await waitFor(() => expect(onrefresh).toHaveBeenCalledTimes(1));
+	});
+
+	it('renders the Scanning panel with blank fields when settings carry no config', () => {
+		render({ group: drivesGroup, settings: undefined as never });
+		expect(screen.getByTestId('drive-scanning')).toBeInTheDocument();
+		expect(screen.getByRole('spinbutton', { name: /Drive scan interval/ })).toHaveValue(null);
 	});
 });

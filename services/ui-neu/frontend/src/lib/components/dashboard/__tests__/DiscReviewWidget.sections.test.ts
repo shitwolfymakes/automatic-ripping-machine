@@ -377,14 +377,14 @@ describe('DiscReviewWidget sections', () => {
 
 		it("puts the preview's file names in the tracks table", async () => {
 			mockPreview.mockResolvedValue({ items: [{ track_id: 'trk_1', output_name: 'Kolchak S01E01.mkv' }] } as never);
-			renderCard({}, { tracks: withTrack });
+			renderCard({ media_type: 'tv' }, { tracks: withTrack });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
 			expect(await screen.findByTestId('track-generated-name')).toHaveTextContent('Kolchak S01E01.mkv');
 		});
 
 		it('shows no file names when the preview has no items', async () => {
 			mockPreview.mockResolvedValue({} as never);
-			renderCard({}, { tracks: withTrack });
+			renderCard({ media_type: 'tv' }, { tracks: withTrack });
 			await waitFor(() => expect(mockPreview).toHaveBeenCalled());
 			await new Promise((r) => setTimeout(r, 0));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
@@ -457,11 +457,19 @@ describe('DiscReviewWidget sections', () => {
 	});
 
 	describe('start rip', () => {
-		it('asks for a title and sends nothing when the job has none', async () => {
-			renderCard({ title: null });
+		it('asks for a title and sends nothing when an identify-only job has none', async () => {
+			renderCard({ title: null, status: 'awaiting_user_id' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
 			expect(screen.getByText('A title is required to start. Open Info or Search to set one.')).toBeInTheDocument();
 			expect(resolveJob).not.toHaveBeenCalled();
+		});
+
+		it('starts the review directly, with no identify save, when the job has no title', async () => {
+			const { ondismiss } = renderCard({ title: null });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
+			await waitFor(() => expect(ondismiss).toHaveBeenCalled());
+			expect(resolveJob).not.toHaveBeenCalled();
+			expect(startWaitingJob).toHaveBeenCalledWith('job_1');
 		});
 
 		it('sends a null year for a job with none', async () => {

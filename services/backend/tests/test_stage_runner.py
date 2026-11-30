@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 
-from arm_common import Config, DiscType, Job, JobStatus, Track, TrackKind
+from arm_common import Config, DiscType, Job, JobStatus, Track, TrackKind, TrackRole
 from arm_common.enums import MediaType
 from arm_common.schemas import ExternalIds
 
@@ -23,6 +23,7 @@ from arm_backend.identity.stage_runner import (
     build_providers,
 )
 from tests._fakes import FakeSession
+from tests._logs import LineCapture
 
 CFG = Config(id=1)
 
@@ -772,6 +773,21 @@ async def test_run_non_tv_candidate_is_a_silent_noop() -> None:
     assert provider.calls == []
 
 
+async def test_run_ignores_an_excluded_episode_track_on_a_movie_job() -> None:
+    """Only kept tracks make a job a TV candidate, as at rip-start."""
+    job = _job(media_type=MediaType.MOVIE)
+    db = _db(job, tracks=[_track(job.id, 0, 1500, role=TrackRole.EPISODE, excluded=True)])
+    hub = _Hub()
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
+    runner = _runner(db, hub, [provider])
+
+    runner.schedule(job.id)
+    await runner.drain()
+
+    assert hub.events == []
+    assert provider.calls == []
+
+
 async def test_run_swallows_an_unexpected_exception(caplog: pytest.LogCaptureFixture) -> None:
     """A blown-up session factory (or anything else inside the run) is
     logged with a traceback and never crashes the loop."""
@@ -1099,3 +1115,30 @@ async def test_release_without_a_pending_rerun_runs_nothing() -> None:
     runner.invalidate(job.id)  # nothing pending: only the hold
     runner.release(job.id)
     assert runner._pending == {} and runner._held == {} and runner._rerun == set()
+
+
+async def test_a_background_run_logs_in_the_jobs_context(job_log: LineCapture) -> None:
+    job = _job()
+    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
+    runner = _runner(db, _Hub(), [FakeProvider(seasons={1: _season(1, DISTINCT)})])
+
+    runner.schedule(job.id)
+    await runner.drain()
+
+    emitted = job_log.lines()
+    assert emitted
+    assert {line["job_id"] for line in emitted} == {job.id}
+    assert len(job_log.lines(event="episodes.matched")) == 1
+
+
+async def test_a_failed_background_run_logs_in_the_jobs_context(job_log: LineCapture) -> None:
+    job = _job()
+    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
+    db.commit_raises = RuntimeError("connection reset")
+    runner = _runner(db, _Hub(), [FakeProvider(seasons={1: _season(1, DISTINCT)})])
+
+    runner.schedule(job.id)
+    await runner.drain()
+
+    [failure] = job_log.lines(level="error")
+    assert failure["job_id"] == job.id

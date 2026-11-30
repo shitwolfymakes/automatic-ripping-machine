@@ -35,10 +35,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
-		prescan_cache_mb: null,
 		prescan_timeout: null,
-		prescan_retries: null,
-		disc_enum_timeout: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -89,15 +86,25 @@ const mockSchema = {
 			fields: [field('auto_rip_on_insert', 'Ripping', { label: 'Auto-rip on insert', type: 'bool' })]
 		},
 		{
-			name: 'Transcoding',
+			name: 'Defaults',
 			fields: [
-				field('transcode_enabled', 'Transcoding', { label: 'Enable transcoding', type: 'bool' }),
-				field('auto_transcode_on_idle', 'Transcoding', { label: 'Auto-transcode on idle', type: 'bool' })
+				field('auto_transcode_on_idle', 'Defaults', {
+					label: 'Apply these defaults automatically after each rip',
+					type: 'bool'
+				})
 			]
 		},
 		{
+			name: 'Transcoding',
+			fields: [field('transcode_enabled', 'Transcoding', { label: 'Enable transcoding', type: 'bool' })]
+		},
+		{
 			name: 'Notifications',
-			fields: [field('notifications_enabled', 'Notifications', { label: 'Enable notifications', type: 'bool' })]
+			fields: [
+				field('notifications_enabled', 'Notifications', { label: 'Enable notifications', type: 'bool' }),
+				// A schema field the Notifications tab has no control for.
+				field('notifications_unrendered', 'Notifications', { label: 'Unrendered', type: 'bool' })
+			]
 		},
 		{
 			name: 'System',
@@ -110,6 +117,7 @@ const mockConfig = {
 	search_provider_movie: 'omdb',
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
+	default_scan_timeout_seconds: 300,
 	transcode_enabled: true,
 	auto_transcode_on_idle: false,
 	notifications_enabled: false
@@ -213,6 +221,7 @@ vi.mock('$lib/api/setup', () => ({
 // page's tab bodies render without a network.
 vi.mock('$lib/api/system', () => ({
 	fetchSystemDiagnostics: vi.fn(() => Promise.reject(new Error('checks unavailable'))),
+	fetchSystemEnvironment: vi.fn(() => Promise.reject(new Error('environment unavailable'))),
 	fetchSystemVersion: vi.fn()
 }));
 
@@ -524,6 +533,14 @@ describe('Settings page sections', () => {
 			expect(el).not.toHaveClass('settings-field-highlight');
 		});
 
+		it('opens the Sessions tab on its Defaults view for the auto-apply field, even from an old Transcoding link', async () => {
+			window.location.hash = '#transcoding/auto_transcode_on_idle';
+			renderComponent(SettingsPage);
+			await waitFor(() => expect(screen.getByRole('switch', { name: /apply these defaults/i })).toHaveFocus());
+			expect(screen.getByRole('tab', { name: 'Defaults' })).toHaveAttribute('aria-selected', 'true');
+			expect(screen.getByTestId('setting-auto_transcode_on_idle')).toHaveClass('settings-field-highlight');
+		});
+
 		it('decodes a URL-encoded field key', async () => {
 			window.location.hash = '#Keys/tmdb%5Fapi%5Fkey';
 			renderComponent(SettingsPage);
@@ -550,8 +567,14 @@ describe('Settings page sections', () => {
 			expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
 		});
 
+		it('focuses the notifications switch for a link to it', async () => {
+			window.location.hash = '#notifications/notifications_enabled';
+			renderComponent(SettingsPage);
+			await waitFor(() => expect(screen.getByRole('switch', { name: 'Enable notifications' })).toHaveFocus());
+		});
+
 		it('a field that never renders lands on its tab once and is not pulled back by a later tab click', async () => {
-			window.location.hash = '#Keys/notifications_enabled';
+			window.location.hash = '#Keys/notifications_unrendered';
 			await renderReady();
 			await waitFor(() => expect(tab('Notifications')).toHaveAttribute('aria-selected', 'true'));
 			expect(Element.prototype.scrollIntoView).not.toHaveBeenCalled();
@@ -603,7 +626,7 @@ describe('Settings page sections', () => {
 			expect(screen.getByText(/notifications are disabled/i)).toBeInTheDocument();
 		});
 
-		it('ignores a second toggle while the first is still saving', async () => {
+		it('saves a second toggle made while the first is still saving once it settles', async () => {
 			const pending = deferred<{ success: boolean }>();
 			vi.mocked(saveArmConfig).mockReturnValueOnce(pending.promise);
 			await openTab('Notifications');
@@ -611,10 +634,14 @@ describe('Settings page sections', () => {
 			await waitFor(() => expect(master()).toHaveAttribute('aria-checked', 'true'));
 			await fireEvent.click(master());
 			expect(saveArmConfig).toHaveBeenCalledTimes(1);
-			expect(master()).toHaveAttribute('aria-checked', 'true');
+			expect(master()).toHaveAttribute('aria-checked', 'false');
 			pending.resolve({ success: true });
 			await settle();
-			expect(master()).toHaveAttribute('aria-checked', 'true');
+			expect(vi.mocked(saveArmConfig).mock.calls.map((c) => c[0])).toEqual([
+				{ notifications_enabled: true },
+				{ notifications_enabled: false }
+			]);
+			expect(master()).toHaveAttribute('aria-checked', 'false');
 		});
 	});
 
@@ -661,32 +688,7 @@ describe('Settings page sections', () => {
 			expect(setupAgain()).not.toBeDisabled();
 		});
 
-		it('lists the read-only configuration rows from the config value', async () => {
-			settingsOnce({ config: { ...mockConfig, RAW_ROOT: '/from-config' } });
-			await openTab('System');
-			expect(screen.getByText('Configuration (read-only)')).toBeInTheDocument();
-			expect(screen.getByTestId('setting-RAW_ROOT')).toHaveTextContent('/from-config');
-		});
-
-		it('falls back to settings.infra for a row the config does not carry', async () => {
-			await openTab('System');
-			expect(screen.getByTestId('setting-RAW_ROOT')).toHaveTextContent('/raw');
-		});
-
-		it('renders a row with no value when neither the config nor infra has it', async () => {
-			settingsOnce({ infra: undefined });
-			await openTab('System');
-			expect(screen.getByTestId('setting-RAW_ROOT')).not.toHaveTextContent('/raw');
-		});
-
-		it('reads a null config as no value and falls back to infra', async () => {
-			settingsOnce({ config: null, schema: schemaOf('System') });
-			await openTab('System');
-			expect(screen.getByTestId('setting-RAW_ROOT')).toHaveTextContent('/raw');
-		});
-
-		it('shows no configuration rows when the schema has no System group', async () => {
-			settingsOnce({ schema: schemaOf('Identification') });
+		it('no longer lists the old read-only configuration rows', async () => {
 			await openTab('System');
 			expect(screen.getByRole('heading', { level: 2, name: 'System' })).toBeInTheDocument();
 			expect(screen.queryByText('Configuration (read-only)')).toBeNull();
@@ -947,36 +949,23 @@ describe('Settings page sections', () => {
 			expect(screen.queryByTestId('drive-lifecycle-panel')).toBeNull();
 		});
 
-		it('an enrolled card takes the prescan defaults from arm_config', async () => {
+		it('an enrolled card takes the scan timeout placeholder from config', async () => {
 			vi.mocked(fetchDrives).mockResolvedValue([drive({ display_name: 'Main Drive' })]);
-			settingsOnce({
-				arm_config: {
-					PRESCAN_CACHE_MB: '64',
-					PRESCAN_TIMEOUT: '600',
-					PRESCAN_RETRIES: '5',
-					DISC_ENUM_TIMEOUT: '120'
-				}
-			});
+			settingsOnce({ config: { ...mockConfig, default_scan_timeout_seconds: 600 } });
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '64');
 			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '600');
-			expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '5');
-			expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '120');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Auto)');
 		});
 
-		it('an enrolled card falls back to the built-in prescan defaults and a manual global rip mode', async () => {
+		it('an enrolled card shows the default scan timeout and a manual global rip mode', async () => {
 			vi.mocked(fetchDrives).mockResolvedValue([drive({ display_name: 'Main Drive' })]);
 			settingsOnce({ config: { ...mockConfig, auto_rip_on_insert: false } });
 			await openTab('Drives');
 			await screen.findByText('Main Drive');
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByLabelText(/Pre-scan Cache/)).toHaveAttribute('placeholder', '1');
 			expect(screen.getByLabelText(/Pre-scan Timeout/)).toHaveAttribute('placeholder', '300');
-			expect(screen.getByLabelText(/Pre-scan Retries/)).toHaveAttribute('placeholder', '3');
-			expect(screen.getByLabelText(/Enum Timeout/)).toHaveAttribute('placeholder', '60');
 			expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 		});
 

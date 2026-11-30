@@ -23,10 +23,7 @@ function drive(over: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: null,
-		prescan_cache_mb: null,
 		prescan_timeout: null,
-		prescan_retries: null,
-		disc_enum_timeout: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -110,6 +107,16 @@ const mockSchema = {
 					type: 'bool',
 					editable: true,
 					enum_values: null
+				},
+				{
+					key: 'min_title_length_seconds',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Minimum title length (seconds)',
+					help: 'Titles shorter than this are not listed or ripped.',
+					type: 'int',
+					editable: true,
+					enum_values: null
 				}
 			]
 		},
@@ -137,16 +144,6 @@ const mockSchema = {
 					enum_values: null
 				},
 				{
-					key: 'auto_transcode_on_idle',
-					group: 'Transcoding',
-					tier: 'operator',
-					label: 'Auto-transcode on idle',
-					help: '',
-					type: 'bool',
-					editable: true,
-					enum_values: null
-				},
-				{
 					key: 'max_parallel_transcodes',
 					group: 'Transcoding',
 					tier: 'operator',
@@ -155,6 +152,31 @@ const mockSchema = {
 					type: 'int',
 					editable: true,
 					enum_values: null
+				}
+			]
+		},
+		{
+			name: 'Defaults',
+			fields: [
+				{
+					key: 'auto_transcode_on_idle',
+					group: 'Defaults',
+					tier: 'operator',
+					label: 'Apply these defaults automatically after each rip',
+					help: '',
+					type: 'bool',
+					editable: true,
+					enum_values: null
+				},
+				{
+					key: 'miss_media_type',
+					group: 'Defaults',
+					tier: 'operator',
+					label: 'Treat unidentified video discs as',
+					help: '',
+					type: 'enum',
+					editable: true,
+					enum_values: ['movie', 'tv']
 				}
 			]
 		},
@@ -196,11 +218,13 @@ const mockConfig = {
 	tmdb_api_key: '<hidden>',
 	auto_rip_on_insert: true,
 	block_on_miss: true,
+	min_title_length_seconds: 120,
 	// The column's real default: a ripper-only box still has it true, so the
 	// not-capable branch must render the locked toggle off regardless.
 	transcode_enabled: true,
 	transcode_capable: true,
 	auto_transcode_on_idle: false,
+	miss_media_type: 'movie',
 	max_parallel_transcodes: 2,
 	notifications_enabled: false
 };
@@ -516,6 +540,14 @@ describe('Settings Page', () => {
 			await waitFor(() => expect(screen.getByRole('checkbox', { name: /auto-rip on insert/i })).toBeInTheDocument());
 		});
 
+		it('renders the minimum title length on the Ripping tab', async () => {
+			await renderAndWait();
+			await fireEvent.click(screen.getByRole('tab', { name: 'Ripping' }));
+			const input = await screen.findByRole('spinbutton', { name: /minimum title length/i });
+			expect(input).toHaveValue(120);
+			expect(screen.getByRole('heading', { name: 'Disc titles' })).toBeInTheDocument();
+		});
+
 		it('does not render a Music tab', async () => {
 			await renderAndWait();
 			expect(screen.queryByText('Music')).not.toBeInTheDocument();
@@ -642,6 +674,42 @@ describe('Settings Page', () => {
 			});
 			// Run Check button should not be visible when collapsed
 			expect(screen.queryByText('Run Check')).not.toBeInTheDocument();
+		});
+
+		it('saves the Drives schema group and folds the saved value back into the page', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			vi.mocked(fetchSettings).mockResolvedValueOnce({
+				config: { ...mockConfig, drive_scan_interval_seconds: 30 },
+				schema: {
+					groups: [
+						...mockSchema.groups,
+						{
+							name: 'Drives',
+							fields: [
+								{
+									key: 'drive_scan_interval_seconds',
+									group: 'Drives',
+									tier: 'operator',
+									label: 'Drive scan interval (seconds)',
+									help: '',
+									type: 'int',
+									editable: true
+								}
+							]
+						}
+					]
+				},
+				infra: { RAW_ROOT: '/raw' },
+				arm_config: {},
+				transcoder_config: null
+			} as never);
+			await renderAndOpenTab('Drives');
+			const field = await screen.findByLabelText('Drive scan interval (seconds)');
+			await fireEvent.input(field, { target: { value: '45' } });
+			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ drive_scan_interval_seconds: 45 }));
+			await waitFor(() => expect(screen.getByLabelText('Drive scan interval (seconds)')).toHaveValue(45));
 		});
 
 		it('renders enrolled cards, detected/ignored lists, and maintenance buttons', async () => {
@@ -859,6 +927,39 @@ describe('Settings Page', () => {
 		});
 	});
 
+	describe('Sessions tab Defaults view', () => {
+		it('saves auto-apply as soon as its switch flips, and keeps the value across a view switch', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setTranscoderEnabled(true);
+			await renderAndOpenTab('Sessions');
+			await fireEvent.click(await screen.findByRole('tab', { name: 'Defaults' }));
+			const toggle = await screen.findByRole('switch', { name: /apply these defaults/i });
+			expect(toggle).toHaveAttribute('aria-checked', 'false');
+			await fireEvent.click(toggle);
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ auto_transcode_on_idle: true }));
+			await fireEvent.click(screen.getByRole('tab', { name: /^sessions \d/i }));
+			await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+			expect(await screen.findByRole('switch', { name: /apply these defaults/i })).toHaveAttribute(
+				'aria-checked',
+				'true'
+			);
+		});
+	});
+
+	describe('Sessions tab Defaults select', () => {
+		it('saves an enum default as soon as it changes', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setTranscoderEnabled(true);
+			await renderAndOpenTab('Sessions');
+			await fireEvent.click(await screen.findByRole('tab', { name: 'Defaults' }));
+			const select = await screen.findByRole('combobox', { name: /treat unidentified video discs as/i });
+			await fireEvent.change(select, { target: { value: 'tv' } });
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ miss_media_type: 'tv' }));
+		});
+	});
+
 	describe('Transcoding tab', () => {
 		it('keeps the Transcoding tab visible even when the deployment is not transcode-capable', async () => {
 			setTranscoderEnabled(false);
@@ -866,14 +967,19 @@ describe('Settings Page', () => {
 			expect(screen.getByRole('tab', { name: 'Transcoding' })).toBeInTheDocument();
 		});
 
-		it('capable: renders the schema-driven transcode_enabled + auto_transcode_on_idle toggles and the GPU card', async () => {
+		it('capable: opens with the supported pill and the toggle, with the GPU card after the fields', async () => {
 			setTranscoderEnabled(true);
 			await renderAndOpenTab('Transcoding');
 			await waitFor(() => {
 				expect(screen.getByRole('checkbox', { name: /enable transcoding/i })).toBeInTheDocument();
 			});
-			expect(screen.getByRole('checkbox', { name: /enable transcoding/i })).not.toBeDisabled();
-			expect(screen.getByRole('checkbox', { name: /auto-transcode on idle/i })).toBeInTheDocument();
+			const toggle = screen.getByRole('checkbox', { name: /enable transcoding/i });
+			expect(toggle).not.toBeDisabled();
+			const pill = screen.getByTestId('transcode-capability');
+			expect(pill).toHaveTextContent('Transcoding supported');
+			expect(pill.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+			// Auto-apply lives on Settings > Sessions > Defaults now.
+			expect(screen.queryByRole('checkbox', { name: /apply these defaults/i })).not.toBeInTheDocument();
 			await waitFor(() => {
 				expect(screen.getByTestId('gpus-card')).toBeInTheDocument();
 			});
@@ -883,16 +989,11 @@ describe('Settings Page', () => {
 			expect(
 				screen.getByTestId('gpus-card').compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING
 			).toBeTruthy();
-			// transcode_capable is a non-editable bool (an infra fact, not a
-			// setting) - it must render read-only, not as a clickable checkbox
-			// that silently no-ops on save.
-			expect(screen.queryByRole('checkbox', { name: /transcode capable/i })).not.toBeInTheDocument();
-			const capableField = screen.getByTestId('setting-transcode_capable');
-			expect(capableField).toHaveTextContent('Transcode capable');
-			expect(capableField).toHaveTextContent('True');
+			// transcode_capable shows as the pill, never as a field row.
+			expect(screen.queryByTestId('setting-transcode_capable')).not.toBeInTheDocument();
 		});
 
-		it('not capable: shows only a locked transcode_enabled toggle with a hint, hides auto_transcode_on_idle and the GPU card', async () => {
+		it('not capable: shows the unsupported pill and a locked transcode_enabled toggle with a hint, hides the GPU card', async () => {
 			vi.mocked(fetchGpus).mockClear();
 			setTranscoderEnabled(false);
 			await renderAndOpenTab('Transcoding');
@@ -906,7 +1007,7 @@ describe('Settings Page', () => {
 			const locked = screen.getByRole('switch', { name: 'Enable transcoding' });
 			expect(locked).toBeDisabled();
 			expect(locked).toHaveAttribute('aria-checked', 'false');
-			expect(screen.queryByRole('checkbox', { name: /auto-transcode on idle/i })).not.toBeInTheDocument();
+			expect(screen.getByTestId('transcode-capability')).toHaveTextContent('Transcoding unsupported');
 			expect(screen.queryByTestId('gpus-card')).not.toBeInTheDocument();
 			expect(fetchGpus).not.toHaveBeenCalled();
 		});
@@ -938,9 +1039,11 @@ describe('Settings Page', () => {
 			setTranscoderEnabled(true);
 			setTranscodeRuntimeEnabled(false);
 			await renderAndOpenTab('Transcoding');
-			await fireEvent.click(await screen.findByRole('checkbox', { name: /auto-transcode on idle/i }));
+			await fireEvent.input(await screen.findByRole('spinbutton', { name: /max parallel transcodes/i }), {
+				target: { value: '3' }
+			});
 			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
-			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ auto_transcode_on_idle: true }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ max_parallel_transcodes: 3 }));
 			expect(get(transcodeRuntimeEnabled)).toBe(false);
 		});
 	});

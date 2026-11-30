@@ -33,6 +33,10 @@ vi.mock('$lib/api/handbrake-schema', () => ({
 	refreshHandbrakeSchema: vi.fn()
 }));
 // The preset form's encoders store follows transcode.events; keep jsdom off a real socket.
+vi.mock('$lib/api/settings', () => ({
+	saveArmConfig: vi.fn(() => Promise.resolve({ success: true }))
+}));
+
 vi.mock('$lib/api/ws', () => ({
 	wsClient: { start: vi.fn(), subscribe: vi.fn(() => () => {}) }
 }));
@@ -43,6 +47,7 @@ import { fetchRipPresets, createRipPreset } from '$lib/api/rip-presets';
 import { fetchTranscodePresets, createTranscodePreset } from '$lib/api/transcode-presets';
 import { deleteSession, cloneSession } from '$lib/api/sessions';
 import SessionsArea from '../SessionsArea.svelte';
+import type { SettingsGroup } from '$lib/types/api.gen';
 import { setTranscoderEnabled } from '$lib/stores/config';
 
 const makeSession = (id = 's1', name = 'ses Alpha') => ({
@@ -209,6 +214,15 @@ it('clone calls cloneSession then reloads', async () => {
 	await fireEvent.click(cloneBtn);
 	await waitFor(() => expect(cloneSession).toHaveBeenCalledWith('s1', { name: 'ses Alpha (copy)' }));
 	await waitFor(() => expect(fetchSessions).toHaveBeenCalledTimes(2));
+});
+
+it('clone numbers the copy when a copy of that name already exists', async () => {
+	vi.mocked(fetchSessions).mockResolvedValue([makeSession(), makeSession('s2', 'ses Alpha (copy)')]);
+	vi.mocked(cloneSession).mockResolvedValue(makeSession('s3', 'ses Alpha (copy 2)') as any);
+	renderComponent(SessionsArea);
+	await screen.findByText('ses Alpha (copy)');
+	await fireEvent.click(screen.getAllByRole('button', { name: /clone/i })[0]);
+	await waitFor(() => expect(cloneSession).toHaveBeenCalledWith('s1', { name: 'ses Alpha (copy 2)' }));
 });
 
 it('inline rip create form opens over the builder', async () => {
@@ -405,23 +419,146 @@ describe('the page header and view switch', () => {
 			'Sessions 1',
 			'Rip presets 1',
 			'Transcode presets 1',
-			'Routing'
+			'Defaults'
 		]);
 		expect(tabs[0]).toHaveAttribute('aria-selected', 'true');
 		expect(tabs[3]).toHaveAttribute('aria-selected', 'false');
 	});
 
-	it('Routing shows the matrix, with no search, source filter or type chips', async () => {
+	it('Defaults shows the matrix, with no search, source filter or type chips', async () => {
 		renderComponent(SessionsArea);
 		await screen.findByText('ses Alpha');
 		expect(screen.getByRole('searchbox')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('tab', { name: 'Routing' }));
-		expect(screen.getByRole('tab', { name: 'Routing' })).toHaveAttribute('aria-selected', 'true');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+		expect(screen.getByRole('tab', { name: 'Defaults' })).toHaveAttribute('aria-selected', 'true');
 		expect(await screen.findByLabelText('Movie, Any disc')).toBeInTheDocument();
 		expect(fetchSessionRoutes).toHaveBeenCalled();
 		expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();
 		expect(screen.queryByLabelText('Filter by source')).not.toBeInTheDocument();
 		expect(screen.queryByRole('table', { name: 'Sessions' })).not.toBeInTheDocument();
+	});
+});
+
+describe('Defaults view auto-apply', () => {
+	const DEFAULTS = {
+		name: 'Defaults',
+		fields: [
+			{
+				key: 'auto_transcode_on_idle',
+				group: 'Defaults',
+				tier: 'operator',
+				label: 'Apply these defaults automatically after each rip',
+				help: '',
+				type: 'bool',
+				editable: true,
+				enum_values: null
+			},
+			{
+				key: 'miss_media_type',
+				group: 'Defaults',
+				tier: 'operator',
+				label: 'Treat unidentified video discs as',
+				help: 'Starts as this type.',
+				type: 'enum',
+				editable: true,
+				enum_values: ['movie', 'tv'],
+				enum_labels: { movie: 'Movie', tv: 'TV' }
+			}
+		]
+	} as SettingsGroup;
+	const LABEL = 'Apply these defaults automatically after each rip';
+
+	async function openDefaults(onsave = vi.fn()) {
+		renderComponent(SessionsArea, {
+			props: { defaultsGroup: DEFAULTS, config: { auto_transcode_on_idle: false, miss_media_type: 'movie' }, onsave }
+		});
+		await screen.findByText('ses Alpha');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+		return onsave;
+	}
+
+	afterEach(() => setTranscoderEnabled(true));
+
+	it('shows auto-apply as a switch above the matrix that reports its key and value, with no Save button', async () => {
+		setTranscoderEnabled(true);
+		const onsave = await openDefaults();
+		const toggle = await screen.findByRole('switch', { name: LABEL });
+		const cell = await screen.findByLabelText('Movie, Any disc');
+		const heading = screen.getByRole('heading', { name: 'Defaults' });
+		const lede = screen.getByText(/These are all optional/);
+		const panel = screen.getByTestId('defaults-auto-apply');
+		expect(panel).toHaveClass('panel');
+		expect(panel).toContainElement(toggle);
+		// Heading, then the auto-apply panel, then the matrix's description and the matrix.
+		expect(heading.compareDocumentPosition(panel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(panel.compareDocumentPosition(lede) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(lede.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
+		await fireEvent.click(toggle);
+		expect(onsave).toHaveBeenCalledWith('auto_transcode_on_idle', true);
+	});
+
+	it('shows an enum Defaults field as a select that saves the chosen option', async () => {
+		setTranscoderEnabled(true);
+		const onsave = await openDefaults();
+		const select = await screen.findByRole('combobox', { name: 'Treat unidentified video discs as' });
+		expect(select).toHaveValue('movie');
+		expect(
+			within(select)
+				.getAllByRole('option')
+				.map((o) => o.textContent)
+		).toEqual(['Movie', 'TV']);
+		expect(screen.getByTestId('defaults-auto-apply')).toContainElement(select);
+		await fireEvent.change(select, { target: { value: 'tv' } });
+		expect(onsave).toHaveBeenCalledWith('miss_media_type', 'tv');
+	});
+
+	it('renders an enum Defaults field with no options and no saved value as an empty select', async () => {
+		setTranscoderEnabled(true);
+		const bare = { ...DEFAULTS.fields[1], enum_values: null, enum_labels: null };
+		renderComponent(SessionsArea, {
+			props: { defaultsGroup: { ...DEFAULTS, fields: [bare] }, config: {}, onsave: vi.fn() }
+		});
+		await screen.findByText('ses Alpha');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+		const select = await screen.findByRole('combobox', { name: 'Treat unidentified video discs as' });
+		expect(within(select).queryAllByRole('option')).toHaveLength(0);
+		expect((select as HTMLSelectElement).value).toBe('');
+	});
+
+	it('falls back to the raw value for an enum option that has no label', async () => {
+		setTranscoderEnabled(true);
+		const unlabelled = { ...DEFAULTS.fields[1], enum_labels: null };
+		renderComponent(SessionsArea, {
+			props: { defaultsGroup: { ...DEFAULTS, fields: [unlabelled] }, config: {}, onsave: vi.fn() }
+		});
+		await screen.findByText('ses Alpha');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+		const select = await screen.findByRole('combobox', { name: 'Treat unidentified video discs as' });
+		expect(
+			within(select)
+				.getAllByRole('option')
+				.map((o) => o.textContent)
+		).toEqual(['movie', 'tv']);
+	});
+
+	it('hides auto-apply on a ripper-only deployment and keeps the matrix', async () => {
+		setTranscoderEnabled(false);
+		await openDefaults();
+		expect(await screen.findByLabelText('Movie, Any disc')).toBeInTheDocument();
+		expect(screen.queryByRole('switch', { name: LABEL })).not.toBeInTheDocument();
+		expect(screen.getByRole('combobox', { name: 'Treat unidentified video discs as' })).toBeInTheDocument();
+	});
+
+	it('leaves out the Defaults panel on a ripper-only deployment when auto-apply is its only field', async () => {
+		setTranscoderEnabled(false);
+		renderComponent(SessionsArea, {
+			props: { defaultsGroup: { ...DEFAULTS, fields: [DEFAULTS.fields[0]] }, config: {}, onsave: vi.fn() }
+		});
+		await screen.findByText('ses Alpha');
+		await fireEvent.click(screen.getByRole('tab', { name: 'Defaults' }));
+		expect(await screen.findByLabelText('Movie, Any disc')).toBeInTheDocument();
+		expect(screen.queryByTestId('defaults-auto-apply')).not.toBeInTheDocument();
 	});
 });
 

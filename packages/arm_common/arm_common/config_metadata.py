@@ -340,6 +340,16 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
+        key="min_title_length_seconds",
+        group="Ripping",
+        tier="operator",
+        label="Minimum title length (seconds)",
+        help="Titles shorter than this are not listed or ripped. The scan and the rip both use it, so a disc's "
+        "title list and its files always match. A session can raise it but not lower it. 0 to 3600 seconds.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="max_parallel_iso_rips",
         group="Ripping",
         tier="operator",
@@ -377,13 +387,36 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     ),
     ConfigFieldMeta(
         key="auto_transcode_on_idle",
-        group="Transcoding",
+        group="Defaults",
         tier="operator",
-        label="Auto-apply default session after rip",
-        help="When a rip completes, automatically apply the drive's default session "
-        "(queue its transcodes). An explicit per-rip session choice always applies, "
-        "and the default session still shapes the rip either way.",
+        label="Apply these defaults automatically after each rip",
+        help="When a rip completes, apply its default session (the drive's default when it fits the disc, "
+        "else the media-type route) and queue its transcodes. A session chosen for one rip always applies.",
         type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="miss_media_type",
+        group="Defaults",
+        tier="operator",
+        label="Treat unidentified video discs as",
+        help="The media type a DVD or Blu-ray that misses identification starts with. "
+        "Flip it on the review screen before you start the rip.",
+        type="enum",
+        enum_values=["movie", "tv"],
+        enum_labels={"movie": "Movie", "tv": "TV"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="miss_titles_kept",
+        group="Defaults",
+        tier="operator",
+        label="Titles kept on an unidentified disc",
+        help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
+        "(for example only the main feature).",
+        type="enum",
+        enum_values=["all", "preset"],
+        enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
         editable=True,
     ),
     # --- Notifications ---
@@ -451,7 +484,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     # cadence is being dialled in on real hardware.
     ConfigFieldMeta(
         key="drive_scan_interval_seconds",
-        group="System",
+        group="Drives",
         tier="operator",
         label="Drive scan interval (seconds)",
         help="How often the backend re-enumerates optical drives from sysfs.",
@@ -460,7 +493,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     ),
     ConfigFieldMeta(
         key="drive_detected_prune_days",
-        group="System",
+        group="Drives",
         tier="operator",
         label="Forget unseen drives after (days)",
         help="Detected-but-never-enrolled drives absent this long are dropped from the list.",

@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import PreviouslyRippedAction, RetentionPolicy
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy
 
 # MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
 # `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
@@ -110,6 +110,16 @@ class Config(SQLModel, table=True):
             server_default=PreviouslyRippedAction.HOLD.value,
         ),
     )
+    # What a DVD/Blu-ray that misses identification starts as, and which of its
+    # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.
+    miss_media_type: MissMediaType = Field(
+        default=MissMediaType.MOVIE,
+        sa_column=enum_column(MissMediaType, "miss_media_type", server_default=MissMediaType.MOVIE.value),
+    )
+    miss_titles_kept: MissTitlesKept = Field(
+        default=MissTitlesKept.ALL,
+        sa_column=enum_column(MissTitlesKept, "miss_titles_kept", server_default=MissTitlesKept.ALL.value),
+    )
     # Drive scanner. Read on every tick, so edits apply live.
     drive_scan_interval_seconds: int = Field(sa_column=Column(Integer, nullable=False, server_default="30"))
     # Dispatcher parallelism cap - operator config (Settings > Transcoding).
@@ -120,6 +130,13 @@ class Config(SQLModel, table=True):
     # ISO-source ripping (ephemeral per-ISO virtual drives, docs/developers/
     # architecture/10-iso-source-ripping.md): how many ISO rips may run at once.
     max_parallel_iso_rips: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
+    # Shortest title (seconds) the scan lists and the rip writes (Settings >
+    # Ripping). A new row gets 120; NULL only on a row that predates the
+    # column, which the config seeder fills once from the ripper min-length
+    # env value. After that this column is authoritative.
+    min_title_length_seconds: int | None = Field(
+        default=120, sa_column=Column(Integer, nullable=True, server_default="120")
+    )
     # Runtime transcode switch (Settings > Transcoding). NULL means the row
     # predates the column; every reader treats NULL as enabled and the config
     # seeder backfills it to true on the next boot. Encode-task creation and
