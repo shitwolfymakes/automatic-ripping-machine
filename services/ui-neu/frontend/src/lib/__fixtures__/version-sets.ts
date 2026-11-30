@@ -1,4 +1,5 @@
 import type { JobDetailView, TitlesReadView, TrackView } from '$lib/types/api.gen';
+import { createDecision } from '$lib/__fixtures__/job';
 import { createJob, createTrack } from './job';
 
 const GB = 1_000_000_000;
@@ -89,5 +90,5 @@ export function bladeRunnerDetail(titles: TitlesReadView = { state: 'ready' }): 
 		title: 'Feature Title',
 		year: 2017
 	});
-	return { job, tracks: bladeRunnerTracks(), fingerprints: [], titles_read: titles };
+	return { job, tracks: bladeRunnerTracks(), fingerprints: [], titles_read: titles, decision: createDecision() };
 }

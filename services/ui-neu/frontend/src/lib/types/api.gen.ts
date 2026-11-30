@@ -33,6 +33,22 @@ export type AcceptIdentityRequest = {
 };
 
 /**
+ * AfterRipView
+ *
+ * Whether rip-complete may queue the session unattended; `held_back` says why not.
+ */
+export type AfterRipView = {
+    /**
+     * Auto
+     */
+    auto: boolean;
+    /**
+     * Held Back
+     */
+    held_back: string | null;
+};
+
+/**
  * ApplySessionRequest
  */
 export type ApplySessionRequest = {
@@ -87,6 +103,27 @@ export type AppriseChannelConfig = {
     fields?: {
         [key: string]: string | number | number | boolean;
     } | null;
+};
+
+/**
+ * AutomaticDecisionView
+ *
+ * What routing alone gives (the pick ignored): the session panel's Automatic row.
+ */
+export type AutomaticDecisionView = {
+    /**
+     * Id
+     */
+    id: string | null;
+    /**
+     * Name
+     */
+    name: string | null;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
 };
 
 /**
@@ -1090,6 +1127,16 @@ export type ContainerView = {
      * Env
      */
     env: Array<ContainerEnvView>;
+};
+
+/**
+ * DecisionWarning
+ */
+export type DecisionWarning = {
+    /**
+     * Code
+     */
+    code: 'needs_bluray' | 'no_session';
 };
 
 /**
@@ -3053,6 +3100,25 @@ export type JobCompleteRequest = {
 };
 
 /**
+ * JobDecisionView
+ *
+ * What governs the job's rip and what follows it, derived from its routed session.
+ */
+export type JobDecisionView = {
+    session: SessionDecisionView | null;
+    automatic: AutomaticDecisionView;
+    routing_media_type: MediaType | null;
+    disc_type: DiscType;
+    rip_preset: RipPresetDecisionView | null;
+    transcode_preset: TranscodePresetDecisionView | null;
+    after_rip: AfterRipView;
+    /**
+     * Warnings
+     */
+    warnings: Array<DecisionWarning>;
+};
+
+/**
  * JobDetailView
  */
 export type JobDetailView = {
@@ -3067,6 +3133,7 @@ export type JobDetailView = {
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
     titles_read?: TitlesReadView;
+    decision: JobDecisionView;
 };
 
 /**
@@ -5025,6 +5092,33 @@ export type RipPresetCreateRequest = {
 };
 
 /**
+ * RipPresetDecisionView
+ */
+export type RipPresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    reason: RipPresetReason;
+    track_selection: TrackSelection;
+    output_mode: OutputMode;
+    identification_mode: IdentificationMode;
+    /**
+     * Min Length Seconds
+     */
+    min_length_seconds: number | null;
+};
+
+/**
+ * RipPresetReason
+ */
+export type RipPresetReason = 'session' | 'disc_type_default';
+
+/**
  * RipPresetUpdateRequest
  */
 export type RipPresetUpdateRequest = {
@@ -5517,6 +5611,46 @@ export type SessionCreateRequest = {
         [key: string]: unknown;
     } | null;
 };
+
+/**
+ * SessionDecisionView
+ *
+ * The session routing chose for a job, the rung that chose it and the rungs it passed over.
+ */
+export type SessionDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    media_type: MediaType;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
+    /**
+     * Is Builtin
+     */
+    is_builtin: boolean;
+};
+
+/**
+ * SessionNote
+ *
+ * Why a routing rung was passed over.
+ */
+export type SessionNote = 'no_drive_default' | 'virtual_drive' | 'drive_default_incompatible' | 'drive_default_missing' | 'media_type_unknown' | 'no_route';
+
+/**
+ * SessionReason
+ *
+ * The routing rung that produced a job's session.
+ */
+export type SessionReason = 'picked' | 'drive_default' | 'route' | 'route_any_disc' | 'none';
 
 /**
  * SessionRouteUpsert
@@ -6748,6 +6882,26 @@ export type TranscodePresetCreateRequest = {
 };
 
 /**
+ * TranscodePresetDecisionView
+ */
+export type TranscodePresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    tool: TranscodeTool;
+    container: ContainerFormat;
+    /**
+     * Passthrough
+     */
+    passthrough: boolean;
+};
+
+/**
  * TranscodePresetUpdateRequest
  */
 export type TranscodePresetUpdateRequest = {
@@ -7162,6 +7316,7 @@ export type JobDetailViewWritable = {
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
     titles_read?: TitlesReadView;
+    decision: JobDecisionView;
 };
 
 /**
