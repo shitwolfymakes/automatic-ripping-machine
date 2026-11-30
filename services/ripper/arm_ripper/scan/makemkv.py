@@ -344,9 +344,10 @@ def _failure_of(run: _InfoRun) -> MakemkvScanFailed | None:
         return _failed(ScanFailureReason.MAKEMKV_EXPIRED, _EXPIRED_DETAIL, watch)
     if watch.scan_complete:
         return None
-    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR:
-        # Unlike the other reasons this fails the scan however it ended: a disc the drive cannot read lists no
-        # titles whether makemkvcon exits 0 or prints TCOUNT:0, and that is no empty disc.
+    if watch.reason is ScanFailureReason.DRIVE_READ_ERROR and not (watch.titles_seen and run.returncode == 0):
+        # Unlike the other reasons this fails a scan that exited 0 or printed TCOUNT:0: a disc the drive cannot
+        # read lists no titles either way, and that is no empty disc. A clean exit that listed titles is a disc
+        # with a few bad sectors, still rippable.
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
     if watch.reason and (watch.tcount_zero or watch.timed_out or run.returncode != 0):
         return _failed(watch.reason, f"makemkvcon reported {watch.reason.value}", watch)
