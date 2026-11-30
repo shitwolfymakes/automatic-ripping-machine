@@ -127,6 +127,12 @@ async def rip_all(
     await _fail_unsupported(_effective_disc_type(disc_type, tracks), tracks, on_track_done)
 
 
+def skips_settled_titles(disc_type: DiscType, tracks: list[TrackView]) -> bool:
+    """Whether the disc's rip honours `skip_track_ids` (the DVD / BD title rip); the CD, data and backup rips read
+    the whole disc again."""
+    return _rip_route(disc_type, tracks) == _ROUTE_OPTICAL
+
+
 def rip_tool(disc_type: DiscType, tracks: list[TrackView]) -> str:
     """The tool `rip_all` runs for this disc: `makemkv`, `abcde`, `dd`, or `NO_RIP_TOOL` for a disc it cannot rip."""
     return _TOOL_BY_ROUTE[_rip_route(disc_type, tracks)]
