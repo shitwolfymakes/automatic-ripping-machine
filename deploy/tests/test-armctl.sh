@@ -281,8 +281,8 @@ check "staging: a chosen folder is the host path" "/mnt/nas/s" \
     "$(RAW_PATH=/mnt/r; STAGING_PATH=/mnt/nas/s; staging_host_path)"
 RAW_PATH="${ARM_DIR}/raw"; STAGING_PATH=""
 ( prepare_storage "${RAW_PATH}"; prepare_staging )
-check "staging: the default folder inside raw is created for this user" "yes" \
-    "$( [[ -d "${RAW_PATH}/.staging" && -O "${RAW_PATH}/.staging" ]] && echo yes || echo no )"
+check "staging: the default folder inside raw is left to the backend" "no" \
+    "$( [[ -e "${RAW_PATH}/.staging" ]] && echo yes || echo no )"
 STAGING_PATH="${TMPROOT}/staging-nas/s"
 ( prepare_staging )
 check "staging: a chosen folder is created" "yes" "$( [[ -d "${STAGING_PATH}" ]] && echo yes || echo no )"

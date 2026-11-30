@@ -600,6 +600,17 @@ async def cancel_job_staging(job_id: str) -> None:
         await _active_stager.cancel_job(job_id)
 
 
+def ensure_staging_root(settings: Settings) -> None:
+    """Create the staging folder before a transcoder or GPU probe binds it.
+
+    Docker creates a missing bind source as root, and the stager could not write into that folder."""
+    root = staging_root(settings)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("staging folder not created path=%s: %s", root, exc)
+
+
 def wake_active_stager() -> None:
     """Tell the running stager that work was queued; a no-op when none runs."""
     if _active_stager is not None:
