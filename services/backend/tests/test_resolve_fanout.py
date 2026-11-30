@@ -714,25 +714,35 @@ def test_resolve_ripped_placeholder_promotes_to_ripped_and_runs_after_rip(signin
 
 
 @pytest.mark.parametrize("job_status", [JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL])
-@pytest.mark.parametrize(("flags", "expect_after_rip"), [({"unidentified": True}, True), ({}, False)])
+@pytest.mark.parametrize(
+    ("disc_type", "flags", "expect_after_rip"),
+    [
+        (DiscType.DVD, {"unidentified": True}, True),
+        (DiscType.DVD, {}, False),
+        (DiscType.CD, {"unidentified": True}, False),
+    ],
+)
 def test_resolve_unidentified_ripped_job_runs_after_rip(
     signing_key: bytes,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     job_status: JobStatus,
+    disc_type: DiscType,
     flags: dict,
     expect_after_rip: bool,
 ) -> None:
-    """Identifying a ripped disc that was still unidentified clears the flag
-    and runs the after-rip step once, so auto-apply (which waited on the
+    """Identifying a ripped video disc that was still unidentified clears the
+    flag and runs the after-rip step once, so auto-apply (which waited on the
     flag) can now queue the routed session under the right name. An
-    identified rip already had its after-rip step at rip-complete."""
+    identified rip, or an unidentified CD's (applied at once), already had
+    its after-rip step at rip-complete."""
     import arm_backend.identity.resolve_service as resolve_service
 
     db = FakeSession()
     hub = _CapturingHub()
     _seed(db, job_status=job_status)
     db.rows["jobs"][0].metadata_json = {"flags": flags}
+    db.rows["jobs"][0].disc_type = disc_type
     calls: list[str] = []
 
     async def fake_after_rip(_session, job, _hub):  # type: ignore[no-untyped-def]
@@ -756,6 +766,70 @@ def test_resolve_unidentified_ripped_job_runs_after_rip(
     assert r.json()["job"]["status"] == job_status.value
     assert r.json()["job"]["metadata_json"]["flags"]["unidentified"] is False
     assert calls == (["after_rip"] if expect_after_rip else ["fan_out"])
+
+
+# --- A CD resolve identifies it whatever it sends ---------------------------
+#
+# The dashboard card's Start rip sends a title-only resolve for a CD still
+# parked for identity: it identifies the CD and wakes the ripper.
+
+_CD_SCAN = {"disc_type": "cd", "titles": [{"index": 1, "duration_seconds": 60}, {"index": 2, "duration_seconds": 61}]}
+
+
+def _seed_cd(db: FakeSession, status: JobStatus, flags: dict[str, bool] | None = None) -> Job:
+    _seed(db, job_status=status, job_title="AUDIO_CD")
+    job: Job = db.rows["jobs"][0]
+    job.disc_type = DiscType.CD
+    job.metadata_json = {"scan_result": _CD_SCAN, "flags": flags or {}}
+    return job
+
+
+def _resolve(client: TestClient, token: str, body: dict[str, object]) -> dict[str, object]:
+    r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    return r.json()["job"]
+
+
+def _identify_events(hub: _CapturingHub) -> list[object]:
+    return [e["event_type"] for e in hub.events if e["event_type"] in ("identify.resolved", "rip.identify_resolved")]
+
+
+def test_title_only_resolve_identifies_a_parked_cd(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    hub = _CapturingHub()
+    _seed_cd(db, JobStatus.AWAITING_USER_ID)
+    app, token = _make_app(signing_key, db, tmp_path, hub)
+    body = {"title": "AUDIO_CD", "year": None, "disc_number": None, "disc_total": None}
+    with TestClient(app) as client:
+        job = _resolve(client, token, body)
+    assert job["status"] == "identified"
+    assert _identify_events(hub) == ["identify.resolved", "rip.identify_resolved"]
+
+
+def test_match_cd_panel_resolve_with_the_whole_release_identifies_at_once(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    hub = _CapturingHub()
+    _seed_cd(db, JobStatus.AWAITING_USER_ID)
+    app, token = _make_app(signing_key, db, tmp_path, hub)
+    body = {
+        "title": "Two Windows",
+        "year": 2017,
+        "disc_number": None,
+        "disc_total": None,
+        "music": {
+            "artist": "Lali",
+            "album": "Two Windows",
+            "tracks": [
+                {"position": 1, "title": "A", "length_ms": 60000, "disc_number": 1},
+                {"position": 2, "title": "B", "length_ms": 61000, "disc_number": 1},
+            ],
+        },
+    }
+    with TestClient(app) as client:
+        job = _resolve(client, token, body)
+    assert job["status"] == "identified"
+    assert job["metadata_json"]["music"]["album"] == "Two Windows"
+    assert _identify_events(hub) == ["identify.resolved", "rip.identify_resolved"]
 
 
 @pytest.mark.parametrize(
