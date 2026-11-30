@@ -55,6 +55,30 @@ printf 'stale' >"${vol}/sdf.bin"
 seed_makemkv_sdf "${seed}" "${vol}"
 [[ "$(<"${vol}/sdf.bin")" == "new-seed" ]] || fail "missing sentinel must re-seed"
 
+# --- case 5: the seed replaces sdf.bin atomically (a reader holding the old
+# file keeps its content) and leaves it readable ---
+ln "${vol}/sdf.bin" "${tmp}/held"
+touch -d '2027-01-01' "${seed}/.sdf_refreshed"
+printf 'newer-seed' >"${seed}/sdf.bin"
+seed_makemkv_sdf "${seed}" "${vol}"
+[[ "$(<"${vol}/sdf.bin")" == "newer-seed" ]] || fail "newer seed not applied atomically"
+[[ "$(<"${tmp}/held")" == "new-seed" ]] || fail "sdf.bin rewritten in place"
+[[ "$(stat -c %a "${vol}/sdf.bin")" == "644" ]] || fail "seeded sdf.bin not 0644"
+compgen -G "${vol}/*.??????" >/dev/null && fail "temp file left behind"
+compgen -G "${vol}/.sdf_refreshed.??????" >/dev/null && fail "sentinel temp file left behind"
+
+# --- case 6: planted symlinks are replaced, never followed ---
+printf 'victim' >"${tmp}/victim"
+touch -d '2020-01-01' "${tmp}/victim-sentinel"
+rm "${vol}/sdf.bin" "${vol}/.sdf_refreshed"
+ln -s "${tmp}/victim" "${vol}/sdf.bin"
+ln -s "${tmp}/victim-sentinel" "${vol}/.sdf_refreshed"
+seed_makemkv_sdf "${seed}" "${vol}"
+[[ "$(<"${tmp}/victim")" == "victim" ]] || fail "seed wrote through an sdf.bin symlink"
+[[ -L "${vol}/sdf.bin" || -L "${vol}/.sdf_refreshed" ]] && fail "symlink not replaced"
+[[ "$(<"${vol}/sdf.bin")" == "newer-seed" ]] || fail "symlinked sdf.bin not reseeded"
+[[ "${tmp}/victim-sentinel" -nt "${tmp}/held" ]] && fail "seed touched through a sentinel symlink"
+
 # --- prepare_makemkv_dir: creates, seeds-independent, chowns recursively ---
 rm -rf "${home}"
 mkdir -p "${home}"
