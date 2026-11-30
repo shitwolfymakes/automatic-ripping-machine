@@ -12,7 +12,9 @@ function blockStorage() {
 
 afterEach(() => {
 	vi.restoreAllMocks();
+	vi.unstubAllGlobals();
 	localStorage.clear();
+	sessionStorage.clear();
 });
 
 describe('safe storage with localStorage available', () => {
@@ -79,5 +81,35 @@ describe('safe storage when writes fail but reads still work', () => {
 		setToken('new-token');
 		expect(getToken()).toBe('new-token');
 		clearToken();
+	});
+});
+
+describe('safe storage on sessionStorage', () => {
+	function throwingSessionStorage() {
+		const blocked = () => {
+			throw new DOMException('blocked', 'SecurityError');
+		};
+		vi.stubGlobal('sessionStorage', { getItem: blocked, setItem: blocked, removeItem: blocked });
+	}
+
+	it('writes, reads and removes through sessionStorage, leaving localStorage alone', () => {
+		writeStorage('k', 'v', 'session');
+		expect(sessionStorage.getItem('k')).toBe('v');
+		expect(localStorage.getItem('k')).toBeNull();
+		expect(readStorage('k', 'session')).toBe('v');
+		removeStorage('k', 'session');
+		expect(sessionStorage.getItem('k')).toBeNull();
+		expect(readStorage('k', 'session')).toBeNull();
+	});
+
+	it('keeps a value in memory when every sessionStorage method throws', () => {
+		throwingSessionStorage();
+		expect(readStorage('k', 'session')).toBeNull();
+		writeStorage('k', 'v', 'session');
+		expect(readStorage('k', 'session')).toBe('v');
+		// the in-memory copy belongs to sessionStorage only
+		expect(readStorage('k')).toBeNull();
+		removeStorage('k', 'session');
+		expect(readStorage('k', 'session')).toBeNull();
 	});
 });
