@@ -5,6 +5,7 @@ Functions that need to be called from anywhere in the service should go here.
 
 import logging
 import os
+from datetime import UTC, datetime
 
 from arm_backend.config import settings
 
@@ -32,3 +33,9 @@ def ensure_roots(roots: dict[str, str]) -> None:
             os.makedirs(path, exist_ok=True)
         except OSError as exc:
             logger.warning("cannot create %s (%s): %s", name, path, exc)
+
+
+def as_utc(moment: datetime) -> datetime:
+    """`moment` as an aware datetime. SQLite hands back naive datetimes; a
+    naive one is UTC."""
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)

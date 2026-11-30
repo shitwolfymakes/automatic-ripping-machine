@@ -2022,21 +2022,22 @@ def test_rip_start_countdown_release_keeps_the_unidentified_flag() -> None:
     assert flag_is_set(db.rows["jobs"][0].metadata_json, "unidentified")
 
 
-def test_rip_start_existing_tracks_preserves_started_at() -> None:
-    """The transition keeps an already-set started_at (covers the started_at-not-
-    None branch) rather than overwriting it."""
+def test_rip_start_existing_tracks_restamps_started_at() -> None:
+    """A ripper starting a rip on a RIPPING job (a restarted ripper re-acquiring
+    it) stamps started_at with the new attempt's start."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
-    job = _job(status=JobStatus.AWAITING_REVIEW)
-    stamped = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    job.started_at = stamped
+    job = _job(status=JobStatus.RIPPING)
+    earlier = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    job.started_at = earlier
     db.rows["jobs"] = [job]
-    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.IN_PROGRESS)]
     with TestClient(_make_app(db)) as client:
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert db.rows["jobs"][0].status == JobStatus.RIPPING
-    assert db.rows["jobs"][0].started_at == stamped  # preserved, not overwritten
+    started = db.rows["jobs"][0].started_at
+    assert started is not None and started > earlier
 
 
 def test_rip_start_awaiting_review_no_tracks_selects_and_rips() -> None:
@@ -2372,9 +2373,34 @@ def test_update_track_failed_without_last_error() -> None:
     assert r.json()["status"] == "failed"
 
 
-def test_update_track_bad_to_done_409() -> None:
+def test_update_track_queued_to_done_accepted_for_ripping_job() -> None:
+    """A track the backend reset to queued (restart recovery) while its ripper
+    kept ripping: the ripper's done report is accepted, not 409."""
+    db = FakeSession()
+    hub = _Hub()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED), hub=hub)
+    body = {"status": "done", "output_path": "/m/a.mkv", "size_bytes": 99}
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json=body, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["status"] == "done"
+    assert r.json()["output_path"] == "/m/a.mkv"
+    assert any(e["event_type"] == "track.completed" for e in hub.events)
+
+
+def test_update_track_queued_to_done_409_when_job_not_ripping() -> None:
     db = FakeSession()
     app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPED)]
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 409
+    assert "queued -> done" in r.json()["detail"]
+
+
+def test_update_track_done_to_done_409() -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.DONE))
     with TestClient(app) as client:
         r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
     assert r.status_code == 409
@@ -2448,9 +2474,18 @@ def test_update_track_in_progress_logs_no_track_event(job_log: LineCapture) -> N
     assert job_log.lines(event="track.failed") == []
 
 
-def test_update_track_bad_to_failed_409() -> None:
+def test_update_track_queued_to_failed_accepted_for_ripping_job() -> None:
     db = FakeSession()
     app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "failed"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["status"] == "failed"
+
+
+def test_update_track_done_to_failed_409() -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.DONE))
     with TestClient(app) as client:
         r = client.patch("/api/ripper/tracks/trk_1", json={"status": "failed"}, headers=_OWNER_HEADERS)
     assert r.status_code == 409
