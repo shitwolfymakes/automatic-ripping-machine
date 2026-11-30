@@ -273,15 +273,18 @@ async def test_sweep_skipping_every_job_commits_nothing() -> None:
 
 
 @pytest.mark.asyncio
-async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began() -> None:
+async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began(tmp_path: Path) -> None:
     """The host rebooted mid-rip and docker restarted the ripper, whose boot
     probe gave up without resuming (disc not ready). The reconcile adopts the
     running container, but it started after the rip began, so the job is a
-    crashed rip: every track, DONE included, goes back to queued."""
+    crashed rip: the unfinished track goes back to queued, and a DONE track
+    whose file is intact stays DONE."""
     db = FakeSession()
     job = _make_job()
     db.rows["jobs"] = [job]
     done = _make_track(track_id="trk_done", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    done.output_path = _finished_file(tmp_path, "title_t00.mkv", 8)
+    done.size_bytes = 8
     ripping = _make_track(track_id="trk_rip", job_id=job.id, status=TrackStatus.IN_PROGRESS, attempts=1)
     db.rows["tracks"] = [done, ripping]
 
@@ -289,6 +292,6 @@ async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began()
 
     assert swept == 1
     assert job.resumed_from_crash is True
-    assert done.status == TrackStatus.QUEUED
+    assert done.status == TrackStatus.DONE
     assert ripping.status == TrackStatus.QUEUED
     assert db.committed == 1
