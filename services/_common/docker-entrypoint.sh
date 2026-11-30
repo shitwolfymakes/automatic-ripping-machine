@@ -249,7 +249,7 @@ private_tls_key() {
     fi
 }
 
-# Ripper-only: the persisted ~/.MakeMKV volume (arm-makemkv) outlives the
+# Ripper-only: the persisted ~/.MakeMKV volume (armv3_arm-makemkv) outlives the
 # container, so after a PUID/PGID change its files still belong to the old UID.
 # Recursive chown (a few small files) at every start fixes that; the home dir
 # itself is chowned non-recursively. Defined above the SOURCE_ONLY seam so
