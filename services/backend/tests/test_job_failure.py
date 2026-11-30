@@ -70,6 +70,11 @@ def test_failure_texts_differ_per_reason() -> None:
     assert len(texts) == len(ScanFailureReason)
 
 
+def test_a_drive_read_error_tells_the_operator_to_clean_the_disc_and_insert_it_again() -> None:
+    text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.DRIVE_READ_ERROR, detail="d"))
+    assert text == ("The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again.")
+
+
 def test_failure_text_names_no_ip_address_for_an_unknown_key() -> None:
     text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d"))
     assert "volume key is unknown" in text

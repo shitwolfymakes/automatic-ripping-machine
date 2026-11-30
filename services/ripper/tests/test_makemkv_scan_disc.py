@@ -351,3 +351,40 @@ async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch:
         await scan_disc("/dev/sr0", 120)
 
     assert excinfo.value.disc_type is None
+
+
+_MEDIUM_ERROR = (
+    b"MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR' occurred while reading "
+    b'\'/dev/sr0\' at offset \'1234\'","fmt","a","/dev/sr0","1234"\n'
+)
+
+
+@pytest.mark.parametrize("tail", [b"TCOUNT:0\n", b""])
+async def test_medium_errors_with_no_titles_are_a_drive_read_error(
+    monkeypatch: pytest.MonkeyPatch, tail: bytes
+) -> None:
+    """The drive's read errors fail the scan with their own reason even when makemkvcon prints TCOUNT:0 or exits 0."""
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    _spawn(monkeypatch, _Proc(_Stream(_MEDIUM_ERROR + tail), returncode=0))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert any("MEDIUM ERROR" in line for line in excinfo.value.tail)
+
+
+async def test_a_plain_tcount_zero_is_still_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    _run_ok(monkeypatch, b"TCOUNT:0\n", DiscProbe(crc64=None))
+
+    assert (await scan_disc("/dev/sr0", 120)).titles == []
+
+
+async def test_a_medium_error_text_under_another_code_is_a_drive_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:1005,0,1,"Scsi error - MEDIUM ERROR"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
