@@ -58,12 +58,13 @@ class _Ending(enum.Enum):
 
 async def _wait_until_settled(proc: asyncio.subprocess.Process, state: ParserState, watch: RunWatch) -> None:
     """Return once the run has said it is complete, its output has been quiet for the grace period and its files are
-    provably closed. A run that reported a failed title never settles: it is left to exit."""
+    provably closed. A run that reports a failed title never settles, even when the report comes after the save
+    reached 100 %: it is left to exit."""
     await state.completed.wait()
-    if state.copy_complete is not None and state.copy_complete.failed:
-        await asyncio.Event().wait()
-    saved = state.copy_complete.saved if state.copy_complete is not None else None
     while True:
+        if state.copy_complete is not None and state.copy_complete.failed:
+            await asyncio.Event().wait()
+        saved = state.copy_complete.saved if state.copy_complete is not None else None
         assert state.last_line_at is not None  # `completed` is only set by a line
         quiet_for = state.clock() - state.last_line_at
         if quiet_for < COMPLETION_GRACE_SECONDS:
@@ -145,7 +146,7 @@ def _log_run_end(
 async def _exit_error(proc: asyncio.subprocess.Process, state: ParserState, *, ended_early: bool = False) -> str | None:
     """The error text for a makemkvcon run that wasn't stopped: the expired-binary refusal, or the end of stderr on a
     non-zero exit; None for a clean exit, and for a run we ended ourselves once it was complete, whose signal exit is no
-    failure.
+    failure unless the run also reported a failed title.
     """
     if state.binary_expired:
         return compose_error(
@@ -155,7 +156,8 @@ async def _exit_error(proc: asyncio.subprocess.Process, state: ParserState, *, e
             "See docs/user/MakeMKV-Ripper.md § Failure modes.",
             state.diagnostics,
         )
-    if proc.returncode != 0 and not ended_early:
+    reported_failure = state.copy_complete is not None and state.copy_complete.failed > 0
+    if proc.returncode != 0 and (reported_failure or not ended_early):
         stderr = b""
         if proc.stderr is not None:
             stderr = await proc.stderr.read()
