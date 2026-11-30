@@ -213,9 +213,9 @@ describe('labels', () => {
 });
 
 describe('versionSummary and ticks', () => {
-	it('names the one kept version with its length and size', () => {
+	it('names the one kept version by its number', () => {
 		const set = setOf(threeVersions());
-		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3 (Angle 1, 3D) 2h 43m 27s, ~37.3 GB');
+		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3');
 	});
 	it('names how many are kept when more than one is', () => {
 		const tracks = threeVersions();
