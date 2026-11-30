@@ -101,7 +101,7 @@ async def test_reset_keeps_a_done_track_whose_file_is_at_its_recorded_size(tmp_p
     done.size_bytes = 16
     db.rows["tracks"] = [done]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 0
     assert done.status == TrackStatus.DONE
@@ -119,7 +119,7 @@ async def test_reset_requeues_a_done_track_whose_file_is_short(tmp_path: Path) -
     done.size_bytes = 16
     db.rows["tracks"] = [done]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 1
     assert done.status == TrackStatus.QUEUED
@@ -153,7 +153,7 @@ async def test_reset_requeues_failed_tracks() -> None:
     queued = _make_track(track_id="trk_3", job_id=job.id, status=TrackStatus.QUEUED, attempts=0)
     db.rows["tracks"] = [failed, queued]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 1
     assert failed.status == TrackStatus.QUEUED
@@ -305,7 +305,7 @@ async def test_reset_leaves_a_skipped_track_skipped() -> None:
     track = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.SKIPPED, attempts=1)
     db.rows["tracks"] = [track]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 0
     assert track.status == TrackStatus.SKIPPED
