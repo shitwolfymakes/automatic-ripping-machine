@@ -100,30 +100,35 @@ describe('ActiveJobRow branches', () => {
 		});
 	});
 
-	describe('stage text in the expanded Progress cell', () => {
+	describe('stage text under the progress bar', () => {
+		const stageLine = () => screen.queryByTestId('job-active-row-stage');
+
 		it.each([
 			['scratch-to-media', 'Copying to shared storage'],
 			['work-to-completed', 'Moving to completed'],
 			['some-other-stage', 'some-other-stage']
-		])('shows %s as "%s"', async (stage, text) => {
+		])('shows %s as "%s"', (stage, text) => {
 			live.value = { rip: { phase: stage }, transcode: null };
 			renderComponent(ActiveJobRow, { props: { job: createJob() } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent(text);
+			expect(stageLine()).toHaveTextContent(text);
 		});
 
-		it('shows a dash when there is no stage', async () => {
+		it('shows no stage line when there is no stage', () => {
 			renderComponent(ActiveJobRow, { props: { job: createJob() } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent('-');
+			expect(stageLine()).not.toBeInTheDocument();
 		});
 
-		it('shows a dash for a stage while the job is not in progress', async () => {
+		it('shows no stage line while the job is not in progress', () => {
 			live.value = { rip: { phase: 'scratch-to-media' }, transcode: null };
 			renderComponent(ActiveJobRow, { props: { job: createJob({ status: 'failed' }) } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent('-');
+			expect(stageLine()).not.toBeInTheDocument();
 			expect(screen.queryByText('Copying to shared storage')).not.toBeInTheDocument();
+		});
+
+		it('has no Progress row in the expanded details', async () => {
+			renderComponent(ActiveJobRow, { props: { job: createJob() } });
+			await expand();
+			expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
 		});
 	});
 
@@ -211,7 +216,7 @@ describe('ActiveJobRow branches', () => {
 	});
 
 	describe('expanded table', () => {
-		it('shows dashes for no disc type, no year, no tracks and no stage', async () => {
+		it('shows dashes for no disc type, no year and no tracks', async () => {
 			renderComponent(ActiveJobRow, {
 				props: { job: createJob({ disc_type: undefined, year: null, title: null }) }
 			});
@@ -220,7 +225,6 @@ describe('ActiveJobRow branches', () => {
 			expect(detailValue('Disc')).toHaveTextContent('-');
 			expect(detailValue('Year')).toHaveTextContent('-');
 			expect(detailValue('Tracks')).toHaveTextContent('-');
-			expect(detailValue('Progress')).toHaveTextContent('-');
 		});
 
 		it('shows the disc label, year and counts when set', async () => {

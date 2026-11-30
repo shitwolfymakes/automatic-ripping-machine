@@ -105,6 +105,7 @@
 	     one does not. -->
 	{@const active = isInProgress(job)}
 	{@const sample = progressSample(job, live)}
+	{@const stageWords = ripStageWords(live.rip?.phase ?? null)}
 	{@const ripped = job.rip_progress?.tracks_done ?? 0}
 	{@const total = job.rip_progress?.tracks_total ?? 0}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -237,20 +238,16 @@
 						<div class="job-active-row-indeterminate-fill" style:--jt-progress-color={accentVar}></div>
 					</div>
 				{/if}
+				{#if stageWords}
+					<p class="job-active-row-stage" data-testid="job-active-row-stage">{stageWords}</p>
+				{/if}
 			</div>
 		{/if}
 
 		<!-- Expanded detail -->
 		{#if expanded}
 			<div transition:slide={{ duration: 200 }} class="job-active-row-expanded">
-				<ActiveJobRowDetails
-					{job}
-					{typeConfig}
-					{active}
-					stageWords={ripStageWords(live.rip?.phase ?? null)}
-					{sample}
-					colorVar={accentVar}
-				/>
+				<ActiveJobRowDetails {job} {typeConfig} />
 			</div>
 		{/if}
 	</div>
@@ -359,6 +356,11 @@
 		margin-top: 0.5rem;
 		border-top: 1px solid var(--color-border);
 		padding: 0.625rem 1rem;
+	}
+	.job-active-row-stage {
+		margin-top: 0.25rem;
+		font-size: 0.8125rem;
+		color: var(--color-text-muted);
 	}
 	.job-active-row-expanded {
 		border-top: 1px solid var(--color-border);
