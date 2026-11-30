@@ -37,7 +37,7 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
-from arm_backend.staging import release_if_settled, unlink_staged_copy
+from arm_backend.staging import release_if_settled, unlink_staged_copies
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
@@ -312,13 +312,13 @@ class _PassthroughRun:
         event_type, payload_extra = await self._record_terminal(fresh_task, size, error)
         await self._announce_terminal(event_type, payload_extra)
         outcome = await self._settle_application()
-        released = await release_if_settled(self._db, self._source_track_id) if error is None else None
+        released = await release_if_settled(self._db, self._source_track_id)
         # Commit the terminal state (+ any aggregate transition) as its own
         # transaction, separate from the claim commit above.
         await self._db.commit()
         await self._log_terminal(fresh_task, size, error, previous_pct)
         await self._log_settled(outcome)
-        unlink_staged_copy(released)
+        unlink_staged_copies(released)
         return error is None
 
     async def _settle_application(self) -> AggregateOutcome | None:
