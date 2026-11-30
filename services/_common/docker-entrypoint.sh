@@ -23,7 +23,7 @@ if ! declare -p MOUNT_TEST >/dev/null 2>&1; then
 fi
 
 # RO_TEST answers "is $d mounted read-only?" (e.g. the transcode dispatcher
-# mounts /raw ro on purpose — transcoders only read rips). `test -w` on an ro
+# mounts /staging ro on purpose — transcoders only read staged rips). `test -w` on an ro
 # mount is always false, so gating write-ability there would crash-loop every
 # transcoder. Reads /proc/self/mounts directly (no findmnt dependency — slim
 # images may not ship util-linux's findmnt). Array + declare-p seam so the
@@ -65,7 +65,7 @@ require_writable() {
     [[ -d "$d" ]] || return 0                    # absent -> not mounted here -> skip
     "${MOUNT_TEST[@]}" "$d" || return 0          # present but not a mount -> incidental image dir -> skip
 
-    # A read-only mount (e.g. /raw in a transcoder) can never satisfy a write
+    # A read-only mount (e.g. /staging in a transcoder) can never satisfy a write
     # test by design — gate readability instead, since that is the equivalent
     # ownership/uid check for a mount the service only ever reads.
     if "${RO_TEST[@]}" "$d"; then
@@ -352,7 +352,7 @@ if [[ -S /var/run/docker.sock ]]; then
     fi
 fi
 
-for d in /logs /raw /media /data; do
+for d in /logs /raw /media /staging /data; do
     require_writable "$d" || exit 1
 done
 

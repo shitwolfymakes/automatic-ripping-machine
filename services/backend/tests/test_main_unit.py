@@ -637,6 +637,7 @@ def _stub_boot_except_ripper_and_crash_sweep(
         "_start_thediscdb",
         "_start_release_check",
         "_start_transcode_dispatcher",
+        "_start_stager",
         "_start_notifications",
         "_start_log_tailer",
         "_start_drive_scanner",

@@ -37,6 +37,7 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
+from arm_backend.staging import release_if_settled, unlink_staged_copies
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
@@ -254,7 +255,6 @@ class _PassthroughRun:
         error: str | None = None
         size: int | None = None
         is_folder = track.kind == TrackKind.DISC_BACKUP
-        mover = move_tree if is_folder else transcode_none
         cancel = _cancel_events[self._task_id] = threading.Event()
         progress = _CopyProgress(sizer=(lambda: tree_size(source)) if is_folder else None)
         stop_publisher = asyncio.Event()
@@ -273,9 +273,7 @@ class _PassthroughRun:
         try:
             # Move and chown together in the worker thread: a backup
             # tree's chown walks every file, too much for the event loop.
-            size = await asyncio.to_thread(
-                _move_and_chown, mover, source, final, self._settings, is_folder, cancel, progress
-            )
+            size = await asyncio.to_thread(_move_and_chown, source, final, self._settings, is_folder, cancel, progress)
         except CopyCancelled:
             error = "cancelled"
             logger.info("passthrough task_id=%s cancelled mid-copy; source kept", self._task_id)
@@ -314,11 +312,13 @@ class _PassthroughRun:
         event_type, payload_extra = await self._record_terminal(fresh_task, size, error)
         await self._announce_terminal(event_type, payload_extra)
         outcome = await self._settle_application()
+        released = await release_if_settled(self._db, self._source_track_id)
         # Commit the terminal state (+ any aggregate transition) as its own
         # transaction, separate from the claim commit above.
         await self._db.commit()
         await self._log_terminal(fresh_task, size, error, previous_pct)
         await self._log_settled(outcome)
+        unlink_staged_copies(released)
         return error is None
 
     async def _settle_application(self) -> AggregateOutcome | None:
@@ -519,7 +519,6 @@ async def _publish_progress(
 
 
 def _move_and_chown(
-    mover: Callable[..., int],
     source: Path,
     final: Path,
     settings: Settings,
@@ -527,9 +526,12 @@ def _move_and_chown(
     cancel: threading.Event,
     progress: _CopyProgress,
 ) -> int:
-    if not is_folder:
+    """Move a file or a folder and return its size, then chown."""
+    if is_folder:
+        size = move_tree(source, final, cancel=cancel, on_bytes=progress.add)
+    else:
         progress.total = source.stat().st_size
-    size = mover(source, final, cancel=cancel, on_bytes=progress.add)
+        size = transcode_none(source, final, cancel=cancel, on_bytes=progress.add).size
     if settings.ARM_TRANSCODE_PUID:
         _best_effort_chown(final, settings, tree=is_folder)
     return size

@@ -314,6 +314,7 @@
 					musicTracks={jobDetail.musicTracks}
 					canEditSongs={$isAdmin && jobDetail.canResolve}
 					onsongsave={saveSong}
+					onstageretried={() => jobDetail.load()}
 				/>
 			{/if}
 
