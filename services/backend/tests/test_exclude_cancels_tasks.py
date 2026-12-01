@@ -179,11 +179,11 @@ async def test_the_dispatchers_cancel_of_an_excluded_tracks_running_task_release
     assert env.hub.types()[-3:] == ["task.deleted", "session.cancelled", "stage.released"]
 
 
-async def test_cancelling_a_running_task_of_an_enabled_track_keeps_its_stage(
+async def test_cancelling_the_last_running_task_of_an_enabled_track_keeps_its_stage_and_cancels_the_application(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The UI's own delete of a running task: the track is still enabled, so its stage and application stay
-    as they were (the orphan sweep and the next session decide)."""
+    """The UI's own cancel of a running task: the track is still enabled, so its stage stays; the
+    application, left with no task, is CANCELLED through the same settle the exclude hook uses."""
     await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS}, stage_status=StageStatus.STAGED)
 
     async def _no_grace(_secs: float) -> None:
@@ -193,7 +193,7 @@ async def test_cancelling_a_running_task_of_an_enabled_track_keeps_its_stage(
     await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
     assert await _task_ids(env) == []
     assert await _stage_tracks(env) == ["trk_a"]
-    assert (await _application(env)).status == SessionApplicationStatus.RUNNING
+    assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
 
 
 async def test_excluding_one_of_two_tracks_leaves_the_application_to_settle_when_the_other_task_ends(

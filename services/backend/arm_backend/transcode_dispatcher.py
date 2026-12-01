@@ -56,8 +56,14 @@ from arm_backend.transcode_container_spec import (
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.stager import wake_active_stager
-from arm_backend.staging import ensure_stage_rows, release_if_settled, stage_for_track, unlink_staged_copies
-from arm_backend.task_cancel import delete_task_row, finish_excluded_cancel
+from arm_backend.staging import (
+    ensure_stage_rows,
+    release_excluded_stage,
+    release_if_settled,
+    stage_for_track,
+    unlink_staged_copies,
+)
+from arm_backend.task_cancel import delete_task_row
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -1074,7 +1080,9 @@ class TranscodeDispatcher:
         fires over WS. If the transcoder honoured the cancel cleanly by
         calling `/fail` during the grace window the row was already
         marked FAILED — we delete it anyway, since the user's intent was
-        to remove it entirely.
+        to remove it entirely. The delete settles the task's application
+        afresh (CANCELLED once no task is left, so a cancel never ends as a
+        failure) and releases the stage of a disabled track.
         """
         # An in-process passthrough has no container and no WS listener;
         # stop its copy directly (it then fails itself as "cancelled").
@@ -1094,13 +1102,12 @@ class TranscodeDispatcher:
         await asyncio.sleep(_CANCEL_GRACE_SECONDS)
 
         # Fetch once to decide whether docker-stop is still needed and to
-        # capture the metadata we need for the task.deleted emit.
+        # capture the track whose stage the delete may release.
         async with self._db_factory() as db:
             row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
             if row is None:
                 return  # already gone (race with another delete or rollback)
             still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
-            application_id = row.session_application_id
             track_id = row.source_track_id
 
         # Force-stop the container if the transcoder didn't honour the WS
@@ -1126,7 +1133,7 @@ class TranscodeDispatcher:
             # A docker-stopped transcoder never calls /fail, and the FK only
             # nulls the claim; the delete releases the GPU or it stays BUSY for good.
             await delete_task_row(db, self._hub, row)
-            # A disabled track's running task: settle its application and release the stage it held.
-            released = await finish_excluded_cancel(db, self._hub, track_id, application_id)
+            # A disabled track's running task held its stage; nothing reads it now.
+            released = await release_excluded_stage(db, track_id, hub=self._hub)
             await db.commit()
         unlink_staged_copies(released)

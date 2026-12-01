@@ -206,12 +206,48 @@ def test_delete_terminal_emits_with_job_id(signing_key: bytes) -> None:
     with TestClient(app) as client:
         r = client.delete("/api/transcodes/txt_done", headers=_auth(token))
     assert r.status_code == 204
-    assert len(hub.events) == 1
+    assert [e["event_type"] for e in hub.events] == ["task.deleted", "session.cancelled"]
     evt = hub.events[0]
-    assert evt["event_type"] == "task.deleted"
     assert evt["payload"] == {"task_id": "txt_done", "session_application_id": "sap_1"}
     assert evt["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000000C"
     assert evt["track_id"] == "trk_9"
+
+
+def test_deleting_the_last_task_cancels_its_application_not_a_failed_husk(signing_key: bytes) -> None:
+    """A deliberate cancel never ends as a failure: with no task left the application is CANCELLED at once,
+    before the orphan sweep could call it a FAILED husk."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, hub=hub)
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.RUNNING
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [_task("txt_q", status=TranscodeTaskStatus.QUEUED)]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_q", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.CANCELLED
+    assert application.completed_at is not None
+    assert hub.events[-1]["event_type"] == "session.cancelled"
+    assert hub.events[-1]["payload"]["status"] == "cancelled"
+
+
+def test_deleting_one_of_two_tasks_leaves_the_application_running(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, hub=_CapturingHub())
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.RUNNING
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [
+        _task("txt_q", status=TranscodeTaskStatus.QUEUED),
+        _task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS),
+    ]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_q", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.RUNNING
 
 
 def test_delete_terminal_no_application_no_hub(signing_key: bytes) -> None:

@@ -6,7 +6,8 @@ the DB whatever its prior state. For `IN_PROGRESS` we first kick off
 spawned container actually dies; the dispatcher's tail then deletes
 the row instead of marking it FAILED. For other states the delete is
 synchronous. In every case we emit `task.deleted` over WS so the UI
-removes the row immediately.
+removes the row immediately, and the task's session application is
+settled at once (`task_cancel.delete_task_row`).
 """
 
 import asyncio
