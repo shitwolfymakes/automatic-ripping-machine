@@ -3,10 +3,11 @@ row lock can't be expressed on `tests._fakes.FakeSession`), a recording hub, and
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -157,3 +158,17 @@ async def load_stage(env: Env, stage_id: str) -> TrackStage:
         stage = await db.get(TrackStage, stage_id)
         assert stage is not None
         return stage
+
+
+class _Flag(Protocol):
+    def is_set(self) -> bool: ...
+
+
+def wait_cancelled(cancel: _Flag, timeout: float = 5.0) -> bool:
+    """Block a fake copy thread until `cancel` reads set (polled, as the copier checks it); False on timeout."""
+    deadline = time.monotonic() + timeout
+    while not cancel.is_set():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.005)
+    return True
