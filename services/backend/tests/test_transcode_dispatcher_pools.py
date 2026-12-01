@@ -43,9 +43,15 @@ from arm_common import (
 )
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
 from tests._logs import LineCapture
+from tests._staged_sources import staged_by_default
 
 GPU, CPU, AUDIO = TranscodePool.GPU, TranscodePool.CPU, TranscodePool.AUDIO
 _T0 = datetime(2026, 11, 30, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 def _settings() -> Settings:

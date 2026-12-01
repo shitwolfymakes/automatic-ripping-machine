@@ -8,6 +8,7 @@ from __future__ import annotations
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock
 
+import pytest
 from fastapi.testclient import TestClient
 
 from arm_backend.live_slots import claims_per_gpu
@@ -16,9 +17,15 @@ from arm_backend.transcode_queue import live_slots
 from arm_backend.ws import WSHub
 from arm_common import GpuVendor, TranscodePool, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
+from tests._staged_sources import staged_by_default
 from tests.test_transcode_dispatcher_gpu import _build_db, _db_factory, _settings
 from tests.test_transcode_unclaimed_spawns import _STALE, _dispatcher
 from tests.test_transcoder_router_gpu import _HOSTNAME, _SERVICE_AUTH, _make_app, _seed_running_task_with_claimed_gpu
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 async def test_stale_sweep_requeue_clears_gpu_and_pool() -> None:
