@@ -418,6 +418,27 @@ def test_delete_allowed_once_its_tasks_finished() -> None:
     assert db.rows["gpus"] == []
 
 
+def test_delete_refused_while_a_claim_is_pending() -> None:
+    # The dispatcher has claimed the device for a spawn still in flight; the
+    # task's claim is not committed, so no live task shows it to this session.
+    app, token, db = _app([_gpu()])
+    app.state.gpu_probe_runner = _real_runner({"gpu_1"})
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 409
+    assert r.json()["detail"] == gpus_router._IN_USE_DETAIL
+    assert len(db.rows["gpus"]) == 1
+
+
+def test_delete_allowed_with_a_runner_and_no_claim() -> None:
+    app, token, db = _app([_gpu()])
+    app.state.gpu_probe_runner = _real_runner(set())
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 204
+    assert db.rows["gpus"] == []
+
+
 async def test_disabled_device_keeps_running_tasks_and_takes_no_new_claim() -> None:
     from tests.test_transcode_dispatcher_gpu import _build_db, _claim
 

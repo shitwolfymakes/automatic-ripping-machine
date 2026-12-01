@@ -16,6 +16,7 @@ inventory hint uses it); writes require the writer role like the rest of
 the config surface.
 """
 
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -42,6 +43,16 @@ def _capable_runner(request: Request) -> Any:
     if runner is None or not runner.capable():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=NO_DOCKER_CLIENT_DETAIL)
     return runner
+
+
+def _in_use(request: Request, gpu: Gpu, live_claims: Mapping[str, int]) -> bool:
+    """Whether a live task holds the device (`live_claims`: `claims_per_gpu`)
+    or, through the app's GpuProbeRunner, this process has claimed it for a
+    spawn whose claim is not committed yet."""
+    runner = getattr(request.app.state, "gpu_probe_runner", None)
+    if runner is None:
+        return live_claims.get(gpu.id, 0) > 0
+    return bool(runner.gpu_in_use(gpu, live_claims))
 
 
 def _view(gpu: Gpu, task_ids: dict[str, list[str]]) -> GpuView:
@@ -100,15 +111,17 @@ async def update_gpu(
 @router.delete("/{gpu_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_gpu(
     gpu_id: str,
+    request: Request,
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> None:
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")
-    if claims_per_gpu(await live_slots(db))[gpu.id] > 0:
-        # A spawned or running transcode holds this device: deleting the row
-        # would cut its claim loose. Disable it instead, or wait.
+    if _in_use(request, gpu, claims_per_gpu(await live_slots(db))):
+        # A transcode holds this device: spawning (claim not committed yet),
+        # spawned or running. Deleting the row would break the task's claim
+        # on it. Disable it instead, or wait.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=_IN_USE_DETAIL,
