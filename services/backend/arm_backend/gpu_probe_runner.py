@@ -54,6 +54,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings, effective_transcode_capable
 from arm_backend.live_slots import claims_per_gpu
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_access_message import ACCESS_ERROR_PREFIX, access_failure_message, parse_access_failure
 from arm_backend.transcode_container_spec import container_identity_env, gpu_run_kwargs, task_volumes
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
@@ -199,7 +200,7 @@ class GpuProbeRunner:
         self._db_factory = db_factory
         self._dispatcher = dispatcher
         self._hub = hub
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks = TrackedTasks()
 
     def gpu_in_use(self, gpu: Gpu, live_claims: Mapping[str, int]) -> bool:
         """Held by a live task (`live_claims`: `claims_per_gpu` over the live
@@ -223,16 +224,11 @@ class GpuProbeRunner:
         if gpu_id in probing or self._dispatcher.pending_gpu_claims[gpu_id] > 0:
             return False
         probing.add(gpu_id)
-        task = asyncio.create_task(self._probe_reserved(gpu_id))
-        self._tasks.add(task)
 
-        def _release(done: asyncio.Task[None]) -> None:
-            # A done-callback rather than a `finally`: a task cancelled before
-            # its first step never enters the coroutine at all.
-            self._tasks.discard(done)
+        def _release(_task: asyncio.Task[None]) -> None:
             probing.discard(gpu_id)
 
-        task.add_done_callback(_release)
+        self._tasks.spawn(self._probe_reserved(gpu_id), on_done=_release)
         return True
 
     def start_boot_pass(self) -> asyncio.Task[None]:
@@ -244,30 +240,21 @@ class GpuProbeRunner:
         dispatcher = self._dispatcher
         if self.capable():
             dispatcher.boot_probe_listing = True
-        task = asyncio.create_task(self.probe_unprobed())
-        self._tasks.add(task)
 
-        def _done(done: asyncio.Task[None]) -> None:
-            # Also covers a task cancelled before its first step.
-            self._tasks.discard(done)
+        def _done(_task: asyncio.Task[None]) -> None:
             dispatcher.boot_probe_listing = False
 
-        task.add_done_callback(_done)
-        return task
+        return self._tasks.spawn(self.probe_unprobed(), on_done=_done)
 
     def pending_tasks(self) -> list[asyncio.Task[None]]:
-        return list(self._tasks)
+        return self._tasks.pending()
 
     async def shutdown(self, grace_s: float = SHUTDOWN_GRACE_S) -> None:
         """Cancel the boot pass and every scheduled probe, then wait briefly
         so each cancelled probe's `finally` removes its container (a probe
         container has no lifetime limit of its own beyond the runner's
         `wait`)."""
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.wait(tasks, timeout=grace_s)
+        await self._tasks.cancel_all(grace_s)
 
     async def remove_orphans(self) -> int:
         """Remove probe containers a previous backend process left behind
