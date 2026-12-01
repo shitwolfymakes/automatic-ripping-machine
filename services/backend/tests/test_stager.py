@@ -24,6 +24,7 @@ from arm_backend.stager import (
     _RunCancel,
     _StageProgress,
     cancel_job_staging,
+    cancel_track_staging,
     claim_next_stage,
     eta_seconds,
     error_text,
@@ -972,6 +973,23 @@ async def test_the_active_stager_hook_cancels_a_job_and_tolerates_none(env: Env)
         set_active_stager(None)
     async with env.factory() as db:
         assert await db.get(TrackStage, stage_id) is None
+
+
+async def test_the_active_stager_hook_cancels_a_track_and_tolerates_none(env: Env) -> None:
+    cancel_track_staging("trk_a")  # none published: a no-op
+    worker = _stager(env)
+    run = stager._StageRun("stg_x", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    run.track_id = "trk_a"
+    other = stager._StageRun("stg_y", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    other.track_id = "trk_b"
+    worker._runs = {"stg_x": run, "stg_y": other}
+    set_active_stager(worker)
+    try:
+        cancel_track_staging("trk_a")
+    finally:
+        set_active_stager(None)
+    assert (run.discarded, run.cancel.is_set()) == (True, True)
+    assert (other.discarded, other.cancel.is_set()) == (False, False)
 
 
 # --- a copy that never returns, and errors outside the copy ---------------------------------------
