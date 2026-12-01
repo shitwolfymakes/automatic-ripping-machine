@@ -474,6 +474,32 @@ def test_retry_non_failed_409(signing_key: bytes) -> None:
     assert "in_progress" in r.json()["detail"]
 
 
+def test_retry_of_a_task_on_a_disabled_track_409(signing_key: bytes) -> None:
+    """A disabled track's work is cancelled; retrying it would queue a task (and a stage) nothing may run."""
+    from arm_common import Track, TrackKind, TrackStatus
+
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_f", status=TranscodeTaskStatus.FAILED)]
+    db.rows["tracks"] = [
+        Track(
+            id="trk_1",
+            job_id="job_1",
+            kind=TrackKind.VIDEO_TITLE,
+            index=1,
+            source_ref="1",
+            status=TrackStatus.DONE,
+            excluded=True,
+        )
+    ]
+    app, token = _make_app(signing_key, db, hub=_CapturingHub())
+    with TestClient(app) as c:
+        r = c.post("/api/transcodes/txt_f/retry", headers=_auth(token))
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == "the task's track is disabled; enable it to transcode it again"
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.FAILED
+    assert db.rows.get("track_stages", []) == []
+
+
 def test_retry_unknown_404(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)

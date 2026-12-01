@@ -57,6 +57,7 @@ from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows, release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.task_cancel import delete_task_row, finish_excluded_cancel
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -137,6 +138,20 @@ _active_dispatcher: TranscodeDispatcher | None = None
 def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     global _active_dispatcher  # noqa: PLW0603 - one dispatcher per backend process
     _active_dispatcher = dispatcher
+
+
+# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
+_cancel_tasks: set[asyncio.Task[None]] = set()
+
+
+def cancel_running_task(task_id: str) -> None:
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
+    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
+    if _active_dispatcher is None:
+        return
+    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
+    _cancel_tasks.add(task)
+    task.add_done_callback(_cancel_tasks.discard)
 
 
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
@@ -1092,20 +1107,10 @@ class TranscodeDispatcher:
             # Race guard: row deleted between the post-grace fetch and here.
             if row is None:  # pragma: no cover
                 return
-            application = (
-                await db.execute(select(SessionApplication).where(col(SessionApplication.id) == application_id))
-            ).scalar_one_or_none()
-            job_id = application.job_id if application is not None else None
             # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; release here or the GPU stays BUSY for good.
-            await release_gpu_for_task(db, task_id)
-            await db.delete(row)
-            await self._hub.emit(
-                topic="transcode.events",
-                event_type="task.deleted",
-                payload={"task_id": task_id, "session_application_id": application_id},
-                job_id=job_id,
-                track_id=track_id,
-                session=db,
-            )
+            # nulls the claim; the delete releases the GPU or it stays BUSY for good.
+            await delete_task_row(db, self._hub, row)
+            # A disabled track's running task: settle its application and release the stage it held.
+            released = await finish_excluded_cancel(db, self._hub, track_id, application_id)
             await db.commit()
+        unlink_staged_copies(released)

@@ -2,8 +2,8 @@
 
 Every finished track is staged while the stager runs, except a disabled (excluded) one. No session, route
 or auto-apply decides it, and a job held for review stages too: identity edits never change which file a
-track is. A track disabled after it was staged has its stage released; one enabled again after it finished
-is staged again. Every writer of `excluded` goes through the identity resolver, and `resolve_job` hands the
+track is. Disabling a track cancels its transcode work and releases its stage; a track enabled again after
+it finished is staged again. Every writer of `excluded` goes through the identity resolver, and `resolve_job` hands the
 tracks it flipped to `stage_selection_change`. A session's fan-out later finds the row already there."""
 
 from __future__ import annotations
@@ -21,6 +21,8 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.stager import cancel_track_staging, stager_running, wake_active_stager
 from arm_backend.staging import ensure_stage_rows, release_excluded_stage, unlink_staged_copies
+from arm_backend.task_cancel import cancel_excluded_track_tasks
+from arm_backend.transcode_dispatcher import cancel_running_task
 from arm_backend.ws import WSHub
 from arm_common import Job, Track, TrackStage, TrackStatus
 
@@ -33,7 +35,7 @@ async def _queue_stages(db: AsyncSession, hub: WSHub | None, tracks: Sequence[Tr
     Flushes; does not commit."""
     if not stager_running():
         return []
-    return await ensure_stage_rows(db, settings, [t for t in tracks if not t.excluded], hub)
+    return await ensure_stage_rows(db, settings, tracks, hub)
 
 
 async def stage_finished_track(db: AsyncSession, hub: WSHub, track: Track) -> None:
@@ -59,13 +61,17 @@ class _SelectionStaging:
     released: list[Path]
     released_tracks: list[str]
     queued: bool
+    running_tasks: list[str]
 
     def after_commit(self) -> None:
         """Remove the released copies, stop any copy of a released track still in flight (it removes its own
-        files) and wake the stager for the queued rows."""
+        files), cancel the disabled tracks' running tasks through the dispatcher and wake the stager for the
+        queued rows."""
         unlink_staged_copies(self.released)
         for track_id in self.released_tracks:
             cancel_track_staging(track_id)
+        for task_id in self.running_tasks:
+            cancel_running_task(task_id)
         if self.queued:
             wake_active_stager()
 
@@ -93,23 +99,29 @@ def _forget_after_transaction(session: Session, transaction: SessionTransaction)
 
 
 async def stage_selection_change(db: AsyncSession, tracks: Sequence[Track], *, hub: WSHub | None = None) -> None:
-    """Follow tracks whose `excluded` just flipped: release each disabled track's stage, and stage each
-    enabled track that has finished ripping (one still ripping is staged when it finishes); `hub` announces
-    the queued rows.
+    """Follow tracks whose `excluded` just flipped: cancel each disabled track's transcode work and release
+    its stage, and stage each enabled track that has finished ripping (one still ripping is staged when it
+    finishes); `hub` announces the deleted tasks, settled applications, released and queued rows.
 
-    Joins the caller's transaction. Once it commits, the released copies are removed and the stager is
-    woken; a rollback keeps the copies."""
+    A disabled track's QUEUED and FAILED tasks are deleted and their applications settled at once; its
+    IN_PROGRESS tasks are cancelled through the dispatcher after the commit, which releases the stage once
+    they are gone. Joins the caller's transaction. Once it commits, the released copies are removed, the
+    running tasks cancelled and the stager woken; a rollback keeps the copies and the tasks."""
     if not tracks:
         return
     released: list[Path] = []
     released_tracks: list[str] = []
+    running_tasks: list[str] = []
     for track in tracks:
-        paths = await release_excluded_stage(db, track.id)
+        if not track.excluded:
+            continue
+        running_tasks.extend(await cancel_excluded_track_tasks(db, hub, track.id))
+        paths = await release_excluded_stage(db, track.id, hub=hub)
         if paths:
             released.extend(paths)
             released_tracks.append(track.id)
     queued = await _queue_stages(db, hub, [t for t in tracks if t.status == TrackStatus.DONE])
-    if released or queued:
+    if released or queued or running_tasks:
         db.sync_session.info.setdefault(_PENDING_KEY, []).append(
-            _SelectionStaging(released, released_tracks, bool(queued))
+            _SelectionStaging(released, released_tracks, bool(queued), running_tasks)
         )
