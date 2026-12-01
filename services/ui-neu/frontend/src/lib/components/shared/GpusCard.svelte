@@ -108,6 +108,7 @@
 	async function removeConfirmed() {
 		const g = confirmTarget;
 		confirmTarget = null;
+		/* v8 ignore next -- cannot run: the delete dialog renders only while confirmTarget is set, and its confirm button is the only caller; the guard narrows the nullable type */
 		if (!g) return;
 		await pending.run(g.id, async () => {
 			try {

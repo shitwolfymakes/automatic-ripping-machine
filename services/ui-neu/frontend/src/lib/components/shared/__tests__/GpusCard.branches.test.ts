@@ -3,11 +3,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testi
 import type { WSEnvelope } from '$lib/api/ws';
 import { ApiError } from '$lib/api/client';
 
-// Branch pins for GpusCard, beside GpusCard.test.ts. One branch cannot be
-// reached from the rendered component, so nothing here forces it:
-// - The no-target early return in removeConfirmed: the only caller is the
-//   delete dialog's confirm button, and that dialog renders only while a
-//   delete target is set, so the target is always there when it runs.
+// Branch pins for GpusCard, beside GpusCard.test.ts.
 //
 // The coverage tool also reports eight open arms that are Svelte's: each
 // `{...}` in an attribute value compiles to `(...) ?? ''`, and none of these
