@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { copyPercent, createRipFeed, estimateEtaSeconds, stageSample, transcodeSample } from '../feeds';
+import { copyPercent, createRipFeed, estimateEtaSeconds, ripTrackSample, stageSample, transcodeSample } from '../feeds';
 
 describe('rip feed', () => {
 	it('no ETA on the first tick', () => {
@@ -234,5 +234,42 @@ describe('copyPercent', () => {
 		['an empty file', 0, 0, null]
 	])('is %s', (_name, done, total, expected) => {
 		expect(copyPercent(done, total)).toBe(expected);
+	});
+});
+
+describe('ripTrackSample', () => {
+	it('maps the track keys, leaving the disc-wide ones alone', () => {
+		expect(
+			ripTrackSample({
+				track_id: 't2',
+				progress_pct: 10,
+				track_pct: 42.5,
+				track_bytes_done: 425,
+				track_bytes_total: 1000,
+				track_rate_bps: 50,
+				track_eta_seconds: 12
+			})
+		).toMatchObject({
+			pct: 42.5,
+			bytesDone: 425,
+			bytesTotal: 1000,
+			rateBps: 50,
+			etaSeconds: 12,
+			trackId: 't2'
+		});
+	});
+
+	it('is percent-only when the byte, rate and ETA keys are absent or null', () => {
+		expect(ripTrackSample({ track_id: 't2', track_pct: 5, track_eta_seconds: null })).toMatchObject({
+			pct: 5,
+			bytesDone: null,
+			bytesTotal: null,
+			rateBps: null,
+			etaSeconds: null
+		});
+	});
+
+	it('is null without track_pct', () => {
+		expect(ripTrackSample({ track_id: 't2', progress_pct: 10 })).toBeNull();
 	});
 });
