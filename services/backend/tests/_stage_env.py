@@ -103,6 +103,7 @@ async def add_track(
     status: TrackStatus = TrackStatus.DONE,
     job_id: str = JOB,
     kind: TrackKind = TrackKind.VIDEO_TITLE,
+    index: int = 1,
 ) -> Track:
     """A track whose file (when `content` is given) sits at `<raw>/<job>/<track>.mkv`."""
     path = env.raw / job_id / f"{track_id}.mkv"
@@ -113,7 +114,7 @@ async def add_track(
         id=track_id,
         job_id=job_id,
         kind=kind,
-        index=1,
+        index=index,
         source_ref="1",
         status=status,
         output_path=str(path) if content is not None else None,

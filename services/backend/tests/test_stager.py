@@ -28,6 +28,7 @@ from arm_backend.stager import (
     place_staged,
     refund_attempt,
     set_active_stager,
+    sweep_track_stages,
     status_after_failure,
     transfer_rate,
     wake_active_stager,
@@ -93,11 +94,12 @@ def test_error_text_names_the_exception_and_is_capped() -> None:
 # --- claim ------------------------------------------------------------------------------------
 
 
-async def test_claim_takes_the_oldest_pending_stage_of_a_done_track(env: Env) -> None:
+async def test_claim_takes_the_oldest_jobs_pending_stage_of_a_done_track(env: Env) -> None:
     async with env.factory() as db:
-        await add_job(db)
         for tid in ("trk_young", "trk_old"):
-            track = await add_track(env, db, tid)
+            job_id = f"job_{tid}"
+            await add_job(db, job_id)
+            track = await add_track(env, db, tid, job_id=job_id)
             await add_stage(env, db, track, created_at=datetime(2026, 1, 2 if tid == "trk_young" else 1, tzinfo=UTC))
         await db.commit()
     async with env.factory() as db:
@@ -144,7 +146,84 @@ async def test_claim_locks_only_the_stage_row_and_skips_rows_another_worker_hold
     assert await claim_next_stage(_Db(), env.hub) is None  # type: ignore[arg-type]
     sql = str(captured[0].compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE OF track_stages SKIP LOCKED" in sql
-    assert "ORDER BY track_stages.created_at" in sql
+    assert "ORDER BY (SELECT min(track_stages_1.created_at)" in sql
+
+
+_T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def _seed_job_stages(
+    env: Env, job_id: str, rows: list[tuple[int, datetime, dict[str, Any]]], *, prefix: str = "trk"
+) -> None:
+    """One job's DONE tracks and PENDING stages, inserted in the given order: (Track.index, created_at, stage fields)."""
+    async with env.factory() as db:
+        await add_job(db, job_id)
+        for index, created_at, fields in rows:
+            track = await add_track(env, db, f"{prefix}{index}", job_id=job_id, index=index)
+            await add_stage(env, db, track, created_at=created_at, **fields)
+        await db.commit()
+
+
+async def _claim_all(env: Env) -> list[str]:
+    """Claim until nothing is pending; the claimed tracks in order."""
+    claimed: list[str] = []
+    while True:
+        async with env.factory() as db:
+            stage_id = await claim_next_stage(db, env.hub)  # type: ignore[arg-type]
+        if stage_id is None:
+            return claimed
+        claimed.append((await load_stage(env, stage_id)).track_id)
+
+
+async def test_rows_sharing_created_at_are_claimed_in_disc_order(env: Env) -> None:
+    order = [3, 0, 5, 2, 4, 1]
+    await _seed_job_stages(env, JOB, [(i, _T0, {}) for i in order])
+    assert await _claim_all(env) == [f"trk{i}" for i in range(6)]
+
+
+async def test_a_resume_is_claimed_before_untouched_stages_of_its_job(env: Env) -> None:
+    rows: list[tuple[int, datetime, dict[str, Any]]] = [(i, _T0, {}) for i in (0, 1, 3, 4)]
+    rows.append((2, _T0, {"bytes_durable": 1000}))
+    await _seed_job_stages(env, JOB, rows)
+    assert await _claim_all(env) == ["trk2", "trk0", "trk1", "trk3", "trk4"]
+
+
+async def test_an_older_jobs_stages_come_before_a_newer_jobs_resume(env: Env) -> None:
+    t1 = datetime(2026, 1, 2, tzinfo=UTC)
+    t2 = datetime(2026, 1, 3, tzinfo=UTC)
+    # Job A's stages are created as its tracks finish ripping, so one of them is newer than all of job B.
+    await _seed_job_stages(env, "job_a", [(0, _T0, {}), (1, t2, {})], prefix="a")
+    await _seed_job_stages(env, "job_b", [(0, t1, {}), (1, t1, {"bytes_durable": 7})], prefix="b")
+    assert await _claim_all(env) == ["a0", "a1", "b1", "b0"]
+
+
+async def test_the_sweep_resume_keeps_its_place(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        for index in (0, 1, 3):
+            await add_stage(env, db, await add_track(env, db, f"trk{index}", index=index), created_at=_T0)
+        track = await add_track(env, db, "trk2", index=2)
+        src = Path(str(track.output_path))
+        stamp = SourceStamp.of(src)
+        stage = await add_stage(
+            env,
+            db,
+            track,
+            status=StageStatus.COPYING,
+            created_at=_T0,
+            attempts=1,
+            bytes_durable=4,
+            source_size=stamp.size,
+            source_mtime_ns=stamp.mtime_ns,
+        )
+        dest = Path(stage.dest_path)
+        dest.parent.mkdir(parents=True)
+        fileops.inprogress_path(dest).write_bytes(b"ripp")
+        await db.commit()
+    async with env.factory() as db:
+        assert await sweep_track_stages(db, env.settings) == 1
+        await db.commit()
+    assert await _claim_all(env) == ["trk2", "trk0", "trk1", "trk3"]
 
 
 # --- placement (worker thread) ------------------------------------------------------------
