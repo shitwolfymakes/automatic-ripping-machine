@@ -64,6 +64,7 @@ INPROGRESS_SUFFIX = ".arm-inprogress"
 COPY_CHUNK_BYTES = 8 * 1024 * 1024
 CHECKPOINT_BYTES = 1024**3  # fsync + checkpoint at least every 1 GiB ...
 CHECKPOINT_SECONDS = 30.0  # ... or every 30 s, whichever comes first
+WRITEBACK_WINDOW_BYTES = 64 * 1024 * 1024  # fdatasync every 64 MiB so a copy never holds more unwritten data
 MTIME_TOLERANCE_SECONDS = 2.0  # SMB/FAT mtime granularity
 
 
@@ -255,8 +256,13 @@ def _copy_chunks(
     on_bytes: Callable[[int], None] | None,
     ckpt: tuple[_CheckpointClock, Callable[[int], None]] | None,
 ) -> int:
-    """The read-write loop; returns the final offset. Checkpoints when `ckpt` is given."""
+    """The read-write loop; returns the final offset.
+
+    Checkpoints when `ckpt` is given, and syncs every `WRITEBACK_WINDOW_BYTES` otherwise, so the
+    unwritten data of one copy stays bounded; a checkpoint restarts the window.
+    """
     offset = start
+    unsynced = 0
     while True:
         # Cancelled: the temp file stays and nothing is fsynced; the caller's last checkpoint is
         # the durable truth (an fsync here could take minutes on a slow NAS).
@@ -266,11 +272,17 @@ def _copy_chunks(
             return offset
         fout.write(chunk)
         offset += len(chunk)
+        unsynced += len(chunk)
         if on_bytes is not None:
             on_bytes(len(chunk))
         if ckpt is not None and ckpt[0].due(offset):
             _checkpoint(fout, offset, ckpt[1])
             ckpt[0].mark(offset)
+            unsynced = 0
+        elif unsynced >= WRITEBACK_WINDOW_BYTES:
+            fout.flush()
+            os.fdatasync(fout.fileno())
+            unsynced = 0
 
 
 def _verify_source_unchanged(src: Path, stamp: SourceStamp, offset: int, tmp: Path) -> None:
