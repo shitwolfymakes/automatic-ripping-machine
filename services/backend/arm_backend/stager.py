@@ -94,7 +94,7 @@ def eta_seconds(done: int, total: int, rate: float) -> int | None:
 
 
 def refund_attempt(attempts: int) -> int:
-    """An attempt that doesn't count (the source changed, or shutdown cut it short)."""
+    """An attempt that doesn't count (shutdown cut it short; the copy resumes from its checkpoint)."""
     return max(attempts - 1, 0)
 
 
@@ -601,11 +601,11 @@ class _StageRun:
             await self._requeue_or_fail(db, stage, error_text(failure))
 
     async def _reset_for_changed_source(self) -> None:
-        """A re-rip replaced the source: start over without spending an attempt."""
+        """A re-rip replaced the source: start over from 0. The attempt stays spent: this is a real restart,
+        and an `attempts` change is what tells the UI a lower percent is a new copy."""
         await asyncio.to_thread(_remove_staged_files, self.plan.dest)
         async with self.stage_txn() as (db, stage):
             stage.status = StageStatus.PENDING
-            stage.attempts = refund_attempt(stage.attempts)
             stage.bytes_durable = 0
             stage.source_size = stage.source_mtime_ns = None
             stage.linked = None
