@@ -19,6 +19,7 @@ import functools
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -60,6 +61,8 @@ logger = logging.getLogger("arm_backend.stager")
 IDLE_POLL_SECONDS = 5.0
 # How often a running copy's progress is published and its stall checked.
 PROGRESS_INTERVAL_SECONDS = 2.0
+# Transfer speed and ETA are averaged over this span so a sync pause between ticks doesn't blank them.
+RATE_WINDOW_SECONDS = 10.0
 # How long `cancel_job` waits for a copy to stop at its next chunk boundary.
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
@@ -91,6 +94,20 @@ def transfer_rate(delta_bytes: int, delta_seconds: float) -> float:
 def eta_seconds(done: int, total: int, rate: float) -> int | None:
     """Seconds left at `rate`; None when nothing is moving."""
     return int((total - done) / rate) if rate > 0 else None
+
+
+class _RateWindow:
+    """Bytes per second over the recent `RATE_WINDOW_SECONDS` of (time, bytes done) samples."""
+
+    def __init__(self, now: float, done: int) -> None:
+        self._samples: deque[tuple[float, int]] = deque([(now, done)])
+
+    def add(self, now: float, done: int) -> float:
+        self._samples.append((now, done))
+        while self._samples[0][0] < now - RATE_WINDOW_SECONDS:
+            self._samples.popleft()
+        start_time, start_done = self._samples[0]
+        return transfer_rate(done - start_done, now - start_time)
 
 
 def refund_attempt(attempts: int) -> int:
@@ -298,7 +315,7 @@ class _ProgressPublisher:
         self._run = run
         self._progress = progress
         self._last_done = progress.done
-        self._last_time = run.clock()
+        self._rates = _RateWindow(run.clock(), progress.done)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Tick every `PROGRESS_INTERVAL_SECONDS` until `stop` is set."""
@@ -322,8 +339,8 @@ class _ProgressPublisher:
             self._progress.last_advance, now, self._run.settings.ARM_STAGE_STALL_SECONDS
         ):
             await self._run.mark_stalled(now - self._progress.last_advance)
-        rate = transfer_rate(done - self._last_done, now - self._last_time)
-        self._last_done, self._last_time = done, now
+        rate = self._rates.add(now, done)
+        self._last_done = done
         await self._emit(done, rate)
 
     async def _emit(self, done: int, rate: float) -> None:
