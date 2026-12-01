@@ -7,7 +7,8 @@ for genuine crashes.
 
 While `cancel_running` cancels a running task it holds the task in `cancelling`. A failure the cancel
 itself causes (the transcoder's `/fail`, the passthrough's stopped copy) checks `cancel_requested` and records
-the task FAILED silently, leaving the settle and its announcement to the cancel's delete."""
+the task FAILED silently, and the shared aggregate counts a held task as neither done nor failed (a
+sibling ending in the window settles without it), leaving its settle and announcement to the cancel's delete."""
 
 from __future__ import annotations
 
@@ -66,8 +67,9 @@ async def _application(db: AsyncSession, application_id: str) -> SessionApplicat
 async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
     """Delete a task that is not running: release a GPU it holds (a QUEUED task claims one at spawn, before
     its transcoder's /claim, and the FK only nulls the claim), delete the row, announce `task.deleted` and
-    settle the task's application (`settle_after_cancel`). A DONE task is not settled again: its completion
-    already settled the application, and that outcome stands.
+    settle the task's application (`settle_after_cancel`). A DONE task is not settled again once its
+    completion settled the application: that outcome stands. One that completed while `cancel_running` was
+    cancelling it left its application RUNNING (the aggregate skips it), so its delete settles.
 
     Joins the caller's transaction."""
     application = await _application(db, task.session_application_id)
@@ -85,7 +87,7 @@ async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTa
             session=db,
         )
     await db.flush()
-    if not was_done:
+    if not was_done or (application is not None and application.status == SessionApplicationStatus.RUNNING):
         await settle_after_cancel(db, hub, application_id)
 
 
