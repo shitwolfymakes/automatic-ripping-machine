@@ -564,6 +564,30 @@ async def test_busy_row_is_never_probed() -> None:
     assert hub.events == []
 
 
+async def test_probe_skips_a_device_with_any_live_claim() -> None:
+    # One spawned task on a device at 2 leaves a free slot, but a probe
+    # would still share the device with that encode: any live claim blocks it.
+    runner, db, docker, hub, _d = _build([_gpu(max_concurrent_tasks=2)])
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_spawned",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="tt_spawned.mkv",
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
+        )
+    ]
+    gpu = db.rows["gpus"][0]
+    assert runner.gpu_in_use(gpu, {"gpu_1": 1}) is True
+    assert runner.gpu_in_use(gpu, {"gpu_2": 1}) is False
+    await runner.probe_gpu("gpu_1")
+    assert docker is not None and docker.containers.calls == []
+    assert gpu.probed_at is None
+    assert hub.events == []
+
+
 async def test_uncommitted_claim_is_never_probed() -> None:
     # The claim is written to the task in its own session but not committed
     # yet: no other session can see it, the in-process count decides.

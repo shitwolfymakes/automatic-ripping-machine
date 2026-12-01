@@ -10,6 +10,8 @@ removes the row immediately.
 """
 
 import asyncio
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -18,12 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
-from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.transcode_apply import reopen_session_application
-from arm_backend.transcode_queue import count_queued_encode_tasks, pool_limits
+from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
-from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
+from arm_common import Gpu, SessionApplication, TranscodePool, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
 from arm_common.schemas import TranscodeStatsView, TranscodeTaskView, TranscodeWorkerView
@@ -87,25 +89,55 @@ async def list_transcodes(
     return [_view(t) for t in tasks]
 
 
+def _count_by_status(tasks: Sequence[TranscodeTask]) -> dict[str, int]:
+    by_status: dict[str, int] = {}
+    for t in tasks:
+        key = t.status.value if hasattr(t.status, "value") else str(t.status)
+        by_status[key] = by_status.get(key, 0) + 1
+    return by_status
+
+
+@dataclass(frozen=True)
+class _GpuCapacity:
+    """Over the usable devices (enabled, probed, an encoder verified): how many have a free slot, and their
+    slots in all."""
+
+    available: int
+    slots_total: int
+
+
+def _gpu_capacity(gpus: Sequence[Gpu], live_claims: Mapping[str, int]) -> _GpuCapacity:
+    usable = [g for g in gpus if gpu_is_usable(g)]
+    return _GpuCapacity(
+        available=sum(1 for g in usable if live_claims.get(g.id, 0) < g.max_concurrent_tasks),
+        slots_total=sum(g.max_concurrent_tasks for g in usable),
+    )
+
+
 @router.get("/stats", response_model=TranscodeStatsView)
 async def transcode_stats(
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
 ) -> TranscodeStatsView:
     tasks = list((await db.execute(select(TranscodeTask))).scalars().all())
-    by_status: dict[str, int] = {}
-    for t in tasks:
-        key = t.status.value if hasattr(t.status, "value") else str(t.status)
-        by_status[key] = by_status.get(key, 0) + 1
+    by_status = _count_by_status(tasks)
     gpus = list((await db.execute(select(Gpu))).scalars().all())
-    # Idle and usable by the dispatcher (enabled, probed, an encoder verified).
-    gpus_available = len([g for g in gpus if g.status == GpuStatus.AVAILABLE and gpu_is_usable(g)])
+    slots = await live_slots(db)
+    in_use = slots_per_pool(slots)
+    capacity = _gpu_capacity(gpus, claims_per_gpu(slots))
+    limits = await pool_limits(db)
     return TranscodeStatsView(
         tasks_by_status=by_status,
         total_tasks=len(tasks),
         gpus_total=len(gpus),
-        gpus_available=gpus_available,
-        max_parallel=(await pool_limits(db)).total,
+        gpus_available=capacity.available,
+        gpu_slots_in_use=in_use[TranscodePool.GPU],
+        gpu_slots_total=capacity.slots_total,
+        cpu_in_use=in_use[TranscodePool.CPU],
+        max_parallel_cpu=limits.cpu,
+        audio_in_use=in_use[TranscodePool.AUDIO],
+        max_parallel_audio=limits.audio,
+        max_parallel=limits.total,
         queued_encode_tasks=await count_queued_encode_tasks(db) if by_status.get("queued") else 0,
     )
 
@@ -120,15 +152,14 @@ async def transcode_workers(
         .scalars()
         .all()
     )
-    gpus = list((await db.execute(select(Gpu))).scalars().all())
-    gpu_by_task = {g.claimed_by_task_id: g.id for g in gpus if g.claimed_by_task_id is not None}
     return [
         TranscodeWorkerView(
             task_id=t.id,
             claimed_by=t.claimed_by,
             progress_pct=t.progress_pct,
             claim_heartbeat_at=t.claim_heartbeat_at,
-            gpu_id=gpu_by_task.get(t.id),
+            gpu_id=t.gpu_id,
+            pool=t.pool,
             source_track_id=t.source_track_id,
             output_path=t.output_path,
         )
@@ -246,9 +277,8 @@ async def delete_transcode(
     track_id = row.source_track_id
     application_id = row.session_application_id
 
-    # A QUEUED task may already hold a GPU (claimed at spawn, before the
-    # transcoder's /claim); the FK only nulls the claim, so release it.
-    await release_gpu_for_task(db, task_id)
+    # A QUEUED task may already hold a slot and a device (claimed at spawn,
+    # before the transcoder's /claim); both live on the row, so they go with it.
     await db.delete(row)
 
     hub = getattr(request.app.state, "ws_hub", None)

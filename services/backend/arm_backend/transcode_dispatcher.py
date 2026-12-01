@@ -61,7 +61,7 @@ from arm_backend.transcode_images import image_for
 from arm_backend.transcode_slots import SlotBudget, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import live_slots, pool_limits, resolve_preset_for_task
+from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
     GpuVendor,
@@ -420,9 +420,12 @@ class _SpawnPass:
 
     async def _keep_started_claim(self, task_id: str, gpu_id: str | None, pool: TranscodePool) -> None:
         """The container is running but its claim commit failed: write the task's device and pool again and
-        commit, so the container keeps its slot and device claim until it finishes."""
+        commit, so the container keeps its slot and device claim until it finishes. A task the transcoder
+        already finished gets nothing back."""
         await self._db.execute(
-            update(TranscodeTask).where(col(TranscodeTask.id) == task_id).values(gpu_id=gpu_id, pool=pool)
+            update(TranscodeTask)
+            .where(col(TranscodeTask.id) == task_id, col(TranscodeTask.status).in_(LIVE_SLOT_STATUSES))
+            .values(gpu_id=gpu_id, pool=pool)
         )
         await self._db.commit()
         if gpu_id is not None:
@@ -662,7 +665,7 @@ class TranscodeDispatcher:
         cannot reach the backend: a wrong URL, a certificate without that
         address, DNS) would otherwise hold its GPU forever, and on a single-GPU
         host every other task would wait behind it (#251). Each one is stopped,
-        its GPU released and the attempt counted, ending the task at
+        its slot and device released and the attempt counted, ending the task at
         ARM_TRANSCODE_MAX_ATTEMPTS. Returns how many were recovered.
         """
         threshold = self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS
@@ -1099,9 +1102,7 @@ class TranscodeDispatcher:
                 await db.execute(select(SessionApplication).where(col(SessionApplication.id) == application_id))
             ).scalar_one_or_none()
             job_id = application.job_id if application is not None else None
-            # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; release here or the claim lingers.
-            await release_gpu_for_task(db, task_id)
+            # The task's slot and device claim live on its row and go with it.
             await db.delete(row)
             await self._hub.emit(
                 topic="transcode.events",

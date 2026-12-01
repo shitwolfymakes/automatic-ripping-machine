@@ -11624,28 +11624,36 @@
         "title": "GpuProbeScheduled",
         "description": "202 body for a single-row re-probe: the probe runs in the background\nand the row updates when `gpu.probed` arrives on `transcode.events`."
       },
-      "GpuStatus": {
-        "type": "string",
-        "enum": [
-          "available",
-          "busy"
-        ],
-        "title": "GpuStatus"
-      },
       "GpuUpdateRequest": {
         "properties": {
           "enabled": {
-            "type": "boolean",
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Enabled"
+          },
+          "max_concurrent_tasks": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Concurrent Tasks"
           }
         },
         "additionalProperties": false,
         "type": "object",
-        "required": [
-          "enabled"
-        ],
         "title": "GpuUpdateRequest",
-        "description": "PATCH body for a GPU row - the enable/disable switch only. Vendor,\npath and encoder kinds describe hardware; they are re-seeded, not edited."
+        "description": "PATCH body for a GPU row: the enable switch and the per-device task\nlimit, at least one of them. Vendor, path and encoder kinds describe\nhardware; they are re-seeded, not edited."
       },
       "GpuVendor": {
         "type": "string",
@@ -11676,23 +11684,21 @@
             "type": "array",
             "title": "Encoder Kinds"
           },
-          "status": {
-            "$ref": "#/components/schemas/GpuStatus"
-          },
           "enabled": {
             "type": "boolean",
             "title": "Enabled"
           },
-          "claimed_by_task_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Claimed By Task Id"
+          "max_concurrent_tasks": {
+            "type": "integer",
+            "title": "Max Concurrent Tasks"
+          },
+          "active_task_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Active Task Ids",
+            "default": []
           },
           "last_seen_at": {
             "anyOf": [
@@ -11736,11 +11742,11 @@
           "vendor",
           "device_path",
           "encoder_kinds",
-          "status",
-          "enabled"
+          "enabled",
+          "max_concurrent_tasks"
         ],
         "title": "GpuView",
-        "description": "One row of the DB-authoritative GPU inventory (Settings > GPUs)."
+        "description": "One row of the DB-authoritative GPU inventory (Settings > GPUs), with\nthe live tasks holding a slot on it (at most `max_concurrent_tasks`, unless\nthe limit was lowered under running work)."
       },
       "HTTPValidationError": {
         "properties": {
@@ -19013,6 +19019,16 @@
         ],
         "title": "TrackView"
       },
+      "TranscodePool": {
+        "type": "string",
+        "enum": [
+          "gpu",
+          "cpu",
+          "audio"
+        ],
+        "title": "TranscodePool",
+        "description": "The resource pool a spawned transcode task occupies: a GPU device, a\nCPU (software) encode slot, or an audio (abcde) slot."
+      },
       "TranscodePresetCreateRequest": {
         "properties": {
           "name": {
@@ -19353,6 +19369,30 @@
             "type": "integer",
             "title": "Gpus Available"
           },
+          "gpu_slots_in_use": {
+            "type": "integer",
+            "title": "Gpu Slots In Use"
+          },
+          "gpu_slots_total": {
+            "type": "integer",
+            "title": "Gpu Slots Total"
+          },
+          "cpu_in_use": {
+            "type": "integer",
+            "title": "Cpu In Use"
+          },
+          "max_parallel_cpu": {
+            "type": "integer",
+            "title": "Max Parallel Cpu"
+          },
+          "audio_in_use": {
+            "type": "integer",
+            "title": "Audio In Use"
+          },
+          "max_parallel_audio": {
+            "type": "integer",
+            "title": "Max Parallel Audio"
+          },
           "max_parallel": {
             "type": "integer",
             "title": "Max Parallel"
@@ -19369,9 +19409,16 @@
           "total_tasks",
           "gpus_total",
           "gpus_available",
+          "gpu_slots_in_use",
+          "gpu_slots_total",
+          "cpu_in_use",
+          "max_parallel_cpu",
+          "audio_in_use",
+          "max_parallel_audio",
           "max_parallel"
         ],
-        "title": "TranscodeStatsView"
+        "title": "TranscodeStatsView",
+        "description": "Task counts plus slot usage per pool. A usable device is enabled and has\na verified encoder; `gpus_available` counts the usable devices with at least\none free slot, and `gpu_slots_total` sums their `max_concurrent_tasks`."
       },
       "TranscodeTaskStatus": {
         "type": "string",
@@ -19614,6 +19661,16 @@
               }
             ],
             "title": "Gpu Id"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePool"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_track_id": {
             "type": "string",

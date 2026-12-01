@@ -90,7 +90,7 @@ class TranscodeSweeps:
         return len(stale)
 
     async def _sweep_stale_task(self, db: AsyncSession, task: TranscodeTask) -> _HardFailed | None:
-        """Release the stale task's GPU, then re-queue it, or hard-fail it once its attempts are spent."""
+        """Release the stale task's slot and device, then re-queue it, or hard-fail it once its attempts are spent."""
         # Per-task wrap so the per-job log view picks up every line emitted
         # for this task. job_id is loaded once via application.
         stale_application = (
@@ -104,8 +104,8 @@ class TranscodeSweeps:
             track_id=task.source_track_id,
             session_application_id=task.session_application_id,
         ):
-            # Release any GPU this task held; a stale claim cannot be holding
-            # a real container any more.
+            # Release the slot and any device this task held; a stale claim
+            # cannot be holding a real container any more.
             await release_gpu_for_task(db, task.id)
             if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
                 return await self._hard_fail(db, task, stale_application)

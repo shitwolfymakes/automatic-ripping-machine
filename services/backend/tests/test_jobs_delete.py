@@ -27,13 +27,11 @@ from arm_backend.routers import jobs as jobs_router
 from arm_backend import log_reader
 from arm_common import (
     DiscType,
-    Gpu,
-    GpuStatus,
-    GpuVendor,
     Job,
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    TranscodePool,
     TranscodeTask,
     TranscodeTaskStatus,
     User,
@@ -805,20 +803,10 @@ def _seed_transcode(
             attempts=0,
             progress_pct=0,
             output_path="X/x.mkv",
+            gpu_id=f"gpu_{job_id[-4:]}" if gpu else None,
+            pool=TranscodePool.GPU if gpu else None,
         )
     )
-    if gpu:
-        db.rows.setdefault("gpus", []).append(
-            Gpu(
-                id=f"gpu_{job_id[-4:]}",
-                vendor=GpuVendor.QSV,
-                device_path="/dev/dri/renderD128",
-                encoder_kinds=["h264"],
-                status=GpuStatus.BUSY,
-                enabled=True,
-                claimed_by_task_id=task_id,
-            )
-        )
 
 
 @pytest.mark.parametrize(

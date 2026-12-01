@@ -1932,21 +1932,21 @@ export type GpuProbeScheduled = {
 };
 
 /**
- * GpuStatus
- */
-export type GpuStatus = 'available' | 'busy';
-
-/**
  * GpuUpdateRequest
  *
- * PATCH body for a GPU row - the enable/disable switch only. Vendor,
- * path and encoder kinds describe hardware; they are re-seeded, not edited.
+ * PATCH body for a GPU row: the enable switch and the per-device task
+ * limit, at least one of them. Vendor, path and encoder kinds describe
+ * hardware; they are re-seeded, not edited.
  */
 export type GpuUpdateRequest = {
     /**
      * Enabled
      */
-    enabled: boolean;
+    enabled?: boolean | null;
+    /**
+     * Max Concurrent Tasks
+     */
+    max_concurrent_tasks?: number | null;
 };
 
 /**
@@ -1957,7 +1957,9 @@ export type GpuVendor = 'vaapi' | 'nvenc' | 'qsv';
 /**
  * GpuView
  *
- * One row of the DB-authoritative GPU inventory (Settings > GPUs).
+ * One row of the DB-authoritative GPU inventory (Settings > GPUs), with
+ * the live tasks holding a slot on it (at most `max_concurrent_tasks`, unless
+ * the limit was lowered under running work).
  */
 export type GpuView = {
     /**
@@ -1973,15 +1975,18 @@ export type GpuView = {
      * Encoder Kinds
      */
     encoder_kinds: Array<string>;
-    status: GpuStatus;
     /**
      * Enabled
      */
     enabled: boolean;
     /**
-     * Claimed By Task Id
+     * Max Concurrent Tasks
      */
-    claimed_by_task_id?: string | null;
+    max_concurrent_tasks: number;
+    /**
+     * Active Task Ids
+     */
+    active_task_ids?: Array<string>;
     /**
      * Last Seen At
      */
@@ -5943,6 +5948,14 @@ export type TrackView = {
 };
 
 /**
+ * TranscodePool
+ *
+ * The resource pool a spawned transcode task occupies: a GPU device, a
+ * CPU (software) encode slot, or an audio (abcde) slot.
+ */
+export type TranscodePool = 'gpu' | 'cpu' | 'audio';
+
+/**
  * TranscodePresetCreateRequest
  */
 export type TranscodePresetCreateRequest = {
@@ -6090,6 +6103,10 @@ export type TranscodeProgressSummary = {
 
 /**
  * TranscodeStatsView
+ *
+ * Task counts plus slot usage per pool. A usable device is enabled and has
+ * a verified encoder; `gpus_available` counts the usable devices with at least
+ * one free slot, and `gpu_slots_total` sums their `max_concurrent_tasks`.
  */
 export type TranscodeStatsView = {
     /**
@@ -6110,6 +6127,30 @@ export type TranscodeStatsView = {
      * Gpus Available
      */
     gpus_available: number;
+    /**
+     * Gpu Slots In Use
+     */
+    gpu_slots_in_use: number;
+    /**
+     * Gpu Slots Total
+     */
+    gpu_slots_total: number;
+    /**
+     * Cpu In Use
+     */
+    cpu_in_use: number;
+    /**
+     * Max Parallel Cpu
+     */
+    max_parallel_cpu: number;
+    /**
+     * Audio In Use
+     */
+    audio_in_use: number;
+    /**
+     * Max Parallel Audio
+     */
+    max_parallel_audio: number;
     /**
      * Max Parallel
      */
@@ -6229,6 +6270,7 @@ export type TranscodeWorkerView = {
      * Gpu Id
      */
     gpu_id?: string | null;
+    pool?: TranscodePool | null;
     /**
      * Source Track Id
      */

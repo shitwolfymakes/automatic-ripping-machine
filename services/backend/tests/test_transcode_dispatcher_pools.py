@@ -8,6 +8,7 @@ spawn until it finishes, and every pool sits under the overall ceiling
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -393,6 +394,34 @@ async def test_a_started_container_keeps_its_slot_when_its_commit_fails(
     assert await live_slots(db) == [LiveSlot(task_id=first, pool=GPU, gpu_id="gpu_a")]
     assert (await _rows(db))[second] == (QUEUED, None, None)
     assert not disp.pending_gpu_claims
+
+
+@pytest.mark.parametrize(
+    ("status", "kept"),
+    [
+        (TranscodeTaskStatus.QUEUED, ("gpu_a", GPU)),
+        (TranscodeTaskStatus.IN_PROGRESS, ("gpu_a", GPU)),
+        (TranscodeTaskStatus.DONE, (None, None)),
+        (TranscodeTaskStatus.FAILED, (None, None)),
+    ],
+)
+async def test_keeping_a_started_claim_never_lands_on_a_finished_task(
+    db: AsyncSession, status: TranscodeTaskStatus, kept: tuple[str | None, TranscodePool | None]
+) -> None:
+    """The write-back after a failed claim commit can run after the transcoder already finished the task;
+    a finished task gets no slot back."""
+    stage = _Stage(db)
+    await stage.gpu("gpu_a")
+    (task_id,) = await stage.tasks("any_h265")
+    task = (await db.execute(select(TranscodeTask).where(TranscodeTask.id == task_id))).scalar_one()
+    task.status = status
+    await db.commit()
+
+    spawn_pass = _SpawnPass(_dispatcher(db), db)
+    spawn_pass.gpu_claims = Counter()
+    await spawn_pass._keep_started_claim(task_id, "gpu_a", GPU)
+
+    assert (await _rows(db))[task_id] == (status, *kept)
 
 
 async def test_a_container_whose_claim_commit_failed_is_not_spawned_again(

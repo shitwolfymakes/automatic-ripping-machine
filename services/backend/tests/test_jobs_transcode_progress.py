@@ -550,7 +550,7 @@ def test_ripped_job_with_only_a_parked_app_reads_no_transcode_state() -> None:
     assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
 
 
-from arm_common import Gpu, GpuStatus, GpuVendor  # noqa: E402
+from arm_common import TranscodePool  # noqa: E402
 
 _QUEUED_JOB = "job_01JZXR7K3M5Q8N4VWA00000040"
 
@@ -560,18 +560,10 @@ def _seed_queued_job(db: FakeSession, *, gpu: bool) -> None:
     sa = _sa("sap_40", SessionApplicationStatus.RUNNING)
     sa.job_id = _QUEUED_JOB
     db.rows["session_applications"] = [sa]
-    db.rows["transcode_tasks"] = [_task("txt_40", "sap_40", TranscodeTaskStatus.QUEUED, 0)]
-    db.rows["gpus"] = [
-        Gpu(
-            id="gpu_1",
-            vendor=GpuVendor.QSV,
-            device_path="/dev/dri/renderD128",
-            encoder_kinds=["h264"],
-            status=GpuStatus.BUSY if gpu else GpuStatus.AVAILABLE,
-            enabled=True,
-            claimed_by_task_id="txt_40" if gpu else None,
-        )
-    ]
+    task = _task("txt_40", "sap_40", TranscodeTaskStatus.QUEUED, 0)
+    if gpu:
+        task.gpu_id, task.pool = "gpu_1", TranscodePool.GPU
+    db.rows["transcode_tasks"] = [task]
 
 
 @pytest.mark.parametrize(("gpu", "can_delete"), [(False, True), (True, False)], ids=["held", "holding_gpu"])

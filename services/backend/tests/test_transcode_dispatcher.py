@@ -1541,9 +1541,9 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 async def test_encode_row_deleted_before_its_turn_skips_cleanly() -> None:
     """Encode analog of the passthrough pre-claim re-verify: a concurrent delete of a queued encode
     task between the tick's initial select and this task's turn in the
-    loop must be caught by the encode-side re-verify instead of pointing a
-    GPU's claimed_by_task_id at a row that's gone (an IntegrityError at
-    commit) or spawning a container for a task nobody can claim any more."""
+    loop must be caught by the encode-side re-verify instead of writing a
+    device claim onto a row that's gone or spawning a container for a task
+    nobody can claim any more."""
     db = FakeSession()
     db.rows["session_applications"] = [
         SessionApplication(
@@ -1929,8 +1929,8 @@ async def test_cancel_running_emits_ws_then_docker_stop_fallback_then_deletes(
 
 
 async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A docker-stopped transcoder never calls /fail; the delete must
-    free its GPU, not leave it BUSY with a nulled claim."""
+    """A docker-stopped transcoder never calls /fail; the delete removes
+    the task row, and its device claim with it."""
     db = _app_with_one_task(TranscodeTaskStatus.IN_PROGRESS, claimed_by="host", attempts=1)
     db.rows["gpus"] = [
         Gpu(
