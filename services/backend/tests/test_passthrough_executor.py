@@ -1181,15 +1181,22 @@ async def test_a_hard_linked_stage_moves_and_raw_goes_after_the_commit(tmp_path:
     assert not raw.exists() and not staged.exists()
 
 
-async def test_another_live_task_on_the_track_keeps_its_staged_copy(tmp_path: Path) -> None:
-    """A second session still encoding from the stage must find it: the passthrough moves raw instead."""
+@pytest.mark.parametrize(
+    "sibling_status",
+    [TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS, TranscodeTaskStatus.FAILED],
+)
+async def test_another_unfinished_task_on_the_track_keeps_its_staged_copy(
+    tmp_path: Path, sibling_status: TranscodeTaskStatus
+) -> None:
+    """A second session's task that is not DONE (a FAILED one retries) reads the stage: the passthrough moves
+    raw, which the move consumes, and the staged copy and its row stay."""
     db, raw, staged, media_root = _staged_case(tmp_path)
     db.rows["transcode_tasks"].append(
         TranscodeTask(
             id="txt_2",
             session_application_id="sap_y",
             source_track_id="trk_1",
-            status=TranscodeTaskStatus.QUEUED,
+            status=sibling_status,
             attempts=0,
             progress_pct=0,
             output_path="Other/t0.mkv",
@@ -1201,8 +1208,48 @@ async def test_another_live_task_on_the_track_keeps_its_staged_copy(tmp_path: Pa
 
     assert ok is True
     assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
     assert staged.read_bytes() == b"staged"
     assert len(db.rows["track_stages"]) == 1
+    assert db.rows["track_stages"][0].status == StageStatus.STAGED
+
+
+async def test_a_task_queued_during_the_move_keeps_raw_and_restages(tmp_path: Path, monkeypatch: Any) -> None:
+    """The reader check ran before the move; a task that appears while it runs would find no staged copy, so
+    raw stays and the stage goes back to PENDING for a fresh copy."""
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["track_stages"][0].bytes_durable = 6
+    db.rows["track_stages"][0].linked = False
+    hub, _sent = _hub_with_recorder()
+    import arm_backend.passthrough_executor as mod
+
+    real_move = mod._move_and_chown
+
+    def _move_then_queue_a_sibling(*args: Any, **kwargs: Any) -> Any:
+        result = real_move(*args, **kwargs)
+        db.rows["transcode_tasks"].append(
+            TranscodeTask(
+                id="txt_2",
+                session_application_id="sap_y",
+                source_track_id="trk_1",
+                status=TranscodeTaskStatus.QUEUED,
+                attempts=0,
+                progress_pct=0,
+                output_path="Other/t0.mkv",
+            )
+        )
+        return result
+
+    monkeypatch.setattr(mod, "_move_and_chown", _move_then_queue_a_sibling)
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"staged"
+    assert raw.read_bytes() == b"raw"
+    [stage] = db.rows["track_stages"]
+    assert stage.status == StageStatus.PENDING
+    assert stage.bytes_durable == 0 and stage.linked is None and stage.staged_at is None
 
 
 async def test_a_cancelled_passthrough_from_staging_keeps_the_staged_copy_and_raw(
@@ -1237,6 +1284,7 @@ async def test_a_cancelled_passthrough_from_staging_keeps_the_staged_copy_and_ra
 async def test_a_failed_commit_leaves_raw_in_place(tmp_path: Path, monkeypatch: Any) -> None:
     db, raw, staged, media_root = _staged_case(tmp_path)
     hub, _sent = _hub_with_recorder()
+    stage = db.rows["track_stages"][0]
     real_commit = db.commit
 
     async def _commit_fails_on_the_second(*, _n: list[int] = [0]) -> None:  # noqa: B006 - a per-test counter
@@ -1251,6 +1299,8 @@ async def test_a_failed_commit_leaves_raw_in_place(tmp_path: Path, monkeypatch: 
         await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
 
     assert raw.read_bytes() == b"raw"
+    # The move consumed the staged copy; the row's delete rolled back with the failed commit, so it stays STAGED.
+    assert stage.status == StageStatus.STAGED
 
 
 def test_passthrough_source_picks_the_staged_copy_only_when_staged_and_present(tmp_path: Path) -> None:

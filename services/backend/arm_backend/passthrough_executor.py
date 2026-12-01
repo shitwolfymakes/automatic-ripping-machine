@@ -38,7 +38,7 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
-from arm_backend.staging import has_other_live_reader, release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.staging import has_other_unfinished_task, release_if_settled, stage_for_track, unlink_staged_copies
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
@@ -224,9 +224,9 @@ class _PassthroughRun:
         self._track_output_path = self._track.output_path if self._track is not None else None
 
     async def _load_stage(self) -> None:
-        """Load the track's stage, unless another task still reads it: the move would consume that copy."""
+        """Load the track's stage, unless another unfinished task still reads it: the move would consume that copy."""
         stage = await stage_for_track(self._db, self._source_track_id)
-        if stage is not None and await has_other_live_reader(self._db, self._source_track_id, self._task_id):
+        if stage is not None and await has_other_unfinished_task(self._db, self._source_track_id, self._task_id):
             stage = None
         self._stage = stage
 
@@ -346,6 +346,7 @@ class _PassthroughRun:
         event_type, payload_extra = await self._record_terminal(fresh_task, size, error)
         await self._announce_terminal(event_type, payload_extra)
         outcome = await self._settle_application()
+        await self._keep_raw_for_late_reader(error)
         released = await release_if_settled(self._db, self._source_track_id)
         # Commit the terminal state (+ any aggregate transition) as its own
         # transaction, separate from the claim commit above.
@@ -358,6 +359,21 @@ class _PassthroughRun:
             raw, is_folder = self._raw_to_remove
             await asyncio.to_thread(_remove_raw, raw, is_folder=is_folder)
         return error is None
+
+    async def _keep_raw_for_late_reader(self, error: str | None) -> None:
+        """When a task for the track appeared during the move, keep raw and send the consumed stage back to
+        PENDING, so that task gets a fresh copy. Joins the caller's transaction."""
+        stage = self._stage
+        if error is not None or self._raw_to_remove is None or stage is None:
+            return
+        if not await has_other_unfinished_task(self._db, self._source_track_id, self._task_id):
+            return
+        self._raw_to_remove = None
+        stage.status = StageStatus.PENDING
+        stage.bytes_durable = 0
+        stage.linked = None
+        stage.staged_at = None
+        await self._db.flush()
 
     async def _settle_application(self) -> AggregateOutcome | None:
         """Recompute the task's application from its tasks; None when the application row is gone."""
