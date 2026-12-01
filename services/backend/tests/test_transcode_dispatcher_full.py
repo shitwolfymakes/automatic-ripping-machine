@@ -22,7 +22,6 @@ from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
     Gpu,
-    GpuStatus,
     GpuVendor,
     MediaType,
     Session,
@@ -138,7 +137,7 @@ async def test_resolve_preset_none_paths() -> None:
 
 
 def _gpu(vendor: GpuVendor, device_path: str) -> Gpu:
-    return Gpu(id="gpu_1", vendor=vendor, device_path=device_path, encoder_kinds=["h264"], status=GpuStatus.AVAILABLE)
+    return Gpu(id="gpu_1", vendor=vendor, device_path=device_path, encoder_kinds=["h264"])
 
 
 def test_inject_gpu_kwargs_vaapi_qsv() -> None:

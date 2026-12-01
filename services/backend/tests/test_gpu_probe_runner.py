@@ -24,8 +24,8 @@ from arm_backend import gpu_probe_runner as runner_mod
 from arm_backend.config import Settings
 from arm_backend.gpu_probe_runner import PROBE_TIMEOUT_S, GpuProbeRunner
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
-from arm_common import Gpu
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common import Gpu, TranscodePool, TranscodeTask, TranscodeTaskStatus
+from arm_common.enums import GpuVendor
 
 from tests._fakes import FakeSession
 
@@ -151,7 +151,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: Any) ->
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": [],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": None,
     }
@@ -549,19 +548,54 @@ async def test_unknown_row_is_a_no_op() -> None:
 
 
 async def test_busy_row_is_never_probed() -> None:
-    runner, db, docker, hub, _d = _build([_gpu(status=GpuStatus.BUSY, claimed_by_task_id="tt_1")])
+    runner, db, docker, hub, _d = _build([_gpu()])
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_1",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.IN_PROGRESS,
+            output_path="tt_1.mkv",
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
+        )
+    ]
     await runner.probe_gpu("gpu_1")
     assert docker is not None and docker.containers.calls == []
     assert db.rows["gpus"][0].probed_at is None
     assert hub.events == []
 
 
+async def test_probe_skips_a_device_with_any_live_claim() -> None:
+    # One spawned task on a device at 2 leaves a free slot, but a probe
+    # would still share the device with that encode: any live claim blocks it.
+    runner, db, docker, hub, _d = _build([_gpu(max_concurrent_tasks=2)])
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_spawned",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="tt_spawned.mkv",
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
+        )
+    ]
+    gpu = db.rows["gpus"][0]
+    assert runner.gpu_in_use(gpu, {"gpu_1": 1}) is True
+    assert runner.gpu_in_use(gpu, {"gpu_2": 1}) is False
+    await runner.probe_gpu("gpu_1")
+    assert docker is not None and docker.containers.calls == []
+    assert gpu.probed_at is None
+    assert hub.events == []
+
+
 async def test_uncommitted_claim_is_never_probed() -> None:
-    # The claim has marked the row BUSY in its own session but not committed
-    # yet: this session still reads AVAILABLE, the in-process marker decides.
+    # The claim is written to the task in its own session but not committed
+    # yet: no other session can see it, the in-process count decides.
     runner, db, docker, hub, dispatcher = _build([_gpu()])
-    dispatcher.claimed_gpu_ids.add("gpu_1")
-    assert runner.gpu_in_use(db.rows["gpus"][0]) is True
+    dispatcher.pending_gpu_claims["gpu_1"] += 1
+    assert runner.gpu_in_use(db.rows["gpus"][0], {}) is True
     assert runner.start_probe("gpu_1") is False
     await runner.probe_gpu("gpu_1")
     assert docker is not None and docker.containers.calls == []
@@ -573,7 +607,7 @@ async def test_uncommitted_claim_is_never_probed() -> None:
 async def test_claim_landing_after_reservation_stops_the_probe() -> None:
     runner, db, docker, hub, dispatcher = _build([_gpu()])
     assert runner.start_probe("gpu_1") is True
-    dispatcher.claimed_gpu_ids.add("gpu_1")  # claimed before the task's first step
+    dispatcher.pending_gpu_claims["gpu_1"] += 1  # claimed before the task's first step
     await asyncio.gather(*runner.pending_tasks())
     assert docker is not None and docker.containers.calls == []
     assert hub.events == []

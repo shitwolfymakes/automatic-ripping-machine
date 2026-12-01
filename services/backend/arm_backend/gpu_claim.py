@@ -3,13 +3,13 @@ and releasing it again."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal, NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_common import Gpu, GpuStatus, TranscodePreset
+from arm_common import Gpu, TranscodePreset, TranscodeTask
 from arm_common.encoders import (
     VENDOR_RANK,
     EncoderSpec,
@@ -46,24 +46,18 @@ class GpuAssignment(NamedTuple):
 
 
 async def release_gpu_for_task(db: AsyncSession, task_id: str) -> None:
-    """Flip every GPU row claimed by this task back to AVAILABLE.
+    """Clear the task's device claim and pool, so it holds no slot.
 
-    Called from the transcoder router on complete/fail and from the
-    stale-claim sweep. Idempotent — a no-op if no GPU was claimed.
+    Called from the transcoder router on complete/fail, the stale-claim
+    sweep, and the dispatcher when a spawn never started
+    (`_revert_failed_claim`) or a spawned task never claimed
+    (`_recover_unclaimed_spawn`). Idempotent: a no-op if the task holds nothing.
     Caller is responsible for committing.
     """
-    gpus = (await db.execute(select(Gpu).where(col(Gpu.claimed_by_task_id) == task_id))).scalars().all()
-    for gpu in gpus:
-        gpu.status = GpuStatus.AVAILABLE
-        gpu.claimed_by_task_id = None
-
-
-async def gpu_claimed_task_ids(db: AsyncSession, task_ids: Collection[str]) -> set[str]:
-    """The ids among `task_ids` that a GPU row is claimed by."""
-    if not task_ids:
-        return set()
-    gpus = (await db.execute(select(Gpu).where(col(Gpu.claimed_by_task_id).in_(tuple(task_ids))))).scalars().all()
-    return {gpu.claimed_by_task_id for gpu in gpus if gpu.claimed_by_task_id is not None}
+    task = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
+    if task is not None:
+        task.gpu_id = None
+        task.pool = None
 
 
 WAITING_FOR_PROBE_REASON = "waiting for GPU probe"
@@ -212,12 +206,15 @@ def assignment_with_no_candidate(
     )
 
 
-def pick_free_gpu(candidates: list[Gpu]) -> Gpu | None:
-    """The best-ranked available device among `candidates`, or None."""
+def pick_free_gpu(candidates: list[Gpu], in_use: Mapping[str, int]) -> Gpu | None:
+    """The best-ranked device among `candidates` with room, or None.
+
+    `in_use` is the live claim count per device id; a device has room while its count is
+    below its `max_concurrent_tasks`. A device already over a lowered limit takes nothing new."""
     # Deterministic pick instead of row order: vendor rank, then device
     # path, so a mixed-vendor host always prefers the same silicon.
     free = sorted(
-        (g for g in candidates if g.status == GpuStatus.AVAILABLE),
+        (g for g in candidates if in_use.get(g.id, 0) < g.max_concurrent_tasks),
         key=lambda g: (VENDOR_RANK.get(g.vendor, 99), g.device_path),
     )
     return free[0] if free else None

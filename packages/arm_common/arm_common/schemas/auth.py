@@ -68,6 +68,8 @@ class ConfigView(BaseModel):
     # Transcode dispatcher parallelism cap — operator-editable, read every
     # tick (the MAX_PARALLEL_TRANSCODES env var only seeds it on first boot).
     max_parallel_transcodes: int
+    max_parallel_cpu_transcodes: int
+    max_parallel_audio_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
     # Shortest title the scan lists and the rip writes, in seconds.
@@ -129,6 +131,8 @@ class ConfigUpdateRequest(BaseModel):
     drive_scan_interval_seconds: int | None = None
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
+    max_parallel_cpu_transcodes: int | None = None
+    max_parallel_audio_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
     min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None

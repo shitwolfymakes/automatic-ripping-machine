@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from datetime import datetime, timedelta, timezone
-from itertools import chain
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -25,7 +24,7 @@ from arm_backend.identity.resolve_service import identity_snapshot, resolve_iden
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.job_files import delete_job_files, remove_staging_dir
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
@@ -502,24 +501,22 @@ def _bulk_delete_candidates(
 
 async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str]) -> set[str]:
     """The ids among `job_ids` with a task that `transcode_task_blocks_job_delete`:
-    in progress, or queued with a GPU claimed for it.
+    in progress, or queued and spawned (its pool set, in any pool).
 
     Such a job is not deleted: the cascade would remove the task under its
-    transcoder (whose final report then 404s, leaving a claimed GPU busy until
-    a restart) and `delete_raw` would remove the input it is reading. A queued
-    task without a GPU does not block, so the cascade never removes a task a
-    GPU row is claimed by.
+    transcoder (whose final report then 404s) and `delete_raw` would remove
+    the input it is reading. A queued task the dispatcher holds has no pool
+    and does not block.
 
     The tasks are read under their row locks, held until the delete commits.
-    A dispatcher tick spawning one of them holds its lock until the GPU claim
-    commits, so the check waits for it and the GPU lookup then sees the claim.
+    A dispatcher tick spawning one of them holds its lock until the task's
+    pool and device commit, so the check waits for it and then reads them.
     """
     _, tasks_by_job = await apps_and_tasks_for(db, job_ids, lock_tasks=True)
-    holding_gpu = await gpu_claimed_queued_tasks(db, chain.from_iterable(tasks_by_job.values()))
     return {
         job_id
         for job_id, tasks in tasks_by_job.items()
-        if any(transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in holding_gpu) for t in tasks)
+        if any(transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None) for t in tasks)
     }
 
 
@@ -586,7 +583,7 @@ async def delete_job(
     RIPPING) — caller must `POST /abandon` first if they want a job in
     flight gone. This keeps the active-rip cancel logic in one place.
     Likewise refuses a job with a running transcode (in progress, or queued
-    with a GPU claimed for it): its tasks are cancelled through
+    and spawned in any pool): its tasks are cancelled through
     `/api/transcodes/{id}`, which stops the container. A queued task the
     dispatcher holds does not block the delete.
 
