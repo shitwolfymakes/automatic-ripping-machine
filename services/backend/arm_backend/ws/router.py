@@ -14,12 +14,16 @@ Wire shape:
 """
 
 import asyncio
+import json
 import logging
+from typing import Any
 
 from fastapi import APIRouter, Header, WebSocket, WebSocketDisconnect, status
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
+from starlette.types import Message
+from starlette.websockets import WebSocketState
 
 from arm_backend.config import settings
 from arm_backend.db import SessionLocal
@@ -163,12 +167,12 @@ async def _do_auth(
     signing_key: bytes | None,
 ) -> Principal:
     try:
-        raw = await asyncio.wait_for(websocket.receive_json(), timeout=AUTH_TIMEOUT_SECONDS)
+        raw = await asyncio.wait_for(_receive_json(websocket), timeout=AUTH_TIMEOUT_SECONDS)
     except asyncio.TimeoutError as e:
         raise _AuthFailure(CLOSE_AUTH_TIMEOUT, "auth timeout") from e
     except WebSocketDisconnect as e:
         raise _ClientGone from e
-    except Exception as e:
+    except _NotJSON as e:
         raise _AuthFailure(CLOSE_BAD_MESSAGE, "auth message must be JSON") from e
 
     try:
@@ -222,15 +226,48 @@ async def _check_ui_user(user_id: str) -> None:
         raise _AuthFailure(CLOSE_FORBIDDEN, "password change required")
 
 
+class _NotJSON(Exception):
+    """A frame arrived but is not JSON text (non-JSON text or a binary frame)."""
+
+
+async def _receive_frame(websocket: WebSocket) -> Message:
+    """Receive the next data frame; raise WebSocketDisconnect once the socket is gone.
+
+    Gone means the peer's disconnect message arrived (now or earlier) or a send
+    failed and Starlette marked the socket closed. Starlette's receive raises
+    RuntimeError at once on such a socket, so a caller that treated that as bad
+    client data would loop without ever suspending.
+    """
+    if WebSocketState.DISCONNECTED in (websocket.client_state, websocket.application_state):
+        raise WebSocketDisconnect(code=status.WS_1006_ABNORMAL_CLOSURE)
+    message = await websocket.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", status.WS_1000_NORMAL_CLOSURE), message.get("reason"))
+    return message
+
+
+def _decode_json(message: Message) -> Any:
+    """Parse a data frame's text as JSON; raise _NotJSON for anything else."""
+    text = message.get("text")
+    if text is None:
+        raise _NotJSON("binary frame")
+    try:
+        return json.loads(text)
+    except (json.JSONDecodeError, RecursionError) as e:
+        raise _NotJSON(str(e)) from e
+
+
+async def _receive_json(websocket: WebSocket) -> Any:
+    return _decode_json(await _receive_frame(websocket))
+
+
 async def _serve_loop(websocket: WebSocket, hub: WSHub, principal: Principal) -> None:
     while True:
         try:
-            raw = await websocket.receive_json()
-        except WebSocketDisconnect:
-            raise
-        except Exception:
-            # Non-JSON text or a binary frame: a client protocol error, answered
-            # like the same frame before auth instead of a 1011 + traceback.
+            raw = await _receive_json(websocket)
+        except _NotJSON:
+            # A client protocol error, answered like the same frame before auth
+            # instead of a 1011 + traceback.
             await _send_error(websocket, CLOSE_BAD_MESSAGE, "message must be JSON")
             continue
         try:
@@ -324,7 +361,9 @@ async def _send_error(websocket: WebSocket, code: int, reason: str) -> None:
     err = WSError(code=code, reason=reason)
     try:
         await websocket.send_json(err.model_dump())
-    except Exception:  # pragma: no cover — best-effort send to a possibly-already-closed socket
+    except Exception:
+        # Best effort: the socket may already be closed. A failed send marks it
+        # closed, so the next receive ends the serve loop as a disconnect.
         pass
 
 
