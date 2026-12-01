@@ -123,12 +123,17 @@ def stage_claim_order() -> list[ColumnElement[Any]]:
 
 
 async def claim_next_stage(db: AsyncSession, hub: WSHub) -> str | None:
-    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping; commits. Returns its id, or None."""
+    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping and is not disabled;
+    commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
             .join(Track, col(Track.id) == col(TrackStage.track_id))
-            .where(col(TrackStage.status) == StageStatus.PENDING, col(Track.status) == TrackStatus.DONE)
+            .where(
+                col(TrackStage.status) == StageStatus.PENDING,
+                col(Track.status) == TrackStatus.DONE,
+                col(Track.excluded).is_(False),
+            )
             .order_by(*stage_claim_order())
             .limit(1)
             .with_for_update(skip_locked=True, of=TrackStage)
