@@ -1008,3 +1008,60 @@ def test_a_symlinked_media_folder_that_resolves_is_followed(tmp_path: Path) -> N
 
     assert move_tree(src, link / "Iron Man (2008)") == 115
     assert tree_size(tmp_path / "library" / "movies" / "Iron Man (2008)") == 115
+
+
+def _count_fdatasync(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    calls: list[int] = []
+    real = os.fdatasync
+
+    def spy(fd: int) -> None:
+        calls.append(fd)
+        real(fd)
+
+    monkeypatch.setattr(fileops.os, "fdatasync", spy)
+    return calls
+
+
+def test_copy_syncs_once_per_writeback_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fileops, "COPY_CHUNK_BYTES", 1)
+    monkeypatch.setattr(fileops, "WRITEBACK_WINDOW_BYTES", 4)
+    windows = _count_fdatasync(monkeypatch)
+    fsyncs: list[int] = []
+    real_fsync = os.fsync
+    monkeypatch.setattr(fileops.os, "fsync", lambda fd: (fsyncs.append(fd), real_fsync(fd))[1])
+    src = _src(tmp_path, b"0123456789")
+    dst = tmp_path / "media" / "out.mkv"
+    copy_file_resumable(src, dst)
+    assert dst.read_bytes() == src.read_bytes()
+    assert len(windows) == 2
+    assert len(fsyncs) >= 1  # the finalise fsync still happens
+
+
+def test_a_checkpoint_resets_the_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fileops, "COPY_CHUNK_BYTES", 1)
+    monkeypatch.setattr(fileops, "CHECKPOINT_BYTES", 3)
+    monkeypatch.setattr(fileops, "WRITEBACK_WINDOW_BYTES", 4)
+    windows = _count_fdatasync(monkeypatch)
+    reported: list[int] = []
+    copy_file_resumable(_src(tmp_path, b"01234567"), tmp_path / "media" / "o.mkv", on_checkpoint=reported.append)
+    assert reported == [3, 6]
+    assert windows == []
+
+
+def test_transcode_none_copy_syncs_per_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fileops, "COPY_CHUNK_BYTES", 1)
+    monkeypatch.setattr(fileops, "WRITEBACK_WINDOW_BYTES", 4)
+    _no_link(monkeypatch)
+    windows = _count_fdatasync(monkeypatch)
+    src = _src(tmp_path, b"0123456789", "raw/title.iso")
+    transcode_none(src, tmp_path / "media" / "title.iso")
+    assert len(windows) == 2
+
+
+def test_move_tree_cross_fs_syncs_per_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(fileops, "COPY_CHUNK_BYTES", 10)
+    monkeypatch.setattr(fileops, "WRITEBACK_WINDOW_BYTES", 40)
+    _no_rename(monkeypatch)
+    windows = _count_fdatasync(monkeypatch)
+    move_tree(_backup_tree(tmp_path / "raw" / "backup"), tmp_path / "media" / "T")
+    assert len(windows) == 2
