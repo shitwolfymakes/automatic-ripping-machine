@@ -13,6 +13,7 @@ import { untrack } from 'svelte';
 import { wsClient } from '$lib/api/ws';
 import { dashboard } from '$lib/stores/dashboard';
 import type { JobView, TranscodeTaskView } from '$lib/types/api.gen';
+import { shownStagePct, type StageHighWater } from '$lib/jobs/staging';
 import { createRipFeed, estimateEtaSeconds, stageSample, transcodeSample, type LiveSample } from '$lib/live/feeds';
 
 export interface TaskLive extends LiveSample {
@@ -84,7 +85,15 @@ function mergeTask(
 export class JobLiveStore {
 	#rip = $state<Record<string, LiveSample>>({});
 	#samples = $state<Record<string, LiveSample>>({});
+	/**
+	 * track id -> last staging sample, kept past an unfollow so a remount draws it at once. It carries
+	 * its attempt, so a later attempt never draws it. Like the high-water below it goes with the job's
+	 * last unwatch: a row that leaves the page (staged, released) can't be told from a remount, and the
+	 * entries are bounded by the tracks of the watched jobs.
+	 */
 	#stages = $state<Record<string, LiveSample>>({});
+	/** track id -> highest stage percent drawn in its current attempt, with the job that shows it */
+	#stageHighWater = $state<Record<string, StageHighWater & { jobId: string }>>({});
 	#rows = $state<TranscodeTaskView[]>([]);
 
 	#topics = new RefCountedTopics();
@@ -140,6 +149,17 @@ export class JobLiveStore {
 
 	/** The live staging sample for a track, or null before its first report; reactive. */
 	stage = (trackId: string): LiveSample | null => this.#stages[trackId] ?? null;
+
+	/** The highest stage percent drawn for a track in its current attempt; reactive. */
+	stageHighWater = (trackId: string): StageHighWater | undefined => this.#stageHighWater[trackId];
+
+	/** Raise a track's high-water to what is drawn now (a new attempt starts over); untracked. */
+	noteStagePct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
+		untrack(() => {
+			const next = shownStagePct(this.#stageHighWater[trackId], attempts, pct);
+			this.#stageHighWater = { ...this.#stageHighWater, [trackId]: { ...next, jobId } };
+		});
+	};
 
 	/** The live record for a job; reactive. */
 	get = (jobId: string): JobLive => {
@@ -207,8 +227,7 @@ export class JobLiveStore {
 	}
 
 	#releaseStage(trackId: string): void {
-		if (!this.#topics.release(`staging.progress.${trackId}`)) return;
-		this.#stages = Object.fromEntries(Object.entries(this.#stages).filter(([id]) => id !== trackId));
+		this.#topics.release(`staging.progress.${trackId}`);
 	}
 
 	#unwatchJob(jobId: string): void {
@@ -218,7 +237,22 @@ export class JobLiveStore {
 			return;
 		}
 		this.#watchedJobs.delete(jobId);
+		this.#dropStages(jobId);
 		this.#reconcileTasks();
+	}
+
+	/** Forget a job's staging samples and high-water marks once nothing watches it. */
+	#dropStages(jobId: string): void {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup, never stored
+		const tracks = new Set(
+			Object.entries(this.#stageHighWater)
+				.filter(([, mark]) => mark.jobId === jobId)
+				.map(([trackId]) => trackId)
+		);
+		const without = <T>(rec: Record<string, T>): Record<string, T> =>
+			Object.fromEntries(Object.entries(rec).filter(([id]) => !tracks.has(id)));
+		this.#stageHighWater = without(this.#stageHighWater);
+		this.#stages = without(this.#stages);
 	}
 
 	#ensureDashboard(): void {

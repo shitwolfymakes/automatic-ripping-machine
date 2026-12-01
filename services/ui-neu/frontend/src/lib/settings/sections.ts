@@ -121,7 +121,12 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{ title: 'Transcoding', keys: ['transcode_enabled', 'transcode_capable'], hidden: ['transcode_capable'] },
 		{
 			title: 'Concurrency',
-			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes']
+			keys: [
+				'max_parallel_transcodes',
+				'max_parallel_cpu_transcodes',
+				'max_parallel_audio_transcodes',
+				'max_parallel_stages'
+			]
 		}
 	]
 };

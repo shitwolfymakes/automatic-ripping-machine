@@ -3,6 +3,7 @@ row lock can't be expressed on `tests._fakes.FakeSession`), a recording hub, and
 
 from __future__ import annotations
 
+import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -14,6 +15,7 @@ from sqlmodel import SQLModel
 
 import arm_common.models  # noqa: F401  (populate SQLModel.metadata)
 from arm_backend.config import Settings, settings as base_settings
+from arm_common.fileops import CancelFlag
 from arm_common import DiscType, Job, JobStatus, StageStatus, Track, TrackKind, TrackStage, TrackStatus
 from tests.e2e.test_dispatcher_real_session import _restore_column_types, _retype_pg_columns_to_json
 
@@ -103,6 +105,7 @@ async def add_track(
     status: TrackStatus = TrackStatus.DONE,
     job_id: str = JOB,
     kind: TrackKind = TrackKind.VIDEO_TITLE,
+    index: int = 1,
 ) -> Track:
     """A track whose file (when `content` is given) sits at `<raw>/<job>/<track>.mkv`."""
     path = env.raw / job_id / f"{track_id}.mkv"
@@ -113,7 +116,7 @@ async def add_track(
         id=track_id,
         job_id=job_id,
         kind=kind,
-        index=1,
+        index=index,
         source_ref="1",
         status=status,
         output_path=str(path) if content is not None else None,
@@ -156,3 +159,13 @@ async def load_stage(env: Env, stage_id: str) -> TrackStage:
         stage = await db.get(TrackStage, stage_id)
         assert stage is not None
         return stage
+
+
+def wait_cancelled(cancel: CancelFlag, timeout: float = 5.0) -> bool:
+    """Block a fake copy thread until `cancel` reads set (polled, as the copier checks it); False on timeout."""
+    deadline = time.monotonic() + timeout
+    while not cancel.is_set():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.005)
+    return True

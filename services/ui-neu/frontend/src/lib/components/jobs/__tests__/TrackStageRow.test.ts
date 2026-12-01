@@ -34,11 +34,13 @@ const stageOf = (status: TrackStageView['status'], over: Partial<TrackStageView>
 	...over
 });
 
-function renderRow(stage: TrackStageView, onretried = vi.fn()) {
+let rows = 0;
+
+function renderRow(stage: TrackStageView, onretried = vi.fn(), trackId = `trk_${++rows}`) {
 	renderComponent(
 		// the row renders a <tr>, so give it a table to live in
 		TrackStageRowHarness,
-		{ jobId: 'job_1', trackId: 'trk_1', stage, onretried }
+		{ jobId: 'job_1', trackId, stage, onretried }
 	);
 	return onretried;
 }
@@ -56,7 +58,7 @@ describe('TrackStageRow', () => {
 		renderRow(stageOf('copying'));
 		expect(screen.getByText('Staging')).toBeTruthy();
 		expect(screen.getByText('25%')).toBeTruthy();
-		expect(followStage).toHaveBeenCalledWith('trk_1');
+		expect(followStage).toHaveBeenCalledWith(expect.stringMatching(/^trk_/));
 	});
 
 	it('draws the live report over the checkpoint', () => {
@@ -70,10 +72,66 @@ describe('TrackStageRow', () => {
 			bytesTotal: 200,
 			rateBps: 10,
 			phase: null,
-			trackId: 'trk_1'
+			trackId: 'trk_1',
+			attempts: 1
 		});
 		renderRow(stageOf('copying'));
 		expect(screen.getByText('80%')).toBeTruthy();
+	});
+
+	it('a refetch that re-follows the feed never draws a lower percent within one attempt', async () => {
+		const live = (pct: number) => ({
+			pct,
+			etaSeconds: null,
+			fps: null,
+			avgFps: null,
+			pass: null,
+			bytesDone: pct,
+			bytesTotal: 100,
+			rateBps: null,
+			phase: null,
+			trackId: 'trk_hw',
+			attempts: 1
+		});
+		const props = (stage: TrackStageView) => ({ jobId: 'job_1', trackId: 'trk_hw', stage, onretried: vi.fn() });
+		stageRead.mockReturnValue(live(70));
+		const { rerender } = renderComponent(TrackStageRowHarness, props(stageOf('copying', { source_size: 100 })));
+		await waitFor(() => expect(screen.getByText('70%')).toBeTruthy());
+		stageRead.mockReturnValue(null);
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 60 })));
+		await waitFor(() => expect(screen.getByText('70%')).toBeTruthy());
+		stageRead.mockReturnValue(live(72));
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 60 })));
+		await waitFor(() => expect(screen.getByText('72%')).toBeTruthy());
+	});
+
+	it("a retry draws its own lower percent, not the previous attempt's kept live sample", async () => {
+		const live = (pct: number, attempts: number) => ({
+			pct,
+			etaSeconds: null,
+			fps: null,
+			avgFps: null,
+			pass: null,
+			bytesDone: pct,
+			bytesTotal: 100,
+			rateBps: null,
+			phase: null,
+			trackId: 'trk_retry',
+			attempts
+		});
+		const props = (stage: TrackStageView) => ({ jobId: 'job_1', trackId: 'trk_retry', stage, onretried: vi.fn() });
+		stageRead.mockReturnValue(live(95, 1));
+		const { rerender } = renderComponent(
+			TrackStageRowHarness,
+			props(stageOf('copying', { source_size: 100, attempts: 1 }))
+		);
+		await waitFor(() => expect(screen.getByText('95%')).toBeTruthy());
+		await rerender(props(stageOf('failed', { source_size: 100, bytes_durable: 90, attempts: 1 })));
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 5, attempts: 2 })));
+		await waitFor(() => expect(screen.getByText('5%')).toBeTruthy());
+		stageRead.mockReturnValue(live(6, 2));
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 5, attempts: 2 })));
+		await waitFor(() => expect(screen.getByText('6%')).toBeTruthy());
 	});
 
 	it('waits for the stager while queued, without following a feed', () => {
@@ -90,7 +148,7 @@ describe('TrackStageRow', () => {
 		expect(screen.getByRole('alert').textContent).toContain('No space left on device');
 		await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
 		await waitFor(() => expect(onretried).toHaveBeenCalledTimes(1));
-		expect(retryTrackStage).toHaveBeenCalledWith('job_1', 'trk_1');
+		expect(retryTrackStage).toHaveBeenCalledWith('job_1', expect.stringMatching(/^trk_/));
 	});
 
 	it('says why when the retry fails and does not reload', async () => {

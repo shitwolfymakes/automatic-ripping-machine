@@ -17,8 +17,14 @@ from typing import Any
 
 import pytest
 
+
 from arm_backend.config import Settings
-from arm_backend.passthrough_executor import IN_PROCESS_CLAIMANT, execute_passthrough_task
+from arm_backend.passthrough_executor import (
+    IN_PROCESS_CLAIMANT,
+    _remove_raw,
+    execute_passthrough_task,
+    passthrough_source,
+)
 from arm_backend.ws import WSHub
 from arm_common import (
     DiscType,
@@ -26,7 +32,9 @@ from arm_common import (
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    StageStatus,
     Track,
+    TrackStage,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -693,6 +701,52 @@ async def test_cancel_stops_an_in_flight_copy_and_keeps_the_raw_source(tmp_path:
     assert mod.request_cancel("txt_1") is False  # unregistered once the move ends
 
 
+async def test_a_passthrough_stopped_by_the_dispatchers_cancel_announces_no_failure(
+    tmp_path: Path, monkeypatch: Any, job_log: LineCapture
+) -> None:
+    """While `cancel_running` holds the task (`task_cancel.cancelling`), the stopped copy records FAILED
+    silently: no `task.failed`, no settle (the application stays RUNNING) and no job-log failure. The
+    cancel's delete then settles the application to CANCELLED."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    hub, sent = _hub_with_recorder()
+    task = db.rows["transcode_tasks"][0]
+
+    import arm_backend.passthrough_executor as mod
+    from arm_backend.task_cancel import cancelling, delete_task_row
+    from arm_common import fileops
+
+    def _exdev(a: object, b: object) -> None:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(fileops.os, "link", _exdev)
+    real_transcode_none = mod.transcode_none
+
+    def _cancel_then_move(input_path: Path, output_path: Path, **kwargs: Any) -> PlaceResult:
+        assert mod.request_cancel("txt_1") is True
+        return real_transcode_none(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(mod, "transcode_none", _cancel_then_move)
+    with cancelling("txt_1"):
+        ok = await execute_passthrough_task(db, task, hub, _settings(MEDIA_ROOT=str(tmp_path / "media")))
+
+        assert ok is False and task.status == TranscodeTaskStatus.FAILED and task.last_error == "cancelled"
+        assert raw.read_bytes() == b"data"
+        application = db.rows["session_applications"][0]
+        assert application.status == SessionApplicationStatus.RUNNING
+        types = [e["event_type"] for e in sent]
+        assert "task.failed" not in types and not [
+            t for t in types if t.startswith("session.") and t != "session.started"
+        ]
+        assert job_log.lines(event="transcode.failed") == []
+
+        await delete_task_row(db, hub, task)  # what cancel_running's tail does
+    assert application.status == SessionApplicationStatus.CANCELLED
+    assert [e["event_type"] for e in sent][-2:] == ["task.deleted", "session.cancelled"]
+
+
 async def test_copy_publishes_progress_while_it_runs(tmp_path: Path, monkeypatch: Any) -> None:
     """A long cross-mount copy heartbeats progress_pct onto the row and
     publishes transcode.progress, instead of sitting at 0 % until it ends."""
@@ -1237,3 +1291,248 @@ def test_link_path_moves_without_reading(tmp_path: Path) -> None:
 
     assert size == 100
     assert progress.total == 100 and progress.done == 0
+
+
+# --- completing from the staged copy ---
+
+
+def _staged_case(
+    tmp_path: Path, *, status: StageStatus = StageStatus.STAGED, write_staged: bool = True
+) -> tuple[FakeSession, Path, Path, Path]:
+    """A passthrough task whose track is staged: (db, raw, staged, media_root). Raw holds b"raw", staged b"staged"."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"raw")
+    staged = tmp_path / "raw" / ".staging" / "job1" / "t0.mkv"
+    staged.parent.mkdir(parents=True)
+    if write_staged:
+        staged.write_bytes(b"staged")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    db.rows["track_stages"] = [
+        TrackStage(
+            track_id="trk_1",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=status,
+            source_path=str(raw),
+            dest_path=str(staged),
+        )
+    ]
+    return db, raw, staged, tmp_path / "media"
+
+
+async def test_passthrough_moves_the_staged_copy_into_media(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"staged"
+    assert db.rows["track_stages"] == []
+    assert not staged.exists()
+    assert not raw.exists()
+
+
+async def test_passthrough_without_a_stage_moves_raw(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["track_stages"] = []
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
+    assert staged.read_bytes() == b"staged"  # not this task's stage
+
+
+async def test_a_staged_row_whose_file_is_missing_falls_back_to_raw(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path, write_staged=False)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
+    assert db.rows["track_stages"] == []
+
+
+async def test_a_hard_linked_stage_moves_and_raw_goes_after_the_commit(tmp_path: Path) -> None:
+    """The default layout stages by link: moving the staged name leaves raw's other name, which is removed."""
+    db, raw, staged, media_root = _staged_case(tmp_path, write_staged=False)
+    staged.hardlink_to(raw)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists() and not staged.exists()
+
+
+@pytest.mark.parametrize(
+    "sibling_status",
+    [TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS, TranscodeTaskStatus.FAILED],
+)
+async def test_another_unfinished_task_on_the_track_keeps_its_staged_copy(
+    tmp_path: Path, sibling_status: TranscodeTaskStatus
+) -> None:
+    """A second session's task that is not DONE (a FAILED one retries) reads the stage: the passthrough moves
+    raw, which the move consumes, and the staged copy and its row stay."""
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["transcode_tasks"].append(
+        TranscodeTask(
+            id="txt_2",
+            session_application_id="sap_y",
+            source_track_id="trk_1",
+            status=sibling_status,
+            attempts=0,
+            progress_pct=0,
+            output_path="Other/t0.mkv",
+        )
+    )
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
+    assert staged.read_bytes() == b"staged"
+    assert len(db.rows["track_stages"]) == 1
+    assert db.rows["track_stages"][0].status == StageStatus.STAGED
+
+
+async def test_a_task_queued_during_the_move_keeps_raw_and_restages(tmp_path: Path, monkeypatch: Any) -> None:
+    """The reader check ran before the move; a task that appears while it runs would find no staged copy, so
+    raw stays and the stage goes back to PENDING for a fresh copy, announced, with the stager woken once the
+    restage committed."""
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["track_stages"][0].bytes_durable = 6
+    db.rows["track_stages"][0].linked = False
+    hub, sent = _hub_with_recorder()
+    import arm_backend.passthrough_executor as mod
+
+    woken: list[int] = []
+    real_commit = db.commit
+
+    async def _commit() -> None:
+        await real_commit()
+        woken.append(0)  # a commit landed: any wake recorded after this one followed it
+
+    monkeypatch.setattr(db, "commit", _commit)
+    monkeypatch.setattr(mod, "wake_active_stager", lambda: woken.append(1))
+
+    real_move = mod._move_and_chown
+
+    def _move_then_queue_a_sibling(*args: Any, **kwargs: Any) -> Any:
+        result = real_move(*args, **kwargs)
+        db.rows["transcode_tasks"].append(
+            TranscodeTask(
+                id="txt_2",
+                session_application_id="sap_y",
+                source_track_id="trk_1",
+                status=TranscodeTaskStatus.QUEUED,
+                attempts=0,
+                progress_pct=0,
+                output_path="Other/t0.mkv",
+            )
+        )
+        return result
+
+    monkeypatch.setattr(mod, "_move_and_chown", _move_then_queue_a_sibling)
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"staged"
+    assert raw.read_bytes() == b"raw"
+    [stage] = db.rows["track_stages"]
+    assert stage.status == StageStatus.PENDING
+    assert stage.bytes_durable == 0 and stage.linked is None and stage.staged_at is None
+    restarted = [e for e in sent if e["event_type"] == "stage.restarted"]
+    assert [(e["topic"], e["payload"]["status"], e["track_id"]) for e in restarted] == [
+        ("staging.events", "pending", "trk_1")
+    ]
+    assert woken[-2:] == [0, 1]  # woken after the terminal commit, once
+
+
+async def test_a_cancelled_passthrough_from_staging_keeps_the_staged_copy_and_raw(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+    task = db.rows["transcode_tasks"][0]
+
+    import arm_backend.passthrough_executor as mod
+    from arm_common import fileops
+
+    def _exdev(a: object, b: object) -> None:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(fileops.os, "link", _exdev)
+    real = mod.transcode_none
+
+    def _cancel_then_move(input_path: Path, output_path: Path, **kwargs: Any) -> PlaceResult:
+        assert mod.request_cancel("txt_1") is True
+        return real(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(mod, "transcode_none", _cancel_then_move)
+    ok = await execute_passthrough_task(db, task, hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is False and task.last_error == "cancelled"
+    assert staged.read_bytes() == b"staged"
+    assert raw.read_bytes() == b"raw"
+    assert db.rows["track_stages"][0].status == StageStatus.STAGED
+
+
+async def test_a_failed_commit_leaves_raw_in_place(tmp_path: Path, monkeypatch: Any) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+    stage = db.rows["track_stages"][0]
+    real_commit = db.commit
+
+    async def _commit_fails_on_the_second(*, _n: list[int] = [0]) -> None:  # noqa: B006 - a per-test counter
+        _n[0] += 1
+        if _n[0] == 2:
+            raise RuntimeError("commit failed")
+        await real_commit()
+
+    monkeypatch.setattr(db, "commit", _commit_fails_on_the_second)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert raw.read_bytes() == b"raw"
+    # The move consumed the staged copy; the row's delete rolled back with the failed commit, so it stays STAGED.
+    assert stage.status == StageStatus.STAGED
+
+
+def test_passthrough_source_picks_the_staged_copy_only_when_staged_and_present(tmp_path: Path) -> None:
+    staged = tmp_path / "s.mkv"
+    staged.write_bytes(b"x")
+    raw = tmp_path / "r.mkv"
+    track = Track(id="trk_1", job_id="j", kind=TrackKind.VIDEO_TITLE, index=1, source_ref="t0", output_path=str(raw))
+
+    def stage(status: StageStatus, dest: Path = staged) -> TrackStage:
+        return TrackStage(track_id="trk_1", job_id="j", status=status, source_path=str(raw), dest_path=str(dest))
+
+    assert passthrough_source(track, stage(StageStatus.STAGED)) == staged
+    assert passthrough_source(track, stage(StageStatus.COPYING)) == raw
+    assert passthrough_source(track, stage(StageStatus.STAGED, tmp_path / "gone.mkv")) == raw
+    assert passthrough_source(track, None) == raw
+
+
+def test_remove_raw_deletes_the_file_and_only_logs_a_failure(tmp_path: Path, caplog: Any) -> None:
+    f = tmp_path / "a.mkv"
+    f.write_bytes(b"x")
+    _remove_raw(f)
+    assert not f.exists()
+    _remove_raw(f)  # already gone: silent
+
+    folder = tmp_path / "not-a-file"
+    folder.mkdir()
+    with caplog.at_level("WARNING"):
+        _remove_raw(folder)
+    assert "raw source not removed" in caplog.text

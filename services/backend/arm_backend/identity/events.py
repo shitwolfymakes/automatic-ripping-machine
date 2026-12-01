@@ -62,7 +62,7 @@ async def apply_outcomes_and_emit(
     Shared by the background runner's apply phase and the identity router's
     `apply=True` path (controller ruling 2) so both commit and emit
     identically."""
-    resolved = await apply_episode_outcomes(session, job, outcomes)
+    resolved = await apply_episode_outcomes(session, job, outcomes, hub=hub)
     await session.commit()
     await emit_identity_resolved(session, hub, job, resolved, sources={o.source_id: o.claims.status for o in outcomes})
     await session.commit()

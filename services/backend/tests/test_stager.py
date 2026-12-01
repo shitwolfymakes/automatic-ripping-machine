@@ -19,8 +19,10 @@ from arm_backend import stager
 from arm_backend.stager import (
     TrackStager,
     _Plan,
+    _RunCancel,
     _StageProgress,
     cancel_job_staging,
+    cancel_track_staging,
     claim_next_stage,
     eta_seconds,
     error_text,
@@ -28,6 +30,8 @@ from arm_backend.stager import (
     place_staged,
     refund_attempt,
     set_active_stager,
+    stager_running,
+    sweep_track_stages,
     status_after_failure,
     transfer_rate,
     wake_active_stager,
@@ -35,7 +39,7 @@ from arm_backend.stager import (
 from arm_common import StageStatus, Track, TrackStage, TrackStatus
 from arm_common import fileops
 from arm_common.fileops import CopyCancelled, LinkUnavailable, PlaceResult, SourceChanged, SourceStamp
-from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage, seed_stage
+from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage, seed_stage, wait_cancelled
 
 BYTES = b"ripped bytes"
 
@@ -93,11 +97,12 @@ def test_error_text_names_the_exception_and_is_capped() -> None:
 # --- claim ------------------------------------------------------------------------------------
 
 
-async def test_claim_takes_the_oldest_pending_stage_of_a_done_track(env: Env) -> None:
+async def test_claim_takes_the_oldest_jobs_pending_stage_of_a_done_track(env: Env) -> None:
     async with env.factory() as db:
-        await add_job(db)
         for tid in ("trk_young", "trk_old"):
-            track = await add_track(env, db, tid)
+            job_id = f"job_{tid}"
+            await add_job(db, job_id)
+            track = await add_track(env, db, tid, job_id=job_id)
             await add_stage(env, db, track, created_at=datetime(2026, 1, 2 if tid == "trk_young" else 1, tzinfo=UTC))
         await db.commit()
     async with env.factory() as db:
@@ -129,6 +134,19 @@ async def test_claim_skips_tracks_still_ripping_and_other_statuses(env: Env) -> 
     assert env.hub.calls == []
 
 
+async def test_a_pending_stage_of_an_excluded_track_is_never_claimed(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        stage = await add_stage(env, db, track)
+        await db.commit()
+    async with env.factory() as db:
+        assert await claim_next_stage(db, env.hub) is None  # type: ignore[arg-type]
+    assert (await load_stage(env, stage.id)).status == StageStatus.PENDING
+    assert env.hub.calls == []
+
+
 async def test_claim_locks_only_the_stage_row_and_skips_rows_another_worker_holds(env: Env) -> None:
     from types import SimpleNamespace
 
@@ -144,14 +162,98 @@ async def test_claim_locks_only_the_stage_row_and_skips_rows_another_worker_hold
     assert await claim_next_stage(_Db(), env.hub) is None  # type: ignore[arg-type]
     sql = str(captured[0].compile(dialect=postgresql.dialect()))
     assert "FOR UPDATE OF track_stages SKIP LOCKED" in sql
-    assert "ORDER BY track_stages.created_at" in sql
+    assert "ORDER BY (SELECT min(track_stages_1.created_at)" in sql
+
+
+_T0 = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+async def _seed_job_stages(
+    env: Env, job_id: str, rows: list[tuple[int, datetime, dict[str, Any]]], *, prefix: str = "trk"
+) -> None:
+    """One job's DONE tracks and PENDING stages, inserted in the given order: (Track.index, created_at, stage fields)."""
+    async with env.factory() as db:
+        await add_job(db, job_id)
+        for index, created_at, fields in rows:
+            track = await add_track(env, db, f"{prefix}{index}", job_id=job_id, index=index)
+            await add_stage(env, db, track, created_at=created_at, **fields)
+        await db.commit()
+
+
+async def _claim_all(env: Env) -> list[str]:
+    """Claim until nothing is pending; the claimed tracks in order."""
+    claimed: list[str] = []
+    while True:
+        async with env.factory() as db:
+            stage_id = await claim_next_stage(db, env.hub)  # type: ignore[arg-type]
+        if stage_id is None:
+            return claimed
+        claimed.append((await load_stage(env, stage_id)).track_id)
+
+
+async def test_rows_sharing_created_at_are_claimed_in_disc_order(env: Env) -> None:
+    order = [3, 0, 5, 2, 4, 1]
+    await _seed_job_stages(env, JOB, [(i, _T0, {}) for i in order])
+    assert await _claim_all(env) == [f"trk{i}" for i in range(6)]
+
+
+async def test_a_resume_is_claimed_before_untouched_stages_of_its_job(env: Env) -> None:
+    rows: list[tuple[int, datetime, dict[str, Any]]] = [(i, _T0, {}) for i in (0, 1, 3, 4)]
+    rows.append((2, _T0, {"bytes_durable": 1000}))
+    await _seed_job_stages(env, JOB, rows)
+    assert await _claim_all(env) == ["trk2", "trk0", "trk1", "trk3", "trk4"]
+
+
+async def test_an_older_jobs_stages_come_before_a_newer_jobs_resume(env: Env) -> None:
+    t1 = datetime(2026, 1, 2, tzinfo=UTC)
+    t2 = datetime(2026, 1, 3, tzinfo=UTC)
+    # Job A's stages are created as its tracks finish ripping, so one of them is newer than all of job B.
+    await _seed_job_stages(env, "job_a", [(0, _T0, {}), (1, t2, {})], prefix="a")
+    await _seed_job_stages(env, "job_b", [(0, t1, {}), (1, t1, {"bytes_durable": 7})], prefix="b")
+    assert await _claim_all(env) == ["a0", "a1", "b1", "b0"]
+
+
+async def test_two_jobs_with_the_same_first_row_time_are_claimed_one_job_after_the_other(env: Env) -> None:
+    # Without the job tie-break, b1's resume and the disc order would interleave the two jobs.
+    await _seed_job_stages(env, "job_a", [(0, _T0, {}), (2, _T0, {})], prefix="a")
+    await _seed_job_stages(env, "job_b", [(1, _T0, {"bytes_durable": 5}), (3, _T0, {})], prefix="b")
+    assert await _claim_all(env) == ["a0", "a2", "b1", "b3"]
+
+
+async def test_the_sweep_resume_keeps_its_place(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        for index in (0, 1, 3):
+            await add_stage(env, db, await add_track(env, db, f"trk{index}", index=index), created_at=_T0)
+        track = await add_track(env, db, "trk2", index=2)
+        src = Path(str(track.output_path))
+        stamp = SourceStamp.of(src)
+        stage = await add_stage(
+            env,
+            db,
+            track,
+            status=StageStatus.COPYING,
+            created_at=_T0,
+            attempts=1,
+            bytes_durable=4,
+            source_size=stamp.size,
+            source_mtime_ns=stamp.mtime_ns,
+        )
+        dest = Path(stage.dest_path)
+        dest.parent.mkdir(parents=True)
+        fileops.inprogress_path(dest).write_bytes(b"ripp")
+        await db.commit()
+    async with env.factory() as db:
+        assert await sweep_track_stages(db, env.settings) == 1
+        await db.commit()
+    assert await _claim_all(env) == ["trk2", "trk0", "trk1", "trk3"]
 
 
 # --- placement (worker thread) ------------------------------------------------------------
 
 
 def _plan(src: Path, dst: Path, *, resume_from: int = 0) -> _Plan:
-    return _Plan("stg_x", "trk_a", JOB, src, dst, SourceStamp.of(src), resume_from)
+    return _Plan("stg_x", "trk_a", JOB, src, dst, SourceStamp.of(src), resume_from, 1)
 
 
 def _progress() -> _StageProgress:
@@ -365,10 +467,12 @@ async def test_an_oserror_retries_until_attempts_are_spent_then_fails(
     assert env.hub.types()[-1] == "stage.failed"
 
 
-async def test_a_changed_source_resets_without_spending_an_attempt(
+async def test_a_changed_source_restarts_under_a_new_attempt(
     env: Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A re-rip replaced the source: the copy starts over from 0, a real restart, so the attempt the claim
+    spent stays spent and the UI, which keys its never-lower percent on `attempts`, may show 0 again."""
     stage_id = await seed_stage(env, bytes_durable=5, attempts=1)
     _dest(env).parent.mkdir(parents=True)
     _dest(env).write_bytes(b"old inode")
@@ -381,7 +485,7 @@ async def test_a_changed_source_resets_without_spending_an_attempt(
     await _stager(env)._work_once()
     stage = await load_stage(env, stage_id)
     assert stage.status == StageStatus.PENDING
-    assert (stage.attempts, stage.bytes_durable) == (1, 0)  # claim made it 2, the reset refunds it
+    assert (stage.attempts, stage.bytes_durable) == (2, 0)  # the claim made it 2; the reset keeps it
     assert stage.source_size is None and stage.source_mtime_ns is None and stage.linked is None
     assert not _dest(env).exists() and not fileops.inprogress_path(_dest(env)).exists()
     assert env.hub.types() == ["stage.started", "stage.restarted"]
@@ -453,7 +557,7 @@ def _blocking_place(outcome: str) -> Any:
     """A `place_staged` that blocks until the run asks it to stop, then ends as `outcome` says."""
 
     def place(plan: _Plan, cancel: threading.Event, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
-        assert cancel.wait(5), "the stall watch never cancelled the copy"
+        assert wait_cancelled(cancel), "the stall watch never cancelled the copy"
         if outcome == "cancelled":
             raise CopyCancelled("stalled")
         return PlaceResult(size=1, linked=True)
@@ -582,10 +686,11 @@ async def test_heartbeat_moves_only_when_bytes_advance_and_progress_is_published
     assert last["topic"] == "staging.progress.trk_a"
     assert (last["job_id"], last["track_id"]) == (JOB, "trk_a")
     assert set(last["payload"]) == {
-        "track_id", "job_id", "bytes_done", "bytes_total", "rate_bps", "eta_seconds", "linked",
+        "track_id", "job_id", "attempts", "bytes_done", "bytes_total", "rate_bps", "eta_seconds", "linked",
     }  # fmt: skip
     assert last["payload"]["bytes_done"] == len(BYTES) and last["payload"]["bytes_total"] == len(BYTES)
     assert last["payload"]["linked"] is False
+    assert last["payload"]["attempts"] == 1  # the claim that is copying
 
 
 async def test_a_failing_progress_publish_does_not_stop_the_copy(
@@ -650,7 +755,7 @@ async def test_stop_cancels_the_copy_in_flight(env: Env, monkeypatch: pytest.Mon
 
     def place(plan: _Plan, cancel: threading.Event, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
         started.set()
-        assert cancel.wait(5)
+        assert wait_cancelled(cancel)
         raise CopyCancelled("stop")
 
     monkeypatch.setattr(stager, "place_staged", place)
@@ -704,6 +809,15 @@ async def test_the_active_stager_hook_wakes_it_and_tolerates_none(env: Env) -> N
         set_active_stager(None)
 
 
+def test_the_stager_runs_while_one_is_published(env: Env) -> None:
+    assert stager_running() is False
+    set_active_stager(_stager(env))
+    try:
+        assert stager_running() is True
+    finally:
+        set_active_stager(None)
+
+
 def test_a_stamp_helper_reads_unreadable_paths_as_none(tmp_path: Path) -> None:
     assert stager._current_stamp(tmp_path / "gone") is None
     assert stager._file_size(tmp_path / "gone") is None
@@ -720,7 +834,7 @@ def _copying_place(outcome: str, started: threading.Event) -> Any:
         plan.dest.parent.mkdir(parents=True, exist_ok=True)
         fileops.inprogress_path(plan.dest).write_bytes(b"partial")
         started.set()
-        assert cancel.wait(5), "the cancel never reached the copy"
+        assert wait_cancelled(cancel), "the cancel never reached the copy"
         if outcome == "cancelled":
             raise CopyCancelled("job gone")
         plan.dest.write_bytes(b"whole")
@@ -757,12 +871,14 @@ async def test_cancelling_a_job_does_not_touch_another_jobs_copy(env: Env, monke
     started = threading.Event()
     monkeypatch.setattr(stager, "place_staged", _copying_place("cancelled", started))
     worker = _stager(env)
-    task = asyncio.ensure_future(worker._work_once())
+    task = asyncio.ensure_future(worker.run())
     await asyncio.to_thread(started.wait, 5)
 
     await worker.cancel_job("job_other")
 
-    assert not worker._cancel.is_set()
+    assert not worker._shutdown.is_set()
+    (run,) = worker._runs.values()
+    assert not run.cancel.is_set()
     assert fileops.inprogress_path(_dest(env)).exists()
     await asyncio.wait_for(worker.stop(), 5)
     await asyncio.wait_for(task, 5)
@@ -825,6 +941,23 @@ async def test_the_active_stager_hook_cancels_a_job_and_tolerates_none(env: Env)
         set_active_stager(None)
     async with env.factory() as db:
         assert await db.get(TrackStage, stage_id) is None
+
+
+async def test_the_active_stager_hook_cancels_a_track_and_tolerates_none(env: Env) -> None:
+    cancel_track_staging("trk_a")  # none published: a no-op
+    worker = _stager(env)
+    run = stager._StageRun("stg_x", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    run.track_id = "trk_a"
+    other = stager._StageRun("stg_y", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    other.track_id = "trk_b"
+    worker._runs = {"stg_x": run, "stg_y": other}
+    set_active_stager(worker)
+    try:
+        cancel_track_staging("trk_a")
+    finally:
+        set_active_stager(None)
+    assert (run.discarded, run.cancel.is_set()) == (True, True)
+    assert (other.discarded, other.cancel.is_set()) == (False, False)
 
 
 # --- a copy that never returns, and errors outside the copy ---------------------------------------
@@ -901,3 +1034,95 @@ async def test_a_stage_whose_outcome_could_not_be_written_is_requeued_on_the_nex
     assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
     await worker._work_once()
     assert (await load_stage(env, stage_id)).status == StageStatus.STAGED
+
+
+# --- per-run cancel -------------------------------------------------------------------------------
+
+
+def test_a_runs_copy_stops_on_its_own_cancel_or_the_stager_shutdown() -> None:
+    own, shutdown = threading.Event(), threading.Event()
+    assert not _RunCancel(own, shutdown).is_set()
+    shutdown.set()
+    assert _RunCancel(own, shutdown).is_set()
+    own.set()
+    assert _RunCancel(own, threading.Event()).is_set()
+
+
+async def test_a_checkpoint_after_the_stager_shut_down_is_refused(env: Env) -> None:
+    stage_id = await seed_stage(env, bytes_durable=4)
+    shutdown = threading.Event()
+    run = stager._StageRun(stage_id, env.settings, env.hub, env.factory, shutdown, lambda: 0.0)  # type: ignore[arg-type]
+    shutdown.set()
+    with pytest.raises(CopyCancelled):
+        await asyncio.to_thread(run.checkpoint_from_thread, asyncio.get_running_loop(), 99)
+    assert not run.cancel.is_set()
+    assert (await load_stage(env, stage_id)).bytes_durable == 4
+
+
+async def test_cancelling_a_job_never_sets_the_stager_shutdown(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    await seed_stage(env)
+    started = threading.Event()
+    monkeypatch.setattr(stager, "place_staged", _copying_place("cancelled", started))
+    worker = _stager(env)
+    task = asyncio.ensure_future(worker._work_once())
+    await asyncio.to_thread(started.wait, 5)
+    (run,) = worker._runs.values()
+    await asyncio.wait_for(worker.cancel_job(JOB), 5)
+    assert run.cancel.is_set() and not worker._shutdown.is_set()
+    assert await asyncio.wait_for(task, 5) is True
+    assert worker._runs == {}
+
+
+async def test_requeue_leaves_a_stage_that_is_still_running(env: Env) -> None:
+    stage_id = await seed_stage(env, status=StageStatus.COPYING)
+    worker = _stager(env)
+    worker._unsettled.add(stage_id)
+    worker._runs[stage_id] = stager._StageRun(
+        stage_id, env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0
+    )  # type: ignore[arg-type]
+    await worker._requeue_unsettled()
+    assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
+    assert worker._unsettled == {stage_id}
+
+
+async def test_a_result_that_arrives_after_the_run_gave_up_is_dropped() -> None:
+    release = threading.Event()
+
+    def place() -> PlaceResult:
+        release.wait(5)
+        return PlaceResult(size=1, linked=True)
+
+    future = stager._start_daemon("stage-given-up", place)
+    future.cancel()
+    release.set()
+    while any(t.name == "stage-given-up" for t in threading.enumerate()):
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)  # the delivery the thread scheduled runs and finds the future done
+    assert future.cancelled()
+
+
+async def test_an_unsettled_stage_that_cannot_be_requeued_stays_listed(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    worker = _stager(env)
+    worker._unsettled.add("stg_x")
+
+    async def down(_stage_id: str) -> None:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(worker, "_requeue_one", down)
+    with caplog.at_level(logging.WARNING, logger="arm_backend.stager"):
+        await worker._requeue_unsettled()
+    assert worker._unsettled == {"stg_x"}
+    assert "could not be requeued yet" in caplog.text
+
+
+async def test_requeueing_an_unsettled_stage_with_no_attempts_left_fails_it(env: Env) -> None:
+    stage_id = await seed_stage(env, status=StageStatus.COPYING, attempts=3)
+    worker = _stager(env)
+    worker._unsettled.update({stage_id, "stg_gone"})
+    await worker._requeue_unsettled()
+    stage = await load_stage(env, stage_id)
+    assert (stage.status, stage.last_error) == (StageStatus.FAILED, "the stager failed to record the outcome")
+    assert env.hub.types() == ["stage.failed"]
+    assert worker._unsettled == set()

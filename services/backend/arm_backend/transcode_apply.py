@@ -36,6 +36,8 @@ from arm_backend.identity.ids import current_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
+from arm_backend.task_cancel import cancel_requested
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Config,
     Gpu,
@@ -678,15 +680,19 @@ async def aggregate_session_application(
     Called from the transcoder router on every task complete/fail. Mutates
     `application` in place when transitioning to a terminal state and stamps
     `completed_at`. Caller is responsible for committing.
+
+    A task `cancel_running` is cancelling now (`task_cancel.cancel_requested`) counts as neither done nor
+    failed: its end is the cancel's, and the cancel's delete settles the application when only such tasks
+    are left.
     """
     rows = (
         (await db.execute(select(TranscodeTask).where(col(TranscodeTask.session_application_id) == application.id)))
         .scalars()
         .all()
     )
-    statuses = [r.status for r in rows]
+    statuses = [r.status for r in rows if not cancel_requested(r.id)]
     if not statuses:
-        # Defensive: no tasks fanned out (waiting_identify path) — keep status untouched.
+        # No tasks fanned out (waiting_identify path), or only cancelled ones: keep status untouched.
         return AggregateOutcome(transitioned_to=None, event_type=None)
 
     if any(s not in _TERMINAL_TASK_STATES for s in statuses):
@@ -723,7 +729,7 @@ async def emit_session_outcome(
 ) -> None:
     """Announce a session application's `session.*` event on `transcode.events`."""
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type=event_type,
         payload={
             "session_application_id": application.id,
@@ -742,7 +748,7 @@ async def emit_task_failed(hub: "WSHub", db: AsyncSession, task: TranscodeTask) 
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
     ).scalar_one()
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.failed",
         payload={
             "task_id": task.id,

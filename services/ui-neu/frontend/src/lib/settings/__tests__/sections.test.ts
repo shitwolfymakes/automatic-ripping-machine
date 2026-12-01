@@ -273,6 +273,7 @@ describe('sectionFields: Transcoding', () => {
 		const sections = sectionFields('Transcoding', [
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
+			meta('max_parallel_stages'),
 			meta('max_parallel_transcodes'),
 			meta('max_parallel_cpu_transcodes'),
 			meta('max_parallel_audio_transcodes')
@@ -282,7 +283,8 @@ describe('sectionFields: Transcoding', () => {
 		expect(sections[1].fields.map((f) => f.key)).toEqual([
 			'max_parallel_transcodes',
 			'max_parallel_cpu_transcodes',
-			'max_parallel_audio_transcodes'
+			'max_parallel_audio_transcodes',
+			'max_parallel_stages'
 		]);
 	});
 });

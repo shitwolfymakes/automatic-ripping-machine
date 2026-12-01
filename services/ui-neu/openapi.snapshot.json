@@ -9182,6 +9182,17 @@
             ],
             "title": "Max Parallel Iso Rips"
           },
+          "max_parallel_stages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Stages"
+          },
           "min_title_length_seconds": {
             "anyOf": [
               {
@@ -9563,6 +9574,10 @@
             "type": "integer",
             "title": "Max Parallel Iso Rips"
           },
+          "max_parallel_stages": {
+            "type": "integer",
+            "title": "Max Parallel Stages"
+          },
           "min_title_length_seconds": {
             "type": "integer",
             "title": "Min Title Length Seconds"
@@ -9778,6 +9793,7 @@
           "max_parallel_cpu_transcodes",
           "max_parallel_audio_transcodes",
           "max_parallel_iso_rips",
+          "max_parallel_stages",
           "min_title_length_seconds",
           "default_scan_timeout_seconds",
           "default_scan_idle_timeout_seconds",

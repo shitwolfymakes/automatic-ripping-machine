@@ -25,6 +25,14 @@
 		return jobLive.followStage(trackId);
 	});
 
+	const sample = $derived(stageProgressSample(stage, jobLive.stage(trackId), jobLive.stageHighWater(trackId)));
+
+	const shownPct = $derived(sample.pct);
+
+	$effect(() => {
+		jobLive.noteStagePct(jobId, trackId, stage.attempts, shownPct);
+	});
+
 	async function retry() {
 		retrying = true;
 		retryError = null;
@@ -44,10 +52,7 @@
 		{#if isStageActive(stage)}
 			<div class="stack-tight">
 				<span class="track-stage-label">{stageWords(stage)}</span>
-				<LiveProgressLine
-					sample={stageProgressSample(stage, jobLive.stage(trackId))}
-					waitingText="Waiting for the stager"
-				/>
+				<LiveProgressLine {sample} waitingText="Waiting for the stager" />
 			</div>
 		{:else}
 			<div class="alert alert-danger" role="alert">

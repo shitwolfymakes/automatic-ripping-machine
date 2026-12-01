@@ -156,6 +156,8 @@ class Config(SQLModel, table=True):
     # ISO-source ripping (ephemeral per-ISO virtual drives, docs/developers/
     # architecture/10-iso-source-ripping.md): how many ISO rips may run at once.
     max_parallel_iso_rips: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
+    # How many stage copies (raw -> staging) the stager runs at once (Settings > Transcoding).
+    max_parallel_stages: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
     # Shortest title (seconds) the scan lists and the rip writes (Settings >
     # Ripping). A new row gets 120; NULL only on a row that predates the
     # column, which the config seeder fills once from the ripper min-length
