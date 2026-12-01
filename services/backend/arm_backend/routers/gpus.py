@@ -34,6 +34,7 @@ from arm_common.schemas import GpuProbeAllScheduled, GpuProbeScheduled, GpuUpdat
 router = APIRouter(prefix="/api/gpus", tags=["gpus"])
 
 _IN_USE_DETAIL = "gpu is in use by a running transcode"
+_NOT_FOUND_DETAIL = "gpu not found"
 
 
 def _capable_runner(request: Request) -> Any:
@@ -95,7 +96,7 @@ async def update_gpu(
     # only stops new claims.
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND_DETAIL)
     newly_enabled = body.enabled is True and not gpu.enabled
     _apply_update(gpu, body)
     db.add(gpu)
@@ -118,7 +119,7 @@ async def delete_gpu(
 ) -> None:
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND_DETAIL)
     if _in_use(request, gpu, claims_per_gpu(await live_slots(db))):
         # A transcode holds this device: spawning (claim not committed yet),
         # spawned or running. Deleting the row would break the task's claim
@@ -157,7 +158,7 @@ async def probe_gpu(
     before an operator turns it back on)."""
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND_DETAIL)
     runner = _capable_runner(request)
     if runner.gpu_in_use(gpu, claims_per_gpu(await live_slots(db))):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_IN_USE_DETAIL)
