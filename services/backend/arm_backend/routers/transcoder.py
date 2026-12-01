@@ -45,6 +45,7 @@ from arm_backend.staging import release_if_settled, stage_for_track, unlink_stag
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Gpu,
     MediaType,
@@ -260,7 +261,7 @@ async def claim(
         application.status = SessionApplicationStatus.RUNNING
         await db.flush()
         await hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type="session.started",
             payload={
                 "session_application_id": application.id,
@@ -272,7 +273,7 @@ async def claim(
         )
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.started",
         payload={
             "task_id": task.id,
@@ -348,7 +349,7 @@ async def complete(
     job_id = application.job_id
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.completed",
         payload={
             "task_id": task.id,
@@ -409,7 +410,7 @@ async def fail(
     job_id = application.job_id
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.failed",
         payload={
             "task_id": task.id,

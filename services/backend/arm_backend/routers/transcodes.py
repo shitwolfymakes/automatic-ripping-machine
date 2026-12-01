@@ -24,6 +24,7 @@ from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import Gpu, GpuStatus, SessionApplication, Track, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
@@ -174,7 +175,7 @@ async def retry_transcode(
     hub = getattr(request.app.state, "ws_hub", None)
     if hub is not None:
         await hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type="task.retried",
             payload={"task_id": row.id, "session_application_id": row.session_application_id},
             job_id=application.job_id if application is not None else None,
