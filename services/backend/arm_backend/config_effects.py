@@ -69,7 +69,7 @@ async def reresolve_identity(session: AsyncSession, hub: WSHub | None, stage_run
             ).scalar_one_or_none()
             if job is None:
                 continue
-            resolved = await resolve_job(session, job)
+            resolved = await resolve_job(session, job, hub=hub)
             await session.commit()
             if resolved.changed and hub is not None:
                 await emit_identity_resolved(session, hub, job, resolved, sources={})

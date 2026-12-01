@@ -4,7 +4,6 @@ from fastapi import HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.early_staging import stage_selection_change
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import (
     record_manual_job,
@@ -94,15 +93,6 @@ async def _emit_track_updates(
         )
 
 
-async def _job_tracks(db: AsyncSession, job_id: str) -> list[Track]:
-    return list((await db.execute(select(Track).where(col(Track.job_id) == job_id))).scalars().all())
-
-
-async def _excluded_flipped(db: AsyncSession, job_id: str, before: dict[str, bool]) -> list[Track]:
-    """The job's tracks whose `excluded` differs from `before` (track id -> excluded)."""
-    return [t for t in await _job_tracks(db, job_id) if t.id in before and t.excluded != before[t.id]]
-
-
 async def apply_manual_edits(
     db: AsyncSession,
     job: Job,
@@ -112,7 +102,6 @@ async def apply_manual_edits(
     stage_runner: EpisodeStageRunner | None,
 ) -> None:
     before_identity = identity_snapshot(job)
-    before_excluded = {t.id: t.excluded for t in await _job_tracks(db, job.id)}
 
     job_identity_touched = _apply_job_fields(job, req)
     db.add(job)
@@ -124,13 +113,11 @@ async def apply_manual_edits(
 
     resolver_track_ids: frozenset[str] = frozenset()
     if job_identity_touched or track_identity_touched:
-        outcome = await resolve_job(db, job)
+        outcome = await resolve_job(db, job, hub=hub)
         resolver_track_ids = outcome.track_ids
     await db.flush()
     await _emit_track_updates(db, hub, job.id, edited_track_ids, resolver_track_ids)
-    staging = await stage_selection_change(db, hub, await _excluded_flipped(db, job.id, before_excluded))
     await db.commit()
-    staging.after_commit()
     await db.refresh(job)
     if stage_runner is not None and identity_snapshot(job) != before_identity:
         stage_runner.schedule(job.id)
