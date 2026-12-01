@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections import Counter
 from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING, Any
 
@@ -43,6 +44,7 @@ from arm_backend.gpu_claim import (
     pick_free_gpu,
     release_gpu_for_task,
 )
+from arm_backend.live_slots import claims_per_gpu
 from arm_backend.log_safely import log_safely
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
@@ -57,10 +59,9 @@ from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
+from arm_backend.transcode_queue import live_slots, max_parallel_transcodes, resolve_preset_for_task
 from arm_common import (
     Gpu,
-    GpuStatus,
     GpuVendor,
     SessionApplication,
     TranscodePreset,
@@ -375,7 +376,7 @@ class _SpawnPass:
             logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
             await self._revert_failed_claim(task_id, assignment, started)
         finally:
-            # Committed (other sessions now read BUSY) or rolled back
+            # Committed (other sessions now read the task's gpu_id) or rolled back
             # and released: either way the in-process marker is done.
             if claimed_gpu_id is not None:
                 self._dispatcher.claimed_gpu_ids.discard(claimed_gpu_id)
@@ -394,7 +395,7 @@ class _SpawnPass:
         # Release the GPU claim so the task can retry claiming a
         # GPU on a later tick. A real SQLAlchemy session's
         # rollback (expire_on_rollback=True by default) already
-        # discards whatever uncommitted BUSY assignment
+        # discards whatever uncommitted gpu_id assignment
         # `_claim_gpu_for_task` made and expires the gpu object
         # back to its last-committed value, but relying on that
         # implicit expire-on-rollback behavior for correctness is
@@ -409,8 +410,7 @@ class _SpawnPass:
         # (the same hazard `_run_passthrough_isolated`'s per-task
         # commits guard against).
         if assignment.gpu is not None:
-            assignment.gpu.status = GpuStatus.AVAILABLE
-            assignment.gpu.claimed_by_task_id = None
+            await release_gpu_for_task(self._db, task_id)
             await self._db.commit()
         # Only a container that never started counts as an
         # attempt: when just the commit failed, the transcoder
@@ -589,17 +589,8 @@ class TranscodeDispatcher:
         """After a restart, treat every QUEUED task still holding a GPU as
         spawned now. Its transcoder may have outlived the restart and claim
         shortly; if it never does, `sweep_unclaimed_spawns` frees the GPU after
-        the stale threshold instead of leaving it BUSY for good (#251)."""
-        claimants = [
-            g.claimed_by_task_id
-            for g in (await db.execute(select(Gpu).where(col(Gpu.status) == GpuStatus.BUSY))).scalars().all()
-            if g.claimed_by_task_id is not None
-        ]
-        if not claimants:
-            return
-        tasks = (
-            (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id).in_(tuple(claimants))))).scalars().all()
-        )
+        the stale threshold instead of holding it for good (#251)."""
+        tasks = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.gpu_id).is_not(None)))).scalars().all()
         now = self._clock()
         for task in tasks:
             if task.status == TranscodeTaskStatus.QUEUED:
@@ -626,7 +617,7 @@ class TranscodeDispatcher:
                 # Never abort the tick. The rollback undoes the GPU release and
                 # the attempt count, so the task stays tracked and the next
                 # tick's sweep retries the recovery; the spawn pass cannot, as
-                # the task's GPU is still BUSY.
+                # the task's GPU is still claimed.
                 logger.exception("could not recover unclaimed transcode spawn task_id=%s: %s", task_id, exc)
                 await db.rollback()
         return len(overdue)
@@ -826,11 +817,11 @@ class TranscodeDispatcher:
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
             return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
-        gpu = pick_free_gpu(candidates)
+        in_use = claims_per_gpu(await live_slots(db)) + Counter(self.claimed_gpu_ids)
+        gpu = pick_free_gpu(candidates, in_use)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
-        gpu.status = GpuStatus.BUSY
-        gpu.claimed_by_task_id = task.id
+        task.gpu_id = gpu.id
         self.claimed_gpu_ids.add(gpu.id)
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
@@ -1041,7 +1032,7 @@ class TranscodeDispatcher:
             ).scalar_one_or_none()
             job_id = application.job_id if application is not None else None
             # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; release here or the GPU stays BUSY for good.
+            # nulls the claim; release here or the claim lingers.
             await release_gpu_for_task(db, task_id)
             await db.delete(row)
             await self._hub.emit(

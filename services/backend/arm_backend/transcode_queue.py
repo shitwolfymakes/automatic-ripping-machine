@@ -10,6 +10,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.live_slots import LiveSlot
 from arm_common import (
     Config,
     Session,
@@ -18,6 +19,21 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+
+LIVE_SLOT_STATUSES: tuple[TranscodeTaskStatus, ...] = (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+
+
+async def live_slots(db: AsyncSession) -> list[LiveSlot]:
+    """Every spawned, unfinished task: `pool` set and a live status. The one read the slot counts come from."""
+    rows = (
+        await db.execute(
+            select(TranscodeTask.id, TranscodeTask.pool, TranscodeTask.gpu_id).where(
+                col(TranscodeTask.pool).is_not(None),
+                col(TranscodeTask.status).in_(LIVE_SLOT_STATUSES),
+            )
+        )
+    ).all()
+    return [LiveSlot(task_id=r.id, pool=r.pool, gpu_id=r.gpu_id) for r in rows]
 
 
 async def max_parallel_transcodes(db: AsyncSession, *, default: int | None = None) -> int:
