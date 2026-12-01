@@ -22,10 +22,9 @@ from sqlmodel import SQLModel, select
 import arm_common.models  # noqa: F401  (populate SQLModel.metadata)
 from arm_backend.config import Settings
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.gpu_claim import GpuAssignment
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, _SpawnPass
-from arm_backend.transcode_queue import PoolLimits
-from arm_backend.transcode_slots import SlotBudget
+from arm_backend.live_slots import LiveSlot
+from arm_backend.transcode_queue import live_slots
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -39,7 +38,6 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
-from arm_common.encoders import get_encoder
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
 from tests._logs import LineCapture
 
@@ -344,28 +342,6 @@ async def test_full_devices_under_a_free_ceiling_log_a_gpu_wait(db: AsyncSession
     assert (waiting["fields"]["task_id"], waiting["fields"]["state"]) == (c, "waiting")
 
 
-async def test_a_full_pool_holds_the_task_and_frees_its_device_claim(db: AsyncSession) -> None:
-    """The ceiling is checked before the claim, so a GPU claim always fits; should the pool step still refuse
-    it, the claim is undone and the task left untouched."""
-    stage = _Stage(db)
-    await stage.gpu("gpu_a")
-    (task_id,) = await stage.tasks("any_h265")
-    task = await db.get(TranscodeTask, task_id)
-    gpu = await db.get(Gpu, "gpu_a")
-    assert task is not None and gpu is not None
-    disp = _dispatcher(db)
-    spawn_pass = _SpawnPass(disp, db)
-    spawn_pass.budget = SlotBudget(PoolLimits(total=1, cpu=1, audio=1), {CPU: 1})
-    task.gpu_id = gpu.id
-    disp.pending_gpu_claims["gpu_a"] += 1
-    assignment = GpuAssignment(gpu=gpu, encoder=get_encoder("nvenc_h265"), action="spawn")
-    assert spawn_pass._admit_to_pool(task, None, assignment) is None
-    nothing: tuple[str | None, TranscodePool | None] = (None, None)
-    assert (task.gpu_id, task.pool) == nothing
-    assert not disp.pending_gpu_claims
-    assert spawn_pass.held_pool == 1
-
-
 async def test_held_pool_tasks_are_logged(db: AsyncSession, caplog: pytest.LogCaptureFixture) -> None:
     stage = _Stage(db)
     await stage.limits(total=4, cpu=1)
@@ -385,30 +361,99 @@ async def test_queued_scan_skips_spawned_tasks(db: AsyncSession) -> None:
     assert spawned not in await spawn_pass._queued_task_ids()
 
 
-async def test_a_container_whose_claim_commit_failed_is_not_spawned_again(
-    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+def _fail_the_commit_after_each_spawn(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch, docker: MagicMock, *, failures: int = 1
 ) -> None:
-    """The container runs but its pool never committed: the in-process watch still keeps it from a second spawn."""
-    stage = _Stage(db)
-    await stage.limits(total=4)
-    (task_id,) = await stage.tasks("cpu_h265")
+    """Each container starts, then the next `failures` commits raise."""
     real_commit = db.commit
-    fail_next = {"commit": False}
+    to_fail = {"commits": 0}
 
     async def _commit() -> None:
-        if fail_next["commit"]:
-            fail_next["commit"] = False
+        if to_fail["commits"]:
+            to_fail["commits"] -= 1
             raise RuntimeError("db gone")
         await real_commit()
 
     monkeypatch.setattr(db, "commit", _commit)
+    docker.containers.run.side_effect = lambda **_kw: to_fail.update(commits=failures)
+
+
+async def test_a_started_container_keeps_its_slot_when_its_commit_fails(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The container runs, so the task keeps its device and pool and the next task waits for that device."""
+    stage = _Stage(db)
+    await stage.limits(total=4)
+    await stage.gpu("gpu_a")
+    first, second = await stage.tasks("any_h265", 2)
     docker = MagicMock()
-    docker.containers.run.side_effect = lambda **_kw: fail_next.update(commit=True)
+    _fail_the_commit_after_each_spawn(db, monkeypatch, docker)
     disp = _dispatcher(db, docker)
     assert await disp.spawn_pending(db) == 1
+    assert await live_slots(db) == [LiveSlot(task_id=first, pool=GPU, gpu_id="gpu_a")]
+    assert (await _rows(db))[second] == (QUEUED, None, None)
+    assert not disp.pending_gpu_claims
+
+
+async def test_a_container_whose_claim_commit_failed_is_not_spawned_again(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage = _Stage(db)
+    await stage.limits(total=4)
+    (task_id,) = await stage.tasks("cpu_h265")
+    docker = MagicMock()
+    _fail_the_commit_after_each_spawn(db, monkeypatch, docker)
+    disp = _dispatcher(db, docker)
+    assert await disp.spawn_pending(db) == 1
+    assert (await _rows(db))[task_id] == (QUEUED, None, CPU)
+    assert await disp.spawn_pending(db) == 0
+    assert _spawned_ids(docker) == [task_id]
+
+
+async def test_a_container_whose_claim_could_not_be_written_back_is_not_spawned_again(
+    db: AsyncSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim commit and its write-back both fail: the task holds no pool, but the in-process watch
+    still keeps its running container from a second spawn."""
+    stage = _Stage(db)
+    await stage.limits(total=4)
+    (task_id,) = await stage.tasks("cpu_h265")
+    docker = MagicMock()
+    _fail_the_commit_after_each_spawn(db, monkeypatch, docker, failures=2)
+    disp = _dispatcher(db, docker)
+    with pytest.raises(RuntimeError, match="db gone"):
+        await disp.spawn_pending(db)
+    await db.rollback()
     assert (await _rows(db))[task_id] == (QUEUED, None, None)
     assert await disp.spawn_pending(db) == 0
     assert _spawned_ids(docker) == [task_id]
+
+
+async def test_a_gpu_wait_ends_only_once_the_task_is_admitted(db: AsyncSession, job_log: LineCapture) -> None:
+    """An `any_*` task back from a GPU wait that falls back to a full CPU pool is still waiting."""
+    stage = _Stage(db)
+    await stage.limits(total=4, cpu=1)
+    await stage.gpu("gpu_a")
+    (on_cpu,) = await stage.tasks("cpu_h265", pool=CPU)
+    (on_gpu,) = await stage.tasks("any_h265", pool=GPU)
+    (held,) = await stage.tasks("any_h265")
+    holder = await db.get(TranscodeTask, on_gpu)
+    gpu = await db.get(Gpu, "gpu_a")
+    running = await db.get(TranscodeTask, on_cpu)
+    assert holder is not None and gpu is not None and running is not None
+    holder.gpu_id = "gpu_a"
+    await db.commit()
+    disp = _dispatcher(db)
+    assert await disp.spawn_pending(db) == 0  # gpu_a is full: the task waits
+    gpu.enabled = False
+    await db.commit()
+    assert await disp.spawn_pending(db) == 0  # falls back to the CPU, whose pool is full
+    assert [line["fields"]["state"] for line in job_log.lines(event="transcode.waiting")] == ["waiting"]
+    running.status = TranscodeTaskStatus.DONE
+    await db.commit()
+    assert await disp.spawn_pending(db) == 1
+    assert (await _rows(db))[held] == (QUEUED, None, CPU)
+    assert [line["fields"]["state"] for line in job_log.lines(event="transcode.waiting")] == ["waiting", "resumed"]
 
 
 def test_a_pending_claim_is_dropped_one_at_a_time(db: AsyncSession) -> None:

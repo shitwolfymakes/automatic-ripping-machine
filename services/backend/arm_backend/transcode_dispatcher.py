@@ -26,7 +26,7 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
-from sqlmodel import col, select
+from sqlmodel import col, select, update
 
 from arm_backend.config import Settings
 from arm_backend.container_logging import log_config
@@ -60,7 +60,7 @@ from arm_backend.transcode_images import image_for
 from arm_backend.transcode_slots import SlotBudget, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import PoolLimits, live_slots, pool_limits, resolve_preset_for_task
+from arm_backend.transcode_queue import live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
     GpuVendor,
@@ -152,9 +152,9 @@ class _SpawnPass:
         self._db = db
         self.enabled: bool = False
         self.host_probe: tuple[bool, str | None] | None = None
-        # Read once per pass (`_read_slots`); the pass adds its own spawns to both.
-        self.budget = SlotBudget(PoolLimits(total=0, cpu=0, audio=0), {})
-        self.gpu_claims: Counter[str] = Counter()
+        # Read once at the start of `run`; the pass adds its own spawns to both.
+        self.budget: SlotBudget
+        self.gpu_claims: Counter[str]
         self.spawned: int = 0
         self.held_encode: int = 0
         self.held_pool: int = 0
@@ -168,10 +168,14 @@ class _SpawnPass:
         # when an encode task is actually ready to spawn.
         self.host_probe = None
 
-        await self._read_slots()
+        # The pass's one read of the live slots and the limits.
+        slots = await live_slots(self._db)
+        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
+        self.budget = SlotBudget(limits, slots_per_pool(slots))
+        self.gpu_claims = claims_per_gpu(slots)
         # A spawned task keeps its pool set while it waits for its transcoder
-        # to claim it, so `_queued_task_ids` skips it (#642). One whose claim
-        # commit failed after its container started has no pool, but is still
+        # to claim it, so `_queued_task_ids` skips it (#642). One whose pool
+        # could not be written back after a failed claim commit is still
         # tracked in process; `sweep_unclaimed_spawns` handles one that never claims.
         awaiting_claim = await self._dispatcher._still_awaiting_claim(self._db)
         for task_id in await self._queued_task_ids():
@@ -181,13 +185,6 @@ class _SpawnPass:
         await self._db.commit()
         await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
         return self.spawned
-
-    async def _read_slots(self) -> None:
-        """The pass's one read of the live slots and the limits: the per-pool budget and the claims per device."""
-        slots = await live_slots(self._db)
-        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
-        self.budget = SlotBudget(limits, slots_per_pool(slots))
-        self.gpu_claims = claims_per_gpu(slots)
 
     def _log_held(self) -> None:
         if self.held_encode:
@@ -282,7 +279,7 @@ class _SpawnPass:
         if self._dispatcher._docker is None or not self._dispatcher.host_paths_set():
             self.held_encode += 1
             return False
-        if not any(self.budget.can_admit(pool) for pool in TranscodePool):
+        if not self.budget.has_room():
             # The ceiling is full this tick; later passthrough tasks in the
             # queue must still run, so skip (not `break`).
             return False
@@ -322,26 +319,28 @@ class _SpawnPass:
         if assignment.action == "queue":
             await self._log_waiting(task, assignment)
             return
-        self._dispatcher.gpu_waits.resumed(task_id)
         if assignment.action == "fail":
+            self._dispatcher.gpu_waits.resumed(task_id)
             await self._fail_isolated(task, task_id, str(assignment.reason))
             return
         pool = self._admit_to_pool(task, preset, assignment)
         if pool is None:
             return
+        # Only now has the wait ended: an `any_*` task back from a GPU wait
+        # may have fallen back to a full CPU pool and still be queued.
+        self._dispatcher.gpu_waits.resumed(task_id)
         await self._spawn_claimed_task(task, task_id, assignment, pool)
 
     def _admit_to_pool(
         self, task: TranscodeTask, preset: TranscodePreset | None, assignment: GpuAssignment
     ) -> TranscodePool | None:
-        """Set the task's pool and take its slot, or, with that pool full, undo the device claim and leave
-        the task queued and untouched. `_admit_encode` checked the ceiling and the GPU pool has no limit of
-        its own, so only a CPU or audio task is held here in practice."""
+        """Set the task's pool and take its slot, or, with that pool full, leave the task queued.
+
+        Only a CPU or audio task is ever held here, never one holding a device: `_admit_encode` checked
+        the ceiling, the GPU pool has no limit of its own, and an audio (abcde) preset only takes the
+        `preset` encoder, which claims no device."""
         pool = task_pool(preset, assignment)
         if not self.budget.can_admit(pool):
-            if assignment.gpu is not None:
-                task.gpu_id = None
-                self._dispatcher.drop_pending_claim(assignment.gpu.id)
             self.held_pool += 1
             return None
         task.pool = pool
@@ -370,7 +369,7 @@ class _SpawnPass:
         self, task: TranscodeTask, task_id: str, assignment: GpuAssignment, pool: TranscodePool
     ) -> None:
         # Read before the try: after a failed flush/commit no ORM
-        # attribute is readable until the rollback (see `_revert_failed_claim`).
+        # attribute is readable until the rollback in the except below.
         claimed_gpu_id = assignment.gpu.id if assignment.gpu is not None else None
         started = False
         try:
@@ -406,10 +405,13 @@ class _SpawnPass:
             self._dispatcher.last_spawn_error = f"{type(exc).__name__}: {exc}"[:300]
             # `task_id` (loop variable), never `task.id`: see
             # `_run_passthrough_isolated` for why no ORM
-            # attribute may be read before the rollback in `_revert_failed_claim`.
+            # attribute may be read before the rollback below.
             logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
-            await self._revert_failed_claim(task_id, started)
-            if not started:
+            await self._db.rollback()
+            if started:
+                await self._keep_started_claim(task_id, claimed_gpu_id, pool)
+            else:
+                await self._revert_failed_claim(task_id)
                 # No container: the slot is free again for the rest of this pass.
                 self.budget.give_back(pool)
         finally:
@@ -418,17 +420,27 @@ class _SpawnPass:
             if claimed_gpu_id is not None:
                 self._dispatcher.drop_pending_claim(claimed_gpu_id)
 
-    async def _revert_failed_claim(self, task_id: str, started: bool) -> None:
-        # The raise that brought us here can come from `_spawn_container`
-        # itself (the container never started) OR from the commit at the
-        # end of `_spawn_claimed_task`'s try (the container IS running but
-        # the GPU-claim commit failed) -- either way, mirroring
-        # `_run_passthrough_isolated`, roll back first: a raise from inside a
-        # flush/commit leaves the session in "pending rollback"
-        # state, and the NEXT statement issued for the NEXT
-        # queued task would raise PendingRollbackError outside
-        # any try/except and abort the whole tick.
-        await self._db.rollback()
+    # Both run after `_spawn_claimed_task`'s rollback. The raise that brought
+    # us there can come from `_spawn_container` itself (the container never
+    # started) OR from the commit at the end of its try (the container IS
+    # running but the claim commit failed) -- either way, mirroring
+    # `_run_passthrough_isolated`, it rolls back first: a raise from inside a
+    # flush/commit leaves the session in "pending rollback" state, and the
+    # NEXT statement issued for the NEXT queued task would raise
+    # PendingRollbackError outside any try/except and abort the whole tick.
+
+    async def _keep_started_claim(self, task_id: str, gpu_id: str | None, pool: TranscodePool) -> None:
+        """The container is running but its claim commit failed: write the task's device and pool again and
+        commit, so the container keeps its slot and device claim until it finishes."""
+        await self._db.execute(
+            update(TranscodeTask).where(col(TranscodeTask.id) == task_id).values(gpu_id=gpu_id, pool=pool)
+        )
+        await self._db.commit()
+        if gpu_id is not None:
+            self.gpu_claims[gpu_id] += 1
+
+    async def _revert_failed_claim(self, task_id: str) -> None:
+        """The container never started: release the task's pool and device and count the attempt."""
         # Release the pool and any GPU claim so the task holds nothing
         # and is admitted afresh on a later tick. A real SQLAlchemy session's
         # rollback (expire_on_rollback=True by default) already
@@ -447,15 +459,13 @@ class _SpawnPass:
         # commits guard against).
         await release_gpu_for_task(self._db, task_id)
         await self._db.commit()
-        # Only a container that never started counts as an
-        # attempt: when just the commit failed, the transcoder
-        # is running and will claim the task.
-        if not started:
-            try:
-                await self._dispatcher._count_failed_spawn(self._db, task_id)
-            except Exception:
-                logger.exception("could not count the failed spawn task_id=%s", task_id)
-                await self._db.rollback()
+        # Only a container that never started counts as an attempt: when
+        # just the commit failed, the transcoder is running and will claim the task.
+        try:
+            await self._dispatcher._count_failed_spawn(self._db, task_id)
+        except Exception:
+            logger.exception("could not count the failed spawn task_id=%s", task_id)
+            await self._db.rollback()
 
 
 class TranscodeDispatcher:

@@ -27,9 +27,13 @@ class SlotBudget:
     def _pool_limit(self, pool: TranscodePool) -> int | None:
         return {TranscodePool.CPU: self._limits.cpu, TranscodePool.AUDIO: self._limits.audio}.get(pool)
 
+    def has_room(self) -> bool:
+        """Under the overall ceiling, whatever the pool."""
+        return self._used.total() < self._limits.total
+
     def can_admit(self, pool: TranscodePool) -> bool:
         """Room in `pool` and under the ceiling. A limit lowered below what is live admits nothing."""
-        if self._used.total() >= self._limits.total:
+        if not self.has_room():
             return False
         limit = self._pool_limit(pool)
         return limit is None or self._used[pool] < limit

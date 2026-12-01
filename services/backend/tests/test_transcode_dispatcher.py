@@ -872,9 +872,9 @@ async def test_passthrough_task_executes_in_process_no_docker_call(tmp_path: Pat
 
 
 async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> None:
-    # One IN_PROGRESS encode task already consumes the sole slot
+    # One IN_PROGRESS encode task holds a CPU slot and fills the ceiling
     # (MAX_PARALLEL_TRANSCODES=1); the queued passthrough task must still
-    # execute: it isn't counted against encode_slots at all.
+    # execute: a file move takes no pool slot and is never held by the ceiling.
     db, _raw = _passthrough_db(tmp_path)
     db.rows["session_applications"].append(
         SessionApplication(
@@ -896,6 +896,7 @@ async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> N
             claimed_by="other-host",
             claim_heartbeat_at=datetime.now(UTC),
             output_path="other.mkv",
+            pool=TranscodePool.CPU,
         )
     )
     docker = MagicMock()
@@ -1141,11 +1142,11 @@ def test_probe_reports_not_capable_when_docker_none() -> None:
 
 
 async def test_passthrough_runs_after_encode_held_by_slot_exhaustion(tmp_path: Path) -> None:
-    """An encode task blocked ONLY by zero free slots (enabled=True,
+    """An encode task blocked ONLY by a full ceiling (enabled=True,
     docker present, host paths set) must not stop a later-queued passthrough
-    task from running. This pins the `continue` at the
-    `encode_slots - spawned <= 0` check in spawn_pending: swapping it for a
-    `break` would stop the loop at the second (held) encode task and never
+    task from running. This pins the skip at the ceiling check in
+    `_SpawnPass._admit_encode` (`SlotBudget.has_room`): stopping the pass
+    there would end the loop at the second (held) encode task and never
     reach the passthrough task behind it.
     """
     db, _raw = _passthrough_db(tmp_path, output_path="Docs/movie.iso")
@@ -1582,15 +1583,15 @@ async def test_encode_row_deleted_before_its_turn_skips_cleanly() -> None:
     assert "txt_enc_b" not in by_id  # deleted, never resurrected, no crash
 
 
-async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> None:
+async def test_encode_claim_commit_raises_once_rolls_back_and_keeps_the_claim() -> None:
     """The encode success path's
     own prompt commit (`await db.commit()` right after a successful
     container spawn) can itself raise -- the container IS running, but the
     GPU-claim commit failed. That must not poison the session for the next
     queued task (mirrors the passthrough except block's rollback), and the
-    GPU must not be left BUSY/claimed_by the task whose claim never made it
-    to disk -- the revert has to survive past the rollback that discarded
-    the original (failed) commit attempt.
+    running container must keep its device and pool, written again after
+    the rollback, so the next task waits for the device instead of
+    over-claiming it.
     """
     db = FakeSession()
     db.rows["session_applications"] = [
@@ -1684,17 +1685,15 @@ async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> 
 
     # txt_enc_a's container really did start (docker.containers.run was
     # called for it) even though its GPU-claim commit failed -- spawned
-    # still counts it. txt_enc_b's own claim + spawn + commit succeed
-    # normally afterward, proving the session recovered.
-    assert spawned == 2
-    assert docker.containers.run.call_count == 2
+    # still counts it. txt_enc_b's claim then sees the device full and
+    # waits, proving the session recovered and the claim was kept.
+    assert spawned == 1
+    assert docker.containers.run.call_count == 1
     assert rollback_calls == [1]
 
-    # The GPU ends up claimed by txt_enc_b, not dangling for txt_enc_a's
-    # dead (never-committed) claim.
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
-    assert (by_id["txt_enc_a"].gpu_id, by_id["txt_enc_a"].pool) == (None, None)
-    assert (by_id["txt_enc_b"].gpu_id, by_id["txt_enc_b"].pool) == ("gpu_1", TranscodePool.GPU)
+    assert (by_id["txt_enc_a"].gpu_id, by_id["txt_enc_a"].pool) == ("gpu_1", TranscodePool.GPU)
+    assert (by_id["txt_enc_b"].gpu_id, by_id["txt_enc_b"].pool) == (None, None)
 
 
 # ---- stale-claim sweep -------------------------------------------------------

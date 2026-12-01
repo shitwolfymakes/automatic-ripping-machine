@@ -21,6 +21,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+from arm_common.models.config import DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES, DEFAULT_MAX_PARALLEL_CPU_TRANSCODES
 
 LIVE_SLOT_STATUSES: tuple[TranscodeTaskStatus, ...] = (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
 
@@ -55,11 +56,13 @@ async def pool_limits(db: AsyncSession, *, default_total: int | None = None) -> 
     the row has no value for it yet (the seeder fills it on the next boot); the pool limits fall back to
     their column defaults when there is no row at all."""
     cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    if cfg is None:
-        cfg = Config(id=CONFIG_SINGLETON_ID)
-    total = cfg.max_parallel_transcodes
+    total = cfg.max_parallel_transcodes if cfg is not None else None
     if total is None:
         total = default_total if default_total is not None else settings.MAX_PARALLEL_TRANSCODES
+    if cfg is None:
+        return PoolLimits(
+            total=total, cpu=DEFAULT_MAX_PARALLEL_CPU_TRANSCODES, audio=DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES
+        )
     return PoolLimits(total=total, cpu=cfg.max_parallel_cpu_transcodes, audio=cfg.max_parallel_audio_transcodes)
 
 

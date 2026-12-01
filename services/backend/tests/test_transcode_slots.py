@@ -47,6 +47,11 @@ def test_ceiling_caps_every_pool() -> None:
     assert _budget(1, live={CPU: 1}).can_admit(AUDIO) is False
 
 
+def test_has_room_is_the_ceiling_alone() -> None:
+    assert _budget(2, cpu=1, live={CPU: 1}).has_room() is True  # CPU pool full, ceiling not
+    assert _budget(2, live={CPU: 1, GPU: 1}).has_room() is False
+
+
 def test_cpu_pool_full_still_admits_gpu() -> None:
     assert _budget(4, cpu=1, live={CPU: 1}).can_admit(GPU) is True
 

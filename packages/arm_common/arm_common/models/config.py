@@ -15,6 +15,11 @@ from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedActi
 # router fallback when an operator hasn't set their own.
 DEFAULT_MUSICBRAINZ_USER_AGENT = "ARM/3.0.0 ( https://github.com/automatic-ripping-machine/automatic-ripping-machine )"
 
+# The CPU and audio transcode pool limits on a fresh install: the column
+# defaults, and what the dispatcher uses while there is no config row.
+DEFAULT_MAX_PARALLEL_CPU_TRANSCODES = 1
+DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES = 8
+
 
 class Config(SQLModel, table=True):
     __tablename__ = "config"
@@ -129,8 +134,14 @@ class Config(SQLModel, table=True):
     max_parallel_transcodes: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # Per-pool limits under that total: software (CPU) encodes and audio (abcde)
     # tasks that may run at once. GPU concurrency is per device (gpus.max_concurrent_tasks).
-    max_parallel_cpu_transcodes: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
-    max_parallel_audio_transcodes: int = Field(default=8, sa_column=Column(Integer, nullable=False, server_default="8"))
+    max_parallel_cpu_transcodes: int = Field(
+        default=DEFAULT_MAX_PARALLEL_CPU_TRANSCODES,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_MAX_PARALLEL_CPU_TRANSCODES)),
+    )
+    max_parallel_audio_transcodes: int = Field(
+        default=DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES)),
+    )
     # ISO-source ripping (ephemeral per-ISO virtual drives, docs/developers/
     # architecture/10-iso-source-ripping.md): how many ISO rips may run at once.
     max_parallel_iso_rips: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
