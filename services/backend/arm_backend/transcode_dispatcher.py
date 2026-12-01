@@ -356,11 +356,15 @@ class _SpawnPass:
             await self._claim_and_spawn(task, task_id, preset)
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Warn, once per task, that a FAILED stage holds it: nothing runs it until the stage is retried. A
-        passthrough has no raw fallback while its track has a stage (S7)."""
-        if stage is None or stage.status != StageStatus.FAILED or task.id in self._dispatcher._failed_stage_logged:
+        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
+        is retried. A passthrough has no raw fallback while its track has a stage (S7)."""
+        logged = self._dispatcher._failed_stage_logged
+        if stage is None or stage.status != StageStatus.FAILED:
+            logged.discard(task.id)  # held by a retried stage: its next failure warns again
             return
-        self._dispatcher._failed_stage_logged.add(task.id)
+        if task.id in logged:
+            return
+        logged.add(task.id)
         logger.warning(
             "task_id=%s held: the stage of track_id=%s failed (%s); retry the stage to run it",
             task.id,
@@ -545,7 +549,7 @@ class TranscodeDispatcher:
         self._probe_hold_logged: tuple[str | None, float] | None = None
         # Task ids already logged as held for having no stage row at all.
         self._unstaged_logged: set[str] = set()
-        # Task ids already logged as held by a FAILED stage.
+        # Task ids already logged as held by a FAILED stage (dropped once the stage is retried).
         self._failed_stage_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
         # The URL a remote-spawned transcoder calls home on; only checked
