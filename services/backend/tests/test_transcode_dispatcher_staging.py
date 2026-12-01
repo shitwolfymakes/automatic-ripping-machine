@@ -220,6 +220,23 @@ async def test_a_passthrough_held_by_a_failed_stage_is_logged_once(
     ]
 
 
+async def test_a_retried_stage_that_fails_again_is_logged_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pass that finds the retried stage pending clears the once-only mark, so its next failure warns."""
+    db, _raw = _passthrough_db(tmp_path)
+    stage = _stage(StageStatus.FAILED)
+    db.rows["track_stages"] = [stage]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
+        for status in (StageStatus.FAILED, StageStatus.PENDING, StageStatus.FAILED):
+            stage.status = status
+            await disp.spawn_pending(db)
+
+    assert len([r for r in caplog.records if "held: the stage of" in r.getMessage()]) == 2
+
+
 @pytest.mark.parametrize("stage_status", [None, StageStatus.STAGED])
 async def test_passthrough_runs_once_staged_or_without_a_stage(
     tmp_path: Path, stage_status: StageStatus | None
