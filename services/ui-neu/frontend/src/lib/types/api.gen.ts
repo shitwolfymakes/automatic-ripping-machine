@@ -6087,8 +6087,8 @@ export type TranscodePresetView = {
  * is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
- * claimed): while it is above 0 the job cannot be deleted.
+ * that `transcode_task_blocks_job_delete` (in progress, or queued and
+ * spawned in any pool): while it is above 0 the job cannot be deleted.
  */
 export type TranscodeProgressSummary = {
     /**

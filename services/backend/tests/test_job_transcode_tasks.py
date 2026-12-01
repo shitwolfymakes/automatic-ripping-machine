@@ -1,13 +1,11 @@
-"""The shared loader of a job's session applications, transcode tasks and the
-GPU claims of its queued tasks."""
+"""The shared loader of a job's session applications and transcode tasks."""
 
 from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_common import (
-    TranscodePool,
     SessionApplication,
     SessionApplicationStatus,
     TranscodeTask,
@@ -20,9 +18,7 @@ def _sa(sa_id: str, job_id: str) -> SessionApplication:
     return SessionApplication(id=sa_id, session_id="ses_x", job_id=job_id, status=SessionApplicationStatus.RUNNING)
 
 
-def _task(
-    task_id: str, sa_id: str, status: TranscodeTaskStatus = TranscodeTaskStatus.QUEUED, gpu_id: str | None = None
-) -> TranscodeTask:
+def _task(task_id: str, sa_id: str, status: TranscodeTaskStatus = TranscodeTaskStatus.QUEUED) -> TranscodeTask:
     return TranscodeTask(
         id=task_id,
         session_application_id=sa_id,
@@ -31,8 +27,6 @@ def _task(
         output_path="X/x.mkv",
         attempts=0,
         progress_pct=0,
-        gpu_id=gpu_id,
-        pool=TranscodePool.GPU if gpu_id is not None else None,
     )
 
 
@@ -71,18 +65,6 @@ async def test_tasks_of_every_application_are_grouped_by_job() -> None:
         "job_a": ["txt_1", "txt_2"],
         "job_b": ["txt_3"],
     }
-
-
-async def test_only_queued_tasks_are_checked_for_a_gpu_claim() -> None:
-    db = FakeSession()
-    tasks = [
-        _task("txt_queued", "sap_1", gpu_id="gpu_0"),
-        _task("txt_held", "sap_1"),
-        _task("txt_running", "sap_1", TranscodeTaskStatus.IN_PROGRESS, gpu_id="gpu_1"),
-    ]
-    db.rows["transcode_tasks"] = tasks
-
-    assert await gpu_claimed_queued_tasks(db, tasks) == {"txt_queued"}
 
 
 async def test_tasks_are_read_without_a_lock_by_default() -> None:

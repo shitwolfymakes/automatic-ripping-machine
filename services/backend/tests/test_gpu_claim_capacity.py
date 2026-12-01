@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlmodel import SQLModel
 
-from arm_backend.gpu_claim import gpu_claimed_task_ids, pick_free_gpu, release_gpu_for_task
+from arm_backend.gpu_claim import pick_free_gpu, release_gpu_for_task
 from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots
 from arm_common import Gpu, GpuVendor, TranscodePool, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
@@ -90,14 +89,3 @@ async def test_release_clears_gpu_and_pool() -> None:
 async def test_release_is_a_noop_for_an_unknown_task() -> None:
     db = FakeSession()
     await release_gpu_for_task(db, "missing")  # type: ignore[arg-type]
-
-
-async def test_claimed_task_ids_reads_the_task_column() -> None:
-    db = FakeSession()
-    db.rows["transcode_tasks"] = [
-        _task("t1", TranscodeTaskStatus.QUEUED, TranscodePool.GPU, "g1"),
-        _task("t2", TranscodeTaskStatus.QUEUED, TranscodePool.CPU, None),
-    ]
-    got: Any = await gpu_claimed_task_ids(db, ["t1", "t2", "t3"])  # type: ignore[arg-type]
-    assert got == {"t1"}
-    assert await gpu_claimed_task_ids(db, []) == set()  # type: ignore[arg-type]

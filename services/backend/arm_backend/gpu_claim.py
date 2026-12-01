@@ -3,7 +3,7 @@ and releasing it again."""
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Mapping
 from typing import Literal, NamedTuple
 
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -56,24 +56,6 @@ async def release_gpu_for_task(db: AsyncSession, task_id: str) -> None:
     if task is not None:
         task.gpu_id = None
         task.pool = None
-
-
-async def gpu_claimed_task_ids(db: AsyncSession, task_ids: Collection[str]) -> set[str]:
-    """The ids among `task_ids` that hold a device."""
-    if not task_ids:
-        return set()
-    tasks = (
-        (
-            await db.execute(
-                select(TranscodeTask).where(
-                    col(TranscodeTask.id).in_(tuple(task_ids)), col(TranscodeTask.gpu_id).is_not(None)
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    return {task.id for task in tasks}
 
 
 WAITING_FOR_PROBE_REASON = "waiting for GPU probe"

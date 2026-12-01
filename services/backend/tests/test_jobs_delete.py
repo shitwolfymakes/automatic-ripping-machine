@@ -773,16 +773,16 @@ def test_delete_job_files_unlinks_a_symlinked_file_but_keeps_its_target(tmp_path
 
 # --- a job with a running transcode is not deletable -------------------------
 # Deleting it would cascade the task out from under the transcoder (its final
-# report 404s, a claimed GPU stays busy until a restart) and, with
-# delete_raw=true, remove the input it is reading. A queued task counts only
-# once it holds a GPU (spawned, before its /claim); one the dispatcher is
-# holding (transcoding disabled, no docker, image missing) holds nothing.
+# report 404s) and, with delete_raw=true, remove the input it is reading. A
+# queued task counts once it is spawned (its pool set, before its /claim);
+# one the dispatcher is holding (a full pool, transcoding disabled, no docker,
+# image missing) holds nothing.
 
 _TRANSCODING_JOB = "job_01JZXR7K3M5Q8N4VWA0000000T"
 
 
 def _seed_transcode(
-    db: FakeSession, job_id: str, task_status: TranscodeTaskStatus, *, n: int = 1, gpu: bool = False
+    db: FakeSession, job_id: str, task_status: TranscodeTaskStatus, *, n: int = 1, pool: TranscodePool | None = None
 ) -> None:
     db.rows.setdefault("session_applications", []).append(
         SessionApplication(
@@ -803,19 +803,28 @@ def _seed_transcode(
             attempts=0,
             progress_pct=0,
             output_path="X/x.mkv",
-            gpu_id=f"gpu_{job_id[-4:]}" if gpu else None,
-            pool=TranscodePool.GPU if gpu else None,
+            gpu_id=f"gpu_{job_id[-4:]}" if pool == TranscodePool.GPU else None,
+            pool=pool,
         )
     )
 
 
 @pytest.mark.parametrize(
-    ("task_status", "gpu"),
-    [(TranscodeTaskStatus.IN_PROGRESS, False), (TranscodeTaskStatus.QUEUED, True)],
-    ids=["in_progress", "queued_holding_gpu"],
+    ("task_status", "pool"),
+    [
+        (TranscodeTaskStatus.IN_PROGRESS, None),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.GPU),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.CPU),
+        (TranscodeTaskStatus.QUEUED, TranscodePool.AUDIO),
+    ],
+    ids=["in_progress", "queued_spawned_gpu", "queued_spawned_cpu", "queued_spawned_audio"],
 )
 def test_delete_refuses_a_job_that_is_transcoding(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, task_status: TranscodeTaskStatus, gpu: bool
+    signing_key: bytes,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    task_status: TranscodeTaskStatus,
+    pool: TranscodePool | None,
 ) -> None:
     raw_dir = tmp_path / "raw" / _TRANSCODING_JOB
     raw_dir.mkdir(parents=True)
@@ -824,7 +833,7 @@ def test_delete_refuses_a_job_that_is_transcoding(
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
-    _seed_transcode(db, _TRANSCODING_JOB, task_status, gpu=gpu)
+    _seed_transcode(db, _TRANSCODING_JOB, task_status, pool=pool)
     app, token = _make_app(signing_key, db, _CapturingHub())
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{_TRANSCODING_JOB}?delete_raw=true", headers=_auth(token))
@@ -839,7 +848,7 @@ def test_delete_refuses_a_job_that_is_transcoding(
     "task_status", [TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED, TranscodeTaskStatus.QUEUED]
 )
 def test_delete_allows_a_job_with_no_running_transcode(signing_key: bytes, task_status: TranscodeTaskStatus) -> None:
-    """QUEUED here is a task the dispatcher holds: no container, no GPU."""
+    """QUEUED here is a task the dispatcher holds: no container, no pool."""
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]
@@ -868,7 +877,7 @@ def test_bulk_delete_skips_a_job_that_is_transcoding(signing_key: bytes) -> None
     _seed_transcode(db, _TRANSCODING_JOB, TranscodeTaskStatus.IN_PROGRESS)
     _seed_transcode(db, idle, TranscodeTaskStatus.DONE)
     _seed_transcode(db, held, TranscodeTaskStatus.QUEUED)
-    _seed_transcode(db, spawned, TranscodeTaskStatus.QUEUED, gpu=True)
+    _seed_transcode(db, spawned, TranscodeTaskStatus.QUEUED, pool=TranscodePool.CPU)
     app, token = _make_app(signing_key, db, _CapturingHub())
     with TestClient(app) as client:
         r = client.delete("/api/jobs", headers=_auth(token))
