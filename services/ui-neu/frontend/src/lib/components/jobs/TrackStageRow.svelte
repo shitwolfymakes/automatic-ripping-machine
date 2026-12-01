@@ -50,22 +50,16 @@
 {#if isStageActive(stage)}
 	<TrackProgressRow testId="track-stage-row" label={stageWords(stage)} {sample} waitingText="Waiting for the stager" />
 {:else}
-	<tr data-testid="track-stage-row">
-		<td colspan="99" class="table-cell" data-label="">
+	<TrackProgressRow testId="track-stage-row" label="{stageWords(stage)}:">
+		{#snippet children(label)}
 			<div class="alert alert-danger" role="alert">
-				<span class="track-stage-label">{stageWords(stage)}:</span>
+				{@render label()}
 				{stage.last_error ?? 'unknown error'}
 				{#if $isAdmin}
 					<button type="button" class="btn btn-sm" disabled={retrying} onclick={retry}>Retry</button>
 				{/if}
 				{#if retryError}<span class="field-error" role="alert">{retryError}</span>{/if}
 			</div>
-		</td>
-	</tr>
+		{/snippet}
+	</TrackProgressRow>
 {/if}
-
-<style>
-	.track-stage-label {
-		font-weight: 600;
-	}
-</style>

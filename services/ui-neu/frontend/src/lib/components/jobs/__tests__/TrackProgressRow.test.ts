@@ -53,15 +53,22 @@ describe('TrackProgressRow', () => {
 	});
 
 	it('carries the test id it is given, and none by default', () => {
-		const { container } = renderComponent(TrackProgressRowHarness, {
-			label: 'Staging',
-			sample: null,
-			testId: 'my-row'
-		});
+		renderComponent(TrackProgressRowHarness, { label: 'Staging', sample: null, testId: 'my-row' });
 		expect(screen.getByTestId('my-row').tagName).toBe('TR');
 		cleanup();
 		const second = renderComponent(TrackProgressRowHarness, { label: 'Staging', sample: null });
 		expect(second.container.querySelector('tr')?.hasAttribute('data-testid')).toBe(false);
-		expect(container).toBeTruthy();
+	});
+
+	it('renders a body snippet in place of the progress line, with the styled label', () => {
+		const { container } = renderComponent(TrackProgressRowHarness, {
+			label: 'Staging:',
+			sample: sample({ pct: 42 }),
+			body: true
+		});
+		expect(screen.getByTestId('custom-body').textContent).toContain('custom text');
+		expect(container.querySelector('.track-progress-label')?.textContent).toBe('Staging:');
+		expect(screen.queryByText('42%')).toBeNull();
+		expect(container.querySelector('tr > td[colspan="99"]')).not.toBeNull();
 	});
 });
