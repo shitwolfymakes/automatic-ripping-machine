@@ -98,10 +98,11 @@ async def ensure_stage_rows(
 ) -> list[TrackStage]:
     """Insert a PENDING row for each track that has none; existing rows (any status) are left alone.
 
-    Skips tracks without an output file. Flushes and emits `stage.queued` per new row; does not commit.
+    Skips tracks without an output file and disabled (excluded) tracks, whose work is cancelled. Flushes and emits `stage.queued` per new row; does not commit.
     Returns the rows it created."""
-    existing = await _staged_track_ids(db, [t.id for t in tracks])
-    created = [row for t in tracks if t.id not in existing and (row := _new_stage_row(settings, t)) is not None]
+    enabled = [t for t in tracks if not t.excluded]
+    existing = await _staged_track_ids(db, [t.id for t in enabled])
+    created = [row for t in enabled if t.id not in existing and (row := _new_stage_row(settings, t)) is not None]
     if not created:
         return []
     db.add_all(created)
@@ -192,10 +193,11 @@ async def drop_stages(db: AsyncSession, track_ids: Sequence[str]) -> list[Path]:
     return [Path(s.dest_path) for s in stages]
 
 
-async def release_excluded_stage(db: AsyncSession, track_id: str) -> list[Path]:
-    """Delete the stage row of a disabled (excluded) track; return its file.
+async def release_excluded_stage(db: AsyncSession, track_id: str, *, hub: WSHub | None = None) -> list[Path]:
+    """Delete the stage row of a disabled (excluded) track, announcing `stage.released` on `hub`; return its file.
 
-    The row stays while a queued or in-progress task still reads the copy. A row the stager is copying is
+    The row stays while a queued or in-progress task still reads the copy (the exclude hook cancels those
+    first, and `cancel_running` releases the row once a running one is gone). A row the stager is copying is
     deleted too. The delete joins the caller's transaction. Once it commits, the caller passes the files to
     `unlink_staged_copies` and stops a copy in flight with `cancel_track_staging` (the copy removes its own
     files)."""
@@ -210,6 +212,8 @@ async def release_excluded_stage(db: AsyncSession, track_id: str) -> list[Path]:
     tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
     if any(t.status in _LIVE_TASK_STATUSES for t in tasks):
         return []
+    if hub is not None:
+        await emit_stage_event(hub, db, "stage.released", stage)
     return await drop_stages(db, [track_id])
 
 
