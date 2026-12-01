@@ -6,7 +6,9 @@ records its pool, each GPU gets a concurrency limit, and the config gets the
 CPU and audio pool limits.
 
 Live claims carry over: a queued or in-progress task that a gpus row pointed at
-gets that row as its gpu_id and the 'gpu' pool. The downgrade derives gpus.status
+gets that row as its gpu_id and the 'gpu' pool, and every other in-progress
+transcoder task gets the 'audio' or 'cpu' pool. A CPU or audio task spawned
+but not yet claimed has no marker to carry. The downgrade derives gpus.status
 and gpus.claimed_by_task_id back from live tasks (the lowest task id when a
 device holds several).
 
@@ -26,6 +28,8 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 _LIVE = "('queued', 'in_progress')"
+# passthrough_executor.IN_PROCESS_CLAIMANT, frozen here as migrations never import app code.
+_IN_PROCESS_CLAIMANT = "backend-inprocess"
 
 
 def _add_task_columns() -> None:
@@ -41,6 +45,22 @@ def _carry_claims_to_tasks() -> None:
     op.execute(
         "UPDATE transcode_tasks t SET gpu_id = g.id, pool = 'gpu' "
         f"FROM gpus g WHERE g.claimed_by_task_id = t.id AND t.status IN {_LIVE}"
+    )
+
+
+def _carry_pools_to_running_tasks() -> None:
+    # A running transcoder container outlives the redeploy, so its task keeps
+    # counting in its pool: audio for an abcde preset, CPU otherwise (a task
+    # whose preset no longer resolves included). Passthrough moves hold no pool.
+    op.execute(
+        "UPDATE transcode_tasks t SET pool = CASE WHEN EXISTS ("
+        "SELECT 1 FROM session_applications a "
+        "JOIN sessions s ON s.id = a.session_id "
+        "JOIN transcode_presets p ON p.id = s.transcode_preset_id "
+        "WHERE a.id = t.session_application_id AND p.tool = 'abcde'"
+        ") THEN 'audio' ELSE 'cpu' END "
+        "WHERE t.status = 'in_progress' AND t.pool IS NULL "
+        f"AND t.claimed_by IS DISTINCT FROM '{_IN_PROCESS_CLAIMANT}'"
     )
 
 
@@ -67,6 +87,7 @@ def _add_pool_settings() -> None:
 def upgrade() -> None:
     _add_task_columns()
     _carry_claims_to_tasks()
+    _carry_pools_to_running_tasks()
     _add_gpu_limit()
     _drop_gpu_claim_columns()
     _add_pool_settings()

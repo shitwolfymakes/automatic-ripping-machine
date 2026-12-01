@@ -33,6 +33,33 @@ def test_0059_carries_claims_before_dropping_gpu_columns() -> None:
     assert update < drop_claim < drop_status
 
 
+def _pool_carry(sql: str) -> int:
+    """Where the statement that files running CPU and audio work into its pool starts."""
+    return sql.index("UPDATE transcode_tasks t SET pool = CASE")
+
+
+def test_0059_carries_running_cpu_and_audio_work_into_its_pool() -> None:
+    sql = _render_sql(_PARENT, _REV)
+    start = _pool_carry(sql)
+    statement = sql[start : sql.index(";", start)]
+    # abcde presets run in the audio pool, everything else (a missing preset included) in the CPU pool.
+    assert "JOIN sessions s ON s.id = a.session_id" in statement
+    assert "JOIN transcode_presets p ON p.id = s.transcode_preset_id" in statement
+    assert "a.id = t.session_application_id AND p.tool = 'abcde'" in statement
+    assert "THEN 'audio' ELSE 'cpu' END" in statement
+    # Only running transcoder work the GPU carry did not already file; passthrough moves hold no pool.
+    assert "t.status = 'in_progress'" in statement
+    assert "t.pool IS NULL" in statement
+    assert "t.claimed_by IS DISTINCT FROM 'backend-inprocess'" in statement
+
+
+def test_0059_carries_pools_after_the_gpu_claims_and_before_dropping_them() -> None:
+    sql = _render_sql(_PARENT, _REV)
+    start = _pool_carry(sql)
+    assert sql.index("ALTER TABLE transcode_tasks ADD COLUMN pool") < sql.index("UPDATE transcode_tasks") < start
+    assert start < sql.index("DROP COLUMN claimed_by_task_id")
+
+
 def test_0059_adds_limit_with_default_and_check() -> None:
     sql = _render_sql(_PARENT, _REV)
     add = sql.index("ALTER TABLE gpus ADD COLUMN max_concurrent_tasks INTEGER")
