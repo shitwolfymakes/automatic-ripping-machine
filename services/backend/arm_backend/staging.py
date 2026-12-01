@@ -137,6 +137,12 @@ def _releasable(tasks: list[TranscodeTask], *, job_settled: bool) -> bool:
     return all(t.status == TranscodeTaskStatus.DONE for t in tasks)
 
 
+async def has_other_live_reader(db: AsyncSession, track_id: str, task_id: str) -> bool:
+    """Whether a task other than `task_id` is queued or in progress on the track, so still needs its staged copy."""
+    tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
+    return any(t.id != task_id and t.status in _LIVE_TASK_STATUSES for t in tasks)
+
+
 def unlink_staged_copies(paths: Sequence[Path]) -> None:
     """Remove released staged files, after the transaction that dropped their rows committed.
 

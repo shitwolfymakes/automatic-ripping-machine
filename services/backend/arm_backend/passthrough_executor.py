@@ -19,6 +19,7 @@ import contextlib
 from collections.abc import Awaitable, Callable
 import logging
 import os
+import shutil
 import threading
 import time
 from datetime import UTC, datetime
@@ -37,12 +38,14 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
-from arm_backend.staging import release_if_settled, unlink_staged_copies
+from arm_backend.staging import has_other_live_reader, release_if_settled, stage_for_track, unlink_staged_copies
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
+    StageStatus,
     Track,
     TrackKind,
+    TrackStage,
     TranscodeTask,
     TranscodeTaskStatus,
     with_log_context,
@@ -105,6 +108,25 @@ def request_cancel(task_id: str) -> bool:
     return True
 
 
+def passthrough_source(track: Track, stage: TrackStage | None) -> Path:
+    """What a passthrough moves into media: the staged copy when its stage is STAGED and the file exists,
+    otherwise the raw output (a track the stager never reached, or whose copy has gone)."""
+    if stage is not None and stage.status == StageStatus.STAGED and Path(stage.dest_path).exists():
+        return Path(stage.dest_path)
+    return Path(track.output_path or "")
+
+
+def _remove_raw(raw: Path, *, is_folder: bool) -> None:
+    """Delete the raw source the staged move left behind; a failure is logged, never raised."""
+    try:
+        if is_folder:
+            shutil.rmtree(raw, ignore_errors=False)
+        else:
+            raw.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("raw source not removed path=%s: %s", raw, exc)
+
+
 class _PassthroughRun:
     """One passthrough task's in-process run, from the claim to its terminal state."""
 
@@ -116,6 +138,9 @@ class _PassthroughRun:
     _track: Track | None
     _track_output_path: str | None
     _task_output_path: str | None
+    _stage: TrackStage | None
+    # (raw path, is_folder) to delete once the DONE commit holds, set when the staged copy is what moves.
+    _raw_to_remove: tuple[Path, bool] | None = None
 
     def __init__(self, db: AsyncSession, task: TranscodeTask, hub: "WSHub", settings: Settings) -> None:
         self._db = db
@@ -138,6 +163,7 @@ class _PassthroughRun:
             job_id=self._job_id, track_id=self._source_track_id, session_application_id=self._session_application_id
         ):
             await self._load_track()
+            await self._load_stage()
             self._task_output_path = self._task.output_path
 
             await self._write_claim()
@@ -197,6 +223,13 @@ class _PassthroughRun:
         ).scalar_one_or_none()
         self._track_output_path = self._track.output_path if self._track is not None else None
 
+    async def _load_stage(self) -> None:
+        """Load the track's stage, unless another task still reads it: the move would consume that copy."""
+        stage = await stage_for_track(self._db, self._source_track_id)
+        if stage is not None and await has_other_live_reader(self._db, self._source_track_id, self._task_id):
+            stage = None
+        self._stage = stage
+
     async def _write_claim(self) -> None:
         """Stamp the claim fields on the task and flush."""
         self._task.status = TranscodeTaskStatus.IN_PROGRESS
@@ -246,9 +279,10 @@ class _PassthroughRun:
             return None, "source track has no output_path on disk; rip not complete or raw deleted"
         if not self._task_output_path:
             return None, "task has no output_path"
-        return await self._move(
-            track, Path(self._track_output_path), Path(self._settings.MEDIA_ROOT) / self._task_output_path
-        )
+        source = passthrough_source(track, self._stage)
+        if source != Path(self._track_output_path):
+            self._raw_to_remove = (Path(self._track_output_path), track.kind == TrackKind.DISC_BACKUP)
+        return await self._move(track, source, Path(self._settings.MEDIA_ROOT) / self._task_output_path)
 
     async def _move(self, track: Track, source: Path, final: Path) -> tuple[int | None, str | None]:
         """Move `source` to `final` in a worker thread with progress publishing; returns (size, error)."""
@@ -319,6 +353,10 @@ class _PassthroughRun:
         await self._log_terminal(fresh_task, size, error, previous_pct)
         await self._log_settled(outcome)
         unlink_staged_copies(released)
+        if error is None and self._raw_to_remove is not None:
+            # The staged copy was what moved, so the raw original goes too, once the DONE commit holds.
+            raw, is_folder = self._raw_to_remove
+            await asyncio.to_thread(_remove_raw, raw, is_folder=is_folder)
         return error is None
 
     async def _settle_application(self) -> AggregateOutcome | None:

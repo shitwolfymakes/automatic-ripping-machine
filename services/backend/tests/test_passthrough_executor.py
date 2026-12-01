@@ -15,9 +15,16 @@ import errno
 from pathlib import Path
 from typing import Any
 
+import pytest
+
 
 from arm_backend.config import Settings
-from arm_backend.passthrough_executor import IN_PROCESS_CLAIMANT, execute_passthrough_task
+from arm_backend.passthrough_executor import (
+    IN_PROCESS_CLAIMANT,
+    _remove_raw,
+    execute_passthrough_task,
+    passthrough_source,
+)
 from arm_backend.ws import WSHub
 from arm_common import (
     DiscType,
@@ -25,7 +32,9 @@ from arm_common import (
     JobStatus,
     SessionApplication,
     SessionApplicationStatus,
+    StageStatus,
     Track,
+    TrackStage,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -1092,3 +1101,186 @@ def test_link_path_moves_without_reading(tmp_path: Path) -> None:
 
     assert size == 100
     assert progress.total == 100 and progress.done == 0
+
+
+# --- completing from the staged copy ---
+
+
+def _staged_case(
+    tmp_path: Path, *, status: StageStatus = StageStatus.STAGED, write_staged: bool = True
+) -> tuple[FakeSession, Path, Path, Path]:
+    """A passthrough task whose track is staged: (db, raw, staged, media_root). Raw holds b"raw", staged b"staged"."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"raw")
+    staged = tmp_path / "raw" / ".staging" / "job1" / "t0.mkv"
+    staged.parent.mkdir(parents=True)
+    if write_staged:
+        staged.write_bytes(b"staged")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    db.rows["track_stages"] = [
+        TrackStage(
+            track_id="trk_1",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=status,
+            source_path=str(raw),
+            dest_path=str(staged),
+        )
+    ]
+    return db, raw, staged, tmp_path / "media"
+
+
+async def test_passthrough_moves_the_staged_copy_into_media(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"staged"
+    assert db.rows["track_stages"] == []
+    assert not staged.exists()
+    assert not raw.exists()
+
+
+async def test_passthrough_without_a_stage_moves_raw(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["track_stages"] = []
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
+    assert staged.read_bytes() == b"staged"  # not this task's stage
+
+
+async def test_a_staged_row_whose_file_is_missing_falls_back_to_raw(tmp_path: Path) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path, write_staged=False)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists()
+    assert db.rows["track_stages"] == []
+
+
+async def test_a_hard_linked_stage_moves_and_raw_goes_after_the_commit(tmp_path: Path) -> None:
+    """The default layout stages by link: moving the staged name leaves raw's other name, which is removed."""
+    db, raw, staged, media_root = _staged_case(tmp_path, write_staged=False)
+    staged.hardlink_to(raw)
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert not raw.exists() and not staged.exists()
+
+
+async def test_another_live_task_on_the_track_keeps_its_staged_copy(tmp_path: Path) -> None:
+    """A second session still encoding from the stage must find it: the passthrough moves raw instead."""
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    db.rows["transcode_tasks"].append(
+        TranscodeTask(
+            id="txt_2",
+            session_application_id="sap_y",
+            source_track_id="trk_1",
+            status=TranscodeTaskStatus.QUEUED,
+            attempts=0,
+            progress_pct=0,
+            output_path="Other/t0.mkv",
+        )
+    )
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is True
+    assert (media_root / "Title (2020)" / "t0.mkv").read_bytes() == b"raw"
+    assert staged.read_bytes() == b"staged"
+    assert len(db.rows["track_stages"]) == 1
+
+
+async def test_a_cancelled_passthrough_from_staging_keeps_the_staged_copy_and_raw(
+    tmp_path: Path, monkeypatch: Any
+) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+    task = db.rows["transcode_tasks"][0]
+
+    import arm_backend.passthrough_executor as mod
+    from arm_common import fileops
+
+    def _exdev(a: object, b: object) -> None:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(fileops.os, "link", _exdev)
+    real = mod.transcode_none
+
+    def _cancel_then_move(input_path: Path, output_path: Path, **kwargs: Any) -> PlaceResult:
+        assert mod.request_cancel("txt_1") is True
+        return real(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(mod, "transcode_none", _cancel_then_move)
+    ok = await execute_passthrough_task(db, task, hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert ok is False and task.last_error == "cancelled"
+    assert staged.read_bytes() == b"staged"
+    assert raw.read_bytes() == b"raw"
+    assert db.rows["track_stages"][0].status == StageStatus.STAGED
+
+
+async def test_a_failed_commit_leaves_raw_in_place(tmp_path: Path, monkeypatch: Any) -> None:
+    db, raw, staged, media_root = _staged_case(tmp_path)
+    hub, _sent = _hub_with_recorder()
+    real_commit = db.commit
+
+    async def _commit_fails_on_the_second(*, _n: list[int] = [0]) -> None:  # noqa: B006 - a per-test counter
+        _n[0] += 1
+        if _n[0] == 2:
+            raise RuntimeError("commit failed")
+        await real_commit()
+
+    monkeypatch.setattr(db, "commit", _commit_fails_on_the_second)
+
+    with pytest.raises(RuntimeError, match="commit failed"):
+        await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(media_root)))
+
+    assert raw.read_bytes() == b"raw"
+
+
+def test_passthrough_source_picks_the_staged_copy_only_when_staged_and_present(tmp_path: Path) -> None:
+    staged = tmp_path / "s.mkv"
+    staged.write_bytes(b"x")
+    raw = tmp_path / "r.mkv"
+    track = Track(id="trk_1", job_id="j", kind=TrackKind.VIDEO_TITLE, index=1, source_ref="t0", output_path=str(raw))
+
+    def stage(status: StageStatus, dest: Path = staged) -> TrackStage:
+        return TrackStage(track_id="trk_1", job_id="j", status=status, source_path=str(raw), dest_path=str(dest))
+
+    assert passthrough_source(track, stage(StageStatus.STAGED)) == staged
+    assert passthrough_source(track, stage(StageStatus.COPYING)) == raw
+    assert passthrough_source(track, stage(StageStatus.STAGED, tmp_path / "gone.mkv")) == raw
+    assert passthrough_source(track, None) == raw
+
+
+def test_remove_raw_deletes_a_file_or_a_tree_and_only_logs_a_failure(tmp_path: Path, caplog: Any) -> None:
+    f = tmp_path / "a.mkv"
+    f.write_bytes(b"x")
+    _remove_raw(f, is_folder=False)
+    assert not f.exists()
+    _remove_raw(f, is_folder=False)  # already gone: silent
+
+    tree = tmp_path / "disc"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "sub" / "x").write_bytes(b"x")
+    _remove_raw(tree, is_folder=True)
+    assert not tree.exists()
+
+    with caplog.at_level("WARNING"):
+        _remove_raw(tmp_path / "missing-tree", is_folder=True)
+    assert "raw source not removed" in caplog.text
