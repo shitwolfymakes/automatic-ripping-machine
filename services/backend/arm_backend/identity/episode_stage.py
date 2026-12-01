@@ -48,6 +48,7 @@ from arm_backend.identity.http import SourceError, SourceMiss
 from arm_backend.identity.ids import resolve_show_ids
 from arm_backend.identity.hints import hint_season
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
+from arm_backend.ws import WSHub
 from arm_backend.identity.proposals import MANUAL, claims_of, put_source
 from arm_backend.identity.sources.registry import (
     COVERAGE_STOP,
@@ -543,9 +544,12 @@ def _log_matched(job: Job, outcomes: Sequence[SourceOutcome]) -> None:
         )
 
 
-async def apply_episode_outcomes(session: AsyncSession, job: Job, outcomes: Sequence[SourceOutcome]) -> ResolveOutcome:
-    """Store every outcome with `put_source`, then resolve. Flushes; the
-    caller commits.
+async def apply_episode_outcomes(
+    session: AsyncSession, job: Job, outcomes: Sequence[SourceOutcome], *, hub: WSHub | None = None
+) -> ResolveOutcome:
+    """Store every outcome with `put_source`, then resolve (`hub` announces a
+    stage the resolve queues for a re-enabled track). Flushes; the caller
+    commits.
 
     Split out from `run_episode_stage` so a caller that
     runs `compute_episode_claims` off a snapshot taken before a slow network
@@ -560,7 +564,7 @@ async def apply_episode_outcomes(session: AsyncSession, job: Job, outcomes: Sequ
     good "ok" entry stays applicable too)."""
     for outcome in outcomes:
         put_source(job, outcome.source_id, outcome.claims)
-    resolved = await resolve_job(session, job)
+    resolved = await resolve_job(session, job, hub=hub)
     _log_matched(job, outcomes)
     return resolved
 

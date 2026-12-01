@@ -9,7 +9,8 @@ tracks it flipped to `stage_selection_change`. A session's fan-out later finds t
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+import functools
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,14 +67,26 @@ class _SelectionStaging:
     def after_commit(self) -> None:
         """Remove the released copies, stop any copy of a released track still in flight (it removes its own
         files), cancel the disabled tracks' running tasks through the dispatcher and wake the stager for the
-        queued rows."""
-        unlink_staged_copies(self.released)
-        for track_id in self.released_tracks:
-            cancel_track_staging(track_id)
-        for task_id in self.running_tasks:
-            cancel_running_task(task_id)
+        queued rows.
+
+        Each action is guarded: the request already committed, so a failing one is logged and the rest still
+        run. The unlink runs on the event loop thread: the sync `after_commit` hook can't hand it to a worker
+        thread, and removing a few files is cheap on a local disk (a slow network share would stall the loop
+        for that long)."""
+        actions: list[tuple[str, Callable[[], None]]] = [
+            ("unlink released copies", functools.partial(unlink_staged_copies, self.released))
+        ]
+        actions += [
+            (f"stop copy track_id={t}", functools.partial(cancel_track_staging, t)) for t in self.released_tracks
+        ]
+        actions += [(f"cancel task_id={t}", functools.partial(cancel_running_task, t)) for t in self.running_tasks]
         if self.queued:
-            wake_active_stager()
+            actions.append(("wake the stager", wake_active_stager))
+        for label, action in actions:
+            try:
+                action()
+            except Exception:  # noqa: BLE001 - the change committed; one action must not stop the rest
+                logger.exception("after a selection change: %s failed", label)
 
 
 # `Session.info` key for the selection changes a transaction made, finished by `_finish_after_commit`.
@@ -83,7 +96,10 @@ _PENDING_KEY = "arm_backend.early_staging.pending"
 @event.listens_for(Session, "after_commit")
 def _finish_after_commit(session: Session) -> None:
     """The transaction committed: remove the copies it released and wake the stager for what it queued. A
-    savepoint's commit waits for the outer one."""
+    savepoint's commit waits for the outer one.
+
+    Savepoints are not scoped: work a rolled-back savepoint recorded still runs at the outer commit (see
+    `stage_selection_change`)."""
     if session.in_nested_transaction():
         return
     for staging in session.info.pop(_PENDING_KEY, []):
@@ -106,7 +122,11 @@ async def stage_selection_change(db: AsyncSession, tracks: Sequence[Track], *, h
     A disabled track's QUEUED and FAILED tasks are deleted and their applications settled at once; its
     IN_PROGRESS tasks are cancelled through the dispatcher after the commit, which releases the stage once
     they are gone. Joins the caller's transaction. Once it commits, the released copies are removed, the
-    running tasks cancelled and the stager woken; a rollback keeps the copies and the tasks."""
+    running tasks cancelled and the stager woken; a rollback keeps the copies and the tasks.
+
+    Not for use inside a savepoint (`begin_nested`): the post-commit work is kept per session, not per
+    savepoint, so a rolled-back savepoint would still unlink the files of rows that exist again. Nothing in
+    the backend calls it inside one."""
     if not tracks:
         return
     released: list[Path] = []
