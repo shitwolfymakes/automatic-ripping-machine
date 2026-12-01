@@ -332,6 +332,23 @@ describe('JobLiveStore', () => {
 			off();
 		});
 
+		it('restartRipTrack drops one track sample and high-water, leaving the others', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 80));
+			tick('ripper.progress.j1', msg('t2', 30));
+			store.noteRipPct('j1', 't1', 1, 80);
+			store.noteRipPct('j1', 't2', 1, 30);
+			store.restartRipTrack('t1');
+			expect(store.ripTrack('t1')).toBeNull();
+			expect(store.ripHighWater('t1')).toBeUndefined();
+			expect(store.ripTrack('t2')).toMatchObject({ pct: 30 });
+			expect(store.ripHighWater('t2')).toMatchObject({ pct: 30 });
+			tick('ripper.progress.j1', msg('t1', 5));
+			expect(store.ripTrack('t1')).toMatchObject({ pct: 5 });
+			off();
+		});
+
 		it('drops samples and high-water with the last release, not before', () => {
 			const store = new JobLiveStore();
 			const offA = store.watch({ id: 'j1', status: 'ripping' });
