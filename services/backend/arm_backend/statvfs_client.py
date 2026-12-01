@@ -7,9 +7,13 @@ here, because a spawn waits for the child's exec to close every inherited
 file, and closing an NFS file with dirty pages flushes them first (a minute
 or more while a staging copy is writing).
 
-A query that gets no reply within the timeout raises TimeoutError; the hung
-helper is killed and a fresh one started, so later queries are not wedged
-behind it. Every method blocks, so callers on the event loop run them in an
+The helper times each statvfs itself and replies with a timeout error when
+one hangs, so it is never killed for a hung mount: killing it would mean
+spawning a replacement, most likely while the mount is busy with the very
+writes that make a spawn stall. Only a helper that exits, sends garbage or
+misses the reply deadline (a safety net at twice the probe timeout) is
+dropped, and ensure_running() starts its replacement at the next refresh
+cycle. Every method blocks, so callers on the event loop run them in an
 executor.
 """
 
@@ -23,9 +27,14 @@ import subprocess
 import sys
 import threading
 import time
-from typing import IO
+from typing import IO, Any
+
+from arm_backend.statvfs_helper import TIMEOUT_REPLY
 
 HELPER_ARGV = [sys.executable, "-m", "arm_backend.statvfs_helper"]
+# The reply deadline is this many probe timeouts: the helper answers within
+# one, so missing it means the helper itself is wedged.
+REPLY_DEADLINE_FACTOR = 2
 
 
 class StatvfsHelper:
@@ -33,7 +42,7 @@ class StatvfsHelper:
 
     def __init__(self, timeout: float, argv: list[str] | None = None) -> None:
         self._timeout = timeout
-        self._argv = argv or HELPER_ARGV
+        self._argv = argv or [*HELPER_ARGV, str(timeout)]
         self._proc: subprocess.Popen[bytes] | None = None
         self._lock = threading.Lock()
         self._stopped = False
@@ -60,43 +69,50 @@ class StatvfsHelper:
             finally:
                 self._lock.release()
 
+    def ensure_running(self) -> None:
+        """Start a replacement for a helper that was dropped or exited, unless stopped."""
+        with self._lock:
+            if not self._stopped:
+                self._running()
+
     def query(self, path: str) -> dict[str, float] | None:
         """Return the usage of *path*, or None if the helper cannot stat it or is stopped.
 
-        Raises TimeoutError when no reply arrives in time (the helper is then
-        replaced) and ConnectionError when the helper has exited or sent a
-        malformed reply (it is then restarted on the next query).
+        Raises TimeoutError when the statvfs hangs (the helper is kept) or the
+        helper misses the reply deadline, and ConnectionError when the helper
+        is not running, has exited or sent a malformed reply. In the last two
+        cases and on a missed deadline the helper is dropped; it is never
+        restarted here, only by ensure_running() or start().
         """
         with self._lock:
             if self._stopped:
                 return None
-            proc = self._running()
+            if self._proc is None:
+                raise ConnectionError("statvfs helper is not running; the next refresh cycle restarts it")
             try:
-                return self._ask(proc, path)
-            except TimeoutError:
-                self._discard()
-                if not self._stopped:
-                    self._running()
-                raise
-            except ConnectionError:
+                reply = self._ask(self._proc, path)
+            except OSError:  # TimeoutError (wedged helper), ConnectionError
                 self._discard()
                 raise
+        return _usage(path, reply)
 
     def _running(self) -> subprocess.Popen[bytes]:
         if self._proc is None or self._proc.poll() is not None:
             self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         return self._proc
 
-    def _ask(self, proc: subprocess.Popen[bytes], path: str) -> dict[str, float] | None:
+    def _ask(self, proc: subprocess.Popen[bytes], path: str) -> dict[str, Any]:
         requests, replies = _pipes(proc)
         requests.write(json.dumps(path).encode() + b"\n")
         requests.flush()
-        line = _read_line(replies.fileno(), self._timeout)
+        line = _read_line(replies.fileno(), self._timeout * REPLY_DEADLINE_FACTOR)
         try:
             reply = json.loads(line)
         except ValueError as exc:
             raise ConnectionError(f"statvfs helper sent a malformed reply: {line!r}") from exc
-        return None if "error" in reply else reply
+        if not isinstance(reply, dict):
+            raise ConnectionError(f"statvfs helper sent a malformed reply: {line!r}")
+        return reply
 
     def _discard(self) -> None:
         """Kill the helper and close the pipes to it; the caller holds the lock."""
@@ -109,6 +125,13 @@ class StatvfsHelper:
         for pipe in _pipes(proc):
             with contextlib.suppress(OSError):
                 pipe.close()
+
+
+def _usage(path: str, reply: dict[str, Any]) -> dict[str, float] | None:
+    """Return the usage in a helper reply, None for an error, or raise for a timeout."""
+    if reply == TIMEOUT_REPLY:
+        raise TimeoutError(f"statvfs of {path} did not return in time")
+    return None if "error" in reply else reply
 
 
 def _pipes(proc: subprocess.Popen[bytes]) -> tuple[IO[bytes], IO[bytes]]:

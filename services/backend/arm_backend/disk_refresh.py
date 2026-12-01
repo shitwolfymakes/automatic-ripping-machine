@@ -3,7 +3,8 @@
 A single asyncio task started in the FastAPI lifespan (mirrors log_tailer):
 periodically refresh each registered root via run_in_executor so a stalled
 NFS probe never blocks the event loop. start() runs the statvfs helper process
-the refreshes query, and stop() stops it.
+the refreshes query, each cycle first restarts it if it died, and stop() stops
+it.
 """
 
 from __future__ import annotations
@@ -11,7 +12,13 @@ from __future__ import annotations
 import asyncio
 import logging
 
-from arm_backend.disk_usage_cache import REFRESH_INTERVAL, refresh_path, start_helper, stop_helper
+from arm_backend.disk_usage_cache import (
+    REFRESH_INTERVAL,
+    ensure_helper,
+    refresh_path,
+    start_helper,
+    stop_helper,
+)
 
 log = logging.getLogger("arm_backend")
 
@@ -39,6 +46,7 @@ class DiskRefresher:
     async def run(self) -> None:
         loop = asyncio.get_running_loop()
         while not self._is_stopped():
+            await loop.run_in_executor(None, ensure_helper)
             for path in self._paths:
                 if self._is_stopped():
                     break

@@ -117,3 +117,19 @@ def test_stop_helper_stops_the_running_helper(real_helper: list[subprocess.Popen
     duc.start_helper()
     duc.stop_helper()
     assert real_helper[0].wait(timeout=5) is not None
+
+
+def test_a_dead_helper_is_restarted_by_the_next_cycle_not_by_the_refresh(
+    tmp_path: Path, real_helper: list[subprocess.Popen[bytes]]
+) -> None:
+    duc._cache.clear()
+    duc.start_helper()
+    real_helper[0].kill()
+    real_helper[0].wait(timeout=5)
+    duc.refresh_path(str(tmp_path))  # logs and keeps no reading
+    duc.refresh_path(str(tmp_path))
+    assert len(real_helper) == 1
+    duc.ensure_helper()
+    duc.refresh_path(str(tmp_path))
+    assert len(real_helper) == 2
+    assert duc.get_disk_usage(str(tmp_path)) is not None
