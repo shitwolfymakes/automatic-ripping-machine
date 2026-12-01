@@ -7,11 +7,12 @@
 		label: string;
 		value: string | null | undefined;
 		type?: 'text' | 'number';
+		min?: number;
 		canEdit?: boolean;
 		class?: string;
 		onsave: (raw: string) => Promise<void> | void;
 	}
-	let { label, value, type = 'text', canEdit = false, class: className = '', onsave }: Props = $props();
+	let { label, value, type = 'text', min, canEdit = false, class: className = '', onsave }: Props = $props();
 
 	let editing = $state(false);
 	let draft = $state<string | number>('');
@@ -69,6 +70,7 @@
 		bind:this={input}
 		bind:value={draft}
 		{type}
+		{min}
 		aria-label={label}
 		class="field-control inline-field-input {className}"
 		disabled={busy}

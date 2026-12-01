@@ -181,6 +181,7 @@
 									label="Max concurrent transcodes for {g.vendor} {g.device_path}"
 									value={String(g.max_concurrent_tasks)}
 									type="number"
+									min={1}
 									canEdit
 									onsave={(raw) => setLimit(g, raw)}
 								/>
