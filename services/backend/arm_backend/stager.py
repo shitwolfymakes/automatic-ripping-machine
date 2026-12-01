@@ -653,8 +653,9 @@ class TrackStager:
         self._wake.set()
 
     async def run(self) -> None:
-        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` when idle. On stop, waits for the
-        running copies to settle."""
+        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` between passes. On stop, waits for the
+        running copies to settle. Cancelled instead, it cancels the running copies' tasks and waits for them
+        (their rows stay COPYING until the startup sweep requeues them)."""
         self._running = True
         try:
             while not self._stop.is_set():
@@ -662,7 +663,15 @@ class TrackStager:
                     await self._idle()
             await asyncio.gather(*self._tasks)
         finally:
+            await self._cancel_tasks()
             self._exited.set()
+
+    async def _cancel_tasks(self) -> None:
+        """Cancel the run tasks still going and wait for them; nothing after a clean stop."""
+        tasks = list(self._tasks)
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop(self) -> None:
         """Ask every running copy to stop at a chunk boundary and return once `run` has exited."""
@@ -677,8 +686,11 @@ class TrackStager:
             await asyncio.wait_for(self._wake.wait(), IDLE_POLL_SECONDS)
 
     async def _work_once(self) -> bool:
-        """Start a run for each free slot, then wait for a run to end or a wake. False when no copy is
-        running (or the pass failed)."""
+        """Start a run for each free slot, then wait for a run to end, a wake or `IDLE_POLL_SECONDS`. False
+        when no copy is running (or the pass failed).
+
+        The bounded wait lets a raised `max_parallel_stages`, or a row queued without a wake, start a copy
+        while a long one runs."""
         self._wake.clear()
         try:
             await self._requeue_unsettled()
@@ -688,7 +700,7 @@ class TrackStager:
             return False
         if not self._runs:
             return False
-        await self._wake.wait()
+        await self._idle()
         return True
 
     async def _fill_slots(self) -> None:

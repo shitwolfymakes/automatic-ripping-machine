@@ -1216,12 +1216,23 @@ async def test_another_unfinished_task_on_the_track_keeps_its_staged_copy(
 
 async def test_a_task_queued_during_the_move_keeps_raw_and_restages(tmp_path: Path, monkeypatch: Any) -> None:
     """The reader check ran before the move; a task that appears while it runs would find no staged copy, so
-    raw stays and the stage goes back to PENDING for a fresh copy."""
+    raw stays and the stage goes back to PENDING for a fresh copy, announced, with the stager woken once the
+    restage committed."""
     db, raw, staged, media_root = _staged_case(tmp_path)
     db.rows["track_stages"][0].bytes_durable = 6
     db.rows["track_stages"][0].linked = False
-    hub, _sent = _hub_with_recorder()
+    hub, sent = _hub_with_recorder()
     import arm_backend.passthrough_executor as mod
+
+    woken: list[int] = []
+    real_commit = db.commit
+
+    async def _commit() -> None:
+        await real_commit()
+        woken.append(0)  # a commit landed: any wake recorded after this one followed it
+
+    monkeypatch.setattr(db, "commit", _commit)
+    monkeypatch.setattr(mod, "wake_active_stager", lambda: woken.append(1))
 
     real_move = mod._move_and_chown
 
@@ -1250,6 +1261,11 @@ async def test_a_task_queued_during_the_move_keeps_raw_and_restages(tmp_path: Pa
     [stage] = db.rows["track_stages"]
     assert stage.status == StageStatus.PENDING
     assert stage.bytes_durable == 0 and stage.linked is None and stage.staged_at is None
+    restarted = [e for e in sent if e["event_type"] == "stage.restarted"]
+    assert [(e["topic"], e["payload"]["status"], e["track_id"]) for e in restarted] == [
+        ("staging.events", "pending", "trk_1")
+    ]
+    assert woken[-2:] == [0, 1]  # woken after the terminal commit, once
 
 
 async def test_a_cancelled_passthrough_from_staging_keeps_the_staged_copy_and_raw(
