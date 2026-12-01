@@ -789,6 +789,11 @@ def ensure_staging_root(settings: Settings) -> None:
         logger.warning("staging folder not created path=%s: %s", root, exc)
 
 
+def stager_running() -> bool:
+    """Whether a stager runs in this backend, so a queued stage gets copied."""
+    return _active_stager is not None
+
+
 def wake_active_stager() -> None:
     """Tell the running stager that work was queued; a no-op when none runs."""
     if _active_stager is not None:
