@@ -266,7 +266,7 @@ async def delete_transcode(
             )
         # Non-blocking. cancel_running's tail deletes the row + emits
         # task.deleted; we return 204 right away so the UI updates fast.
-        asyncio.create_task(dispatcher.cancel_running(task_id))
+        dispatcher.cancel_in_background(task_id)
         return
 
     # QUEUED or terminal (DONE/FAILED): delete synchronously and emit.

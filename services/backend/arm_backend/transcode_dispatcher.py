@@ -47,6 +47,7 @@ from arm_backend.gpu_claim import (
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
 from arm_backend.passthrough_worker import PassthroughWorker
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -541,6 +542,9 @@ class TranscodeDispatcher:
         # spawned task still queued.
         self._awaiting_claim: dict[str, float] = {}
         self._clock: Callable[[], float] = time.monotonic
+        # Cancels the delete route started and returned before: held here so
+        # none is garbage-collected mid-cancel.
+        self.background_cancels = TrackedTasks()
 
     @property
     def docker_client(self) -> HealingDockerClient | None:
@@ -1039,6 +1043,14 @@ class TranscodeDispatcher:
         return container
 
     # --- cancel running -----------------------------------------------------
+
+    def cancel_in_background(self, task_id: str) -> None:
+        """Run `cancel_running` without waiting for it; the dispatcher holds the task until it ends."""
+        self.background_cancels.spawn(self.cancel_running(task_id))
+
+    async def stop_background_cancels(self) -> None:
+        """Cancel every cancel still running, at shutdown."""
+        await self.background_cancels.cancel_all()
 
     async def cancel_running(self, task_id: str) -> None:
         """Send `task.cancel` over WS (and stop an in-process passthrough

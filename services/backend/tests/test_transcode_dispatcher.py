@@ -8,6 +8,7 @@ matters; otherwise we just test the awaited awaitable directly.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -1953,6 +1954,45 @@ async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(dispatcher_mod.asyncio, "sleep", _fast_sleep)
     await TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub()).cancel_running("txt_1")
     assert db.rows["transcode_tasks"] == []
+
+
+async def test_background_cancel_is_tracked_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The delete route returns before the cancel finishes; the dispatcher
+    keeps the task referenced so it cannot be collected mid-cancel."""
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+    release = asyncio.Event()
+    cancelled: list[str] = []
+
+    async def _cancel(task_id: str) -> None:
+        await release.wait()
+        cancelled.append(task_id)
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+
+    release.set()
+    await task
+    await asyncio.sleep(0)  # let the done-callback drop it
+    assert cancelled == ["txt_1"]
+    assert len(disp.background_cancels) == 0
+
+
+async def test_stopping_cancels_ends_a_cancel_still_running(monkeypatch: pytest.MonkeyPatch) -> None:
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+
+    async def _cancel(_task_id: str) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+
+    await disp.stop_background_cancels()
+
+    assert task.cancelled()
+    await asyncio.sleep(0)
+    assert len(disp.background_cancels) == 0
 
 
 async def test_cancel_running_stops_an_in_process_passthrough_copy(monkeypatch: pytest.MonkeyPatch) -> None:

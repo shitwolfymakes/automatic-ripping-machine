@@ -64,7 +64,7 @@ class _Dispatcher:
     def __init__(self) -> None:
         self.cancelled: list[str] = []
 
-    async def cancel_running(self, task_id: str) -> None:
+    def cancel_in_background(self, task_id: str) -> None:
         self.cancelled.append(task_id)
 
 
