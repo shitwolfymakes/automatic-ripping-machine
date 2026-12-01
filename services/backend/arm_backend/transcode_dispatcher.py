@@ -483,9 +483,13 @@ class TranscodeDispatcher:
         self.images = TranscodeImagePool(settings, self._docker_client)
         self._hub = hub
         self.sweeps = TranscodeSweeps(settings, hub, db_factory)
-        # Runs passthrough moves one at a time, off the tick.
-        self.passthrough = PassthroughWorker(db_factory, hub, settings)
         self._stop = asyncio.Event()
+        # Set to cut the wait between ticks short: by `stop()` and by the
+        # passthrough worker when a move ends.
+        self._wake = asyncio.Event()
+        # Runs passthrough moves one at a time, off the tick; a finished move
+        # wakes the loop so the next queued one starts without waiting a tick.
+        self.passthrough = PassthroughWorker(db_factory, hub, settings, on_move_done=self._wake.set)
         self._tick_interval = settings.ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS
         # Surfaced by /api/system/diagnostics so a crash-looping or
         # un-pullable transcoder is visible in the UI, not only in the log.
@@ -555,6 +559,7 @@ class TranscodeDispatcher:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake.set()
 
     async def run(self) -> None:
         logger.info(
@@ -569,12 +574,14 @@ class TranscodeDispatcher:
         except Exception as exc:  # never keep the loop from starting
             logger.exception("could not pick up GPU claims left by a restart: %s", exc)
         while not self._stop.is_set():
+            # Cleared before the tick, so a move that ends during it still wakes the next wait.
+            self._wake.clear()
             try:
                 await self._tick()
             except Exception as exc:  # never crash the loop
                 logger.exception("transcode dispatcher tick failed: %s", exc)
             try:
-                await asyncio.wait_for(self._stop.wait(), timeout=self._tick_interval)
+                await asyncio.wait_for(self._wake.wait(), timeout=self._tick_interval)
             except asyncio.TimeoutError:
                 pass
         logger.info("transcode dispatcher stopped")

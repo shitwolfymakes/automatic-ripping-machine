@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 
 from arm_backend.config import Settings
 from arm_backend.passthrough_executor import IN_PROCESS_CLAIMANT, execute_passthrough_task
@@ -824,9 +825,10 @@ async def test_progress_publisher_skips_unknown_totals_and_repeat_percentages(mo
     assert db.committed == 3
 
 
-async def test_progress_publisher_stops_after_a_failed_write(monkeypatch: Any, caplog: Any) -> None:
-    """A failed heartbeat write rolls back and ends progress reporting; the
-    copy itself is unaffected."""
+async def test_progress_publisher_keeps_heartbeating_after_a_failed_write(monkeypatch: Any, caplog: Any) -> None:
+    """A failed write rolls back and is retried at the next interval: the claim heartbeat keeps
+    refreshing, so the stale sweep never requeues a move that is still copying. The same
+    percentage is written and reported once the retry lands."""
     import asyncio
 
     import arm_backend.passthrough_executor as mod
@@ -835,23 +837,37 @@ async def test_progress_publisher_stops_after_a_failed_write(monkeypatch: Any, c
     monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SECONDS", 0.001)
     hub, sent = _hub_with_recorder()
     db = FakeSession()
+    stop = asyncio.Event()
+    calls = 0
 
-    async def _raising_execute(_stmt: Any) -> None:
-        raise RuntimeError("db gone")
+    async def _flaky_execute(_stmt: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("db gone")
+        stop.set()
 
-    monkeypatch.setattr(db, "execute", _raising_execute)
+    monkeypatch.setattr(db, "execute", _flaky_execute)
     progress = _CopyProgress()
     progress.add(50)
     progress.total = 100
+    reported: list[tuple[int, int]] = []
 
-    await mod._publish_progress(db, hub, "txt_1", None, None, progress, asyncio.Event(), report=_no_report)
+    async def _report(previous: int, current: int) -> None:
+        reported.append((previous, current))
 
-    assert db.call_log[-1] == "rollback" and sent == []
+    await mod._publish_progress(db, hub, "txt_1", None, None, progress, stop, report=_report)
+
+    assert calls == 2 and db.call_log.count("rollback") == 1 and db.committed == 1
+    assert [e["payload"]["progress_pct"] for e in sent] == [50]
+    assert reported == [(-1, 50)]
     assert "progress write failed task_id=txt_1" in caplog.text
 
 
-async def test_progress_publisher_stops_after_a_failed_heartbeat_with_no_total(monkeypatch: Any, caplog: Any) -> None:
-    """With no total yet the publisher still heartbeats the row; a failed heartbeat ends it."""
+async def test_progress_publisher_keeps_heartbeating_after_a_failed_heartbeat_with_no_total(
+    monkeypatch: Any, caplog: Any
+) -> None:
+    """With no total yet the publisher still heartbeats the row; a failed heartbeat is retried."""
     import asyncio
 
     import arm_backend.passthrough_executor as mod
@@ -860,16 +876,63 @@ async def test_progress_publisher_stops_after_a_failed_heartbeat_with_no_total(m
     monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SECONDS", 0.001)
     hub, sent = _hub_with_recorder()
     db = FakeSession()
+    stop = asyncio.Event()
+    calls = 0
 
-    async def _raising_execute(_stmt: Any) -> None:
-        raise RuntimeError("db gone")
+    async def _flaky_execute(_stmt: Any) -> None:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("db gone")
+        stop.set()
 
-    monkeypatch.setattr(db, "execute", _raising_execute)
+    monkeypatch.setattr(db, "execute", _flaky_execute)
 
-    await mod._publish_progress(db, hub, "txt_1", None, None, _CopyProgress(), asyncio.Event(), report=_no_report)
+    await mod._publish_progress(db, hub, "txt_1", None, None, _CopyProgress(), stop, report=_no_report)
 
-    assert db.call_log[-1] == "rollback" and sent == []
+    assert calls == 2 and db.call_log.count("rollback") == 1 and db.committed == 1 and sent == []
     assert "progress write failed task_id=txt_1" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("status", "claimed_by"),
+    [
+        (TranscodeTaskStatus.QUEUED, None),  # requeued by the stale sweep
+        (TranscodeTaskStatus.FAILED, "backend-inprocess"),  # hard-failed by the stale sweep
+        (TranscodeTaskStatus.IN_PROGRESS, "worker-other"),  # re-claimed by someone else
+    ],
+)
+async def test_finish_does_not_overwrite_a_row_the_sweep_took_mid_move(
+    tmp_path: Path, monkeypatch: Any, caplog: Any, status: TranscodeTaskStatus, claimed_by: str | None
+) -> None:
+    """A row no longer IN_PROGRESS for this claimant (the stale sweep requeued or failed it, or
+    another claimant holds it) keeps its state: no terminal write, no terminal event."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    hub, sent = _hub_with_recorder()
+    task = db.rows["transcode_tasks"][0]
+
+    import arm_backend.passthrough_executor as mod
+
+    real_transcode_none = mod.transcode_none
+
+    def _sweep_then_move(input_path: Path, output_path: Path, **kwargs: Any) -> int:
+        task.status = status
+        task.claimed_by = claimed_by
+        return real_transcode_none(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(mod, "transcode_none", _sweep_then_move)
+
+    ok = await execute_passthrough_task(db, task, hub, _settings(MEDIA_ROOT=str(tmp_path / "media")))
+
+    assert ok is False
+    assert (task.status, task.claimed_by) == (status, claimed_by)
+    assert task.progress_pct != 100
+    assert [e["event_type"] for e in sent] == ["session.started", "task.started"]
+    assert db.committed == 1  # the claim commit only
+    assert "no longer claimed" in caplog.text
 
 
 async def _no_report(_previous: int, _current: int) -> None:

@@ -131,8 +131,8 @@ async def _until(predicate: Any) -> None:
     raise AssertionError("condition never became true")
 
 
-def _worker(db: FakeSession, tmp_path: Path) -> PassthroughWorker:
-    return PassthroughWorker(_factory(db), WSHub(), _settings(tmp_path))
+def _worker(db: FakeSession, tmp_path: Path, on_move_done: Any = lambda: None) -> PassthroughWorker:
+    return PassthroughWorker(_factory(db), WSHub(), _settings(tmp_path), on_move_done=on_move_done)
 
 
 def _statuses(db: FakeSession) -> dict[str, TranscodeTaskStatus]:
@@ -295,3 +295,38 @@ async def test_a_long_move_does_not_block_an_encode_spawn(tmp_path: Path, gate: 
     gate.release.set()
     await disp.passthrough.stop()
     assert _statuses(db)["txt_0"] == TranscodeTaskStatus.DONE
+
+
+async def test_the_worker_signals_when_a_move_ends_even_when_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db = _db_with_passthrough_tasks(tmp_path, 2)
+    signals: list[frozenset[str]] = []
+    worker = _worker(db, tmp_path, on_move_done=lambda: signals.append(worker.in_flight()))
+
+    assert worker.submit("txt_0")
+    await worker.stop()
+    assert signals == [frozenset()]  # signalled after the id left in_flight, so a resubmit is accepted
+
+    async def _boom(*_args: Any) -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(executor_mod, "execute_passthrough_task", _boom)
+    assert worker.submit("txt_1")
+    await worker.stop()
+    assert len(signals) == 2
+
+
+async def test_a_finished_move_wakes_the_dispatcher_so_the_next_one_starts_at_once(tmp_path: Path) -> None:
+    """Two queued passthrough tasks and a tick interval of an hour: the run loop starts the second
+    move as soon as the first ends, not at the next tick."""
+    db = _db_with_passthrough_tasks(tmp_path, 2)
+    disp = TranscodeDispatcher(_settings(tmp_path), _factory(db), MagicMock(), WSHub())
+    disp._tick_interval = 3600
+    run = asyncio.create_task(disp.run())
+    try:
+        await _until(lambda: set(_statuses(db).values()) == {TranscodeTaskStatus.DONE})
+    finally:
+        disp.stop()
+        await asyncio.wait_for(run, timeout=2.0)
+    await disp.passthrough.stop()

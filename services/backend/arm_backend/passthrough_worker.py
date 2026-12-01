@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -26,12 +27,22 @@ logger = logging.getLogger("arm_backend.passthrough_worker")
 
 
 class PassthroughWorker:
-    def __init__(self, db_factory: async_sessionmaker[AsyncSession], hub: WSHub, settings: Settings) -> None:
+    def __init__(
+        self,
+        db_factory: async_sessionmaker[AsyncSession],
+        hub: WSHub,
+        settings: Settings,
+        *,
+        on_move_done: Callable[[], None],
+    ) -> None:
         self._db_factory = db_factory
         self._hub = hub
         self._settings = settings
         self._tasks = TrackedTasks()
         self._in_flight: set[str] = set()
+        # Called each time a move ends, so the dispatcher can hand over the
+        # next queued one at once instead of at its next tick.
+        self._on_move_done = on_move_done
 
     def submit(self, task_id: str) -> bool:
         """Start moving `task_id` in the background. False when a move is
@@ -40,8 +51,12 @@ class PassthroughWorker:
         if len(self._tasks):
             return False
         self._in_flight.add(task_id)
-        self._tasks.spawn(self._run(task_id), on_done=lambda _done: self._in_flight.discard(task_id))
+        self._tasks.spawn(self._run(task_id), on_done=lambda _done: self._move_ended(task_id))
         return True
+
+    def _move_ended(self, task_id: str) -> None:
+        self._in_flight.discard(task_id)
+        self._on_move_done()
 
     def in_flight(self) -> frozenset[str]:
         """The ids of the tasks submitted and not yet finished."""
