@@ -2,12 +2,13 @@
 the adapter that turns a byte count into a track's progress."""
 
 import time
-from collections.abc import Awaitable, Callable, Collection, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from typing import NotRequired, Protocol, TypedDict
 
 from arm_common.schemas import TrackView
 from arm_common.transfer_rate import RateWindow, eta_seconds
 
+from arm_ripper.rip.abcde_output import expected_track_wav_bytes
 from arm_ripper.rip.result import RipResult
 
 OnTrackStart = Callable[[TrackView], Awaitable[None]]
@@ -94,6 +95,17 @@ def active_index(keys: Sequence[int], finished: Collection[int]) -> int:
 OnByteProgress = Callable[[int, int | None], Awaitable[None]]
 
 
+def _disc_stats(done: int, total: int | None, started: float) -> TransferStats:
+    """The disc-wide byte detail: the average rate since `started`."""
+    elapsed = time.monotonic() - started
+    return {"bytes_done": done, "bytes_total": total, "rate_bps": done / elapsed if elapsed > 0 else None}
+
+
+def _share(done: int, total: int | None) -> float:
+    """`done` as a share of `total`, capped at 1, or 0 when the total is unknown."""
+    return min(done / total, 1.0) if total else 0.0
+
+
 def track_byte_progress(
     current_track: Callable[[], TrackView], on_track_progress: OnTrackProgress | None
 ) -> OnByteProgress:
@@ -107,12 +119,35 @@ def track_byte_progress(
     async def report(done: int, total: int | None) -> None:
         if on_track_progress is None:
             return
-        elapsed = time.monotonic() - started
-        stats: TransferStats = {
-            "bytes_done": done,
-            "bytes_total": total,
-            "rate_bps": done / elapsed if elapsed > 0 else None,
-        }
-        await on_track_progress(current_track(), min(done / total, 1.0) if total else 0.0, stats)
+        await on_track_progress(current_track(), _share(done, total), _disc_stats(done, total, started))
+
+    return report
+
+
+# (disc-wide WAV bytes written, total expected or None, index of the track being read, bytes of that track so far)
+OnCdByteProgress = Callable[[int, int | None, int, int], Awaitable[None]]
+
+
+def cd_byte_progress(
+    track_by_index: Mapping[int, TrackView],
+    on_track_progress: OnTrackProgress | None,
+    clock: Callable[[], float] = time.monotonic,
+) -> OnCdByteProgress:
+    """An OnCdByteProgress that reports the disc-wide byte count and the track being read as one progress call.
+
+    The disc-wide figures are those of `track_byte_progress`. The track's own figures come from its WAV bytes against
+    the size its duration gives; a track with no duration gets none, since a share needs a total. Does nothing without
+    a listener.
+    """
+    started = time.monotonic()
+    meter = TrackTransferMeter(clock)
+
+    async def report(done: int, total: int | None, index: int, track_bytes: int) -> None:
+        if on_track_progress is None:
+            return
+        track = track_by_index[index]
+        track_total = expected_track_wav_bytes(track.expected_duration_seconds)
+        transfer = meter.measure(track.id, _share(track_bytes, track_total), track_total) if track_total else None
+        await on_track_progress(track, _share(done, total), _disc_stats(done, total, started), transfer)
 
     return report

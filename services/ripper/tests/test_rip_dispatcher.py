@@ -1584,7 +1584,7 @@ async def test_rip_all_cd_reports_wav_bytes_as_the_first_tracks_progress_against
     _events, on_start, on_done = _recorders()
     ticks: list[tuple[str, float, Any]] = []
 
-    async def on_progress(track: TrackView, fraction: float, stats: Any = None) -> None:
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
         ticks.append((track.id, fraction, stats))
 
     first = _track(1).model_copy(update={"expected_duration_seconds": 10})
@@ -1600,28 +1600,28 @@ async def test_rip_all_cd_reports_wav_bytes_as_the_first_tracks_progress_against
     )
 
     assert captured["expected_bytes"] == 40 * 176_400
-    await captured["on_progress"](1_764_000, captured["expected_bytes"])
+    await captured["on_progress"](1_764_000, captured["expected_bytes"], 1, 882_000)
     assert ticks[0][0] == "trk_1"
     assert ticks[0][1] == 0.25
     assert ticks[0][2]["bytes_done"] == 1_764_000
 
 
-async def test_rip_all_cd_names_the_track_being_read_in_each_progress_report(monkeypatch, tmp_path):
-    """Progress goes to the first track abcde has not finished yet, and stays on the last one once all are done."""
+async def test_rip_all_cd_names_the_track_rip_cd_reports_as_being_read(monkeypatch, tmp_path):
+    """Progress goes to the track rip_cd names as being read."""
     ticks: list[str] = []
 
     async def fake_rip_cd(**kwargs: Any) -> dict[int, RipResult]:
-        await kwargs["on_progress"](10, 100)
+        await kwargs["on_progress"](10, 100, 1, 10)
         await kwargs["on_track_done"](1, RipResult(ok=True, size_bytes=1))
-        await kwargs["on_progress"](60, 100)
+        await kwargs["on_progress"](60, 100, 2, 60)
         await kwargs["on_track_done"](2, RipResult(ok=True, size_bytes=2))
-        await kwargs["on_progress"](100, 100)
+        await kwargs["on_progress"](100, 100, 2, 100)
         return {1: RipResult(ok=True, size_bytes=1), 2: RipResult(ok=True, size_bytes=2)}
 
     monkeypatch.setattr(dispatcher_module, "rip_cd", fake_rip_cd)
     _events, on_start, on_done = _recorders()
 
-    async def on_progress(track: TrackView, _fraction: float, _stats: Any = None) -> None:
+    async def on_progress(track: TrackView, _fraction: float, _stats: Any = None, _transfer: Any = None) -> None:
         ticks.append(track.id)
 
     await rip_all(
@@ -1705,7 +1705,6 @@ async def test_rip_all_cd_with_no_tracks_still_calls_rip_cd_and_fires_nothing(mo
 
     assert events == []
     assert captured["track_indexes"] == []
-    assert captured["on_progress"] is None
 
 
 async def test_rip_all_data_with_no_tracks_returns_without_a_callback(monkeypatch, tmp_path):
@@ -2217,3 +2216,70 @@ def test_the_meter_never_reports_a_negative_rate_when_the_bytes_go_backwards():
     assert back["track_eta_seconds"] is None
     now[0] = 2.0
     assert meter.measure("a", 0.2, 1000)["track_rate_bps"] == 100.0
+
+
+def _cd_tracks() -> dict[int, TrackView]:
+    return {
+        1: _track(1).model_copy(update={"expected_duration_seconds": 10}),
+        2: _track(2).model_copy(update={"expected_duration_seconds": 20}),
+        3: _track(3),
+    }
+
+
+async def test_rip_cd_reports_the_active_tracks_bytes_against_its_expected_size():
+    seen: list[tuple[str, float, Any, Any]] = []
+
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((track.id, fraction, stats, transfer))
+
+    now = [0.0]
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress, lambda: now[0])
+    await report(441_000, 9_999_999, 1, 441_000)
+    now[0] = 2.0
+    await report(1_323_000, 9_999_999, 1, 882_000)
+
+    assert [s[0] for s in seen] == ["trk_1", "trk_1"]
+    assert seen[1][2]["bytes_done"] == 1_323_000
+    assert seen[1][3] == {
+        "track_fraction": 0.5,
+        "track_bytes_done": 882_000,
+        "track_bytes_total": 1_764_000,
+        "track_rate_bps": 220_500.0,
+        "track_eta_seconds": 4,
+    }
+
+
+async def test_a_cd_track_change_starts_a_new_rate_window():
+    seen: list[Any] = []
+
+    async def on_progress(_track: TrackView, _fraction: float, _stats: Any = None, transfer: Any = None) -> None:
+        seen.append(transfer)
+
+    now = [0.0]
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress, lambda: now[0])
+    await report(0, 1, 1, 0)
+    now[0] = 1.0
+    await report(1_000_000, 1, 1, 1_000_000)
+    now[0] = 2.0
+    await report(1_764_100, 1, 2, 100)
+
+    assert seen[1]["track_rate_bps"] == 1_000_000.0
+    assert seen[2]["track_rate_bps"] == 0.0
+    assert seen[2]["track_bytes_done"] == 100
+    assert seen[2]["track_bytes_total"] == 3_528_000
+
+
+async def test_a_track_without_a_duration_reports_no_track_bytes():
+    seen: list[Any] = []
+
+    async def on_progress(_track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((fraction, stats["bytes_done"], transfer))
+
+    report = track_callbacks_module.cd_byte_progress(_cd_tracks(), on_progress)
+    await report(50, 100, 3, 50)
+
+    assert seen == [(0.5, 50, None)]
+
+
+async def test_cd_byte_progress_does_nothing_without_a_listener():
+    await track_callbacks_module.cd_byte_progress(_cd_tracks(), None)(1, 2, 1, 1)
