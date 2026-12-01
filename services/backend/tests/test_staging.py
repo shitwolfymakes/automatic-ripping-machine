@@ -11,6 +11,7 @@ from sqlmodel import select
 from arm_backend.staging import (
     dest_path_for,
     ensure_stage_rows,
+    has_other_unfinished_task,
     release_excluded_stage,
     release_if_settled,
     stage_for_track,
@@ -177,6 +178,32 @@ async def _release(env: Env, track_id: str = "trk_a") -> list[Path]:
 async def _stage_rows(env: Env) -> list[TrackStage]:
     async with env.factory() as db:
         return list((await db.execute(select(TrackStage))).scalars().all())
+
+
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ([TranscodeTaskStatus.DONE], False),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.DONE], False),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.QUEUED], True),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.IN_PROGRESS], True),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED], True),
+    ],
+)
+async def test_another_task_that_is_not_done_still_reads_the_stage(
+    env: Env, statuses: list[TranscodeTaskStatus], expected: bool
+) -> None:
+    """Mirrors `_releasable`: the first task is the asker; any other not DONE (a FAILED one retries) counts."""
+    await _seed_staged_with_tasks(env, statuses)
+    async with env.factory() as db:
+        tasks = (await db.execute(select(TranscodeTask).order_by(TranscodeTask.output_path))).scalars().all()
+        assert await has_other_unfinished_task(db, "trk_a", tasks[0].id) is expected
+
+
+async def test_a_track_with_no_other_task_has_no_other_reader(env: Env) -> None:
+    await _seed_staged_with_tasks(env, [])
+    async with env.factory() as db:
+        assert await has_other_unfinished_task(db, "trk_a", "txt_none") is False
 
 
 async def test_release_drops_the_row_and_returns_the_copy_to_unlink_once_every_task_is_done(env: Env) -> None:
