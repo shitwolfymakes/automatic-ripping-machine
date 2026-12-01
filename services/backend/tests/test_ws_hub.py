@@ -6,7 +6,7 @@ import asyncio
 from typing import Any
 
 
-from arm_backend.ws.hub import PROGRESS_THROTTLE_SECONDS, WSHub
+from arm_backend.ws.hub import PROGRESS_REPLAY_TTL_SECONDS, PROGRESS_THROTTLE_SECONDS, WSHub
 
 
 class _FakeWS:
@@ -192,3 +192,108 @@ async def test_disconnect_cleans_all_subscriptions() -> None:
     await hub.disconnect(ws)  # type: ignore[arg-type]
     assert hub.subscriber_count("topic_a") == 0
     assert hub.subscriber_count("topic_b") == 0
+
+
+# --- progress replay ---------------------------------------------------------
+
+_PROGRESS_TOPIC = "ripper.progress.job_01JZXR7K3M5Q8N4VWA00000001"
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def _emit_progress(hub: WSHub, track_id: str | None, pct: float, topic: str = _PROGRESS_TOPIC) -> None:
+    await hub.emit(
+        topic=topic,
+        event_type="ripper.progress",
+        payload={"track_id": track_id, "progress_pct": pct},
+        persist=False,
+        track_id=track_id,
+    )
+
+
+async def test_replay_sends_newest_envelope_per_track() -> None:
+    clock = _Clock()
+    hub = WSHub(clock=clock)
+    await _emit_progress(hub, "trk_1", 10)
+    clock.now += PROGRESS_THROTTLE_SECONDS + 0.1
+    await _emit_progress(hub, "trk_1", 20)
+    await _emit_progress(hub, "trk_2", 5)
+
+    late = _FakeWS()
+    await hub.replay_progress(late, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+
+    got = {f["track_id"]: f["payload"]["progress_pct"] for f in late.sent}
+    assert got == {"trk_1": 20, "trk_2": 5}
+    assert len(late.sent) == 2
+
+
+async def test_replay_skips_and_prunes_expired_entries() -> None:
+    clock = _Clock()
+    hub = WSHub(clock=clock)
+    await _emit_progress(hub, "trk_1", 10)
+    clock.now += PROGRESS_REPLAY_TTL_SECONDS
+
+    late = _FakeWS()
+    await hub.replay_progress(late, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+
+    assert late.sent == []
+    assert hub._last_progress == {}
+
+
+async def test_emit_prunes_expired_entries_of_other_topics() -> None:
+    clock = _Clock()
+    hub = WSHub(clock=clock)
+    await _emit_progress(hub, "trk_1", 10)
+    clock.now += PROGRESS_REPLAY_TTL_SECONDS + 1
+    await _emit_progress(hub, "tsk_1", 1, topic="transcode.progress.tsk_1")
+
+    assert list(hub._last_progress) == [("transcode.progress.tsk_1", "tsk_1")]
+
+
+async def test_replay_only_for_the_requested_topic() -> None:
+    hub = WSHub(clock=_Clock())
+    await _emit_progress(hub, "trk_1", 10)
+    other = _FakeWS()
+    await hub.replay_progress(other, "ripper.progress.job_other")  # type: ignore[arg-type]
+    assert other.sent == []
+
+
+async def test_non_progress_topic_is_not_cached() -> None:
+    hub = WSHub(clock=_Clock())
+    await hub.emit(topic="ripper.events", event_type="x", payload={}, persist=False)
+    late = _FakeWS()
+    await hub.replay_progress(late, "ripper.events")  # type: ignore[arg-type]
+    assert late.sent == []
+    assert hub._last_progress == {}
+
+
+async def test_throttled_tick_does_not_replace_cached_envelope() -> None:
+    clock = _Clock()
+    hub = WSHub(clock=clock)
+    await _emit_progress(hub, "trk_1", 10)
+    clock.now += 0.1
+    await _emit_progress(hub, "trk_1", 99)
+
+    late = _FakeWS()
+    await hub.replay_progress(late, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+    assert [f["payload"]["progress_pct"] for f in late.sent] == [10]
+
+
+async def test_replay_send_failure_evicts_socket_and_stops() -> None:
+    hub = WSHub(clock=_Clock())
+    await _emit_progress(hub, "trk_1", 10)
+    await _emit_progress(hub, "trk_2", 5)
+    bad = _FakeWS()
+    bad.fail_send = True
+    await hub.subscribe(bad, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+
+    await hub.replay_progress(bad, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+
+    assert hub.subscriber_count(_PROGRESS_TOPIC) == 0
+    assert bad.sent == []

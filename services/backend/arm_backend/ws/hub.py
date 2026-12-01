@@ -7,6 +7,10 @@ and fans out to every WebSocket subscribed to that topic.
 Progress topics (`ripper.progress.*`) are throttled at 1 Hz per
 `(topic, track_id)` pair — last tick wins inside the window. Typed
 event topics (anything else) are not throttled and not coalesced.
+
+The last admitted progress envelope per `(topic, track_id)` is kept in
+memory for `PROGRESS_REPLAY_TTL_SECONDS` and replayed to a socket when it
+subscribes, so a page load mid-rip shows the last figure at once.
 """
 
 from __future__ import annotations
@@ -15,6 +19,7 @@ import asyncio
 import logging
 import time
 from collections import defaultdict
+from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
@@ -30,14 +35,17 @@ if TYPE_CHECKING:
 logger = logging.getLogger("arm_backend.ws.hub")
 
 PROGRESS_THROTTLE_SECONDS = 1.0
+PROGRESS_REPLAY_TTL_SECONDS = 60.0
 SEND_TIMEOUT_SECONDS = 2.0
 
 
 class WSHub:
-    def __init__(self) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
         self._subs: dict[str, set[WebSocket]] = defaultdict(set)
         self._lock = asyncio.Lock()
         self._throttle: dict[tuple[str, str | None], float] = {}
+        self._last_progress: dict[tuple[str, str | None], tuple[float, WSEnvelope]] = {}
 
     async def subscribe(self, ws: WebSocket, topic: str) -> None:
         async with self._lock:
@@ -100,7 +108,37 @@ class WSHub:
                 session.add(event_row)
                 await session.flush()
 
+        if is_progress:
+            self._remember_progress(topic, track_id, envelope)
         await self._broadcast(topic, envelope)
+
+    async def replay_progress(self, ws: WebSocket, topic: str) -> None:
+        """Send the socket the last progress envelope of each track on the
+        topic that is still within the replay window."""
+        self._prune_progress()
+        for (entry_topic, _track), (_stamp, envelope) in list(self._last_progress.items()):
+            if entry_topic == topic and not await self._send(ws, topic, envelope.model_dump(mode="json")):
+                return
+
+    def _remember_progress(self, topic: str, track_id: str | None, envelope: WSEnvelope) -> None:
+        self._prune_progress()
+        self._last_progress[(topic, track_id)] = (self._clock(), envelope)
+
+    def _prune_progress(self) -> None:
+        now = self._clock()
+        expired = [key for key, (stamp, _) in self._last_progress.items() if now - stamp >= PROGRESS_REPLAY_TTL_SECONDS]
+        for key in expired:
+            del self._last_progress[key]
+
+    async def _send(self, ws: WebSocket, topic: str, frame: dict[str, Any]) -> bool:
+        """Send one frame; on failure evict the socket and report False."""
+        try:
+            await asyncio.wait_for(ws.send_json(frame), timeout=SEND_TIMEOUT_SECONDS)
+        except (asyncio.TimeoutError, Exception) as exc:
+            logger.warning("ws send failed on topic=%s: %s; evicting", topic, exc)
+            await self.disconnect(ws)
+            return False
+        return True
 
     async def _broadcast(self, topic: str, envelope: WSEnvelope) -> None:
         async with self._lock:
@@ -110,15 +148,11 @@ class WSHub:
 
         frame = envelope.model_dump(mode="json")
         for ws in recipients:
-            try:
-                await asyncio.wait_for(ws.send_json(frame), timeout=SEND_TIMEOUT_SECONDS)
-            except (asyncio.TimeoutError, Exception) as exc:
-                logger.warning("ws send failed on topic=%s: %s; evicting", topic, exc)
-                await self.disconnect(ws)
+            await self._send(ws, topic, frame)
 
     def _allow_progress_tick(self, topic: str, track_id: str | None) -> bool:
         key = (topic, track_id)
-        now = time.monotonic()
+        now = self._clock()
         last = self._throttle.get(key, 0.0)
         if now - last < PROGRESS_THROTTLE_SECONDS:
             return False
