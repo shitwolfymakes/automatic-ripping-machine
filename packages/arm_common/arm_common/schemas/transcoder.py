@@ -98,9 +98,12 @@ class FailTaskRequest(BaseModel):
 
 
 class TranscodeStatsView(BaseModel):
-    """Task counts plus slot usage per pool. A usable device is enabled and has
-    a verified encoder; `gpus_available` counts the usable devices with at least
-    one free slot, and `gpu_slots_total` sums their `max_concurrent_tasks`."""
+    """Task counts plus slot usage per pool. A usable device is enabled, probed
+    and has a verified encoder; `gpus_available` counts the usable devices with
+    at least one free slot, and `gpu_slots_total` sums their
+    `max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,
+    so it can exceed `gpu_slots_total`: a disabled device still running work,
+    or a limit lowered under running work."""
 
     tasks_by_status: dict[str, int]
     total_tasks: int

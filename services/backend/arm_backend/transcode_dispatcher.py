@@ -147,6 +147,16 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
 
 
+def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
+    """Log a background cancel that raised or was cut off at shutdown; one that finished says nothing."""
+    if done.cancelled():
+        logger.warning("background cancel of task_id=%s was cut off at shutdown", task_id)
+        return
+    exc = done.exception()
+    if exc is not None:
+        logger.error("background cancel failed task_id=%s: %s", task_id, exc, exc_info=exc)
+
+
 class _SpawnPass:
     """One `TranscodeDispatcher.spawn_pending` pass over the queued tasks, holding the pass's counters and its
     cached host probe."""
@@ -415,11 +425,10 @@ class _SpawnPass:
             self.spawned += 1
             self._dispatcher.gpu_waits.spawned(task_id)
             self._dispatcher.last_spawn_error = None
-            # Commit this task's pool and GPU claim promptly, per-task, right
-            # after its container is confirmed running: a later
-            # task's exception (and rollback, see
-            # in the shared session) must never be able to revert a claim
-            # whose container already exists.
+            # Commit this task's pool and GPU claim promptly, per task, right
+            # after its container is confirmed running: a later task's
+            # exception (and its rollback of the shared session) must never
+            # revert a claim whose container already exists.
             await self._db.commit()
             if claimed_gpu_id is not None:
                 # Committed after this pass read the live slots: count it here.
@@ -444,12 +453,13 @@ class _SpawnPass:
                 self._dispatcher.drop_pending_claim(claimed_gpu_id)
 
     # Both run after `_spawn_claimed_task`'s rollback. The raise that brought
-    # us there can come from `_spawn_container` itself (the container never
-    # started) OR from the commit at the end of its try (the container IS
-    # running but the claim commit failed) -- either way, it rolls back first: a raise from inside a
-    # flush/commit leaves the session in "pending rollback" state, and the
-    # NEXT statement issued for the NEXT queued task would raise
-    # PendingRollbackError outside any try/except and abort the whole tick.
+    # us there comes from `_spawn_container` itself (the container never
+    # started) or from the commit at the end of its try (the container is
+    # running but the claim commit failed). Either way it rolls back first:
+    # a raise from inside a flush/commit leaves the session in "pending
+    # rollback" state, and the next statement, for the next queued task,
+    # would raise PendingRollbackError outside any try/except and abort the
+    # whole tick.
 
     async def _keep_started_claim(self, task_id: str, gpu_id: str | None, pool: TranscodePool) -> None:
         """The container is running but its claim commit failed: write the task's device and pool again and
@@ -552,9 +562,11 @@ class TranscodeDispatcher:
         # Claims per GPU row that this process has written to a task but not
         # yet committed or rolled back. Other sessions cannot see them until
         # the per-task commit, which only happens after the container spawn
-        # (an image pull or ssh rebuild can take minutes), so a second claim
-        # in the same tick and the probe runner count them like live claims.
-        # Kept in-process: the claim and the probes share one event loop.
+        # (an image pull or ssh rebuild can take minutes), so the probe runner
+        # and the /api/gpus routers count them like live claims. Within a pass
+        # a later claim sees an earlier one through the pass's `gpu_claims`,
+        # bumped after each per-task commit; the device pick adds these too, as
+        # a guard. Kept in-process: the claim and the probes share one event loop.
         self.pending_gpu_claims: Counter[str] = Counter()
         # Vendors seen holding an enabled GPU row. Refreshed once per tick
         # (see `_refresh_enabled_gpu_vendors`, called from `_tick`) so it
@@ -1078,7 +1090,9 @@ class TranscodeDispatcher:
 
     def cancel_in_background(self, task_id: str) -> None:
         """Run `cancel_running` without waiting for it; the dispatcher holds the task until it ends."""
-        self.background_cancels.spawn(self.cancel_running(task_id))
+        self.background_cancels.spawn(
+            self.cancel_running(task_id), on_done=lambda done: _log_background_cancel_end(task_id, done)
+        )
 
     async def stop_background_cancels(self) -> None:
         """Cancel every cancel still running, at shutdown."""

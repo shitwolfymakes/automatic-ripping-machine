@@ -1362,7 +1362,7 @@ async def test_passthrough_exception_does_not_abort_tick(tmp_path: Path, monkeyp
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
     # The raising task never got past its stub; status untouched.
     assert by_id["txt_pt_a"].status == TranscodeTaskStatus.QUEUED
-    assert by_id["txt_pt_b"].status == TranscodeTaskStatus.QUEUED  # the worker was busy with a
+    assert by_id["txt_pt_b"].status == TranscodeTaskStatus.QUEUED  # the worker was busy with txt_pt_a
     # Later passes carry on: the failed task is retried, then the second one runs.
     await _spawn_and_settle(disp, db, passes=2)
     assert by_id["txt_pt_a"].status == TranscodeTaskStatus.DONE
@@ -1528,7 +1528,7 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 
     db.rollback = _spy_rollback  # type: ignore[method-assign]
 
-    spawned = await _spawn_and_settle(disp, db, passes=2)  # must not raise
+    spawned = await _spawn_and_settle(disp, db, passes=3)  # must not raise
 
     assert spawned == 0
     assert rollback_calls == [1]
@@ -1537,6 +1537,10 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
     # + terminal commits both succeed afterward, proving the session
     # recovered.
     assert by_id["txt_pt_b"].status == TranscodeTaskStatus.DONE
+    # txt_pt_a is not lost either way: a real session's rollback reverts its
+    # claim and a later pass moves it (the fake's rollback reverts nothing, so
+    # the move carries on). Three passes cover the retry.
+    assert by_id["txt_pt_a"].status == TranscodeTaskStatus.DONE
 
 
 async def test_encode_row_deleted_before_its_turn_skips_cleanly() -> None:
@@ -1978,7 +1982,29 @@ async def test_background_cancel_is_tracked_until_it_ends(monkeypatch: pytest.Mo
     assert len(disp.background_cancels) == 0
 
 
-async def test_stopping_cancels_ends_a_cancel_still_running(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_failed_background_cancel_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+
+    async def _cancel(_task_id: str) -> None:
+        raise RuntimeError("docker gone")
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0)
+
+    (record,) = [r for r in caplog.records if "background cancel" in r.getMessage()]
+    assert record.levelname == "ERROR"
+    assert "task_id=txt_1" in record.getMessage()
+    assert record.exc_info is not None and str(record.exc_info[1]) == "docker gone"
+
+
+async def test_stopping_cancels_ends_a_cancel_still_running(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
 
     async def _cancel(_task_id: str) -> None:
@@ -1993,6 +2019,7 @@ async def test_stopping_cancels_ends_a_cancel_still_running(monkeypatch: pytest.
     assert task.cancelled()
     await asyncio.sleep(0)
     assert len(disp.background_cancels) == 0
+    assert "background cancel of task_id=txt_1 was cut off at shutdown" in caplog.text
 
 
 async def test_cancel_running_stops_an_in_process_passthrough_copy(monkeypatch: pytest.MonkeyPatch) -> None:

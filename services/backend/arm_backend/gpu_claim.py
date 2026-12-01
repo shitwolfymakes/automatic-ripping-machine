@@ -48,8 +48,10 @@ class GpuAssignment(NamedTuple):
 async def release_gpu_for_task(db: AsyncSession, task_id: str) -> None:
     """Clear the task's device claim and pool, so it holds no slot.
 
-    Called from the transcoder router on complete/fail and from the
-    stale-claim sweep. Idempotent: a no-op if the task holds nothing.
+    Called from the transcoder router on complete/fail, the stale-claim
+    sweep, and the dispatcher when a spawn never started
+    (`_revert_failed_claim`) or a spawned task never claimed
+    (`_recover_unclaimed_spawn`). Idempotent: a no-op if the task holds nothing.
     Caller is responsible for committing.
     """
     task = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()

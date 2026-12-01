@@ -891,8 +891,8 @@ def test_bulk_delete_skips_a_job_that_is_transcoding(signing_key: bytes) -> None
 @pytest.mark.parametrize("bulk", [False, True], ids=["single", "bulk"])
 def test_delete_checks_the_tasks_under_their_row_locks(signing_key: bytes, bulk: bool) -> None:
     """A dispatcher tick spawning the queued task holds its row lock until the
-    GPU claim commits; the delete check waits for that lock, so it sees the
-    claim and refuses instead of cascading the task away from a BUSY GPU."""
+    task's pool commits; the delete check waits for that lock, so it sees the
+    spawn and refuses instead of cascading the task away from its transcoder."""
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_make_job(_TRANSCODING_JOB, status=JobStatus.RIPPED)]

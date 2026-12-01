@@ -39,7 +39,6 @@ class PassthroughWorker:
         self._hub = hub
         self._settings = settings
         self._tasks = TrackedTasks()
-        self._in_flight: set[str] = set()
         # Called each time a move ends, so the dispatcher can hand over the
         # next queued one at once instead of at its next tick.
         self._on_move_done = on_move_done
@@ -50,17 +49,8 @@ class PassthroughWorker:
         queued for a later tick."""
         if len(self._tasks):
             return False
-        self._in_flight.add(task_id)
-        self._tasks.spawn(self._run(task_id), on_done=lambda _done: self._move_ended(task_id))
+        self._tasks.spawn(self._run(task_id), on_done=lambda _done: self._on_move_done())
         return True
-
-    def _move_ended(self, task_id: str) -> None:
-        self._in_flight.discard(task_id)
-        self._on_move_done()
-
-    def in_flight(self) -> frozenset[str]:
-        """The ids of the tasks submitted and not yet finished."""
-        return frozenset(self._in_flight)
 
     async def stop(self) -> None:
         """Wait for the running move to finish: a copy runs in a thread, so

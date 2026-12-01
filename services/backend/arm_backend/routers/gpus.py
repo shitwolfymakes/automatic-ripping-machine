@@ -89,9 +89,10 @@ async def update_gpu(
     db: AsyncSession = Depends(get_session),
 ) -> GpuView:
     # Enabling a never-probed row also schedules its probe. When a probe can't
-    # start (the row is busy or already being probed, or this host can't run
-    # probes) the update still succeeds and the row stays unprobed. Disabling
-    # or lowering the limit leaves running tasks alone; it only stops new claims.
+    # start (a live task holds the device, it is already being probed, or this
+    # host can't run probes) the update still succeeds and the row stays
+    # unprobed. Disabling or lowering the limit leaves running tasks alone; it
+    # only stops new claims.
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")

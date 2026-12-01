@@ -212,7 +212,7 @@ class JobActions(BaseModel):
 
 def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
     """`transcode_active`: a running transcode task (in progress, or queued
-    with a GPU claimed), which a delete would pull out from under its
+    and spawned in any pool), which a delete would pull out from under its
     transcoder, so the delete is refused."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,

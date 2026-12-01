@@ -1353,7 +1353,7 @@
           "jobs"
         ],
         "summary": "Delete Job",
-        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nwith a GPU claimed for it): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
+        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nand spawned in any pool): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
         "operationId": "delete_job_api_jobs__job_id__delete",
         "security": [
           {
@@ -19450,7 +19450,7 @@
           "max_parallel"
         ],
         "title": "TranscodeStatsView",
-        "description": "Task counts plus slot usage per pool. A usable device is enabled and has\na verified encoder; `gpus_available` counts the usable devices with at least\none free slot, and `gpu_slots_total` sums their `max_concurrent_tasks`."
+        "description": "Task counts plus slot usage per pool. A usable device is enabled, probed\nand has a verified encoder; `gpus_available` counts the usable devices with\nat least one free slot, and `gpu_slots_total` sums their\n`max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,\nso it can exceed `gpu_slots_total`: a disabled device still running work,\nor a limit lowered under running work."
       },
       "TranscodeTaskStatus": {
         "type": "string",

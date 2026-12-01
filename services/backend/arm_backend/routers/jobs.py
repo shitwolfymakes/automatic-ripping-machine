@@ -535,7 +535,7 @@ async def delete_job(
     RIPPING) — caller must `POST /abandon` first if they want a job in
     flight gone. This keeps the active-rip cancel logic in one place.
     Likewise refuses a job with a running transcode (in progress, or queued
-    with a GPU claimed for it): its tasks are cancelled through
+    and spawned in any pool): its tasks are cancelled through
     `/api/transcodes/{id}`, which stops the container. A queued task the
     dispatcher holds does not block the delete.
 

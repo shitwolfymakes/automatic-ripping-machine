@@ -81,7 +81,16 @@ def test_ceiling_default_is_16() -> None:
     assert Settings.model_fields["MAX_PARALLEL_TRANSCODES"].default == 16
 
 
-async def test_fresh_seed_stores_the_ceiling_default_and_keeps_an_existing_value() -> None:
+async def test_fresh_seed_stores_the_ceiling_default_and_keeps_an_existing_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The seeder reads the loaded settings; pin the ceiling to its default so a
+    # MAX_PARALLEL_TRANSCODES in the environment does not leak in.
+    from arm_backend import config as config_mod
+
+    monkeypatch.setattr(
+        config_mod.settings, "MAX_PARALLEL_TRANSCODES", Settings.model_fields["MAX_PARALLEL_TRANSCODES"].default
+    )
     db = FakeSession()
     await _seed_config_singleton(db)  # type: ignore[arg-type]
     (cfg,) = [r for r in db.added if isinstance(r, Config)]

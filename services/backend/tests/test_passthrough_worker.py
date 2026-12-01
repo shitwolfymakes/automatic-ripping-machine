@@ -144,11 +144,9 @@ async def test_a_submitted_move_runs_to_done_in_its_own_session(tmp_path: Path) 
     worker = _worker(db, tmp_path)
 
     assert worker.submit("txt_0") is True
-    assert worker.in_flight() == frozenset({"txt_0"})
     await worker.stop()
 
     assert _statuses(db) == {"txt_0": TranscodeTaskStatus.DONE}
-    assert worker.in_flight() == frozenset()
 
 
 async def test_second_passthrough_waits_for_the_first(tmp_path: Path, gate: _GatedMove) -> None:
@@ -169,17 +167,36 @@ async def test_second_passthrough_waits_for_the_first(tmp_path: Path, gate: _Gat
     assert _statuses(db)["txt_1"] == TranscodeTaskStatus.DONE
 
 
-async def test_cancel_reaches_an_in_flight_move(tmp_path: Path, gate: _GatedMove) -> None:
+async def test_cancel_reaches_an_in_flight_move(
+    tmp_path: Path, gate: _GatedMove, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`cancel_running` stops the worker's copy, which fails itself within the
+    grace window (so no container stop is tried), then deletes the row."""
+    import arm_backend.transcode_dispatcher as dispatcher_mod
+
+    monkeypatch.setattr(dispatcher_mod, "_CANCEL_GRACE_SECONDS", 0.2)
     db = _db_with_passthrough_tasks(tmp_path, 1)
-    worker = _worker(db, tmp_path)
-    worker.submit("txt_0")
+    docker = MagicMock()
+    disp = TranscodeDispatcher(_settings(tmp_path), _factory(db), docker, WSHub())
+    failed: list[tuple[TranscodeTaskStatus, str | None]] = []
+    real_finish = executor_mod._PassthroughRun._finish
+
+    async def _record_finish(run: Any, *args: Any, **kwargs: Any) -> Any:
+        result = await real_finish(run, *args, **kwargs)
+        task = db.rows["transcode_tasks"][0]
+        failed.append((task.status, task.last_error))
+        return result
+
+    monkeypatch.setattr(executor_mod._PassthroughRun, "_finish", _record_finish)
+    disp.passthrough.submit("txt_0")
     await _until(gate.started.is_set)
 
-    assert executor_mod.request_cancel("txt_0") is True
-    await worker.stop()
+    await disp.cancel_running("txt_0")
+    await disp.passthrough.stop()
 
-    task = db.rows["transcode_tasks"][0]
-    assert task.status == TranscodeTaskStatus.FAILED and task.last_error == "cancelled"
+    assert failed == [(TranscodeTaskStatus.FAILED, "cancelled")]
+    docker.containers.list.assert_not_called()
+    assert db.rows["transcode_tasks"] == []
 
 
 async def test_stop_waits_for_the_running_move(tmp_path: Path, gate: _GatedMove) -> None:
@@ -208,7 +225,8 @@ async def test_a_task_that_is_gone_is_skipped(tmp_path: Path) -> None:
 
     assert worker.submit("txt_missing") is True
     await worker.stop()
-    assert worker.in_flight() == frozenset()
+    assert worker.submit("txt_missing") is True  # the worker is free again
+    await worker.stop()
 
 
 async def test_a_failing_move_is_logged_and_the_worker_takes_the_next_task(
@@ -228,7 +246,6 @@ async def test_a_failing_move_is_logged_and_the_worker_takes_the_next_task(
     worker.submit("txt_0")
     await worker.stop()
     assert _statuses(db)["txt_0"] == TranscodeTaskStatus.QUEUED
-    assert worker.in_flight() == frozenset()
 
     assert worker.submit("txt_1") is True
     await worker.stop()
@@ -285,7 +302,7 @@ async def test_a_long_move_does_not_block_an_encode_spawn(tmp_path: Path, gate: 
     assert spawned == 1
     assert docker.containers.run.call_count == 1
     await _until(gate.started.is_set)
-    assert disp.passthrough.in_flight() == frozenset({"txt_0"})  # the move is still running
+    assert not gate.release.is_set()  # the move is still running
     assert _statuses(db)["txt_0"] == TranscodeTaskStatus.IN_PROGRESS
 
     # The next tick does not submit it again or mistake it for an encode.
@@ -301,20 +318,25 @@ async def test_the_worker_signals_when_a_move_ends_even_when_it_fails(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     db = _db_with_passthrough_tasks(tmp_path, 2)
-    signals: list[frozenset[str]] = []
-    worker = _worker(db, tmp_path, on_move_done=lambda: signals.append(worker.in_flight()))
+    signals: list[bool] = []
+
+    def _on_move_done() -> None:
+        # Signalled once the worker is free, so a resubmit from the signal is accepted.
+        signals.append(worker.submit("txt_missing") if not signals else False)
+
+    worker = _worker(db, tmp_path, on_move_done=_on_move_done)
 
     assert worker.submit("txt_0")
     await worker.stop()
-    assert signals == [frozenset()]  # signalled after the id left in_flight, so a resubmit is accepted
+    assert signals[0] is True
+    await _until(lambda: len(signals) == 2)  # the resubmitted (missing) task ends and signals again
 
     async def _boom(*_args: Any) -> bool:
         raise RuntimeError("boom")
 
     monkeypatch.setattr(executor_mod, "execute_passthrough_task", _boom)
     assert worker.submit("txt_1")
-    await worker.stop()
-    assert len(signals) == 2
+    await _until(lambda: len(signals) == 3)  # a failed move signals too
 
 
 async def test_a_finished_move_wakes_the_dispatcher_so_the_next_one_starts_at_once(tmp_path: Path) -> None:
