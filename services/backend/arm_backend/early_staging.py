@@ -2,21 +2,24 @@
 
 Every finished track is staged while the stager runs, except a disabled (excluded) one. No session, route
 or auto-apply decides it, and a job held for review stages too: identity edits never change which file a
-track is. A session's fan-out later finds the row already there."""
+track is. A track disabled after it was staged has its stage released; one enabled again after it finished
+is staged again. A session's fan-out later finds the row already there."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.stager import stager_running, wake_active_stager
-from arm_backend.staging import ensure_stage_rows
+from arm_backend.staging import ensure_stage_rows, release_excluded_stage, unlink_staged_copies
 from arm_backend.ws import WSHub
-from arm_common import Job, Track, TrackStage
+from arm_common import Job, Track, TrackStage, TrackStatus
 
 logger = logging.getLogger("arm_backend.early_staging")
 
@@ -44,3 +47,29 @@ async def stage_finished_track(db: AsyncSession, hub: WSHub, track: Track) -> No
     except Exception as exc:  # noqa: BLE001 - must never fail the track's DONE update
         await db.rollback()
         logger.warning("early staging skipped track_id=%s: %s", track.id, exc)
+
+
+@dataclass(frozen=True)
+class SelectionStaging:
+    """What a change to tracks' `excluded` did to their stages, to finish once the change committed."""
+
+    released: list[Path]
+    queued: bool
+
+    def after_commit(self) -> None:
+        """Remove the released copies and wake the stager for the queued rows."""
+        unlink_staged_copies(self.released)
+        if self.queued:
+            wake_active_stager()
+
+
+async def stage_selection_change(db: AsyncSession, hub: WSHub, tracks: Sequence[Track]) -> SelectionStaging:
+    """Follow tracks whose `excluded` just flipped: release each disabled track's stage, and stage each
+    enabled track that has finished ripping (one still ripping is staged when it finishes).
+
+    Joins the caller's transaction; the caller commits, then calls `after_commit` on the result."""
+    released: list[Path] = []
+    for track in tracks:
+        released.extend(await release_excluded_stage(db, track.id))
+    queued = await _queue_stages(db, hub, [t for t in tracks if t.status == TrackStatus.DONE])
+    return SelectionStaging(released=released, queued=bool(queued))

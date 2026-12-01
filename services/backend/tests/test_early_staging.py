@@ -1,17 +1,19 @@
-"""Every finished track is staged at once while the stager runs, except a disabled (excluded) one."""
+"""Every finished track is staged at once while the stager runs, except a disabled (excluded) one; a track's
+`excluded` flipping later releases or restages it."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlmodel import select
 
 from arm_backend import early_staging
-from arm_backend.early_staging import stage_finished_track
-from arm_common import Config, JobStatus, StageStatus, TrackStage
+from arm_backend.early_staging import SelectionStaging, stage_finished_track, stage_selection_change
+from arm_common import Config, JobStatus, StageStatus, TrackStage, TrackStatus, TranscodeTask, TranscodeTaskStatus
 from arm_common.models import Job, Track
-from tests._stage_env import JOB, Env, add_job, add_track
+from tests._stage_env import JOB, Env, add_job, add_stage, add_track
 
 
 @pytest.fixture
@@ -120,3 +122,90 @@ async def test_a_failure_is_swallowed_so_the_track_update_still_succeeds(
     assert await _run(env) == []
     assert woken == []
     assert "early staging skipped track_id=trk_a: db down" in caplog.text
+
+
+# --- stage_selection_change ----------------------------------------------------------------
+
+
+async def _seed_staged(env: Env, track_id: str = "trk_a") -> Path:
+    """A job, a DONE track and a STAGED row with a real staged file; returns the staged file."""
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db, track_id)
+        stage = await add_stage(env, db, track, status=StageStatus.STAGED)
+        staged = Path(stage.dest_path)
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(b"staged")
+        await db.commit()
+    return staged
+
+
+async def _change(env: Env, track_ids: list[str], *, excluded: bool) -> SelectionStaging:
+    async with env.factory() as db:
+        tracks = [t for tid in track_ids if (t := await db.get(Track, tid)) is not None]
+        for track in tracks:
+            track.excluded = excluded
+        await db.flush()
+        changes = await stage_selection_change(db, env.hub, tracks)  # type: ignore[arg-type]
+        await db.commit()
+    changes.after_commit()
+    return changes
+
+
+@pytest.mark.usefixtures("running")
+async def test_excluding_a_staged_track_releases_its_stage_after_the_commit(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    changes = await _change(env, ["trk_a"], excluded=True)
+    assert changes == SelectionStaging(released=[staged], queued=False)
+    assert await _rows(env) == []
+    assert not staged.exists()
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_enabling_a_finished_track_stages_it_again(env: Env, woken: list[int]) -> None:
+    """A track still ripping is left to `stage_finished_track`."""
+    async with env.factory() as db:
+        await add_job(db)
+        await add_track(env, db)
+        await add_track(env, db, "trk_b", status=TrackStatus.IN_PROGRESS, index=2)
+        await db.commit()
+    changes = await _change(env, ["trk_a", "trk_b"], excluded=False)
+    assert changes == SelectionStaging(released=[], queued=True)
+    assert [r.track_id for r in await _rows(env)] == ["trk_a"]
+    assert woken == [1]
+
+
+async def test_enabling_a_track_while_the_stager_is_stopped_stages_nothing(
+    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(early_staging, "settings", env.settings)
+    monkeypatch.setattr(early_staging, "stager_running", lambda: False)
+    async with env.factory() as db:
+        await add_job(db)
+        await add_track(env, db)
+        await db.commit()
+    assert await _change(env, ["trk_a"], excluded=False) == SelectionStaging(released=[], queued=False)
+    assert await _rows(env) == []
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_an_excluded_track_with_a_live_task_keeps_its_stage_through_a_selection_change(
+    env: Env, woken: list[int]
+) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        db.add(
+            TranscodeTask(
+                id="txt_a",
+                session_application_id="sap_x",
+                source_track_id="trk_a",
+                status=TranscodeTaskStatus.IN_PROGRESS,
+                output_path="out.mkv",
+            )
+        )
+        await db.commit()
+    assert await _change(env, ["trk_a"], excluded=True) == SelectionStaging(released=[], queued=False)
+    assert staged.exists()
+    assert len(await _rows(env)) == 1
