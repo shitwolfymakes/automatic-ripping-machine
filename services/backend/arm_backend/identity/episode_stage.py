@@ -48,7 +48,6 @@ from arm_backend.identity.http import SourceError, SourceMiss
 from arm_backend.identity.ids import resolve_show_ids
 from arm_backend.identity.hints import hint_season
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.ws import WSHub
 from arm_backend.identity.proposals import MANUAL, claims_of, put_source
 from arm_backend.identity.sources.registry import (
     COVERAGE_STOP,
@@ -57,6 +56,7 @@ from arm_backend.identity.sources.registry import (
     episode_auto_apply,
     episode_tolerance,
 )
+from arm_backend.ws import WSHub
 
 logger = logging.getLogger(__name__)
 

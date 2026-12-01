@@ -37,6 +37,7 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Config,
     Gpu,
@@ -647,7 +648,7 @@ async def emit_session_outcome(
 ) -> None:
     """Announce a session application's `session.*` event on `transcode.events`."""
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type=event_type,
         payload={
             "session_application_id": application.id,
@@ -666,7 +667,7 @@ async def emit_task_failed(hub: "WSHub", db: AsyncSession, task: TranscodeTask) 
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
     ).scalar_one()
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.failed",
         payload={
             "task_id": task.id,
