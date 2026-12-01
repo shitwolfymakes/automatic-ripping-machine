@@ -233,6 +233,78 @@ async def test_a_transcoder_honouring_the_cancel_with_fail_announces_no_failure(
     assert job_log.lines(event="session.completed") == []
 
 
+async def test_a_sibling_finishing_inside_the_cancel_window_announces_no_partial(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Task A is being cancelled and its transcoder answers with `/fail`; sibling B completes inside the
+    same grace window. B's settle ignores the cancel-marked A, so nothing announces `session.partial`: the
+    application ends DONE (B done), announced once."""
+    await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS, "txt_b": TranscodeTaskStatus.IN_PROGRESS})
+    async with env.factory() as db:
+        for task_id in ("txt_a", "txt_b"):
+            task = await db.get(TranscodeTask, task_id)
+            assert task is not None
+            task.claimed_by = "arm-transcode-a"
+        await db.commit()
+
+    async def _a_fails_and_b_completes(_secs: float) -> None:
+        async with env.factory() as db:
+            await transcoder_router.fail(
+                "txt_a",
+                transcoder_router.FailTaskRequest(last_error="cancelled by user"),
+                db=db,
+                x_arm_hostname="arm-transcode-a",
+                hub=env.hub,  # type: ignore[arg-type]
+            )
+        async with env.factory() as db:
+            await transcoder_router.complete(
+                "txt_b",
+                transcoder_router.CompleteTaskRequest(output_path="txt_b.mkv"),
+                db=db,
+                x_arm_hostname="arm-transcode-a",
+                hub=env.hub,  # type: ignore[arg-type]
+            )
+        assert (await _application(env)).status != SessionApplicationStatus.DONE_PARTIAL
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _a_fails_and_b_completes)
+    await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
+    assert await _task_ids(env) == ["txt_b"]
+    assert (await _application(env)).status == SessionApplicationStatus.DONE
+    sessions = [t for t in env.hub.types() if t.startswith("session.")]
+    assert sessions == ["session.completed"]
+
+
+async def test_a_cancelled_task_completing_inside_the_window_leaves_the_settle_to_the_delete(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The only task completes DONE inside its cancel's grace window: its own settle ignores it (it is being
+    cancelled), and the cancel's delete settles the emptied application to CANCELLED."""
+    await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS})
+    async with env.factory() as db:
+        task = await db.get(TranscodeTask, "txt_a")
+        assert task is not None
+        task.claimed_by = "arm-transcode-a"
+        await db.commit()
+
+    async def _a_completes(_secs: float) -> None:
+        async with env.factory() as db:
+            await transcoder_router.complete(
+                "txt_a",
+                transcoder_router.CompleteTaskRequest(output_path="txt_a.mkv"),
+                db=db,
+                x_arm_hostname="arm-transcode-a",
+                hub=env.hub,  # type: ignore[arg-type]
+            )
+        assert (await _application(env)).status == SessionApplicationStatus.RUNNING
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _a_completes)
+    await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
+    assert await _task_ids(env) == []
+    assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
+    sessions = [t for t in env.hub.types() if t.startswith("session.")]
+    assert sessions == ["session.cancelled"]
+
+
 async def test_a_failed_cancel_still_forgets_the_task(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     async def _interrupted(_secs: float) -> None:
         raise RuntimeError("cancelled mid-grace")
