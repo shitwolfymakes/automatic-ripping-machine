@@ -14,7 +14,7 @@ from arm_backend import transcode_dispatcher as tdmod
 from arm_backend.early_staging import stage_selection_change
 from arm_backend.staging import ensure_stage_rows
 from arm_backend.routers import transcoder as transcoder_router
-from arm_backend.task_cancel import cancel_requested, settle_after_cancel
+from arm_backend.task_cancel import cancel_requested, cancelling, settle_after_cancel
 from arm_backend.transcode_apply import aggregate_session_application
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, cancel_running_task
 from arm_common import (
@@ -181,12 +181,20 @@ async def test_the_dispatchers_cancel_of_an_excluded_tracks_running_task_release
     assert env.hub.types()[-3:] == ["task.deleted", "session.cancelled", "stage.released"]
 
 
-async def test_cancelling_the_last_running_task_of_an_enabled_track_keeps_its_stage_and_cancels_the_application(
+async def test_cancelling_the_last_running_task_frees_the_job_staged_copies_and_cancels_the_application(
     env: Env, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The UI's own cancel of a running task: the track is still enabled, so its stage stays; the
-    application, left with no task, is CANCELLED through the same settle the exclude hook uses."""
-    await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS}, stage_status=StageStatus.STAGED)
+    """The UI's own cancel of a job's last running task: nothing reads a staged copy again, so the cancelled
+    track's own copy and that of a track with no task are freed (rows gone, files unlinked after the commit);
+    the application, left with no task, is CANCELLED through the same settle the exclude hook uses."""
+    staged = await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS}, stage_status=StageStatus.STAGED)
+    async with env.factory() as db:
+        idle = await add_track(env, db, "trk_idle", index=2)
+        idle_stage = await add_stage(env, db, idle, status=StageStatus.STAGED)
+        idle_file = Path(idle_stage.dest_path)
+        idle_file.parent.mkdir(parents=True, exist_ok=True)
+        idle_file.write_bytes(b"staged")
+        await db.commit()
 
     async def _no_grace(_secs: float) -> None:
         return None
@@ -194,8 +202,35 @@ async def test_cancelling_the_last_running_task_of_an_enabled_track_keeps_its_st
     monkeypatch.setattr(tdmod.asyncio, "sleep", _no_grace)
     await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
     assert await _task_ids(env) == []
-    assert await _stage_tracks(env) == ["trk_a"]
+    assert await _stage_tracks(env) == []
+    assert not staged.exists()
+    assert not idle_file.exists()
     assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
+
+
+async def test_cancelling_one_of_two_live_tasks_frees_nothing_the_other_still_reads(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staged = await _seed(
+        env,
+        {"txt_a": TranscodeTaskStatus.IN_PROGRESS, "txt_b": TranscodeTaskStatus.QUEUED},
+        stage_status=StageStatus.STAGED,
+    )
+    async with env.factory() as db:
+        stage_b = (await db.execute(select(TrackStage).where(TrackStage.track_id == "trk_b"))).scalar_one()
+        other = Path(stage_b.dest_path)
+        other.parent.mkdir(parents=True, exist_ok=True)
+        other.write_bytes(b"staged")
+
+    async def _no_grace(_secs: float) -> None:
+        return None
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _no_grace)
+    await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
+    assert await _task_ids(env) == ["txt_b"]
+    assert await _stage_tracks(env) == ["trk_a", "trk_b"]
+    assert staged.exists() and other.exists()
+    assert (await _application(env)).status == SessionApplicationStatus.RUNNING
 
 
 async def test_a_transcoder_honouring_the_cancel_with_fail_announces_no_failure(
@@ -303,6 +338,14 @@ async def test_a_cancelled_task_completing_inside_the_window_leaves_the_settle_t
     assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
     sessions = [t for t in env.hub.types() if t.startswith("session.")]
     assert sessions == ["session.cancelled"]
+
+
+def test_two_overlapping_cancels_of_one_task_keep_it_marked_until_both_end() -> None:
+    with cancelling("txt_a"):
+        with cancelling("txt_a"):
+            assert cancel_requested("txt_a")
+        assert cancel_requested("txt_a")
+    assert not cancel_requested("txt_a")
 
 
 async def test_a_failed_cancel_still_forgets_the_task(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:

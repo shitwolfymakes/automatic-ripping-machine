@@ -13,6 +13,7 @@ sibling ending in the window settles without it), leaving its settle and announc
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -38,24 +39,27 @@ _NOT_SETTLED = (SessionApplicationStatus.WAITING_IDENTIFY, SessionApplicationSta
 _CANCELLED_EVENT = "session.cancelled"
 
 # Running tasks `cancel_running` is cancelling now. Process-local: the backend runs as a single replica
-# (see `passthrough_executor.IN_PROCESS_CLAIMANT`), so every `/fail` and passthrough sees the same set.
-_cancel_requested: set[str] = set()
+# (see `passthrough_executor.IN_PROCESS_CLAIMANT`), so every `/fail` and passthrough sees the same counts.
+# A count, not a set: overlapping cancels of one task each hold the mark until their own block ends.
+_cancel_requested: Counter[str] = Counter()
 
 
 @contextmanager
 def cancelling(task_id: str) -> Iterator[None]:
     """Hold `task_id` as being cancelled for the duration of the block, so the failure the cancel causes is
     recorded silently (`cancel_requested`)."""
-    _cancel_requested.add(task_id)
+    _cancel_requested[task_id] += 1
     try:
         yield
     finally:
-        _cancel_requested.discard(task_id)
+        _cancel_requested[task_id] -= 1
+        if _cancel_requested[task_id] <= 0:
+            del _cancel_requested[task_id]
 
 
 def cancel_requested(task_id: str) -> bool:
     """Whether `cancel_running` is cancelling `task_id` now: its failure is the cancel's, not a fault."""
-    return task_id in _cancel_requested
+    return _cancel_requested[task_id] > 0
 
 
 async def _application(db: AsyncSession, application_id: str) -> SessionApplication | None:
