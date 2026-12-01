@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import pytest
+
 from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.gpu_claim import GpuAssignment
 from arm_backend.transcode_queue import PoolLimits, pool_limits
-from arm_common import Config
+from arm_backend.transcode_slots import SlotBudget, task_pool
+from arm_common import Config, Gpu, GpuVendor, TranscodePool, TranscodePreset
+from arm_common.encoders import get_encoder
+from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
 from tests._fakes import FakeSession
+
+GPU, CPU, AUDIO = TranscodePool.GPU, TranscodePool.CPU, TranscodePool.AUDIO
 
 
 async def test_pool_limits_reads_config_and_env_seed() -> None:
@@ -29,3 +37,69 @@ async def test_pool_limits_without_a_config_row_uses_the_defaults() -> None:
 
     limits = await pool_limits(FakeSession())  # type: ignore[arg-type]
     assert limits == PoolLimits(total=settings.MAX_PARALLEL_TRANSCODES, cpu=1, audio=8)
+
+
+def _budget(total: int, *, cpu: int = 1, audio: int = 8, live: dict[TranscodePool, int] | None = None) -> SlotBudget:
+    return SlotBudget(PoolLimits(total=total, cpu=cpu, audio=audio), live or {})
+
+
+def test_ceiling_caps_every_pool() -> None:
+    assert _budget(1, live={CPU: 1}).can_admit(AUDIO) is False
+
+
+def test_cpu_pool_full_still_admits_gpu() -> None:
+    assert _budget(4, cpu=1, live={CPU: 1}).can_admit(GPU) is True
+
+
+def test_audio_pool_independent_of_cpu() -> None:
+    assert _budget(4, cpu=1, audio=3, live={CPU: 1}).can_admit(AUDIO) is True
+
+
+def test_take_counts_toward_pool_and_ceiling() -> None:
+    budget = _budget(2, cpu=1, audio=3)
+    budget.take(CPU)
+    assert budget.can_admit(CPU) is False
+    assert budget.can_admit(AUDIO) is True
+    budget.take(GPU)
+    assert [budget.can_admit(p) for p in TranscodePool] == [False, False, False]
+
+
+@pytest.mark.parametrize("pool", list(TranscodePool))
+def test_lowered_ceiling_below_live_admits_nothing(pool: TranscodePool) -> None:
+    assert _budget(1, live={GPU: 2}).can_admit(pool) is False
+
+
+def test_pool_over_a_lowered_limit_admits_nothing_new() -> None:
+    assert _budget(8, audio=1, live={AUDIO: 2}).can_admit(AUDIO) is False
+
+
+def _preset(tool: TranscodeTool, encoder: str = "preset") -> TranscodePreset:
+    return TranscodePreset(
+        id="tpr_x",
+        name="x",
+        media_type=MediaType.MOVIE,
+        is_builtin=False,
+        tool=tool,
+        preset_ref="x",
+        container=ContainerFormat.MKV,
+        encoder=encoder,
+    )
+
+
+def test_task_pool_audio_for_abcde() -> None:
+    assert task_pool(_preset(TranscodeTool.ABCDE), GpuAssignment(None, None, "spawn")) is AUDIO
+
+
+def test_task_pool_gpu_with_device() -> None:
+    gpu = Gpu(id="g", vendor=GpuVendor.NVENC, device_path="nvidia://0")
+    assignment = GpuAssignment(gpu, get_encoder("nvenc_h265"), "spawn")
+    assert task_pool(_preset(TranscodeTool.HANDBRAKE, "any_h265"), assignment) is GPU
+
+
+def test_task_pool_cpu_for_any_fallback() -> None:
+    assignment = GpuAssignment(None, get_encoder("cpu_h265"), "spawn")
+    assert task_pool(_preset(TranscodeTool.HANDBRAKE, "any_h265"), assignment) is CPU
+
+
+def test_task_pool_cpu_without_a_preset() -> None:
+    assert task_pool(None, GpuAssignment(None, None, "spawn")) is CPU

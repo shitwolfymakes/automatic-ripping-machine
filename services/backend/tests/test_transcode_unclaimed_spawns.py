@@ -18,7 +18,8 @@ import pytest
 
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_task
 from arm_backend.ws import WSHub
-from arm_common import GpuStatus, GpuVendor, TranscodeTask, TranscodeTaskStatus
+from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_common import Config, GpuVendor, TranscodePool, TranscodeTask, TranscodeTaskStatus
 from tests._fakes import FakeSession
 from tests.test_transcode_dispatcher import _app_with_one_task, _db_factory, _settings
 from tests.test_transcode_dispatcher_gpu import _build_db
@@ -61,7 +62,29 @@ def _cpu_db(*task_ids: str) -> Any:
 
 
 def _nvenc_db() -> Any:
-    return _build_db(encoder="any_h265", gpus=[(GpuVendor.NVENC, GpuStatus.AVAILABLE, ["h265"], None)])
+    return _build_db(encoder="any_h265", gpus=[(GpuVendor.NVENC, ["h265"], None)])
+
+
+def _restart_db() -> Any:
+    """txt_1 spawned on the device before a restart, not yet claimed."""
+    db = _nvenc_db()
+    task = db.rows["transcode_tasks"][0]
+    task.gpu_id, task.pool = "gpu_0", TranscodePool.GPU
+    return db
+
+
+def _limits(db: Any, *, total: int, cpu: int) -> None:
+    db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, max_parallel_transcodes=total, max_parallel_cpu_transcodes=cpu)]
+
+
+def _held(db: Any) -> tuple[str | None, TranscodePool | None]:
+    """The device and pool txt_1 holds."""
+    task = db.rows["transcode_tasks"][0]
+    return task.gpu_id, task.pool
+
+
+_ON_GPU = ("gpu_0", TranscodePool.GPU)
+_NOTHING = (None, None)
 
 
 def _spawned_ids(docker: MagicMock) -> list[str]:
@@ -84,8 +107,9 @@ async def test_unclaimed_cpu_task_is_not_spawned_again_on_the_next_pass() -> Non
 
 async def test_unclaimed_spawn_takes_an_encode_slot() -> None:
     db = _cpu_db("txt_2")
+    _limits(db, total=1, cpu=8)
     docker = MagicMock()
-    disp, _ = _dispatcher(db, docker, MAX_PARALLEL_TRANSCODES=1)
+    disp, _ = _dispatcher(db, docker)
 
     await disp.spawn_pending(db)
     await disp.spawn_pending(db)
@@ -96,8 +120,9 @@ async def test_unclaimed_spawn_takes_an_encode_slot() -> None:
 
 async def test_claimed_task_leaves_the_watch_and_frees_no_extra_slot() -> None:
     db = _cpu_db("txt_2")
+    _limits(db, total=2, cpu=8)
     docker = MagicMock()
-    disp, _ = _dispatcher(db, docker, MAX_PARALLEL_TRANSCODES=2)
+    disp, _ = _dispatcher(db, docker)
 
     await disp.spawn_pending(db)  # txt_1 and txt_2 both spawn
     assert _spawned_ids(docker) == ["txt_1", "txt_2"]
@@ -136,13 +161,12 @@ async def test_spawn_unclaimed_past_the_threshold_is_stopped_released_and_respaw
     disp, clock = _dispatcher(db, docker)
 
     await disp.spawn_pending(db)
-    gpu = db.rows["gpus"][0]
-    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.BUSY, "txt_1")
+    assert _held(db) == _ON_GPU
 
     clock.now += _STALE + 1
     assert await disp.sweep_unclaimed_spawns(db) == 1
 
-    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
+    assert _held(db) == _NOTHING
     docker.containers.list.assert_called_once_with(filters={"label": "arm.task_id=txt_1"})
     survivor.stop.assert_called_once()
     task = db.rows["transcode_tasks"][0]
@@ -152,7 +176,7 @@ async def test_spawn_unclaimed_past_the_threshold_is_stopped_released_and_respaw
     # The freed GPU goes to a fresh spawn of the same task.
     await disp.spawn_pending(db)
     assert _spawned_ids(docker) == ["txt_1", "txt_1"]
-    assert gpu.claimed_by_task_id == "txt_1"
+    assert _held(db) == _ON_GPU
 
 
 async def test_spawn_within_the_threshold_is_left_alone() -> None:
@@ -164,7 +188,7 @@ async def test_spawn_within_the_threshold_is_left_alone() -> None:
     clock.now += _STALE - 1
 
     assert await disp.sweep_unclaimed_spawns(db) == 0
-    assert db.rows["gpus"][0].status == GpuStatus.BUSY
+    assert _held(db) == _ON_GPU
     docker.containers.list.assert_not_called()
 
 
@@ -178,7 +202,7 @@ async def test_claimed_spawn_is_never_swept() -> None:
     clock.now += _STALE + 1
 
     assert await disp.sweep_unclaimed_spawns(db) == 0
-    assert db.rows["gpus"][0].status == GpuStatus.BUSY
+    assert _held(db) == _ON_GPU
     docker.containers.list.assert_not_called()
 
 
@@ -196,7 +220,7 @@ async def test_unclaimed_spawn_on_its_last_attempt_fails_the_task() -> None:
     task = db.rows["transcode_tasks"][0]
     assert task.status == TranscodeTaskStatus.FAILED
     assert task.last_error is not None and "never claimed" in task.last_error
-    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+    assert _held(db) == _NOTHING
 
 
 async def test_a_failed_container_stop_still_releases_the_gpu() -> None:
@@ -209,7 +233,7 @@ async def test_a_failed_container_stop_still_releases_the_gpu() -> None:
     clock.now += _STALE + 1
     await disp.sweep_unclaimed_spawns(db)
 
-    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+    assert _held(db) == _NOTHING
 
 
 # --- backend restart -----------------------------------------------------------
@@ -219,7 +243,7 @@ async def test_queued_gpu_claim_left_by_a_restart_is_recovered() -> None:
     """The dispatcher's memory starts empty after a restart; a queued task
     still holding a GPU is picked up at startup and swept after the threshold
     like any other unclaimed spawn, instead of holding the GPU for good."""
-    db = _build_db(encoder="any_h265", gpus=[(GpuVendor.NVENC, GpuStatus.BUSY, ["h265"], "txt_1")])
+    db = _restart_db()
     docker = MagicMock()
     docker.containers.list.return_value = []
     disp, clock = _dispatcher(db, docker)
@@ -230,13 +254,13 @@ async def test_queued_gpu_claim_left_by_a_restart_is_recovered() -> None:
     clock.now += _STALE + 1
     assert await disp.sweep_unclaimed_spawns(db) == 1
 
-    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+    assert _held(db) == _NOTHING
     assert db.rows["transcode_tasks"][0].attempts == 1
 
 
 async def test_restart_ignores_a_gpu_claimed_by_a_task_already_running() -> None:
     """An in-progress claimant has a live heartbeat; the stale-claim sweep owns it."""
-    db = _build_db(encoder="any_h265", gpus=[(GpuVendor.NVENC, GpuStatus.BUSY, ["h265"], "txt_1")])
+    db = _restart_db()
     db.rows["transcode_tasks"][0].status = TranscodeTaskStatus.IN_PROGRESS
     disp, clock = _dispatcher(db, MagicMock())
 
@@ -244,11 +268,11 @@ async def test_restart_ignores_a_gpu_claimed_by_a_task_already_running() -> None
     clock.now += _STALE + 1
 
     assert await disp.sweep_unclaimed_spawns(db) == 0
-    assert db.rows["gpus"][0].status == GpuStatus.BUSY
+    assert _held(db) == _ON_GPU
 
 
 async def test_run_picks_up_restart_claims_before_its_first_tick() -> None:
-    db = _build_db(encoder="any_h265", gpus=[(GpuVendor.NVENC, GpuStatus.BUSY, ["h265"], "txt_1")])
+    db = _restart_db()
     disp, _ = _dispatcher(db, MagicMock())
     ticks: list[set[str]] = []
 
@@ -302,7 +326,7 @@ async def test_a_failing_recovery_is_logged_and_does_not_abort_the_tick(monkeypa
 
 async def test_a_recovery_that_failed_once_is_retried_until_the_gpu_is_freed(monkeypatch: Any) -> None:
     """A failed recovery rolls back its GPU release; the spawn pass cannot
-    respawn a task whose GPU is still BUSY, so only the sweep can free it."""
+    respawn a task still holding its slot, so only the sweep can free it."""
     import arm_backend.transcode_dispatcher as dispatcher_mod
 
     db = _nvenc_db()
@@ -327,8 +351,7 @@ async def test_a_recovery_that_failed_once_is_retried_until_the_gpu_is_freed(mon
         await disp.sweep_unclaimed_spawns(db)
         await disp.spawn_pending(db)
 
-    gpu = db.rows["gpus"][0]
-    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
+    assert _held(db) == _NOTHING
     task = db.rows["transcode_tasks"][0]
     assert (task.status, task.attempts) == (TranscodeTaskStatus.FAILED, 3)  # ARM_TRANSCODE_MAX_ATTEMPTS
     assert _spawned_ids(docker) == ["txt_1"] * 3
@@ -344,7 +367,7 @@ async def test_recovery_skips_a_task_claimed_since_the_check() -> None:
 
     await disp._recover_unclaimed_spawn(db, "txt_1", _STALE)
 
-    assert db.rows["gpus"][0].status == GpuStatus.BUSY
+    assert _held(db) == _ON_GPU
     assert db.rows["transcode_tasks"][0].attempts == 0
     docker.containers.list.assert_not_called()
 
@@ -381,8 +404,7 @@ async def test_a_claim_landing_while_the_container_stops_is_kept(attempts_before
         attempts_before + 1,
         None,
     )
-    gpu = db.rows["gpus"][0]
-    assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.BUSY, "txt_1")
+    assert _held(db) == _ON_GPU
 
 
 async def test_each_tick_recovers_unclaimed_spawns() -> None:

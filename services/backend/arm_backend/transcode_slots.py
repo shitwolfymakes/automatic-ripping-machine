@@ -1,0 +1,52 @@
+"""Which pool a transcode task runs in, and whether that pool has room.
+
+Each spawned task holds one slot in its pool (GPU, CPU or audio) until it
+finishes, and every slot counts toward the overall ceiling. The CPU and audio
+pools have limits of their own; the GPU pool is limited only by each device's
+`max_concurrent_tasks`, which the GPU pick checks.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from collections.abc import Mapping
+
+from arm_backend.gpu_claim import GpuAssignment
+from arm_backend.transcode_queue import PoolLimits
+from arm_common import TranscodePool, TranscodePreset
+from arm_common.enums import TranscodeTool
+
+
+class SlotBudget:
+    """The room left this pass: the live slots per pool plus the ones the pass has taken."""
+
+    def __init__(self, limits: PoolLimits, live: Mapping[TranscodePool, int]) -> None:
+        self._limits = limits
+        self._used: Counter[TranscodePool] = Counter(live)
+
+    def _pool_limit(self, pool: TranscodePool) -> int | None:
+        return {TranscodePool.CPU: self._limits.cpu, TranscodePool.AUDIO: self._limits.audio}.get(pool)
+
+    def can_admit(self, pool: TranscodePool) -> bool:
+        """Room in `pool` and under the ceiling. A limit lowered below what is live admits nothing."""
+        if self._used.total() >= self._limits.total:
+            return False
+        limit = self._pool_limit(pool)
+        return limit is None or self._used[pool] < limit
+
+    def take(self, pool: TranscodePool) -> None:
+        self._used[pool] += 1
+
+    def give_back(self, pool: TranscodePool) -> None:
+        """A slot taken this pass whose container never started."""
+        self._used[pool] -= 1
+
+
+def task_pool(preset: TranscodePreset | None, assignment: GpuAssignment) -> TranscodePool:
+    """AUDIO for an abcde preset, GPU when a device was claimed, else CPU (a `cpu_*` or `preset` encoder,
+    no preset, or an `any_*` task that fell back)."""
+    if preset is not None and preset.tool == TranscodeTool.ABCDE:
+        return TranscodePool.AUDIO
+    if assignment.gpu is not None:
+        return TranscodePool.GPU
+    return TranscodePool.CPU

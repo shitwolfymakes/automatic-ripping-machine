@@ -29,6 +29,8 @@ import pytest
 
 from arm_backend.config import Settings
 from arm_backend.gpu_claim import GpuAssignment
+from arm_backend.live_slots import claims_per_gpu
+from arm_backend.transcode_queue import live_slots
 from arm_backend.transcode_dispatcher import (
     TranscodeDispatcher,
     gpu_awaiting_probe,
@@ -187,7 +189,8 @@ async def _claim(db: FakeSession, disp: TranscodeDispatcher | None = None) -> An
     disp = disp or TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
     task = db.rows["transcode_tasks"][0]
     preset = db.rows["transcode_presets"][0]
-    return await disp._claim_gpu_for_task(db, task, preset)
+    live_claims = claims_per_gpu(await live_slots(db))  # type: ignore[arg-type]
+    return await disp._claim_gpu_for_task(db, task, preset, live_claims=live_claims)
 
 
 # --- CPU-only host (no gpus rows) ---------------------------------------------
@@ -423,11 +426,11 @@ async def test_uncommitted_claim_is_marked_in_process_until_commit() -> None:
     db = _build_db(encoder="any_h265", gpus=[(GpuVendor.VAAPI, ["h265"], None)])
     docker = MagicMock()
     disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
-    during_spawn: list[set[str]] = []
-    docker.containers.run.side_effect = lambda **_kw: during_spawn.append(set(disp.claimed_gpu_ids))
+    during_spawn: list[dict[str, int]] = []
+    docker.containers.run.side_effect = lambda **_kw: during_spawn.append(dict(disp.pending_gpu_claims))
     assert await disp.spawn_pending(db) == 1
-    assert during_spawn == [{"gpu_0"}]  # visible while the spawn runs, before the commit
-    assert disp.claimed_gpu_ids == set()  # released once committed
+    assert during_spawn == [{"gpu_0": 1}]  # visible while the spawn runs, before the commit
+    assert not disp.pending_gpu_claims  # released once committed
 
 
 async def test_uncommitted_claim_marker_released_after_spawn_failure() -> None:
@@ -436,7 +439,7 @@ async def test_uncommitted_claim_marker_released_after_spawn_failure() -> None:
     docker.containers.run.side_effect = RuntimeError("docker daemon unhappy")
     disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
     assert await disp.spawn_pending(db) == 0
-    assert disp.claimed_gpu_ids == set()
+    assert not disp.pending_gpu_claims
 
 
 async def test_uncommitted_claim_marker_released_when_the_release_commit_fails() -> None:
@@ -451,14 +454,14 @@ async def test_uncommitted_claim_marker_released_when_the_release_commit_fails()
     disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
     with pytest.raises(RuntimeError, match="db gone"):
         await disp.spawn_pending(db)
-    assert disp.claimed_gpu_ids == set()
+    assert not disp.pending_gpu_claims
 
 
 async def test_cpu_spawn_leaves_no_claim_marker() -> None:
     db = _build_db(encoder="cpu_h265", gpus=[])
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
     assert await disp.spawn_pending(db) == 1
-    assert disp.claimed_gpu_ids == set()
+    assert not disp.pending_gpu_claims
 
 
 # --- enabled switch + deterministic vendor ordering ---------------------------
@@ -851,7 +854,7 @@ async def test_preset_and_cpu_encoders_spawn_without_gpu(encoder: str, resolved:
 async def test_no_preset_spawns_without_gpu_or_encoder() -> None:
     db = _build_db(gpus=[(GpuVendor.NVENC, ["h265"], None)])
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
-    assignment = await disp._claim_gpu_for_task(db, db.rows["transcode_tasks"][0], None)
+    assignment = await disp._claim_gpu_for_task(db, db.rows["transcode_tasks"][0], None, live_claims={})
     assert (assignment.gpu, assignment.encoder, assignment.action) == (None, None, "spawn")
 
 
@@ -1347,10 +1350,14 @@ async def test_a_spawned_task_not_yet_claimed_does_not_wait_again(job_log: LineC
     assert await disp.spawn_pending(db) == 0
     assert _wait_states(job_log) == ["waiting", "resumed"]
 
-    # Once the task leaves the queue it is forgotten: queued again later, it waits afresh.
-    db.rows["transcode_tasks"][0].status = TranscodeTaskStatus.IN_PROGRESS
+    # Once the task leaves the queue it is forgotten: requeued later (holding
+    # nothing) while another task holds the device, it waits afresh.
+    task = db.rows["transcode_tasks"][0]
+    task.status = TranscodeTaskStatus.IN_PROGRESS
     await disp.spawn_pending(db)
-    db.rows["transcode_tasks"][0].status = TranscodeTaskStatus.QUEUED
+    task.status, task.gpu_id, task.pool = TranscodeTaskStatus.QUEUED, None, None
+    other = next(t for t in db.rows["transcode_tasks"] if t.id == "other-task")
+    other.gpu_id, other.pool = "gpu_0", TranscodePool.GPU
     await disp.spawn_pending(db)
     assert _wait_states(job_log) == ["waiting", "resumed", "waiting"]
 

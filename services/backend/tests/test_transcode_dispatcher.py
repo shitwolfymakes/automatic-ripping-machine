@@ -20,6 +20,7 @@ from paramiko.ssh_exception import SSHException
 
 from arm_backend import docker_client as docker_client_mod
 from arm_backend.config import Settings
+from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.docker_client import REBUILD_RETRY_SECONDS
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.ws import WSHub
@@ -28,7 +29,6 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
     Job,
     JobStatus,
@@ -38,6 +38,7 @@ from arm_common import (
     SessionApplicationStatus,
     Track,
     TrackStatus,
+    TranscodePool,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -1282,8 +1283,9 @@ async def test_encode_scan_cap_examines_at_most_fifty() -> None:
         )
         for i in range(51)
     ]
+    db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, max_parallel_transcodes=100, max_parallel_cpu_transcodes=100)]
     docker = MagicMock()
-    disp = TranscodeDispatcher(_settings(MAX_PARALLEL_TRANSCODES=100), _db_factory(db), docker, WSHub())
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
 
     spawned = await disp.spawn_pending(db)
 
@@ -1629,8 +1631,6 @@ async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> 
             vendor=GpuVendor.VAAPI,
             device_path="/dev/dri/renderD128",
             encoder_kinds=["h265"],
-            status=GpuStatus.AVAILABLE,
-            claimed_by_task_id=None,
             probed_at=datetime.now(UTC),
         )
     ]
@@ -1690,11 +1690,11 @@ async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> 
     assert docker.containers.run.call_count == 2
     assert rollback_calls == [1]
 
-    gpu = db.rows["gpus"][0]
-    # The GPU ends up claimed by txt_enc_b, not dangling as BUSY for
-    # txt_enc_a's dead (never-committed) claim.
-    assert gpu.status == GpuStatus.BUSY
-    assert gpu.claimed_by_task_id == "txt_enc_b"
+    # The GPU ends up claimed by txt_enc_b, not dangling for txt_enc_a's
+    # dead (never-committed) claim.
+    by_id = {t.id: t for t in db.rows["transcode_tasks"]}
+    assert (by_id["txt_enc_a"].gpu_id, by_id["txt_enc_a"].pool) == (None, None)
+    assert (by_id["txt_enc_b"].gpu_id, by_id["txt_enc_b"].pool) == ("gpu_1", TranscodePool.GPU)
 
 
 # ---- stale-claim sweep -------------------------------------------------------
@@ -1902,11 +1902,11 @@ async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyP
             vendor=GpuVendor.VAAPI,
             device_path="/dev/dri/renderD128",
             encoder_kinds=["h265"],
-            status=GpuStatus.BUSY,
-            claimed_by_task_id="txt_1",
             probed_at=datetime.now(UTC),
         )
     ]
+    db.rows["transcode_tasks"][0].gpu_id = "gpu_1"
+    db.rows["transcode_tasks"][0].pool = TranscodePool.GPU
     docker = MagicMock()
     docker.containers.list.return_value = [MagicMock()]
     import arm_backend.transcode_dispatcher as dispatcher_mod
@@ -1916,9 +1916,7 @@ async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(dispatcher_mod.asyncio, "sleep", _fast_sleep)
     await TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub()).cancel_running("txt_1")
-    gpu = db.rows["gpus"][0]
     assert db.rows["transcode_tasks"] == []
-    assert gpu.status == GpuStatus.AVAILABLE and gpu.claimed_by_task_id is None
 
 
 async def test_cancel_running_stops_an_in_process_passthrough_copy(monkeypatch: pytest.MonkeyPatch) -> None:

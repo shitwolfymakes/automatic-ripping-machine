@@ -33,7 +33,7 @@ def test_pick_none_when_every_device_is_full() -> None:
     assert pick_free_gpu([_gpu("a", GpuVendor.NVENC), _gpu("b", GpuVendor.QSV, limit=2)], {"a": 1, "b": 2}) is None
 
 
-def test_device_below_its_lowered_limit_takes_nothing_new() -> None:
+def test_device_above_its_lowered_limit_takes_nothing_new() -> None:
     assert pick_free_gpu([_gpu("a", GpuVendor.NVENC, limit=1)], {"a": 2}) is None
 
 

@@ -4,10 +4,10 @@ The dispatcher is a single asyncio task started in `main.py` lifespan. Every
 `ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS` ticks it:
 
 1. Sweeps stale claims (every tick — cheap; just one UPDATE).
-2. Counts `transcode_tasks WHERE status='in_progress'` and, if below
-   `MAX_PARALLEL_TRANSCODES`, dequeues queued tasks via
-   `SELECT ... FOR UPDATE SKIP LOCKED LIMIT N` and spawns one container per
-   row via the docker socket.
+2. Reads the live slots once and admits queued tasks, locked via
+   `SELECT ... FOR UPDATE SKIP LOCKED`, into their pool (GPU, CPU or audio)
+   while that pool and the overall ceiling (`max_parallel_transcodes`) have
+   room, spawning one container per admitted task via the docker socket.
 3. The `.arm-inprogress` orphan sweep runs once at lifespan startup (called
    directly by `main.py` before the dispatcher loop kicks off).
 
@@ -22,7 +22,7 @@ import asyncio
 import logging
 import time
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -44,7 +44,7 @@ from arm_backend.gpu_claim import (
     pick_free_gpu,
     release_gpu_for_task,
 )
-from arm_backend.live_slots import claims_per_gpu
+from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
@@ -57,13 +57,15 @@ from arm_backend.transcode_container_spec import (
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
+from arm_backend.transcode_slots import SlotBudget, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import live_slots, pool_limits, resolve_preset_for_task
+from arm_backend.transcode_queue import PoolLimits, live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
     GpuVendor,
     SessionApplication,
+    TranscodePool,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -150,9 +152,12 @@ class _SpawnPass:
         self._db = db
         self.enabled: bool = False
         self.host_probe: tuple[bool, str | None] | None = None
-        self.encode_slots: int = 0
+        # Read once per pass (`_read_slots`); the pass adds its own spawns to both.
+        self.budget = SlotBudget(PoolLimits(total=0, cpu=0, audio=0), {})
+        self.gpu_claims: Counter[str] = Counter()
         self.spawned: int = 0
         self.held_encode: int = 0
+        self.held_pool: int = 0
         self.encode_examined: int = 0
 
     async def run(self) -> int:
@@ -163,14 +168,28 @@ class _SpawnPass:
         # when an encode task is actually ready to spawn.
         self.host_probe = None
 
-        # Spawned on an earlier pass, not yet claimed: still QUEUED, but its
-        # container exists. It is neither spawned again (#642) nor gives its
-        # encode slot away; `sweep_unclaimed_spawns` handles one that never claims.
+        await self._read_slots()
+        # A spawned task keeps its pool set while it waits for its transcoder
+        # to claim it, so `_queued_task_ids` skips it (#642). One whose claim
+        # commit failed after its container started has no pool, but is still
+        # tracked in process; `sweep_unclaimed_spawns` handles one that never claims.
         awaiting_claim = await self._dispatcher._still_awaiting_claim(self._db)
-        self.encode_slots = await self._free_encode_slots() - len(awaiting_claim)
         for task_id in await self._queued_task_ids():
             if task_id not in awaiting_claim:
                 await self._handle_queued(task_id)
+        self._log_held()
+        await self._db.commit()
+        await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
+        return self.spawned
+
+    async def _read_slots(self) -> None:
+        """The pass's one read of the live slots and the limits: the per-pool budget and the claims per device."""
+        slots = await live_slots(self._db)
+        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
+        self.budget = SlotBudget(limits, slots_per_pool(slots))
+        self.gpu_claims = claims_per_gpu(slots)
+
+    def _log_held(self) -> None:
         if self.held_encode:
             logger.debug(
                 "%d encode task(s) held (enabled=%s docker=%s)",
@@ -178,29 +197,20 @@ class _SpawnPass:
                 self.enabled,
                 self._dispatcher._docker is not None,
             )
-        await self._db.commit()
-        await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
-        return self.spawned
-
-    async def _free_encode_slots(self) -> int:
-        in_progress = (
-            (
-                await self._db.execute(
-                    select(TranscodeTask).where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
-                )
-            )
-            .scalars()
-            .all()
-        )
-        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
-        return limits.total - len(in_progress)
+        if self.held_pool:
+            logger.debug("%d encode task(s) held for a full pool", self.held_pool)
 
     async def _queued_task_ids(self) -> list[str]:
         queued_rows = (
             (
                 await self._db.execute(
                     select(TranscodeTask)
-                    .where(col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED)
+                    # A task with its pool set is spawned already, waiting
+                    # for its transcoder to claim it.
+                    .where(
+                        col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED,
+                        col(TranscodeTask.pool).is_(None),
+                    )
                     # The id breaks created_at ties (one insert transaction
                     # shares its now()): the job delete check locks tasks in
                     # this same order, so neither waits on the other in a cycle.
@@ -236,9 +246,9 @@ class _SpawnPass:
     async def _run_passthrough_isolated(self, task: TranscodeTask, task_id: str) -> None:
         from arm_backend.passthrough_executor import execute_passthrough_task
 
-        # Never counted against encode_slots/encode_examined and
+        # Never counted against a pool or encode_examined and
         # never held by the disabled/docker-less gates in `_admit_encode`: a
-        # file move needs neither a container nor an encode slot.
+        # file move needs neither a container nor a transcode slot.
         # Isolated per-task try/except: a raise here (hub.emit,
         # aggregate, or an unexpected DB error) must never abort
         # the tick and roll back other tasks' already-committed
@@ -272,8 +282,8 @@ class _SpawnPass:
         if self._dispatcher._docker is None or not self._dispatcher.host_paths_set():
             self.held_encode += 1
             return False
-        if self.encode_slots - self.spawned <= 0:
-            # No free slot this tick; later passthrough tasks in the
+        if not any(self.budget.can_admit(pool) for pool in TranscodePool):
+            # The ceiling is full this tick; later passthrough tasks in the
             # queue must still run, so skip (not `break`).
             return False
         if self.host_probe is None:
@@ -308,7 +318,7 @@ class _SpawnPass:
         # `populate_existing`-forced, FOR UPDATE-locked load at the
         # top of this iteration (`_reload_locked`) already confirmed `task` is
         # current and still QUEUED, right before we act on it.
-        assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset)
+        assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset, live_claims=self.gpu_claims)
         if assignment.action == "queue":
             await self._log_waiting(task, assignment)
             return
@@ -316,7 +326,27 @@ class _SpawnPass:
         if assignment.action == "fail":
             await self._fail_isolated(task, task_id, str(assignment.reason))
             return
-        await self._spawn_claimed_task(task, task_id, assignment)
+        pool = self._admit_to_pool(task, preset, assignment)
+        if pool is None:
+            return
+        await self._spawn_claimed_task(task, task_id, assignment, pool)
+
+    def _admit_to_pool(
+        self, task: TranscodeTask, preset: TranscodePreset | None, assignment: GpuAssignment
+    ) -> TranscodePool | None:
+        """Set the task's pool and take its slot, or, with that pool full, undo the device claim and leave
+        the task queued and untouched. `_admit_encode` checked the ceiling and the GPU pool has no limit of
+        its own, so only a CPU or audio task is held here in practice."""
+        pool = task_pool(preset, assignment)
+        if not self.budget.can_admit(pool):
+            if assignment.gpu is not None:
+                task.gpu_id = None
+                self._dispatcher.drop_pending_claim(assignment.gpu.id)
+            self.held_pool += 1
+            return None
+        task.pool = pool
+        self.budget.take(pool)
+        return pool
 
     async def _log_waiting(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
         """Log the task's GPU wait the first time it queues for one (see `GpuWaitLog`)."""
@@ -336,7 +366,9 @@ class _SpawnPass:
             logger.exception("failing unrunnable transcode task failed task_id=%s: %s", task_id, exc)
             await self._db.rollback()
 
-    async def _spawn_claimed_task(self, task: TranscodeTask, task_id: str, assignment: GpuAssignment) -> None:
+    async def _spawn_claimed_task(
+        self, task: TranscodeTask, task_id: str, assignment: GpuAssignment, pool: TranscodePool
+    ) -> None:
         # Read before the try: after a failed flush/commit no ORM
         # attribute is readable until the rollback (see `_revert_failed_claim`).
         claimed_gpu_id = assignment.gpu.id if assignment.gpu is not None else None
@@ -361,26 +393,32 @@ class _SpawnPass:
             self.spawned += 1
             self._dispatcher.gpu_waits.spawned(task_id)
             self._dispatcher.last_spawn_error = None
-            # Commit this task's GPU claim promptly, per-task, right
+            # Commit this task's pool and GPU claim promptly, per-task, right
             # after its container is confirmed running: a later
             # task's exception (and rollback, see
-            # `_run_passthrough_isolated`) must never be able to revert a GPU claim
+            # `_run_passthrough_isolated`) must never be able to revert a claim
             # whose container already exists.
             await self._db.commit()
+            if claimed_gpu_id is not None:
+                # Committed after this pass read the live slots: count it here.
+                self.gpu_claims[claimed_gpu_id] += 1
         except Exception as exc:
             self._dispatcher.last_spawn_error = f"{type(exc).__name__}: {exc}"[:300]
             # `task_id` (loop variable), never `task.id`: see
             # `_run_passthrough_isolated` for why no ORM
             # attribute may be read before the rollback in `_revert_failed_claim`.
             logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
-            await self._revert_failed_claim(task_id, assignment, started)
+            await self._revert_failed_claim(task_id, started)
+            if not started:
+                # No container: the slot is free again for the rest of this pass.
+                self.budget.give_back(pool)
         finally:
-            # Committed (other sessions now read the task's gpu_id) or rolled back
-            # and released: either way the in-process marker is done.
+            # Committed (counted in `gpu_claims`) or rolled back and released:
+            # either way the pending claim is done.
             if claimed_gpu_id is not None:
-                self._dispatcher.claimed_gpu_ids.discard(claimed_gpu_id)
+                self._dispatcher.drop_pending_claim(claimed_gpu_id)
 
-    async def _revert_failed_claim(self, task_id: str, assignment: GpuAssignment, started: bool) -> None:
+    async def _revert_failed_claim(self, task_id: str, started: bool) -> None:
         # The raise that brought us here can come from `_spawn_container`
         # itself (the container never started) OR from the commit at the
         # end of `_spawn_claimed_task`'s try (the container IS running but
@@ -391,12 +429,11 @@ class _SpawnPass:
         # queued task would raise PendingRollbackError outside
         # any try/except and abort the whole tick.
         await self._db.rollback()
-        # Release the GPU claim so the task can retry claiming a
-        # GPU on a later tick. A real SQLAlchemy session's
+        # Release the pool and any GPU claim so the task holds nothing
+        # and is admitted afresh on a later tick. A real SQLAlchemy session's
         # rollback (expire_on_rollback=True by default) already
-        # discards whatever uncommitted gpu_id assignment
-        # `_claim_gpu_for_task` made and expires the gpu object
-        # back to its last-committed value, but relying on that
+        # discards the uncommitted gpu_id and pool the claim and
+        # `_admit_to_pool` set, but relying on that
         # implicit expire-on-rollback behavior for correctness is
         # fragile (and the in-memory test fake doesn't model it
         # at all), so the revert is re-applied explicitly here,
@@ -408,9 +445,8 @@ class _SpawnPass:
         # would be discarded again by a LATER task's own rollback
         # (the same hazard `_run_passthrough_isolated`'s per-task
         # commits guard against).
-        if assignment.gpu is not None:
-            await release_gpu_for_task(self._db, task_id)
-            await self._db.commit()
+        await release_gpu_for_task(self._db, task_id)
+        await self._db.commit()
         # Only a container that never started counts as an
         # attempt: when just the commit failed, the transcoder
         # is running and will claim the task.
@@ -473,14 +509,13 @@ class TranscodeDispatcher:
         # so work waits for it instead of falling back to the CPU or failing.
         self.pending_probe_gpu_ids: set[str] = set()
         self.boot_probe_listing = False
-        # GPU rows this process has claimed (BUSY in the claim's session) but
-        # not yet committed or rolled back. Other sessions still read those
-        # rows as AVAILABLE until the per-task commit, which only happens
-        # after the container spawn (an image pull or ssh rebuild can take
-        # minutes), so the probe runner and the re-probe endpoints treat an
-        # id in this set exactly like a BUSY row. Kept in-process: the claim
-        # and the probes share one event loop.
-        self.claimed_gpu_ids: set[str] = set()
+        # Claims per GPU row that this process has written to a task but not
+        # yet committed or rolled back. Other sessions cannot see them until
+        # the per-task commit, which only happens after the container spawn
+        # (an image pull or ssh rebuild can take minutes), so a second claim
+        # in the same tick and the probe runner count them like live claims.
+        # Kept in-process: the claim and the probes share one event loop.
+        self.pending_gpu_claims: Counter[str] = Counter()
         # Vendors seen holding an enabled GPU row. Refreshed once per tick
         # (see `_refresh_enabled_gpu_vendors`, called from `_tick`) so it
         # reflects the current inventory even with an idle queue or a
@@ -494,8 +529,9 @@ class TranscodeDispatcher:
         # once when the task spawns, fails or leaves the queue.
         self.gpu_waits = GpuWaitLog()
         # Spawned transcoders that have not claimed their task yet: task id ->
-        # spawn time on `_clock`. Kept in-process like `claimed_gpu_ids`; after
-        # a restart `watch_restart_claims` re-adds the ones still holding a GPU.
+        # spawn time on `_clock`, the timer for `sweep_unclaimed_spawns`. Kept
+        # in-process; after a restart `watch_restart_claims` re-adds every
+        # spawned task still queued.
         self._awaiting_claim: dict[str, float] = {}
         self._clock: Callable[[], float] = time.monotonic
 
@@ -585,15 +621,32 @@ class TranscodeDispatcher:
         return queued
 
     async def watch_restart_claims(self, db: AsyncSession) -> None:
-        """After a restart, treat every QUEUED task still holding a GPU as
-        spawned now. Its transcoder may have outlived the restart and claim
-        shortly; if it never does, `sweep_unclaimed_spawns` frees the GPU after
-        the stale threshold instead of holding it for good (#251)."""
-        tasks = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.gpu_id).is_not(None)))).scalars().all()
+        """After a restart, treat every QUEUED task with its pool set (spawned,
+        not yet claimed) as spawned now. Its transcoder may have outlived the
+        restart and claim shortly; if it never does, `sweep_unclaimed_spawns`
+        frees its slot after the stale threshold instead of holding it for
+        good (#251)."""
+        tasks = (
+            (
+                await db.execute(
+                    select(TranscodeTask).where(
+                        col(TranscodeTask.status) == TranscodeTaskStatus.QUEUED,
+                        col(TranscodeTask.pool).is_not(None),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
         now = self._clock()
         for task in tasks:
-            if task.status == TranscodeTaskStatus.QUEUED:
-                self._awaiting_claim.setdefault(task.id, now)
+            self._awaiting_claim.setdefault(task.id, now)
+
+    def drop_pending_claim(self, gpu_id: str) -> None:
+        """One pending claim on `gpu_id` was committed or undone."""
+        self.pending_gpu_claims[gpu_id] -= 1
+        if self.pending_gpu_claims[gpu_id] <= 0:
+            del self.pending_gpu_claims[gpu_id]
 
     async def sweep_unclaimed_spawns(self, db: AsyncSession) -> int:
         """Recover spawns still unclaimed after ARM_TRANSCODE_STALE_THRESHOLD_SECONDS.
@@ -666,10 +719,11 @@ class TranscodeDispatcher:
 
     async def spawn_pending(self, db: AsyncSession) -> int:
         """Execute queued passthrough tasks in-process and spawn transcoder
-        containers for encode tasks up to `config.max_parallel_transcodes`.
+        containers for encode tasks while their pool (GPU, CPU or audio) and
+        the overall `config.max_parallel_transcodes` ceiling have room.
 
         Passthrough (no preset, or TranscodeTool.NONE) never spawns a
-        container and is not counted against encode slots; it always runs
+        container and is not counted against any pool; it always runs
         when queued, FIFO. Encode tasks are additionally gated by
         `config.transcode_enabled` (held in QUEUED when off) and by having a
         docker client + host paths at all (a ripper-only deployment has
@@ -744,7 +798,12 @@ class TranscodeDispatcher:
         )
 
     async def _claim_gpu_for_task(
-        self, db: AsyncSession, task: TranscodeTask, preset: TranscodePreset | None
+        self,
+        db: AsyncSession,
+        task: TranscodeTask,
+        preset: TranscodePreset | None,
+        *,
+        live_claims: Mapping[str, int],
     ) -> GpuAssignment:
         """Encoder-first claim: map the preset's catalog encoder onto the
         devices whose probe verified its codec.
@@ -768,7 +827,9 @@ class TranscodeDispatcher:
           device (ffmpeg engine), schema or not.
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
-        a device in `probing_gpu_ids` is never claimed.
+        a device in `probing_gpu_ids` is never claimed. A device is free while
+        its `live_claims` plus this process's `pending_gpu_claims` are below
+        its `max_concurrent_tasks`.
         """
         decided = assignment_before_device_lookup(preset)
         if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
@@ -782,7 +843,7 @@ class TranscodeDispatcher:
             return blocked
         if isinstance(decided, GpuAssignment):
             return decided
-        assignment = await self._claim_device(db, task, preset, decided, invalid)
+        assignment = await self._claim_device(db, task, preset, decided, invalid, live_claims)
         self._log_skipped_families(task, invalid, assignment)
         return assignment
 
@@ -796,8 +857,9 @@ class TranscodeDispatcher:
         preset: TranscodePreset,
         spec: EncoderSpec,
         invalid: dict[str, list[SettingIssue]],
+        live_claims: Mapping[str, int],
     ) -> GpuAssignment:
-        """Claim the best free device that can run `spec` for this preset,
+        """Claim the best device with room that can run `spec` for this preset,
         or decide what to do when none can (`assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
@@ -816,12 +878,11 @@ class TranscodeDispatcher:
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
             return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
-        in_use = claims_per_gpu(await live_slots(db)) + Counter(self.claimed_gpu_ids)
-        gpu = pick_free_gpu(candidates, in_use)
+        gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
         task.gpu_id = gpu.id
-        self.claimed_gpu_ids.add(gpu.id)
+        self.pending_gpu_claims[gpu.id] += 1
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
 
