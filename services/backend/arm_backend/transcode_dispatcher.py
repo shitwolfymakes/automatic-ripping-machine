@@ -340,6 +340,7 @@ class _SpawnPass:
                 stage = await self._queue_missing_stage(task)
             if held_for_staging(stage, preset):
                 self.held_staging += 1
+                self._log_failed_stage_hold(task, stage)
                 return
             if is_passthrough_preset(preset):
                 await self._run_passthrough_isolated(task, task_id)
@@ -347,6 +348,19 @@ class _SpawnPass:
             if not await self._admit_encode():
                 return
             await self._claim_and_spawn(task, task_id, preset)
+
+    def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
+        """Warn, once per task, that a FAILED stage holds it: nothing runs it until the stage is retried. A
+        passthrough has no raw fallback while its track has a stage (S7)."""
+        if stage is None or stage.status != StageStatus.FAILED or task.id in self._dispatcher._failed_stage_logged:
+            return
+        self._dispatcher._failed_stage_logged.add(task.id)
+        logger.warning(
+            "task_id=%s held: the stage of track_id=%s failed (%s); retry the stage to run it",
+            task.id,
+            task.source_track_id,
+            stage.last_error,
+        )
 
     async def _queue_missing_stage(self, task: TranscodeTask) -> TrackStage | None:
         """Queue a stage row for an encode task whose track has none (a task queued before staging existed).
@@ -525,6 +539,8 @@ class TranscodeDispatcher:
         self._probe_hold_logged: tuple[str | None, float] | None = None
         # Task ids already logged as held for having no stage row at all.
         self._unstaged_logged: set[str] = set()
+        # Task ids already logged as held by a FAILED stage.
+        self._failed_stage_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
         # The URL a remote-spawned transcoder calls home on; only checked
         # when spawning remotely (see `probe`).
