@@ -168,6 +168,7 @@ class _Plan:
     dest: Path
     stamp: SourceStamp
     resume_from: int
+    attempts: int  # the claim this run is: a live sample belongs to one attempt
 
 
 def _current_stamp(path: Path) -> SourceStamp | None:
@@ -321,6 +322,7 @@ class _ProgressPublisher:
             payload={
                 "track_id": plan.track_id,
                 "job_id": plan.job_id,
+                "attempts": plan.attempts,
                 "bytes_done": done,
                 "bytes_total": self._progress.total,
                 "rate_bps": rate,
@@ -422,6 +424,7 @@ class _StageRun:
                 dest=Path(stage.dest_path),
                 stamp=stamp,
                 resume_from=stage.bytes_durable,
+                attempts=stage.attempts,
             )
 
     # -- the blocking part --

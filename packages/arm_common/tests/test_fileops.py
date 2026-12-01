@@ -1022,6 +1022,10 @@ def _count_fdatasync(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
+def test_the_writeback_window_is_64_mib() -> None:
+    assert fileops.WRITEBACK_WINDOW_BYTES == 64 * 1024 * 1024
+
+
 def test_copy_syncs_once_per_writeback_window(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(fileops, "COPY_CHUNK_BYTES", 1)
     monkeypatch.setattr(fileops, "WRITEBACK_WINDOW_BYTES", 4)
