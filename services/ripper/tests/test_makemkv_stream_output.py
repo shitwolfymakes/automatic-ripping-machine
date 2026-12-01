@@ -112,7 +112,7 @@ async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_tot
     """PRGV cur=2500, total=5000, max=10000 while saving gives title 0.25 and disc 0.5, the title's first."""
     order: list[tuple[str, float]] = []
 
-    async def on_title(fraction: float) -> None:
+    async def on_title(title_idx: int | None, fraction: float) -> None:
         order.append(("title", fraction))
 
     async def on_disc(fraction: float) -> None:
@@ -530,3 +530,26 @@ async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeyp
     install(parser, "title_line")
     await parser.feed("M")
     assert calls == [f"{n}:M" for n in names[:4]]
+
+
+async def test_title_progress_names_the_title_it_belongs_to_across_a_title_change() -> None:
+    """PRGC position 0, PRGV, PRGC position 1, PRGV: each report carries the title saving at that moment."""
+    title = _Recorder()
+    await _run(
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,2000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:0,1000,2000",
+        ],
+        on_title_progress=title,
+        eligible_source_indexes=[4, 7],
+    )
+    assert title.calls == [(4, 0.45), (7, 0.0)]
+
+
+async def test_title_progress_names_no_title_when_none_has_been_announced() -> None:
+    title = _Recorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []

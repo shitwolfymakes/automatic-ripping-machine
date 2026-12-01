@@ -48,22 +48,28 @@ class OnTrackProgress(Protocol):
 
 class TrackTransferMeter:
     """Turns the active track's fraction into its `TrackTransfer`, with the speed and ETA of a window that starts over
-    whenever a different track becomes active, so no speed carries from one track to the next."""
+    whenever a different track becomes active or its byte count goes backwards, so no speed carries from one track to
+    the next and a rate is never negative."""
 
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._track_id: str | None = None
         self._window: RateWindow | None = None
+        self._last_done = 0
 
     def measure(self, track_id: str, fraction: float, bytes_total: int | None) -> TrackTransfer:
         """The figures for `track_id` at `fraction` of `bytes_total` (None or 0 when the size is unknown)."""
         if track_id != self._track_id:
             self._track_id = track_id
             self._window = None
+            self._last_done = 0
         if not bytes_total:
             return {"track_fraction": fraction}
         done = min(round(fraction * bytes_total), bytes_total)
         now = self._clock()
+        if done < self._last_done:
+            self._window = None
+        self._last_done = done
         if self._window is None:
             self._window = RateWindow(now, done)
             rate = 0.0

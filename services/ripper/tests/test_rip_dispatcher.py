@@ -2041,7 +2041,7 @@ async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
     """The title's figures ride on the disc-wide report: one call, disc fraction 0.5, title fraction 0.25."""
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0.25)
+    await rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     assert len(seen) == 1
     track_id, fraction, stats, transfer = seen[0]
@@ -2054,7 +2054,7 @@ async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
 async def test_title_bytes_come_from_the_expected_size_and_are_omitted_without_it(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, None)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0.25)
+    await rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     assert seen[0][3] == {"track_fraction": 0.25}
 
@@ -2069,7 +2069,7 @@ async def test_a_disc_report_without_a_title_fraction_carries_no_title_figures(t
 async def test_a_title_fraction_is_used_for_one_disc_report_only(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0.25)
+    await rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     await rip._on_disc_progress(0.6)
     assert seen[1][3] is None
@@ -2082,13 +2082,13 @@ async def test_a_new_title_starts_its_own_rate_window(tmp_path):
     rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
     for t, frac in [(0.0, 0.1), (1.0, 0.2)]:
         now[0] = t
-        await rip._on_title_progress(frac)
+        await rip._on_title_progress(0, frac)
         await rip._on_disc_progress(frac / 2)
     assert seen[1][3]["track_rate_bps"] == 100.0
     assert seen[1][3]["track_eta_seconds"] == 8
     rip._done_emitted.add(0)
     now[0] = 2.0
-    await rip._on_title_progress(0.0)
+    await rip._on_title_progress(2, 0.0)
     await rip._on_disc_progress(0.5)
     assert seen[2][0] == "trk_2"
     assert seen[2][3]["track_rate_bps"] == 0.0
@@ -2106,3 +2106,114 @@ def test_the_meter_clamps_done_to_the_total_and_restarts_when_the_track_changes(
     now[0] = 2.0
     assert meter.measure("b", 0.5, 100)["track_rate_bps"] == 0.0
     assert meter.measure("b", 0.5, 0) == {"track_fraction": 0.5}
+
+
+async def _stream_into(rip: optical_rip_module._OpticalRip, lines: list[bytes], settle: set[int] | None = None) -> None:
+    """Feed makemkvcon robot lines through the real stream into the rip's callbacks; `settle` titles are marked done
+    as the stream moves off them (the file-on-disk step of `_on_title_done` is not under test here)."""
+    from arm_ripper.rip import makemkv_stream
+
+    async def on_done(title_idx: int) -> None:
+        if settle is not None and title_idx in settle:
+            rip._done_emitted.add(title_idx)
+
+    class _Lines:
+        def __init__(self) -> None:
+            self._lines = [ln + b"\n" for ln in lines]
+
+        async def readline(self) -> bytes:
+            return self._lines.pop(0) if self._lines else b""
+
+    class _Proc:
+        stdout = _Lines()
+
+    callbacks = makemkv_stream.RipCallbacks(
+        on_title_start=rip._on_title_start,
+        on_title_progress=rip._on_title_progress,
+        on_disc_progress=rip._on_disc_progress,
+        on_title_done=on_done,
+    )
+    await makemkv_stream.stream_output(
+        _Proc(), makemkv_stream.ParserState(), callbacks, eligible_source_indexes=rip._eligible
+    )  # type: ignore[arg-type]
+
+
+async def test_a_new_title_in_the_stream_starts_its_own_figures_from_zero(tmp_path):
+    """PRGC position 0, PRGV, PRGC position 1, PRGV: the second title starts at 0 with a fresh window."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    await _stream_into(
+        rip,
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,1000",
+            b"PRGV:1000,500,1000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:0,500,1000",
+        ],
+        settle={0},
+    )
+    assert [r[0] for r in seen] == ["trk_0", "trk_0", "trk_2"]
+    assert seen[1][3]["track_bytes_done"] == 1000
+    assert seen[2][3]["track_fraction"] == 0.0
+    assert seen[2][3]["track_bytes_done"] == 0
+    assert seen[2][3]["track_rate_bps"] == 0.0
+
+
+async def test_a_settled_titles_progress_is_never_reported_under_the_active_track(tmp_path):
+    """On a resume pass `mkv all` re-rips settled title 0 while title 2 is the active track: no title figures go out
+    for it, and title 2's first figures start a fresh window with a non-negative rate."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    rip._done_emitted.add(0)
+    await _stream_into(
+        rip,
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,1000",
+            b"PRGV:1000,500,1000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:100,500,1000",
+            b"PRGV:200,600,1000",
+        ],
+    )
+    assert [r[0] for r in seen] == ["trk_2"] * 4
+    assert [r[3] for r in seen[:2]] == [None, None]
+    assert seen[2][3]["track_bytes_done"] == 100
+    assert seen[2][3]["track_rate_bps"] == 0.0
+    assert seen[3][3]["track_bytes_done"] == 200
+    assert seen[3][3]["track_rate_bps"] >= 0.0
+
+
+async def test_a_title_fraction_with_no_known_title_is_reported_for_the_active_track(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    await rip._on_title_progress(None, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert seen[0][3]["track_bytes_done"] == 250
+
+
+async def test_a_held_title_fraction_is_dropped_when_nothing_reports(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    rip._on_track_progress = None
+    await rip._on_title_progress(0, 0.25)
+    await rip._on_disc_progress(0.5)
+    assert rip._title_progress is None
+    assert seen == []
+
+
+def test_the_meter_never_reports_a_negative_rate_when_the_bytes_go_backwards():
+    now = [0.0]
+    meter = track_callbacks_module.TrackTransferMeter(lambda: now[0])
+    meter.measure("a", 0.9, 1000)
+    now[0] = 1.0
+    back = meter.measure("a", 0.1, 1000)
+    assert back["track_rate_bps"] == 0.0
+    assert back["track_eta_seconds"] is None
+    now[0] = 2.0
+    assert meter.measure("a", 0.2, 1000)["track_rate_bps"] == 100.0

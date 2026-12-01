@@ -157,8 +157,8 @@ class _OpticalRip:
         self._done_emitted: set[int] = set(skipped)
         self._hasher = TitleHasher()
         self._meter = TrackTransferMeter(clock)
-        # The saving title's own fraction from the PRGV line whose disc-wide fraction arrives next.
-        self._title_fraction: float | None = None
+        # The saving title's source index and own fraction from the PRGV line whose disc-wide fraction arrives next.
+        self._title_progress: tuple[int | None, float] | None = None
 
     def _drive_dropped(self) -> bool:
         """The drive left the bus under this rip. The first time
@@ -181,9 +181,10 @@ class _OpticalRip:
         self._started.add(title_idx)
         await self._on_track_start(track)
 
-    async def _on_title_progress(self, fraction: float) -> None:
-        """Hold the saving title's own fraction for the disc-wide report that follows on the same PRGV line."""
-        self._title_fraction = fraction
+    async def _on_title_progress(self, title_idx: int | None, fraction: float) -> None:
+        """Hold the saving title's own fraction, with which title it is, for the disc-wide report that follows on the
+        same PRGV line."""
+        self._title_progress = (title_idx, fraction)
 
     async def _on_disc_progress(self, fraction: float) -> None:
         """Report MakeMKV's disc-overall PRGV fraction, with the saving title's own figures in the same report.
@@ -193,17 +194,23 @@ class _OpticalRip:
         It is reported as the progress of the title being ripped (see
         `_active_track`), so the UI can show which file is active. The
         title's own fraction, bytes (from its scan-time size estimate),
-        speed and time left ride in the same single report.
+        speed and time left ride in the same single report, only when the
+        saving title is the active track: MakeMKV re-saving an
+        already-settled title leaves the report disc-wide.
         """
+        held, self._title_progress = self._title_progress, None
         track = self._active_track()
         if self._on_track_progress is None or track is None:
             return
-        title_fraction, self._title_fraction = self._title_fraction, None
-        if title_fraction is None:
+        if held is None or not self._is_active_title(held[0], track):
             await self._on_track_progress(track, fraction)
             return
-        transfer = self._meter.measure(track.id, title_fraction, track.expected_size_bytes)
+        transfer = self._meter.measure(track.id, held[1], track.expected_size_bytes)
         await self._on_track_progress(track, fraction, None, transfer)
+
+    def _is_active_title(self, title_idx: int | None, active: TrackView) -> bool:
+        """The title MakeMKV is saving (None when not yet announced) is the active track's."""
+        return title_idx is None or self._track_by_index.get(title_idx) is active
 
     def _active_track(self) -> TrackView | None:
         """The track for the eligible title MakeMKV is ripping: the first whose file it has not finished, or the last
