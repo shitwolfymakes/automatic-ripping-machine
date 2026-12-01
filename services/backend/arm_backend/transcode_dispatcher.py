@@ -1144,7 +1144,10 @@ class TranscodeDispatcher:
                 # A docker-stopped transcoder never calls /fail, and the FK only
                 # nulls the claim; the delete releases the GPU or it stays BUSY for good.
                 await delete_task_row(db, self._hub, row)
-                # A disabled track's running task held its stage; nothing reads it now.
+                # A disabled track's stage goes even while the job still has live tasks (announced first).
                 released = await release_excluded_stage(db, track_id, hub=self._hub)
+                # Then, once no live task is left, the cancelled task's copy and the job's copies no task
+                # reads (the silent `/fail` and passthrough paths return before they would).
+                released += await release_if_settled(db, track_id)
                 await db.commit()
             unlink_staged_copies(released)
