@@ -44,6 +44,7 @@ class StatvfsHelper:
         self._timeout = timeout
         self._argv = argv or [*HELPER_ARGV, str(timeout)]
         self._proc: subprocess.Popen[bytes] | None = None
+        self._killed: list[subprocess.Popen[bytes]] = []
         self._lock = threading.Lock()
         self._stopped = False
 
@@ -56,8 +57,10 @@ class StatvfsHelper:
     def stop(self) -> None:
         """Kill the helper; queries return None until the next start().
 
-        Never waits behind a hung query: killing the process ends that query's
-        read with EOF, and the query then releases the helper's pipes itself.
+        Never waits behind a hung query: the query's read ends at EOF once the
+        process dies, or at its reply deadline if the process is stuck in
+        D-state and cannot die yet, and the query then releases the helper's
+        pipes itself.
         """
         self._stopped = True
         proc = self._proc
@@ -74,6 +77,10 @@ class StatvfsHelper:
         with self._lock:
             if not self._stopped:
                 self._running()
+            # stop() may have run during the spawn without taking the lock, so
+            # check again and drop whatever helper is left.
+            if self._stopped:
+                self._discard()
 
     def query(self, path: str) -> dict[str, float] | None:
         """Return the usage of *path*, or None if the helper cannot stat it or is stopped.
@@ -85,6 +92,7 @@ class StatvfsHelper:
         restarted here, only by ensure_running() or start().
         """
         with self._lock:
+            self._reap()
             if self._stopped:
                 return None
             if self._proc is None:
@@ -121,10 +129,15 @@ class StatvfsHelper:
             return
         proc.kill()
         # Close our pipe ends without waiting: a helper stuck in D-state dies
-        # only once its statvfs returns, and subprocess reaps it after that.
+        # only once its statvfs returns, so _reap() collects it later.
+        self._killed.append(proc)
         for pipe in _pipes(proc):
             with contextlib.suppress(OSError):
                 pipe.close()
+
+    def _reap(self) -> None:
+        """Collect the exit status of killed helpers that have died; the caller holds the lock."""
+        self._killed = [proc for proc in self._killed if proc.poll() is None]
 
 
 def _usage(path: str, reply: dict[str, Any]) -> dict[str, float] | None:
@@ -143,13 +156,16 @@ def _pipes(proc: subprocess.Popen[bytes]) -> tuple[IO[bytes], IO[bytes]]:
 def _read_line(fd: int, timeout: float) -> bytes:
     """Read one newline-terminated line from *fd* within *timeout* seconds.
 
-    Reads the raw fd so select() sees every byte the helper has written.
+    Reads the raw fd so poll() sees every byte the helper has written; poll()
+    takes any fd number, where select() is limited to fds below 1024.
     """
+    poller = select.poll()
+    poller.register(fd, select.POLLIN)
     deadline = time.monotonic() + timeout
     line = b""
     while not line.endswith(b"\n"):
         remaining = deadline - time.monotonic()
-        if remaining <= 0 or not select.select([fd], [], [], remaining)[0]:
+        if remaining <= 0 or not poller.poll(remaining * 1000):
             raise TimeoutError(f"statvfs helper gave no reply within {timeout}s")
         chunk = os.read(fd, 4096)
         if not chunk:

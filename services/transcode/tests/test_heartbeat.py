@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 import arm_transcode.heartbeat as hb
@@ -60,16 +61,22 @@ async def test_pump_sends_eta_pass_and_frame_rates_over_rest_and_ws(monkeypatch)
 
 
 class _FlakyApi:
-    """Fails the heartbeats whose index is in *failing*, records every attempt."""
+    """Fails the heartbeats whose index is in *failing* with *error*, records every attempt."""
 
-    def __init__(self, failing: set[int]) -> None:
+    def __init__(self, failing: set[int], error: Exception | None = None) -> None:
         self._failing = failing
+        self._error = error or httpx.ConnectError("backend unreachable")
         self.attempts = 0
 
     async def heartbeat(self, task_id: str, **kwargs: Any) -> None:
         self.attempts += 1
         if self.attempts - 1 in self._failing:
-            raise RuntimeError("backend unreachable")
+            raise self._error
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("PATCH", "http://backend/api/v1/transcoder/tasks/txt_1/heartbeat")
+    return httpx.HTTPStatusError(f"{status}", request=request, response=httpx.Response(status, request=request))
 
 
 async def _waits_of_rest_loop(api: _FlakyApi, beats: int) -> list[float]:
@@ -98,6 +105,22 @@ async def test_rest_loop_retries_a_failed_heartbeat_after_the_short_interval() -
         hb.REST_HEARTBEAT_INTERVAL_SECONDS,
         hb.REST_HEARTBEAT_INTERVAL_SECONDS,
     ]
+
+
+@pytest.mark.asyncio
+async def test_rest_loop_retries_a_5xx_reply_after_the_short_interval() -> None:
+    waits = await _waits_of_rest_loop(_FlakyApi(failing={0}, error=_status_error(503)), beats=2)
+    assert waits == [
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+        hb.REST_HEARTBEAT_RETRY_SECONDS,
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rest_loop_keeps_the_full_interval_after_a_4xx_reply() -> None:
+    waits = await _waits_of_rest_loop(_FlakyApi(failing={0, 1}, error=_status_error(409)), beats=2)
+    assert waits == [hb.REST_HEARTBEAT_INTERVAL_SECONDS] * 3
 
 
 def test_retry_interval_is_five_seconds() -> None:

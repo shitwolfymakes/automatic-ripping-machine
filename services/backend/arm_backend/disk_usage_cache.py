@@ -12,6 +12,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
+from collections.abc import Callable
 
 from arm_backend.statvfs_client import StatvfsHelper
 
@@ -29,12 +30,20 @@ _helper = StatvfsHelper(timeout=SUBPROCESS_TIMEOUT)
 
 def start_helper() -> None:
     """Start the statvfs helper process. Blocks for the spawn; run it off the event loop."""
-    _helper.start()
+    _spawn_logged(_helper.start)
 
 
 def ensure_helper() -> None:
     """Restart the statvfs helper if it died. Blocks for the spawn; run it off the event loop."""
-    _helper.ensure_running()
+    _spawn_logged(_helper.ensure_running)
+
+
+def _spawn_logged(spawn: Callable[[], None]) -> None:
+    """Run *spawn*; a failed spawn is logged, and the next refresh cycle tries again."""
+    try:
+        spawn()
+    except OSError as exc:
+        log.warning("could not start the statvfs helper (retrying next refresh cycle): %s", exc)
 
 
 def stop_helper() -> None:

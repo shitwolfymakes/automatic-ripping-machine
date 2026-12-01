@@ -1,5 +1,9 @@
+import os
+import resource
 import subprocess
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -187,19 +191,77 @@ def test_start_after_stop_runs_a_new_helper(tmp_path: Path, spawned: list[subpro
     helper.stop()
 
 
-def test_stop_during_a_query_kills_the_helper_and_leaves_its_pipes_to_the_query(
+def test_stop_during_a_query_ends_it_without_waiting_for_the_deadline(
     spawned: list[subprocess.Popen[bytes]],
 ) -> None:
-    helper = sc.StatvfsHelper(timeout=5, argv=_HANG)
+    helper = sc.StatvfsHelper(timeout=5, argv=_HANG)  # reply deadline 10 s
     helper.start()
-    with helper._lock:  # a query is in flight
-        helper.stop()
-        assert spawned[0].wait(timeout=5) is not None
-        assert helper._proc is spawned[0]
-    with pytest.raises(ConnectionError):
-        helper._ask(spawned[0], "/raw")  # the in-flight query's read ends with EOF
-    helper.stop()  # the lock is free again, so this releases the pipes
+    errors: list[BaseException] = []
+
+    def _query() -> None:
+        try:
+            helper.query("/raw")
+        except ConnectionError as exc:
+            errors.append(exc)
+
+    thread = threading.Thread(target=_query)
+    started = time.monotonic()
+    thread.start()
+    while not helper._lock.locked():
+        time.sleep(0.001)
+    helper.stop()  # cannot take the lock, so the query releases the helper itself
+    thread.join(timeout=10)
+    assert time.monotonic() - started < 5
+    assert len(errors) == 1
     assert helper._proc is None
+
+
+def test_a_stop_during_ensure_running_kills_the_helper_it_spawns(
+    monkeypatch: pytest.MonkeyPatch, spawned: list[subprocess.Popen[bytes]]
+) -> None:
+    helper = sc.StatvfsHelper(timeout=5)
+    helper.start()
+    helper._discard()
+    spawn = sc.subprocess.Popen
+
+    def _stopped_mid_spawn(*args: object, **kwargs: object) -> subprocess.Popen[bytes]:
+        helper.stop()
+        return spawn(*args, **kwargs)  # type: ignore[no-any-return]
+
+    monkeypatch.setattr(sc.subprocess, "Popen", _stopped_mid_spawn)
+    helper.ensure_running()
+    assert len(spawned) == 2
+    assert spawned[1].wait(timeout=5) is not None
+    assert helper._proc is None
+
+
+def test_the_next_query_reaps_killed_helpers(tmp_path: Path, spawned: list[subprocess.Popen[bytes]]) -> None:
+    helper = sc.StatvfsHelper(timeout=0.1, argv=_HANG)
+    helper.start()
+    with pytest.raises(TimeoutError):
+        helper.query("/raw")
+    os.waitid(os.P_PID, spawned[0].pid, os.WEXITED | os.WNOWAIT)  # dead, not yet reaped
+    assert spawned[0].returncode is None
+    with pytest.raises(ConnectionError):
+        helper.query("/raw")
+    assert spawned[0].returncode is not None
+    assert helper._killed == []
+
+
+def test_read_line_reads_a_descriptor_above_1024() -> None:
+    soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+    if hard != resource.RLIM_INFINITY and hard < 2048:
+        pytest.skip("cannot open a descriptor above 1024 here")
+    resource.setrlimit(resource.RLIMIT_NOFILE, (2048, hard))
+    read_end, write_end = os.pipe()
+    try:
+        os.dup2(read_end, 1500)
+        os.write(write_end, b'{"total": 1}\n')
+        assert sc._read_line(1500, 1) == b'{"total": 1}\n'
+    finally:
+        for fd in (read_end, write_end, 1500):
+            os.close(fd)
+        resource.setrlimit(resource.RLIMIT_NOFILE, (soft, hard))
 
 
 def test_a_malformed_reply_drops_the_helper(spawned: list[subprocess.Popen[bytes]]) -> None:

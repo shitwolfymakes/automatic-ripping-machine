@@ -133,3 +133,17 @@ def test_a_dead_helper_is_restarted_by_the_next_cycle_not_by_the_refresh(
     duc.refresh_path(str(tmp_path))
     assert len(real_helper) == 2
     assert duc.get_disk_usage(str(tmp_path)) is not None
+
+
+@pytest.mark.parametrize("spawn", ["start_helper", "ensure_helper"])
+def test_a_helper_that_cannot_be_spawned_is_logged_and_retried_next_cycle(
+    spawn: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def _no_spawn(*args: object, **kwargs: object) -> None:
+        raise BlockingIOError("Resource temporarily unavailable")
+
+    monkeypatch.setattr(sc.subprocess, "Popen", _no_spawn)
+    monkeypatch.setattr(duc, "_helper", sc.StatvfsHelper(timeout=duc.SUBPROCESS_TIMEOUT))
+    with caplog.at_level("WARNING", logger="arm_backend"):
+        getattr(duc, spawn)()  # must not raise
+    assert "could not start the statvfs helper" in caplog.text
