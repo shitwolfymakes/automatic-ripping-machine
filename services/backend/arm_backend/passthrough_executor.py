@@ -31,6 +31,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings
 from arm_backend.log_safely import log_safely
+from arm_backend.task_cancel import cancel_requested
 from arm_backend.transcode_task_events import (
     announce_completed,
     announce_failed,
@@ -344,7 +345,8 @@ class _PassthroughRun:
             logger.exception("passthrough progress publisher failed task_id=%s", self._task_id)
 
     async def _finish(self, size: int | None, error: str | None) -> bool:
-        """Write the terminal state and its events, commit, and return whether the task succeeded."""
+        """Write the terminal state and its events, commit, and return whether the task succeeded. A failure
+        `cancel_running` caused is recorded without events or a settle (`task_cancel.cancel_requested`)."""
         fresh_task = await self._refetch_task()
         await self._reload_application()
         if fresh_task is None:
@@ -354,6 +356,13 @@ class _PassthroughRun:
         # The last progress the copy wrote, before the terminal state sets 100.
         previous_pct = fresh_task.progress_pct
         event_type, payload_extra = await self._record_terminal(fresh_task, size, error)
+        if error is not None and cancel_requested(self._task_id):
+            # Stopped by cancel_running, whose delete settles and announces the application; the source stays.
+            await self._db.commit()
+            logger.info(
+                "passthrough task_id=%s stopped by its cancel; the cancel settles its application", self._task_id
+            )
+            return False
         await self._announce_terminal(event_type, payload_extra)
         outcome = await self._settle_application()
         restaged = await self._keep_raw_for_late_reader(error)

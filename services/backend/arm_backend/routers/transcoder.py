@@ -42,6 +42,7 @@ from arm_backend.routers._deps import get_hub, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
 from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.task_cancel import cancel_requested
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -394,6 +395,13 @@ async def fail(
     task.last_error = req.last_error
     await release_gpu_for_task(db, task.id)
     await db.flush()
+    if cancel_requested(task.id):
+        # The transcoder honoured a cancel: FAILED tells cancel_running to skip the docker-stop, and its
+        # delete settles and announces the application. Nothing here announces a failure.
+        await db.commit()
+        await db.refresh(task)
+        logger.info("transcode task_id=%s stopped by its cancel; the cancel settles its application", task.id)
+        return task
 
     application = (
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))

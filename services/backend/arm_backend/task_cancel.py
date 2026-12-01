@@ -3,11 +3,17 @@
 `DELETE /api/transcodes/{id}`, `TranscodeDispatcher.cancel_running` and the exclude hook
 (`early_staging.stage_selection_change`) all delete a task through `delete_task_row`, which settles the
 task's application at once: a deliberate cancel never ends as the orphan sweep's FAILED husk, which stays
-for genuine crashes."""
+for genuine crashes.
+
+While `cancel_running` cancels a running task it holds the task in `cancelling`. A failure the cancel
+itself causes (the transcoder's `/fail`, the passthrough's stopped copy) checks `cancel_requested` and records
+the task FAILED silently, leaving the settle and its announcement to the cancel's delete."""
 
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING
 
@@ -29,6 +35,26 @@ _DELETED_ON_EXCLUDE = (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.FAILED)
 # Applications a cancel never settles: a parked one has no tasks yet, and CANCELLED is final.
 _NOT_SETTLED = (SessionApplicationStatus.WAITING_IDENTIFY, SessionApplicationStatus.CANCELLED)
 _CANCELLED_EVENT = "session.cancelled"
+
+# Running tasks `cancel_running` is cancelling now. Process-local: the backend runs as a single replica
+# (see `passthrough_executor.IN_PROCESS_CLAIMANT`), so every `/fail` and passthrough sees the same set.
+_cancel_requested: set[str] = set()
+
+
+@contextmanager
+def cancelling(task_id: str) -> Iterator[None]:
+    """Hold `task_id` as being cancelled for the duration of the block, so the failure the cancel causes is
+    recorded silently (`cancel_requested`)."""
+    _cancel_requested.add(task_id)
+    try:
+        yield
+    finally:
+        _cancel_requested.discard(task_id)
+
+
+def cancel_requested(task_id: str) -> bool:
+    """Whether `cancel_running` is cancelling `task_id` now: its failure is the cancel's, not a fault."""
+    return task_id in _cancel_requested
 
 
 async def _application(db: AsyncSession, application_id: str) -> SessionApplication | None:

@@ -701,6 +701,52 @@ async def test_cancel_stops_an_in_flight_copy_and_keeps_the_raw_source(tmp_path:
     assert mod.request_cancel("txt_1") is False  # unregistered once the move ends
 
 
+async def test_a_passthrough_stopped_by_the_dispatchers_cancel_announces_no_failure(
+    tmp_path: Path, monkeypatch: Any, job_log: LineCapture
+) -> None:
+    """While `cancel_running` holds the task (`task_cancel.cancelling`), the stopped copy records FAILED
+    silently: no `task.failed`, no settle (the application stays RUNNING) and no job-log failure. The
+    cancel's delete then settles the application to CANCELLED."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    hub, sent = _hub_with_recorder()
+    task = db.rows["transcode_tasks"][0]
+
+    import arm_backend.passthrough_executor as mod
+    from arm_backend.task_cancel import cancelling, delete_task_row
+    from arm_common import fileops
+
+    def _exdev(a: object, b: object) -> None:
+        raise OSError(18, "Invalid cross-device link")
+
+    monkeypatch.setattr(fileops.os, "link", _exdev)
+    real_transcode_none = mod.transcode_none
+
+    def _cancel_then_move(input_path: Path, output_path: Path, **kwargs: Any) -> PlaceResult:
+        assert mod.request_cancel("txt_1") is True
+        return real_transcode_none(input_path, output_path, **kwargs)
+
+    monkeypatch.setattr(mod, "transcode_none", _cancel_then_move)
+    with cancelling("txt_1"):
+        ok = await execute_passthrough_task(db, task, hub, _settings(MEDIA_ROOT=str(tmp_path / "media")))
+
+        assert ok is False and task.status == TranscodeTaskStatus.FAILED and task.last_error == "cancelled"
+        assert raw.read_bytes() == b"data"
+        application = db.rows["session_applications"][0]
+        assert application.status == SessionApplicationStatus.RUNNING
+        types = [e["event_type"] for e in sent]
+        assert "task.failed" not in types and not [
+            t for t in types if t.startswith("session.") and t != "session.started"
+        ]
+        assert job_log.lines(event="transcode.failed") == []
+
+        await delete_task_row(db, hub, task)  # what cancel_running's tail does
+    assert application.status == SessionApplicationStatus.CANCELLED
+    assert [e["event_type"] for e in sent][-2:] == ["task.deleted", "session.cancelled"]
+
+
 async def test_copy_publishes_progress_while_it_runs(tmp_path: Path, monkeypatch: Any) -> None:
     """A long cross-mount copy heartbeats progress_pct onto the row and
     publishes transcode.progress, instead of sitting at 0 % until it ends."""
