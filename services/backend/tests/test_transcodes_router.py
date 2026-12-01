@@ -200,13 +200,15 @@ def test_delete_terminal_emits_with_job_id(signing_key: bytes) -> None:
             id="sap_1",
             session_id="ses_1",
             job_id="job_01JZXR7K3M5Q8N4VWA0000000C",
-            status=SessionApplicationStatus.QUEUED,
+            status=SessionApplicationStatus.DONE,
         )
     ]
     with TestClient(app) as client:
         r = client.delete("/api/transcodes/txt_done", headers=_auth(token))
     assert r.status_code == 204
-    assert [e["event_type"] for e in hub.events] == ["task.deleted", "session.cancelled"]
+    # Deleting a finished task clears history: the application's DONE stands, and nothing is announced again.
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.DONE
+    assert [e["event_type"] for e in hub.events] == ["task.deleted"]
     evt = hub.events[0]
     assert evt["payload"] == {"task_id": "txt_done", "session_application_id": "sap_1"}
     assert evt["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000000C"
@@ -231,6 +233,27 @@ def test_deleting_the_last_task_cancels_its_application_not_a_failed_husk(signin
     assert application.completed_at is not None
     assert hub.events[-1]["event_type"] == "session.cancelled"
     assert hub.events[-1]["payload"]["status"] == "cancelled"
+
+
+def test_deleting_the_done_task_of_a_partial_application_keeps_its_outcome(signing_key: bytes) -> None:
+    """Only the FAILED task is left, but the partial outcome was already announced: the delete must not turn it
+    into FAILED and announce a failure."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, hub=hub)
+    application = SessionApplication(
+        id="sap_1", session_id="ses_1", job_id="job_1", status=SessionApplicationStatus.DONE_PARTIAL
+    )
+    db.rows["session_applications"] = [application]
+    db.rows["transcode_tasks"] = [
+        _task("txt_done", status=TranscodeTaskStatus.DONE),
+        _task("txt_failed", status=TranscodeTaskStatus.FAILED),
+    ]
+    with TestClient(app) as client:
+        r = client.delete("/api/transcodes/txt_done", headers=_auth(token))
+    assert r.status_code == 204
+    assert application.status == SessionApplicationStatus.DONE_PARTIAL
+    assert [e["event_type"] for e in hub.events] == ["task.deleted"]
 
 
 def test_deleting_one_of_two_tasks_leaves_the_application_running(signing_key: bytes) -> None:

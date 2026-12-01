@@ -66,11 +66,13 @@ async def _application(db: AsyncSession, application_id: str) -> SessionApplicat
 async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
     """Delete a task that is not running: release a GPU it holds (a QUEUED task claims one at spawn, before
     its transcoder's /claim, and the FK only nulls the claim), delete the row, announce `task.deleted` and
-    settle the task's application (`settle_after_cancel`).
+    settle the task's application (`settle_after_cancel`). A DONE task is not settled again: its completion
+    already settled the application, and that outcome stands.
 
     Joins the caller's transaction."""
     application = await _application(db, task.session_application_id)
     task_id, track_id, application_id = task.id, task.source_track_id, task.session_application_id
+    was_done = task.status == TranscodeTaskStatus.DONE
     await release_gpu_for_task(db, task_id)
     await db.delete(task)
     if hub is not None:
@@ -83,7 +85,8 @@ async def delete_task_row(db: AsyncSession, hub: WSHub | None, task: TranscodeTa
             session=db,
         )
     await db.flush()
-    await settle_after_cancel(db, hub, application_id)
+    if not was_done:
+        await settle_after_cancel(db, hub, application_id)
 
 
 async def settle_after_cancel(db: AsyncSession, hub: WSHub | None, application_id: str) -> None:
