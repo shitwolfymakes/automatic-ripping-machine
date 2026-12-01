@@ -38,6 +38,7 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC, transcode_progress_topic
 from arm_backend.staging import has_other_unfinished_task, release_if_settled, stage_for_track, unlink_staged_copies
 from arm_common import (
     SessionApplication,
@@ -75,6 +76,11 @@ IN_PROCESS_CLAIMANT = "backend-inprocess"
 # next chunk.
 _cancel_events: dict[str, threading.Event] = {}
 
+# The event names of a move's job-log lines (`log_safely`) and its progress publish.
+_STARTED_EVENT = "transcode.started"
+_PROGRESS_EVENT = "transcode.progress"
+_COMPLETED_EVENT = "transcode.completed"
+_FAILED_EVENT = "transcode.failed"
 
 # How often a running copy's progress is written to the task row (the
 # durable surface the Transcoder page reads) and published over WS.
@@ -177,7 +183,7 @@ class _PassthroughRun:
             # move so the tick's FOR UPDATE row locks aren't held across
             # blocking I/O (see docstring).
             await self._db.commit()
-            await log_safely("transcode.started", announce_started(self._db, self._task))
+            await log_safely(_STARTED_EVENT, announce_started(self._db, self._task))
 
             size, error = await self._move_or_reject()
 
@@ -245,7 +251,7 @@ class _PassthroughRun:
             self._application.status = SessionApplicationStatus.RUNNING
             await self._db.flush()
             await self._hub.emit(
-                topic="transcode.events",
+                topic=TRANSCODE_EVENTS_TOPIC,
                 event_type="session.started",
                 payload={
                     "session_application_id": self._application.id,
@@ -259,7 +265,7 @@ class _PassthroughRun:
     async def _announce_task_started(self) -> None:
         """Emit task.started for the claimed task."""
         await self._hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type="task.started",
             payload={
                 "task_id": self._task_id,
@@ -320,7 +326,7 @@ class _PassthroughRun:
 
     async def _report_progress(self, previous_pct: int, current_pct: int) -> None:
         """Log the quarter a copy's progress write crossed, if any."""
-        await log_safely("transcode.progress", announce_progress(self._db, self._task, previous_pct, current_pct))
+        await log_safely(_PROGRESS_EVENT, announce_progress(self._db, self._task, previous_pct, current_pct))
 
     async def _stop_publisher(self, publisher: asyncio.Future[None], stop: asyncio.Event) -> None:
         """Stop the progress publisher and wait for it, logging rather than raising its failure."""
@@ -397,12 +403,10 @@ class _PassthroughRun:
         """Log the committed terminal state: the last progress quarter and `transcode.completed`, or
         `transcode.failed`. The copy's progress writes cap at 99 %, so completion reports the 100 % mark."""
         if error is None:
-            await log_safely("transcode.progress", announce_progress(self._db, task, previous_pct, 100))
-            await log_safely(
-                "transcode.completed", announce_completed(self._db, task, self._task_output_path or "", size)
-            )
+            await log_safely(_PROGRESS_EVENT, announce_progress(self._db, task, previous_pct, 100))
+            await log_safely(_COMPLETED_EVENT, announce_completed(self._db, task, self._task_output_path or "", size))
         else:
-            await log_safely("transcode.failed", announce_failed(self._db, task, error))
+            await log_safely(_FAILED_EVENT, announce_failed(self._db, task, error))
 
     async def _refetch_task(self) -> TranscodeTask | None:
         """Re-select the task row, None when a concurrent cancel deleted it."""
@@ -456,7 +460,7 @@ class _PassthroughRun:
     async def _announce_terminal(self, event_type: str, payload_extra: dict[str, Any]) -> None:
         """Emit the task's terminal event."""
         await self._hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type=event_type,
             payload={
                 "task_id": self._task_id,
@@ -561,8 +565,8 @@ async def _publish_progress(
         await report(previous_pct, pct)
         try:
             await hub.emit(
-                topic=f"transcode.progress.{task_id}",
-                event_type="transcode.progress",
+                topic=transcode_progress_topic(task_id),
+                event_type=_PROGRESS_EVENT,
                 payload={"task_id": task_id, "progress_pct": pct, "eta_seconds": eta, "current_pass": None},
                 persist=False,
                 job_id=job_id,
