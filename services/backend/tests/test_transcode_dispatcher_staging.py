@@ -196,6 +196,30 @@ async def test_passthrough_waits_for_its_stage_to_finish(tmp_path: Path, stage_s
     assert raw.exists()
 
 
+async def test_a_passthrough_held_by_a_failed_stage_is_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S7 stays strict: a FAILED stage holds the passthrough (raw is not used), but the hold is visible, once
+    per task however many passes find it."""
+    db, raw = _passthrough_db(tmp_path)
+    stage = _stage(StageStatus.FAILED)
+    stage.last_error = "OSError: [Errno 28] No space left on device"
+    db.rows["track_stages"] = [stage]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
+        for _ in range(3):
+            await disp.spawn_pending(db)
+
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+    assert raw.exists()
+    held = [r.getMessage() for r in caplog.records if "held: the stage of" in r.getMessage()]
+    assert held == [
+        "task_id=txt_1 held: the stage of track_id=trk_1 failed (OSError: [Errno 28] No space left on device); "
+        "retry the stage to run it"
+    ]
+
+
 @pytest.mark.parametrize("stage_status", [None, StageStatus.STAGED])
 async def test_passthrough_runs_once_staged_or_without_a_stage(
     tmp_path: Path, stage_status: StageStatus | None
