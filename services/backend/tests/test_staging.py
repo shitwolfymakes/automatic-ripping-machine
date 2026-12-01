@@ -11,12 +11,13 @@ from sqlmodel import select
 from arm_backend.staging import (
     dest_path_for,
     ensure_stage_rows,
+    release_excluded_stage,
     release_if_settled,
     stage_for_track,
     stage_payload,
     unlink_staged_copies,
 )
-from arm_common import StageStatus, TrackKind, TrackStage, TranscodeTask, TranscodeTaskStatus
+from arm_common import StageStatus, Track, TrackKind, TrackStage, TranscodeTask, TranscodeTaskStatus
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
 
 
@@ -230,6 +231,78 @@ async def test_a_rolled_back_release_keeps_the_row(env: Env) -> None:
     async with env.factory() as db:
         assert await release_if_settled(db, "trk_a") != []
         await db.rollback()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def _exclude(env: Env, track_id: str = "trk_a") -> None:
+    async with env.factory() as db:
+        track = await db.get(Track, track_id)
+        assert track is not None
+        track.excluded = True
+        await db.commit()
+
+
+async def _release_excluded(env: Env, track_id: str = "trk_a") -> list[Path]:
+    async with env.factory() as db:
+        released = await release_excluded_stage(db, track_id)
+        await db.commit()
+    unlink_staged_copies(released)
+    return released
+
+
+@pytest.mark.parametrize("settled", [TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED])
+async def test_excluding_a_staged_track_releases_its_stage(env: Env, settled: TranscodeTaskStatus) -> None:
+    staged = await _seed_staged_with_tasks(env, [settled])
+    await _exclude(env)
+    assert await _release_excluded(env) == [staged]
+    assert await _stage_rows(env) == []
+    assert not staged.exists()
+
+
+@pytest.mark.parametrize("live", [TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS])
+async def test_an_excluded_track_with_a_live_task_keeps_its_stage(env: Env, live: TranscodeTaskStatus) -> None:
+    staged = await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE, live])
+    await _exclude(env)
+    assert await _release_excluded(env) == []
+    assert staged.exists()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def test_a_rolled_back_exclude_keeps_the_staged_file(env: Env) -> None:
+    staged = await _seed_staged_with_tasks(env, [])
+    await _exclude(env)
+    async with env.factory() as db:
+        assert await release_excluded_stage(db, "trk_a") == [staged]
+        await db.rollback()
+    assert staged.exists()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def test_a_track_still_enabled_keeps_its_stage(env: Env) -> None:
+    staged = await _seed_staged_with_tasks(env, [])
+    assert await _release_excluded(env) == []
+    assert staged.exists()
+
+
+async def test_releasing_an_unknown_or_unstaged_track_does_nothing(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        await db.commit()
+    assert await _release_excluded(env, "trk_none") == []
+    assert await _release_excluded(env) == []
+
+
+async def test_an_excluded_track_mid_copy_keeps_its_stage(env: Env) -> None:
+    """The stager owns a COPYING row; deleting it under the copy would leave its file behind."""
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        await add_stage(env, db, track, status=StageStatus.COPYING)
+        await db.commit()
+    assert await _release_excluded(env) == []
     assert len(await _stage_rows(env)) == 1
 
 
