@@ -596,9 +596,9 @@ def _stub_boot_except_ripper_and_crash_sweep(
         "_start_notifications",
         "_start_log_tailer",
         "_start_drive_scanner",
-        "_start_disk_refresher",
     ):
         monkeypatch.setattr(services, name, _noop)
+    monkeypatch.setattr(services, "_start_disk_refresher", _async_zero)
     monkeypatch.setattr(services, "_load_handbrake_schema_store", _async_zero)
     monkeypatch.setattr(services, "_build_transcode_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(services, "_start_gpu_probe_runner", lambda: runner)
@@ -627,3 +627,28 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The statvfs helper must be spawned before staging writes can hold open NFS files."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[str] = []
+
+    async def _no_rippers() -> dict[str, datetime | None]:
+        return {}
+
+    async def _start_disk_refresher() -> None:
+        events.append("disk refresher")
+
+    async def _no_crash_sweep(*_a: object) -> int:
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _no_rippers)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _no_crash_sweep)
+    monkeypatch.setattr(services, "_start_disk_refresher", _start_disk_refresher)
+    monkeypatch.setattr(services, "_start_transcode_dispatcher", lambda: events.append("transcode dispatcher"))
+
+    await services.start()
+
+    assert events == ["disk refresher", "transcode dispatcher"]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+import httpx
 import pytest
 
 import arm_transcode.heartbeat as hb
@@ -57,3 +58,97 @@ async def test_pump_sends_eta_pass_and_frame_rates_over_rest_and_ws(monkeypatch)
         "fps": 45.67,
         "avg_fps": 23.45,
     }
+
+
+class _FlakyApi:
+    """Fails the heartbeats whose index is in *failing* with *error*, records every attempt."""
+
+    def __init__(self, failing: set[int], error: Exception | None = None) -> None:
+        self._failing = failing
+        self._error = error or httpx.ConnectError("backend unreachable")
+        self.attempts = 0
+
+    async def heartbeat(self, task_id: str, **kwargs: Any) -> None:
+        self.attempts += 1
+        if self.attempts - 1 in self._failing:
+            raise self._error
+
+
+def _status_error(status: int) -> httpx.HTTPStatusError:
+    request = httpx.Request("PATCH", "http://backend/api/v1/transcoder/tasks/txt_1/heartbeat")
+    return httpx.HTTPStatusError(f"{status}", request=request, response=httpx.Response(status, request=request))
+
+
+async def _waits_of_rest_loop(api: _FlakyApi, beats: int) -> list[float]:
+    """Run the REST loop for *beats* heartbeats on fake time; return each wait it asked for."""
+    pump = HeartbeatPump(api=api, ws=_FakeWs(), task_id="txt_1", state=ProgressState())  # type: ignore[arg-type]
+    waits: list[float] = []
+
+    async def _stopped_within(seconds: float) -> bool:
+        waits.append(seconds)
+        return len(waits) > beats
+
+    pump._stopped_within = _stopped_within  # type: ignore[method-assign]
+    await pump._rest_loop()
+    return waits
+
+
+@pytest.mark.asyncio
+async def test_rest_loop_retries_a_failed_heartbeat_after_the_short_interval() -> None:
+    api = _FlakyApi(failing={0, 1})
+    waits = await _waits_of_rest_loop(api, beats=4)
+    assert api.attempts == 4
+    assert waits == [
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+        hb.REST_HEARTBEAT_RETRY_SECONDS,
+        hb.REST_HEARTBEAT_RETRY_SECONDS,
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rest_loop_retries_a_5xx_reply_after_the_short_interval() -> None:
+    waits = await _waits_of_rest_loop(_FlakyApi(failing={0}, error=_status_error(503)), beats=2)
+    assert waits == [
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+        hb.REST_HEARTBEAT_RETRY_SECONDS,
+        hb.REST_HEARTBEAT_INTERVAL_SECONDS,
+    ]
+
+
+@pytest.mark.asyncio
+async def test_rest_loop_keeps_the_full_interval_after_a_4xx_reply() -> None:
+    waits = await _waits_of_rest_loop(_FlakyApi(failing={0, 1}, error=_status_error(409)), beats=2)
+    assert waits == [hb.REST_HEARTBEAT_INTERVAL_SECONDS] * 3
+
+
+def test_retry_interval_is_five_seconds() -> None:
+    assert hb.REST_HEARTBEAT_RETRY_SECONDS == 5.0
+
+
+@pytest.mark.asyncio
+async def test_stopped_within_reports_a_stop_before_the_timeout() -> None:
+    pump = HeartbeatPump(api=_FakeApi(), ws=_FakeWs(), task_id="txt_1", state=ProgressState())  # type: ignore[arg-type]
+    assert await pump._stopped_within(0) is False
+    pump._stop.set()
+    assert await pump._stopped_within(30) is True
+
+
+@pytest.mark.asyncio
+async def test_ws_loop_publishes_only_when_the_percentage_changes() -> None:
+    ws = _FakeWs()
+    state = ProgressState(pct=10)
+    pump = HeartbeatPump(api=_FakeApi(), ws=ws, task_id="txt_1", state=state)  # type: ignore[arg-type]
+    ticks = 0
+
+    async def _stopped_within(seconds: float) -> bool:
+        nonlocal ticks
+        ticks += 1
+        if ticks == 3:
+            state.pct = 20
+        return ticks > 4
+
+    pump._stopped_within = _stopped_within  # type: ignore[method-assign]
+    await pump._ws_loop()
+    assert [p["payload"]["progress_pct"] for p in ws.published] == [10, 20]
