@@ -1,7 +1,7 @@
-"""The stager: copies ripped tracks from /raw into staging, one at a time.
+"""The stager: copies ripped tracks from /raw into staging, up to `config.max_parallel_stages` at once.
 
-A `TrackStager` worker runs in the backend. It claims a PENDING `track_stages`
-row whose track finished ripping, places the file (a hard link when raw and
+A `TrackStager` worker runs in the backend. It claims PENDING `track_stages`
+rows whose tracks finished ripping, places each file (a hard link when raw and
 staging share a mount, else a resumable checkpointed copy whose size and the
 source's stamp are checked before the rename), and commits STAGED. Every disk
 write is behind a checkpoint the database has seen, so a crash resumes instead
@@ -33,6 +33,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
 from arm_backend.staging import emit_stage_event, staged_path_for_source
+from arm_backend.transcode_queue import max_parallel_stages
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
     INPROGRESS_SUFFIX,
@@ -104,13 +105,15 @@ def error_text(exc: BaseException) -> str:
 
 
 def stage_claim_order() -> list[ColumnElement[Any]]:
-    """`ORDER BY` terms for claiming: jobs by their earliest stage row, then within a job resumes first, then disc order."""
+    """`ORDER BY` terms for claiming: jobs by their earliest stage row (stages already done included), the job
+    id so two jobs with the same earliest row stay apart, then within a job resumes first, then disc order."""
     sibling = aliased(TrackStage)
     job_first_created = (
         select(func.min(col(sibling.created_at))).where(col(sibling.job_id) == col(TrackStage.job_id)).scalar_subquery()
     )
     return [
         job_first_created,
+        col(TrackStage.job_id).asc(),
         case((col(TrackStage.bytes_durable) > 0, 0), else_=1),
         col(Track.index).asc(),
         col(TrackStage.id).asc(),
@@ -610,7 +613,7 @@ class _StageRun:
 
 
 class TrackStager:
-    """First-in-first-out worker that stages ripped tracks, one at a time."""
+    """Worker that stages ripped tracks in claim order, running up to `max_parallel_stages` copies at once."""
 
     def __init__(
         self,
@@ -631,6 +634,8 @@ class TrackStager:
         # Set once by `stop`: every copy reads it beside its own run's cancel.
         self._shutdown = threading.Event()
         self._runs: dict[str, _StageRun] = {}
+        # The tasks running `_runs`, held so none is garbage-collected mid-copy.
+        self._tasks: set[asyncio.Task[None]] = set()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
 
@@ -639,12 +644,14 @@ class TrackStager:
         self._wake.set()
 
     async def run(self) -> None:
-        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` when idle."""
+        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` when idle. On stop, waits for the
+        running copies to settle."""
         self._running = True
         try:
             while not self._stop.is_set():
                 if not await self._work_once():
                     await self._idle()
+            await asyncio.gather(*self._tasks)
         finally:
             self._exited.set()
 
@@ -661,29 +668,49 @@ class TrackStager:
             await asyncio.wait_for(self._wake.wait(), IDLE_POLL_SECONDS)
 
     async def _work_once(self) -> bool:
-        """Stage one track. False when there was nothing to do (or the pass failed)."""
+        """Start a run for each free slot, then wait for a run to end or a wake. False when no copy is
+        running (or the pass failed)."""
         self._wake.clear()
         try:
             await self._requeue_unsettled()
-            stage_id = await self._claim()
-            if stage_id is None:
-                return False
-            await self._run_stage(stage_id)
+            await self._fill_slots()
         except Exception:
             logger.exception("stager pass failed")
             return False
+        if not self._runs:
+            return False
+        await self._wake.wait()
         return True
 
-    async def _run_stage(self, stage_id: str) -> None:
+    async def _fill_slots(self) -> None:
+        """Claim while fewer than `max_parallel_stages` copies run. A lowered limit lets the running copies
+        finish; no new one starts until the count is under it."""
+        async with self._db_factory() as db:
+            limit = await max_parallel_stages(db)
+        while len(self._runs) < limit and not self._stop.is_set():
+            stage_id = await self._claim()
+            if stage_id is None:
+                return
+            self._start_run(stage_id)
+
+    def _start_run(self, stage_id: str) -> None:
         run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._shutdown, self._clock)
         self._runs[stage_id] = run
+        task = asyncio.ensure_future(self._run_stage(run))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _run_stage(self, run: _StageRun) -> None:
+        """Run one stage; an error before its outcome was written leaves it for `_requeue_unsettled`. When it
+        ends, its slot frees and the worker wakes to fill it."""
         try:
             await run.run()
         except Exception:
-            self._unsettled.add(stage_id)
-            raise
+            logger.exception("stage run failed stage_id=%s", run.stage_id)
+            self._unsettled.add(run.stage_id)
         finally:
-            self._runs.pop(stage_id, None)
+            self._runs.pop(run.stage_id, None)
+            self.wake()
 
     async def _requeue_unsettled(self) -> None:
         """Put stages whose run failed to record an outcome back in the queue (or fail them once their

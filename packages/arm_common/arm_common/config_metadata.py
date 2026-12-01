@@ -480,6 +480,15 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         setup_step="transcoding",
         setup_order=2,
     ),
+    ConfigFieldMeta(
+        key="max_parallel_stages",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel stage copies",
+        help="Stage copies run at once. Only helps when the link to staging is faster than a single copy; on a shared slow link it delays the first encode.",
+        type="int",
+        editable=True,
+    ),
     # Drive-lifecycle scanner tunables — exposed while the
     # cadence is being dialled in on real hardware.
     ConfigFieldMeta(
