@@ -3,7 +3,8 @@
 Every finished track is staged while the stager runs, except a disabled (excluded) one. No session, route
 or auto-apply decides it, and a job held for review stages too: identity edits never change which file a
 track is. A track disabled after it was staged has its stage released; one enabled again after it finished
-is staged again. A session's fan-out later finds the row already there."""
+is staged again. Every writer of `excluded` goes through the identity resolver, and `resolve_job` hands the
+tracks it flipped to `stage_selection_change`. A session's fan-out later finds the row already there."""
 
 from __future__ import annotations
 
@@ -12,7 +13,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import Session, SessionTransaction
 from sqlmodel import col, select
 
 from arm_backend.config import settings
@@ -24,7 +27,7 @@ from arm_common import Job, Track, TrackStage, TrackStatus
 logger = logging.getLogger("arm_backend.early_staging")
 
 
-async def _queue_stages(db: AsyncSession, hub: WSHub, tracks: Sequence[Track]) -> list[TrackStage]:
+async def _queue_stages(db: AsyncSession, hub: WSHub | None, tracks: Sequence[Track]) -> list[TrackStage]:
     """Queue a stage row for each enabled track that has none, while the stager runs; returns the new rows.
 
     Flushes; does not commit."""
@@ -50,7 +53,7 @@ async def stage_finished_track(db: AsyncSession, hub: WSHub, track: Track) -> No
 
 
 @dataclass(frozen=True)
-class SelectionStaging:
+class _SelectionStaging:
     """What a change to tracks' `excluded` did to their stages, to finish once the change committed."""
 
     released: list[Path]
@@ -63,13 +66,40 @@ class SelectionStaging:
             wake_active_stager()
 
 
-async def stage_selection_change(db: AsyncSession, hub: WSHub, tracks: Sequence[Track]) -> SelectionStaging:
-    """Follow tracks whose `excluded` just flipped: release each disabled track's stage, and stage each
-    enabled track that has finished ripping (one still ripping is staged when it finishes).
+# `Session.info` key for the selection changes a transaction made, finished by `_finish_after_commit`.
+_PENDING_KEY = "arm_backend.early_staging.pending"
 
-    Joins the caller's transaction; the caller commits, then calls `after_commit` on the result."""
+
+@event.listens_for(Session, "after_commit")
+def _finish_after_commit(session: Session) -> None:
+    """The transaction committed: remove the copies it released and wake the stager for what it queued. A
+    savepoint's commit waits for the outer one."""
+    if session.in_nested_transaction():
+        return
+    for staging in session.info.pop(_PENDING_KEY, []):
+        staging.after_commit()
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _forget_after_transaction(session: Session, transaction: SessionTransaction) -> None:
+    """The transaction ended without a commit (rolled back or closed): its released rows are back, so their
+    copies stay. After a commit `_finish_after_commit` has already taken them."""
+    if not transaction.nested:
+        session.info.pop(_PENDING_KEY, None)
+
+
+async def stage_selection_change(db: AsyncSession, tracks: Sequence[Track], *, hub: WSHub | None = None) -> None:
+    """Follow tracks whose `excluded` just flipped: release each disabled track's stage, and stage each
+    enabled track that has finished ripping (one still ripping is staged when it finishes); `hub` announces
+    the queued rows.
+
+    Joins the caller's transaction. Once it commits, the released copies are removed and the stager is
+    woken; a rollback keeps the copies."""
+    if not tracks:
+        return
     released: list[Path] = []
     for track in tracks:
         released.extend(await release_excluded_stage(db, track.id))
     queued = await _queue_stages(db, hub, [t for t in tracks if t.status == TrackStatus.DONE])
-    return SelectionStaging(released=released, queued=bool(queued))
+    if released or queued:
+        db.sync_session.info.setdefault(_PENDING_KEY, []).append(_SelectionStaging(released, bool(queued)))

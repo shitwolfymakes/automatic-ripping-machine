@@ -10,7 +10,7 @@ import pytest
 from sqlmodel import select
 
 from arm_backend import early_staging
-from arm_backend.early_staging import SelectionStaging, stage_finished_track, stage_selection_change
+from arm_backend.early_staging import stage_finished_track, stage_selection_change
 from arm_common import Config, JobStatus, StageStatus, TrackStage, TrackStatus, TranscodeTask, TranscodeTaskStatus
 from arm_common.models import Job, Track
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
@@ -140,26 +140,58 @@ async def _seed_staged(env: Env, track_id: str = "trk_a") -> Path:
     return staged
 
 
-async def _change(env: Env, track_ids: list[str], *, excluded: bool) -> SelectionStaging:
+async def _change(env: Env, track_ids: list[str], *, excluded: bool) -> None:
     async with env.factory() as db:
         tracks = [t for tid in track_ids if (t := await db.get(Track, tid)) is not None]
         for track in tracks:
             track.excluded = excluded
         await db.flush()
-        changes = await stage_selection_change(db, env.hub, tracks)  # type: ignore[arg-type]
+        await stage_selection_change(db, tracks, hub=env.hub)  # type: ignore[arg-type]
         await db.commit()
-    changes.after_commit()
-    return changes
 
 
 @pytest.mark.usefixtures("running")
-async def test_excluding_a_staged_track_releases_its_stage_after_the_commit(env: Env, woken: list[int]) -> None:
+async def test_excluding_a_staged_track_releases_its_stage_once_the_change_commits(env: Env, woken: list[int]) -> None:
     staged = await _seed_staged(env)
-    changes = await _change(env, ["trk_a"], excluded=True)
-    assert changes == SelectionStaging(released=[staged], queued=False)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        assert staged.exists()  # not before the commit
+        await db.commit()
     assert await _rows(env) == []
     assert not staged.exists()
     assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_rolled_back_selection_change_keeps_the_staged_file(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        await db.rollback()
+        await db.commit()  # the rolled-back release does not run on a later commit
+    assert staged.exists()
+    assert len(await _rows(env)) == 1
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_savepoint_ending_keeps_the_release_for_the_outer_commit(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        async with db.begin_nested():
+            pass
+        assert staged.exists()
+        await db.commit()
+    assert not staged.exists()
 
 
 @pytest.mark.usefixtures("running")
@@ -170,10 +202,10 @@ async def test_enabling_a_finished_track_stages_it_again(env: Env, woken: list[i
         await add_track(env, db)
         await add_track(env, db, "trk_b", status=TrackStatus.IN_PROGRESS, index=2)
         await db.commit()
-    changes = await _change(env, ["trk_a", "trk_b"], excluded=False)
-    assert changes == SelectionStaging(released=[], queued=True)
+    await _change(env, ["trk_a", "trk_b"], excluded=False)
     assert [r.track_id for r in await _rows(env)] == ["trk_a"]
     assert woken == [1]
+    assert env.hub.types() == ["stage.queued"]
 
 
 async def test_enabling_a_track_while_the_stager_is_stopped_stages_nothing(
@@ -185,8 +217,16 @@ async def test_enabling_a_track_while_the_stager_is_stopped_stages_nothing(
         await add_job(db)
         await add_track(env, db)
         await db.commit()
-    assert await _change(env, ["trk_a"], excluded=False) == SelectionStaging(released=[], queued=False)
+    await _change(env, ["trk_a"], excluded=False)
     assert await _rows(env) == []
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_no_flipped_track_changes_nothing(env: Env, woken: list[int]) -> None:
+    async with env.factory() as db:
+        await stage_selection_change(db, [])
+        await db.commit()
     assert woken == []
 
 
@@ -206,6 +246,7 @@ async def test_an_excluded_track_with_a_live_task_keeps_its_stage_through_a_sele
             )
         )
         await db.commit()
-    assert await _change(env, ["trk_a"], excluded=True) == SelectionStaging(released=[], queued=False)
+    await _change(env, ["trk_a"], excluded=True)
     assert staged.exists()
     assert len(await _rows(env)) == 1
+    assert woken == []
