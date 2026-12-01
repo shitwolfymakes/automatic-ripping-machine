@@ -270,6 +270,25 @@ async def test_a_finished_passthrough_releases_the_staged_copy(tmp_path: Path) -
     assert db.rows["track_stages"] == []
 
 
+async def test_the_passthrough_worker_moves_the_staged_copy_and_then_removes_raw(tmp_path: Path) -> None:
+    """The dispatcher hands a staged passthrough to its worker, which moves the staged copy (not raw) into
+    media and deletes raw once the DONE commit holds."""
+    db, raw = _passthrough_db(tmp_path)
+    staged = tmp_path / "staged.mkv"
+    staged.write_bytes(b"staged")
+    db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    assert await disp.spawn_pending(db) == 0
+    assert len(disp.passthrough._tasks) == 1
+    await disp.passthrough.stop()
+
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE
+    assert (tmp_path / "media" / "Iron Man (2008)" / "Iron Man.mkv").read_bytes() == b"staged"
+    assert not staged.exists()
+    assert not raw.exists()
+
+
 async def test_a_passthrough_whose_commit_fails_keeps_raw_and_the_stage_row(tmp_path: Path) -> None:
     db, raw = _passthrough_db(tmp_path)
     staged = tmp_path / "staged.mkv"

@@ -423,7 +423,7 @@ async def test_cancelling_the_stager_loop_cancels_its_running_copies(
     loop_task = asyncio.ensure_future(worker.run())
     worker.wake()
     await _until(lambda: copies.is_started("t0"))
-    runs = set(worker._tasks)
+    runs = worker._tasks.pending()
     assert runs
     loop_task.cancel()
     with pytest.raises(asyncio.CancelledError):

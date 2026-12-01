@@ -153,18 +153,12 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
-# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
-_cancel_tasks: set[asyncio.Task[None]] = set()
-
-
 def cancel_running_task(task_id: str) -> None:
-    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
-    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
-    if _active_dispatcher is None:
-        return
-    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
-    _cancel_tasks.add(task)
-    task.add_done_callback(_cancel_tasks.discard)
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it
+    (`TranscodeDispatcher.cancel_in_background`); a no-op when no dispatcher runs. Synchronous so a
+    post-commit hook can call it on the event loop."""
+    if _active_dispatcher is not None:
+        _active_dispatcher.cancel_in_background(task_id)
 
 
 def gpu_awaiting_probe(gpu: Gpu) -> bool:

@@ -439,19 +439,60 @@ async def test_settling_an_application_already_settled_emits_nothing_again(env: 
     assert env.hub.types() == []
 
 
-async def test_cancel_running_task_hands_the_task_to_the_running_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cancel_running_task_hands_the_task_to_the_running_dispatchers_tracked_cancels(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
     seen: list[str] = []
+    dispatcher = TranscodeDispatcher(env.settings, env.factory, None, env.hub)  # type: ignore[arg-type]
 
-    class _Dispatcher:
-        async def cancel_running(self, task_id: str) -> None:
-            seen.append(task_id)
+    async def _cancel_running(task_id: str) -> None:
+        seen.append(task_id)
 
-    monkeypatch.setattr(transcode_dispatcher, "_active_dispatcher", _Dispatcher())
+    monkeypatch.setattr(dispatcher, "cancel_running", _cancel_running)
+    monkeypatch.setattr(transcode_dispatcher, "_active_dispatcher", dispatcher)
     cancel_running_task("txt_a")
-    await asyncio.sleep(0)
+    assert len(dispatcher.background_cancels) == 1
+    await asyncio.wait(dispatcher.background_cancels.pending())
     await asyncio.sleep(0)
     assert seen == ["txt_a"]
-    assert transcode_dispatcher._cancel_tasks == set()
+    assert len(dispatcher.background_cancels) == 0
+
+
+async def test_the_routes_background_cancel_announces_no_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch, job_log: LineCapture
+) -> None:
+    """The task DELETE route's cancel (`cancel_in_background`, held by the dispatcher's tracked cancels): the
+    transcoder's `/fail` inside the grace window is recorded silently, and the delete settles the application
+    to CANCELLED, the only outcome announced."""
+    await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS})
+    async with env.factory() as db:
+        task = await db.get(TranscodeTask, "txt_a")
+        assert task is not None
+        task.claimed_by = "arm-transcode-a"
+        await db.commit()
+
+    async def _transcoder_fails_the_task(_secs: float) -> None:
+        assert cancel_requested("txt_a")
+        async with env.factory() as db:
+            await transcoder_router.fail(
+                "txt_a",
+                transcoder_router.FailTaskRequest(last_error="cancelled by user"),
+                db=db,
+                x_arm_hostname="arm-transcode-a",
+                hub=env.hub,  # type: ignore[arg-type]
+            )
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _transcoder_fails_the_task)
+    dispatcher = TranscodeDispatcher(env.settings, env.factory, None, env.hub)  # type: ignore[arg-type]
+    dispatcher.cancel_in_background("txt_a")
+    assert len(dispatcher.background_cancels) == 1
+    await asyncio.wait(dispatcher.background_cancels.pending())
+    assert not cancel_requested("txt_a")
+    assert await _task_ids(env) == []
+    assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
+    assert env.hub.types() == ["task.cancel", "task.deleted", "session.cancelled"]
+    assert job_log.lines(event="transcode.failed") == []
+    assert job_log.lines(event="session.completed") == []
 
 
 def test_cancel_running_task_without_a_dispatcher_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
