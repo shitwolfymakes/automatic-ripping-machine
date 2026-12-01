@@ -34,6 +34,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings, staging_root
 from arm_backend.job_files import remove_staging_dir
 from arm_backend.staging import emit_stage_event, staged_path_for_source
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_queue import max_parallel_stages
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
@@ -644,7 +645,7 @@ class TrackStager:
         self._shutdown = threading.Event()
         self._runs: dict[str, _StageRun] = {}
         # The tasks running `_runs`, held so none is garbage-collected mid-copy.
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks = TrackedTasks()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
 
@@ -661,17 +662,11 @@ class TrackStager:
             while not self._stop.is_set():
                 if not await self._work_once():
                     await self._idle()
-            await asyncio.gather(*self._tasks)
+            await asyncio.gather(*self._tasks.pending())
         finally:
-            await self._cancel_tasks()
+            # Nothing is left to cancel after a clean stop.
+            await self._tasks.cancel_all()
             self._exited.set()
-
-    async def _cancel_tasks(self) -> None:
-        """Cancel the run tasks still going and wait for them; nothing after a clean stop."""
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop(self) -> None:
         """Ask every running copy to stop at a chunk boundary and return once `run` has exited."""
@@ -717,9 +712,7 @@ class TrackStager:
     def _start_run(self, stage_id: str) -> None:
         run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._shutdown, self._clock)
         self._runs[stage_id] = run
-        task = asyncio.ensure_future(self._run_stage(run))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._tasks.spawn(self._run_stage(run))
 
     async def _run_stage(self, run: _StageRun) -> None:
         """Run one stage; an error before its outcome was written leaves it for `_requeue_unsettled`. When it
