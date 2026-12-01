@@ -145,18 +145,16 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
 
 
-_ACTIVE_STAGE = (StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED)
-
-
 def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
     """Whether a queued task must wait for its source track's stage.
 
-    An encode task needs the staged copy, so it waits unless the stage is STAGED. A passthrough task moves
-    raw, so it only waits while a stage is still reading it."""
+    Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
+    media. Both wait unless the stage is STAGED. A passthrough whose track has no stage row (the stager isn't
+    running) proceeds and moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
-    if is_passthrough_preset(preset):
-        return stage is not None and stage.status in _ACTIVE_STAGE
+    if is_passthrough_preset(preset) and stage is None:
+        return False
     return stage is None or stage.status != StageStatus.STAGED
 
 
