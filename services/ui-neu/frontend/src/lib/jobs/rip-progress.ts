@@ -27,3 +27,22 @@ export function railRipProgress(
 	if (job.status !== 'ripping') return job.rip_progress ?? null;
 	return job.rip_progress ?? ripProgressFromTracks(tracks);
 }
+
+/** Whether the disc is a DVD or Blu-ray, whose rip is MakeMKV; a CD rips with abcde. */
+export function isVideoDisc(job: Pick<JobView, 'disc_type'>): boolean {
+	return job.disc_type === 'dvd' || job.disc_type === 'bluray';
+}
+
+/**
+ * Whether a track shows its own rip row: the job is ripping and the track is in progress, and
+ * it is the track the latest rip report names. A CD marks every row in progress, so the report's
+ * track decides; before any report only a video disc, which has one title in progress, shows it.
+ */
+export function showsRipRow(
+	job: Pick<JobView, 'status' | 'disc_type'>,
+	track: Pick<TrackView, 'id' | 'status'>,
+	liveTrackId: string | null
+): boolean {
+	if (job.status !== 'ripping' || track.status !== 'in_progress') return false;
+	return liveTrackId === null ? isVideoDisc(job) : liveTrackId === track.id;
+}
