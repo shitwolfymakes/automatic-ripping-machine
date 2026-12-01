@@ -9032,6 +9032,28 @@
             ],
             "title": "Max Parallel Transcodes"
           },
+          "max_parallel_cpu_transcodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Cpu Transcodes"
+          },
+          "max_parallel_audio_transcodes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Audio Transcodes"
+          },
           "max_parallel_iso_rips": {
             "anyOf": [
               {
@@ -9405,6 +9427,14 @@
             "type": "integer",
             "title": "Max Parallel Transcodes"
           },
+          "max_parallel_cpu_transcodes": {
+            "type": "integer",
+            "title": "Max Parallel Cpu Transcodes"
+          },
+          "max_parallel_audio_transcodes": {
+            "type": "integer",
+            "title": "Max Parallel Audio Transcodes"
+          },
           "max_parallel_iso_rips": {
             "type": "integer",
             "title": "Max Parallel Iso Rips"
@@ -9615,6 +9645,8 @@
           "drive_scan_interval_seconds",
           "drive_detected_prune_days",
           "max_parallel_transcodes",
+          "max_parallel_cpu_transcodes",
+          "max_parallel_audio_transcodes",
           "max_parallel_iso_rips",
           "min_title_length_seconds",
           "default_scan_timeout_seconds",

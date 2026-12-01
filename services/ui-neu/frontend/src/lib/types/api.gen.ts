@@ -634,6 +634,14 @@ export type ConfigUpdateRequest = {
      */
     max_parallel_transcodes?: number | null;
     /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes?: number | null;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes?: number | null;
+    /**
      * Max Parallel Iso Rips
      */
     max_parallel_iso_rips?: number | null;
@@ -780,6 +788,14 @@ export type ConfigView = {
      * Max Parallel Transcodes
      */
     max_parallel_transcodes: number;
+    /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes: number;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes: number;
     /**
      * Max Parallel Iso Rips
      */
