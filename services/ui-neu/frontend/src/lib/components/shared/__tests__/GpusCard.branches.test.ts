@@ -61,9 +61,9 @@ const qsv = {
 	vendor: 'qsv',
 	device_path: '/dev/dri/renderD128',
 	encoder_kinds: ['h264', 'h265'],
-	status: 'available',
 	enabled: true,
-	claimed_by_task_id: null,
+	max_concurrent_tasks: 1,
+	active_task_ids: [],
 	last_seen_at: null,
 	probed_at: '2026-09-01T00:00:00Z',
 	probe_error: null
@@ -221,7 +221,7 @@ describe('GpusCard list', () => {
 		renderComponent(GpusCard);
 		await fireEvent.click(await screen.findByRole('switch', { name: /Enable qsv/ }));
 
-		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', false));
+		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', { enabled: false }));
 		await waitFor(() =>
 			expect(screen.getByRole('switch', { name: /Enable qsv/ })).toHaveAttribute('aria-checked', 'false')
 		);
@@ -244,6 +244,19 @@ describe('GpusCard list', () => {
 		expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Re-probe qsv/)).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Delete qsv/)).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Edit Max concurrent/ })).not.toBeInTheDocument();
+		expect(screen.queryByTestId('gpu-limit-help')).not.toBeInTheDocument();
+	});
+
+	it('a fractional limit is refused before anything is sent', async () => {
+		mockFetchGpus.mockResolvedValue([qsv]);
+		renderComponent(GpusCard);
+		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent/ }));
+		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
+		await fireEvent.input(input, { target: { value: '1.5' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(await screen.findByText('Enter a whole number of 1 or more.')).toBeInTheDocument();
+		expect(mockUpdateGpu).not.toHaveBeenCalled();
 	});
 
 	it('cancelling the delete dialog closes it without deleting', async () => {

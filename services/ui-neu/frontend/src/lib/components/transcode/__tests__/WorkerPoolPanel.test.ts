@@ -1,9 +1,9 @@
 // Every branch of WorkerPoolPanel's own code is covered. The coverage tool
-// still reports ten open arms that are Svelte's: each text `{...}` compiles to
+// still reports open arms that are Svelte's: each text `{...}` compiles to
 // `(...) ?? ''`, and none of these values is ever null. They are the worker
-// count and max_parallel, the GPU counts and the queued count, the task id,
-// claimed_by (inside its own #if), progress_pct (twice) and the heartbeat age
-// (inside its own #if).
+// count and max_parallel, the six pool-usage numbers, the queued count, the
+// task id, claimed_by (inside its own #if), progress_pct (twice) and the
+// heartbeat age (inside its own #if).
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import type { GpuView, TranscodeStatsView, TranscodeWorkerView } from '$lib/types/api.gen';
@@ -29,6 +29,12 @@ function makeStats(overrides: Partial<TranscodeStatsView> = {}): TranscodeStatsV
 		gpus_total: 1,
 		gpus_available: 1,
 		max_parallel: 2,
+		gpu_slots_in_use: 0,
+		gpu_slots_total: 1,
+		cpu_in_use: 0,
+		max_parallel_cpu: 1,
+		audio_in_use: 0,
+		max_parallel_audio: 8,
 		...overrides
 	} as TranscodeStatsView;
 }
@@ -39,8 +45,9 @@ function makeGpu(overrides: Partial<GpuView> = {}): GpuView {
 		vendor: 'nvenc',
 		device_path: '/dev/nvidia0',
 		encoder_kinds: ['h264'],
-		status: 'available',
 		enabled: true,
+		max_concurrent_tasks: 1,
+		active_task_ids: [],
 		...overrides
 	} as GpuView;
 }
@@ -80,14 +87,31 @@ describe('WorkerPoolPanel', () => {
 		expect(container.querySelector('.transcoder-page-worker-dot')).toHaveAttribute('data-active', 'false');
 	});
 
-	it('shows the GPU availability and the queued count', () => {
-		renderPanel({ stats: makeStats({ gpus_available: 1, gpus_total: 2, tasks_by_status: { queued: 4 } }) });
-		expect(screen.getByText(/GPUs: 1\/2 available/)).toHaveTextContent('Queue: 4 queued');
+	it('shows the slot usage of each pool and the queued count', () => {
+		renderPanel({
+			stats: makeStats({
+				gpu_slots_in_use: 2,
+				gpu_slots_total: 3,
+				cpu_in_use: 1,
+				max_parallel_cpu: 2,
+				audio_in_use: 4,
+				max_parallel_audio: 8,
+				tasks_by_status: { queued: 4 }
+			})
+		});
+		expect(screen.getByText(/GPU slots:/)).toHaveTextContent(
+			'GPU slots: 2/3 | CPU: 1/2 | Audio: 4/8 | Queue: 4 queued'
+		);
 	});
 
-	it('shows 0 queued when tasks_by_status has no queued entry', () => {
+	it('shows slots in use above the total as plain numbers', () => {
+		renderPanel({ stats: makeStats({ gpu_slots_in_use: 3, gpu_slots_total: 2 }) });
+		expect(screen.getByText(/GPU slots:/)).toHaveTextContent('GPU slots: 3/2 |');
+	});
+
+	it('shows zero queued when nothing is queued', () => {
 		renderPanel();
-		expect(screen.getByText(/GPUs:/)).toHaveTextContent('Queue: 0 queued');
+		expect(screen.getByText(/GPU slots:/)).toHaveTextContent('Queue: 0 queued');
 	});
 
 	it('shows the GPU rows and the manage link for a non-empty gpus list', () => {
