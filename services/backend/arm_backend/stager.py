@@ -26,7 +26,8 @@ from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, update
+from sqlalchemy import ColumnElement, case, delete, func, update
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -100,14 +101,28 @@ def error_text(exc: BaseException) -> str:
 # --- Claim --------------------------------------------------------------------------------------
 
 
+def stage_claim_order() -> list[ColumnElement[Any]]:
+    """`ORDER BY` terms for claiming: jobs by their earliest stage row, then within a job resumes first, then disc order."""
+    sibling = aliased(TrackStage)
+    job_first_created = (
+        select(func.min(col(sibling.created_at))).where(col(sibling.job_id) == col(TrackStage.job_id)).scalar_subquery()
+    )
+    return [
+        job_first_created,
+        case((col(TrackStage.bytes_durable) > 0, 0), else_=1),
+        col(Track.index).asc(),
+        col(TrackStage.id).asc(),
+    ]
+
+
 async def claim_next_stage(db: AsyncSession, hub: WSHub) -> str | None:
-    """Claim the oldest PENDING stage whose track finished ripping; commits. Returns its id, or None."""
+    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping; commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
             .join(Track, col(Track.id) == col(TrackStage.track_id))
             .where(col(TrackStage.status) == StageStatus.PENDING, col(Track.status) == TrackStatus.DONE)
-            .order_by(col(TrackStage.created_at))
+            .order_by(*stage_claim_order())
             .limit(1)
             .with_for_update(skip_locked=True, of=TrackStage)
         )
