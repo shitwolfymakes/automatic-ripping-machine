@@ -250,3 +250,24 @@ async def test_an_excluded_track_with_a_live_task_keeps_its_stage_through_a_sele
     assert staged.exists()
     assert len(await _rows(env)) == 1
     assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_failing_post_commit_action_is_logged_and_the_rest_still_run(
+    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The change already committed: a failing unlink neither raises out of the commit nor skips the copy
+    stop that follows."""
+    await _seed_staged(env)
+    stopped: list[str] = []
+
+    def _unlink_fails(_paths: Any) -> None:
+        raise OSError("share gone")
+
+    monkeypatch.setattr(early_staging, "unlink_staged_copies", _unlink_fails)
+    monkeypatch.setattr(early_staging, "cancel_track_staging", stopped.append)
+    with caplog.at_level("ERROR", logger="arm_backend.early_staging"):
+        await _change(env, ["trk_a"], excluded=True)
+    assert await _rows(env) == []
+    assert stopped == ["trk_a"]
+    assert "after a selection change: unlink released copies failed" in caplog.text

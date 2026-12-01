@@ -115,3 +115,18 @@ async def test_a_resolver_run_that_leaves_excluded_alone_touches_no_stage(env: E
     assert staged.exists()
     assert len(await _rows(env)) == 1
     assert woken == []
+
+
+async def test_applying_episode_outcomes_announces_a_re_enabled_tracks_stage(env: Env, woken: list[int]) -> None:
+    """The episode path (`apply_outcomes_and_emit`) hands its hub to the resolver, so the row it queues is
+    announced, not left for a refresh to find."""
+    from arm_backend.identity.events import apply_outcomes_and_emit
+
+    await _seed(env, excluded=True, staged=False, selected=True)
+    async with env.factory() as db:
+        job = await db.get(Job, JOB)
+        assert job is not None
+        await apply_outcomes_and_emit(db, job, [], env.hub)  # type: ignore[arg-type]
+    assert await _excluded(env) is False
+    assert [(s.track_id, s.status) for s in await _rows(env)] == [("trk_a", StageStatus.PENDING)]
+    assert "stage.queued" in env.hub.types()
