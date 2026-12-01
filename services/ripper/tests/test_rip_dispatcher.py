@@ -225,6 +225,7 @@ def _stub_rip_disc(
         minlength_seconds: int,
         eligible_source_indexes: list[int] | None = None,
         on_title_start: Any | None = None,
+        on_title_progress: Any | None = None,
         on_disc_progress: Any | None = None,
         on_title_done: Any | None = None,
         hash_outputs: bool = True,
@@ -2006,3 +2007,102 @@ def test_active_index_is_the_last_key_once_all_are_finished() -> None:
 def test_rip_tool_names_the_tool_the_dispatcher_runs(disc_type, kinds, tool) -> None:
     tracks = [_track(i).model_copy(update={"kind": k}) for i, k in enumerate(kinds)]
     assert rip_tool(disc_type, tracks) == tool
+
+
+def _optical(tracks: list[TrackView], seen: list[Any], clock: Any, tmp_path: Path) -> optical_rip_module._OpticalRip:
+    async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
+        seen.append((track.id, fraction, stats, transfer))
+
+    async def noop(*_a: Any) -> None:
+        return None
+
+    track_by_index = {int(t.source_ref): t for t in tracks}
+    return optical_rip_module._OpticalRip(
+        device_path="/dev/sr0",
+        output_dir=tmp_path,
+        track_by_index=track_by_index,
+        eligible=sorted(track_by_index),
+        skipped=set(),
+        on_track_start=noop,
+        on_track_done=noop,
+        on_track_progress=on_progress,
+        min_length_seconds=120,
+        stop=None,
+        drive_lost=None,
+        clock=clock,
+    )
+
+
+def _sized(idx: int, size: int | None) -> TrackView:
+    return _track(idx).model_copy(update={"expected_size_bytes": size})
+
+
+async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
+    """The title's figures ride on the disc-wide report: one call, disc fraction 0.5, title fraction 0.25."""
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    await rip._on_title_progress(0.25)
+    await rip._on_disc_progress(0.5)
+    assert len(seen) == 1
+    track_id, fraction, stats, transfer = seen[0]
+    assert (track_id, fraction, stats) == ("trk_0", 0.5, None)
+    assert transfer["track_fraction"] == 0.25
+    assert transfer["track_bytes_done"] == 250
+    assert transfer["track_bytes_total"] == 1000
+
+
+async def test_title_bytes_come_from_the_expected_size_and_are_omitted_without_it(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, None)], seen, lambda: 0.0, tmp_path)
+    await rip._on_title_progress(0.25)
+    await rip._on_disc_progress(0.5)
+    assert seen[0][3] == {"track_fraction": 0.25}
+
+
+async def test_a_disc_report_without_a_title_fraction_carries_no_title_figures(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    await rip._on_disc_progress(0.5)
+    assert seen == [("trk_0", 0.5, None, None)]
+
+
+async def test_a_title_fraction_is_used_for_one_disc_report_only(tmp_path):
+    seen: list[Any] = []
+    rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
+    await rip._on_title_progress(0.25)
+    await rip._on_disc_progress(0.5)
+    await rip._on_disc_progress(0.6)
+    assert seen[1][3] is None
+
+
+async def test_a_new_title_starts_its_own_rate_window(tmp_path):
+    """Title 0 moves at 100 B/s; once title 2 is active its first report carries no speed from title 0."""
+    seen: list[Any] = []
+    now = [0.0]
+    rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
+    for t, frac in [(0.0, 0.1), (1.0, 0.2)]:
+        now[0] = t
+        await rip._on_title_progress(frac)
+        await rip._on_disc_progress(frac / 2)
+    assert seen[1][3]["track_rate_bps"] == 100.0
+    assert seen[1][3]["track_eta_seconds"] == 8
+    rip._done_emitted.add(0)
+    now[0] = 2.0
+    await rip._on_title_progress(0.0)
+    await rip._on_disc_progress(0.5)
+    assert seen[2][0] == "trk_2"
+    assert seen[2][3]["track_rate_bps"] == 0.0
+    assert seen[2][3]["track_eta_seconds"] is None
+
+
+def test_the_meter_clamps_done_to_the_total_and_restarts_when_the_track_changes():
+    now = [0.0]
+    meter = track_callbacks_module.TrackTransferMeter(lambda: now[0])
+    assert meter.measure("a", 0.5, 100)["track_bytes_done"] == 50
+    now[0] = 1.0
+    over = meter.measure("a", 1.2, 100)
+    assert over["track_bytes_done"] == 100
+    assert over["track_eta_seconds"] == 0
+    now[0] = 2.0
+    assert meter.measure("b", 0.5, 100)["track_rate_bps"] == 0.0
+    assert meter.measure("b", 0.5, 0) == {"track_fraction": 0.5}

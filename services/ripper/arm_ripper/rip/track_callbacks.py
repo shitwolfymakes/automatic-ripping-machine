@@ -6,6 +6,7 @@ from collections.abc import Awaitable, Callable, Collection, Sequence
 from typing import NotRequired, Protocol, TypedDict
 
 from arm_common.schemas import TrackView
+from arm_common.transfer_rate import RateWindow, eta_seconds
 
 from arm_ripper.rip.result import RipResult
 
@@ -23,8 +24,58 @@ class TransferStats(TypedDict):
     phase: NotRequired[str]
 
 
+class TrackTransfer(TypedDict):
+    """The active track's own figures, reported next to the disc-wide fraction. The byte, rate and ETA keys are left
+    out when the track's size is not known in advance."""
+
+    track_fraction: float
+    track_bytes_done: NotRequired[int]
+    track_bytes_total: NotRequired[int]
+    track_rate_bps: NotRequired[float]
+    track_eta_seconds: NotRequired[int | None]
+
+
 class OnTrackProgress(Protocol):
-    def __call__(self, track: TrackView, fraction: float, stats: TransferStats | None = None, /) -> Awaitable[None]: ...
+    def __call__(
+        self,
+        track: TrackView,
+        fraction: float,
+        stats: TransferStats | None = None,
+        track_transfer: TrackTransfer | None = None,
+        /,
+    ) -> Awaitable[None]: ...
+
+
+class TrackTransferMeter:
+    """Turns the active track's fraction into its `TrackTransfer`, with the speed and ETA of a window that starts over
+    whenever a different track becomes active, so no speed carries from one track to the next."""
+
+    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
+        self._clock = clock
+        self._track_id: str | None = None
+        self._window: RateWindow | None = None
+
+    def measure(self, track_id: str, fraction: float, bytes_total: int | None) -> TrackTransfer:
+        """The figures for `track_id` at `fraction` of `bytes_total` (None or 0 when the size is unknown)."""
+        if track_id != self._track_id:
+            self._track_id = track_id
+            self._window = None
+        if not bytes_total:
+            return {"track_fraction": fraction}
+        done = min(round(fraction * bytes_total), bytes_total)
+        now = self._clock()
+        if self._window is None:
+            self._window = RateWindow(now, done)
+            rate = 0.0
+        else:
+            rate = self._window.add(now, done)
+        return {
+            "track_fraction": fraction,
+            "track_bytes_done": done,
+            "track_bytes_total": bytes_total,
+            "track_rate_bps": rate,
+            "track_eta_seconds": eta_seconds(done, bytes_total, rate),
+        }
 
 
 def active_index(keys: Sequence[int], finished: Collection[int]) -> int:

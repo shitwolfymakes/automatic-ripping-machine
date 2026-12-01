@@ -39,6 +39,10 @@ OnTitleDone = Callable[[int], Awaitable[None]]
 # 100 % across the whole disc. See `_OpticalRip._on_disc_progress` for
 # the track id each report names.
 OnDiscProgress = Callable[[float], Awaitable[None]]
+# Fired with the saving title's own PRGV `current/max` fraction, just before
+# `on_disc_progress` for the same PRGV line, so a listener can report both
+# figures together.
+OnTitleProgress = Callable[[float], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -46,6 +50,7 @@ class RipCallbacks:
     """The progress callbacks a makemkvcon run reports through; each is optional."""
 
     on_title_start: OnTitleStart | None = None
+    on_title_progress: OnTitleProgress | None = None
     on_disc_progress: OnDiscProgress | None = None
     on_title_done: OnTitleDone | None = None
 
@@ -187,8 +192,11 @@ class _LineParser:
         return True
 
     async def _report_progress(self, title_fraction: float, disc_fraction: float) -> None:
-        """Log the title's quarter step and send the disc-overall fraction to the callback."""
+        """Log the title's quarter step, then send the title's own fraction and the disc-overall fraction to their
+        callbacks, in that order."""
         self._log_title_progress(title_fraction)
+        if self._callbacks.on_title_progress is not None:
+            await _call_safely("title progress", self._callbacks.on_title_progress, title_fraction)
         if self._callbacks.on_disc_progress is not None:
             await _call_safely("disc progress", self._callbacks.on_disc_progress, disc_fraction)
 

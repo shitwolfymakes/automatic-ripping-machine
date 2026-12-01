@@ -44,7 +44,7 @@ class _Recorder:
 
 async def _run(lines: list[bytes], state: ParserState | None = None, **kwargs: Any) -> ParserState:
     state = state or ParserState()
-    names = ("on_title_start", "on_disc_progress", "on_title_done")
+    names = ("on_title_start", "on_title_progress", "on_disc_progress", "on_title_done")
     callbacks = makemkv_stream.RipCallbacks(**{n: kwargs.pop(n) for n in names if n in kwargs})
     await makemkv_stream.stream_output(cast(Any, _Proc(lines)), state, callbacks, **kwargs)
     return state
@@ -105,6 +105,39 @@ async def test_disc_progress_reports_the_disc_wide_total_while_a_title_is_saving
     disc = _Recorder()
     state = ParserState(current_title=3, save_phase_started=True)
     await _run([PRGV], state, on_disc_progress=disc)
+    assert disc.calls == [(0.5,)]
+
+
+async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_total() -> None:
+    """PRGV cur=2500, total=5000, max=10000 while saving gives title 0.25 and disc 0.5, the title's first."""
+    order: list[tuple[str, float]] = []
+
+    async def on_title(fraction: float) -> None:
+        order.append(("title", fraction))
+
+    async def on_disc(fraction: float) -> None:
+        order.append(("disc", fraction))
+
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([b"PRGV:2500,5000,10000"], state, on_title_progress=on_title, on_disc_progress=on_disc)
+    assert order == [("title", 0.25), ("disc", 0.5)]
+
+
+async def test_pre_save_prgv_reports_no_title_progress() -> None:
+    """PRGV during the analyse phase carries no title figure, as it carries no disc-wide one."""
+    title = _Recorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []
+
+
+async def test_a_failing_title_progress_callback_is_logged_and_the_disc_report_still_goes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    disc = _Recorder()
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([PRGV], state, on_title_progress=_Recorder(ValueError("bad")), on_disc_progress=disc)
+    _assert_one(caplog, logging.DEBUG, "title progress callback raised: bad")
     assert disc.calls == [(0.5,)]
 
 

@@ -411,6 +411,7 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
         copying = TransferStats(bytes_done=1, bytes_total=4, rate_bps=2.4, phase="copy")
         await kw["on_track_progress"](track, 0.5, copying)
         await kw["on_track_progress"](track, 0.75, TransferStats(bytes_done=2, bytes_total=4, rate_bps=None))
+        await kw["on_track_progress"](track, 0.8, None, {"track_fraction": 0.4})
         await kw["on_track_done"](track, RipResult(ok=True))
 
     await _run_one_pass(env, monkeypatch, [track], one)
@@ -427,6 +428,7 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
             "phase": "copy",
         },
         {"track_id": "trk_0", "progress_pct": 75.0, "bytes_done": 2, "bytes_total": 4, "rate_bps": None},
+        {"track_id": "trk_0", "progress_pct": 80.0, "track_pct": 40.0},
     ]
 
 
@@ -475,6 +477,47 @@ def test_done_fields_without_reported_fields_is_only_done() -> None:
 def test_progress_payload_without_stats_is_the_percentage_only() -> None:
     """A rip with no transfer stats reports just the track id and the rounded percentage."""
     assert disc_rip_module._progress_payload("trk_0", 0.256, None) == {"track_id": "trk_0", "progress_pct": 25.6}
+
+
+def test_progress_payload_with_a_sized_track_transfer_appends_the_track_keys() -> None:
+    """A track transfer adds track_pct and the byte, rounded rate and ETA keys after the disc-wide ones."""
+    transfer = {
+        "track_fraction": 0.256,
+        "track_bytes_done": 10,
+        "track_bytes_total": 40,
+        "track_rate_bps": 2.6,
+        "track_eta_seconds": 12,
+    }
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, transfer)  # type: ignore[arg-type]
+    assert list(payload) == [
+        "track_id",
+        "progress_pct",
+        "track_pct",
+        "track_bytes_done",
+        "track_bytes_total",
+        "track_rate_bps",
+        "track_eta_seconds",
+    ]
+    assert payload["track_pct"] == 25.6
+    assert payload["track_rate_bps"] == 3
+
+
+def test_progress_payload_with_a_stalled_track_sends_a_null_eta() -> None:
+    transfer = {
+        "track_fraction": 0.5,
+        "track_bytes_done": 20,
+        "track_bytes_total": 40,
+        "track_rate_bps": 0.0,
+        "track_eta_seconds": None,
+    }
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, transfer)  # type: ignore[arg-type]
+    assert payload["track_rate_bps"] == 0
+    assert payload["track_eta_seconds"] is None
+
+
+def test_progress_payload_with_an_unsized_track_transfer_is_the_track_percent_only() -> None:
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, {"track_fraction": 0.25})
+    assert payload == {"track_id": "trk_0", "progress_pct": 50.0, "track_pct": 25.0}
 
 
 def test_progress_payload_with_stats_adds_bytes_rounded_rate_and_phase() -> None:

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Collection
 from pathlib import Path
 
@@ -16,7 +17,14 @@ from arm_ripper.rip.makemkv_rip import (
 )
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.title_hasher import OnHashed, TitleHasher
-from arm_ripper.rip.track_callbacks import OnTrackDone, OnTrackProgress, OnTrackStart, TransferStats, active_index
+from arm_ripper.rip.track_callbacks import (
+    OnTrackDone,
+    OnTrackProgress,
+    OnTrackStart,
+    TrackTransferMeter,
+    TransferStats,
+    active_index,
+)
 
 # Log under the dispatcher's name: these lines have always come from that logger.
 logger = logging.getLogger("arm_ripper.rip.dispatcher")
@@ -129,6 +137,7 @@ class _OpticalRip:
         min_length_seconds: int,
         stop: asyncio.Event | None,
         drive_lost: Callable[[], bool] | None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._device_path = device_path
         self._output_dir = output_dir
@@ -147,6 +156,9 @@ class _OpticalRip:
         # attribution loop skips these to avoid double-PATCHing.
         self._done_emitted: set[int] = set(skipped)
         self._hasher = TitleHasher()
+        self._meter = TrackTransferMeter(clock)
+        # The saving title's own fraction from the PRGV line whose disc-wide fraction arrives next.
+        self._title_fraction: float | None = None
 
     def _drive_dropped(self) -> bool:
         """The drive left the bus under this rip. The first time
@@ -169,18 +181,29 @@ class _OpticalRip:
         self._started.add(title_idx)
         await self._on_track_start(track)
 
+    async def _on_title_progress(self, fraction: float) -> None:
+        """Hold the saving title's own fraction for the disc-wide report that follows on the same PRGV line."""
+        self._title_fraction = fraction
+
     async def _on_disc_progress(self, fraction: float) -> None:
-        """Report MakeMKV's disc-overall PRGV fraction.
+        """Report MakeMKV's disc-overall PRGV fraction, with the saving title's own figures in the same report.
 
         The figure is the disc-wide fraction, so the bar fills smoothly
         0→100 % across the whole rip via the PRGV `total/max` channel.
         It is reported as the progress of the title being ripped (see
-        `_active_track`), so the UI can show which file is active.
+        `_active_track`), so the UI can show which file is active. The
+        title's own fraction, bytes (from its scan-time size estimate),
+        speed and time left ride in the same single report.
         """
         track = self._active_track()
         if self._on_track_progress is None or track is None:
             return
-        await self._on_track_progress(track, fraction)
+        title_fraction, self._title_fraction = self._title_fraction, None
+        if title_fraction is None:
+            await self._on_track_progress(track, fraction)
+            return
+        transfer = self._meter.measure(track.id, title_fraction, track.expected_size_bytes)
+        await self._on_track_progress(track, fraction, None, transfer)
 
     def _active_track(self) -> TrackView | None:
         """The track for the eligible title MakeMKV is ripping: the first whose file it has not finished, or the last
@@ -273,6 +296,7 @@ class _OpticalRip:
                 minlength_seconds=self._min_length_seconds,
                 eligible_source_indexes=self._eligible,
                 on_title_start=self._on_title_start,
+                on_title_progress=self._on_title_progress,
                 on_disc_progress=self._on_disc_progress,
                 on_title_done=self._on_title_done,
                 hash_outputs=False,
