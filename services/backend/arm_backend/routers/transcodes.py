@@ -20,7 +20,7 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.transcode_apply import reopen_session_application
-from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
+from arm_backend.transcode_queue import count_queued_encode_tasks, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
 from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
@@ -105,7 +105,7 @@ async def transcode_stats(
         total_tasks=len(tasks),
         gpus_total=len(gpus),
         gpus_available=gpus_available,
-        max_parallel=await max_parallel_transcodes(db),
+        max_parallel=(await pool_limits(db)).total,
         queued_encode_tasks=await count_queued_encode_tasks(db) if by_status.get("queued") else 0,
     )
 

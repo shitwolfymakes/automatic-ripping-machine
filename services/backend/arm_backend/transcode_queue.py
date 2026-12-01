@@ -1,9 +1,11 @@
 """Read-only queries over the transcode queue.
 
-The parallelism cap, the preset a task runs with, and the encode backlog.
+The transcode limits, the live slots, the preset a task runs with, and the encode backlog.
 """
 
 from __future__ import annotations
+
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -36,16 +38,29 @@ async def live_slots(db: AsyncSession) -> list[LiveSlot]:
     return [LiveSlot(task_id=r.id, pool=r.pool, gpu_id=r.gpu_id) for r in rows]
 
 
-async def max_parallel_transcodes(db: AsyncSession, *, default: int | None = None) -> int:
-    """The dispatcher parallelism cap from operator config (Settings >
-    Transcoding). Falls back to `default` (the caller's env-derived value)
-    only while the config row predates the column (the seeder backfills it
-    on the next boot)."""
+@dataclass(frozen=True)
+class PoolLimits:
+    """The operator's transcode limits: `total` over every transcode container, and the CPU and audio pools'
+    own limits under it. The GPU pool has no limit of its own; each device's `max_concurrent_tasks` is."""
 
+    total: int
+    cpu: int
+    audio: int
+
+
+async def pool_limits(db: AsyncSession, *, default_total: int | None = None) -> PoolLimits:
+    """Every transcode limit from operator config (Settings > Transcoding), in one read of the config row.
+
+    `total` falls back to `default_total` (the caller's env-derived value, else the env setting) only while
+    the row has no value for it yet (the seeder fills it on the next boot); the pool limits fall back to
+    their column defaults when there is no row at all."""
     cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    if cfg is None or cfg.max_parallel_transcodes is None:
-        return default if default is not None else settings.MAX_PARALLEL_TRANSCODES
-    return cfg.max_parallel_transcodes
+    if cfg is None:
+        cfg = Config(id=CONFIG_SINGLETON_ID)
+    total = cfg.max_parallel_transcodes
+    if total is None:
+        total = default_total if default_total is not None else settings.MAX_PARALLEL_TRANSCODES
+    return PoolLimits(total=total, cpu=cfg.max_parallel_cpu_transcodes, audio=cfg.max_parallel_audio_transcodes)
 
 
 async def resolve_preset_for_task(db: AsyncSession, task: TranscodeTask) -> TranscodePreset | None:

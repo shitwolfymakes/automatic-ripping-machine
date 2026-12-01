@@ -59,7 +59,7 @@ from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
-from arm_backend.transcode_queue import live_slots, max_parallel_transcodes, resolve_preset_for_task
+from arm_backend.transcode_queue import live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
     GpuVendor,
@@ -192,9 +192,8 @@ class _SpawnPass:
             .scalars()
             .all()
         )
-        return await max_parallel_transcodes(
-            self._db, default=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES
-        ) - len(in_progress)
+        limits = await pool_limits(self._db, default_total=self._dispatcher._settings.MAX_PARALLEL_TRANSCODES)
+        return limits.total - len(in_progress)
 
     async def _queued_task_ids(self) -> list[str]:
         queued_rows = (
