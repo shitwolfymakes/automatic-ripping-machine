@@ -31,6 +31,7 @@ from arm_backend.stager import (
     place_staged,
     refund_attempt,
     set_active_stager,
+    stager_running,
     sweep_track_stages,
     status_after_failure,
     transfer_rate,
@@ -822,6 +823,15 @@ async def test_the_active_stager_hook_wakes_it_and_tolerates_none(env: Env) -> N
     try:
         wake_active_stager()
         assert worker._wake.is_set()
+    finally:
+        set_active_stager(None)
+
+
+def test_the_stager_runs_while_one_is_published(env: Env) -> None:
+    assert stager_running() is False
+    set_active_stager(_stager(env))
+    try:
+        assert stager_running() is True
     finally:
         set_active_stager(None)
 
