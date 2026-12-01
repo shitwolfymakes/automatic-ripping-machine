@@ -32,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
+from arm_backend.job_files import remove_staging_dir
 from arm_backend.staging import emit_stage_event, staged_path_for_source
 from arm_backend.transcode_queue import max_parallel_stages
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
@@ -48,6 +49,7 @@ from arm_common.fileops import (
     is_placed,
     place_by_link,
 )
+from arm_common.ulid import is_valid_id
 
 if TYPE_CHECKING:
     from arm_backend.ws.hub import WSHub
@@ -956,9 +958,33 @@ def _delete_orphans(orphans: list[Path]) -> int:
     return deleted
 
 
-async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
-    """Reconcile stage rows with the disk after a restart; returns how many rows and files it touched.
+def orphan_job_dirs(root: Path, live_job_ids: set[str]) -> list[Path]:
+    """The `root/<job_id>/` folders of jobs not in `live_job_ids`, sorted.
 
+    Only real folders named like a job id (`job_<ULID>`): staging may sit on storage that also holds media
+    or other tools' files, and anything else under the root is not ours."""
+    if not root.is_dir():
+        return []
+    return sorted(
+        p
+        for p in root.iterdir()
+        if is_valid_id("job", p.name) and p.name not in live_job_ids and p.is_dir() and not p.is_symlink()
+    )
+
+
+def _remove_job_dirs(root: Path, job_dirs: list[Path]) -> int:
+    removed = 0
+    for job_dir in job_dirs:
+        if remove_staging_dir(job_dir.name, root):
+            removed += 1
+            logger.info("swept staging folder of a deleted job path=%s", job_dir)
+    return removed
+
+
+async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
+    """Reconcile stage rows with the disk after a restart; returns how many rows, files and folders it touched.
+
+    Removes leftover temp files in live jobs' folders and the folders of jobs that no longer exist.
     Attempts are never incremented here. The caller commits."""
     stages = (await db.execute(select(TrackStage))).scalars().all()
     root = staging_root(settings)
@@ -966,4 +992,5 @@ async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     await db.flush()
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
     job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
-    return changed + _delete_orphans(_orphan_temp_files(root, job_ids, live))
+    orphans = _delete_orphans(_orphan_temp_files(root, job_ids, live))
+    return changed + orphans + _remove_job_dirs(root, orphan_job_dirs(root, set(job_ids)))
