@@ -63,7 +63,7 @@ from arm_backend.staging import (
     stage_for_track,
     unlink_staged_copies,
 )
-from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_cancel import cancelling, delete_task_row
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -1080,60 +1080,67 @@ class TranscodeDispatcher:
         fires over WS. If the transcoder honoured the cancel cleanly by
         calling `/fail` during the grace window the row was already
         marked FAILED — we delete it anyway, since the user's intent was
-        to remove it entirely. The delete settles the task's application
-        afresh (CANCELLED once no task is left, so a cancel never ends as a
-        failure) and releases the stage of a disabled track.
+        to remove it entirely. The task is held in `cancelling` throughout,
+        so that `/fail` (or a stopped passthrough) records it silently; the
+        delete then settles the task's application (CANCELLED once no task
+        is left, so a cancel never ends as or announces a failure) and
+        releases the stage of a disabled track.
         """
         # An in-process passthrough has no container and no WS listener;
         # stop its copy directly (it then fails itself as "cancelled").
         from arm_backend.passthrough_executor import request_cancel
 
-        request_cancel(task_id)
-        async with self._db_factory() as db:
-            await self._hub.emit(
-                topic=f"transcoder.commands.{task_id}",
-                event_type="task.cancel",
-                payload={"task_id": task_id},
-                job_id=None,
-                session=db,
-            )
-            await db.commit()
+        with cancelling(task_id):
+            request_cancel(task_id)
+            async with self._db_factory() as db:
+                await self._hub.emit(
+                    topic=f"transcoder.commands.{task_id}",
+                    event_type="task.cancel",
+                    payload={"task_id": task_id},
+                    job_id=None,
+                    session=db,
+                )
+                await db.commit()
 
-        await asyncio.sleep(_CANCEL_GRACE_SECONDS)
+            await asyncio.sleep(_CANCEL_GRACE_SECONDS)
 
-        # Fetch once to decide whether docker-stop is still needed and to
-        # capture the track whose stage the delete may release.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            if row is None:
-                return  # already gone (race with another delete or rollback)
-            still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
-            track_id = row.source_track_id
+            # Fetch once to decide whether docker-stop is still needed and to
+            # capture the track whose stage the delete may release.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                if row is None:
+                    return  # already gone (race with another delete or rollback)
+                still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
+                track_id = row.source_track_id
 
-        # Force-stop the container if the transcoder didn't honour the WS
-        # cancel inside the grace window. No docker client (ripper-only
-        # deployment) means there's no container to stop; the row delete
-        # below still runs.
-        if still_running and self._docker_client is not None:
-            try:
-                for container_id in self._stop_labelled_containers(task_id):
-                    logger.warning(
-                        "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
-                    )
-            except Exception as exc:
-                logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
+            # Force-stop the container if the transcoder didn't honour the WS
+            # cancel inside the grace window. No docker client (ripper-only
+            # deployment) means there's no container to stop; the row delete
+            # below still runs.
+            if still_running and self._docker_client is not None:
+                try:
+                    for container_id in self._stop_labelled_containers(task_id):
+                        logger.warning(
+                            "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
+                        )
+                except Exception as exc:
+                    logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
 
-        # Delete the row + emit task.deleted. Re-select fresh in case the
-        # transcoder /fail call mutated the row between our fetch and now.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            # Race guard: row deleted between the post-grace fetch and here.
-            if row is None:  # pragma: no cover
-                return
-            # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; the delete releases the GPU or it stays BUSY for good.
-            await delete_task_row(db, self._hub, row)
-            # A disabled track's running task held its stage; nothing reads it now.
-            released = await release_excluded_stage(db, track_id, hub=self._hub)
-            await db.commit()
-        unlink_staged_copies(released)
+            # Delete the row + emit task.deleted. Re-select fresh in case the
+            # transcoder /fail call mutated the row between our fetch and now.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                # Race guard: row deleted between the post-grace fetch and here.
+                if row is None:  # pragma: no cover
+                    return
+                # A docker-stopped transcoder never calls /fail, and the FK only
+                # nulls the claim; the delete releases the GPU or it stays BUSY for good.
+                await delete_task_row(db, self._hub, row)
+                # A disabled track's running task held its stage; nothing reads it now.
+                released = await release_excluded_stage(db, track_id, hub=self._hub)
+                await db.commit()
+            unlink_staged_copies(released)

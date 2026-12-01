@@ -13,7 +13,8 @@ from arm_backend import early_staging, transcode_dispatcher
 from arm_backend import transcode_dispatcher as tdmod
 from arm_backend.early_staging import stage_selection_change
 from arm_backend.staging import ensure_stage_rows
-from arm_backend.task_cancel import settle_after_cancel
+from arm_backend.routers import transcoder as transcoder_router
+from arm_backend.task_cancel import cancel_requested, settle_after_cancel
 from arm_backend.transcode_apply import aggregate_session_application
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, cancel_running_task
 from arm_common import (
@@ -25,6 +26,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+from tests._logs import LineCapture
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
 
 APP = "sap_01JZXR7K3M5Q8N4VWA00000001"
@@ -194,6 +196,51 @@ async def test_cancelling_the_last_running_task_of_an_enabled_track_keeps_its_st
     assert await _task_ids(env) == []
     assert await _stage_tracks(env) == ["trk_a"]
     assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
+
+
+async def test_a_transcoder_honouring_the_cancel_with_fail_announces_no_failure(
+    env: Env, monkeypatch: pytest.MonkeyPatch, job_log: LineCapture
+) -> None:
+    """The transcoder answers the cancel with `/fail` "cancelled by user" inside the grace window: the task is
+    recorded FAILED silently (no `task.failed`, no settle, no job-log failure), and the delete then settles
+    the application to CANCELLED, the only outcome announced."""
+    await _seed(env, {"txt_a": TranscodeTaskStatus.IN_PROGRESS})
+    async with env.factory() as db:
+        task = await db.get(TranscodeTask, "txt_a")
+        assert task is not None
+        task.claimed_by = "arm-transcode-a"
+        await db.commit()
+
+    async def _transcoder_fails_the_task(_secs: float) -> None:
+        assert cancel_requested("txt_a")
+        async with env.factory() as db:
+            await transcoder_router.fail(
+                "txt_a",
+                transcoder_router.FailTaskRequest(last_error="cancelled by user"),
+                db=db,
+                x_arm_hostname="arm-transcode-a",
+                hub=env.hub,  # type: ignore[arg-type]
+            )
+        assert (await _application(env)).status == SessionApplicationStatus.RUNNING
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _transcoder_fails_the_task)
+    await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
+    assert not cancel_requested("txt_a")
+    assert await _task_ids(env) == []
+    assert (await _application(env)).status == SessionApplicationStatus.CANCELLED
+    assert env.hub.types() == ["task.cancel", "task.deleted", "session.cancelled"]
+    assert job_log.lines(event="transcode.failed") == []
+    assert job_log.lines(event="session.completed") == []
+
+
+async def test_a_failed_cancel_still_forgets_the_task(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _interrupted(_secs: float) -> None:
+        raise RuntimeError("cancelled mid-grace")
+
+    monkeypatch.setattr(tdmod.asyncio, "sleep", _interrupted)
+    with pytest.raises(RuntimeError):
+        await TranscodeDispatcher(env.settings, env.factory, None, env.hub).cancel_running("txt_a")  # type: ignore[arg-type]
+    assert not cancel_requested("txt_a")
 
 
 async def test_excluding_one_of_two_tracks_leaves_the_application_to_settle_when_the_other_task_ends(

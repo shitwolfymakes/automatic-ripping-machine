@@ -675,6 +675,33 @@ def test_fail_marks_failed_and_aggregates() -> None:
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.FAILED
 
 
+def test_fail_during_the_dispatchers_cancel_records_the_task_silently(job_log: LineCapture) -> None:
+    """A transcoder honouring a cancel calls /fail: the task is FAILED (so the cancel skips the docker-stop),
+    but nothing is announced or settled, since the cancel's delete settles the application."""
+    from arm_backend.task_cancel import cancelling
+
+    db = FakeSession()
+    _seed(db, task_status=TranscodeTaskStatus.IN_PROGRESS)
+    db.rows["session_applications"][0].status = SessionApplicationStatus.RUNNING
+    app = _make_app(db)
+    events: list[str] = []
+
+    async def _record(*, event_type: str, **_: Any) -> None:
+        events.append(event_type)
+
+    app.state.ws_hub.emit = _record
+    with cancelling("txt_1"), TestClient(app) as client:
+        r = client.patch(
+            "/api/transcoder/tasks/txt_1/fail", json={"last_error": "cancelled by user"}, headers=_SERVICE_AUTH
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "failed"
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.RUNNING
+    assert events == []
+    assert job_log.lines(event="transcode.failed") == []
+    assert job_log.lines(event="session.completed") == []
+
+
 def test_complete_409_on_wrong_status() -> None:
     db = FakeSession()
     _seed(db, task_status=TranscodeTaskStatus.QUEUED)  # never claimed
