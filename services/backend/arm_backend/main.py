@@ -212,6 +212,9 @@ class _BackendServices:
             "backend startup: reconciled %d orphaned session_application(s)",
             "startup orphaned-application sweep failed: %s",
         )
+        # The disk refresher's statvfs helper process must be running before
+        # the transcode dispatcher can start staging writes.
+        await self._start_disk_refresher()
         self._start_transcode_dispatcher()
         gpu_probe_runner = self._start_gpu_probe_runner()
         handbrake_schema_runner = self._start_handbrake_schema_runner()
@@ -221,8 +224,6 @@ class _BackendServices:
         self._start_log_tailer()
 
         self._start_drive_scanner()
-
-        self._start_disk_refresher()
 
         self._shutdown_steps = [
             ("thediscdb refresh", self._stop_thediscdb_refresh),
@@ -414,8 +415,8 @@ class _BackendServices:
         self._drive_scanner_task = asyncio.create_task(self._drive_scanner.run())
         self._app.state.drive_scanner = self._drive_scanner
 
-    def _start_disk_refresher(self) -> None:
-        """Start the periodic disk-usage refresh of the data roots."""
+    async def _start_disk_refresher(self) -> None:
+        """Start the statvfs helper and the periodic disk-usage refresh of the data roots."""
         _roots_map = getattr(self._app.state, "system_paths", None) or {
             "MEDIA_ROOT": settings.MEDIA_ROOT,
             "RAW_ROOT": settings.RAW_ROOT,
@@ -423,6 +424,7 @@ class _BackendServices:
             "LOG_DIR": "/logs",
         }
         self._disk_refresher = DiskRefresher(list(_roots_map.values()))
+        await self._disk_refresher.start()
         self._disk_refresher_task = asyncio.create_task(self._disk_refresher.run())
         self._app.state.disk_refresher = self._disk_refresher
 
