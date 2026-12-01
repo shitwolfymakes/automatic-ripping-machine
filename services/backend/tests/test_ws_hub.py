@@ -13,8 +13,10 @@ class _FakeWS:
     def __init__(self) -> None:
         self.sent: list[dict[str, Any]] = []
         self.fail_send = False
+        self.attempts = 0
 
     async def send_json(self, frame: dict[str, Any]) -> None:
+        self.attempts += 1
         if self.fail_send:
             raise ConnectionError("simulated send failure")
         self.sent.append(frame)
@@ -297,3 +299,18 @@ async def test_replay_send_failure_evicts_socket_and_stops() -> None:
 
     assert hub.subscriber_count(_PROGRESS_TOPIC) == 0
     assert bad.sent == []
+    assert bad.attempts == 1
+
+
+async def test_replay_ends_with_the_track_reported_last() -> None:
+    clock = _Clock()
+    hub = WSHub(clock=clock)
+    await _emit_progress(hub, "trk_1", 10)
+    await _emit_progress(hub, "trk_2", 5)
+    clock.now += PROGRESS_THROTTLE_SECONDS + 0.1
+    await _emit_progress(hub, "trk_1", 20)
+
+    late = _FakeWS()
+    await hub.replay_progress(late, _PROGRESS_TOPIC)  # type: ignore[arg-type]
+
+    assert [f["track_id"] for f in late.sent] == ["trk_2", "trk_1"]

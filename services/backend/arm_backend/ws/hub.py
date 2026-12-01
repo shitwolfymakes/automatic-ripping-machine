@@ -122,7 +122,10 @@ class WSHub:
 
     def _remember_progress(self, topic: str, track_id: str | None, envelope: WSEnvelope) -> None:
         self._prune_progress()
-        self._last_progress[(topic, track_id)] = (self._clock(), envelope)
+        key = (topic, track_id)
+        # Re-insert so dict order is last-report order and replay ends on the newest track.
+        self._last_progress.pop(key, None)
+        self._last_progress[key] = (self._clock(), envelope)
 
     def _prune_progress(self) -> None:
         now = self._clock()
