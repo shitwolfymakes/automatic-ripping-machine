@@ -198,6 +198,13 @@ async def test_an_older_jobs_stages_come_before_a_newer_jobs_resume(env: Env) ->
     assert await _claim_all(env) == ["a0", "a1", "b1", "b0"]
 
 
+async def test_two_jobs_with_the_same_first_row_time_are_claimed_one_job_after_the_other(env: Env) -> None:
+    # Without the job tie-break, b1's resume and the disc order would interleave the two jobs.
+    await _seed_job_stages(env, "job_a", [(0, _T0, {}), (2, _T0, {})], prefix="a")
+    await _seed_job_stages(env, "job_b", [(1, _T0, {"bytes_durable": 5}), (3, _T0, {})], prefix="b")
+    assert await _claim_all(env) == ["a0", "a2", "b1", "b3"]
+
+
 async def test_the_sweep_resume_keeps_its_place(env: Env) -> None:
     async with env.factory() as db:
         await add_job(db)
@@ -838,13 +845,14 @@ async def test_cancelling_a_job_does_not_touch_another_jobs_copy(env: Env, monke
     started = threading.Event()
     monkeypatch.setattr(stager, "place_staged", _copying_place("cancelled", started))
     worker = _stager(env)
-    task = asyncio.ensure_future(worker._work_once())
+    task = asyncio.ensure_future(worker.run())
     await asyncio.to_thread(started.wait, 5)
 
     await worker.cancel_job("job_other")
 
     assert not worker._shutdown.is_set()
-    assert not any(run.cancel.is_set() for run in worker._runs.values())
+    (run,) = worker._runs.values()
+    assert not run.cancel.is_set()
     assert fileops.inprogress_path(_dest(env)).exists()
     await asyncio.wait_for(worker.stop(), 5)
     await asyncio.wait_for(task, 5)
@@ -1032,3 +1040,46 @@ async def test_requeue_leaves_a_stage_that_is_still_running(env: Env) -> None:
     await worker._requeue_unsettled()
     assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
     assert worker._unsettled == {stage_id}
+
+
+async def test_a_result_that_arrives_after_the_run_gave_up_is_dropped() -> None:
+    release = threading.Event()
+
+    def place() -> PlaceResult:
+        release.wait(5)
+        return PlaceResult(size=1, linked=True)
+
+    future = stager._start_daemon("stage-given-up", place)
+    future.cancel()
+    release.set()
+    while any(t.name == "stage-given-up" for t in threading.enumerate()):
+        await asyncio.sleep(0.01)
+    await asyncio.sleep(0.01)  # the delivery the thread scheduled runs and finds the future done
+    assert future.cancelled()
+
+
+async def test_an_unsettled_stage_that_cannot_be_requeued_stays_listed(
+    env: Env, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    worker = _stager(env)
+    worker._unsettled.add("stg_x")
+
+    async def down(_stage_id: str) -> None:
+        raise RuntimeError("db down")
+
+    monkeypatch.setattr(worker, "_requeue_one", down)
+    with caplog.at_level(logging.WARNING, logger="arm_backend.stager"):
+        await worker._requeue_unsettled()
+    assert worker._unsettled == {"stg_x"}
+    assert "could not be requeued yet" in caplog.text
+
+
+async def test_requeueing_an_unsettled_stage_with_no_attempts_left_fails_it(env: Env) -> None:
+    stage_id = await seed_stage(env, status=StageStatus.COPYING, attempts=3)
+    worker = _stager(env)
+    worker._unsettled.update({stage_id, "stg_gone"})
+    await worker._requeue_unsettled()
+    stage = await load_stage(env, stage_id)
+    assert (stage.status, stage.last_error) == (StageStatus.FAILED, "the stager failed to record the outcome")
+    assert env.hub.types() == ["stage.failed"]
+    assert worker._unsettled == set()
