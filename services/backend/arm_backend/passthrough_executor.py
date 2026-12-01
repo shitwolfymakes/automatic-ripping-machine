@@ -19,7 +19,6 @@ import contextlib
 from collections.abc import Awaitable, Callable
 import logging
 import os
-import shutil
 import threading
 import time
 from datetime import UTC, datetime
@@ -129,13 +128,11 @@ def passthrough_source(track: Track, stage: TrackStage | None) -> Path:
     return Path(track.output_path or "")
 
 
-def _remove_raw(raw: Path, *, is_folder: bool) -> None:
-    """Delete the raw source the staged move left behind; a failure is logged, never raised."""
+def _remove_raw(raw: Path) -> None:
+    """Delete the raw file the staged move left behind (a folder is never staged); a failure is logged, never
+    raised."""
     try:
-        if is_folder:
-            shutil.rmtree(raw, ignore_errors=False)
-        else:
-            raw.unlink(missing_ok=True)
+        raw.unlink(missing_ok=True)
     except OSError as exc:
         logger.warning("raw source not removed path=%s: %s", raw, exc)
 
@@ -152,8 +149,8 @@ class _PassthroughRun:
     _track_output_path: str | None
     _task_output_path: str | None
     _stage: TrackStage | None
-    # (raw path, is_folder) to delete once the DONE commit holds, set when the staged copy is what moves.
-    _raw_to_remove: tuple[Path, bool] | None = None
+    # The raw file to delete once the DONE commit holds, set when the staged copy is what moves.
+    _raw_to_remove: Path | None = None
 
     def __init__(self, db: AsyncSession, task: TranscodeTask, hub: "WSHub", settings: Settings) -> None:
         self._db = db
@@ -294,7 +291,7 @@ class _PassthroughRun:
             return None, "task has no output_path"
         source = passthrough_source(track, self._stage)
         if source != Path(self._track_output_path):
-            self._raw_to_remove = (Path(self._track_output_path), track.kind == TrackKind.DISC_BACKUP)
+            self._raw_to_remove = Path(self._track_output_path)
         return await self._move(track, source, Path(self._settings.MEDIA_ROOT) / self._task_output_path)
 
     async def _move(self, track: Track, source: Path, final: Path) -> tuple[int | None, str | None]:
@@ -371,8 +368,7 @@ class _PassthroughRun:
         unlink_staged_copies(released)
         if error is None and self._raw_to_remove is not None:
             # The staged copy was what moved, so the raw original goes too, once the DONE commit holds.
-            raw, is_folder = self._raw_to_remove
-            await asyncio.to_thread(_remove_raw, raw, is_folder=is_folder)
+            await asyncio.to_thread(_remove_raw, self._raw_to_remove)
         return error is None
 
     async def _keep_raw_for_late_reader(self, error: str | None) -> bool:

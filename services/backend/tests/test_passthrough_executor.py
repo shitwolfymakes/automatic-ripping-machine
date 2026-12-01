@@ -1334,19 +1334,15 @@ def test_passthrough_source_picks_the_staged_copy_only_when_staged_and_present(t
     assert passthrough_source(track, None) == raw
 
 
-def test_remove_raw_deletes_a_file_or_a_tree_and_only_logs_a_failure(tmp_path: Path, caplog: Any) -> None:
+def test_remove_raw_deletes_the_file_and_only_logs_a_failure(tmp_path: Path, caplog: Any) -> None:
     f = tmp_path / "a.mkv"
     f.write_bytes(b"x")
-    _remove_raw(f, is_folder=False)
+    _remove_raw(f)
     assert not f.exists()
-    _remove_raw(f, is_folder=False)  # already gone: silent
+    _remove_raw(f)  # already gone: silent
 
-    tree = tmp_path / "disc"
-    (tree / "sub").mkdir(parents=True)
-    (tree / "sub" / "x").write_bytes(b"x")
-    _remove_raw(tree, is_folder=True)
-    assert not tree.exists()
-
+    folder = tmp_path / "not-a-file"
+    folder.mkdir()
     with caplog.at_level("WARNING"):
-        _remove_raw(tmp_path / "missing-tree", is_folder=True)
+        _remove_raw(folder)
     assert "raw source not removed" in caplog.text

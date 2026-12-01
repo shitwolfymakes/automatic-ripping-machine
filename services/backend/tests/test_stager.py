@@ -501,10 +501,12 @@ async def test_an_oserror_retries_until_attempts_are_spent_then_fails(
     assert env.hub.types()[-1] == "stage.failed"
 
 
-async def test_a_changed_source_resets_without_spending_an_attempt(
+async def test_a_changed_source_restarts_under_a_new_attempt(
     env: Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A re-rip replaced the source: the copy starts over from 0, a real restart, so the attempt the claim
+    spent stays spent and the UI, which keys its never-lower percent on `attempts`, may show 0 again."""
     stage_id = await seed_stage(env, bytes_durable=5, attempts=1)
     _dest(env).parent.mkdir(parents=True)
     _dest(env).write_bytes(b"old inode")
@@ -517,7 +519,7 @@ async def test_a_changed_source_resets_without_spending_an_attempt(
     await _stager(env)._work_once()
     stage = await load_stage(env, stage_id)
     assert stage.status == StageStatus.PENDING
-    assert (stage.attempts, stage.bytes_durable) == (1, 0)  # claim made it 2, the reset refunds it
+    assert (stage.attempts, stage.bytes_durable) == (2, 0)  # the claim made it 2; the reset keeps it
     assert stage.source_size is None and stage.source_mtime_ns is None and stage.linked is None
     assert not _dest(env).exists() and not fileops.inprogress_path(_dest(env)).exists()
     assert env.hub.types() == ["stage.started", "stage.restarted"]
