@@ -42,7 +42,9 @@ class Copies:
         self._event(self.started, plan.track_id).set()
         release = self._event(self.release, plan.track_id)
         deadline = time.monotonic() + 10
-        while not release.is_set() and time.monotonic() < deadline:
+        while not release.is_set():
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"fake copy of {plan.track_id} was never released")
             if cancel.is_set():
                 raise CopyCancelled(plan.track_id)
             if plan.track_id in self.feed:
