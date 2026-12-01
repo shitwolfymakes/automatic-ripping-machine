@@ -36,6 +36,7 @@ from arm_backend.staging import emit_stage_event, staged_path_for_source
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
     INPROGRESS_SUFFIX,
+    CancelFlag,
     CopyCancelled,
     LinkUnavailable,
     PlaceResult,
@@ -60,6 +61,7 @@ PROGRESS_INTERVAL_SECONDS = 2.0
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
 SOURCE_OUTSIDE_RAW = "raw source outside the job's raw folder"
+STAGE_FAILED = "stage.failed"
 _ERROR_CHARS = 300
 
 DbFactory = Callable[[], AsyncSession]
@@ -202,7 +204,7 @@ def _adopt_placed(source: Path, dest: Path, stamp: SourceStamp) -> PlaceResult:
 
 def place_staged(
     plan: _Plan,
-    cancel: threading.Event,
+    cancel: CancelFlag,
     progress: _StageProgress,
     on_checkpoint: Callable[[int], None],
 ) -> PlaceResult:
@@ -247,19 +249,19 @@ def _start_daemon(name: str, fn: Callable[..., PlaceResult], *args: Any) -> asyn
     loop = asyncio.get_running_loop()
     future: asyncio.Future[PlaceResult] = loop.create_future()
 
-    def deliver(outcome: PlaceResult | BaseException) -> None:
+    def deliver(outcome: PlaceResult | Exception) -> None:
         if future.done():
             return
-        if isinstance(outcome, BaseException):
+        if isinstance(outcome, Exception):
             future.set_exception(outcome)
         else:
             future.set_result(outcome)
 
     def target() -> None:
-        outcome: PlaceResult | BaseException
+        outcome: PlaceResult | Exception
         try:
             outcome = fn(*args)
-        except BaseException as exc:
+        except Exception as exc:
             outcome = exc
         with contextlib.suppress(RuntimeError):  # the loop is gone
             loop.call_soon_threadsafe(deliver, outcome)
@@ -342,6 +344,18 @@ class _StageGone(Exception):
     """The stage row was deleted while the run held it (its job went away)."""
 
 
+class _RunCancel:
+    """The cancel one copy reads: set when its own run cancels it (a stall, its job going away) or
+    when the stager shuts down, so stopping one copy never stops another."""
+
+    def __init__(self, own: threading.Event, shutdown: threading.Event) -> None:
+        self._own = own
+        self._shutdown = shutdown
+
+    def is_set(self) -> bool:
+        return self._own.is_set() or self._shutdown.is_set()
+
+
 class _StageRun:
     """One claimed stage, from placement to its terminal transition."""
 
@@ -353,14 +367,16 @@ class _StageRun:
         settings: Settings,
         hub: WSHub,
         db_factory: DbFactory,
-        cancel: threading.Event,
+        shutdown: threading.Event,
         clock: Callable[[], float],
     ) -> None:
         self.stage_id = stage_id
         self.settings = settings
         self.hub = hub
         self.clock = clock
-        self.cancel = cancel
+        # This run's own stop (a stall, its job going away); `copy_cancel` adds the stager's shutdown.
+        self.cancel = threading.Event()
+        self.copy_cancel = _RunCancel(self.cancel, shutdown)
         self.stalled_event = asyncio.Event()
         # Known once the row is read; `job_cancelled` means the job went away (delete or abandon).
         self.job_id: str | None = None
@@ -432,9 +448,8 @@ class _StageRun:
     def checkpoint_from_thread(self, loop: asyncio.AbstractEventLoop, offset: int) -> None:
         """Commit a durable offset from the copy thread, blocking the copy until it lands, so the
         database never runs ahead of the disk (the copier fsynced before calling). Refused once the
-        run has cancelled the copy: a thread that was given up on must not move the checkpoint of a
-        later run."""
-        if self.cancel.is_set():
+        copy is cancelled: a thread that was given up on must not move the checkpoint of a later run."""
+        if self.copy_cancel.is_set():
             raise CopyCancelled(f"stage_id={self.stage_id} checkpoint after cancel")
         asyncio.run_coroutine_threadsafe(self._commit_checkpoint(offset), loop).result()
 
@@ -466,7 +481,7 @@ class _StageRun:
             f"stage-{self.stage_id}",
             place_staged,
             self.plan,
-            self.cancel,
+            self.copy_cancel,
             progress,
             functools.partial(self.checkpoint_from_thread, loop),
         )
@@ -543,7 +558,7 @@ class _StageRun:
     async def _fail(self, db: AsyncSession, stage: TrackStage, reason: str) -> None:
         stage.status = StageStatus.FAILED
         stage.last_error = reason
-        await emit_stage_event(self.hub, db, "stage.failed", stage)
+        await emit_stage_event(self.hub, db, STAGE_FAILED, stage)
 
     async def _commit_staged(self, result: PlaceResult) -> None:
         """The file is placed at the stamped size: STAGED."""
@@ -561,7 +576,7 @@ class _StageRun:
         if error is not None:
             stage.last_error = error
         if stage.status == StageStatus.FAILED:
-            await emit_stage_event(self.hub, db, "stage.failed", stage)
+            await emit_stage_event(self.hub, db, STAGE_FAILED, stage)
 
     async def _after_stall(self) -> None:
         """The thread returned after a stall; whatever it did is discarded (STALLED never commits STAGED)."""
@@ -613,8 +628,9 @@ class TrackStager:
         self._stop = asyncio.Event()
         self._exited = asyncio.Event()
         self._running = False
-        self._cancel = threading.Event()
-        self._active: _StageRun | None = None
+        # Set once by `stop`: every copy reads it beside its own run's cancel.
+        self._shutdown = threading.Event()
+        self._runs: dict[str, _StageRun] = {}
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
 
@@ -633,9 +649,9 @@ class TrackStager:
             self._exited.set()
 
     async def stop(self) -> None:
-        """Ask the current copy to stop at a chunk boundary and return once `run` has exited."""
+        """Ask every running copy to stop at a chunk boundary and return once `run` has exited."""
         self._stop.set()
-        self._cancel.set()
+        self._shutdown.set()
         self._wake.set()
         if self._running:
             await self._exited.wait()
@@ -647,7 +663,6 @@ class TrackStager:
     async def _work_once(self) -> bool:
         """Stage one track. False when there was nothing to do (or the pass failed)."""
         self._wake.clear()
-        self._cancel = threading.Event()
         try:
             await self._requeue_unsettled()
             stage_id = await self._claim()
@@ -660,21 +675,22 @@ class TrackStager:
         return True
 
     async def _run_stage(self, stage_id: str) -> None:
-        run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._cancel, self._clock)
-        self._active = run
+        run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._shutdown, self._clock)
+        self._runs[stage_id] = run
         try:
             await run.run()
         except Exception:
             self._unsettled.add(stage_id)
             raise
         finally:
-            self._active = None
+            self._runs.pop(stage_id, None)
 
     async def _requeue_unsettled(self) -> None:
         """Put stages whose run failed to record an outcome back in the queue (or fail them once their
         attempts are spent), so an error while writing a result never leaves a row COPYING until a restart.
-        A row that still can't be written stays on the list for the next pass."""
-        for stage_id in sorted(self._unsettled):
+        A row that still can't be written stays on the list for the next pass, and so does a stage that is
+        running again."""
+        for stage_id in sorted(self._unsettled - self._runs.keys()):
             try:
                 await self._requeue_one(stage_id)
             except Exception as exc:
@@ -691,24 +707,26 @@ class TrackStager:
                 stage.status = status_after_failure(stage.attempts, self._settings.ARM_STAGE_MAX_ATTEMPTS)
                 stage.last_error = stage.last_error or "the stager failed to record the outcome"
                 if stage.status == StageStatus.FAILED:
-                    await emit_stage_event(self._hub, db, "stage.failed", stage)
+                    await emit_stage_event(self._hub, db, STAGE_FAILED, stage)
             await db.commit()
 
     async def cancel_job(self, job_id: str, *, wait: float = CANCEL_WAIT_SECONDS) -> None:
-        """Stop staging a job that is going away: drop its stage rows, then stop its running copy.
+        """Stop staging a job that is going away: drop its stage rows, then stop every copy of it.
 
         The rows go first, so nothing of the job can be claimed again and a claim already made finds
         its row gone. A copy in flight stops at a chunk boundary and removes its own files; this
-        returns once it has (or after `wait` seconds, logged), so the caller can remove the folder."""
+        returns once they all have (or after `wait` seconds, logged), so the caller can remove the folder.
+        Other jobs' copies carry on."""
         async with self._db_factory() as db:
             await db.execute(delete(TrackStage).where(col(TrackStage.job_id) == job_id))
             await db.commit()
-        run = self._active
-        if run is None or run.job_id != job_id:
+        runs = [run for run in self._runs.values() if run.job_id == job_id]
+        if not runs:
             return
-        run.cancel_for_job()
+        for run in runs:
+            run.cancel_for_job()
         try:
-            await asyncio.wait_for(run.finished.wait(), wait)
+            await asyncio.wait_for(asyncio.gather(*(run.finished.wait() for run in runs)), wait)
         except TimeoutError:
             logger.warning("stage copy for job_id=%s did not stop within %.1f s", job_id, wait)
 

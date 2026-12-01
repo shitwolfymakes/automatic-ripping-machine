@@ -19,6 +19,7 @@ from arm_backend import stager
 from arm_backend.stager import (
     TrackStager,
     _Plan,
+    _RunCancel,
     _StageProgress,
     cancel_job_staging,
     claim_next_stage,
@@ -36,7 +37,7 @@ from arm_backend.stager import (
 from arm_common import StageStatus, Track, TrackStage, TrackStatus
 from arm_common import fileops
 from arm_common.fileops import CopyCancelled, LinkUnavailable, PlaceResult, SourceChanged, SourceStamp
-from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage, seed_stage
+from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage, seed_stage, wait_cancelled
 
 BYTES = b"ripped bytes"
 
@@ -532,7 +533,7 @@ def _blocking_place(outcome: str) -> Any:
     """A `place_staged` that blocks until the run asks it to stop, then ends as `outcome` says."""
 
     def place(plan: _Plan, cancel: threading.Event, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
-        assert cancel.wait(5), "the stall watch never cancelled the copy"
+        assert wait_cancelled(cancel), "the stall watch never cancelled the copy"
         if outcome == "cancelled":
             raise CopyCancelled("stalled")
         return PlaceResult(size=1, linked=True)
@@ -730,7 +731,7 @@ async def test_stop_cancels_the_copy_in_flight(env: Env, monkeypatch: pytest.Mon
 
     def place(plan: _Plan, cancel: threading.Event, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
         started.set()
-        assert cancel.wait(5)
+        assert wait_cancelled(cancel)
         raise CopyCancelled("stop")
 
     monkeypatch.setattr(stager, "place_staged", place)
@@ -800,7 +801,7 @@ def _copying_place(outcome: str, started: threading.Event) -> Any:
         plan.dest.parent.mkdir(parents=True, exist_ok=True)
         fileops.inprogress_path(plan.dest).write_bytes(b"partial")
         started.set()
-        assert cancel.wait(5), "the cancel never reached the copy"
+        assert wait_cancelled(cancel), "the cancel never reached the copy"
         if outcome == "cancelled":
             raise CopyCancelled("job gone")
         plan.dest.write_bytes(b"whole")
@@ -842,7 +843,8 @@ async def test_cancelling_a_job_does_not_touch_another_jobs_copy(env: Env, monke
 
     await worker.cancel_job("job_other")
 
-    assert not worker._cancel.is_set()
+    assert not worker._shutdown.is_set()
+    assert not any(run.cancel.is_set() for run in worker._runs.values())
     assert fileops.inprogress_path(_dest(env)).exists()
     await asyncio.wait_for(worker.stop(), 5)
     await asyncio.wait_for(task, 5)
@@ -981,3 +983,52 @@ async def test_a_stage_whose_outcome_could_not_be_written_is_requeued_on_the_nex
     assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
     await worker._work_once()
     assert (await load_stage(env, stage_id)).status == StageStatus.STAGED
+
+
+# --- per-run cancel -------------------------------------------------------------------------------
+
+
+def test_a_runs_copy_stops_on_its_own_cancel_or_the_stager_shutdown() -> None:
+    own, shutdown = threading.Event(), threading.Event()
+    assert not _RunCancel(own, shutdown).is_set()
+    shutdown.set()
+    assert _RunCancel(own, shutdown).is_set()
+    own.set()
+    assert _RunCancel(own, threading.Event()).is_set()
+
+
+async def test_a_checkpoint_after_the_stager_shut_down_is_refused(env: Env) -> None:
+    stage_id = await seed_stage(env, bytes_durable=4)
+    shutdown = threading.Event()
+    run = stager._StageRun(stage_id, env.settings, env.hub, env.factory, shutdown, lambda: 0.0)  # type: ignore[arg-type]
+    shutdown.set()
+    with pytest.raises(CopyCancelled):
+        await asyncio.to_thread(run.checkpoint_from_thread, asyncio.get_running_loop(), 99)
+    assert not run.cancel.is_set()
+    assert (await load_stage(env, stage_id)).bytes_durable == 4
+
+
+async def test_cancelling_a_job_never_sets_the_stager_shutdown(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    await seed_stage(env)
+    started = threading.Event()
+    monkeypatch.setattr(stager, "place_staged", _copying_place("cancelled", started))
+    worker = _stager(env)
+    task = asyncio.ensure_future(worker._work_once())
+    await asyncio.to_thread(started.wait, 5)
+    (run,) = worker._runs.values()
+    await asyncio.wait_for(worker.cancel_job(JOB), 5)
+    assert run.cancel.is_set() and not worker._shutdown.is_set()
+    assert await asyncio.wait_for(task, 5) is True
+    assert worker._runs == {}
+
+
+async def test_requeue_leaves_a_stage_that_is_still_running(env: Env) -> None:
+    stage_id = await seed_stage(env, status=StageStatus.COPYING)
+    worker = _stager(env)
+    worker._unsettled.add(stage_id)
+    worker._runs[stage_id] = stager._StageRun(
+        stage_id, env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0
+    )  # type: ignore[arg-type]
+    await worker._requeue_unsettled()
+    assert (await load_stage(env, stage_id)).status == StageStatus.COPYING
+    assert worker._unsettled == {stage_id}

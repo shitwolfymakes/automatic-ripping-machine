@@ -56,7 +56,7 @@ from collections.abc import Callable
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import BinaryIO, Iterator
+from typing import BinaryIO, Iterator, Protocol
 
 logger = logging.getLogger("arm_common.fileops")
 
@@ -105,6 +105,12 @@ def _make_parent_dirs(folder: Path) -> None:
                 "mount the target or use a relative link"
             )
     folder.mkdir(parents=True, exist_ok=True)
+
+
+class CancelFlag(Protocol):
+    """What a copy reads to know it should stop: a `threading.Event`, or anything with its `is_set`."""
+
+    def is_set(self) -> bool: ...
 
 
 class CopyCancelled(Exception):
@@ -176,7 +182,7 @@ class LinkUnavailable(Exception):
         self.errno = errno_
 
 
-def _raise_if_cancelled(cancel: threading.Event | None, src: object) -> None:
+def _raise_if_cancelled(cancel: CancelFlag | None, src: object) -> None:
     if cancel is not None and cancel.is_set():
         raise CopyCancelled(str(src))
 
@@ -252,7 +258,7 @@ def _copy_chunks(
     fin: BinaryIO,
     fout: BinaryIO,
     start: int,
-    cancel: threading.Event | None,
+    cancel: CancelFlag | None,
     on_bytes: Callable[[int], None] | None,
     ckpt: tuple[_CheckpointClock, Callable[[int], None]] | None,
 ) -> int:
@@ -308,7 +314,7 @@ def copy_file_resumable(
     *,
     resume_from: int = 0,
     expect: SourceStamp | None = None,
-    cancel: threading.Event | None = None,
+    cancel: CancelFlag | None = None,
     on_bytes: Callable[[int], None] | None = None,
     on_checkpoint: Callable[[int], None] | None = None,
     clock: Callable[[], float] = time.monotonic,
