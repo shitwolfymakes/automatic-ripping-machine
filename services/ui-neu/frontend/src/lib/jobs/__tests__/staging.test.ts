@@ -3,6 +3,7 @@ import {
 	followsStageFeed,
 	isStageActive,
 	showsStageLine,
+	shownStagePct,
 	stageProgressSample,
 	stageSnapshot,
 	stageWords,
@@ -97,7 +98,32 @@ describe('stageSnapshot and stageProgressSample', () => {
 
 	it('prefers the live report over the checkpoint', () => {
 		const live = { ...EMPTY_SAMPLE, pct: 60 };
-		expect(stageProgressSample(stage('copying', { source_size: 100 }), live)).toBe(live);
-		expect(stageProgressSample(stage('copying', { source_size: 100 }), null).pct).toBe(0);
+		expect(stageProgressSample(stage('copying', { source_size: 100 }), live, undefined)).toEqual(live);
+		expect(stageProgressSample(stage('copying', { source_size: 100 }), null, undefined).pct).toBe(0);
+	});
+
+	it('holds the percent at the high-water within one attempt', () => {
+		const lower = stage('copying', { source_size: 100, bytes_durable: 60, attempts: 1 });
+		expect(stageProgressSample(lower, null, { attempts: 1, pct: 70 }).pct).toBe(70);
+	});
+});
+
+describe('shownStagePct', () => {
+	it('keeps the high value for a lower percent in the same attempt', () => {
+		expect(shownStagePct({ attempts: 1, pct: 70 }, 1, 60)).toEqual({ attempts: 1, pct: 70 });
+	});
+
+	it('rises with a higher percent', () => {
+		expect(shownStagePct({ attempts: 1, pct: 70 }, 1, 72)).toEqual({ attempts: 1, pct: 72 });
+	});
+
+	it('drops when the attempt changes', () => {
+		expect(shownStagePct({ attempts: 1, pct: 70 }, 2, 5)).toEqual({ attempts: 2, pct: 5 });
+	});
+
+	it('keeps the stored percent when the new one is unknown, and is null with nothing stored', () => {
+		expect(shownStagePct({ attempts: 1, pct: 70 }, 1, null)).toEqual({ attempts: 1, pct: 70 });
+		expect(shownStagePct({ attempts: 1, pct: null }, 1, 5)).toEqual({ attempts: 1, pct: 5 });
+		expect(shownStagePct(undefined, 1, null)).toEqual({ attempts: 1, pct: null });
 	});
 });

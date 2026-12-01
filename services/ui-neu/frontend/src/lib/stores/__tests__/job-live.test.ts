@@ -239,6 +239,33 @@ describe('JobLiveStore', () => {
 		expect(handlers.has('staging.progress.t1')).toBe(true);
 		offB();
 		expect(handlers.has('staging.progress.t1')).toBe(false);
+	});
+
+	it('releasing a stage keeps its last sample for the next follow', () => {
+		const store = new JobLiveStore();
+		const off = store.followStage('t1');
+		tick('staging.progress.t1', { track_id: 't1', bytes_done: 5, bytes_total: 10, rate_bps: 2 });
+		off();
+		expect(store.stage('t1')).toMatchObject({ pct: 50 });
+	});
+
+	it('keeps a stage high-water per track and drops it with its job', () => {
+		const store = new JobLiveStore();
+		const unwatchA = store.watch({ id: 'j1', status: 'ripped' });
+		const unwatchB = store.watch({ id: 'j1', status: 'ripped' });
+		const off = store.followStage('t1');
+		tick('staging.progress.t1', { track_id: 't1', bytes_done: 5, bytes_total: 10, rate_bps: 2 });
+		store.noteStagePct('j1', 't1', 1, 70);
+		store.noteStagePct('j1', 't1', 1, 60);
+		expect(store.stageHighWater('t1')).toMatchObject({ attempts: 1, pct: 70 });
+		store.noteStagePct('j1', 't1', 2, 10);
+		expect(store.stageHighWater('t1')).toMatchObject({ attempts: 2, pct: 10 });
+		off();
+		expect(store.stageHighWater('t1')).toBeDefined();
+		unwatchA();
+		expect(store.stageHighWater('t1')).toBeDefined();
+		unwatchB();
+		expect(store.stageHighWater('t1')).toBeUndefined();
 		expect(store.stage('t1')).toBeNull();
 	});
 
