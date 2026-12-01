@@ -4,7 +4,7 @@ concurrency limit and the config gets two pool settings."""
 
 from __future__ import annotations
 
-from arm_common import Config, Gpu, TranscodePool, TranscodeTask
+from arm_common import Config, Gpu, GpuVendor, TranscodePool, TranscodeTask
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0052_config_min_title_length"
@@ -60,7 +60,7 @@ def test_0059_matches_the_models() -> None:
     assert limit.server_default.arg == "1"
     checks = {c.name: str(c.sqltext) for c in Gpu.__table__.constraints if c.name}  # type: ignore[attr-defined]
     assert checks["ck_gpus_max_concurrent_tasks_positive"] == "max_concurrent_tasks >= 1"
-    assert Gpu(vendor="nvidia", device_path="/dev/dri/renderD128").max_concurrent_tasks == 1
+    assert Gpu(vendor=GpuVendor.NVENC, device_path="/dev/dri/renderD128").max_concurrent_tasks == 1
 
     task = TranscodeTask.__table__.columns  # type: ignore[attr-defined]
     assert task["gpu_id"].nullable
