@@ -593,7 +593,7 @@ async def test_serve_loop_ends_when_disconnect_already_received() -> None:
     ws.client_state = WebSocketState.DISCONNECTED
     with pytest.raises(WebSocketDisconnect):
         await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
-    assert ws.receive_calls <= 1
+    assert ws.receive_calls == 0
 
 
 async def test_serve_loop_ends_when_error_reply_cannot_be_sent() -> None:
@@ -603,7 +603,17 @@ async def test_serve_loop_ends_when_error_reply_cannot_be_sent() -> None:
     ws = _BoundedWebSocket([{"type": "websocket.receive", "text": "not json"}], send_raises=True)
     with pytest.raises(WebSocketDisconnect):
         await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
-    assert ws.receive_calls <= 2
+    assert ws.receive_calls == 1
+
+
+async def test_serve_loop_answers_over_nested_frame_as_bad_json() -> None:
+    """A frame nested past the parser's recursion limit gets the bad-JSON reply."""
+    ws = _BoundedWebSocket(
+        [{"type": "websocket.receive", "text": "[" * 200_000}, {"type": "websocket.disconnect", "code": 1000}]
+    )
+    with pytest.raises(WebSocketDisconnect):
+        await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
+    assert [json.loads(m["text"])["reason"] for m in ws.sent] == ["message must be JSON"]
 
 
 async def test_serve_loop_ends_on_disconnect_message() -> None:

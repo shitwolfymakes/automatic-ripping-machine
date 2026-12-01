@@ -19,11 +19,11 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, Header, WebSocket, WebSocketDisconnect, status
-from starlette.types import Message
-from starlette.websockets import WebSocketState
 from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
+from starlette.types import Message
+from starlette.websockets import WebSocketState
 
 from arm_backend.config import settings
 from arm_backend.db import SessionLocal
@@ -253,7 +253,7 @@ def _decode_json(message: Message) -> Any:
         raise _NotJSON("binary frame")
     try:
         return json.loads(text)
-    except json.JSONDecodeError as e:
+    except (json.JSONDecodeError, RecursionError) as e:
         raise _NotJSON(str(e)) from e
 
 
