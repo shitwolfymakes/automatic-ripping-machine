@@ -202,6 +202,7 @@
 		</td>
 	</tr>
 {/if}
+<!-- The live rip feed (job rip sample and per-track samples) is filled by the page's StageRail watch. -->
 {#if showsRipRow(job, track, jobLive.get(job.id).rip?.trackId ?? null)}
 	<TrackRipRow jobId={job.id} trackId={track.id} attempts={track.attempts} video={isVideoDisc(job)} />
 {/if}

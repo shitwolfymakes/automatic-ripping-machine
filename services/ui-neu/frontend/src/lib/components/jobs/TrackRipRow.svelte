@@ -14,6 +14,16 @@
 
 	let { jobId, trackId, attempts, video }: Props = $props();
 
+	// A sample carries no attempt, so a retry drops the old attempt's sample and high-water and waits for a
+	// report of its own. The first run only records the mounted attempt. Declared before the effect below so
+	// the reset lands first.
+	let seenAttempts = attempts;
+	$effect(() => {
+		if (attempts === seenAttempts) return;
+		seenAttempts = attempts;
+		jobLive.restartRipTrack(trackId);
+	});
+
 	const live = $derived(jobLive.ripTrack(trackId));
 
 	const sample = $derived(

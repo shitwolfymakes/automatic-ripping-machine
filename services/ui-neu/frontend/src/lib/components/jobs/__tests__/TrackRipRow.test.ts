@@ -7,6 +7,7 @@ import type { LiveSample } from '$lib/live/feeds';
 const ripRead = vi.spyOn(jobLive, 'ripTrack');
 const highWaterRead = vi.spyOn(jobLive, 'ripHighWater');
 const noteRip = vi.spyOn(jobLive, 'noteRipPct');
+const restartRip = vi.spyOn(jobLive, 'restartRipTrack');
 
 const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 	pct: 42,
@@ -24,7 +25,7 @@ const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 });
 
 function renderRow(video = true, attempts = 1) {
-	renderComponent(TrackRipRowHarness, { jobId: 'job_1', trackId: 'trk_1', attempts, video });
+	return renderComponent(TrackRipRowHarness, { jobId: 'job_1', trackId: 'trk_1', attempts, video });
 }
 
 describe('TrackRipRow', () => {
@@ -32,6 +33,7 @@ describe('TrackRipRow', () => {
 		ripRead.mockReset().mockReturnValue(null);
 		highWaterRead.mockReset().mockReturnValue(undefined);
 		noteRip.mockReset();
+		restartRip.mockReset();
 	});
 	afterEach(cleanup);
 
@@ -73,5 +75,26 @@ describe('TrackRipRow', () => {
 	it('waits for the next report on any other disc with no sample', () => {
 		renderRow(false);
 		expect(screen.getByText('Waiting for the next report')).toBeTruthy();
+	});
+
+	it('shows the transfer line with the speed when bytes and a rate are known', () => {
+		ripRead.mockReturnValue(sampleOf());
+		renderRow();
+		expect(screen.getByText(/\/s/)).toBeTruthy();
+	});
+
+	it('does not restart the track on mount', () => {
+		ripRead.mockReturnValue(sampleOf());
+		renderRow(true, 2);
+		expect(restartRip).not.toHaveBeenCalled();
+	});
+
+	it('restarts the track when attempts goes up', async () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 80 }));
+		const { rerender } = renderRow(true, 1);
+		expect(restartRip).not.toHaveBeenCalled();
+		await rerender({ jobId: 'job_1', trackId: 'trk_1', attempts: 2, video: true });
+		expect(restartRip).toHaveBeenCalledTimes(1);
+		expect(restartRip).toHaveBeenCalledWith('trk_1');
 	});
 });

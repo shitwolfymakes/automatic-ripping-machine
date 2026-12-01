@@ -982,9 +982,18 @@ describe('rip progress', () => {
 		const rows = await screen.findAllByTestId('track-rip-row');
 		expect(rows).toHaveLength(1);
 		expect(within(rows[0]).getByText('Waiting for MakeMKV')).toBeInTheDocument();
-		emitRip({ progress_pct: 10, track_id: 'trk_2', track_pct: 42, track_eta_seconds: 600, track_rate_bps: 1_000_000 });
+		emitRip({
+			progress_pct: 10,
+			track_id: 'trk_2',
+			track_pct: 42,
+			track_bytes_done: 420_000_000,
+			track_bytes_total: 1_000_000_000,
+			track_eta_seconds: 600,
+			track_rate_bps: 1_000_000
+		});
 		expect(await within(rows[0]).findByText('10m left')).toBeInTheDocument();
 		expect(within(rows[0]).getByText('42%')).toBeInTheDocument();
+		expect(within(rows[0]).getByText(/\/s/)).toBeInTheDocument();
 	});
 
 	it('shows no rip row when the job is not ripping', async () => {
