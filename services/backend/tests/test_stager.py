@@ -230,7 +230,7 @@ async def test_the_sweep_resume_keeps_its_place(env: Env) -> None:
 
 
 def _plan(src: Path, dst: Path, *, resume_from: int = 0) -> _Plan:
-    return _Plan("stg_x", "trk_a", JOB, src, dst, SourceStamp.of(src), resume_from)
+    return _Plan("stg_x", "trk_a", JOB, src, dst, SourceStamp.of(src), resume_from, 1)
 
 
 def _progress() -> _StageProgress:
@@ -661,10 +661,11 @@ async def test_heartbeat_moves_only_when_bytes_advance_and_progress_is_published
     assert last["topic"] == "staging.progress.trk_a"
     assert (last["job_id"], last["track_id"]) == (JOB, "trk_a")
     assert set(last["payload"]) == {
-        "track_id", "job_id", "bytes_done", "bytes_total", "rate_bps", "eta_seconds", "linked",
+        "track_id", "job_id", "attempts", "bytes_done", "bytes_total", "rate_bps", "eta_seconds", "linked",
     }  # fmt: skip
     assert last["payload"]["bytes_done"] == len(BYTES) and last["payload"]["bytes_total"] == len(BYTES)
     assert last["payload"]["linked"] is False
+    assert last["payload"]["attempts"] == 1  # the claim that is copying
 
 
 async def test_a_failing_progress_publish_does_not_stop_the_copy(
