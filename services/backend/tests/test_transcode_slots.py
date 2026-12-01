@@ -7,7 +7,7 @@ import pytest
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.gpu_claim import GpuAssignment
 from arm_backend.transcode_queue import PoolLimits, pool_limits
-from arm_backend.transcode_slots import SlotBudget, task_pool
+from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_common import Config, Gpu, GpuVendor, TranscodePool, TranscodePreset
 from arm_common.encoders import get_encoder
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
@@ -108,3 +108,19 @@ def test_task_pool_cpu_for_any_fallback() -> None:
 
 def test_task_pool_cpu_without_a_preset() -> None:
     assert task_pool(None, GpuAssignment(None, None, "spawn")) is CPU
+
+
+@pytest.mark.parametrize(
+    ("preset", "pool"),
+    [
+        (None, CPU),
+        (_preset(TranscodeTool.HANDBRAKE), CPU),
+        (_preset(TranscodeTool.HANDBRAKE, "cpu_h265"), CPU),
+        (_preset(TranscodeTool.ABCDE), AUDIO),
+        (_preset(TranscodeTool.HANDBRAKE, "any_h265"), None),
+        (_preset(TranscodeTool.HANDBRAKE, "nvenc_h265"), None),
+        (_preset(TranscodeTool.HANDBRAKE, "no_such_encoder"), None),
+    ],
+)
+def test_pool_before_claim(preset: TranscodePreset | None, pool: TranscodePool | None) -> None:
+    assert pool_before_claim(preset) is pool

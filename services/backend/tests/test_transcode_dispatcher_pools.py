@@ -23,9 +23,11 @@ from sqlmodel import SQLModel, select
 import arm_common.models  # noqa: F401  (populate SQLModel.metadata)
 from arm_backend.config import Settings
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.transcode_dispatcher import TranscodeDispatcher, _SpawnPass
+from arm_backend.transcode_dispatcher import _QUEUE_SCAN_LIMIT, TranscodeDispatcher, _SpawnPass
+from arm_backend.gpu_claim import GpuAssignment
 from arm_backend.live_slots import LiveSlot
-from arm_backend.transcode_queue import live_slots
+from arm_backend.transcode_queue import PoolLimits, live_slots
+from arm_backend.transcode_slots import SlotBudget
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -350,6 +352,84 @@ async def test_held_pool_tasks_are_logged(db: AsyncSession, caplog: pytest.LogCa
     caplog.set_level("DEBUG", logger="arm_backend.transcode_dispatcher")
     assert await _dispatcher(db).spawn_pending(db) == 1
     assert "1 encode task(s) held for a full pool" in caplog.text
+
+
+async def test_a_full_cpu_pool_does_not_starve_cd_tracks_behind_the_scan_cap(db: AsyncSession) -> None:
+    stage = _Stage(db)
+    await stage.limits(total=100, cpu=1)
+    cpu = await stage.tasks("cpu_h265", _QUEUE_SCAN_LIMIT + 1)
+    (track,) = await stage.tasks("preset", tool=TranscodeTool.ABCDE)
+    docker = MagicMock()
+    assert await _dispatcher(db, docker).spawn_pending(db) == 2
+    assert _spawned_ids(docker) == [cpu[0], track]
+
+
+async def test_a_full_cpu_pool_does_not_starve_a_free_gpu_behind_the_scan_cap(db: AsyncSession) -> None:
+    stage = _Stage(db)
+    await stage.limits(total=100, cpu=1)
+    await stage.gpu("gpu_a")
+    cpu = await stage.tasks("cpu_h265", _QUEUE_SCAN_LIMIT + 2)
+    (gpu_task,) = await stage.tasks("any_h265")
+    docker = MagicMock()
+    assert await _dispatcher(db, docker).spawn_pending(db) == 2
+    assert _spawned_ids(docker) == [cpu[0], gpu_task]
+    assert (await _rows(db))[gpu_task] == (QUEUED, "gpu_a", GPU)
+
+
+async def test_device_waits_are_looked_up_at_most_fifty_times_and_leave_cd_tracks_their_turn(
+    db: AsyncSession,
+) -> None:
+    stage = _Stage(db)
+    await stage.limits(total=100)
+    await stage.gpu("gpu_a")
+    gpu_tasks = await stage.tasks("any_h265", _QUEUE_SCAN_LIMIT + 2)
+    (track,) = await stage.tasks("preset", tool=TranscodeTool.ABCDE)
+    docker = MagicMock()
+    disp = _dispatcher(db, docker)
+    looked_up: list[str] = []
+    real_claim = disp._claim_gpu_for_task
+
+    async def _claim(db: AsyncSession, task: TranscodeTask, *args: Any, **kwargs: Any) -> Any:
+        looked_up.append(task.id)
+        return await real_claim(db, task, *args, **kwargs)
+
+    disp._claim_gpu_for_task = _claim  # type: ignore[method-assign]
+    assert await disp.spawn_pending(db) == 2
+    assert _spawned_ids(docker) == [gpu_tasks[0], track]
+    # The first spawns; the next fifty wait for the busy device; the last is not looked up this pass.
+    assert looked_up == [*gpu_tasks[: _QUEUE_SCAN_LIMIT + 1], track]
+
+
+async def test_an_any_task_falling_back_to_a_full_cpu_pool_waits(
+    db: AsyncSession, caplog: pytest.LogCaptureFixture
+) -> None:
+    stage = _Stage(db)
+    await stage.limits(total=4, cpu=1)
+    (cpu_task,) = await stage.tasks("cpu_h265")
+    (fallback,) = await stage.tasks("any_h265")  # no device: falls back to the CPU encoder
+    caplog.set_level("DEBUG", logger="arm_backend.transcode_dispatcher")
+    docker = MagicMock()
+    assert await _dispatcher(db, docker).spawn_pending(db) == 1
+    assert _spawned_ids(docker) == [cpu_task]
+    assert (await _rows(db))[fallback] == (QUEUED, None, None)
+    assert "1 encode task(s) held for a full pool" in caplog.text
+
+
+async def test_a_task_held_for_a_full_pool_gives_its_device_back(db: AsyncSession) -> None:
+    """Defence for a held task holding a device, which no preset reaches today: the claim is undone."""
+    disp = _dispatcher(db)
+    spawn_pass = _SpawnPass(disp, db)
+    spawn_pass.budget = SlotBudget(PoolLimits(total=1, cpu=1, audio=1), {GPU: 1})
+    gpu = Gpu(id="gpu_a", vendor=GpuVendor.NVENC, device_path="nvidia://gpu_a")
+    task = TranscodeTask(
+        id="txt_x", session_application_id="sap_x", source_track_id="trk_x", output_path="x.mkv", gpu_id="gpu_a"
+    )
+    disp.pending_gpu_claims["gpu_a"] += 1
+    assert spawn_pass._admit_to_pool(task, None, GpuAssignment(gpu=gpu, encoder=None, action="spawn")) is None
+    assert task.gpu_id is None
+    assert task.pool is None
+    assert not disp.pending_gpu_claims
+    assert spawn_pass.held_pool == 1
 
 
 async def test_queued_scan_skips_spawned_tasks(db: AsyncSession) -> None:

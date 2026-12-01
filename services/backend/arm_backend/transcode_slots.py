@@ -11,7 +11,7 @@ from __future__ import annotations
 from collections import Counter
 from collections.abc import Mapping
 
-from arm_backend.gpu_claim import GpuAssignment
+from arm_backend.gpu_claim import GpuAssignment, assignment_before_device_lookup
 from arm_backend.transcode_queue import PoolLimits
 from arm_common import TranscodePool, TranscodePreset
 from arm_common.enums import TranscodeTool
@@ -54,3 +54,13 @@ def task_pool(preset: TranscodePreset | None, assignment: GpuAssignment) -> Tran
     if assignment.gpu is not None:
         return TranscodePool.GPU
     return TranscodePool.CPU
+
+
+def pool_before_claim(preset: TranscodePreset | None) -> TranscodePool | None:
+    """The pool a task will run in when that is known without a device lookup: audio for an abcde
+    preset, CPU for a `cpu_*` or `preset` encoder or no preset. None when a device lookup decides it
+    (an `any_*` or vendor encoder) or when the claim will fail the task."""
+    decided = assignment_before_device_lookup(preset)
+    if not isinstance(decided, GpuAssignment) or decided.action != "spawn":
+        return None
+    return task_pool(preset, decided)

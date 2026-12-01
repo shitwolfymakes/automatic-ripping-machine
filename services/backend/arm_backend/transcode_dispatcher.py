@@ -59,7 +59,7 @@ from arm_backend.transcode_container_spec import (
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
-from arm_backend.transcode_slots import SlotBudget, task_pool
+from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots, pool_limits, resolve_preset_for_task
@@ -97,11 +97,13 @@ _DOCKER_LABEL_KEY = "arm.task_id"
 # `probe()` and the GPU probe endpoints so both report the same reason.
 NO_DOCKER_CLIENT_DETAIL = "no docker client (ripper-only deployment or docker unavailable)"
 
-# Per-tick cap on how many ENCODE rows spawn_pending examines (spawn
-# attempts, GPU claim checks, etc). Passthrough tasks are exempt from this
-# cap entirely and the queued scan itself is unbounded, so a run of 50+
-# held/queued encode rows at the head of the FIFO queue can never crowd a
-# passthrough task further back out of the scan window.
+# Per-tick caps on the encode tasks spawn_pending acts on: at most this many
+# spawn attempts or failures, and at most this many device lookups that end
+# with the task still queued (its device busy, or its CPU fallback pool full).
+# A task whose pool is known to be full before any lookup counts toward
+# neither, and passthrough tasks are exempt, so the queued scan itself is
+# unbounded: a run of held tasks at the head of the FIFO queue never crowds
+# a passthrough task, a CD track or a free device's task out of the pass.
 _QUEUE_SCAN_LIMIT = 50
 # While `probe()` says the transcode image or docker host is unusable, encode
 # spawns are skipped and one line says why, repeated at most this often.
@@ -161,6 +163,7 @@ class _SpawnPass:
         self.held_encode: int = 0
         self.held_pool: int = 0
         self.encode_examined: int = 0
+        self.held_lookups: int = 0
 
     async def run(self) -> int:
         from arm_backend.transcode_apply import transcode_enabled_now
@@ -258,22 +261,37 @@ class _SpawnPass:
             logger.exception("releasing the row locks after submitting passthrough task_id=%s failed: %s", task_id, exc)
             await self._db.rollback()
 
-    async def _admit_encode(self) -> bool:
+    async def _admit_encode(self, preset: TranscodePreset | None) -> bool:
+        """Whether this encode task goes on to its claim this pass. A held task is skipped, never a
+        `break`: tasks further back (passthrough, another pool) must still run."""
         if self.encode_examined >= _QUEUE_SCAN_LIMIT:
-            # Encode-only cap; passthrough tasks further back in the
-            # queue are still scanned and still run.
             return False
-        self.encode_examined += 1
-        if not self.enabled:
+        if not self._encodes_can_run():
             self.held_encode += 1
             return False
-        if self._dispatcher._docker is None or not self._dispatcher.host_paths_set():
-            self.held_encode += 1
+        if not self._room_before_claim(preset):
             return False
+        return await self._host_ready()
+
+    def _encodes_can_run(self) -> bool:
+        """Transcoding is enabled and this host can spawn containers."""
+        return self.enabled and self._dispatcher._docker is not None and self._dispatcher.host_paths_set()
+
+    def _room_before_claim(self, preset: TranscodePreset | None) -> bool:
+        """Room under the ceiling, and in the task's pool when that is known before a device lookup. A
+        task whose pool is decided by its lookup waits once this pass's held lookups reach the cap."""
         if not self.budget.has_room():
-            # The ceiling is full this tick; later passthrough tasks in the
-            # queue must still run, so skip (not `break`).
             return False
+        pool = pool_before_claim(preset)
+        if pool is None:
+            return self.held_lookups < _QUEUE_SCAN_LIMIT
+        if self.budget.can_admit(pool):
+            return True
+        self.held_pool += 1
+        return False
+
+    async def _host_ready(self) -> bool:
+        """The transcode image and docker host are usable (probed once per pass)."""
         if self.host_probe is None:
             self.host_probe = await asyncio.to_thread(self._dispatcher._probe_pulling_base_image)
             self._dispatcher._log_probe_hold(self.host_probe)
@@ -297,7 +315,7 @@ class _SpawnPass:
             if is_passthrough_preset(preset):
                 await self._submit_passthrough(task_id)
                 return
-            if not await self._admit_encode():
+            if not await self._admit_encode(preset):
                 return
             await self._claim_and_spawn(task, task_id, preset)
 
@@ -308,15 +326,19 @@ class _SpawnPass:
         # current and still QUEUED, right before we act on it.
         assignment = await self._dispatcher._claim_gpu_for_task(self._db, task, preset, live_claims=self.gpu_claims)
         if assignment.action == "queue":
+            self.held_lookups += 1
             await self._log_waiting(task, assignment)
             return
         if assignment.action == "fail":
+            self.encode_examined += 1
             self._dispatcher.gpu_waits.resumed(task_id)
             await self._fail_isolated(task, task_id, str(assignment.reason))
             return
         pool = self._admit_to_pool(task, preset, assignment)
         if pool is None:
+            self.held_lookups += 1
             return
+        self.encode_examined += 1
         # Only now has the wait ended: an `any_*` task back from a GPU wait
         # may have fallen back to a full CPU pool and still be queued.
         self._dispatcher.gpu_waits.resumed(task_id)
@@ -325,18 +347,28 @@ class _SpawnPass:
     def _admit_to_pool(
         self, task: TranscodeTask, preset: TranscodePreset | None, assignment: GpuAssignment
     ) -> TranscodePool | None:
-        """Set the task's pool and take its slot, or, with that pool full, leave the task queued.
+        """Set the task's pool and take its slot, or, with that pool full, leave the task queued holding
+        nothing.
 
-        Only a CPU or audio task is ever held here, never one holding a device: `_admit_encode` checked
-        the ceiling, the GPU pool has no limit of its own, and an audio (abcde) preset only takes the
-        `preset` encoder, which claims no device."""
+        Today only an `any_*` task that fell back to a full CPU pool is held here, holding no device:
+        `_admit_encode` checked the ceiling and any pool known before the lookup, the GPU pool has no
+        limit of its own, and an audio (abcde) preset only takes the `preset` encoder. A held task that
+        does hold a device gives it back, so no claim is left pending."""
         pool = task_pool(preset, assignment)
         if not self.budget.can_admit(pool):
             self.held_pool += 1
+            self._release_device(task, assignment)
             return None
         task.pool = pool
         self.budget.take(pool)
         return pool
+
+    def _release_device(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
+        """Undo the device claim `_claim_device` made for a task that is not spawning this pass."""
+        if assignment.gpu is None:
+            return
+        task.gpu_id = None
+        self._dispatcher.drop_pending_claim(assignment.gpu.id)
 
     async def _log_waiting(self, task: TranscodeTask, assignment: GpuAssignment) -> None:
         """Log the task's GPU wait the first time it queues for one (see `GpuWaitLog`)."""
