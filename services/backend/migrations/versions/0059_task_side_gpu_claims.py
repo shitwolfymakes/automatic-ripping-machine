@@ -13,7 +13,7 @@ and gpus.claimed_by_task_id back from live tasks (the lowest task id when a
 device holds several).
 
 Revision ID: 0059_task_side_gpu_claims
-Revises: 0052_config_min_title_length
+Revises: 0058_drop_track_sha256
 Create Date: 2026-11-30
 """
 
@@ -23,7 +23,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0059_task_side_gpu_claims"
-down_revision: Union[str, None] = "0052_config_min_title_length"
+down_revision: Union[str, None] = "0058_drop_track_sha256"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
