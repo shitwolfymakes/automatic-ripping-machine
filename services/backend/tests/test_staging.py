@@ -294,15 +294,38 @@ async def test_releasing_an_unknown_or_unstaged_track_does_nothing(env: Env) -> 
     assert await _release_excluded(env) == []
 
 
-async def test_an_excluded_track_mid_copy_keeps_its_stage(env: Env) -> None:
-    """The stager owns a COPYING row; deleting it under the copy would leave its file behind."""
+async def _seed_excluded_copying(env: Env, tasks: list[TranscodeTaskStatus]) -> None:
     async with env.factory() as db:
         await add_job(db)
         track = await add_track(env, db)
         track.excluded = True
         await add_stage(env, db, track, status=StageStatus.COPYING)
+        for n, status in enumerate(tasks):
+            db.add(
+                TranscodeTask(
+                    id=f"txt_{n}",
+                    session_application_id="sap_x",
+                    source_track_id="trk_a",
+                    status=status,
+                    output_path="o",
+                )
+            )
         await db.commit()
-    assert await _release_excluded(env) == []
+
+
+async def test_an_excluded_track_mid_copy_has_its_row_deleted(env: Env) -> None:
+    """The caller then stops the copy, which removes its own files."""
+    await _seed_excluded_copying(env, [])
+    async with env.factory() as db:
+        assert [p.name for p in await release_excluded_stage(db, "trk_a")] == ["trk_a.mkv"]
+        await db.commit()
+    assert await _stage_rows(env) == []
+
+
+async def test_an_excluded_track_mid_copy_with_a_live_task_keeps_its_stage(env: Env) -> None:
+    await _seed_excluded_copying(env, [TranscodeTaskStatus.QUEUED])
+    async with env.factory() as db:
+        assert await release_excluded_stage(db, "trk_a") == []
     assert len(await _stage_rows(env)) == 1
 
 

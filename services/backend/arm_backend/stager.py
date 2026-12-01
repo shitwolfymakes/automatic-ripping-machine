@@ -388,9 +388,11 @@ class _StageRun:
         self.cancel = threading.Event()
         self.copy_cancel = _RunCancel(self.cancel, shutdown)
         self.stalled_event = asyncio.Event()
-        # Known once the row is read; `job_cancelled` means the job went away (delete or abandon).
+        # Known once the row is read; `discarded` means the stage went away (its job was deleted or
+        # abandoned, or its track was disabled).
         self.job_id: str | None = None
-        self.job_cancelled = False
+        self.track_id: str | None = None
+        self.discarded = False
         self.finished = asyncio.Event()
         self._db_factory = db_factory
 
@@ -410,9 +412,9 @@ class _StageRun:
     def stalled(self) -> bool:
         return self.stalled_event.is_set()
 
-    def cancel_for_job(self) -> None:
-        """The job is gone: stop the copy at its next chunk boundary and discard what it wrote."""
-        self.job_cancelled = True
+    def discard(self) -> None:
+        """The stage is gone: stop the copy at its next chunk boundary and discard what it wrote."""
+        self.discarded = True
         self.cancel.set()
 
     @contextlib.asynccontextmanager
@@ -432,7 +434,7 @@ class _StageRun:
     async def _prepare(self) -> _Plan | None:
         """Read the claimed row, stamping the source on a first run. None when the source is gone."""
         async with self.stage_txn() as (db, stage):
-            self.job_id = stage.job_id
+            self.job_id, self.track_id = stage.job_id, stage.track_id
             source = Path(stage.source_path)
             current = _current_stamp(source)
             if current is None:
@@ -519,7 +521,7 @@ class _StageRun:
 
     async def _settle(self, outcome: PlaceResult | Exception) -> None:
         """Pick the terminal transition for how the placement ended."""
-        if self.job_cancelled:
+        if self.discarded:
             await asyncio.to_thread(_remove_staged_files, self.plan.dest)
         elif self.stalled:
             await self._after_stall()
@@ -754,15 +756,25 @@ class TrackStager:
         async with self._db_factory() as db:
             await db.execute(delete(TrackStage).where(col(TrackStage.job_id) == job_id))
             await db.commit()
-        runs = [run for run in self._runs.values() if run.job_id == job_id]
+        runs = self._discard_runs(lambda run: run.job_id == job_id)
         if not runs:
             return
-        for run in runs:
-            run.cancel_for_job()
         try:
             await asyncio.wait_for(asyncio.gather(*(run.finished.wait() for run in runs)), wait)
         except TimeoutError:
             logger.warning("stage copy for job_id=%s did not stop within %.1f s", job_id, wait)
+
+    def cancel_track(self, track_id: str) -> None:
+        """Stop the copy of a disabled track whose stage row was already deleted. It stops at a chunk
+        boundary and removes its own files; other copies carry on."""
+        self._discard_runs(lambda run: run.track_id == track_id)
+
+    def _discard_runs(self, matches: Callable[[_StageRun], bool]) -> list[_StageRun]:
+        """Discard every running copy `matches` picks; returns them."""
+        runs = [run for run in self._runs.values() if matches(run)]
+        for run in runs:
+            run.discard()
+        return runs
 
     async def _claim(self) -> str | None:
         async with self._db_factory() as db:
@@ -783,6 +795,15 @@ async def cancel_job_staging(job_id: str) -> None:
     """Stop and forget the running stager's work for a job that is being deleted or abandoned."""
     if _active_stager is not None:
         await _active_stager.cancel_job(job_id)
+
+
+def cancel_track_staging(track_id: str) -> None:
+    """Stop the running stager's copy of a track that was disabled after its stage row was deleted.
+
+    Synchronous, unlike `cancel_job_staging`: it runs once the delete committed and does not wait for
+    the copy, which removes its own files."""
+    if _active_stager is not None:
+        _active_stager.cancel_track(track_id)
 
 
 def ensure_staging_root(settings: Settings) -> None:

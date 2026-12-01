@@ -12,10 +12,11 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
-from arm_backend import stager
+from arm_backend import early_staging, stager
+from arm_backend.early_staging import stage_selection_change
 from arm_backend.stager import TrackStager, _Plan, _StageProgress
-from arm_common import StageStatus, TrackStage
-from arm_common.fileops import CancelFlag, CopyCancelled, PlaceResult
+from arm_common import StageStatus, Track, TrackStage, TranscodeTask, TranscodeTaskStatus
+from arm_common.fileops import CancelFlag, CopyCancelled, PlaceResult, inprogress_path
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage
 
 JOB_B = "job_01JZXR7K3M5Q8N4VWA00000003"
@@ -234,6 +235,90 @@ async def test_cancel_job_stops_every_copy_of_that_job_only(
         assert all([await db.get(TrackStage, stage_id) is None for stage_id in a.values()])
     copies.finish("b0")
     await _until(_staged(env, b["b0"]))
+
+
+async def test_cancel_track_stops_only_that_tracks_copy(
+    env: Env, copies: Copies, limit: list[int], worker: TrackStager
+) -> None:
+    limit[0] = 2
+    ids = await _seed(env, JOB, ["a0", "a1"])
+    worker.wake()
+    await _until(lambda: copies.is_started("a0") and copies.is_started("a1"))
+
+    worker.cancel_track("a0")
+
+    await _until(lambda: ids["a0"] not in worker._runs)
+    assert copies.cancels["a0"].is_set()
+    assert not copies.cancels["a1"].is_set()
+    copies.finish("a1")
+    await _until(_staged(env, ids["a1"]))
+
+
+async def _exclude(env: Env, track_id: str) -> None:
+    """Disable a track through the shared exclude hook, as every resolver run does, and commit."""
+    async with env.factory() as db:
+        track = await db.get(Track, track_id)
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        await db.commit()
+
+
+@pytest.fixture
+def published(worker: TrackStager, env: Env, monkeypatch: pytest.MonkeyPatch) -> TrackStager:
+    """`worker`, published as the backend's running stager."""
+    monkeypatch.setattr(early_staging, "settings", env.settings)
+    monkeypatch.setattr(stager, "_active_stager", worker)
+    return worker
+
+
+async def test_excluding_a_track_mid_copy_cancels_only_its_copy(
+    env: Env, copies: Copies, limit: list[int], published: TrackStager
+) -> None:
+    limit[0] = 2
+    ids = await _seed(env, JOB, ["a0", "a1"])
+    published.wake()
+    await _until(lambda: copies.is_started("a0") and copies.is_started("a1"))
+    dest = env.raw / ".staging" / JOB / "a0.mkv"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    inprogress_path(dest).write_bytes(b"part")
+
+    await _exclude(env, "a0")
+
+    await _until(lambda: ids["a0"] not in published._runs)
+    assert copies.cancels["a0"].is_set()
+    assert not copies.cancels["a1"].is_set()
+    async with env.factory() as db:
+        assert await db.get(TrackStage, ids["a0"]) is None
+    assert not inprogress_path(dest).exists()
+    assert not dest.exists()
+    copies.finish("a1")
+    await _until(_staged(env, ids["a1"]))
+
+
+async def test_excluding_a_track_mid_copy_that_a_live_task_reads_keeps_its_copy(
+    env: Env, copies: Copies, limit: list[int], published: TrackStager
+) -> None:
+    ids = await _seed(env, JOB, ["a0"])
+    async with env.factory() as db:
+        db.add(
+            TranscodeTask(
+                id="txt_a0",
+                session_application_id="sap_x",
+                source_track_id="a0",
+                status=TranscodeTaskStatus.QUEUED,
+                output_path="out.mkv",
+            )
+        )
+        await db.commit()
+    published.wake()
+    await _until(lambda: copies.is_started("a0"))
+
+    await _exclude(env, "a0")
+
+    assert not copies.cancels["a0"].is_set()
+    copies.finish("a0")
+    await _until(_staged(env, ids["a0"]))
 
 
 async def test_stop_cancels_all_running_copies(env: Env, copies: Copies, limit: list[int]) -> None:

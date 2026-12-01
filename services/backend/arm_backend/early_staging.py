@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session, SessionTransaction
 from sqlmodel import col, select
 
 from arm_backend.config import settings
-from arm_backend.stager import stager_running, wake_active_stager
+from arm_backend.stager import cancel_track_staging, stager_running, wake_active_stager
 from arm_backend.staging import ensure_stage_rows, release_excluded_stage, unlink_staged_copies
 from arm_backend.ws import WSHub
 from arm_common import Job, Track, TrackStage, TrackStatus
@@ -57,11 +57,15 @@ class _SelectionStaging:
     """What a change to tracks' `excluded` did to their stages, to finish once the change committed."""
 
     released: list[Path]
+    released_tracks: list[str]
     queued: bool
 
     def after_commit(self) -> None:
-        """Remove the released copies and wake the stager for the queued rows."""
+        """Remove the released copies, stop any copy of a released track still in flight (it removes its own
+        files) and wake the stager for the queued rows."""
         unlink_staged_copies(self.released)
+        for track_id in self.released_tracks:
+            cancel_track_staging(track_id)
         if self.queued:
             wake_active_stager()
 
@@ -98,8 +102,14 @@ async def stage_selection_change(db: AsyncSession, tracks: Sequence[Track], *, h
     if not tracks:
         return
     released: list[Path] = []
+    released_tracks: list[str] = []
     for track in tracks:
-        released.extend(await release_excluded_stage(db, track.id))
+        paths = await release_excluded_stage(db, track.id)
+        if paths:
+            released.extend(paths)
+            released_tracks.append(track.id)
     queued = await _queue_stages(db, hub, [t for t in tracks if t.status == TrackStatus.DONE])
     if released or queued:
-        db.sync_session.info.setdefault(_PENDING_KEY, []).append(_SelectionStaging(released, bool(queued)))
+        db.sync_session.info.setdefault(_PENDING_KEY, []).append(
+            _SelectionStaging(released, released_tracks, bool(queued))
+        )

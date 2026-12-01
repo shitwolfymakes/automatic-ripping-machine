@@ -187,16 +187,17 @@ async def drop_stages(db: AsyncSession, track_ids: Sequence[str]) -> list[Path]:
 async def release_excluded_stage(db: AsyncSession, track_id: str) -> list[Path]:
     """Delete the stage row of a disabled (excluded) track; return its file.
 
-    The row stays while a queued or in-progress task still reads the copy, and while the stager is copying
-    it (the copy owns the row until it settles; the job's settle or delete releases it later). The delete
-    joins the caller's transaction; the caller commits, then passes the files to `unlink_staged_copies`."""
+    The row stays while a queued or in-progress task still reads the copy. A row the stager is copying is
+    deleted too. The delete joins the caller's transaction. Once it commits, the caller passes the files to
+    `unlink_staged_copies` and stops a copy in flight with `cancel_track_staging` (the copy removes its own
+    files)."""
     track = (await db.execute(select(Track).where(col(Track.id) == track_id))).scalar_one_or_none()
     if track is None or not track.excluded:
         return []
     stage = (
         await db.execute(select(TrackStage).where(col(TrackStage.track_id) == track_id).with_for_update())
     ).scalar_one_or_none()
-    if stage is None or stage.status == StageStatus.COPYING:
+    if stage is None:
         return []
     tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
     if any(t.status in _LIVE_TASK_STATUSES for t in tasks):
