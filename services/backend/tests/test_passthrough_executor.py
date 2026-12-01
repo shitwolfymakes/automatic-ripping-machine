@@ -935,6 +935,65 @@ async def test_finish_does_not_overwrite_a_row_the_sweep_took_mid_move(
     assert "no longer claimed" in caplog.text
 
 
+async def test_finish_locks_the_row_it_checks_before_writing_the_terminal_state(tmp_path: Path) -> None:
+    """The ownership check and the terminal write happen under one row lock (`FOR UPDATE`): a stale
+    sweep committing between the two cannot be overwritten, because its UPDATE holds the lock and
+    the refetch waits for it, then sees the sweep's result. The claim select and the refetch lock."""
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv")
+    hub, _sent = _hub_with_recorder()
+
+    ok = await execute_passthrough_task(
+        db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(tmp_path / "media"))
+    )
+
+    assert ok is True
+    assert db.locked == ["transcode_tasks", "transcode_tasks"]
+
+
+async def test_progress_publisher_keeps_heartbeating_after_a_failed_report(monkeypatch: Any, caplog: Any) -> None:
+    """A `report` that raises is logged and the loop carries on: the next interval heartbeats again."""
+    import asyncio
+
+    import arm_backend.passthrough_executor as mod
+    from arm_backend.passthrough_executor import _CopyProgress
+
+    monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SECONDS", 0.001)
+    hub, sent = _hub_with_recorder()
+    db = FakeSession()
+    stop = asyncio.Event()
+    progress = _CopyProgress()
+    progress.add(50)
+    progress.total = 100
+    reports = 0
+
+    async def _failing_report(_previous: int, _current: int) -> None:
+        nonlocal reports
+        reports += 1
+        raise RuntimeError("log gone")
+
+    real_write = mod._write_progress
+    writes = 0
+
+    async def _counting_write(db_: Any, task_id: str, values: dict[str, int]) -> bool:
+        nonlocal writes
+        writes += 1
+        ok = await real_write(db_, task_id, values)
+        if writes == 2:
+            stop.set()  # the heartbeat after the failed report
+        return ok
+
+    monkeypatch.setattr(mod, "_write_progress", _counting_write)
+
+    await mod._publish_progress(db, hub, "txt_1", None, None, progress, stop, report=_failing_report)  # type: ignore[arg-type]
+
+    assert reports == 1 and writes == 2
+    assert [e["payload"]["progress_pct"] for e in sent] == [50]
+    assert "progress report failed task_id=txt_1" in caplog.text
+
+
 async def _no_report(_previous: int, _current: int) -> None:
     return None
 

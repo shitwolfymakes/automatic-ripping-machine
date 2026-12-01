@@ -59,7 +59,8 @@ logger = logging.getLogger("arm_backend.passthrough_executor")
 # failed write is retried at the next interval. The stale-claim sweep runs on
 # the dispatcher tick while the worker moves a file, so a live move is swept
 # only if the database stays unreachable for the whole stale threshold; the
-# move then finds its row no longer claimed and leaves it alone (`_finish`).
+# move then finds its row no longer claimed and leaves it alone (`_finish`,
+# which checks the claim under a row lock, so a sweep cannot slip in between).
 # A claim left by a process that died stops heartbeating and is swept like any
 # other stale claim.
 IN_PROCESS_CLAIMANT = "backend-inprocess"
@@ -364,10 +365,17 @@ class _PassthroughRun:
         # for the same reason as the claim re-select above -- force a
         # refresh from the current row rather than silently reusing
         # whatever this identity-mapped object already had cached.
+        #
+        # Locked (`FOR UPDATE`), and the lock is held until `_finish` commits:
+        # the stale sweep's UPDATE takes the same row lock, so a sweep still in
+        # flight makes this select wait and then see its result, and one that
+        # starts afterwards waits for the terminal commit. The ownership check
+        # and the terminal write therefore cannot straddle a sweep's commit.
         return (
             await self._db.execute(
                 select(TranscodeTask)
                 .where(col(TranscodeTask.id) == self._task_id)
+                .with_for_update()
                 .execution_options(populate_existing=True)
             )
         ).scalar_one_or_none()
@@ -518,6 +526,16 @@ async def _emit_progress(
         logger.warning("passthrough progress publish failed task_id=%s: %s", task_id, exc)
 
 
+async def _report_safely(
+    report: Callable[[int, int], Awaitable[None]], task_id: str, previous: int, current: int
+) -> None:
+    """Hand a written percentage to `report`; a failure is logged, never raised, so the heartbeat goes on."""
+    try:
+        await report(previous, current)
+    except Exception as exc:
+        logger.warning("passthrough progress report failed task_id=%s: %s", task_id, exc)
+
+
 async def _publish_progress(
     db: AsyncSession,
     hub: "WSHub",
@@ -549,7 +567,7 @@ async def _publish_progress(
         if not await _write_progress(db, task_id, {"progress_pct": pct}):
             continue
         previous_pct, last_pct = last_pct, pct
-        await report(previous_pct, pct)
+        await _report_safely(report, task_id, previous_pct, pct)
         await _emit_progress(hub, task_id, job_id, track_id, pct, _eta_seconds(progress, started))
 
 
