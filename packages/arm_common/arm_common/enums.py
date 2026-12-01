@@ -329,9 +329,13 @@ class GpuVendor(StrEnum):
     QSV = "qsv"
 
 
-class GpuStatus(StrEnum):
-    AVAILABLE = "available"
-    BUSY = "busy"
+class TranscodePool(StrEnum):
+    """The resource pool a spawned transcode task occupies: a GPU device, a
+    CPU (software) encode slot, or an audio (abcde) slot."""
+
+    GPU = "gpu"
+    CPU = "cpu"
+    AUDIO = "audio"
 
 
 class VideoCodec(StrEnum):

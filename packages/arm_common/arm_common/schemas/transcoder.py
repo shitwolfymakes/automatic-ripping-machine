@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common.enums import GpuVendor
 from arm_common.schemas.jobs import TrackView
 from arm_common.schemas.sessions import (
     SessionView,
@@ -115,9 +115,7 @@ class GpuView(BaseModel):
     vendor: GpuVendor
     device_path: str
     encoder_kinds: list[str]
-    status: GpuStatus
     enabled: bool
-    claimed_by_task_id: str | None = None
     last_seen_at: datetime | None = None
     probed_at: datetime | None = None
     probe_error: str | None = None

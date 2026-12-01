@@ -127,6 +127,10 @@ class Config(SQLModel, table=True):
     # the MAX_PARALLEL_TRANSCODES env value once, then
     # this column is authoritative and the dispatcher reads it per tick.
     max_parallel_transcodes: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # Per-pool limits under that total: software (CPU) encodes and audio (abcde)
+    # tasks that may run at once. GPU concurrency is per device (gpus.max_concurrent_tasks).
+    max_parallel_cpu_transcodes: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
+    max_parallel_audio_transcodes: int = Field(default=8, sa_column=Column(Integer, nullable=False, server_default="8"))
     # ISO-source ripping (ephemeral per-ISO virtual drives, docs/developers/
     # architecture/10-iso-source-ripping.md): how many ISO rips may run at once.
     max_parallel_iso_rips: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
