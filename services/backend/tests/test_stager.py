@@ -167,6 +167,19 @@ async def test_claim_skips_tracks_still_ripping_and_other_statuses(env: Env) -> 
     assert env.hub.calls == []
 
 
+async def test_a_pending_stage_of_an_excluded_track_is_never_claimed(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        stage = await add_stage(env, db, track)
+        await db.commit()
+    async with env.factory() as db:
+        assert await claim_next_stage(db, env.hub) is None  # type: ignore[arg-type]
+    assert (await load_stage(env, stage.id)).status == StageStatus.PENDING
+    assert env.hub.calls == []
+
+
 async def test_claim_locks_only_the_stage_row_and_skips_rows_another_worker_holds(env: Env) -> None:
     from types import SimpleNamespace
 
