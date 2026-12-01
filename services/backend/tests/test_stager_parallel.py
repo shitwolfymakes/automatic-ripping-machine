@@ -12,6 +12,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
+from sqlmodel import select
 from arm_backend import early_staging, stager
 from arm_backend.early_staging import stage_selection_change
 from arm_backend.stager import TrackStager, _Plan, _StageProgress
@@ -296,10 +297,12 @@ async def test_excluding_a_track_mid_copy_cancels_only_its_copy(
     await _until(_staged(env, ids["a1"]))
 
 
-async def test_excluding_a_track_mid_copy_that_a_live_task_reads_keeps_its_copy(
+async def test_excluding_a_track_mid_copy_cancels_its_queued_task_and_its_copy(
     env: Env, copies: Copies, limit: list[int], published: TrackStager
 ) -> None:
-    ids = await _seed(env, JOB, ["a0"])
+    """Disabling a track cancels its work: the queued task that would read the copy is deleted, so nothing
+    keeps the stage and its copy stops."""
+    await _seed(env, JOB, ["a0"])
     async with env.factory() as db:
         db.add(
             TranscodeTask(
@@ -316,9 +319,10 @@ async def test_excluding_a_track_mid_copy_that_a_live_task_reads_keeps_its_copy(
 
     await _exclude(env, "a0")
 
-    assert not copies.cancels["a0"].is_set()
-    copies.finish("a0")
-    await _until(_staged(env, ids["a0"]))
+    assert copies.cancels["a0"].is_set()
+    async with env.factory() as db:
+        assert await db.get(TranscodeTask, "txt_a0") is None
+        assert (await db.execute(select(TrackStage))).scalars().all() == []
 
 
 async def test_stop_cancels_all_running_copies(env: Env, copies: Copies, limit: list[int]) -> None:
