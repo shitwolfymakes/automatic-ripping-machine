@@ -393,3 +393,39 @@ async def test_each_copy_publishes_its_own_attempt(
     copies.finish("t1")
     for stage_id in ids.values():
         await _until(_staged(env, stage_id))
+
+
+async def test_raising_the_limit_mid_copy_starts_a_copy_without_a_wake(
+    env: Env, copies: Copies, limit: list[int], worker: TrackStager
+) -> None:
+    """Nothing wakes the stager when the setting is saved: a running copy's wait is bounded by
+    `IDLE_POLL_SECONDS`, so the next pass reads the raised limit while the first copy still runs."""
+    ids = await _seed(env, JOB, ["t0", "t1"])
+    worker.wake()
+    await _until(lambda: copies.is_started("t0"))
+    limit[0] = 2
+    await _until(lambda: copies.is_started("t1"))
+    assert set(worker._runs) == {ids["t0"], ids["t1"]}
+    copies.finish("t0")
+    copies.finish("t1")
+    for stage_id in ids.values():
+        await _until(_staged(env, stage_id))
+
+
+async def test_cancelling_the_stager_loop_cancels_its_running_copies(
+    env: Env, copies: Copies, limit: list[int]
+) -> None:
+    """`run` cancelled inside its loop (not through `stop`) leaves no run task behind."""
+    await _seed(env, JOB, ["t0"])
+    worker = TrackStager(env.settings, env.hub, env.factory)  # type: ignore[arg-type]
+    loop_task = asyncio.ensure_future(worker.run())
+    worker.wake()
+    await _until(lambda: copies.is_started("t0"))
+    runs = set(worker._tasks)
+    assert runs
+    loop_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loop_task
+    assert all(task.done() for task in runs)
+    assert worker._exited.is_set()
+    copies.finish("t0")  # let the abandoned copy thread end
