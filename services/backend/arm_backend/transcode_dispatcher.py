@@ -46,6 +46,7 @@ from arm_backend.gpu_claim import (
 )
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
+from arm_backend.passthrough_worker import PassthroughWorker
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -240,31 +241,20 @@ class _SpawnPass:
         ).scalar_one_or_none()
         return application.job_id if application is not None else None
 
-    async def _run_passthrough_isolated(self, task: TranscodeTask, task_id: str) -> None:
-        from arm_backend.passthrough_executor import execute_passthrough_task
+    async def _submit_passthrough(self, task_id: str) -> None:
+        """Hand a passthrough task to the worker; it stays queued when the worker is busy.
 
-        # Never counted against a pool or encode_examined and
-        # never held by the disabled/docker-less gates in `_admit_encode`: a
-        # file move needs neither a container nor a transcode slot.
-        # Isolated per-task try/except: a raise here (hub.emit,
-        # aggregate, or an unexpected DB error) must never abort
-        # the tick and roll back other tasks' already-committed
-        # work or in-flight GPU claims (see execute_passthrough_task
-        # for the commit-per-task structure that makes this safe).
-        # `db.rollback()` on the way out is required, not optional:
-        # a raise from inside a flush/commit leaves the session in
-        # "pending rollback" state, and the NEXT statement this
-        # function issues (for the next queued task) would raise
-        # PendingRollbackError outside any try/except and abort the
-        # whole tick. The log line uses the loop variable
-        # `task_id`, never `task.id`: after a failed flush/commit
-        # every identity-mapped object is unreadable until the
-        # rollback, so an ORM attribute read here would raise
-        # PendingRollbackError out of this except block.
+        Never counted against a pool or `encode_examined` and never held by
+        the disabled/docker-less gates in `_admit_encode`: a file move needs
+        neither a container nor a transcode slot."""
+        self._dispatcher.passthrough.submit(task_id)
+        # Release the row locks `_queued_task_ids` and `_reload_locked` took:
+        # the worker's session locks this row to claim it. A failed commit
+        # rolls back and moves on, never aborting the tick.
         try:
-            await execute_passthrough_task(self._db, task, self._dispatcher._hub, self._dispatcher._settings)
+            await self._db.commit()
         except Exception as exc:
-            logger.exception("passthrough execution failed task_id=%s: %s", task_id, exc)
+            logger.exception("releasing the row locks after submitting passthrough task_id=%s failed: %s", task_id, exc)
             await self._db.rollback()
 
     async def _admit_encode(self) -> bool:
@@ -304,7 +294,7 @@ class _SpawnPass:
         with with_log_context(job_id=job_id, session_application_id=task.session_application_id):
             preset = await resolve_preset_for_task(self._db, task)
             if is_passthrough_preset(preset):
-                await self._run_passthrough_isolated(task, task_id)
+                await self._submit_passthrough(task_id)
                 return
             if not await self._admit_encode():
                 return
@@ -355,7 +345,7 @@ class _SpawnPass:
         )
 
     async def _fail_isolated(self, task: TranscodeTask, task_id: str, reason: str) -> None:
-        # Same isolation as `_run_passthrough_isolated`: a raise while
+        # A raise while
         # failing this task (hub.emit, aggregate, commit) rolls
         # back and moves on, never aborting the tick; `task_id`
         # (loop variable) is logged, never an ORM attribute.
@@ -395,7 +385,7 @@ class _SpawnPass:
             # Commit this task's pool and GPU claim promptly, per-task, right
             # after its container is confirmed running: a later
             # task's exception (and rollback, see
-            # `_run_passthrough_isolated`) must never be able to revert a claim
+            # in the shared session) must never be able to revert a claim
             # whose container already exists.
             await self._db.commit()
             if claimed_gpu_id is not None:
@@ -403,9 +393,9 @@ class _SpawnPass:
                 self.gpu_claims[claimed_gpu_id] += 1
         except Exception as exc:
             self._dispatcher.last_spawn_error = f"{type(exc).__name__}: {exc}"[:300]
-            # `task_id` (loop variable), never `task.id`: see
-            # `_run_passthrough_isolated` for why no ORM
-            # attribute may be read before the rollback below.
+            # `task_id` (loop variable), never `task.id`: after a failed
+            # flush or commit no ORM attribute may be read before the
+            # rollback below.
             logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
             await self._db.rollback()
             if started:
@@ -423,8 +413,7 @@ class _SpawnPass:
     # Both run after `_spawn_claimed_task`'s rollback. The raise that brought
     # us there can come from `_spawn_container` itself (the container never
     # started) OR from the commit at the end of its try (the container IS
-    # running but the claim commit failed) -- either way, mirroring
-    # `_run_passthrough_isolated`, it rolls back first: a raise from inside a
+    # running but the claim commit failed) -- either way, it rolls back first: a raise from inside a
     # flush/commit leaves the session in "pending rollback" state, and the
     # NEXT statement issued for the NEXT queued task would raise
     # PendingRollbackError outside any try/except and abort the whole tick.
@@ -455,8 +444,7 @@ class _SpawnPass:
         # trailing end-of-loop commit: an uncommitted revert
         # sitting in the shared session for the rest of the loop
         # would be discarded again by a LATER task's own rollback
-        # (the same hazard `_run_passthrough_isolated`'s per-task
-        # commits guard against).
+        # (the per-task commits guard against the same hazard).
         await release_gpu_for_task(self._db, task_id)
         await self._db.commit()
         # Only a container that never started counts as an attempt: when
@@ -495,6 +483,8 @@ class TranscodeDispatcher:
         self.images = TranscodeImagePool(settings, self._docker_client)
         self._hub = hub
         self.sweeps = TranscodeSweeps(settings, hub, db_factory)
+        # Runs passthrough moves one at a time, off the tick.
+        self.passthrough = PassthroughWorker(db_factory, hub, settings)
         self._stop = asyncio.Event()
         self._tick_interval = settings.ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS
         # Surfaced by /api/system/diagnostics so a crash-looping or
@@ -728,13 +718,16 @@ class TranscodeDispatcher:
     # --- spawn loop ---------------------------------------------------------
 
     async def spawn_pending(self, db: AsyncSession) -> int:
-        """Execute queued passthrough tasks in-process and spawn transcoder
-        containers for encode tasks while their pool (GPU, CPU or audio) and
-        the overall `config.max_parallel_transcodes` ceiling have room.
+        """Hand queued passthrough tasks to the passthrough worker and spawn
+        transcoder containers for encode tasks while their pool (GPU, CPU or
+        audio) and the overall `config.max_parallel_transcodes` ceiling have
+        room.
 
         Passthrough (no preset, or TranscodeTool.NONE) never spawns a
-        container and is not counted against any pool; it always runs
-        when queued, FIFO. Encode tasks are additionally gated by
+        container and is not counted against any pool. The worker moves one
+        file at a time in the background, so a long copy never holds up an
+        encode spawn; a task submitted while it is busy stays queued for a
+        later tick. Encode tasks are additionally gated by
         `config.transcode_enabled` (held in QUEUED when off) and by having a
         docker client + host paths at all (a ripper-only deployment has
         neither); held tasks stay queued for a later tick, never dropped.
@@ -743,11 +736,9 @@ class TranscodeDispatcher:
         tasks at the head of the FIFO queue can never crowd passthrough
         tasks further back out of this tick entirely; `_QUEUE_SCAN_LIMIT`
         instead caps how many ENCODE tasks are examined per tick (a
-        passthrough task never counts against that cap either). Each
-        passthrough task commits its own claim + terminal state internally
-        (see `execute_passthrough_task`), so the `FOR UPDATE SKIP LOCKED`
-        row locks from the initial select are released well before any
-        (possibly slow, cross-mount) file move runs.
+        passthrough task never counts against that cap either). Submitting a
+        passthrough task commits, so the `FOR UPDATE SKIP LOCKED` row locks
+        from the initial select are released before the worker claims it.
 
         Only task ids are kept from that initial batch select. Every task's
         SQLAlchemy identity-map object is expired by ANY commit or rollback

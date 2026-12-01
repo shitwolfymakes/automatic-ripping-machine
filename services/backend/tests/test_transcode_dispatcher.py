@@ -168,6 +168,16 @@ def _passthrough_db(tmp_path: Path, *, output_path: str = "Iron Man (2008)/Iron 
     return db, raw
 
 
+async def _spawn_and_settle(disp: TranscodeDispatcher, db: FakeSession, passes: int = 1) -> int:
+    """`passes` dispatcher passes, each followed by the wait for the passthrough move it handed to the
+    worker (the worker moves one task at a time, so a second queued task takes a second pass)."""
+    spawned = 0
+    for _ in range(passes):
+        spawned += await disp.spawn_pending(db)
+        await disp.passthrough.stop()
+    return spawned
+
+
 def _orphan_db(
     app_status: SessionApplicationStatus,
     *,
@@ -862,7 +872,7 @@ async def test_passthrough_task_executes_in_process_no_docker_call(tmp_path: Pat
     docker = MagicMock()
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0  # passthrough never counts as a container spawn
     docker.containers.run.assert_not_called()
@@ -904,7 +914,7 @@ async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> N
         _settings(MAX_PARALLEL_TRANSCODES=1, MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub()
     )
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -980,7 +990,7 @@ async def test_mixed_queue_disable_drain(tmp_path: Path) -> None:
     docker = MagicMock()
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -1058,7 +1068,7 @@ async def test_docker_none_holds_encode_and_runs_passthrough(tmp_path: Path) -> 
     )
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), None, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
@@ -1123,7 +1133,7 @@ async def test_host_paths_unset_no_longer_blocks_passthrough(tmp_path: Path, cap
     )
 
     with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
-        spawned = await disp.spawn_pending(db)
+        spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -1218,7 +1228,7 @@ async def test_passthrough_runs_after_encode_held_by_slot_exhaustion(tmp_path: P
         _settings(MAX_PARALLEL_TRANSCODES=1, MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub()
     )
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 1
     docker.containers.run.assert_called_once()
@@ -1335,22 +1345,47 @@ async def test_passthrough_exception_does_not_abort_tick(tmp_path: Path, monkeyp
 
     real_execute = pt_mod.execute_passthrough_task
 
-    async def _boom_for_a_else_real(db_: Any, task: Any, hub: Any, settings_: Any) -> bool:
-        if task.id == "txt_pt_a":
+    boomed: list[str] = []
+
+    async def _boom_for_a_once_else_real(db_: Any, task: Any, hub: Any, settings_: Any) -> bool:
+        if task.id == "txt_pt_a" and not boomed:
+            boomed.append(task.id)
             raise RuntimeError("boom from hub.emit")
         return await real_execute(db_, task, hub, settings_)
 
-    monkeypatch.setattr(pt_mod, "execute_passthrough_task", _boom_for_a_else_real)
+    monkeypatch.setattr(pt_mod, "execute_passthrough_task", _boom_for_a_once_else_real)
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db)  # must not raise
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
     # The raising task never got past its stub; status untouched.
     assert by_id["txt_pt_a"].status == TranscodeTaskStatus.QUEUED
-    # The second passthrough task still ran to completion despite the first
-    # one's exception.
+    assert by_id["txt_pt_b"].status == TranscodeTaskStatus.QUEUED  # the worker was busy with a
+    # Later passes carry on: the failed task is retried, then the second one runs.
+    await _spawn_and_settle(disp, db, passes=2)
+    assert by_id["txt_pt_a"].status == TranscodeTaskStatus.DONE
     assert by_id["txt_pt_b"].status == TranscodeTaskStatus.DONE
+
+
+async def test_a_failed_lock_release_after_submit_does_not_abort_the_tick(tmp_path: Path) -> None:
+    db, _raw = _passthrough_db(tmp_path)
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+    real_commit = db.commit
+    failed: list[int] = []
+
+    async def _commit_boom_once() -> None:
+        if not failed:
+            failed.append(1)
+            raise RuntimeError("db gone")
+        await real_commit()
+
+    db.commit = _commit_boom_once  # type: ignore[method-assign]
+
+    await _spawn_and_settle(disp, db)  # must not raise
+
+    assert failed == [1]
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE
 
 
 async def test_passthrough_row_deleted_before_its_turn_skips_cleanly(
@@ -1420,7 +1455,7 @@ async def test_passthrough_row_deleted_before_its_turn_skips_cleanly(
 
     monkeypatch.setattr(pt_mod, "transcode_none", _delete_b_then_move)
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db, passes=2)  # must not raise
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
@@ -1436,7 +1471,7 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
     own commit (StaleDataError, a dropped connection, ...) leaves the
     session in "pending rollback" state; without an explicit rollback the
     NEXT statement this function issues would raise PendingRollbackError
-    outside any try/except and abort the whole tick. spawn_pending's except
+    outside any try/except and abort the move. The passthrough worker's except
     block must roll back so the next queued task still runs."""
     db, _raw_a = _passthrough_db(tmp_path, output_path="Docs/a.iso")
     db.rows["transcode_tasks"][0].id = "txt_pt_a"
@@ -1475,7 +1510,9 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 
     async def _commit_boom_once() -> None:
         calls["n"] += 1
-        if calls["n"] == 1:
+        # The first commit is the dispatcher's, after it submits txt_pt_a; the
+        # second is the worker's claim of txt_pt_a.
+        if calls["n"] == 2:
             raise RuntimeError("db gone")
         await real_commit()
 
@@ -1490,7 +1527,7 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 
     db.rollback = _spy_rollback  # type: ignore[method-assign]
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db, passes=2)  # must not raise
 
     assert spawned == 0
     assert rollback_calls == [1]

@@ -54,16 +54,11 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger("arm_backend.passthrough_executor")
 
-# The in-process claim's heartbeat is stamped once here and never
-# refreshed afterward (unlike a container transcoder, which heartbeats
-# repeatedly over its run). That's safe only because `sweep_stale_claims`
-# runs on the same coroutine, in the same process, as `spawn_pending` (a
-# single dispatcher, no worker pool): the claim is never "stale" from the
-# sweep's point of view during the (synchronous, from the sweep's
-# perspective) window this function is running. If a second sweeper or a
-# multi-replica backend is ever introduced, it must either exclude
-# `IN_PROCESS_CLAIMANT` rows from staleness sweeping or this function must
-# start refreshing the heartbeat periodically during the move.
+# The in-process claim's heartbeat is refreshed every
+# `PROGRESS_INTERVAL_SECONDS` while the move runs (`_publish_progress`), so the
+# stale-claim sweep, which runs on the dispatcher tick while the worker moves
+# a file, never requeues a live move. A claim left by a process that died
+# stops heartbeating and is swept like any other stale claim.
 IN_PROCESS_CLAIMANT = "backend-inprocess"
 
 # task_id -> cancel event for the move running now. There is no container
@@ -458,6 +453,24 @@ async def execute_passthrough_task(
     return await _PassthroughRun(db, task, hub, settings).run()
 
 
+async def _write_progress(db: AsyncSession, task_id: str, values: dict[str, int]) -> bool:
+    """Heartbeat the task row, with `values` (its progress) when given. False when the write failed."""
+    try:
+        await db.execute(
+            update(TranscodeTask)
+            .where(col(TranscodeTask.id) == task_id, col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
+            .values(claim_heartbeat_at=datetime.now(UTC), **values)
+        )
+        await db.commit()
+    except Exception as exc:
+        # Telemetry only: the copy carries on, unreported. The rollback
+        # expires the caller's objects, which it reloads after the move.
+        logger.warning("passthrough progress write failed task_id=%s: %s; no further progress", task_id, exc)
+        await db.rollback()
+        return False
+    return True
+
+
 async def _publish_progress(
     db: AsyncSession,
     hub: "WSHub",
@@ -469,7 +482,7 @@ async def _publish_progress(
     *,
     report: Callable[[int, int], Awaitable[None]],
 ) -> None:
-    """While a copy runs, until `stop` is set, heartbeat `progress_pct` onto the row, hand each written
+    """While a copy runs, until `stop` is set, heartbeat the row every interval and write `progress_pct` to it, hand each written
     percentage and the one before it to `report`, and publish `transcode.progress.{task_id}`, as a
     container transcoder does.
 
@@ -483,26 +496,17 @@ async def _publish_progress(
             await asyncio.wait_for(stop.wait(), PROGRESS_INTERVAL_SECONDS)
         if stop.is_set():
             return
-        if progress.total <= 0:
-            continue
-        pct = min(99, progress.done * 100 // progress.total)
-        if pct == last_pct:
+        pct = min(99, progress.done * 100 // progress.total) if progress.total > 0 else None
+        if pct is None or pct == last_pct:
+            # No new percentage: the heartbeat alone shows the move is alive
+            # (a slow copy can sit on one percent longer than the stale threshold).
+            if not await _write_progress(db, task_id, {}):
+                return
             continue
         previous_pct, last_pct = last_pct, pct
         rate = progress.done / max(time.monotonic() - started, 1e-6)
         eta = int((progress.total - progress.done) / rate) if rate > 0 else None
-        try:
-            await db.execute(
-                update(TranscodeTask)
-                .where(col(TranscodeTask.id) == task_id, col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
-                .values(progress_pct=pct, claim_heartbeat_at=datetime.now(UTC))
-            )
-            await db.commit()
-        except Exception as exc:
-            # Telemetry only: the copy carries on, unreported. The rollback
-            # expires the caller's objects, which it reloads after the move.
-            logger.warning("passthrough progress write failed task_id=%s: %s; no further progress", task_id, exc)
-            await db.rollback()
+        if not await _write_progress(db, task_id, {"progress_pct": pct}):
             return
         await report(previous_pct, pct)
         try:

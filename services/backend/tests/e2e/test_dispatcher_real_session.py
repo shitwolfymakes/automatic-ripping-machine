@@ -215,6 +215,7 @@ async def test_persistently_failing_encode_spawn_does_not_abort_passthrough(tmp_
 
             async with session_factory() as db:
                 spawned = await disp.spawn_pending(db)  # must not raise
+            await disp.passthrough.stop()
 
             assert spawned == 0
 
@@ -360,6 +361,7 @@ async def test_unrunnable_encode_task_fails_and_passthrough_still_runs(tmp_path:
 
             async with session_factory() as db:
                 assert await disp.spawn_pending(db) == 0  # must not raise
+            await disp.passthrough.stop()
 
             docker.containers.run.assert_not_called()
             async with session_factory() as db:
@@ -492,15 +494,16 @@ async def test_failed_per_task_commit_does_not_abort_tick(tmp_path: Path) -> Non
                 ARM_TRANSCODE_PGID="",
                 ARM_RENDER_GID="",
             )
-            disp = TranscodeDispatcher(settings, session_factory, None, WSHub())
+            injected: list[bool] = []
 
-            async with session_factory() as db:
+            def failing_session() -> AsyncSession:
+                """A session whose first commit carrying txt_pt1's claim fails for real. Only the
+                passthrough worker's sessions ever carry that claim."""
+                db = session_factory()
                 real_commit = db.commit
-                injected: list[bool] = []
 
                 async def commit_failing_once() -> None:
-                    # Fail the first commit that carries txt_pt1's claim. The
-                    # executor flushes the claim (to emit its claim-time
+                    # The executor flushes the claim (to emit its claim-time
                     # events) before committing, so look for the claimed
                     # state in the identity map rather than in `dirty`. Read
                     # the loaded attribute dict directly so an expired object
@@ -526,18 +529,28 @@ async def test_failed_per_task_commit_does_not_abort_tick(tmp_path: Path) -> Non
                     await real_commit()
 
                 db.commit = commit_failing_once  # type: ignore[method-assign]
-                await disp.spawn_pending(db)  # must not raise
+                return db
+
+            disp = TranscodeDispatcher(settings, failing_session, None, WSHub())  # type: ignore[arg-type]
+
+            async def one_pass() -> dict[str, TranscodeTaskStatus]:
+                async with session_factory() as db:
+                    await disp.spawn_pending(db)  # must not raise
+                await disp.passthrough.stop()
+                async with session_factory() as db:
+                    tasks = (await db.execute(select(TranscodeTask))).scalars().all()
+                return {t.id: t.status for t in tasks}
+
+            first = await one_pass()
 
             assert injected, "the failing commit was never injected"
 
-            async with session_factory() as db:
-                pt1 = (await db.execute(select(TranscodeTask).where(TranscodeTask.id == "txt_pt1"))).scalar_one()
-                pt2 = (await db.execute(select(TranscodeTask).where(TranscodeTask.id == "txt_pt2"))).scalar_one()
-
             # The failed claim was rolled back; the task stays QUEUED for retry.
-            assert pt1.status == TranscodeTaskStatus.QUEUED
-            # The task queued behind it was never blocked.
-            assert pt2.status == TranscodeTaskStatus.DONE
+            assert first["txt_pt1"] == TranscodeTaskStatus.QUEUED
+            # The worker took the session's failure and carries on: the retry
+            # succeeds, then the task queued behind it runs.
+            assert (await one_pass())["txt_pt1"] == TranscodeTaskStatus.DONE
+            assert (await one_pass())["txt_pt2"] == TranscodeTaskStatus.DONE
         finally:
             await engine.dispose()
     finally:

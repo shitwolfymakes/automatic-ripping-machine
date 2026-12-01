@@ -480,6 +480,8 @@ class _BackendServices:
             await asyncio.wait_for(self._dispatcher_task, timeout=10.0)
         except asyncio.TimeoutError:  # pragma: no cover, only if the dispatcher hangs >10s on shutdown
             self._dispatcher_task.cancel()
+        # After the loop has stopped, so nothing submits a move any more.
+        await self._transcode_dispatcher.passthrough.stop()
 
     async def stop(self) -> None:
         """Run every shutdown step; each runs whatever an earlier one raised."""

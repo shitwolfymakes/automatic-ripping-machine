@@ -820,7 +820,8 @@ async def test_progress_publisher_skips_unknown_totals_and_repeat_percentages(mo
     await mod._publish_progress(db, hub, "txt_1", None, None, _Progress(), stop, report=_no_report)  # type: ignore[arg-type]
 
     assert [e["payload"]["progress_pct"] for e in sent] == [50]
-    assert db.committed == 1
+    # Two heartbeat-only writes (no total yet, same percentage) and one progress write.
+    assert db.committed == 3
 
 
 async def test_progress_publisher_stops_after_a_failed_write(monkeypatch: Any, caplog: Any) -> None:
@@ -844,6 +845,28 @@ async def test_progress_publisher_stops_after_a_failed_write(monkeypatch: Any, c
     progress.total = 100
 
     await mod._publish_progress(db, hub, "txt_1", None, None, progress, asyncio.Event(), report=_no_report)
+
+    assert db.call_log[-1] == "rollback" and sent == []
+    assert "progress write failed task_id=txt_1" in caplog.text
+
+
+async def test_progress_publisher_stops_after_a_failed_heartbeat_with_no_total(monkeypatch: Any, caplog: Any) -> None:
+    """With no total yet the publisher still heartbeats the row; a failed heartbeat ends it."""
+    import asyncio
+
+    import arm_backend.passthrough_executor as mod
+    from arm_backend.passthrough_executor import _CopyProgress
+
+    monkeypatch.setattr(mod, "PROGRESS_INTERVAL_SECONDS", 0.001)
+    hub, sent = _hub_with_recorder()
+    db = FakeSession()
+
+    async def _raising_execute(_stmt: Any) -> None:
+        raise RuntimeError("db gone")
+
+    monkeypatch.setattr(db, "execute", _raising_execute)
+
+    await mod._publish_progress(db, hub, "txt_1", None, None, _CopyProgress(), asyncio.Event(), report=_no_report)
 
     assert db.call_log[-1] == "rollback" and sent == []
     assert "progress write failed task_id=txt_1" in caplog.text
