@@ -102,4 +102,30 @@ describe('TrackRipRow', () => {
 		expect(screen.getByText('5%')).toBeTruthy();
 		expect(noteRip).toHaveBeenCalledWith('job_1', 'trk_1', 2, 5);
 	});
+
+	it('shows a sample one attempt ahead of the row while the page catches up', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 7, attempts: 2 }));
+		renderRow(true, 1);
+		expect(screen.getByText('7%')).toBeTruthy();
+		expect(noteRip).toHaveBeenCalledWith('job_1', 'trk_1', 2, 7);
+	});
+
+	it('shows a first attempt sample before the row has counted it (0 -> 1)', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 9, attempts: 1 }));
+		renderRow(true, 0);
+		expect(screen.getByText('9%')).toBeTruthy();
+	});
+
+	it('ignores a stale sample from below the row attempt', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 80, attempts: 1 }));
+		renderRow(true, 3);
+		expect(screen.queryByText('80%')).toBeNull();
+		expect(noteRip).not.toHaveBeenCalled();
+	});
+
+	it('records nothing for a current sample that has no percent yet', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: null }));
+		renderRow(true, 1);
+		expect(noteRip).not.toHaveBeenCalled();
+	});
 });

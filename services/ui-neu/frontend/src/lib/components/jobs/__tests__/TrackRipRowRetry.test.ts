@@ -59,4 +59,26 @@ describe('TrackRipRow retry against the live store', () => {
 		expect(jobLive.ripHighWater('trk_1')).toMatchObject({ attempts: 2, pct: 5 });
 		off();
 	});
+
+	it('keeps the figure when the row attempts catch up to the sample', async () => {
+		const off = jobLive.watch({ id: 'job_1', status: 'ripping' });
+		const { rerender } = renderComponent(TrackRipRowHarness, {
+			jobId: 'job_1',
+			trackId: 'trk_1',
+			attempts: 1,
+			video: true
+		});
+		tick(40, 2);
+		expect(await screen.findByText('40%')).toBeTruthy();
+
+		await rerender({ jobId: 'job_1', trackId: 'trk_1', attempts: 2, video: true });
+		expect(screen.getByText('40%')).toBeTruthy();
+		expect(screen.queryByText('Waiting for MakeMKV')).toBeNull();
+		expect(jobLive.ripHighWater('trk_1')).toMatchObject({ attempts: 2, pct: 40 });
+
+		tick(30, 2);
+		await waitFor(() => expect(jobLive.ripTrack('trk_1')?.pct).toBe(30));
+		expect(screen.getByText('40%')).toBeTruthy();
+		off();
+	});
 });
