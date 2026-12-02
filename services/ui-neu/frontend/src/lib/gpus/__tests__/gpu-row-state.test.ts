@@ -1,5 +1,17 @@
 import { describe, it, expect } from 'vitest';
-import { gpuRowState } from '../gpu-row-state';
+import { gpuRowState, gpuVendorLabel } from '../gpu-row-state';
+
+describe('gpuVendorLabel', () => {
+	it('names the known vendors', () => {
+		expect(gpuVendorLabel('nvenc')).toBe('NVENC');
+		expect(gpuVendorLabel('qsv')).toBe('Quick Sync');
+		expect(gpuVendorLabel('vaapi')).toBe('VAAPI');
+	});
+
+	it('upper-cases a vendor it does not know', () => {
+		expect(gpuVendorLabel('amf')).toBe('AMF');
+	});
+});
 
 const ids = (n: number) => Array.from({ length: n }, (_, i) => `t-${i}`);
 

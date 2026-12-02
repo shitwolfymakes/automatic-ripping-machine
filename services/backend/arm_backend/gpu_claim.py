@@ -202,7 +202,7 @@ def assignment_with_no_candidate(
         gpu=None,
         encoder=spec,
         action="fail",
-        reason=f"no enabled device has verified {spec.id}; re-probe or enable it in Settings > GPUs",
+        reason=f"no enabled device has verified {spec.id}; re-probe or enable it in Settings > Transcoding > Transcode GPUs",
     )
 
 

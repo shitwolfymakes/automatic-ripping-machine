@@ -78,7 +78,9 @@ _TRANSCODE_DISABLED_DETAIL = (
     "transcoding is disabled (Settings > Transcoding); only passthrough sessions can be applied"
 )
 _NO_BACKUP_TRACK_DETAIL = "the Blu-ray decrypted backup session files a disc backup; this job has no backup track"
-_ENCODER_UNAVAILABLE_DETAIL = "no enabled device has verified {encoder}; re-probe or enable it in Settings > GPUs"
+_ENCODER_UNAVAILABLE_DETAIL = (
+    "no enabled device has verified {encoder}; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+)
 
 
 def _encoder_unavailable_detail(preset: TranscodePreset) -> str:

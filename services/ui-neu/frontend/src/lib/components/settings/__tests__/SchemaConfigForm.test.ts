@@ -70,12 +70,40 @@ afterEach(() => {
 });
 
 describe('SchemaConfigForm', () => {
-	it('renders the beforeSave snippet above the Save button', () => {
-		const beforeSave = createRawSnippet(() => ({ render: () => '<div data-testid="before-save">extra</div>' }));
-		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG, beforeSave } });
-		const extra = screen.getByTestId('before-save');
-		const save = screen.getByRole('button', { name: 'Save' });
-		expect(extra.compareDocumentPosition(save) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	describe('the custom Transcoding sections', () => {
+		const meta = (key: string) =>
+			({
+				key,
+				group: 'Transcoding',
+				tier: 'operator',
+				label: key,
+				help: '',
+				type: 'int',
+				editable: true
+			}) as ConfigFieldMeta;
+		const TRANSCODING: SettingsGroup = {
+			name: 'Transcoding',
+			fields: [meta('transcode_enabled'), meta('max_parallel_transcodes')]
+		};
+
+		it('are drawn by the customSection snippet, in place of section cards', () => {
+			const customSection = createRawSnippet((section: () => { title: string }) => ({
+				render: () => `<div data-testid="custom-section">${section().title}</div>`
+			}));
+			renderComponent(SchemaConfigForm, { props: { group: TRANSCODING, config: {}, customSection } });
+			expect(screen.getAllByTestId('custom-section').map((el) => el.textContent)).toEqual([
+				'Transcode GPUs',
+				'Transcode concurrency'
+			]);
+			expect(screen.getAllByTestId('settings-section')).toHaveLength(1);
+		});
+
+		it('fall back to bare section cards without a customSection snippet', () => {
+			renderComponent(SchemaConfigForm, { props: { group: TRANSCODING, config: {} } });
+			expect(screen.getAllByTestId('settings-section')).toHaveLength(3);
+			expect(screen.getByRole('heading', { name: 'Transcode GPUs' })).toBeInTheDocument();
+			expect(screen.getByRole('heading', { name: 'Transcode concurrency' })).toBeInTheDocument();
+		});
 	});
 
 	it('renders the beforeSections snippet above the first section card', () => {

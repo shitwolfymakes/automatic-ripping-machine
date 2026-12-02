@@ -269,7 +269,7 @@ describe('foldSavedConfig', () => {
 describe('sectionFields: Transcoding', () => {
 	const meta = (key: string, editable = true) => ({ key, group: 'Transcoding', editable }) as ConfigFieldMeta;
 
-	it('leads with the toggle, hides the capability flag and puts concurrency in its own section', () => {
+	it('leads with the toggle, hides the capability flag and claims the limits for the custom concurrency section', () => {
 		const sections = sectionFields('Transcoding', [
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
@@ -278,13 +278,18 @@ describe('sectionFields: Transcoding', () => {
 			meta('max_parallel_cpu_transcodes'),
 			meta('max_parallel_audio_transcodes')
 		]);
-		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency']);
+		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Transcode GPUs', 'Transcode concurrency', 'Transcoding']);
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
-		expect(sections[1].fields.map((f) => f.key)).toEqual([
-			'max_parallel_transcodes',
-			'max_parallel_cpu_transcodes',
-			'max_parallel_audio_transcodes',
-			'max_parallel_stages'
+		expect(sections[1].custom).toBe('gpus');
+		expect(sections[2].custom).toBe('concurrency');
+		expect(sections[2].fields).toEqual([]);
+	});
+
+	it('keeps the keyless Transcode GPUs section when the concurrency section has no fields to show', () => {
+		const sections = sectionFields('Transcoding', [meta('transcode_enabled')]);
+		expect(sections.map((s) => [s.title, s.custom])).toEqual([
+			['Transcoding', undefined],
+			['Transcode GPUs', 'gpus']
 		]);
 	});
 });

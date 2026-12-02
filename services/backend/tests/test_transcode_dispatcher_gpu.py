@@ -689,7 +689,10 @@ async def test_pinned_encoder_never_probed_and_not_awaiting_a_probe_fails() -> N
     db = _never_probed_db("qsv_h265")
     assignment = await _claim(db)
     assert assignment.action == "fail"
-    assert assignment.reason == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        assignment.reason
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
 
 
 def test_gpu_awaiting_probe_reads_the_active_dispatcher() -> None:
@@ -753,7 +756,10 @@ async def test_pinned_encoder_without_eligible_device_fails() -> None:
     assignment = await _claim(db)
     assert assignment.action == "fail"
     assert assignment.gpu is None
-    assert assignment.reason == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        assignment.reason
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
 
 
 async def test_spawn_pending_fails_task_when_pinned_encoder_vanished() -> None:
@@ -765,7 +771,10 @@ async def test_spawn_pending_fails_task_when_pinned_encoder_vanished() -> None:
     docker.containers.run.assert_not_called()
     task = db.rows["transcode_tasks"][0]
     assert task.status == TranscodeTaskStatus.FAILED
-    assert task.last_error == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        task.last_error
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     failed = [e for e in sent if e["event_type"] == "task.failed"]
     assert len(failed) == 1
     assert failed[0]["payload"]["task_id"] == "txt_1"
@@ -795,7 +804,10 @@ async def test_failed_queued_task_keeps_application_open_while_a_sibling_task_is
     assert await disp.spawn_pending(db) == 0
     failed, sibling = db.rows["transcode_tasks"]
     assert failed.status == TranscodeTaskStatus.FAILED
-    assert failed.last_error == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        failed.last_error
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert sibling.status == TranscodeTaskStatus.IN_PROGRESS
     application = db.rows["session_applications"][0]
     assert application.status == SessionApplicationStatus.QUEUED

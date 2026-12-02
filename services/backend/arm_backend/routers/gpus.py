@@ -5,7 +5,7 @@ boot; see `gpu_inventory.refresh_gpu_inventory`), so this router is where
 operators manage the inventory: list devices with the live tasks holding
 each one, flip the enabled switch, set a device's task limit, delete a row.
 Deleting every row and restarting the backend re-seeds from the env
-descriptor — the Settings > GPUs card documents that path.
+descriptor — the Settings > Transcoding > Transcode GPUs card documents that path.
 
 Re-probing (`POST /api/gpus/{id}/probe`, `POST /api/gpus/probe`) schedules
 the backend-spawned device probe (`gpu_probe_runner`) in the background and

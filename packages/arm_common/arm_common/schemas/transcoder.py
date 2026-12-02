@@ -121,9 +121,9 @@ class TranscodeStatsView(BaseModel):
 
 
 class GpuView(BaseModel):
-    """One row of the DB-authoritative GPU inventory (Settings > GPUs), with
-    the live tasks holding a slot on it (at most `max_concurrent_tasks`, unless
-    the limit was lowered under running work)."""
+    """One row of the DB-authoritative GPU inventory (Settings > Transcoding >
+    Transcode GPUs), with the live tasks holding a slot on it (at most
+    `max_concurrent_tasks`, unless the limit was lowered under running work)."""
 
     id: str
     vendor: GpuVendor

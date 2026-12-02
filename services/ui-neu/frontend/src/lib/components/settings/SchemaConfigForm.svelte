@@ -9,7 +9,8 @@
 		sectionFields,
 		settingsTabFor,
 		KEY_CHECK_NAMES,
-		KEY_SERVICE_LABEL
+		KEY_SERVICE_LABEL,
+		type SectionFieldGroups
 	} from '$lib/settings/sections';
 	import { buildConfigPayload, mergeConfigValues, mergeSavedPayload } from '$lib/settings/config-payload';
 	import { KeyChecks, keyToTest } from '../../stores/settings-key-checks.svelte';
@@ -23,18 +24,23 @@
 		group,
 		config,
 		onsaved,
-		beforeSave,
 		beforeSections,
+		customSection,
 		deferred = false,
 		bare = false
 	}: {
 		group: SettingsGroup;
 		config: Record<string, unknown>;
 		onsaved?: (payload: Record<string, unknown>) => void;
-		/** Extra content rendered after the sections, above the Save row. */
-		beforeSave?: Snippet;
 		/** Rendered above the first section card (non-bare forms only). */
 		beforeSections?: Snippet;
+		/** Draws a custom section other than `identity` (`gpus`, `concurrency`)
+		 *  in place of its section card, given the section, the form's live
+		 *  values and the field row snippet that binds a field into them (so its
+		 *  fields save with the form). */
+		customSection?: Snippet<
+			[SectionFieldGroups, Record<string, unknown>, Snippet<[ConfigFieldMeta, string | undefined]>]
+		>;
 		/** No Save row: the parent saves through `save()` (setup walkthrough's Continue). */
 		deferred?: boolean;
 		/** No title, blurb or section panels: the fields in one stack (setup steps). */
@@ -199,12 +205,14 @@
 		<section class="stack stack-lg">
 			{#if beforeSections}{@render beforeSections()}{/if}
 			{#each sections as section (section.title)}
-				<SchemaFormSection {section} {fieldRow} {identityCard} />
+				{#if section.custom && section.custom !== 'identity' && customSection}
+					{@render customSection(section, values, fieldRow)}
+				{:else}
+					<SchemaFormSection {section} {fieldRow} custom={section.custom === 'identity' ? identityCard : undefined} />
+				{/if}
 			{/each}
 		</section>
 	{/if}
-
-	{#if beforeSave}{@render beforeSave()}{/if}
 
 	{#if editable.length > 0 && !deferred}
 		<div class="flex items-center gap-3">

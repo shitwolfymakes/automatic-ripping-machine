@@ -12026,7 +12026,7 @@
           "max_concurrent_tasks"
         ],
         "title": "GpuView",
-        "description": "One row of the DB-authoritative GPU inventory (Settings > GPUs), with\nthe live tasks holding a slot on it (at most `max_concurrent_tasks`, unless\nthe limit was lowered under running work)."
+        "description": "One row of the DB-authoritative GPU inventory (Settings > Transcoding >\nTranscode GPUs), with the live tasks holding a slot on it (at most\n`max_concurrent_tasks`, unless the limit was lowered under running work)."
       },
       "HTTPValidationError": {
         "properties": {

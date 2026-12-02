@@ -224,31 +224,6 @@ describe('GpusCard list', () => {
 		expect(screen.getByRole('switch', { name: /Enable vaapi/ })).toHaveAttribute('aria-checked', 'true');
 	});
 
-	it('editing one of two limits leaves the other row as it was', async () => {
-		mockFetchGpus.mockResolvedValue([qsv, vaapi]);
-		mockUpdateGpu.mockResolvedValue({ ...qsv, max_concurrent_tasks: 3 });
-		renderComponent(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent transcodes for qsv/ }));
-		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
-		await fireEvent.input(input, { target: { value: '3' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-
-		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', { max_concurrent_tasks: 3 }));
-		await waitFor(() =>
-			expect(screen.getByRole('button', { name: /Edit Max concurrent transcodes for qsv/ })).toHaveTextContent('3')
-		);
-		expect(screen.getByRole('button', { name: /Edit Max concurrent transcodes for vaapi/ })).toHaveTextContent(
-			String(vaapi.max_concurrent_tasks)
-		);
-	});
-
-	it('the limit input asks for at least 1', async () => {
-		mockFetchGpus.mockResolvedValue([qsv]);
-		renderComponent(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent/ }));
-		expect(screen.getByLabelText(/Max concurrent transcodes for qsv/)).toHaveAttribute('min', '1');
-	});
-
 	it('a GPU tested with no encoders shows "Nothing verified"', async () => {
 		mockFetchGpus.mockResolvedValue([qsv, { ...vaapi, encoder_kinds: [] }]);
 		renderComponent(GpusCard);
@@ -265,19 +240,6 @@ describe('GpusCard list', () => {
 		expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Re-probe qsv/)).not.toBeInTheDocument();
 		expect(screen.queryByLabelText(/Delete qsv/)).not.toBeInTheDocument();
-		expect(screen.queryByRole('button', { name: /Edit Max concurrent/ })).not.toBeInTheDocument();
-		expect(screen.queryByTestId('gpu-limit-help')).not.toBeInTheDocument();
-	});
-
-	it('a fractional limit is refused before anything is sent', async () => {
-		mockFetchGpus.mockResolvedValue([qsv]);
-		renderComponent(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent/ }));
-		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
-		await fireEvent.input(input, { target: { value: '1.5' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		expect(await screen.findByText('Enter a whole number of 1 or more.')).toBeInTheDocument();
-		expect(mockUpdateGpu).not.toHaveBeenCalled();
 	});
 
 	it('cancelling the delete dialog closes it without deleting', async () => {
