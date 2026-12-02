@@ -4,7 +4,7 @@
 	import { gpuRowState, gpuVendorLabel } from '$lib/gpus/gpu-row-state';
 
 	// One GPU in the inventory: status dot, vendor badge, device path and a
-	// state word. Shared by Settings > GPUs (which adds the encoder chips and
+	// state word. Shared by Settings > Transcoding > Transcode GPUs (which adds the encoder chips and
 	// the row controls through the snippets) and the Transcoder page's
 	// read-only list, so the two never drift apart.
 	let { gpu, kinds, controls }: { gpu: GpuView; kinds?: Snippet; controls?: Snippet } = $props();

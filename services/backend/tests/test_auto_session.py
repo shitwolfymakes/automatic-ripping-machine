@@ -946,7 +946,10 @@ async def test_auto_apply_refused_when_encoder_unavailable(tmp_path: Path) -> No
     )
 
     assert outcome.skipped_reason == "encoder_unavailable"
-    assert outcome.error_detail == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        outcome.error_detail
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert outcome.application is None
     assert outcome.tasks == []
     assert db.rows["session_applications"] == []
@@ -1039,7 +1042,7 @@ async def test_fan_out_parks_encoder_unavailable_application_but_promotes_passth
     assert by_id["sap_vendor"].tasks == []
     assert (
         by_id["sap_vendor"].error_detail
-        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
     )
 
     assert by_id["sap_pass"].skipped_reason is None

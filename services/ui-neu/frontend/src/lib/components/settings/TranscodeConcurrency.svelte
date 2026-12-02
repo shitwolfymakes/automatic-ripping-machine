@@ -53,7 +53,7 @@
 	<div class="stack stack-sm">
 		<div class="transcode-concurrency-total" data-testid="concurrency-total">
 			<span>Lane limits against the ceiling</span>
-			<strong class="transcode-concurrency-figure">{lanes.sum} of {lanes.ceiling}</strong>
+			<strong class="transcode-concurrency-figure tabular">{lanes.sum} of {lanes.ceiling}</strong>
 		</div>
 		<StackedBar segments={lanes.segments} label={lanes.barLabel} />
 		{#if lanes.balance === 'over'}
@@ -89,7 +89,6 @@
 	}
 	/* the total's own size (0.875rem), in the text colour */
 	.transcode-concurrency-figure {
-		font-variant-numeric: tabular-nums;
 		color: var(--color-text);
 	}
 </style>

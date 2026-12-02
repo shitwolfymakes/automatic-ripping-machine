@@ -24,7 +24,7 @@ class Gpu(SQLModel, table=True):
         default_factory=list,
         sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
     )
-    # Operator switch (Settings > GPUs): a disabled device stays in the
+    # Operator switch (Settings > Transcoding > Transcode GPUs): a disabled device stays in the
     # inventory but the dispatcher never claims it. Rows are DB-authoritative;
     # ARM_GPUS only seeds an empty table.
     enabled: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))

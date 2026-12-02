@@ -40,7 +40,7 @@
 	{#if !loaded}
 		<p class="field-help">Loading cards...</p>
 	{:else}
-		<p class="gpu-lane-summary">{lane.summary}</p>
+		<p class="field-help tabular">{lane.summary}</p>
 		{#each lane.cards as g (g.id)}
 			<div data-testid="concurrency-card-{g.id}">
 				<GpuInventoryRow gpu={g}>
@@ -60,10 +60,3 @@
 		{/each}
 	{/if}
 </ConcurrencyLane>
-
-<style>
-	.gpu-lane-summary {
-		font-size: 0.875rem;
-		font-variant-numeric: tabular-nums;
-	}
-</style>

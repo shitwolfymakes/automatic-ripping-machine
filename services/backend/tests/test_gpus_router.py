@@ -1,6 +1,6 @@
 """GPU inventory router (/api/gpus): list, enable/disable, the per-device
 task limit, delete, and the in-use delete guard. The table is DB-authoritative (seed-once is covered
-in test_main_unit); this drives the management surface the Settings > GPUs
+in test_main_unit); this drives the management surface the Settings > Transcoding > Transcode GPUs
 card calls."""
 
 from __future__ import annotations

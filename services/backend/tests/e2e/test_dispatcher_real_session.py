@@ -373,7 +373,7 @@ async def test_unrunnable_encode_task_fails_and_passthrough_still_runs(tmp_path:
 
             assert enc.status == TranscodeTaskStatus.FAILED
             assert enc.last_error == (
-                "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+                "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
             )
             assert sap.status == SessionApplicationStatus.FAILED
             assert pt.status == TranscodeTaskStatus.DONE
