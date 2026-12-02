@@ -427,7 +427,8 @@ describe('JobTrackRow', () => {
 			rateBps: null,
 			phase: null,
 			trackId,
-			attempts: null
+			// The fixture track's attempts, so the row takes the sample as its current attempt's.
+			attempts: createTrack().attempts
 		});
 		const ripping = { status: 'ripping', disc_type: 'bluray' } as const;
 

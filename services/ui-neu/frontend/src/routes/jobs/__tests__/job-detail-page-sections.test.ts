@@ -966,7 +966,7 @@ describe('rip progress', () => {
 
 	const ripTracks = () => [
 		createTrack({ id: 'trk_1', index: 1, status: 'done' }),
-		createTrack({ id: 'trk_2', index: 2, status: 'in_progress' }),
+		createTrack({ id: 'trk_2', index: 2, status: 'in_progress', attempts: 1 }),
 		createTrack({ id: 'trk_3', index: 3, status: 'queued' })
 	];
 
@@ -986,6 +986,7 @@ describe('rip progress', () => {
 			progress_pct: 10,
 			track_id: 'trk_2',
 			track_pct: 42,
+			track_attempts: 1,
 			track_bytes_done: 420_000_000,
 			track_bytes_total: 1_000_000_000,
 			track_eta_seconds: 600,
@@ -1028,7 +1029,7 @@ describe('stage rail', () => {
 		loadJobPage(
 			detailOf({ status: 'ripping', rip_progress: null }, [
 				createTrack({ id: 'trk_1', index: 1, status: 'done' }),
-				createTrack({ id: 'trk_2', index: 2, status: 'in_progress' }),
+				createTrack({ id: 'trk_2', index: 2, status: 'in_progress', attempts: 1 }),
 				createTrack({ id: 'trk_3', index: 3, status: 'queued' })
 			])
 		);

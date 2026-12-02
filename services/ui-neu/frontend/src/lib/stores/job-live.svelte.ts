@@ -187,19 +187,6 @@ export class JobLiveStore {
 		});
 	};
 
-	/**
-	 * Forget a track's rip sample and high-water when it restarts. A sample carries no attempt, so the one
-	 * left from the old attempt would otherwise seed the new attempt's high-water and pin the bar.
-	 */
-	restartRipTrack = (trackId: string): void => {
-		untrack(() => {
-			const without = <T>(rec: Record<string, T>): Record<string, T> =>
-				Object.fromEntries(Object.entries(rec).filter(([id]) => id !== trackId));
-			this.#ripTracks = without(this.#ripTracks);
-			this.#ripHighWater = without(this.#ripHighWater);
-		});
-	};
-
 	/** The live record for a job; reactive. */
 	get = (jobId: string): JobLive => {
 		return { rip: this.#rip[jobId] ?? null, transcode: this.#transcodeFor(jobId) };
