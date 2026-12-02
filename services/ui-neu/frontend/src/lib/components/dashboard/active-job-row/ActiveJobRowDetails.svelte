@@ -18,15 +18,13 @@
 		typeConfig: VideoTypeConfig;
 		/** Whether the job is in progress, which gates the Progress cell. */
 		active: boolean;
-		/** The ripper's current stage in words, if it reported one. */
-		stageWords: string | null;
 		/** The live sample the row's header shows, so both read the same progress. */
 		sample: LiveSample | null;
 		/** The progress bar's colour variable. */
 		colorVar: string | null;
 	}
 
-	let { job, typeConfig, active, stageWords, sample, colorVar }: Props = $props();
+	let { job, typeConfig, active, sample, colorVar }: Props = $props();
 
 	// No tracks, or a total of 0, hides the count.
 	let tracksLabel = $derived(
@@ -98,10 +96,7 @@
 					<td class="job-active-row-detail-value" colspan="3">
 						{#if active && sample?.pct != null}
 							<LiveProgressLine {sample} {colorVar} />
-						{/if}
-						{#if active && stageWords}
-							{stageWords}
-						{:else if !(active && sample?.pct != null)}
+						{:else}
 							-
 						{/if}
 					</td>

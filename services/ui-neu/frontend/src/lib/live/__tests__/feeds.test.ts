@@ -100,11 +100,6 @@ describe('rip feed', () => {
 		expect(feed({ track_id: 't1', progress_pct: 10, eta_seconds: -5 }, 0).etaSeconds).toBe(0);
 	});
 
-	it('carries the phase', () => {
-		const feed = createRipFeed();
-		expect(feed({ track_id: 't1', progress_pct: 100, phase: 'verifying' }, 0).phase).toBe('verifying');
-	});
-
 	it('reads a payload without a percent as null fields and does not move the baseline', () => {
 		const feed = createRipFeed();
 		feed({ track_id: 't1', progress_pct: 10 }, 0);
@@ -116,7 +111,7 @@ describe('rip feed', () => {
 
 	it('non-numeric fields read as null', () => {
 		const feed = createRipFeed();
-		const sample = feed({ progress_pct: NaN, track_id: 5, phase: 3, eta_seconds: '9', rate_bps: null }, 0);
+		const sample = feed({ progress_pct: NaN, track_id: 5, eta_seconds: '9', rate_bps: null }, 0);
 		expect(sample).toEqual({
 			pct: null,
 			etaSeconds: null,
@@ -126,7 +121,6 @@ describe('rip feed', () => {
 			bytesDone: null,
 			bytesTotal: null,
 			rateBps: null,
-			phase: null,
 			trackId: null
 		});
 	});
@@ -145,7 +139,6 @@ describe('transcode sample', () => {
 			bytesDone: null,
 			bytesTotal: null,
 			rateBps: null,
-			phase: null,
 			trackId: null
 		});
 	});

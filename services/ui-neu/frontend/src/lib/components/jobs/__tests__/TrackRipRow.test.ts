@@ -17,7 +17,6 @@ const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 	bytesDone: 420,
 	bytesTotal: 1000,
 	rateBps: 1_000_000,
-	phase: null,
 	trackId: 'trk_1',
 	attempts: 1,
 	...over

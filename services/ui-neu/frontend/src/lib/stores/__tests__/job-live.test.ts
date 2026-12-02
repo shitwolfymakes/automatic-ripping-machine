@@ -161,7 +161,6 @@ describe('JobLiveStore', () => {
 			avgFps: 4,
 			pass: '1/2',
 			bytesDone: null,
-			phase: null,
 			trackId: null
 		});
 		tick('transcode.progress.k1', { progress_pct: 60, fps: 48, current_pass: '2/2' });

@@ -71,7 +71,6 @@ describe('TrackStageRow', () => {
 			bytesDone: 160,
 			bytesTotal: 200,
 			rateBps: 10,
-			phase: null,
 			trackId: 'trk_1',
 			attempts: 1
 		});
@@ -89,7 +88,6 @@ describe('TrackStageRow', () => {
 			bytesDone: pct,
 			bytesTotal: 100,
 			rateBps: null,
-			phase: null,
 			trackId: 'trk_hw',
 			attempts: 1
 		});
@@ -115,7 +113,6 @@ describe('TrackStageRow', () => {
 			bytesDone: pct,
 			bytesTotal: 100,
 			rateBps: null,
-			phase: null,
 			trackId: 'trk_retry',
 			attempts
 		});
