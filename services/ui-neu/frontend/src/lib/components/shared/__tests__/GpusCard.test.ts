@@ -116,54 +116,24 @@ describe('GpusCard', () => {
 		expect(mockRefreshEncoders).toHaveBeenCalledTimes(1);
 	});
 
-	it('editing the limit sends max_concurrent_tasks alone and shows the saved value', async () => {
+	it('has no limit input: the card limits live in the concurrency section', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
-		mockUpdateGpu.mockResolvedValue({ ...qsv, max_concurrent_tasks: 3 });
 		render(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent transcodes for qsv/ }));
-		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
-		await fireEvent.input(input, { target: { value: '3' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', { max_concurrent_tasks: 3 }));
-		await waitFor(() => expect(screen.getByRole('button', { name: /Edit Max concurrent/ })).toHaveTextContent('3'));
+		await screen.findByTestId('gpu-row-gpu_1');
+		expect(screen.queryByRole('button', { name: /Edit/ })).toBeNull();
+		expect(screen.queryByRole('spinbutton')).toBeNull();
 	});
 
-	it('a limit of 0 shows the validation and sends nothing', async () => {
+	it('is the deep-link target for the GPU list', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
 		render(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent transcodes for qsv/ }));
-		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
-		await fireEvent.input(input, { target: { value: '0' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await waitFor(() => expect(screen.getByText('Enter a whole number of 1 or more.')).toBeInTheDocument());
-		expect(mockUpdateGpu).not.toHaveBeenCalled();
-	});
-
-	it('a 422 shows the server detail', async () => {
-		mockFetchGpus.mockResolvedValue([qsv]);
-		mockUpdateGpu.mockRejectedValue(new ApiError(422, 'max_concurrent_tasks must be at least 1', {}));
-		render(GpusCard);
-		await fireEvent.click(await screen.findByRole('button', { name: /Edit Max concurrent transcodes for qsv/ }));
-		const input = screen.getByLabelText(/Max concurrent transcodes for qsv/);
-		await fireEvent.input(input, { target: { value: '2' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await waitFor(() => expect(screen.getByText('max_concurrent_tasks must be at least 1')).toBeInTheDocument());
+		expect(await screen.findByTestId('gpus-card')).toHaveAttribute('id', 'setting-gpus');
 	});
 
 	it('shows the plain numbers when a limit was lowered under running work', async () => {
 		mockFetchGpus.mockResolvedValue([{ ...qsv, max_concurrent_tasks: 2, active_task_ids: ['t-1', 't-2', 't-3'] }]);
 		render(GpusCard);
 		await waitFor(() => expect(screen.getByText('3 / 2 in use')).toBeInTheDocument());
-	});
-
-	it('explains the limit under the rows', async () => {
-		mockFetchGpus.mockResolvedValue([qsv]);
-		render(GpusCard);
-		await waitFor(() =>
-			expect(screen.getByTestId('gpu-limit-help')).toHaveTextContent(
-				"How many transcodes this device runs at once. Max parallel transcodes still caps the total. An integrated GPU shares the processor's power and memory, so a second encode there also slows the CPU."
-			)
-		);
 	});
 
 	it('a failed toggle does not refresh encoder availability', async () => {
@@ -176,13 +146,13 @@ describe('GpusCard', () => {
 		expect(mockRefreshEncoders).not.toHaveBeenCalled();
 	});
 
-	it('the footer says rows come from discovery and encoders from a per-device probe', async () => {
+	it('the footer says where rows come from and points the card limits at Transcode concurrency', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
 		render(GpusCard);
 		await waitFor(() =>
-			expect(
-				screen.getByText(/Rows come from device discovery; each device's encoders are verified by a per-device probe\./)
-			).toBeInTheDocument()
+			expect(screen.getByTestId('gpus-card-footnote')).toHaveTextContent(
+				"Rows come from device discovery, and each card's encoders are verified by a per-card probe. Re-probe verifies one card without restarting the backend. How many encodes each card runs at once is set under Transcode concurrency."
+			)
 		);
 	});
 

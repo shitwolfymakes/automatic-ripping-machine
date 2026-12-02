@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe('TranscodingSettings', () => {
-	it('opens with the supported pill, then the toggle, with the GPU card after the fields', async () => {
+	it('opens with the supported pill, then the toggle, then the GPU card, then the concurrency limits', async () => {
 		setTranscoderEnabled(true);
 		render(GROUP);
 		const pill = await screen.findByTestId('transcode-capability');
@@ -62,7 +62,8 @@ describe('TranscodingSettings', () => {
 		const limit = screen.getByText('Max parallel transcodes');
 		expect(pill).toHaveTextContent('Transcoding supported');
 		expect(pill.compareDocumentPosition(toggle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-		expect(limit.compareDocumentPosition(gpus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(toggle.compareDocumentPosition(gpus) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(gpus.compareDocumentPosition(limit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(screen.queryByText('Transcode capable')).toBeNull();
 		expect(screen.queryByText(HINT)).toBeNull();
 	});

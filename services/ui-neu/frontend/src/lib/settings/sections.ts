@@ -2,6 +2,9 @@ import type { ConfigFieldMeta, SettingsGroup } from '$lib/types/api.gen';
 import type { SettingsData } from '$lib/api/settings';
 import { HIDDEN_SECRET } from '$lib/api/config';
 
+/** The bespoke layouts a section can take in place of its field list. */
+export type SectionLayout = 'identity' | 'concurrency';
+
 /** Presentation-only grouping for the schema-driven settings tabs, so they
  *  read like the Sessions / Appearance tabs: a tab description, then one
  *  card per section. The backend only knows group + tier; any field this map
@@ -18,10 +21,12 @@ interface SettingsSection {
 	/** Keys rendered last, under a muted "Advanced" divider. Not repeated
 	 *  in `fields`. */
 	advanced?: string[];
-	/** A named component that renders the whole section from the group's
+	/** A named layout that renders the whole section from the group's
 	 *  fields (its keys are claimed here, so none fall through to the
-	 *  trailing card). The section keeps no columns, fields or advanced. */
-	custom?: 'identity';
+	 *  trailing card). The section keeps no columns, fields or advanced.
+	 *  `identity` is the form's own Identity card; `concurrency` is drawn
+	 *  by the form's owner through its `customSection` snippet. */
+	custom?: SectionLayout;
 	/** One help line rendered under the section's fields. */
 	note?: string;
 	/** Hide each field's own help text in this section (the `note` covers it). */
@@ -36,7 +41,7 @@ interface SettingsSection {
 export interface SectionFieldGroups {
 	title: string;
 	blurb?: string;
-	custom?: 'identity';
+	custom?: SectionLayout;
 	note?: string;
 	hideFieldHelp?: boolean;
 	columns: ConfigFieldMeta[][];
@@ -115,8 +120,9 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 	Transcoding: [
 		{ title: 'Transcoding', keys: ['transcode_enabled', 'transcode_capable'], hidden: ['transcode_capable'] },
 		{
-			title: 'Concurrency',
-			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes']
+			title: 'Transcode concurrency',
+			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes'],
+			custom: 'concurrency'
 		}
 	]
 };

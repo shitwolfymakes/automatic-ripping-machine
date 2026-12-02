@@ -19,3 +19,10 @@ export function gpuRowState(gpu: Pick<GpuView, 'enabled' | 'max_concurrent_tasks
 		label: `${used} / ${gpu.max_concurrent_tasks} in use`
 	};
 }
+
+const VENDOR_LABEL: Record<string, string> = { nvenc: 'NVENC', qsv: 'Quick Sync', vaapi: 'VAAPI' };
+
+/** A GPU vendor's display name; a vendor this list doesn't know reads upper-cased. */
+export function gpuVendorLabel(vendor: string): string {
+	return VENDOR_LABEL[vendor] ?? vendor.toUpperCase();
+}

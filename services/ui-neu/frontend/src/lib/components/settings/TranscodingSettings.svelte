@@ -1,11 +1,13 @@
 <script lang="ts">
 	import SchemaConfigForm from '$lib/components/settings/SchemaConfigForm.svelte';
+	import SchemaFormSection from './SchemaFormSection.svelte';
+	import TranscodeConcurrency from './TranscodeConcurrency.svelte';
 	import GpusCard from '$lib/components/shared/GpusCard.svelte';
 	import Toggle from '$lib/components/shared/Toggle.svelte';
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
 	import TranscodeCapabilityStatus from './TranscodeCapabilityStatus.svelte';
 	import { transcoderEnabled } from '$lib/stores/config';
-	import type { SettingsGroup } from '$lib/types/api.gen';
+	import type { GpuView, SettingsGroup } from '$lib/types/api.gen';
 
 	interface Props {
 		group: SettingsGroup | undefined;
@@ -15,8 +17,12 @@
 
 	let { group, config, onsaved }: Props = $props();
 
+	// The GPU list, loaded by the GPU card and shared with the concurrency
+	// section (which edits each card's limit).
+	let gpus = $state<GpuView[]>([]);
+	let gpusLoaded = $state(false);
 	// Known once the GPU card has loaded its list: whether any GPU is enabled.
-	let gpuEnabled = $state<boolean | undefined>(undefined);
+	const gpuEnabled = $derived(gpusLoaded ? gpus.some((g) => g.enabled) : undefined);
 </script>
 
 <div data-page-section>
@@ -25,8 +31,14 @@
 			{#snippet beforeSections()}
 				<TranscodeCapabilityStatus capable {gpuEnabled} />
 			{/snippet}
-			{#snippet beforeSave()}
-				<GpusCard ongpus={(gpus) => (gpuEnabled = gpus.some((g) => g.enabled))} />
+			<!-- The concurrency section, led by the GPU list its GPU lane counts. -->
+			{#snippet customSection(section, values, fieldRow)}
+				<GpusCard bind:gpus ongpus={() => (gpusLoaded = true)} />
+				<SchemaFormSection {section} {fieldRow}>
+					{#snippet custom()}
+						<TranscodeConcurrency fields={group.fields} {values} {fieldRow} bind:gpus loaded={gpusLoaded} />
+					{/snippet}
+				</SchemaFormSection>
 			{/snippet}
 		</SchemaConfigForm>
 	{:else}

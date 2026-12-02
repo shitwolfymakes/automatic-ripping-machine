@@ -13,7 +13,6 @@
 	import { wsClient, type WSEnvelope } from '$lib/api/ws';
 	import { isAdmin } from '$lib/stores/auth';
 	import { encodersStore } from '$lib/stores/encoders.svelte';
-	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import Toggle from '$lib/components/shared/Toggle.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -26,17 +25,21 @@
 	// Shared by Settings > Transcoding and the setup walkthrough's Transcoding
 	// step. A probe is a real test encode run in a container (10-60 s); its
 	// result arrives as a `gpu.probed` event, so each device shows its own
-	// in-progress state until that event (or a 2-minute timeout).
+	// in-progress state until that event (or a 2-minute timeout). Each card's
+	// limit is edited under Settings > Transcoding's concurrency section,
+	// which shares this list through `bind:gpus`.
 	let {
 		location = null,
+		gpus = $bindable([]),
 		ongpus
 	}: {
 		location?: { label: string } | null;
+		/** The GPU list, bindable so the concurrency section edits the same rows. */
+		gpus?: GpuView[];
 		/** The loaded GPU list, again after every change to it. */
 		ongpus?: (gpus: GpuView[]) => void;
 	} = $props();
 
-	let gpus = $state<GpuView[]>([]);
 	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	const pending = new PendingKeys();
@@ -82,14 +85,6 @@
 		} finally {
 			probingAll = false;
 		}
-	}
-
-	async function setLimit(g: GpuView, raw: string) {
-		const n = Number(raw);
-		if (!Number.isInteger(n) || n < 1) throw new Error('Enter a whole number of 1 or more.');
-		const updated = await updateGpu(g.id, { max_concurrent_tasks: n });
-		gpus = gpus.map((x) => (x.id === g.id ? updated : x));
-		error = null;
 	}
 
 	async function toggle(g: GpuView, next: boolean) {
@@ -144,7 +139,7 @@
 	});
 </script>
 
-<section class="panel gpus-card" data-testid="gpus-card">
+<section class="panel gpus-card" id="setting-gpus" data-testid="gpus-card">
 	<div class="gpus-card-head">
 		<h3 class="eyebrow">Transcode GPUs</h3>
 		{#if $isAdmin && gpus.length > 0}
@@ -178,14 +173,6 @@
 						{/snippet}
 						{#snippet controls()}
 							{#if $isAdmin}
-								<InlineField
-									label="Max concurrent transcodes for {g.vendor} {g.device_path}"
-									value={String(g.max_concurrent_tasks)}
-									type="number"
-									min={1}
-									canEdit
-									onsave={(raw) => setLimit(g, raw)}
-								/>
 								<Toggle
 									checked={g.enabled}
 									label="Enable {g.vendor} {g.device_path}"
@@ -223,15 +210,9 @@
 				</div>
 			{/each}
 		</div>
-		{#if $isAdmin}
-			<p class="gpus-card-note" data-testid="gpu-limit-help">
-				How many transcodes this device runs at once. Max parallel transcodes still caps the total. An integrated GPU
-				shares the processor's power and memory, so a second encode there also slows the CPU.
-			</p>
-		{/if}
-		<p class="gpus-card-note">
-			Rows come from device discovery; each device's encoders are verified by a per-device probe. Use Re-probe to
-			re-verify a device without restarting the backend.
+		<p class="gpus-card-note" data-testid="gpus-card-footnote">
+			Rows come from device discovery, and each card's encoders are verified by a per-card probe. Re-probe verifies one
+			card without restarting the backend. How many encodes each card runs at once is set under Transcode concurrency.
 		</p>
 	{/if}
 </section>
