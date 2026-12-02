@@ -1137,6 +1137,46 @@ def test_identify_timeout_records_diagnostic(job_log: LineCapture, disc_type: st
     assert timeout["job_id"] == r.json()["id"]
 
 
+@pytest.mark.parametrize("block_on_miss", [True, False])
+def test_identify_cd_miss_rips_unidentified_whatever_block_on_miss(block_on_miss: bool) -> None:
+    """A CD MusicBrainz doesn't know never parks for identity: block_on_miss
+    is for video discs. It goes straight to the rip, flagged unidentified."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=block_on_miss)]
+    hub = _Hub()
+    app = _make_app(db, dispatcher=_Dispatcher(None), hub=hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["title"] == "MY_DISC"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert r.json()["metadata_json"]["flags"].get("dispatch_timeout", False) is False
+    assert not any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
+
+
+def test_identify_cd_timeout_rips_unidentified_and_records_diagnostic() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    app = _make_app(db, dispatcher=_Dispatcher(raise_timeout=True))
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert r.json()["metadata_json"]["flags"]["dispatch_timeout"] is True
+
+
 _MISS = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "MY DISC"}
 
 
@@ -3189,6 +3229,37 @@ def test_rip_complete_partial_unidentified_cd_does_not_run_after_rip(
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
     assert db.rows["transcode_tasks"] == []
     assert not any(e["event_type"] == "session.queued" for e in hub.events)
+
+
+@pytest.mark.parametrize(
+    ("track_statuses", "expected"),
+    [([TrackStatus.DONE], "ripped"), ([TrackStatus.DONE, TrackStatus.FAILED], "ripped_partial")],
+)
+def test_rip_complete_unidentified_cd_is_applied_at_once(
+    monkeypatch: pytest.MonkeyPatch, track_statuses: list[TrackStatus], expected: str
+) -> None:
+    """A CD MusicBrainz missed does not wait for its identity: rip-complete
+    leaves it RIPPED (or RIPPED_PARTIAL) and runs the after-rip step, so its
+    files are named with what is known."""
+    import arm_backend.routers.ripper as ripper_mod
+
+    calls: list[str] = []
+
+    async def _spy_after_rip(_session: Any, job: Job, _hub: Any) -> list[Any]:
+        calls.append(job.id)
+        return []
+
+    monkeypatch.setattr(ripper_mod, "after_rip", _spy_after_rip)
+    db = FakeSession()
+    cd = _job(status=JobStatus.RIPPING, meta={"flags": {"unidentified": True}})
+    cd.disc_type = DiscType.CD
+    db.rows["jobs"] = [cd]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track(f"t{i}", status=st, index=i) for i, st in enumerate(track_statuses, start=1)]
+    r = _rip_complete(db, _Hub(), monkeypatch)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == expected
+    assert calls == [cd.id]
 
 
 # --- identify records the identified kind + pending session --
