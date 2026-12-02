@@ -33,6 +33,7 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
+from arm_backend.rip_snapshot import skip_unticked
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -603,7 +604,10 @@ async def rip_start(
             # An IDENTIFIED job with tracks is a miss that rips straight away:
             # this request begins its rip. The operator's Start (already RIPPING)
             # announced its own; a countdown release keeps the review hold's.
+            # The countdown's auto-start reaches here without the operator's
+            # Start; the skip is idempotent and _ensure_ripping commits it.
             begins_rip = job.status == JobStatus.IDENTIFIED
+            await skip_unticked(session, job, settings.ARM_RIP_INVOCATION)
             await _ensure_ripping(session, job)
             if begins_rip:
                 await _announce_rip(session, hub, stage_runner, job, preset_id, kept_tracks(existing))
