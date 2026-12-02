@@ -9,13 +9,15 @@ and UI principals.
 
 from __future__ import annotations
 
+import json
 import secrets
 from typing import Any
 
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from starlette.websockets import WebSocketDisconnect
+from starlette.types import Message
+from starlette.websockets import WebSocket, WebSocketDisconnect, WebSocketState
 
 import pytest
 
@@ -599,3 +601,113 @@ def test_ws_auth_ok_logs_at_debug(monkeypatch: pytest.MonkeyPatch, caplog: pytes
                 assert ws.receive_json()["op"] == "ack"
     (record,) = [r for r in caplog.records if r.getMessage().startswith("ws auth ok")]
     assert record.levelname == "DEBUG"
+
+
+# --- serve loop on a gone socket ------------------------------------------------
+
+
+class _Spinning(BaseException):
+    """Raised by the bounded socket when the serve loop keeps receiving.
+
+    A BaseException so _send_error's best-effort except cannot swallow it."""
+
+
+class _BoundedWebSocket(WebSocket):
+    """A real Starlette WebSocket, already accepted, over scripted ASGI frames.
+
+    Every receive attempt is counted; past ``max_receives`` it raises
+    _Spinning so a loop that never suspends fails the test instead of hanging."""
+
+    def __init__(self, frames: list[Message], *, send_raises: bool = False, max_receives: int = 10) -> None:
+        super().__init__({"type": "websocket", "path": "/ws", "headers": []}, self._next_frame, self._record_send)
+        self.client_state = WebSocketState.CONNECTED
+        self.application_state = WebSocketState.CONNECTED
+        self._frames = list(frames)
+        self._send_raises = send_raises
+        self._max_receives = max_receives
+        self.receive_calls = 0
+        self.sent: list[Message] = []
+
+    def _count_receive(self) -> None:
+        self.receive_calls += 1
+        if self.receive_calls > self._max_receives:
+            raise _Spinning
+
+    async def receive(self) -> Message:
+        self._count_receive()
+        return await super().receive()
+
+    async def receive_json(self, mode: str = "text") -> Any:
+        self._count_receive()
+        return await super().receive_json(mode)
+
+    async def _next_frame(self) -> Message:
+        return self._frames.pop(0)
+
+    async def _record_send(self, message: Message) -> None:
+        if self._send_raises:
+            raise OSError("connection reset")
+        self.sent.append(message)
+
+
+def _guest_principal() -> Any:
+    from arm_backend.ws.principal import UIPrincipal
+
+    return UIPrincipal(user_id="usr_guest", username=GUEST_USERNAME)
+
+
+async def test_serve_loop_ends_when_disconnect_already_received() -> None:
+    """Once the disconnect message has been consumed, receive() raises
+    RuntimeError on every call: the loop ends as a disconnect, not a spin."""
+    ws = _BoundedWebSocket([])
+    ws.client_state = WebSocketState.DISCONNECTED
+    with pytest.raises(WebSocketDisconnect):
+        await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
+    assert ws.receive_calls == 0
+
+
+async def test_serve_loop_ends_when_error_reply_cannot_be_sent() -> None:
+    """A bad frame whose error reply hits a dead socket (send raises OSError,
+    Starlette marks the socket closed) ends the loop instead of spinning on
+    the 'not connected' receive."""
+    ws = _BoundedWebSocket([{"type": "websocket.receive", "text": "not json"}], send_raises=True)
+    with pytest.raises(WebSocketDisconnect):
+        await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
+    assert ws.receive_calls == 1
+
+
+async def test_serve_loop_answers_over_nested_frame_as_bad_json() -> None:
+    """A frame nested past the parser's recursion limit gets the bad-JSON reply."""
+    ws = _BoundedWebSocket(
+        [{"type": "websocket.receive", "text": "[" * 200_000}, {"type": "websocket.disconnect", "code": 1000}]
+    )
+    with pytest.raises(WebSocketDisconnect):
+        await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
+    assert [json.loads(m["text"])["reason"] for m in ws.sent] == ["message must be JSON"]
+
+
+async def test_serve_loop_ends_on_disconnect_message() -> None:
+    ws = _BoundedWebSocket([{"type": "websocket.disconnect", "code": 1001}])
+    with pytest.raises(WebSocketDisconnect) as exc:
+        await ws_router._serve_loop(ws, _Hub(), _guest_principal())  # type: ignore[arg-type]
+    assert exc.value.code == 1001
+
+
+async def test_serve_loop_answers_bad_frames_and_keeps_serving(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    hub = _Hub()
+    monkeypatch.setattr(ws_router, "SessionLocal", lambda: _SessionCtx(db))
+    ws = _BoundedWebSocket(
+        [
+            {"type": "websocket.receive", "text": "not json"},
+            {"type": "websocket.receive", "bytes": b"\x00\x01"},
+            {"type": "websocket.receive", "text": json.dumps({"op": "subscribe", "topic": "ripper.events"})},
+            {"type": "websocket.disconnect", "code": 1000},
+        ]
+    )
+    with pytest.raises(WebSocketDisconnect):
+        await ws_router._serve_loop(ws, hub, _guest_principal())  # type: ignore[arg-type]
+    replies = [json.loads(m["text"]) for m in ws.sent]
+    bad = {"op": "error", "code": ws_router.CLOSE_BAD_MESSAGE, "reason": "message must be JSON"}
+    assert replies == [bad, bad, {"op": "ack", "topic": "ripper.events"}]
+    assert hub.subscribed == ["ripper.events"]
