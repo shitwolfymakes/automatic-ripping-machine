@@ -8,9 +8,9 @@ import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system'
 import { ApiError } from '$lib/api/client';
 import { fetchDiagnostics } from '$lib/api/diagnostics';
 
-// Branches not forced here: the `?? ''` fallbacks Svelte compiles around the
-// expressions in the summary line (`{env.version}`, `{yesNo(...)}`): version is
-// a required string and yesNo always returns a string, so none is ever nullish.
+// Branches not forced here: the `?? ''` fallback Svelte compiles around
+// `{env.version}` in the Version table: version is a required string, so it is
+// never nullish.
 
 vi.mock('$app/navigation', async (importOriginal) => ({
 	...(await importOriginal<Record<string, unknown>>()),
@@ -132,21 +132,21 @@ describe('SystemSettings', () => {
 		expect(screen.queryByTestId('setting-drive_scan_interval_seconds')).not.toBeInTheDocument();
 	});
 
-	it('orders summary, health, environment, containers, setup walkthrough', async () => {
+	it('orders summary, health, containers, environment, setup walkthrough', async () => {
 		renderSystem();
 		await screen.findByTestId('environment-section');
 		const ids = [
 			'system-summary',
 			'system-health-block',
-			'environment-section',
 			'containers-section',
+			'environment-section',
 			'run-setup-again'
 		];
 		const els = ids.map((id) => screen.getByTestId(id));
 		for (let i = 1; i < els.length; i++) {
 			expect(els[i - 1].compareDocumentPosition(els[i]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		}
-		expect(screen.getByTestId('system-summary')).toHaveTextContent('Version 3.1.0');
+		expect(screen.getByTestId('summary-version')).toHaveTextContent('3.1.0');
 		expect(screen.getByRole('button', { name: 'Copy deployment report' })).toBeInTheDocument();
 	});
 
@@ -222,18 +222,47 @@ describe('SystemSettings', () => {
 		expect(fetchSystemDiagnostics).toHaveBeenCalledTimes(1);
 	});
 
-	it('summarises unknown host paths and no GPUs', async () => {
+	it('shows the version and commit in a Version table', async () => {
 		vi.mocked(fetchSystemEnvironment).mockResolvedValueOnce({
 			version: '3.1.0',
-			summary: { host_paths_set: null, transcode_capable: true, gpus: [] },
+			commit: '43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f',
+			summary: {
+				host_paths_set: true,
+				transcode_capable: true,
+				gpus: ['nvenc nvidia://0', 'vaapi /dev/dri/renderD128']
+			},
 			groups: [],
 			containers: []
 		});
 		renderSystem();
 		const summary = await screen.findByTestId('system-summary');
-		expect(summary).toHaveTextContent('Host paths set: unknown');
-		expect(summary).toHaveTextContent('Transcode capable: yes');
-		expect(summary).toHaveTextContent('GPUs: none');
+		// The same collapsible group as the Environment section's.
+		const toggle = within(summary).getByRole('button', { name: 'Version' });
+		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		const rows = within(summary)
+			.getAllByRole('row')
+			.slice(1)
+			.map((r) =>
+				within(r)
+					.getAllByRole('cell')
+					.map((c) => c.textContent?.trim())
+			);
+		expect(rows).toEqual([
+			['Version', '3.1.0'],
+			['Commit', '43506aa25c1d']
+		]);
+	});
+
+	it('collapses the Version table from its header', async () => {
+		renderSystem();
+		const summary = await screen.findByTestId('system-summary');
+		await fireEvent.click(within(summary).getByRole('button', { name: 'Version' }));
+		expect(within(summary).queryByRole('table')).not.toBeInTheDocument();
+	});
+
+	it('says the commit was not recorded when the build has none', async () => {
+		renderSystem();
+		expect(await screen.findByTestId('summary-commit')).toHaveTextContent('not recorded');
 	});
 
 	it('falls back to a generic environment error for a non-Error rejection', async () => {
