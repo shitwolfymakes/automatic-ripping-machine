@@ -19,7 +19,6 @@ import functools
 import logging
 import threading
 import time
-from collections import deque
 from collections.abc import AsyncIterator, Callable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -51,6 +50,7 @@ from arm_common.fileops import (
     is_placed,
     place_by_link,
 )
+from arm_common.transfer_rate import RateWindow, eta_seconds
 from arm_common.ulid import is_valid_id
 
 if TYPE_CHECKING:
@@ -62,8 +62,6 @@ logger = logging.getLogger("arm_backend.stager")
 IDLE_POLL_SECONDS = 5.0
 # How often a running copy's progress is published and its stall checked.
 PROGRESS_INTERVAL_SECONDS = 2.0
-# Transfer speed and ETA are averaged over this span so a sync pause between ticks doesn't blank them.
-RATE_WINDOW_SECONDS = 10.0
 # How long `cancel_job` waits for a copy to stop at its next chunk boundary.
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
@@ -85,30 +83,6 @@ def is_stalled(last_advance: float, now: float, threshold: float) -> bool:
 def status_after_failure(attempts: int, max_attempts: int) -> StageStatus:
     """Where a stage goes after an attempt failed: another try while attempts remain, else FAILED."""
     return StageStatus.PENDING if attempts < max_attempts else StageStatus.FAILED
-
-
-def transfer_rate(delta_bytes: int, delta_seconds: float) -> float:
-    """Bytes per second over an interval; 0 for an empty interval."""
-    return delta_bytes / delta_seconds if delta_seconds > 0 else 0.0
-
-
-def eta_seconds(done: int, total: int, rate: float) -> int | None:
-    """Seconds left at `rate`; None when nothing is moving."""
-    return int((total - done) / rate) if rate > 0 else None
-
-
-class _RateWindow:
-    """Bytes per second over the recent `RATE_WINDOW_SECONDS` of (time, bytes done) samples."""
-
-    def __init__(self, now: float, done: int) -> None:
-        self._samples: deque[tuple[float, int]] = deque([(now, done)])
-
-    def add(self, now: float, done: int) -> float:
-        self._samples.append((now, done))
-        while self._samples[0][0] < now - RATE_WINDOW_SECONDS:
-            self._samples.popleft()
-        start_time, start_done = self._samples[0]
-        return transfer_rate(done - start_done, now - start_time)
 
 
 def refund_attempt(attempts: int) -> int:
@@ -316,7 +290,7 @@ class _ProgressPublisher:
         self._run = run
         self._progress = progress
         self._last_done = progress.done
-        self._rates = _RateWindow(run.clock(), progress.done)
+        self._rates = RateWindow(run.clock(), progress.done)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Tick every `PROGRESS_INTERVAL_SECONDS` until `stop` is set."""
