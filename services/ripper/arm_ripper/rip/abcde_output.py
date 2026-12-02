@@ -1,11 +1,15 @@
 """What abcde leaves on disk during a rip: its work dir's status file (a line per completed step of each track) and
 errors file (a line per failed step), and the WAVs it has written; plus how many WAV bytes a rip will produce."""
 
+import contextlib
 import re
 from pathlib import Path
 
 # CD audio as WAV: 44.1 kHz, 16-bit, stereo.
 CD_WAV_BYTES_PER_SECOND = 44_100 * 2 * 2
+
+# abcde's work dir under the output dir, `abcde.<discid>`.
+WORK_DIR_GLOB = "abcde.*"
 
 # abcde appends `movetrack-NN` once it has moved track NN's file into OUTPUTDIR. The once-per-format
 # `movetrack-output-wav` marker does not match.
@@ -38,8 +42,23 @@ def read_workdir_file(output_dir: Path, name: str) -> str:
 def wav_bytes_written(output_dir: Path) -> int:
     """The WAV bytes abcde has written so far: the tracks it moved into `output_dir` plus the one cdparanoia is
     still writing in the work dir."""
-    paths = [*output_dir.glob("track*.wav"), *output_dir.glob("abcde.*/track*.wav")]
+    paths = [*output_dir.glob("track*.wav"), *output_dir.glob(f"{WORK_DIR_GLOB}/track*.wav")]
     return sum(path.stat().st_size for path in paths)
+
+
+def wav_bytes_for_track(output_dir: Path, work_dir_glob: str, index: int) -> int:
+    """The bytes of track `index`'s WAV: the file moved into `output_dir`, else the one still being written in the
+    work dir matching `work_dir_glob`; 0 when neither exists yet."""
+    name = f"track{index:02d}.wav"
+    for path in [output_dir / name, *output_dir.glob(f"{work_dir_glob}/{name}")]:
+        with contextlib.suppress(FileNotFoundError):
+            return path.stat().st_size
+    return 0
+
+
+def expected_track_wav_bytes(seconds: int | None) -> int | None:
+    """The WAV bytes ripping one track of this duration (seconds) produces; None when the duration is unknown."""
+    return None if seconds is None else seconds * CD_WAV_BYTES_PER_SECOND
 
 
 def expected_wav_bytes(durations: list[int | None]) -> int | None:

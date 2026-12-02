@@ -42,9 +42,22 @@ class _Recorder:
             raise self._exc
 
 
+class _SyncRecorder:
+    """Synchronous callback recording its calls; optionally raising."""
+
+    def __init__(self, exc: Exception | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self._exc = exc
+
+    def __call__(self, *args: Any) -> None:
+        self.calls.append(args)
+        if self._exc is not None:
+            raise self._exc
+
+
 async def _run(lines: list[bytes], state: ParserState | None = None, **kwargs: Any) -> ParserState:
     state = state or ParserState()
-    names = ("on_title_start", "on_disc_progress", "on_title_done")
+    names = ("on_title_start", "on_title_progress", "on_disc_progress", "on_title_done")
     callbacks = makemkv_stream.RipCallbacks(**{n: kwargs.pop(n) for n in names if n in kwargs})
     await makemkv_stream.stream_output(cast(Any, _Proc(lines)), state, callbacks, **kwargs)
     return state
@@ -105,6 +118,39 @@ async def test_disc_progress_reports_the_disc_wide_total_while_a_title_is_saving
     disc = _Recorder()
     state = ParserState(current_title=3, save_phase_started=True)
     await _run([PRGV], state, on_disc_progress=disc)
+    assert disc.calls == [(0.5,)]
+
+
+async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_total() -> None:
+    """PRGV cur=2500, total=5000, max=10000 while saving gives title 0.25 and disc 0.5, the title's first."""
+    order: list[tuple[str, float]] = []
+
+    def on_title(title_idx: int | None, fraction: float) -> None:
+        order.append(("title", fraction))
+
+    async def on_disc(fraction: float) -> None:
+        order.append(("disc", fraction))
+
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([b"PRGV:2500,5000,10000"], state, on_title_progress=on_title, on_disc_progress=on_disc)
+    assert order == [("title", 0.25), ("disc", 0.5)]
+
+
+async def test_pre_save_prgv_reports_no_title_progress() -> None:
+    """PRGV during the analyse phase carries no title figure, as it carries no disc-wide one."""
+    title = _SyncRecorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []
+
+
+async def test_a_failing_title_progress_callback_is_logged_and_the_disc_report_still_goes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    disc = _Recorder()
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([PRGV], state, on_title_progress=_SyncRecorder(ValueError("bad")), on_disc_progress=disc)
+    _assert_one(caplog, logging.DEBUG, "title progress callback raised: bad")
     assert disc.calls == [(0.5,)]
 
 
@@ -626,3 +672,26 @@ async def test_repeated_errors_are_counted_when_the_stream_is_cancelled(caplog: 
 
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == ["makemkvcon error: write error 0", "makemkvcon: 2 more MSG 2018 errors after the first"]
+
+
+async def test_title_progress_names_the_title_it_belongs_to_across_a_title_change() -> None:
+    """PRGC position 0, PRGV, PRGC position 1, PRGV: each report carries the title saving at that moment."""
+    title = _SyncRecorder()
+    await _run(
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,2000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:0,1000,2000",
+        ],
+        on_title_progress=title,
+        eligible_source_indexes=[4, 7],
+    )
+    assert title.calls == [(4, 0.45), (7, 0.0)]
+
+
+async def test_title_progress_names_no_title_when_none_has_been_announced() -> None:
+    title = _SyncRecorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []

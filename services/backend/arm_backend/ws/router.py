@@ -280,6 +280,8 @@ async def _handle_subscribe(
         return
     await hub.subscribe(websocket, msg.topic)
     await websocket.send_json(WSAck(topic=msg.topic).model_dump())
+    if is_progress_topic(msg.topic):
+        await hub.replay_progress(websocket, msg.topic)
 
 
 async def _handle_unsubscribe(websocket: WebSocket, hub: WSHub, msg: WSUnsubscribeRequest) -> None:
