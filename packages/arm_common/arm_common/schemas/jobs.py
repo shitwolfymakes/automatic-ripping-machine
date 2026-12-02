@@ -9,6 +9,7 @@ from arm_common.enums import (
     NON_TERMINAL_JOB_STATUSES,
     RESOLVABLE_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
     DiscType,
     JobStatus,
     MediaType,
@@ -142,8 +143,8 @@ class BulkDeleteJobsRequest(BaseModel):
 class BulkDeleteJobsResponse(BaseModel):
     """DELETE /api/jobs response. `deleted_ids` lists the jobs whose DB
     rows were removed; `skipped_non_terminal` lists job IDs that were
-    refused because they were still in flight (caller should abandon
-    them first if they really want them gone)."""
+    refused because they were still in flight: ripping (abandon them
+    first) or transcoding (cancel their transcodes first)."""
 
     deleted_ids: list[str]
     skipped_non_terminal: list[str]
@@ -183,7 +184,9 @@ class TranscodeProgressSummary(BaseModel):
     are terminal. `None` on `JobView` means no session was applied (the job
     is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
-    mean of the job's task `progress_pct`.
+    mean of the job's task `progress_pct`. `tasks_active` counts the tasks
+    that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
+    claimed): while it is above 0 the job cannot be deleted.
     """
 
     state: Literal["transcoding", "done", "done_partial", "failed"]
@@ -191,6 +194,7 @@ class TranscodeProgressSummary(BaseModel):
     tasks_done: int
     tasks_failed: int
     percent: float
+    tasks_active: int = 0
 
 
 class JobActions(BaseModel):
@@ -208,20 +212,24 @@ class JobActions(BaseModel):
 
 
 def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, Any] | None) -> bool:
-    """Does the job's finished rip wait for its identity before the after-rip
-    step? Any disc but an audio CD flagged unidentified does: its paths
-    would come from the raw volume label. A CD never does: it is applied at
-    once, its files named with what is known (defaults for anything
-    blank)."""
-    return disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
+    """Does the job's finished rip hold its after-rip pass for resolve? An
+    unidentified disc that is neither video nor an audio CD does: its paths
+    would come from the raw volume label. An unidentified DVD or Blu-ray
+    does not (its auto-apply waits instead), and neither does a CD: it is
+    applied at once, its files named with what is known (defaults for
+    anything blank)."""
+    return disc_type not in VIDEO_DISC_TYPES and disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
 
 
-def job_actions_for(status: JobStatus) -> JobActions:
+def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
+    """`transcode_active`: a running transcode task (in progress, or queued
+    with a GPU claimed), which a delete would pull out from under its
+    transcoder, so the delete is refused."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,
         can_apply=status in APPLY_OK_JOB_STATUSES or status in APPLY_PARK_JOB_STATUSES,
         can_abandon=status in NON_TERMINAL_JOB_STATUSES,
-        can_delete=status in TERMINAL_JOB_STATUSES,
+        can_delete=status in TERMINAL_JOB_STATUSES and not transcode_active,
     )
 
 
@@ -272,7 +280,8 @@ class JobView(BaseModel):
     @computed_field  # type: ignore[prop-decorator]
     @property
     def actions(self) -> JobActions:
-        return job_actions_for(self.status)
+        progress = self.transcode_progress
+        return job_actions_for(self.status, transcode_active=progress is not None and progress.tasks_active > 0)
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -322,7 +331,15 @@ class HeldJobView(BaseModel):
 
 
 TrackRevertField = Literal[
-    "role", "title", "season", "episode_number", "episode_number_end", "episode_name", "custom_filename", "excluded"
+    "role",
+    "title",
+    "edition",
+    "season",
+    "episode_number",
+    "episode_number_end",
+    "episode_name",
+    "custom_filename",
+    "excluded",
 ]
 
 
@@ -338,6 +355,7 @@ class TrackEditRequest(BaseModel):
     track_id: str
     title: str | None = None
     year: int | None = None
+    edition: str | None = None
     imdb_id: str | None = None
     poster_url: str | None = None
     role: TrackRole | None = None
@@ -423,11 +441,13 @@ class RipStartResponse(BaseModel):
     rip_preset_id: str
     tracks: list[TrackView]
     # Per-rip `--minlength` override resolved from the Session's
-    # `overrides_json["min_length_seconds"]`. None means "use the
-    # ripper's host-side baseline" (`ARM_MIN_LENGTH_SECONDS`, default
-    # 600). Surfaced here so the ripper doesn't have to read Session
-    # state itself.
+    # `overrides_json["min_length_seconds"]`. None means no override.
+    # Surfaced here so the ripper doesn't have to read Session state itself.
     min_length_seconds: int | None = None
+    # The minimum title length the disc's scan listed titles with (the
+    # configured setting for an older scan). The rip never goes below it, so
+    # it writes no title the scan did not list. None from an older backend.
+    min_title_length_seconds: int | None = None
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine

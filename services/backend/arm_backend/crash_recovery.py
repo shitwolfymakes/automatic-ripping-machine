@@ -9,20 +9,27 @@ re-running the helper neither inflates `attempts` nor double-stamps.
 each through `reset_job_for_recovery`. Used both at backend startup
 (lifespan hook) and on-demand from the per-job `/resume` endpoint.
 
-Race note: if only the backend crashed and the ripper is still mid-rip,
-the sweep will reset that ripper's tracks to `queued`. The ripper's next
-in-flight `PATCH /tracks/{id}` flips them back to `in_progress` with one
-extra `attempts++`. Cosmetic only — the rip still completes normally.
+A backend restart is not a rip crash: the ripper is a separate container
+and keeps ripping. The startup sweep is told which drives' rippers the boot
+reconcile adopted and when each container started (`should_recover`). A
+job is left alone only when its ripper container has been running since
+before the rip began (`job.started_at`, stamped each time a ripper starts a
+rip attempt: rip-start and `/resume`); a container that is gone, or that started after the
+rip began (a ripper restarted mid-rip only resumes through `/resume`, which
+its boot probe may never reach), is the real crash and the job is reset.
+`/resume` is the ripper itself asking, so it always resets.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
+from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.utils import as_utc
 from arm_common import Job, JobStatus, TrackStatus
 from arm_common.models import Track
 
@@ -57,19 +64,40 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> int:
     return touched
 
 
-async def sweep_in_flight_jobs(db_factory: Callable[[], AsyncSession]) -> int:
-    """Run `reset_job_for_recovery` against every RIPPING job. Single
-    transaction. Returns the number of jobs swept.
+def ripper_predates_rip(container_started_at: datetime | None, rip_started_at: datetime | None) -> bool:
+    """Whether the ripper container has been running since before the rip
+    began. An unknown time on either side answers False."""
+    if container_started_at is None or rip_started_at is None:
+        return False
+    return as_utc(container_started_at) < as_utc(rip_started_at)
+
+
+def should_recover(job: Job, adopted: Mapping[str, datetime | None]) -> bool:
+    """Whether a RIPPING job at backend startup is a crashed rip. `adopted`
+    maps each drive whose running ripper the boot reconcile adopted to when
+    that container started. Only a ripper running since before the rip began
+    is still ripping it."""
+    if job.drive_id is None or job.drive_id not in adopted:
+        return True
+    return not ripper_predates_rip(adopted[job.drive_id], job.started_at)
+
+
+async def sweep_in_flight_jobs(db_factory: Callable[[], AsyncSession], adopted: Mapping[str, datetime | None]) -> int:
+    """Run `reset_job_for_recovery` against every RIPPING job that
+    `should_recover` calls crashed (`adopted` is the boot reconcile's adopted
+    drives and their containers' start times). Single transaction. Returns
+    the number of jobs reset.
 
     Accepts a session factory rather than a live session because this is
     called from the FastAPI lifespan, before the request scope exists.
     """
     async with db_factory() as session:
-        return await _sweep(session)
+        return await _sweep(session, adopted)
 
 
-async def _sweep(db: AsyncSession) -> int:
-    jobs = (await db.execute(select(Job).where(col(Job.status) == JobStatus.RIPPING))).scalars().all()
+async def _sweep(db: AsyncSession, adopted: Mapping[str, datetime | None]) -> int:
+    ripping = (await db.execute(select(Job).where(col(Job.status) == JobStatus.RIPPING))).scalars().all()
+    jobs = [job for job in ripping if should_recover(job, adopted)]
     if not jobs:
         return 0
     for job in jobs:

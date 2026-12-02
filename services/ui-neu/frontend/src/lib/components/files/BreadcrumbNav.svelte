@@ -2,6 +2,7 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import type { FileRoot } from '$lib/api/files';
 	import { pathTrail } from '$lib/utils/path';
+	import { rootLabel } from '$lib/files/files';
 	interface Props {
 		root: string;
 		subpath: string;
@@ -12,12 +13,9 @@
 	let { root, subpath, roots, onnavigate }: Props = $props();
 
 	let segments = $derived.by(() => {
-		const rootObj = roots.find((r) => r.key === root);
-		const rootLabel = rootObj?.label ?? root;
-
 		// First crumb: the root itself (subpath='')
 		return [
-			{ label: rootLabel, root, subpath: '' },
+			{ label: rootLabel(roots, root), root, subpath: '' },
 			...pathTrail(subpath).map((s) => ({ label: s.label, root, subpath: s.path }))
 		];
 	});

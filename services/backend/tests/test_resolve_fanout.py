@@ -529,6 +529,27 @@ def test_resolve_fan_out_transcode_preset_missing_returns_outcome(signing_key: b
     assert "tpr_x" in (out["error_detail"] or "")
 
 
+def test_resolve_fan_out_rip_preset_missing_returns_outcome(signing_key: bytes, tmp_path: Path) -> None:
+    """A parked application whose rip_preset was deleted out from under it
+    surfaces as `skipped_reason='session_missing'` and stays parked."""
+    db = FakeSession()
+    hub = _CapturingHub()
+    _seed(db)
+    db.rows["rip_presets"] = []
+    app, token = _make_app(signing_key, db, tmp_path, hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+            json={"title": "Iron Man", "year": 2008},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    out = r.json()["fan_out"][0]
+    assert out["skipped_reason"] == "session_missing"
+    assert "rpr_x" in (out["error_detail"] or "")
+    assert db.rows["transcode_tasks"] == []
+
+
 def test_resolve_before_rip_keeps_application_parked(signing_key: bytes, tmp_path: Path) -> None:
     """Resolve on a job whose rip has not started yet.
 
@@ -692,6 +713,7 @@ def test_resolve_ripped_placeholder_promotes_to_ripped_and_runs_after_rip(signin
     assert any(e["event_type"] == "session.queued" for e in hub.events)
 
 
+@pytest.mark.parametrize("job_status", [JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL])
 @pytest.mark.parametrize(
     ("disc_type", "flags", "expect_after_rip"),
     [
@@ -700,24 +722,25 @@ def test_resolve_ripped_placeholder_promotes_to_ripped_and_runs_after_rip(signin
         (DiscType.CD, {"unidentified": True}, False),
     ],
 )
-def test_resolve_unidentified_partial_rip_runs_after_rip(
+def test_resolve_unidentified_ripped_job_runs_after_rip(
     signing_key: bytes,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    job_status: JobStatus,
     disc_type: DiscType,
     flags: dict,
     expect_after_rip: bool,
 ) -> None:
-    """Rip-complete skips after_rip for an unidentified RIPPED_PARTIAL
-    video job, so resolve must run it (auto-apply of the pending/default
-    session as well as the drain), not only the parked-application fan-out.
-    An identified partial rip, or an unidentified CD's (applied at once),
-    already had after_rip at rip-complete."""
+    """Identifying a ripped video disc that was still unidentified clears the
+    flag and runs the after-rip step once, so auto-apply (which waited on the
+    flag) can now queue the routed session under the right name. An
+    identified rip, or an unidentified CD's (applied at once), already had
+    its after-rip step at rip-complete."""
     import arm_backend.identity.resolve_service as resolve_service
 
     db = FakeSession()
     hub = _CapturingHub()
-    _seed(db, job_status=JobStatus.RIPPED_PARTIAL)
+    _seed(db, job_status=job_status)
     db.rows["jobs"][0].metadata_json = {"flags": flags}
     db.rows["jobs"][0].disc_type = disc_type
     calls: list[str] = []
@@ -740,7 +763,8 @@ def test_resolve_unidentified_partial_rip_runs_after_rip(
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    assert r.json()["job"]["status"] == "ripped_partial"
+    assert r.json()["job"]["status"] == job_status.value
+    assert r.json()["job"]["metadata_json"]["flags"]["unidentified"] is False
     assert calls == (["after_rip"] if expect_after_rip else ["fan_out"])
 
 

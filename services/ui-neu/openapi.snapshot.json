@@ -148,7 +148,7 @@
           "ripper"
         ],
         "summary": "Get Ripper Config",
-        "description": "Subset of the global Config the ripper reads on each disc insert to\ndecide whether to fire its scan/identify/rip pipeline. Cheap enough to\npoll per-insert; avoids the WS-event invalidation dance for a single\nboolean.\n\n`drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode\noverrides the global Config.auto_rip_on_insert default; NULL follows it\nRippers that omit it get the global value.",
+        "description": "Subset of the global Config the ripper reads on each disc insert to\ndecide whether to fire its scan/identify/rip pipeline. Cheap enough to\npoll per-insert; avoids the WS-event invalidation dance for a single\nboolean.\n\n`drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode\noverrides the global Config.auto_rip_on_insert default; NULL follows it\nRippers that omit it get the global value.\nThe scan timeout resolves the same way: Drive.prescan_timeout, else\nDEFAULT_SCAN_TIMEOUT_SECONDS.",
         "operationId": "get_ripper_config_api_ripper_config_get",
         "security": [
           {
@@ -1212,7 +1212,7 @@
           "jobs"
         ],
         "summary": "Delete All Jobs",
-        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs are always skipped and reported in `skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.",
+        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.",
         "operationId": "delete_all_jobs_api_jobs_delete",
         "security": [
           {
@@ -1353,7 +1353,7 @@
           "jobs"
         ],
         "summary": "Delete Job",
-        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
+        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nwith a GPU claimed for it): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
         "operationId": "delete_job_api_jobs__job_id__delete",
         "security": [
           {
@@ -8468,7 +8468,7 @@
           "skipped_non_terminal"
         ],
         "title": "BulkDeleteJobsResponse",
-        "description": "DELETE /api/jobs response. `deleted_ids` lists the jobs whose DB\nrows were removed; `skipped_non_terminal` lists job IDs that were\nrefused because they were still in flight (caller should abandon\nthem first if they really want them gone)."
+        "description": "DELETE /api/jobs response. `deleted_ids` lists the jobs whose DB\nrows were removed; `skipped_non_terminal` lists job IDs that were\nrefused because they were still in flight: ripping (abandon them\nfirst) or transcoding (cancel their transcodes first)."
       },
       "CatalogField": {
         "properties": {
@@ -9043,6 +9043,17 @@
             ],
             "title": "Max Parallel Iso Rips"
           },
+          "min_title_length_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Title Length Seconds"
+          },
           "transcode_enabled": {
             "anyOf": [
               {
@@ -9174,6 +9185,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/PreviouslyRippedAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "miss_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissMediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "miss_titles_kept": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MissTitlesKept"
               },
               {
                 "type": "null"
@@ -9378,6 +9409,14 @@
             "type": "integer",
             "title": "Max Parallel Iso Rips"
           },
+          "min_title_length_seconds": {
+            "type": "integer",
+            "title": "Min Title Length Seconds"
+          },
+          "default_scan_timeout_seconds": {
+            "type": "integer",
+            "title": "Default Scan Timeout Seconds"
+          },
           "transcode_enabled": {
             "type": "boolean",
             "title": "Transcode Enabled"
@@ -9434,6 +9473,12 @@
           },
           "on_previously_ripped": {
             "$ref": "#/components/schemas/PreviouslyRippedAction"
+          },
+          "miss_media_type": {
+            "$ref": "#/components/schemas/MissMediaType"
+          },
+          "miss_titles_kept": {
+            "$ref": "#/components/schemas/MissTitlesKept"
           },
           "default_retention_policy": {
             "$ref": "#/components/schemas/RetentionPolicy"
@@ -9571,6 +9616,8 @@
           "drive_detected_prune_days",
           "max_parallel_transcodes",
           "max_parallel_iso_rips",
+          "min_title_length_seconds",
+          "default_scan_timeout_seconds",
           "transcode_enabled",
           "transcode_capable",
           "makemkv_sdf_enabled",
@@ -9584,6 +9631,8 @@
           "hold_for_review",
           "manual_wait_seconds",
           "on_previously_ripped",
+          "miss_media_type",
+          "miss_titles_kept",
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
@@ -10214,17 +10263,6 @@
             ],
             "title": "Uhd Capable"
           },
-          "prescan_cache_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prescan Cache Mb"
-          },
           "prescan_timeout": {
             "anyOf": [
               {
@@ -10235,6 +10273,17 @@
               }
             ],
             "title": "Prescan Timeout"
+          },
+          "prescan_cache_mb": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prescan Cache Mb"
           },
           "prescan_retries": {
             "anyOf": [
@@ -10647,49 +10696,18 @@
             ],
             "title": "Uhd Capable"
           },
-          "prescan_cache_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prescan Cache Mb"
-          },
           "prescan_timeout": {
             "anyOf": [
               {
-                "type": "integer"
+                "type": "integer",
+                "maximum": 3600.0,
+                "minimum": 30.0
               },
               {
                 "type": "null"
               }
             ],
             "title": "Prescan Timeout"
-          },
-          "prescan_retries": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prescan Retries"
-          },
-          "disc_enum_timeout": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disc Enum Timeout"
           }
         },
         "additionalProperties": false,
@@ -10802,17 +10820,6 @@
             ],
             "title": "Uhd Capable"
           },
-          "prescan_cache_mb": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prescan Cache Mb"
-          },
           "prescan_timeout": {
             "anyOf": [
               {
@@ -10823,28 +10830,6 @@
               }
             ],
             "title": "Prescan Timeout"
-          },
-          "prescan_retries": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Prescan Retries"
-          },
-          "disc_enum_timeout": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disc Enum Timeout"
           },
           "created_at": {
             "anyOf": [
@@ -11019,10 +11004,7 @@
           "rip_speed",
           "drive_mode",
           "uhd_capable",
-          "prescan_cache_mb",
           "prescan_timeout",
-          "prescan_retries",
-          "disc_enum_timeout",
           "created_at",
           "updated_at",
           "lifecycle",
@@ -13178,6 +13160,11 @@
             "type": "boolean",
             "title": "Rerip Allowed",
             "default": false
+          },
+          "blocked_miss": {
+            "type": "boolean",
+            "title": "Blocked Miss",
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -14640,6 +14627,24 @@
           "candidates"
         ],
         "title": "MetadataSearchResponse"
+      },
+      "MissMediaType": {
+        "type": "string",
+        "enum": [
+          "movie",
+          "tv"
+        ],
+        "title": "MissMediaType",
+        "description": "The media type a DVD or Blu-ray that misses identification starts with."
+      },
+      "MissTitlesKept": {
+        "type": "string",
+        "enum": [
+          "all",
+          "preset"
+        ],
+        "title": "MissTitlesKept",
+        "description": "Which titles an unidentified disc keeps: every title, or what the routed\nsession's rip preset would keep."
       },
       "MkdirRequest": {
         "properties": {
@@ -16525,6 +16530,17 @@
               }
             ],
             "title": "Min Length Seconds"
+          },
+          "min_title_length_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Title Length Seconds"
           }
         },
         "type": "object",
@@ -16571,6 +16587,16 @@
             "type": "integer",
             "title": "Manual Wait Seconds",
             "default": 60
+          },
+          "min_title_length_seconds": {
+            "type": "integer",
+            "title": "Min Title Length Seconds",
+            "default": 120
+          },
+          "scan_timeout_seconds": {
+            "type": "integer",
+            "title": "Scan Timeout Seconds",
+            "default": 300
           }
         },
         "type": "object",
@@ -16659,6 +16685,17 @@
                 "type": "null"
               }
             ]
+          },
+          "min_title_length_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Title Length Seconds"
           },
           "raw": {
             "additionalProperties": true,
@@ -18206,6 +18243,17 @@
             ],
             "title": "Title"
           },
+          "edition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edition"
+          },
           "season": {
             "anyOf": [
               {
@@ -18316,6 +18364,17 @@
             ],
             "title": "Year"
           },
+          "edition": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Edition"
+          },
           "imdb_id": {
             "anyOf": [
               {
@@ -18420,6 +18479,7 @@
               "enum": [
                 "role",
                 "title",
+                "edition",
                 "season",
                 "episode_number",
                 "episode_number_end",
@@ -19265,6 +19325,11 @@
           "percent": {
             "type": "number",
             "title": "Percent"
+          },
+          "tasks_active": {
+            "type": "integer",
+            "title": "Tasks Active",
+            "default": 0
           }
         },
         "type": "object",
@@ -19276,7 +19341,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued with a GPU\nclaimed): while it is above 0 the job cannot be deleted."
       },
       "TranscodeStatsView": {
         "properties": {

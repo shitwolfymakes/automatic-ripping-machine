@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from arm_backend.crash_recovery import _sweep, reset_job_for_recovery
+from arm_backend.crash_recovery import _sweep, reset_job_for_recovery, should_recover
 from arm_common import (
     DiscType,
     Job,
@@ -18,6 +19,13 @@ from arm_common import (
 from tests._fakes import FakeSession
 
 
+# When the synthetic rip began; a ripper container started before it has been
+# ripping it all along, one started after it was restarted mid-rip.
+_RIP_STARTED = datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+_BEFORE_RIP = _RIP_STARTED - timedelta(hours=1)
+_AFTER_RIP = _RIP_STARTED + timedelta(minutes=5)
+
+
 def _make_job(*, job_id: str = "job_01JZXR7K3M5Q8N4VWA00000001", status: JobStatus = JobStatus.RIPPING) -> Job:
     return Job(
         id=job_id,
@@ -28,6 +36,7 @@ def _make_job(*, job_id: str = "job_01JZXR7K3M5Q8N4VWA00000001", status: JobStat
         status=status,
         metadata_json={},
         resumed_from_crash=False,
+        started_at=_RIP_STARTED,
     )
 
 
@@ -101,7 +110,7 @@ async def test_sweep_no_ripping_jobs_returns_zero() -> None:
     db.rows["jobs"] = [_make_job(job_id="job_01JZXR7K3M5Q8N4VWA00000007", status=JobStatus.RIPPED)]
     db.rows["tracks"] = []
 
-    swept = await _sweep(db)  # type: ignore[arg-type]
+    swept = await _sweep(db, {})  # type: ignore[arg-type]
 
     assert swept == 0
     assert db.committed == 0
@@ -120,7 +129,7 @@ async def test_sweep_resets_only_ripping_jobs() -> None:
         _make_track(track_id="trk_c", job_id="job_01JZXR7K3M5Q8N4VWA00000004", status=TrackStatus.DONE, attempts=1),
     ]
 
-    swept = await _sweep(db)  # type: ignore[arg-type]
+    swept = await _sweep(db, {})  # type: ignore[arg-type]
 
     assert swept == 2
     assert ripping_a.resumed_from_crash is True
@@ -130,4 +139,99 @@ async def test_sweep_resets_only_ripping_jobs() -> None:
     ripped_track = db.rows["tracks"][2]
     assert ripped_track.status == TrackStatus.DONE
     assert ripped_track.attempts == 1
+    assert db.committed == 1
+
+
+def test_should_recover_when_the_jobs_drive_has_no_adopted_ripper() -> None:
+    job = _make_job()
+    assert should_recover(job, {}) is True
+    assert should_recover(job, {"drv_other": _BEFORE_RIP}) is True
+    job.drive_id = None
+    assert should_recover(job, {"drv_x": _BEFORE_RIP}) is True
+
+
+def test_should_not_recover_when_the_ripper_has_run_since_before_the_rip_began() -> None:
+    assert should_recover(_make_job(), {"drv_x": _BEFORE_RIP}) is False
+
+
+@pytest.mark.parametrize("container_started", [_AFTER_RIP, _RIP_STARTED, None])
+def test_should_recover_when_the_ripper_is_not_known_to_predate_the_rip(container_started: datetime | None) -> None:
+    """A container (re)started at or after the rip began is a new ripper
+    process that never resumed the rip; an unknown start time is treated
+    the same, which recovers the job."""
+    assert should_recover(_make_job(), {"drv_x": container_started}) is True
+
+
+def test_should_recover_a_job_with_no_rip_start_time() -> None:
+    job = _make_job()
+    job.started_at = None
+    assert should_recover(job, {"drv_x": _BEFORE_RIP}) is True
+
+
+def test_should_recover_compares_a_naive_rip_start_as_utc() -> None:
+    """SQLite hands back naive datetimes; they are UTC."""
+    job = _make_job()
+    job.started_at = _RIP_STARTED.replace(tzinfo=None)
+    assert should_recover(job, {"drv_x": _BEFORE_RIP}) is False
+    assert should_recover(job, {"drv_x": _AFTER_RIP}) is True
+
+
+@pytest.mark.asyncio
+async def test_sweep_leaves_a_job_with_a_live_ripper_alone() -> None:
+    """A backend restart while the ripper keeps ripping: the adopted drive's
+    container predates the rip, so its RIPPING job keeps its in-progress
+    track and is not stamped crashed."""
+    db = FakeSession()
+    live = _make_job(job_id="job_01JZXR7K3M5Q8N4VWA00000008")
+    live.drive_id = "drv_live"
+    gone = _make_job(job_id="job_01JZXR7K3M5Q8N4VWA00000009")
+    gone.drive_id = "drv_gone"
+    db.rows["jobs"] = [live, gone]
+    live_track = _make_track(track_id="trk_live", job_id=live.id, status=TrackStatus.IN_PROGRESS, attempts=1)
+    gone_track = _make_track(track_id="trk_gone", job_id=gone.id, status=TrackStatus.IN_PROGRESS, attempts=1)
+    db.rows["tracks"] = [live_track, gone_track]
+
+    swept = await _sweep(db, {"drv_live": _BEFORE_RIP})  # type: ignore[arg-type]
+
+    assert swept == 1
+    assert live.resumed_from_crash is False
+    assert live_track.status == TrackStatus.IN_PROGRESS
+    assert live_track.attempts == 1
+    assert gone.resumed_from_crash is True
+    assert gone_track.status == TrackStatus.QUEUED
+    assert gone_track.attempts == 2
+
+
+@pytest.mark.asyncio
+async def test_sweep_skipping_every_job_commits_nothing() -> None:
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [_make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.IN_PROGRESS)]
+
+    swept = await _sweep(db, {"drv_x": _BEFORE_RIP})  # type: ignore[arg-type]
+
+    assert swept == 0
+    assert db.committed == 0
+
+
+@pytest.mark.asyncio
+async def test_sweep_recovers_a_job_whose_ripper_restarted_after_the_rip_began() -> None:
+    """The host rebooted mid-rip and docker restarted the ripper, whose boot
+    probe gave up without resuming (disc not ready). The reconcile adopts the
+    running container, but it started after the rip began, so the job is a
+    crashed rip: every track, DONE included, goes back to queued."""
+    db = FakeSession()
+    job = _make_job()
+    db.rows["jobs"] = [job]
+    done = _make_track(track_id="trk_done", job_id=job.id, status=TrackStatus.DONE, attempts=1)
+    ripping = _make_track(track_id="trk_rip", job_id=job.id, status=TrackStatus.IN_PROGRESS, attempts=1)
+    db.rows["tracks"] = [done, ripping]
+
+    swept = await _sweep(db, {"drv_x": _AFTER_RIP})  # type: ignore[arg-type]
+
+    assert swept == 1
+    assert job.resumed_from_crash is True
+    assert done.status == TrackStatus.QUEUED
+    assert ripping.status == TrackStatus.QUEUED
     assert db.committed == 1

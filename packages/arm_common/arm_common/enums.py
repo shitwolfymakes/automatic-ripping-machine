@@ -9,6 +9,12 @@ class DiscType(StrEnum):
     UNKNOWN = "unknown"
 
 
+# Video discs: a miss parks in review with every title listed, and an
+# unidentified rip of one finishes plain ripped. Any other disc that misses
+# keeps the plain miss path.
+VIDEO_DISC_TYPES: frozenset[DiscType] = frozenset({DiscType.DVD, DiscType.BLURAY})
+
+
 class DriveStatus(StrEnum):
     ONLINE = "online"
     OFFLINE = "offline"
@@ -253,6 +259,21 @@ class ContainerFormat(StrEnum):
     NONE = "none"
 
 
+class MissMediaType(StrEnum):
+    """The media type a DVD or Blu-ray that misses identification starts with."""
+
+    MOVIE = "movie"
+    TV = "tv"
+
+
+class MissTitlesKept(StrEnum):
+    """Which titles an unidentified disc keeps: every title, or what the routed
+    session's rip preset would keep."""
+
+    ALL = "all"
+    PRESET = "preset"
+
+
 class PreviouslyRippedAction(StrEnum):
     """What identify does with a disc whose fingerprint matches an earlier rip
     (a job in POST_RIP_JOB_STATUSES, on any drive)."""
@@ -287,6 +308,19 @@ class TranscodeTaskStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+
+
+def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, holds_gpu: bool) -> bool:
+    """Whether this task keeps its job from being deleted: in progress, or
+    queued with a GPU claimed for it (the dispatcher claims the GPU when it
+    spawns the transcoder, before the transcoder's /claim). The cascade would
+    pull such a task out from under its transcoder. A queued task without a GPU
+    has no transcoder working on it: the dispatcher holds it or has yet to
+    reach it, or a CPU transcoder just spawned for it has not claimed it, and
+    that /claim then 404s (as after `DELETE /api/transcodes/{id}`)."""
+    if status == TranscodeTaskStatus.IN_PROGRESS:
+        return True
+    return status == TranscodeTaskStatus.QUEUED and holds_gpu
 
 
 class GpuVendor(StrEnum):

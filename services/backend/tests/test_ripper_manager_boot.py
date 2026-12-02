@@ -1,12 +1,13 @@
 from __future__ import annotations
 
 import logging
+from datetime import UTC, datetime
 
 
 import pytest
 
 from arm_backend.ripper_manager import ReconcileSummary, RipperManagerError
-from arm_backend.ripper_reconcile import reconcile_enrolled_rippers
+from arm_backend.ripper_reconcile import adopted_ripper_starts, reconcile_enrolled_rippers
 from arm_common import (
     DiscType,
     Drive,
@@ -78,11 +79,13 @@ async def test_boot_reconcile_passes_only_enrolled_rows_and_writes_last_error() 
     error_row = _row("drv_err", DriveLifecycle.ENROLLED, last_error="identity mismatch: row is bound to A but B")
     error_row.status = DriveStatus.ERROR
     db.rows["drives"] = [ok, bad, detected, error_row]
-    manager = _StubManager(ReconcileSummary(adopted=["drv_ok", "drv_err"], failed={"drv_bad": "ImageNotFound: nope"}))
+    manager = _StubManager(
+        ReconcileSummary(adopted={"drv_ok": None, "drv_err": None}, failed={"drv_bad": "ImageNotFound: nope"})
+    )
 
     summary = await reconcile_enrolled_rippers(manager, _factory(db), hub=_StubHub())  # type: ignore[arg-type]
 
-    assert summary is not None and summary.adopted == ["drv_ok", "drv_err"]
+    assert summary is not None and summary.adopted == {"drv_ok": None, "drv_err": None}
     assert manager.seen == [["drv_ok", "drv_bad", "drv_err"]]
     assert ok.last_error is None  # success clears a stale error
     assert bad.last_error == "ImageNotFound: nope"
@@ -114,7 +117,7 @@ async def test_boot_reconcile_passes_ripping_drives_as_busy() -> None:
         Job(id="job_1", drive_id="drv_a", status=JobStatus.RIPPING, disc_type=DiscType.DVD),
         Job(id="job_2", drive_id="drv_b", status=JobStatus.RIPPED, disc_type=DiscType.DVD),
     ]
-    manager = _StubManager(ReconcileSummary(adopted=["drv_a", "drv_b"]))
+    manager = _StubManager(ReconcileSummary(adopted={"drv_a": None, "drv_b": None}))
     await reconcile_enrolled_rippers(manager, _factory(db), hub=_StubHub())  # type: ignore[arg-type]
     assert manager.busy == frozenset({"drv_a"})
 
@@ -129,7 +132,7 @@ async def test_boot_sweep_runs_before_reconcile() -> None:
     done.kind, done.source_kind, done.source_path = DriveKind.VIRTUAL, DriveSourceKind.ISO, "a.iso"
     db.rows["drives"] = [optical, done]
     db.rows["jobs"] = [Job(id="job_1", drive_id="drv_iso_done", status=JobStatus.RIPPED, disc_type=DiscType.DVD)]
-    manager = _StubManager(ReconcileSummary(adopted=["drv_sr0"]))
+    manager = _StubManager(ReconcileSummary(adopted={"drv_sr0": None}))
     hub = _StubHub()
 
     await reconcile_enrolled_rippers(manager, _factory(db), hub=hub)  # type: ignore[arg-type]
@@ -138,3 +141,13 @@ async def test_boot_sweep_runs_before_reconcile() -> None:
     assert manager.removed == ["drv_iso_done"]
     assert manager.seen == [["drv_sr0"]]
     assert hub.events == []
+
+
+def test_adopted_ripper_starts_are_the_adopted_drives_with_their_start_times() -> None:
+    started = datetime(2026, 11, 27, 8, 0, tzinfo=UTC)
+    summary = ReconcileSummary(adopted={"drv_a": started, "drv_d": None}, restarted=["drv_b"], created=["drv_c"])
+    assert adopted_ripper_starts(summary) == {"drv_a": started, "drv_d": None}
+
+
+def test_adopted_ripper_starts_empty_when_the_daemon_could_not_be_listed() -> None:
+    assert adopted_ripper_starts(None) == {}

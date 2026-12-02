@@ -1,9 +1,10 @@
 // Pure rules for the Files page: how a directory listing is sorted, how the
-// roots are ordered, how selection keys are built and split, which folders
+// roots are ordered and labelled, how selection keys are built and split, which folders
 // the move picker offers, the bulk delete order, and the wording of the
 // result banners.
 import type { FileEntry, FileRoot } from '$lib/api/files';
 import type { BulkFeedback } from '$lib/dashboard/bulk-delete-feedback';
+import { pathBasename } from '$lib/utils/path';
 import { plural } from '$lib/utils/plural';
 
 export type SortKey = 'name' | 'size' | 'modified';
@@ -37,6 +38,16 @@ export function nextSort(key: SortKey, dir: SortDir, clicked: SortKey): { key: S
 // Known roots in a fixed order, any other key (or none) after them
 export function sortRoots(roots: FileRoot[]): FileRoot[] {
 	return roots.sort((a, b) => (rootOrder[a.key ?? ''] ?? 99) - (rootOrder[b.key ?? ''] ?? 99));
+}
+
+/** The display label of the root with this key, or the key itself when no such root is loaded. */
+export function rootLabel(roots: readonly FileRoot[], key: string): string {
+	return roots.find((r) => r.key === key)?.label ?? key;
+}
+
+/** The folder the up row leads to: the root's label at the top, else the parent folder's own name. */
+export function parentFolderLabel(parentSubpath: string, topLabel: string): string {
+	return parentSubpath === '' ? topLabel : pathBasename(parentSubpath);
 }
 
 // The subpath of a named entry inside a directory: `parent/name`, or just

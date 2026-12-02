@@ -2,7 +2,7 @@
 // browsing, that folder's listing and the subfolders offered as targets.
 import { fetchDirectory } from '$lib/api/files';
 import type { DirectoryListing } from '$lib/api/files';
-import { moveTargetFolders } from '$lib/files/files';
+import { moveTargetFolders, rootLabel } from '$lib/files/files';
 import type { FilesBrowser } from './files-browser.svelte';
 
 export class MovePicker {
@@ -66,9 +66,8 @@ export class MovePicker {
 	};
 
 	displayPath(): string {
-		const rootObj = this.#browser.roots.find((r) => r.key === this.location.root);
-		const rootLabel = rootObj?.label ?? this.location.root;
-		if (!this.location.subpath) return rootLabel;
-		return `${rootLabel}/${this.location.subpath}`;
+		const label = rootLabel(this.#browser.roots, this.location.root);
+		if (!this.location.subpath) return label;
+		return `${label}/${this.location.subpath}`;
 	}
 }

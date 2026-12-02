@@ -30,7 +30,9 @@ from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import record_preset
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks
+from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
+from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -49,12 +51,12 @@ from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKi
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
+from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
     IsoPrepareReport,
-    identity_suggestion_of,
-    previously_ripped_job_id,
+    no_countdown_reason,
     HeldJobView,
     IdentifyRequest,
     JobCompleteRequest,
@@ -139,15 +141,20 @@ async def get_ripper_config(
     `drive_id` resolves auto-rip per drive: a non-null Drive.drive_mode
     overrides the global Config.auto_rip_on_insert default; NULL follows it
     Rippers that omit it get the global value.
+    The scan timeout resolves the same way: Drive.prescan_timeout, else
+    DEFAULT_SCAN_TIMEOUT_SECONDS.
     """
     cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
     if cfg is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="config singleton missing")
     auto_rip = bool(cfg.auto_rip_on_insert)
+    scan_timeout = DEFAULT_SCAN_TIMEOUT_SECONDS
     if drive_id is not None:
         drive = (await session.execute(select(Drive).where(col(Drive.id) == drive_id))).scalar_one_or_none()
         if drive is not None and drive.drive_mode is not None:
             auto_rip = drive.drive_mode == DriveMode.AUTO
+        if drive is not None and drive.prescan_timeout is not None:
+            scan_timeout = drive.prescan_timeout
     return RipperConfigView(
         auto_rip_on_insert=auto_rip,
         makemkv_key=cfg.makemkv_key,
@@ -155,6 +162,8 @@ async def get_ripper_config(
         makemkv_sdf_enabled=bool(cfg.makemkv_sdf_enabled),
         ripping_paused=bool(cfg.ripping_paused),
         manual_wait_seconds=int(cfg.manual_wait_seconds) if cfg.manual_wait_seconds is not None else 60,
+        min_title_length_seconds=min_title_length_seconds(cfg),
+        scan_timeout_seconds=scan_timeout,
     )
 
 
@@ -438,29 +447,40 @@ async def _job_tracks(session: AsyncSession, job_id: str) -> Sequence[Track]:
     )
 
 
-def _rip_start_response(
-    job: Job, preset_id: str, tracks: Sequence[Track], min_length_seconds: int | None
+async def _title_length_floor(session: AsyncSession, job: Job) -> int:
+    """The minimum title length the job's scan listed titles with, or the configured one for a scan that did not
+    record it."""
+    recorded = ((job.metadata_json or {}).get("scan_result") or {}).get("min_title_length_seconds")
+    if recorded is not None:
+        return int(recorded)
+    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    return env_min_title_length_seconds() if cfg is None else min_title_length_seconds(cfg)
+
+
+async def _rip_start_response(
+    session: AsyncSession, job: Job, preset_id: str, tracks: Sequence[Track], min_length_seconds: int | None
 ) -> RipStartResponse:
     return RipStartResponse(
         job_id=job.id,
         rip_preset_id=preset_id,
         tracks=[TrackView.model_validate(t) for t in tracks],
         min_length_seconds=min_length_seconds,
+        min_title_length_seconds=await _title_length_floor(session, job),
     )
 
 
 async def _ensure_ripping(session: AsyncSession, job: Job) -> None:
-    # Tracks already exist (crash-resume, or the timed review gate persisted
-    # them at identify and the operator's Start already moved the job to
-    # RIPPING). Ensure the RIPPING transition happened (setting RIPPING/started_at),
-    # or a pre-persisted-tracks job would never transition and the rip never
-    # completes. Tolerate already-RIPPING (Start did it); transition if not.
-    if job.status != JobStatus.RIPPING:
-        job.status = JobStatus.RIPPING
-        if job.started_at is None:
-            job.started_at = datetime.now(timezone.utc)
-        await session.commit()
-        await session.refresh(job)
+    # Tracks already exist: a restarted ripper re-acquiring its RIPPING job, or
+    # the timed review gate persisted them at identify (the operator's Start
+    # may already have moved the job to RIPPING). Move it to RIPPING, or a
+    # pre-persisted-tracks job would never transition and the rip never
+    # completes. Stamp started_at either way: it marks when the current rip
+    # attempt began, which the startup sweep compares with the ripper
+    # container's start (crash_recovery.should_recover).
+    job.status = JobStatus.RIPPING
+    job.started_at = datetime.now(timezone.utc)
+    await session.commit()
+    await session.refresh(job)
 
 
 def _require_startable(job: Job) -> None:
@@ -501,7 +521,7 @@ async def _select_or_fail(
     # whatever the scan found, so it never lands in the no-titles handling
     # below; a FOLDER preset on anything but a Blu-ray is refused here.
     try:
-        new_tracks = select_tracks(job.id, scan, preset)
+        new_tracks = select_rip_tracks(job.id, scan, preset)
     except DiscBackupNeedsBluray as exc:
         # Fail the job with the reason on its event: the ripper gives up on a
         # 4xx, and the job would otherwise sit IDENTIFIED with nothing to say why.
@@ -517,7 +537,7 @@ async def _select_or_fail(
         reason = FOLDER_NO_TITLES if virtual.source_kind == DriveSourceKind.FOLDER else ISO_NO_TITLES
         await _fail_titleless_source(session, hub, job, reason)
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=reason)
-    if not new_tracks:
+    if not kept_tracks(new_tracks):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="track selection produced zero tracks",
@@ -551,6 +571,21 @@ async def _emit_rip_started(session: AsyncSession, hub: WSHub, job: Job, preset_
     await session.commit()
 
 
+async def _announce_rip(
+    session: AsyncSession,
+    hub: WSHub,
+    stage_runner: EpisodeStageRunner | None,
+    job: Job,
+    preset_id: str,
+    tracks: Sequence[Track],
+) -> None:
+    """Emit rip.started for a rip this request began and schedule the
+    episode stage when the job may hold episodes."""
+    await _emit_rip_started(session, hub, job, preset_id, len(tracks))
+    if stage_runner is not None and is_tv_candidate(job, tracks):
+        stage_runner.schedule(job.id)
+
+
 @router.post("/jobs/{job_id}/rip-start", response_model=RipStartResponse)
 async def rip_start(
     job: Job = Depends(require_drive_owner_by_job),
@@ -563,8 +598,14 @@ async def rip_start(
 
         existing = await _job_tracks(session, job.id)
         if existing:
+            # An IDENTIFIED job with tracks is a miss that rips straight away:
+            # this request begins its rip. The operator's Start (already RIPPING)
+            # announced its own; a countdown release keeps the review hold's.
+            begins_rip = job.status == JobStatus.IDENTIFIED
             await _ensure_ripping(session, job)
-            return _rip_start_response(job, preset_id, existing, min_length_seconds)
+            if begins_rip:
+                await _announce_rip(session, hub, stage_runner, job, preset_id, kept_tracks(existing))
+            return await _rip_start_response(session, job, preset_id, existing, min_length_seconds)
 
         _require_startable(job)
         scan = _scan_of(job)
@@ -573,20 +614,18 @@ async def rip_start(
         await _begin_rip(session, job, new_tracks)
 
         refreshed = await _job_tracks(session, job.id)
+        kept = kept_tracks(refreshed)
         logger.debug(
             "rip-start preset=%s tracks=%d",
             preset_id,
-            len(refreshed),
+            len(kept),
         )
 
-        await _emit_rip_started(session, hub, job, preset_id, len(refreshed))
+        # Without the review hold, identify creates no Track rows, so the stage
+        # it scheduled saw nothing to match. The tracks appear here.
+        await _announce_rip(session, hub, stage_runner, job, preset_id, kept)
 
-        # Without the review hold, identify creates no Track rows, so the
-        # stage it scheduled saw nothing to match. The tracks appear here.
-        if stage_runner is not None and is_tv_candidate(job, new_tracks):
-            stage_runner.schedule(job.id)
-
-        return _rip_start_response(job, preset_id, refreshed, min_length_seconds)
+        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds)
 
 
 @router.post("/jobs/{job_id}/resume", response_model=RipStartResponse)
@@ -611,6 +650,8 @@ async def resume(
         preset_id, min_length_seconds = await _routed_rip_choice(session, job)
 
         await reset_job_for_recovery(session, job)
+        # The ripper starts a new rip attempt (see _ensure_ripping).
+        job.started_at = datetime.now(timezone.utc)
         await session.commit()
 
         refreshed = await _job_tracks(session, job.id)
@@ -630,7 +671,7 @@ async def resume(
         )
         await session.commit()
 
-        return _rip_start_response(job, preset_id, refreshed, min_length_seconds)
+        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds)
 
 
 @router.get(
@@ -735,14 +776,14 @@ async def get_held_job(drive_id: str, session: AsyncSession = Depends(get_sessio
     # paused = the hold survives a reboot: global ripping_paused OR this disc's
     # per-job manual_pause. Either means the operator deliberately held it.
     global_paused = bool(cfg.ripping_paused) if cfg is not None else False
-    # A previously-ripped hold, a held suggestion or a guessed episode
-    # placement waits for the operator however it got there.
+    # A hold with no countdown (previously ripped, a held suggestion, a
+    # blocked miss) or a guessed episode placement waits for the operator
+    # however it got there.
     view = JobView.model_validate(rows[0])
     paused = (
         global_paused
         or bool(rows[0].manual_pause)
-        or previously_ripped_job_id(rows[0].metadata_json) is not None
-        or identity_suggestion_of(rows[0].metadata_json) is not None
+        or no_countdown_reason(rows[0].metadata_json) is not None
         or view.episodes_unsure
     )
     return HeldJobView(job=view, paused=paused)
@@ -819,8 +860,29 @@ _TRACK_TRANSITIONS: dict[TrackStatus, tuple[TrackStatus, Callable[[Track, TrackU
 }
 
 
-def _require_transition(current: TrackStatus, allowed_from: TrackStatus, target: TrackStatus) -> None:
-    if current != allowed_from:
+# Targets a RIPPING job's QUEUED track may reach directly (see transition_permitted).
+_SETTLES_FROM_QUEUED = frozenset({TrackStatus.DONE, TrackStatus.FAILED})
+
+
+def transition_permitted(current: TrackStatus, target: TrackStatus, job_status: JobStatus) -> bool:
+    """Whether a ripper may move a track `current` -> `target`.
+
+    The table is the normal path. One extra edge: a QUEUED track of a RIPPING
+    job may be reported done or failed directly. The backend resets a track to
+    QUEUED when it recovers a job, and a ripper that was alive through that
+    reset still holds the title it is writing and reports its end. Rejecting
+    it would strand a finished file as queued for good. Every other move (out
+    of done/failed, queued -> done/failed on a job that is not ripping, a
+    target PATCH does not allow) stays rejected: a settled track is final,
+    and a job that is not ripping has no live rip to report."""
+    allowed_from = _TRACK_TRANSITIONS[target][0]
+    if current == allowed_from:
+        return True
+    return current == TrackStatus.QUEUED and target in _SETTLES_FROM_QUEUED and job_status == JobStatus.RIPPING
+
+
+def _require_transition(current: TrackStatus, target: TrackStatus, job_status: JobStatus) -> None:
+    if not transition_permitted(current, target, job_status):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"cannot move {current.value} -> {target.value}",
@@ -887,8 +949,9 @@ async def update_track(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"target status {new_status.value} not allowed via PATCH",
             )
-        allowed_from, apply = rule
-        _require_transition(track.status, allowed_from, new_status)
+        job = (await session.execute(select(Job).where(col(Job.id) == track.job_id))).scalar_one()
+        _require_transition(track.status, new_status, job.status)
+        apply = rule[1]
         apply(track, req)
 
         track.status = new_status
@@ -915,30 +978,12 @@ async def rip_complete(
             )
 
         tracks = (await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+        done, failed, total = rip_outcome_counts(tracks)
 
-        done = sum(1 for t in tracks if t.status == TrackStatus.DONE)
-        failed = sum(1 for t in tracks if t.status == TrackStatus.FAILED)
-        total = len(tracks)
-
-        if total == 0 or done == 0:
-            job.status = JobStatus.FAILED
+        job.status = _finished_status(job, done=done, failed=failed, total=total)
+        if job.status == JobStatus.FAILED:
             # Nothing was ripped, so nothing will ever drain a parked application.
             await cancel_parked_applications(session, job)
-        elif failed == 0:
-            # A video placeholder rip (identify missed, block_on_miss=false) parks
-            # at RIPPED_AWAITING_IDENTIFY: transcode is gated on identity, so the
-            # after-rip hooks wait for resolve
-            # (see docs/developers/architecture/02, placeholder rips). An
-            # unidentified CD does not wait: it is applied at once, named with
-            # what is known. A PARTIAL unidentified rip stays RIPPED_PARTIAL — the
-            # enum has no partial+unidentified value and losing partiality would
-            # hide failed tracks; it remains resolvable (PRESERVE) either way.
-            if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
-                job.status = JobStatus.RIPPED_AWAITING_IDENTIFY
-            else:
-                job.status = JobStatus.RIPPED
-        else:
-            job.status = JobStatus.RIPPED_PARTIAL
 
         job.ripped_at = datetime.now(timezone.utc)
         await session.commit()
@@ -974,20 +1019,27 @@ async def rip_complete(
         )
         await session.commit()
 
-        # The unidentified-flag gate covers both ripped outcomes, not just RIPPED:
-        # a RIPPED_PARTIAL video placeholder (identify missed, block_on_miss=false)
-        # must not reach after_rip, or transcodes would fan out with paths built
-        # from the raw volume label under the wrong identity. Status handling is
-        # unchanged (partial stays RIPPED_PARTIAL either way); only after_rip is
-        # gated, and a parked application still drains once resolve runs. An
-        # unidentified CD is not gated (see waits_for_identity_after_rip).
         if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not waits_for_identity_after_rip(
             job.disc_type, job.metadata_json
         ):
-            # Rip done, identity known: drain parked applications (an explicit
-            # operator choice wins over the drive default), then auto-apply.
-            # RIPPED_AWAITING_IDENTIFY deliberately skips this — transcode is
-            # gated on identity; resolve runs the same hook when it runs.
+            # Rip done: drain parked applications (an explicit operator choice
+            # wins over the drive default), then auto-apply, which holds off on a
+            # disc that is still unidentified (auto_apply_allowed). A placeholder
+            # that waits for identity gets this pass from resolve instead.
             await after_rip(session, job, hub)
 
         return JobView.model_validate(job)
+
+
+def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStatus:
+    """The status a rip ends in, from its track outcomes. Partiality wins over
+    a placeholder: RIPPED_PARTIAL has no unidentified variant, and hiding the
+    failed tracks would be worse. A clean placeholder rip parks at
+    RIPPED_AWAITING_IDENTIFY, which resolve promotes to RIPPED."""
+    if total == 0 or done == 0:
+        return JobStatus.FAILED
+    if failed:
+        return JobStatus.RIPPED_PARTIAL
+    if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
+        return JobStatus.RIPPED_AWAITING_IDENTIFY
+    return JobStatus.RIPPED

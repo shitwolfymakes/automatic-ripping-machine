@@ -686,12 +686,22 @@ async def test_tmdb_search_candidates_skips_items_without_title(http_client):
 async def test_tmdb_search_non_json_body_raises(http_client):
     # A 200 with a non-JSON body on the search path must raise the module
     # LookupError (caught by the /search router → degraded-200), not an uncaught
-    # ValueError → 500. Mirrors the json-guard in find_by_imdb_id.
+    # ValueError → 500.
     respx.get("https://api.themoviedb.org/3/search/movie").mock(
         return_value=httpx.Response(200, text="<html>not json</html>")
     )
     client = TMDBClient("k", http_client)
     with pytest.raises(LookupError, match="non-JSON"):
+        await client.search_movie_candidates("x")
+
+
+@respx.mock
+async def test_tmdb_search_non_object_json_body_raises(http_client):
+    """A 200 whose JSON body is not an object is a failed search (LookupError, which the /search router turns
+    into a degraded-200), not an empty result list."""
+    respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(200, json=[1]))
+    client = TMDBClient("k", http_client)
+    with pytest.raises(LookupError, match="tmdb movie returned a non-object JSON response"):
         await client.search_movie_candidates("x")
 
 
@@ -1304,6 +1314,17 @@ async def test_tmdb_external_id_map_has_imdb_and_tvdb(http_client) -> None:
 async def test_tmdb_external_id_map_empty_on_failure(http_client) -> None:
     respx.get("https://api.themoviedb.org/3/tv/1/external_ids").mock(return_value=httpx.Response(500))
     assert await TMDBClient("k", http_client).get_external_id_map(1, "tv") == {}
+
+
+@respx.mock
+@pytest.mark.parametrize(
+    "response",
+    [httpx.Response(200, text="<html>not json</html>"), httpx.Response(200, json=["unexpected"])],
+    ids=["non-json", "non-object"],
+)
+async def test_tmdb_external_id_map_empty_on_a_body_that_is_not_a_json_object(http_client, response) -> None:
+    respx.get("https://api.themoviedb.org/3/tv/4/external_ids").mock(return_value=response)
+    assert await TMDBClient("k", http_client).get_external_id_map(4, "tv") == {}
 
 
 @respx.mock

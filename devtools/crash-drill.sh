@@ -1,12 +1,17 @@
 #!/usr/bin/env bash
 # Backend crash recovery drill.
 #
-# Inserts a synthetic in-flight job (status=ripping, one track in_progress)
-# directly into the DB, force-kills the backend, brings it back, and asserts
-# the lifespan-startup sweep recovered the job:
+# Inserts a throwaway drive row with no ripper container and a synthetic
+# in-flight job on it (status=ripping, one track in_progress) directly into
+# the DB, force-kills the backend, brings it back, and asserts the
+# lifespan-startup sweep recovered the job, since no ripper is ripping it:
 #   - track.status flipped to queued
 #   - track.attempts incremented
 #   - job.resumed_from_crash flipped to true
+# The drive is `ignored`, so the boot reconcile never starts a ripper for it
+# and no real ripper ever picks the job up. (A job whose ripper container has
+# run since before the rip began is left alone; the backend unit tests cover
+# that case.)
 #
 # Runs against the dev compose at docker-compose.yml. The DB and
 # backend container names (armv3-db, armv3-backend) are taken from
@@ -24,13 +29,14 @@ BACKEND_CTR="armv3-backend"
 DRILL_PREFIX="DRILL-$(date -u +%s)-"
 JOB_ID="${DRILL_PREFIX}JOB"
 TRACK_ID="${DRILL_PREFIX}TRACK"
+DRIVE_ID="${DRILL_PREFIX}DRIVE"
 
 YES=0
 for arg in "$@"; do
     case "$arg" in
         --yes|-y) YES=1 ;;
         --help|-h)
-            sed -n '2,17p' "$0" | sed 's/^# \?//'
+            sed -n '2,21p' "$0" | sed 's/^# \?//'
             exit 0
             ;;
         *) echo "unknown arg: $arg" >&2; exit 2 ;;
@@ -42,7 +48,7 @@ ok()  { printf '\033[1;32m✓\033[0m %s\n' "$*"; }
 err() { printf '\033[1;31m✗\033[0m %s\n' "$*" >&2; }
 
 psql_exec() {
-    docker exec -i "${DB_CTR}" psql -U arm -d arm -At -X "$@"
+    docker exec -i "${DB_CTR}" psql -U arm -d arm -At -X -v ON_ERROR_STOP=1 "$@"
 }
 
 # Idempotent cleanup runs on EXIT regardless of success/failure.
@@ -50,6 +56,7 @@ cleanup() {
     set +e
     psql_exec -c "DELETE FROM tracks WHERE id = '${TRACK_ID}';" >/dev/null 2>&1
     psql_exec -c "DELETE FROM jobs   WHERE id = '${JOB_ID}';"   >/dev/null 2>&1
+    psql_exec -c "DELETE FROM drives WHERE id = '${DRIVE_ID}';" >/dev/null 2>&1
 }
 trap cleanup EXIT
 
@@ -70,35 +77,31 @@ if [[ ${YES} -eq 0 ]]; then
     cat <<EOF
 
 This drill will:
-  1. insert a synthetic ripping job (id ${JOB_ID}) + track in the dev DB
+  1. insert a throwaway drive (id ${DRIVE_ID}, no ripper) and a synthetic
+     ripping job (id ${JOB_ID}) + track on it in the dev DB
   2. force-kill ${BACKEND_CTR} (docker kill -s KILL)
   3. restart it (docker compose up -d arm-backend)
   4. assert the startup sweep recovered the job
-  5. delete the synthetic job + track
+  5. delete the synthetic drive, job + track
 
-The backend WILL be hard-killed. In-flight real jobs would be reset
-to queued by the sweep — fine in dev, but don't run this against a
-host that's actively ripping a real disc.
+The backend WILL be hard-killed. A real ripping job whose ripper
+container has been running since before the rip began is left alone
+by the sweep, but don't run this against a host that's actively
+ripping a real disc.
 
 EOF
     read -rp "Continue? [y/N] " reply
     [[ "${reply,,}" == "y" || "${reply,,}" == "yes" ]] || { log "aborted"; exit 0; }
 fi
 
-# ---------- find a drive ----------
-log "looking up a registered drive_id (FK target)"
-DRIVE_ID="$(psql_exec -c "SELECT id FROM drives ORDER BY created_at DESC LIMIT 1;" | tr -d '[:space:]')"
-if [[ -z "${DRIVE_ID}" ]]; then
-    err "no drives registered yet — start a ripper at least once before running this drill."
-    exit 1
-fi
-ok "using drive_id=${DRIVE_ID}"
-
 # ---------- inject synthetic ripping state ----------
-log "inserting synthetic job + track (status=ripping / in_progress)"
+log "inserting throwaway drive + synthetic job + track (status=ripping / in_progress)"
 psql_exec <<SQL
-INSERT INTO jobs (id, drive_id, disc_type, status, resumed_from_crash, created_at, updated_at)
-VALUES ('${JOB_ID}', '${DRIVE_ID}', 'dvd', 'ripping', false, NOW(), NOW());
+INSERT INTO drives (id, hostname, device_path, lifecycle, present, created_at, updated_at)
+VALUES ('${DRIVE_ID}', '${DRIVE_ID}', '/dev/null', 'ignored', false, NOW(), NOW());
+
+INSERT INTO jobs (id, drive_id, disc_type, status, resumed_from_crash, started_at, created_at, updated_at)
+VALUES ('${JOB_ID}', '${DRIVE_ID}', 'dvd', 'ripping', false, NOW(), NOW(), NOW());
 
 INSERT INTO tracks (id, job_id, kind, index, source_ref, status, attempts, created_at, updated_at)
 VALUES ('${TRACK_ID}', '${JOB_ID}', 'video_title', 1, 'drill-source', 'in_progress', 0, NOW(), NOW());
