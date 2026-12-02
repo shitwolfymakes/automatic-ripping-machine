@@ -32,4 +32,16 @@ describe('StackedBar', () => {
 		expect(swatch).toHaveAttribute('aria-hidden', 'true');
 		expect(swatch?.style.getPropertyValue('--segment-color')).toBe('var(--color-accent-1)');
 	});
+
+	it('leaves a zero segment out of the bar, so it takes no gap, and keeps it in the legend', () => {
+		const segments = [...SEGMENTS, { key: 'z', label: 'Zero', value: 0, color: 'var(--color-accent-4)' }];
+		const { container } = renderComponent(StackedBar, { props: { segments, label: 'x' } });
+		const bar = [...container.querySelectorAll<HTMLElement>('[data-progress-track] [data-segment]')];
+		expect(bar.map((el) => el.dataset.segment)).toEqual(['a', 'b']);
+		expect(screen.getAllByRole('listitem').map((li) => li.textContent?.trim())).toEqual([
+			'Alpha 3',
+			'Beta 1',
+			'Zero 0'
+		]);
+	});
 });

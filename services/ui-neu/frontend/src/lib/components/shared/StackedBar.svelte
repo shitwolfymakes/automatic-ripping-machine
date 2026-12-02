@@ -2,7 +2,8 @@
 	// A bar split into parts by value, with a legend under it. The track and
 	// its sizing are the shared progress bar's (themes hook data-progress-track);
 	// a part with no colour leaves the bare track showing (e.g. unused room).
-	// To assistive tech the bar is one image named by `label`.
+	// A part worth 0 is left out of the bar, so it adds no gap, and stays in
+	// the legend. To assistive tech the bar is one image named by `label`.
 	interface Segment {
 		key: string;
 		label: string;
@@ -11,12 +12,13 @@
 		color: string | null;
 	}
 	let { segments, label }: { segments: Segment[]; label: string } = $props();
+	const drawn = $derived(segments.filter((s) => s.value > 0));
 </script>
 
 <div class="stack stack-sm">
 	<div class="progress">
 		<div data-progress-track class="progress-track stacked-bar-track" role="img" aria-label={label}>
-			{#each segments as s (s.key)}
+			{#each drawn as s (s.key)}
 				<div
 					class="stacked-bar-segment"
 					data-segment={s.key}

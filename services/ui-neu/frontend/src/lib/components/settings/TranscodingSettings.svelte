@@ -31,14 +31,17 @@
 			{#snippet beforeSections()}
 				<TranscodeCapabilityStatus capable {gpuEnabled} />
 			{/snippet}
-			<!-- The concurrency section, led by the GPU list its GPU lane counts. -->
+			<!-- The GPU list, then the concurrency section whose GPU lane counts it. -->
 			{#snippet customSection(section, values, fieldRow)}
-				<GpusCard bind:gpus ongpus={() => (gpusLoaded = true)} />
-				<SchemaFormSection {section} {fieldRow}>
-					{#snippet custom()}
-						<TranscodeConcurrency fields={group.fields} {values} {fieldRow} bind:gpus loaded={gpusLoaded} />
-					{/snippet}
-				</SchemaFormSection>
+				{#if section.custom === 'gpus'}
+					<GpusCard bind:gpus bind:loaded={gpusLoaded} />
+				{:else}
+					<SchemaFormSection {section} {fieldRow}>
+						{#snippet custom()}
+							<TranscodeConcurrency fields={group.fields} {values} {fieldRow} bind:gpus loaded={gpusLoaded} />
+						{/snippet}
+					</SchemaFormSection>
+				{/if}
 			{/snippet}
 		</SchemaConfigForm>
 	{:else}

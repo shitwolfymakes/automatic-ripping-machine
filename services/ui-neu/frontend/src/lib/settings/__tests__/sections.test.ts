@@ -263,10 +263,19 @@ describe('sectionFields: Transcoding', () => {
 			meta('max_parallel_cpu_transcodes'),
 			meta('max_parallel_audio_transcodes')
 		]);
-		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Transcode concurrency']);
+		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Transcode GPUs', 'Transcode concurrency']);
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
-		expect(sections[1].custom).toBe('concurrency');
-		expect(sections[1].fields).toEqual([]);
+		expect(sections[1].custom).toBe('gpus');
+		expect(sections[2].custom).toBe('concurrency');
+		expect(sections[2].fields).toEqual([]);
+	});
+
+	it('keeps the keyless Transcode GPUs section when the concurrency section has no fields to show', () => {
+		const sections = sectionFields('Transcoding', [meta('transcode_enabled')]);
+		expect(sections.map((s) => [s.title, s.custom])).toEqual([
+			['Transcoding', undefined],
+			['Transcode GPUs', 'gpus']
+		]);
 	});
 });
 

@@ -167,6 +167,17 @@ def test_iso_cap_meta() -> None:
     assert (m.group, m.tier, m.type, m.editable) == ("Ripping", "operator", "int", True)
 
 
+def test_transcode_concurrency_help_matches_the_settings_layout() -> None:
+    """The Transcode concurrency section shows these helps as the lane text,
+    and the setup step shows the ceiling's on its own."""
+    m = {x.key: x.help for x in CONFIG_FIELD_META}
+    assert m["max_parallel_transcodes"].startswith("The global ceiling. Every transcode container counts against it")
+    assert "Settings > Transcoding > Transcode concurrency" in m["max_parallel_transcodes"]
+    assert m["max_parallel_cpu_transcodes"].startswith("One limit for the whole host.")
+    assert m["max_parallel_audio_transcodes"].startswith("One limit. CD tracks encoded at once")
+    assert not any("Settings > GPUs" in x.help for x in CONFIG_FIELD_META)
+
+
 def test_drive_defaults_optical() -> None:
     from arm_common import Drive
 

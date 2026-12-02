@@ -70,7 +70,7 @@ afterEach(() => {
 });
 
 describe('SchemaConfigForm', () => {
-	describe('the concurrency section', () => {
+	describe('the custom Transcoding sections', () => {
 		const meta = (key: string) =>
 			({
 				key,
@@ -86,18 +86,22 @@ describe('SchemaConfigForm', () => {
 			fields: [meta('transcode_enabled'), meta('max_parallel_transcodes')]
 		};
 
-		it('is drawn by the customSection snippet, in place of a section card', () => {
+		it('are drawn by the customSection snippet, in place of section cards', () => {
 			const customSection = createRawSnippet((section: () => { title: string }) => ({
 				render: () => `<div data-testid="custom-section">${section().title}</div>`
 			}));
 			renderComponent(SchemaConfigForm, { props: { group: TRANSCODING, config: {}, customSection } });
-			expect(screen.getByTestId('custom-section')).toHaveTextContent('Transcode concurrency');
+			expect(screen.getAllByTestId('custom-section').map((el) => el.textContent)).toEqual([
+				'Transcode GPUs',
+				'Transcode concurrency'
+			]);
 			expect(screen.getAllByTestId('settings-section')).toHaveLength(1);
 		});
 
-		it('falls back to a bare section card without a customSection snippet', () => {
+		it('fall back to bare section cards without a customSection snippet', () => {
 			renderComponent(SchemaConfigForm, { props: { group: TRANSCODING, config: {} } });
-			expect(screen.getAllByTestId('settings-section')).toHaveLength(2);
+			expect(screen.getAllByTestId('settings-section')).toHaveLength(3);
+			expect(screen.getByRole('heading', { name: 'Transcode GPUs' })).toBeInTheDocument();
 			expect(screen.getByRole('heading', { name: 'Transcode concurrency' })).toBeInTheDocument();
 		});
 	});

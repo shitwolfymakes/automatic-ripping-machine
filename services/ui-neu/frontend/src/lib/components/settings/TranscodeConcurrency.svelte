@@ -1,18 +1,14 @@
 <script lang="ts">
 	// Settings > Transcoding > Transcode concurrency: the global ceiling, how
 	// the three lane limits add up against it, then one lane each for GPU
-	// video (a limit per enabled card), CPU video and audio. The config fields
-	// are the form's own rows (they save with its Save button); a card's limit
-	// saves through the GPU API as soon as it is entered, into the GPU list
-	// this section shares with the Transcode GPUs card above it.
+	// video (GpuLane, a limit per enabled card), CPU video and audio. The
+	// config fields are the form's own rows (they save with its Save button),
+	// each described by its backend help.
 	import type { Snippet } from 'svelte';
 	import type { ConfigFieldMeta, GpuView } from '$lib/types/api.gen';
-	import { updateGpu } from '$lib/api/gpus';
-	import { isAdmin } from '$lib/stores/auth';
-	import { cardLimit, concurrencyLanes, LANE_COLORS } from '$lib/settings/concurrency-lanes';
-	import { gpuVendorLabel } from '$lib/gpus/gpu-row-state';
-	import GpuInventoryRow from '$lib/components/shared/GpuInventoryRow.svelte';
-	import InlineField from '$lib/components/shared/InlineField.svelte';
+	import { concurrencyLanes } from '$lib/settings/concurrency-lanes';
+	import ConcurrencyLane from './ConcurrencyLane.svelte';
+	import GpuLane from './GpuLane.svelte';
 	import StackedBar from '$lib/components/shared/StackedBar.svelte';
 
 	interface Props {
@@ -41,22 +37,17 @@
 			audio: values.max_parallel_audio_transcodes
 		})
 	);
-
-	async function setLimit(g: GpuView, raw: string) {
-		const updated = await updateGpu(g.id, { max_concurrent_tasks: cardLimit(raw) });
-		gpus = gpus.map((x) => (x.id === g.id ? updated : x));
-	}
 </script>
+
+<!-- A limit's row, then its backend help as the text that describes it. -->
+{#snippet limit(f: ConfigFieldMeta)}
+	{@render fieldRow(f, `concurrency-help-${f.key}`)}
+	<p class="field-help" id="concurrency-help-{f.key}">{f.help}</p>
+{/snippet}
 
 <div class="stack stack-lg" data-testid="transcode-concurrency">
 	{#if ceilingField}
-		<div class="stack stack-sm">
-			{@render fieldRow(ceilingField, 'concurrency-ceiling-help')}
-			<p class="field-help" id="concurrency-ceiling-help">
-				The global ceiling. Every transcode container counts against it, whichever lane below it runs in. Applies from
-				the next dispatcher tick.
-			</p>
-		</div>
+		<div class="stack stack-sm">{@render limit(ceilingField)}</div>
 	{/if}
 
 	<div class="stack stack-sm">
@@ -77,62 +68,15 @@
 		{/if}
 	</div>
 
-	<div
-		class="transcode-concurrency-lane stack stack-sm"
-		style:--lane-color={LANE_COLORS.gpu}
-		data-testid="concurrency-lane-gpu"
-	>
-		<h4 class="transcode-concurrency-lane-title">GPU video encodes</h4>
-		<p class="field-help">
-			One limit per card. An integrated GPU shares the processor's power and memory, so a second encode there also slows
-			the CPU. Cards are added, probed and removed under <a href="#transcoding/gpus">Transcode GPUs</a>.
-		</p>
-		{#if !loaded}
-			<p class="field-help">Loading cards...</p>
-		{:else}
-			<p class="transcode-concurrency-figure">{lanes.gpuSummary}</p>
-			{#each lanes.cards as g (g.id)}
-				<div data-testid="concurrency-card-{g.id}">
-					<GpuInventoryRow gpu={g}>
-						{#snippet controls()}
-							<span class="field-help">Encodes at once</span>
-							<InlineField
-								label="Encodes at once for {gpuVendorLabel(g.vendor)} {g.device_path}"
-								value={String(g.max_concurrent_tasks)}
-								type="number"
-								min={1}
-								canEdit={$isAdmin}
-								onsave={(raw) => setLimit(g, raw)}
-							/>
-						{/snippet}
-					</GpuInventoryRow>
-				</div>
-			{/each}
-		{/if}
-	</div>
+	<GpuLane bind:gpus {loaded} gpusHref="#transcoding/gpus" />
 
-	<div
-		class="transcode-concurrency-lane stack stack-sm"
-		style:--lane-color={LANE_COLORS.cpu}
-		data-testid="concurrency-lane-cpu"
-	>
-		<h4 class="transcode-concurrency-lane-title">CPU video encodes</h4>
-		{#if cpuField}{@render fieldRow(cpuField, 'concurrency-cpu-help')}{/if}
-		<p class="field-help" id="concurrency-cpu-help">
-			One limit for the whole host. Software x264 and x265 encodes, including a GPU-capable task that fell back to the
-			CPU.
-		</p>
-	</div>
+	<ConcurrencyLane lane="cpu" title="CPU video encodes">
+		{#if cpuField}{@render limit(cpuField)}{/if}
+	</ConcurrencyLane>
 
-	<div
-		class="transcode-concurrency-lane stack stack-sm"
-		style:--lane-color={LANE_COLORS.audio}
-		data-testid="concurrency-lane-audio"
-	>
-		<h4 class="transcode-concurrency-lane-title">Audio encodes</h4>
-		{#if audioField}{@render fieldRow(audioField, 'concurrency-audio-help')}{/if}
-		<p class="field-help" id="concurrency-audio-help">One limit. CD tracks encoded at once, one task per track.</p>
-	</div>
+	<ConcurrencyLane lane="audio" title="Audio encodes">
+		{#if audioField}{@render limit(audioField)}{/if}
+	</ConcurrencyLane>
 </div>
 
 <style>
@@ -143,19 +87,9 @@
 		font-size: 0.875rem;
 		color: var(--color-text-secondary);
 	}
+	/* the total's own size (0.875rem), in the text colour */
 	.transcode-concurrency-figure {
-		font-size: 0.875rem;
 		font-variant-numeric: tabular-nums;
-		color: var(--color-text);
-	}
-	/* each lane carries its colour from the bar as a left accent */
-	.transcode-concurrency-lane {
-		border-left: 3px solid var(--lane-color);
-		padding-left: 0.75rem;
-	}
-	.transcode-concurrency-lane-title {
-		font-size: 0.875rem;
-		font-weight: 600;
 		color: var(--color-text);
 	}
 </style>

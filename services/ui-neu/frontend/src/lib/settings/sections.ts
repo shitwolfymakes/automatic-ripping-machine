@@ -3,7 +3,7 @@ import type { SettingsData } from '$lib/api/settings';
 import { HIDDEN_SECRET } from '$lib/api/config';
 
 /** The bespoke layouts a section can take in place of its field list. */
-export type SectionLayout = 'identity' | 'concurrency';
+export type SectionLayout = 'identity' | 'gpus' | 'concurrency';
 
 /** Presentation-only grouping for the schema-driven settings tabs, so they
  *  read like the Sessions / Appearance tabs: a tab description, then one
@@ -24,8 +24,9 @@ interface SettingsSection {
 	/** A named layout that renders the whole section from the group's
 	 *  fields (its keys are claimed here, so none fall through to the
 	 *  trailing card). The section keeps no columns, fields or advanced.
-	 *  `identity` is the form's own Identity card; `concurrency` is drawn
-	 *  by the form's owner through its `customSection` snippet. */
+	 *  `identity` is the form's own Identity card; `gpus` and `concurrency`
+	 *  are drawn by the form's owner through its `customSection` snippet.
+	 *  A custom section with no keys draws no config field and always stays. */
 	custom?: SectionLayout;
 	/** One help line rendered under the section's fields. */
 	note?: string;
@@ -119,6 +120,7 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 	],
 	Transcoding: [
 		{ title: 'Transcoding', keys: ['transcode_enabled', 'transcode_capable'], hidden: ['transcode_capable'] },
+		{ title: 'Transcode GPUs', keys: [], custom: 'gpus' },
 		{
 			title: 'Transcode concurrency',
 			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes'],
@@ -215,7 +217,8 @@ export function groupBlurb(group: string): string | undefined {
 }
 
 /** Split `fields` into the sections declared for `group`, in declared order,
- *  dropping empty sections and appending unmapped fields under the group
+ *  dropping a section none of whose keys are present (a keyless custom
+ *  section always stays) and appending unmapped fields under the group
  *  name. Each section's own keys are further split into `columns`,
  *  `advanced` and the remaining `fields`, so a key named in `columns` or
  *  `advanced` is never repeated in `fields`. */
@@ -227,7 +230,8 @@ export function sectionFields(group: string, allFields: ConfigFieldMeta[]): Sect
 	const out: SectionFieldGroups[] = [];
 	for (const section of SECTIONS[group] ?? []) {
 		const own = section.keys.map((k) => byKey.get(k)).filter((f): f is ConfigFieldMeta => f !== undefined);
-		if (own.length === 0) continue;
+		const keyless = section.custom !== undefined && section.keys.length === 0;
+		if (own.length === 0 && !keyless) continue;
 		own.forEach((f) => placed.add(f.key));
 
 		if (section.custom) {

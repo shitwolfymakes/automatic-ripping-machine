@@ -34,9 +34,10 @@
 		onsaved?: (payload: Record<string, unknown>) => void;
 		/** Rendered above the first section card (non-bare forms only). */
 		beforeSections?: Snippet;
-		/** Draws a `concurrency` section in place of its section card, given
-		 *  the section, the form's live values and the field row snippet that
-		 *  binds a field into them (so its fields save with the form). */
+		/** Draws a custom section other than `identity` (`gpus`, `concurrency`)
+		 *  in place of its section card, given the section, the form's live
+		 *  values and the field row snippet that binds a field into them (so its
+		 *  fields save with the form). */
 		customSection?: Snippet<
 			[SectionFieldGroups, Record<string, unknown>, Snippet<[ConfigFieldMeta, string | undefined]>]
 		>;
@@ -204,7 +205,7 @@
 		<section class="stack stack-lg">
 			{#if beforeSections}{@render beforeSections()}{/if}
 			{#each sections as section (section.title)}
-				{#if section.custom === 'concurrency' && customSection}
+				{#if section.custom && section.custom !== 'identity' && customSection}
 					{@render customSection(section, values, fieldRow)}
 				{:else}
 					<SchemaFormSection {section} {fieldRow} custom={section.custom === 'identity' ? identityCard : undefined} />

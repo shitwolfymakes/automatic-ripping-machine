@@ -86,6 +86,13 @@ describe('TranscodingSettings', () => {
 		expect(screen.getByTestId('transcode-capability')).not.toHaveTextContent('No GPU enabled');
 	});
 
+	it('still shows the GPU card when the group has no concurrency fields', async () => {
+		setTranscoderEnabled(true);
+		render({ ...GROUP, fields: GROUP.fields.slice(0, 2) } as SettingsGroup);
+		expect(await screen.findByTestId('gpus-card')).toBeInTheDocument();
+		expect(screen.queryByTestId('transcode-concurrency')).toBeNull();
+	});
+
 	it('shows the locked toggle on a capable deployment with no group', () => {
 		setTranscoderEnabled(true);
 		render(undefined);

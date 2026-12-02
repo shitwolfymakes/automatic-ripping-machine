@@ -36,6 +36,7 @@ vi.mock('$lib/api/ws', () => ({
 }));
 
 import GpusCard from '../GpusCard.svelte';
+import GpusCardHarness from './GpusCardHarness.svelte';
 
 const qsv = {
 	id: 'gpu_1',
@@ -267,14 +268,17 @@ describe('GpusCard', () => {
 			expect(empty).not.toHaveTextContent('CPU');
 		});
 
-		it('reports the loaded list and every change to it', async () => {
-			mockFetchGpus.mockResolvedValue([qsv]);
+		it('binds its loaded flag and its list, again after every change to the list', async () => {
+			let resolve: (v: unknown[]) => void = () => {};
+			mockFetchGpus.mockReturnValue(new Promise((r) => (resolve = r)));
 			mockUpdateGpu.mockResolvedValue({ ...qsv, enabled: false });
-			const ongpus = vi.fn();
-			render(GpusCard, { props: { ongpus } });
-			await waitFor(() => expect(ongpus).toHaveBeenLastCalledWith([qsv]));
+			render(GpusCardHarness);
+			const bound = screen.getByTestId('harness-bound');
+			expect(bound).toHaveTextContent('loading:');
+			resolve([qsv]);
+			await waitFor(() => expect(bound).toHaveTextContent(`loaded: ${qsv.id}=true`));
 			await fireEvent.click(screen.getByRole('switch'));
-			await waitFor(() => expect(ongpus).toHaveBeenLastCalledWith([{ ...qsv, enabled: false }]));
+			await waitFor(() => expect(bound).toHaveTextContent(`loaded: ${qsv.id}=false`));
 		});
 
 		it('lists verified encoders as available chips', async () => {

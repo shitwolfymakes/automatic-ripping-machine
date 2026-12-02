@@ -28,6 +28,7 @@ vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() 
 
 import TranscodingSettings from '../TranscodingSettings.svelte';
 import { saveArmConfig } from '$lib/api/settings';
+import { fieldFromHash, tabFromHash } from '$lib/settings/tabs';
 
 const field = (key: string, label: string, type = 'int') => ({
 	key,
@@ -211,25 +212,29 @@ describe('Transcode concurrency section', () => {
 		expect(within(section).queryByText(/The lanes add up to/)).toBeNull();
 	});
 
-	it('puts the ceiling, CPU and audio fields in their places with the lane help in place of the field help', async () => {
+	it('puts the ceiling, CPU and audio fields in their places, each described by its own backend help', async () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
 		const ceiling = within(section).getByLabelText('Max parallel transcodes');
-		expect(ceiling).toHaveAccessibleDescription(/The global ceiling\. Every transcode container counts against it/);
+		expect(ceiling).toHaveAccessibleDescription('Max parallel transcodes backend help');
 		const cpu = within(within(section).getByTestId('concurrency-lane-cpu')).getByLabelText('Max parallel CPU encodes');
-		expect(cpu).toHaveAccessibleDescription(/One limit for the whole host/);
+		expect(cpu).toHaveAccessibleDescription('Max parallel CPU encodes backend help');
 		const audio = within(within(section).getByTestId('concurrency-lane-audio')).getByLabelText(
 			'Max parallel audio encodes'
 		);
-		expect(audio).toHaveAccessibleDescription(/CD tracks encoded at once/);
-		expect(section).not.toHaveTextContent('backend help');
+		expect(audio).toHaveAccessibleDescription('Max parallel audio encodes backend help');
+		// Each help is shown once.
+		expect(within(section).getAllByText('Max parallel CPU encodes backend help')).toHaveLength(1);
 	});
 
-	it('links the GPU lane to the Transcode GPUs list', async () => {
+	it('links the GPU lane to the Transcode GPUs list, a deep link the settings page resolves to the GPU card', async () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
-		expect(within(section).getByRole('link', { name: 'Transcode GPUs' })).toHaveAttribute('href', '#transcoding/gpus');
-		expect(screen.getByTestId('gpus-card')).toHaveAttribute('id', 'setting-gpus');
+		const href = within(section).getByRole('link', { name: 'Transcode GPUs' }).getAttribute('href') ?? '';
+		expect(href).toBe('#transcoding/gpus');
+		// The settings page opens the hash's tab, then scrolls to `setting-<field>`.
+		expect(tabFromHash(href)).toBe('transcoding');
+		expect(document.getElementById(`setting-${fieldFromHash(href)}`)).toBe(screen.getByTestId('gpus-card'));
 	});
 
 	it('says the cards are loading until the GPU list arrives', async () => {

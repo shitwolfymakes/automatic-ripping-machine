@@ -1,4 +1,4 @@
-<!-- Settings > GPUs: the DB-authoritative transcode GPU inventory.
+<!-- Settings > Transcoding > Transcode GPUs: the DB-authoritative transcode GPU inventory.
      Rows are seeded from the host probe (ARM_GPUS) only while the table is
      empty; after that this card is how operators manage devices. Disable
      keeps a device listed but the dispatcher never claims it; delete needs
@@ -26,28 +26,23 @@
 	// step. A probe is a real test encode run in a container (10-60 s); its
 	// result arrives as a `gpu.probed` event, so each device shows its own
 	// in-progress state until that event (or a 2-minute timeout). Each card's
-	// limit is edited under Settings > Transcoding's concurrency section,
-	// which shares this list through `bind:gpus`.
+	// limit is edited in the GPU lane (GpuLane), which shares this list
+	// through `bind:gpus` and `bind:loaded`.
 	let {
 		location = null,
 		gpus = $bindable([]),
-		ongpus
+		loaded = $bindable(false)
 	}: {
 		location?: { label: string } | null;
-		/** The GPU list, bindable so the concurrency section edits the same rows. */
+		/** The GPU list, bindable so the GPU lane edits the same rows. */
 		gpus?: GpuView[];
-		/** The loaded GPU list, again after every change to it. */
-		ongpus?: (gpus: GpuView[]) => void;
+		/** Whether the list has loaded (or failed to), bindable for the GPU lane. */
+		loaded?: boolean;
 	} = $props();
 
-	let loaded = $state(false);
 	let error = $state<string | null>(null);
 	const pending = new PendingKeys();
 	let probingAll = $state(false);
-
-	$effect(() => {
-		if (loaded) ongpus?.(gpus);
-	});
 	let confirmTarget = $state<GpuView | null>(null);
 	const probes = new ProbeTimers();
 

@@ -17,9 +17,16 @@ export interface BarSegment {
 
 export type LaneBalance = 'over' | 'under' | 'even';
 
-export interface ConcurrencyLanes<T extends LaneCard> {
-	/** The enabled cards, the only ones the GPU lane lists. */
+/** The GPU lane on its own: the enabled cards (the only ones it lists),
+ *  their limits added up, and its summary line. */
+export interface GpuLane<T extends LaneCard> {
 	cards: T[];
+	total: number;
+	/** "{enabled} of {cards} cards enabled, {total} encodes at once". */
+	summary: string;
+}
+
+export interface ConcurrencyLanes {
 	gpu: number;
 	cpu: number;
 	audio: number;
@@ -30,8 +37,6 @@ export interface ConcurrencyLanes<T extends LaneCard> {
 	segments: BarSegment[];
 	/** The bar's text alternative. */
 	barLabel: string;
-	/** "{enabled} of {cards} cards enabled, {total} encodes at once". */
-	gpuSummary: string;
 }
 
 /** Lane colours: GPU video is the app's transcoding purple. */
@@ -61,12 +66,21 @@ function plural(n: number, one: string, many: string): string {
 	return `${n} ${n === 1 ? one : many}`;
 }
 
-export function concurrencyLanes<T extends LaneCard>(
-	gpus: T[],
-	values: { ceiling: unknown; cpu: unknown; audio: unknown }
-): ConcurrencyLanes<T> {
+export function gpuLane<T extends LaneCard>(gpus: T[]): GpuLane<T> {
 	const cards = gpus.filter((g) => g.enabled);
-	const gpu = cards.reduce((total, g) => total + g.max_concurrent_tasks, 0);
+	const total = cards.reduce((sum, g) => sum + g.max_concurrent_tasks, 0);
+	return {
+		cards,
+		total,
+		summary: `${cards.length} of ${plural(gpus.length, 'card', 'cards')} enabled, ${plural(total, 'encode', 'encodes')} at once`
+	};
+}
+
+export function concurrencyLanes(
+	gpus: LaneCard[],
+	values: { ceiling: unknown; cpu: unknown; audio: unknown }
+): ConcurrencyLanes {
+	const gpu = gpuLane(gpus).total;
 	const cpu = laneCount(values.cpu);
 	const audio = laneCount(values.audio);
 	const ceiling = laneCount(values.ceiling);
@@ -76,7 +90,6 @@ export function concurrencyLanes<T extends LaneCard>(
 	if (sum > ceiling) balance = 'over';
 	else if (sum < ceiling) balance = 'under';
 	return {
-		cards,
 		gpu,
 		cpu,
 		audio,
@@ -90,7 +103,6 @@ export function concurrencyLanes<T extends LaneCard>(
 			{ key: 'audio', label: 'Audio', value: audio, color: LANE_COLORS.audio },
 			{ key: 'unused', label: 'Unused', value: headroom, color: null }
 		],
-		barLabel: `GPU video ${gpu}, CPU video ${cpu}, audio ${audio}, unused ${headroom}, ceiling ${ceiling}`,
-		gpuSummary: `${cards.length} of ${plural(gpus.length, 'card', 'cards')} enabled, ${plural(gpu, 'encode', 'encodes')} at once`
+		barLabel: `GPU video ${gpu}, CPU video ${cpu}, audio ${audio}, unused ${headroom}, ceiling ${ceiling}`
 	};
 }

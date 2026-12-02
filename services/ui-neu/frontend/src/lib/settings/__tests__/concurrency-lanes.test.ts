@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { cardLimit, concurrencyLanes, laneCount, LANE_COLORS } from '../concurrency-lanes';
+import { cardLimit, concurrencyLanes, gpuLane, laneCount, LANE_COLORS } from '../concurrency-lanes';
 
 const card = (id: string, enabled: boolean, max_concurrent_tasks: number) => ({ id, enabled, max_concurrent_tasks });
 
@@ -31,15 +31,30 @@ describe('cardLimit', () => {
 	});
 });
 
-describe('concurrencyLanes', () => {
-	const gpus = [card('a', true, 2), card('b', true, 2), card('c', false, 5)];
+const gpus = [card('a', true, 2), card('b', true, 2), card('c', false, 5)];
 
-	it('counts only the enabled cards: a disabled card is in no row and no total', () => {
+describe('gpuLane', () => {
+	it('lists and counts only the enabled cards', () => {
+		const lane = gpuLane(gpus);
+		expect(lane.cards.map((g) => g.id)).toEqual(['a', 'b']);
+		expect(lane.total).toBe(4);
+		expect(lane.summary).toBe('2 of 3 cards enabled, 4 encodes at once');
+	});
+
+	it('words one card and one encode in the singular', () => {
+		expect(gpuLane([card('a', true, 1)]).summary).toBe('1 of 1 card enabled, 1 encode at once');
+	});
+
+	it('words a list with no cards', () => {
+		expect(gpuLane([]).summary).toBe('0 of 0 cards enabled, 0 encodes at once');
+	});
+});
+
+describe('concurrencyLanes', () => {
+	it('counts only the enabled cards: a disabled card is in no total', () => {
 		const lanes = concurrencyLanes(gpus, { ceiling: 16, cpu: 2, audio: 8 });
-		expect(lanes.cards.map((g) => g.id)).toEqual(['a', 'b']);
 		expect(lanes.gpu).toBe(4);
 		expect(lanes.sum).toBe(14);
-		expect(lanes.gpuSummary).toBe('2 of 3 cards enabled, 4 encodes at once');
 		expect(lanes.barLabel).toBe('GPU video 4, CPU video 2, audio 8, unused 2, ceiling 16');
 	});
 
@@ -76,17 +91,5 @@ describe('concurrencyLanes', () => {
 	it('reads unset form values as 0', () => {
 		const lanes = concurrencyLanes([], { ceiling: '', cpu: null, audio: undefined });
 		expect(lanes).toMatchObject({ gpu: 0, cpu: 0, audio: 0, ceiling: 0, sum: 0, headroom: 0, balance: 'even' });
-	});
-
-	it('words one card and one encode in the singular', () => {
-		expect(concurrencyLanes([card('a', true, 1)], { ceiling: 4, cpu: 1, audio: 1 }).gpuSummary).toBe(
-			'1 of 1 card enabled, 1 encode at once'
-		);
-	});
-
-	it('words a list with no cards', () => {
-		expect(concurrencyLanes([], { ceiling: 4, cpu: 1, audio: 1 }).gpuSummary).toBe(
-			'0 of 0 cards enabled, 0 encodes at once'
-		);
 	});
 });
