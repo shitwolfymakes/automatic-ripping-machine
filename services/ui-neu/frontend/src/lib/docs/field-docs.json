@@ -499,6 +499,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
+    "notify.discord.batch": {
+      "type": "external",
+      "url": "https://appriseit.com/services/discord/#parameter-breakdown"
+    },
     "notify.discord.fields": {
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
@@ -528,6 +532,10 @@
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
     "notify.discord.ping": {
+      "type": "external",
+      "url": "https://appriseit.com/services/discord/#parameter-breakdown"
+    },
+    "notify.discord.template": {
       "type": "external",
       "url": "https://appriseit.com/services/discord/#parameter-breakdown"
     },
@@ -595,6 +603,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
+    "notify.mailtos.inline": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
     "notify.mailtos.mode": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
@@ -607,7 +619,11 @@
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
-    "notify.mailtos.pgpkey": {
+    "notify.mailtos.pgpprv": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.mailtos.pgppub": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
     },
@@ -622,6 +638,14 @@
     "notify.mailtos.to": {
       "type": "external",
       "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.mailtos.wkd": {
+      "type": "external",
+      "url": "https://appriseit.com/services/email/#parameter-breakdown"
+    },
+    "notify.matrixs.autoverify": {
+      "type": "external",
+      "url": "https://appriseit.com/services/matrix/#parameter-breakdown"
     },
     "notify.matrixs.discovery": {
       "type": "external",
@@ -715,6 +739,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
     },
+    "notify.ntfys.targets": {
+      "type": "external",
+      "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
+    },
     "notify.ntfys.xtags": {
       "type": "external",
       "url": "https://appriseit.com/services/ntfy/#parameter-breakdown"
@@ -727,6 +755,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/pushbullet/#parameter-breakdown"
     },
+    "notify.pover.e2ee": {
+      "type": "external",
+      "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
+    },
     "notify.pover.expire": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
@@ -735,11 +767,15 @@
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
-    "notify.pover.priority": {
+    "notify.pover.interval": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
-    "notify.pover.retry": {
+    "notify.pover.key": {
+      "type": "external",
+      "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
+    },
+    "notify.pover.priority": {
       "type": "external",
       "url": "https://appriseit.com/services/pushover/#parameter-breakdown"
     },
@@ -787,6 +823,10 @@
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
     },
+    "notify.slack.template": {
+      "type": "external",
+      "url": "https://appriseit.com/services/slack/#parameter-breakdown"
+    },
     "notify.slack.timestamp": {
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
@@ -802,6 +842,10 @@
     "notify.slack.token_c": {
       "type": "external",
       "url": "https://appriseit.com/services/slack/#parameter-breakdown"
+    },
+    "notify.tgram.album": {
+      "type": "external",
+      "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },
     "notify.tgram.bot_token": {
       "type": "external",
@@ -832,6 +876,10 @@
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },
     "notify.tgram.silent": {
+      "type": "external",
+      "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
+    },
+    "notify.tgram.template": {
       "type": "external",
       "url": "https://appriseit.com/services/telegram/#parameter-breakdown"
     },
