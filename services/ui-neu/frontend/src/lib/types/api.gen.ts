@@ -793,6 +793,10 @@ export type ConfigView = {
      */
     default_scan_timeout_seconds: number;
     /**
+     * Default Scan Idle Timeout Seconds
+     */
+    default_scan_idle_timeout_seconds: number;
+    /**
      * Transcode Enabled
      */
     transcode_enabled: boolean;
@@ -1230,6 +1234,10 @@ export type Drive = {
      */
     prescan_timeout?: number | null;
     /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
+    /**
      * Prescan Cache Mb
      */
     prescan_cache_mb?: number | null;
@@ -1462,6 +1470,10 @@ export type DriveUpdateRequest = {
      * Prescan Timeout
      */
     prescan_timeout?: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
 };
 
 /**
@@ -1511,6 +1523,10 @@ export type DriveView = {
      * Prescan Timeout
      */
     prescan_timeout: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds: number | null;
     /**
      * Created At
      */
@@ -2716,6 +2732,10 @@ export type Job = {
      */
     manual_pause?: boolean;
     /**
+     * Failure Reason
+     */
+    failure_reason: string | null;
+    /**
      * Started At
      */
     started_at: string | null;
@@ -3069,6 +3089,10 @@ export type JobView = {
      * Manual Pause
      */
     manual_pause?: boolean;
+    /**
+     * Failure Reason
+     */
+    failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
     readonly actions: JobActions;
@@ -4677,6 +4701,10 @@ export type RipperConfigView = {
      * Scan Timeout Seconds
      */
     scan_timeout_seconds?: number;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number;
 };
 
 /**
@@ -4697,6 +4725,28 @@ export type RipperHeartbeatRequest = {
     drive_id: string;
     media_status: DriveMediaStatus;
 };
+
+/**
+ * ScanFailure
+ *
+ * Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output.
+ */
+export type ScanFailure = {
+    reason: ScanFailureReason;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Output Tail
+     */
+    output_tail?: Array<string>;
+};
+
+/**
+ * ScanFailureReason
+ */
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error';
 
 /**
  * ScanResult
@@ -4728,6 +4778,7 @@ export type ScanResult = {
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
+    failure?: ScanFailure | null;
     /**
      * Raw
      */
@@ -4760,6 +4811,18 @@ export type ScanTitle = {
      * Source File
      */
     source_file?: string | null;
+    /**
+     * Segment Count
+     */
+    segment_count?: number | null;
+    /**
+     * Segment Map
+     */
+    segment_map?: Array<number> | null;
+    /**
+     * Comment
+     */
+    comment?: string | null;
 };
 
 /**
@@ -6448,6 +6511,10 @@ export type JobViewWritable = {
      * Manual Pause
      */
     manual_pause?: boolean;
+    /**
+     * Failure Reason
+     */
+    failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
 };

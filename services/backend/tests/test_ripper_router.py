@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,9 +54,11 @@ from arm_common.enums import (
     MissMediaType,
     MissTitlesKept,
     OutputMode,
+    ScanFailureReason,
     TrackKind,
     TrackSelection,
 )
+from arm_common.schemas import ScanFailure
 from arm_common.models import Track
 from arm_common.schemas.job_metadata import flag_is_set
 
@@ -265,7 +268,8 @@ def test_get_config_returns_flag() -> None:
         "ripping_paused": False,
         "manual_wait_seconds": 60,
         "min_title_length_seconds": 120,
-        "scan_timeout_seconds": 300,
+        "scan_timeout_seconds": 1200,
+        "scan_idle_timeout_seconds": 180,
     }
 
 
@@ -487,6 +491,53 @@ def test_register_refuses_a_retired_virtual_drive() -> None:
 
 
 # --- /identify ---------------------------------------------------------------
+
+
+def _failed_scan_body(reason: str = "volume_key_unknown") -> dict[str, Any]:
+    return {
+        "drive_id": "drv_x",
+        "scan_result": {
+            "disc_type": "bluray",
+            "failure": {"reason": reason, "detail": "makemkvcon reported it", "output_tail": ["MSG:3303,key unknown"]},
+        },
+    }
+
+
+def test_identify_with_a_scan_failure_makes_a_failed_job_with_the_reason() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    dispatcher = _Dispatcher(MetadataResult(title="Iron Man", year=2008, kind="movie", payload={}))
+    hub = _Hub()
+    app = _make_app(db, dispatcher=dispatcher, hub=hub)
+    with TestClient(app) as client:
+        r = client.post("/api/ripper/identify", json=_failed_scan_body(), headers=_SERVICE_AUTH)
+    assert r.status_code == 200, r.text
+    out = r.json()
+    assert out["status"] == "failed"
+    assert out["disc_type"] == "bluray"
+    assert out["failure_reason"] == identify_flow._failure_text(
+        ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d")
+    )
+    assert out["title"] is None
+    assert dispatcher.calls == []
+    assert [f for f in db.added if type(f).__name__ == "DiscFingerprint"] == []
+    failed = [e for e in hub.events if e["event_type"] == "rip.failed"]
+    assert len(failed) == 1
+    assert failed[0]["payload"]["reason"] == out["failure_reason"]
+
+
+@pytest.mark.parametrize("reason", list(ScanFailureReason))
+def test_failure_text_has_a_sentence_for_every_reason(reason: ScanFailureReason) -> None:
+    text = identify_flow._failure_text(ScanFailure(reason=reason, detail="d"))
+    assert text.endswith(".")
+
+
+def test_failure_text_for_an_unknown_key_names_the_port_not_an_address() -> None:
+    text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d"))
+    assert "volume key is unknown" in text
+    assert "HTTPS (TCP 443)" in text
+    assert not re.search(r"\d+\.\d+\.\d+\.\d+", text)
 
 
 def test_identify_unknown_drive_404() -> None:
@@ -2978,6 +3029,29 @@ def test_identify_does_not_reuse_a_held_cd_on_another_drive() -> None:
     assert elsewhere.status is JobStatus.AWAITING_REVIEW
 
 
+def test_a_failed_scan_on_a_virtual_drive_leaves_its_parked_job_alone() -> None:
+    """A ripper restarted for a parked rip whose scan fails carries no fingerprints: it gets a failed job of its
+    own, and the parked job, with the operator's edits, stays where it was."""
+    db = FakeSession()
+    drive = _drive()
+    drive.kind = DriveKind.VIRTUAL
+    db.rows["drives"] = [drive]
+    db.rows["config"] = [_config()]
+    existing = _job("job_parked", status=JobStatus.AWAITING_REVIEW, disc_type="bluray")
+    existing.title = "Kolchak: The Night Stalker"
+    db.rows["jobs"] = [existing]
+    app = _make_app(db, dispatcher=_Dispatcher(result=None), hub=_Hub())
+
+    with TestClient(app) as client:
+        resp = client.post("/api/ripper/identify", json=_failed_scan_body(), headers=_SERVICE_AUTH)
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["id"] != "job_parked"
+    assert resp.json()["status"] == "failed"
+    assert existing.status is JobStatus.AWAITING_REVIEW
+    assert existing.title == "Kolchak: The Night Stalker"
+
+
 def test_identify_terminal_match_mints_fresh() -> None:
     """A fingerprint matching only a terminal (RIPPED) job must mint a brand-new
     Job — terminal jobs are excluded from the reuse candidates."""
@@ -3994,6 +4068,7 @@ def test_rip_start_iso_without_titles_fails_the_job_instead_of_dumping_it() -> N
     failed = [e for e in hub.events if e["event_type"] == "rip.failed"]
     assert len(failed) == 1
     assert "no titles" in failed[0]["payload"]["reason"]
+    assert job.failure_reason == failed[0]["payload"]["reason"]
 
 
 def test_rip_start_iso_dump_still_works_when_the_operator_chose_it() -> None:
@@ -4078,6 +4153,7 @@ def test_rip_start_bd_backup_of_a_dvd_is_422() -> None:
     failed = [e for e in hub.events if e["event_type"] == "rip.failed"]
     assert len(failed) == 1
     assert "disc backup needs a Blu-ray" in failed[0]["payload"]["reason"]
+    assert job.failure_reason == "disc backup needs a Blu-ray, not disc_type=dvd"
 
 
 async def test_persist_review_tracks_skips_a_dvd_under_the_backup_session() -> None:
@@ -4178,7 +4254,7 @@ def test_get_config_resolves_per_drive_mode(mode: str | None, global_value: bool
     assert r.json()["auto_rip_on_insert"] is expected
 
 
-@pytest.mark.parametrize(("override", "expected"), [(None, 300), (900, 900)])
+@pytest.mark.parametrize(("override", "expected"), [(None, 1200), (900, 900)])
 def test_get_config_resolves_the_drive_scan_timeout(override: int | None, expected: int) -> None:
     """#325: the drive's scan timeout override, else the default the scan always used."""
     db = FakeSession()
@@ -4190,12 +4266,24 @@ def test_get_config_resolves_the_drive_scan_timeout(override: int | None, expect
     assert r.json()["scan_timeout_seconds"] == expected
 
 
+@pytest.mark.parametrize(("override", "expected"), [(None, 180), (90, 90)])
+def test_get_config_resolves_the_drive_scan_idle_limit(override: int | None, expected: int) -> None:
+    """The drive's idle limit override, else the 180 s the watcher always used."""
+    db = FakeSession()
+    db.rows["config"] = [_config()]
+    db.rows["drives"] = [Drive(id="drv_1", hostname="h", device_path="/dev/sr0", scan_idle_timeout_seconds=override)]
+    with TestClient(_make_app(db)) as client:
+        r = client.get("/api/ripper/config", params={"drive_id": "drv_1"}, headers=_SERVICE_AUTH)
+    assert r.status_code == 200
+    assert r.json()["scan_idle_timeout_seconds"] == expected
+
+
 def test_get_config_scan_timeout_without_a_drive_is_the_default() -> None:
     db = FakeSession()
     db.rows["config"] = [_config()]
     with TestClient(_make_app(db)) as client:
         r = client.get("/api/ripper/config", params={"drive_id": "nope"}, headers=_SERVICE_AUTH)
-    assert r.json()["scan_timeout_seconds"] == 300
+    assert r.json()["scan_timeout_seconds"] == 1200
 
 
 def test_get_config_unknown_drive_falls_back_to_global() -> None:

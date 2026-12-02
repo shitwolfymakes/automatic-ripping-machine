@@ -24,6 +24,7 @@ from arm_common import Drive, DriveKind, DriveLifecycle, DriveStatus, Job, Sessi
 from arm_common.enums import NON_TERMINAL_JOB_STATUSES, TERMINAL_JOB_STATUSES
 from arm_common.models._columns import enum_value_str
 from arm_common.models.user import ADMIN_ROLE
+from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
     DriveDiagnosticResponse,
     DriveCurrentJobView,
@@ -213,6 +214,8 @@ async def update_drive(
                 detail=f"unknown session_id: {target_id}",
             )
 
+    _require_idle_within_ceiling(drive, fields)
+
     for key, value in fields.items():
         setattr(drive, key, value)
 
@@ -221,6 +224,20 @@ async def update_drive(
     await db.refresh(drive)
     jobs = list((await db.execute(select(Job).where(col(Job.drive_id) == drive.id))).scalars().all())
     return _to_view(drive, jobs)
+
+
+def _require_idle_within_ceiling(drive: Drive, fields: dict[str, object]) -> None:
+    """422 when the drive would end up with a scan idle limit above its scan ceiling (its override, else the default),
+    judging the stored values with the patch applied."""
+    idle = fields.get("scan_idle_timeout_seconds", drive.scan_idle_timeout_seconds)
+    ceiling = fields.get("prescan_timeout", drive.prescan_timeout)
+    if ceiling is None:
+        ceiling = DEFAULT_SCAN_TIMEOUT_SECONDS
+    if isinstance(idle, int) and isinstance(ceiling, int) and idle > ceiling:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"scan idle limit ({idle} s) cannot exceed the scan time limit ({ceiling} s)",
+        )
 
 
 @router.delete("/{drive_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -6,8 +6,9 @@ from typing import Any
 
 import httpx
 
-from arm_common import DiscType, Job, JobStatus, log_event, with_log_context
-from arm_common.schemas import JobView, RipStartResponse, ScanResult, WSEnvelope
+from arm_common import DiscType, Job, JobStatus, ScanFailureReason, log_event, with_log_context
+from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
+from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
@@ -18,7 +19,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_ripper.makemkv_minlength import DEFAULT_MIN_TITLE_LENGTH_SECONDS
 from arm_ripper.ripper_config import ripper_config_or_none
-from arm_ripper.scan.makemkv import SCAN_TIMEOUT_SECONDS
+from arm_ripper.scan.makemkv import SCAN_IDLE_TIMEOUT_SECONDS, SCAN_MAX_SECONDS
 from arm_ripper.resolution_wait import IDENTIFY_WAIT, RESOLUTION_TIMEOUT_UNSET, REVIEW_WAIT, ResolutionWaiter, WaitSpec
 from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_tool
 from arm_ripper.rip_events import disc_type_label, rip_started_message
@@ -28,6 +29,11 @@ from arm_ripper.source import is_file_source
 from arm_ripper.ws_client import WSClient
 
 logger = logging.getLogger("arm_ripper.job_controller")
+
+
+def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
+    """Pure: the failure of a pre-job scan that ran past the overall probe limit."""
+    return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
 
 
 def _command_payload(envelope: WSEnvelope) -> dict[str, Any]:
@@ -77,6 +83,7 @@ class JobController:
         ws: WSClient | None = None,
         device_path: str | DriveHandle | None = None,
         default_min_length_seconds: int = DEFAULT_MIN_TITLE_LENGTH_SECONDS,
+        probe_timeout_seconds: float = float(DEFAULT_PROBE_TIMEOUT_SECONDS),
         resolution_timeout: float | None = RESOLUTION_TIMEOUT_UNSET,  # type: ignore[assignment]
     ) -> None:
         self._client = client
@@ -85,6 +92,8 @@ class JobController:
         # Getting MakeMKV ready for a disc: key refresh plus the background KEYDB/SDF refreshes.
         self._makemkv = MakeMKVPrep(client)
         self._wipe_tasks: set[asyncio.Task[None]] = set()
+        # The most time the pre-job scan may take in all, its rescans and 7-Zip and fingerprint reads included.
+        self._probe_timeout_seconds = probe_timeout_seconds
         self._drive_id = drive_id
         self._ws = ws
         # Each ripper container owns exactly one optical drive. The node it
@@ -119,6 +128,9 @@ class JobController:
         # the raw dir for cleanup. Set by `_claim` and `_start_pipeline` only.
         self._active_task: asyncio.Task[None] | None = None
         self._active_job_id: str | None = None
+        # True from the moment the claimed pipeline sends identify: the backend may have made the job before the
+        # id comes back, so the scan phase is over and `cancel_scan` must leave the task alone. Cleared by `_claim`.
+        self._identify_sent = False
         # Abandon-triggered eject runs fire-and-forget (the WS handler is
         # sync); kept here so overlapping abandon signals don't stack
         # umount/eject subprocess retries. Set inside `_spawn_eject` only.
@@ -143,6 +155,15 @@ class JobController:
         """
         return self._active_task is None
 
+    def cancel_scan(self) -> bool:
+        """Cancel the pre-job scan phase: the claimed task has no job yet and has not sent identify. Returns whether a
+        task was cancelled."""
+        task = self._active_task
+        if task is None or self._active_job_id is not None or self._identify_sent or task.done():
+            return False
+        task.cancel()
+        return True
+
     @contextlib.asynccontextmanager
     async def _claim(self, job_id: str | None) -> AsyncIterator[None]:
         """Hold the single-flight gate for this task and job: is_idle() is False, and job.abandoned can cancel the
@@ -156,6 +177,7 @@ class JobController:
             finally:
                 self._active_task = None
                 self._active_job_id = None
+                self._identify_sent = False
 
     def _start_pipeline(self, job_id: str, body: Callable[[], Awaitable[None]], what: str) -> asyncio.Task[None] | None:
         """Run `body` for `job_id` as the drive's pipeline in a task of its own and return that task, or None while
@@ -370,16 +392,40 @@ class JobController:
         cfg = await ripper_config_or_none(self._client, "auto-rip config lookup", "proceeding fail-open")
         return cfg is None or cfg.auto_rip_on_insert
 
-    async def _scan_settings(self) -> tuple[int, float]:
-        """The minimum title length the scan lists titles down to and this drive's scan timeout, or the host minimum
-        and the default timeout when the config can't be read."""
+    async def _scan_settings(self) -> tuple[int, float, float]:
+        """The minimum title length the scan lists titles down to and this drive's scan timeout and idle limit, or
+        the host minimum and the default timeout and idle limit when the config can't be read."""
         fallback = self._default_min_length_seconds
         cfg = await ripper_config_or_none(
-            self._client, "scan settings lookup", f"using {fallback}s minimum and {SCAN_TIMEOUT_SECONDS:.0f}s timeout"
+            self._client,
+            "scan settings lookup",
+            f"using {fallback}s minimum, {SCAN_MAX_SECONDS:.0f}s timeout and {SCAN_IDLE_TIMEOUT_SECONDS:.0f}s idle limit",
         )
         if cfg is None:
-            return fallback, SCAN_TIMEOUT_SECONDS
-        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds)
+            return fallback, SCAN_MAX_SECONDS, SCAN_IDLE_TIMEOUT_SECONDS
+        return cfg.min_title_length_seconds, float(cfg.scan_timeout_seconds), float(cfg.scan_idle_timeout_seconds)
+
+    async def _scan_within_probe_limit(
+        self, device_path: str, min_title_length: int, scan_timeout: float, scan_idle: float
+    ) -> ScanResult | None:
+        """The scan, rescans and 7-Zip and fingerprint reads included, stopped at the probe limit. On cancel
+        makemkvcon, the image-unpacking 7z and the folder-tree layout check are killed; the fingerprint and BD-meta reads run in worker threads,
+        so a 7z already started there runs to its own timeout. A scan the limit stopped comes back as a failed
+        result, so the backend fails a job with probe_timeout and the pipeline ejects the disc; nothing retries
+        it."""
+        limit = asyncio.timeout(self._probe_timeout_seconds)
+        try:
+            async with limit:
+                return await scan_or_none(
+                    device_path, min_title_length, timeout_seconds=scan_timeout, idle_seconds=scan_idle
+                )
+        except TimeoutError:
+            if not limit.expired():
+                raise
+            logger.error(
+                "disc probe exceeded %gs device=%s; stopping the scan", self._probe_timeout_seconds, device_path
+            )
+            return ScanResult(disc_type=DiscType.UNKNOWN, failure=probe_timeout_failure(self._probe_timeout_seconds))
 
     async def _run_pipeline(self, device_path: str, *, pending_session_id: str | None, trigger: str) -> None:
         """Scan, identify and rip the disc in `device_path` as the drive's pipeline, or log and return while another
@@ -394,13 +440,17 @@ class JobController:
             # container up across a beta-key rotation doesn't scan/rip
             # protected discs with a stale key.
             await self._makemkv.prepare()
-            min_title_length, scan_timeout = await self._scan_settings()
-            scan_result = await scan_or_none(device_path, min_title_length, timeout_seconds=scan_timeout)
+            min_title_length, scan_timeout, scan_idle = await self._scan_settings()
+            scan_result = await self._scan_within_probe_limit(device_path, min_title_length, scan_timeout, scan_idle)
             if scan_result is None:
                 return
 
+            self._identify_sent = True
             job = await self._identify_or_none(scan_result, device_path, pending_session_id=pending_session_id)
             if job is None:
+                return
+            if scan_result.failure is not None:
+                await self._end_failed_scan(job, scan_result.failure, device_path)
                 return
             self._active_job_id = job.id
 
@@ -423,6 +473,20 @@ class JobController:
                     return
 
                 await self._run_rip_guarded(job, device_path)
+
+    async def _end_failed_scan(self, job: Job, failure: ScanFailure, device_path: str) -> None:
+        """The backend failed this job for a MakeMKV scan failure: write why, and MakeMKV's last output, to the
+        job's log, then give the disc back."""
+        with with_log_context(job_id=job.id):
+            logger.error(
+                "scan failed device=%s reason=%s detail=%s",
+                device_path,
+                failure.reason.value,
+                failure.detail,
+            )
+            for line in failure.output_tail:
+                logger.error("makemkvcon: %s", line)
+        await self._ejector.eject(device_path)
 
     async def _pass_gate(self, job: Job, spec: WaitSpec) -> bool:
         """Wait a job parked at `spec`'s gate until it leaves, recording the status it left in; True unless it left

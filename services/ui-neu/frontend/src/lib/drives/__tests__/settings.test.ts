@@ -3,22 +3,31 @@ import { numberInputText, parsePrescanInput, parseRipSpeed, PRESCAN_FIELDS, pres
 
 describe('prescanInputTexts', () => {
 	it('shows a blank input when there is no drive', () => {
-		expect(prescanInputTexts(undefined)).toEqual({ prescan_timeout: '' });
+		expect(prescanInputTexts(undefined)).toEqual({ prescan_timeout: '', scan_idle_timeout_seconds: '' });
 	});
 
 	it('shows the override as text', () => {
-		expect(prescanInputTexts({ prescan_timeout: 600 })).toEqual({ prescan_timeout: '600' });
+		expect(prescanInputTexts({ prescan_timeout: 600, scan_idle_timeout_seconds: 90 })).toEqual({
+			prescan_timeout: '600',
+			scan_idle_timeout_seconds: '90'
+		});
 	});
 
 	it('shows null as blank and 0 as 0', () => {
-		expect(prescanInputTexts({ prescan_timeout: null })).toEqual({ prescan_timeout: '' });
-		expect(prescanInputTexts({ prescan_timeout: 0 })).toEqual({ prescan_timeout: '0' });
+		expect(prescanInputTexts({ prescan_timeout: null, scan_idle_timeout_seconds: null })).toEqual({
+			prescan_timeout: '',
+			scan_idle_timeout_seconds: ''
+		});
+		expect(prescanInputTexts({ prescan_timeout: 0 })).toMatchObject({ prescan_timeout: '0' });
 	});
 });
 
 describe('PRESCAN_FIELDS', () => {
-	it('lists only the scan timeout, the one prescan setting the ripper reads', () => {
-		expect(PRESCAN_FIELDS.map((f) => f.key)).toEqual(['prescan_timeout']);
+	it('lists the scan time limit and the scan idle limit, the prescan settings the ripper reads', () => {
+		expect(PRESCAN_FIELDS.map((f) => [f.key, f.label])).toEqual([
+			['prescan_timeout', 'Scan time limit'],
+			['scan_idle_timeout_seconds', 'Scan idle limit']
+		]);
 	});
 
 	it('gives each field a min below its max', () => {

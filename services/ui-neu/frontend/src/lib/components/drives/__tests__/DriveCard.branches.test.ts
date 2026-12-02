@@ -62,12 +62,15 @@ describe('DriveCard branches', () => {
 	});
 
 	describe('prescan settings', () => {
-		const FIELDS = [{ label: /Pre-scan Timeout/, key: 'prescan_timeout', min: 30, max: 3600 }] as const;
+		const FIELDS = [
+			{ label: /Scan time limit/, key: 'prescan_timeout', min: 30, max: 3600 },
+			{ label: /Scan idle limit/, key: 'scan_idle_timeout_seconds', min: 30, max: 3600 }
+		] as const;
 
 		it('fills every prescan input from the drive while the panel is closed', async () => {
-			renderDrive({ prescan_timeout: 600 });
+			renderDrive({ prescan_timeout: 600, scan_idle_timeout_seconds: 90 });
 			await openSettings();
-			expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600']);
+			expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600', '90']);
 		});
 
 		describe.each(FIELDS)('$key', ({ label, key, min, max }) => {

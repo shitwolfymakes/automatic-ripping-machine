@@ -3,10 +3,11 @@
 import asyncio
 import logging
 
-from arm_common.schemas import ScanResult
+from arm_common import DiscType, ScanFailureReason
+from arm_common.schemas import ScanFailure, ScanResult
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
-from arm_ripper.scan import ScanError, scan as scan_disc
-from arm_ripper.scan.makemkv import SCAN_TIMEOUT_SECONDS
+from arm_ripper.scan import MakemkvScanFailed, ScanError, scan as scan_disc
+from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
 from arm_ripper.source import is_file_source
 
 # The moved code keeps the job controller's logger name so existing log filters and log text stay the same.
@@ -24,12 +25,19 @@ SCAN_NOT_READY_BACKOFFS = (2.0, 4.0, 8.0, 12.0)  # between attempts 1→2, 2→3
 
 
 async def scan_or_none(
-    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> ScanResult | None:
-    """Scan the disc, listing titles down to `min_title_length_seconds`, or None after a log line when the scan fails or the drive goes absent mid-scan (which ends
-    the pipeline). Any other OSError propagates."""
+    """Scan the disc, listing titles down to `min_title_length_seconds`. A MakeMKV scan failure comes back as a
+    result carrying `failure`, so the pipeline can fail a job with the reason; None after a log line when the scan
+    fails otherwise or the drive goes absent mid-scan (which ends the pipeline). Any other OSError propagates."""
     try:
-        return await _scan_with_ready_retry(device_path, min_title_length_seconds, timeout_seconds)
+        return await _scan_with_ready_retry(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
+    except MakemkvScanFailed as e:
+        return _failed_scan_result(e)
     except ScanError as e:
         logger.error("scan failed device=%s err=%s", device_path, e)
         return None
@@ -40,37 +48,101 @@ async def scan_or_none(
         return None
 
 
-async def _scan_with_ready_retry(
-    device_path: str, min_title_length_seconds: int, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
-) -> ScanResult:
-    """Scan the disc, retrying when a DISC_OK drive yields zero titles.
+def _failed_scan_result(failure: MakemkvScanFailed) -> ScanResult:
+    """Pure: the scan result that carries a MakeMKV failure to the backend, which fails a job with it. The disc
+    type is what the failure learned (CINFO, or an ISO image's layout), else UNKNOWN."""
+    return ScanResult(
+        disc_type=failure.disc_type or DiscType.UNKNOWN,
+        failure=ScanFailure(reason=failure.reason, detail=failure.detail, output_tail=list(failure.tail)),
+    )
 
-    A `DISC_OK` drive that scans to zero titles is almost certainly not
-    data-ready yet (the medium reports present via ioctl before the first
-    SCSI read succeeds). Retry with backoff to wait out the settle. If the
-    drive leaves DISC_OK (tray opened / disc pulled), stop. On exhaustion,
-    return the last (empty) result — the caller handles the give-up.
+
+# Zero titles from these may be a drive still settling; DATA and CD have no titles by nature.
+_RESCANNABLE_DISC_TYPES = frozenset({DiscType.BLURAY, DiscType.DVD, DiscType.UNKNOWN})
+
+# MakeMKV failures a drive still spinning up produces: it could not open the disc, or makemkvcon gave up on it.
+# The others (no key, read errors, timed out, expired) come out the same on a rescan.
+_RESCANNABLE_FAILURES = frozenset({ScanFailureReason.DISC_OPEN_FAILED, ScanFailureReason.MAKEMKV_ERROR})
+
+
+def _worth_rescanning(outcome: ScanResult | MakemkvScanFailed) -> bool:
+    """Pure: whether a scan can come out differently on a retry: a video (or unidentified) disc with no titles, or
+    a MakeMKV failure a settling drive produces. A data or audio-CD result is what the disc is."""
+    if isinstance(outcome, MakemkvScanFailed):
+        return outcome.reason in _RESCANNABLE_FAILURES
+    return not outcome.titles and outcome.disc_type in _RESCANNABLE_DISC_TYPES
+
+
+def _settled(outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
+    """The scan's answer: its result, or its MakeMKV failure raised."""
+    if isinstance(outcome, MakemkvScanFailed):
+        raise outcome
+    return outcome
+
+
+def _drive_left(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
+    """The answer of a scan whose drive no longer holds a readable disc: a zero-title result stands, but a MakeMKV
+    failure is the drive's departure rather than the disc's fault, so it becomes a plain ScanError and fails no
+    job."""
+    if isinstance(outcome, MakemkvScanFailed):
+        raise ScanError(f"drive left DISC_OK after a failed scan device={device_path}") from outcome
+    return outcome
+
+
+async def _scan_once(
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
+) -> ScanResult | MakemkvScanFailed:
+    """One scan: its result, or the MakeMKV failure it raised."""
+    try:
+        return await scan_disc(
+            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
+        )
+    except MakemkvScanFailed as e:
+        return e
+
+
+async def _scan_with_ready_retry(
+    device_path: str,
+    min_title_length_seconds: int,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
+) -> ScanResult:
+    """Scan the disc, retrying when a DISC_OK drive yields zero titles on a video disc, or a MakeMKV failure a
+    settling drive produces.
+
+    A `DISC_OK` drive that scans to zero titles (or that MakeMKV cannot open)
+    is almost certainly not data-ready yet (the medium reports present via
+    ioctl before the first SCSI read succeeds). Retry with backoff to wait out
+    the settle. If the drive leaves DISC_OK (tray opened / disc pulled /
+    drive unplugged), stop: a zero-title result is returned, a MakeMKV failure
+    becomes a ScanError. On exhaustion, return the last (empty) result or
+    raise the last MakeMKV failure — the caller handles the give-up.
 
     Note: `read_drive_status` (os.open + ioctl) may raise OSError if the
     device node vanishes mid-retry (USB autosuspend / passthrough teardown);
     that propagates to the pipeline task boundary by design — the task ends
     and the drive poller re-arms on the next disc-insert event.
     """
-    last: ScanResult | None = None
+    last: ScanResult | MakemkvScanFailed | None = None
     for attempt in range(1, SCAN_NOT_READY_MAX_ATTEMPTS + 1):
-        result = await scan_disc(device_path, min_title_length_seconds, timeout_seconds=timeout_seconds)
-        last = result
-        if result.titles:
-            return result
+        last = await _scan_once(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
+        if not _worth_rescanning(last):
+            return _settled(last)
 
         # An ISO file has no drive to settle: the CDROM_DRIVE_STATUS ioctl
         # below is invalid on a regular file (ENOTTY) and would crash the
         # one-shot source pipeline. Zero titles from a file is final.
-        if _zero_titles_are_final(device_path):
-            return result
+        if is_file_source(device_path):
+            logger.warning("scan: 0 titles from ISO source %s — nothing to retry", device_path)
+            return _settled(last)
 
-        if attempt < SCAN_NOT_READY_MAX_ATTEMPTS and not await _back_off_before_rescan(device_path, attempt):
-            return result
+        if not _drive_holds_disc(device_path, "after the scan"):
+            return _drive_left(device_path, last)
+
+        if attempt < SCAN_NOT_READY_MAX_ATTEMPTS:
+            await _back_off_before_rescan(device_path, attempt)
+            if not _drive_holds_disc(device_path, "during backoff"):
+                return _drive_left(device_path, last)
 
     logger.error(
         "DISC_UNREADABLE_AFTER_RETRIES device=%s drive_state=DISC_OK attempts=%d — "
@@ -80,29 +152,20 @@ async def _scan_with_ready_retry(
         SCAN_NOT_READY_MAX_ATTEMPTS,
     )
     assert last is not None
-    return last
+    return _settled(last)
 
 
-def _zero_titles_are_final(device_path: str) -> bool:
-    """Whether a zero-title scan is the answer rather than a drive still settling: an ISO source has nothing to
-    settle, and a drive no longer DISC_OK has lost its disc."""
-    if is_file_source(device_path):
-        logger.warning("scan: 0 titles from ISO source %s — nothing to retry", device_path)
-        return True
+def _drive_holds_disc(device_path: str, when: str) -> bool:
+    """Whether the drive is still DISC_OK, worth scanning again; logged when it is not."""
     state = read_drive_status(device_path)
     if state != DriveState.DISC_OK:
-        logger.info(
-            "scan: 0 titles and drive no longer DISC_OK (state=%s) device=%s — stopping",
-            state.name,
-            device_path,
-        )
-        return True
-    return False
+        logger.info("scan: drive left DISC_OK %s (state=%s) device=%s — stopping", when, state.name, device_path)
+        return False
+    return True
 
 
-async def _back_off_before_rescan(device_path: str, attempt: int) -> bool:
-    """Wait out this attempt's back-off, then report whether the drive still holds its disc and is worth
-    scanning again."""
+async def _back_off_before_rescan(device_path: str, attempt: int) -> None:
+    """Wait out this attempt's back-off before the next scan."""
     backoff = SCAN_NOT_READY_BACKOFFS[attempt - 1]
     logger.warning(
         "scan returned 0 titles while drive=DISC_OK (data not ready?) device=%s titles=0 retry=%d/%d backoff=%.0fs",
@@ -112,14 +175,3 @@ async def _back_off_before_rescan(device_path: str, attempt: int) -> bool:
         backoff,
     )
     await asyncio.sleep(backoff)
-    # Re-check status after the sleep — disc may have been pulled
-    # while we were waiting; stop before wasting another scan probe.
-    post_sleep_state = read_drive_status(device_path)
-    if post_sleep_state != DriveState.DISC_OK:
-        logger.info(
-            "scan: drive left DISC_OK during backoff (state=%s) device=%s — stopping",
-            post_sleep_state.name,
-            device_path,
-        )
-        return False
-    return True

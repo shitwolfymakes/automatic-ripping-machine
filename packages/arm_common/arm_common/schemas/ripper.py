@@ -2,8 +2,16 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import DiscType, DriveMediaStatus, KeydbState, MakemkvKeyState, MakemkvSdfState, TrackStatus
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.enums import (
+    DiscType,
+    DriveMediaStatus,
+    KeydbState,
+    MakemkvKeyState,
+    MakemkvSdfState,
+    ScanFailureReason,
+    TrackStatus,
+)
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 
 
 class MakemkvKeyStatusReport(BaseModel):
@@ -70,7 +78,15 @@ class ScanTitle(BaseModel):
     duration_seconds: int
     chapter_count: int | None = None
     size_bytes: int | None = None
+    # MakeMKV's source for the title: a playlist (`00800.mpls`), a raw stream
+    # (`00010.m2ts`) or, on a DVD, a title number. TheDiscDB's SourceFile.
     source_file: str | None = None
+    # The clips the title plays, in play order, and how many there are.
+    segment_count: int | None = None
+    segment_map: list[int] | None = None
+    # MakeMKV's comment: the disc's own name for the playlist, when it has one
+    # (`FPL_MainFeature`). Decoy playlists usually have none.
+    comment: str | None = None
 
 
 class DiscFingerprintInput(BaseModel):
@@ -96,6 +112,14 @@ class BdDiscMeta(BaseModel):
     language: str | None = None
 
 
+class ScanFailure(BaseModel):
+    """Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output."""
+
+    reason: ScanFailureReason
+    detail: str
+    output_tail: list[str] = Field(default_factory=list)
+
+
 class ScanResult(BaseModel):
     disc_type: DiscType
     volume_label: str | None = None
@@ -112,6 +136,8 @@ class ScanResult(BaseModel):
     # never goes below it. None for a scan that did not use MakeMKV, or from
     # a ripper that predates the setting.
     min_title_length_seconds: int | None = None
+    # Set when MakeMKV could not scan the disc; the backend then fails the job with this as its reason.
+    failure: ScanFailure | None = None
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -178,3 +204,5 @@ class RipperConfigView(BaseModel):
     # This drive's MakeMKV scan timeout (its override, else the default).
     # Defaulted so older backends omitting it still validate.
     scan_timeout_seconds: int = DEFAULT_SCAN_TIMEOUT_SECONDS
+    # How long makemkvcon may print nothing before the scan gives up (the drive's override, else the default).
+    scan_idle_timeout_seconds: int = DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS
