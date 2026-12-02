@@ -15,7 +15,7 @@
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
 	import IsoSourceChip from '../drives/IsoSourceChip.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
-	import { progressSample, ripStageWords } from '$lib/jobs/progress';
+	import { progressSample } from '$lib/jobs/progress';
 	import { slide } from 'svelte/transition';
 	import { isAdmin } from '$lib/stores/auth';
 	import { cancelIsoRip } from '$lib/api/iso';
@@ -197,14 +197,7 @@
 		<!-- Expanded detail -->
 		{#if expanded}
 			<div transition:slide={{ duration: 200 }} class="job-active-row-expanded">
-				<ActiveJobRowDetails
-					{job}
-					{typeConfig}
-					{active}
-					stageWords={ripStageWords(live.rip?.phase ?? null)}
-					{sample}
-					colorVar={accentVar}
-				/>
+				<ActiveJobRowDetails {job} {typeConfig} {active} {sample} colorVar={accentVar} />
 			</div>
 		{/if}
 	</div>

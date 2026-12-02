@@ -12,6 +12,7 @@ from arm_ripper.rip.abcde_rip import rip_cd
 from arm_ripper.rip.data_rip import rip_data
 from arm_ripper.rip.makemkv_backup import rip_backup
 from arm_ripper.rip.optical_rip import rip_optical
+from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
@@ -63,6 +64,7 @@ async def rip_all(
     stop: asyncio.Event | None = None,
     skip_track_ids: Collection[str] = (),
     drive_lost: Callable[[], bool] | None = None,
+    options: RipOptions = RipOptions(),
 ) -> None:
     """Rip every track in `tracks` and invoke the lifecycle callbacks.
 
@@ -73,6 +75,9 @@ async def rip_all(
     title's file is cut short, so it is reported unfinished and `stop` is set.
     A resume passes every track so the `mkv all` output positions still line
     up, and the skipped tracks get no callbacks (their new files are deleted).
+    `options.per_title` (the job's rip invocation is per_title) rips only the ticked (not SKIPPED), unsettled
+    titles instead, one invocation each. `options.end_on_completion` ends each makemkvcon run once it is complete
+    and its files are closed, rather than at its exit.
 
     Per disc_type:
     - DVD / BD: one `makemkvcon mkv ... all` invocation for the whole
@@ -107,6 +112,7 @@ async def rip_all(
             stop=stop,
             skip_track_ids=skip_track_ids,
             drive_lost=drive_lost,
+            options=options,
         )
         return
 
@@ -119,6 +125,12 @@ async def rip_all(
         return
 
     await _fail_unsupported(_effective_disc_type(disc_type, tracks), tracks, on_track_done)
+
+
+def skips_settled_titles(disc_type: DiscType, tracks: list[TrackView]) -> bool:
+    """Whether the disc's rip honours `skip_track_ids` (the DVD / BD title rip); the CD, data and backup rips read
+    the whole disc again."""
+    return _rip_route(disc_type, tracks) == _ROUTE_OPTICAL
 
 
 def rip_tool(disc_type: DiscType, tracks: list[TrackView]) -> str:

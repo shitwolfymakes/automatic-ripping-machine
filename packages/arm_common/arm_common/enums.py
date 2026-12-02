@@ -194,6 +194,8 @@ class TrackStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    # Unticked at Start in a per-title rip: never read, so no file will exist.
+    SKIPPED = "skipped"
 
 
 class TrackKind(StrEnum):
@@ -201,6 +203,27 @@ class TrackKind(StrEnum):
     AUDIO_TRACK = "audio_track"
     DATA_DUMP = "data_dump"
     DISC_BACKUP = "disc_backup"
+
+
+class RipMethod(StrEnum):
+    """How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."""
+
+    # Per title when Start leaves an eligible title unticked, else one pass over the whole disc.
+    AUTO = "auto"
+    # Always one `makemkvcon mkv … all`.
+    MKV_ALL = "mkv_all"
+    # Always one `makemkvcon mkv … <title>` per ticked title.
+    PER_TITLE = "per_title"
+
+
+class RipInvocation(StrEnum):
+    """How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The
+    one the job's `RipMethod` chose at Start."""
+
+    # One `makemkvcon mkv … all` over the whole disc; a resume deletes the new files of the settled titles.
+    MKV_ALL = "mkv_all"
+    # One `makemkvcon mkv … <title>` per selected, unsettled title.
+    PER_TITLE = "per_title"
 
 
 class TrackRole(StrEnum):

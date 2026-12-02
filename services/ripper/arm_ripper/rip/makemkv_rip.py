@@ -34,8 +34,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from arm_ripper.rip.hashing import sha256_file
 from arm_ripper.rip.makemkv_process import run_makemkvcon
+from arm_ripper.rip.makemkv_settle import RunWatch
 from arm_ripper.rip.makemkv_stream import (
     OnDiscProgress,
     OnTitleDone,
@@ -91,7 +91,7 @@ class RipDiscResult:
 
 
 def _mkv_all_command(device_path: str, output_dir: Path, minlength_seconds: int) -> list[str]:
-    """The single `makemkvcon mkv … all` argv that rips every title of the disc in one invocation."""
+    """The `makemkvcon mkv … all` argv: every title at or above `minlength_seconds`, in one invocation."""
     return [
         "makemkvcon",
         "mkv",
@@ -104,7 +104,26 @@ def _mkv_all_command(device_path: str, output_dir: Path, minlength_seconds: int)
     ]
 
 
-async def _attribute_outputs(output_dir: Path, eligible: list[int], hash_outputs: bool) -> dict[int, RipResult]:
+def _mkv_title_command(device_path: str, output_dir: Path, title: int, minlength_seconds: int) -> list[str]:
+    """The `makemkvcon mkv … <title>` argv for one source title.
+
+    `minlength_seconds` is the minimum the scan's `info` listed titles with: MakeMKV numbers titles after its
+    minimum-length filter, so any other minimum would number them differently from the scan, and `title` would name
+    another title. The caller has already picked `title` by the rip's minimum, which is never below it.
+    """
+    return [
+        "makemkvcon",
+        "mkv",
+        "--robot",
+        "--progress=-stdout",
+        f"--minlength={minlength_seconds}",
+        makemkv_source_url(device_path),
+        str(title),
+        str(output_dir),
+    ]
+
+
+def _attribute_outputs(output_dir: Path, eligible: list[int]) -> dict[int, RipResult]:
     """Credit each eligible source index with the output file numbered by its rip position (`_tNN`).
 
     An eligible title without its file gets no entry; files numbered past the eligible list stay unclaimed
@@ -118,12 +137,10 @@ async def _attribute_outputs(output_dir: Path, eligible: list[int], hash_outputs
         if file_path is None:
             continue
         size = file_path.stat().st_size
-        digest = await sha256_file(file_path) if hash_outputs else None
         titles_out[source_idx] = RipResult(
             ok=True,
             output_path=file_path,
             size_bytes=size,
-            sha256=digest,
         )
     return titles_out
 
@@ -165,8 +182,9 @@ async def rip_disc(
     on_title_progress: OnTitleProgress | None = None,
     on_disc_progress: OnDiscProgress | None = None,
     on_title_done: OnTitleDone | None = None,
-    hash_outputs: bool = True,
     stop: asyncio.Event | None = None,
+    title: int | None = None,
+    end_on_completion: bool = False,
 ) -> RipDiscResult:
     """Rip every title with duration ≥ `minlength_seconds` from the disc
     in `device_path` to `output_dir`. Single makemkvcon invocation; the
@@ -187,9 +205,13 @@ async def rip_disc(
     `stop`, when set mid-rip, kills makemkvcon and returns STOPPED_ERROR as
     the overall error (see run_makemkvcon).
 
-    `hash_outputs=False` leaves `sha256` unset on every result: the
-    dispatcher hashes each title itself as soon as it is written, so the
-    pass overlaps the rip instead of re-reading every file after it.
+    `title` rips only that source title (`mkv … <title>`) instead of `all`,
+    numbered as the scan numbered it (see `_mkv_title_command`); the caller passes
+    `eligible_source_indexes=[title]`, so its one output file pairs with it
+    positionally like any `mkv all` output.
+
+    `end_on_completion` ends makemkvcon once it has said the copy is complete and its output files are closed, instead
+    of waiting for it to exit (see run_makemkvcon); the titles are attributed as for any other end.
 
     Returns a `RipDiscResult` whose `titles` dict maps source title
     index to a RipResult. The dispatcher cross-references this with
@@ -198,14 +220,26 @@ async def rip_disc(
     and are FAILED.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
-    cmd = _mkv_all_command(device_path, output_dir, minlength_seconds)
-    logger.debug(
-        "makemkvcon mkv all device=%s outdir=%s minlength=%ds",
-        device_path,
-        output_dir,
-        minlength_seconds,
-    )
+    if title is None:
+        cmd = _mkv_all_command(device_path, output_dir, minlength_seconds)
+        logger.debug("makemkvcon mkv all device=%s outdir=%s minlength=%ds", device_path, output_dir, minlength_seconds)
+    else:
+        cmd = _mkv_title_command(device_path, output_dir, title, minlength_seconds)
+        logger.debug(
+            "makemkvcon mkv title %d device=%s outdir=%s minlength=%ds",
+            title,
+            device_path,
+            output_dir,
+            minlength_seconds,
+        )
 
+    eligible = eligible_source_indexes or []
+    watch = RunWatch(
+        output_dir=output_dir,
+        outputs=lambda: list(output_files_by_number(output_dir).values()),
+        expected_files=len(eligible),
+        end_on_completion=end_on_completion and bool(eligible),
+    )
     state = ParserState()
     error = await run_makemkvcon(
         cmd,
@@ -218,14 +252,14 @@ async def rip_disc(
         ),
         eligible_source_indexes=eligible_source_indexes,
         stop=stop,
+        watch=watch,
     )
     if error is not None:
         return RipDiscResult(overall_error=error, titles={})
 
     await finish_pending_titles(state, on_title_done)
 
-    eligible = eligible_source_indexes or []
-    titles_out = await _attribute_outputs(output_dir, eligible, hash_outputs)
+    titles_out = _attribute_outputs(output_dir, eligible)
 
     titles_out.update(_failed_titles(state, eligible, titles_out))
 

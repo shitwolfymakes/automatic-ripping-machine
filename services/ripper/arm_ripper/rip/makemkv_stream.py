@@ -5,6 +5,7 @@ Reads each output line, keeps per-title state and fires the rip callbacks.
 
 import asyncio
 import logging
+import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
@@ -15,7 +16,9 @@ from arm_ripper.rip.makemkv_robot import (
     PRGT_RE,
     QUOTED_ARG_RE,
     TITLE_FAIL_CODE,
+    CopyComplete,
     extract_output_number_from_msg5003,
+    parse_copy_complete,
     parse_diagnostic_msg,
     parse_error_msg,
     parse_failure_cause,
@@ -106,6 +109,14 @@ class ParserState:
     # seen (the first is logged at warning, the rest counted in one summary).
     diagnostic_counts: dict[int, int] = field(default_factory=dict)
     error_counts: dict[int, int] = field(default_factory=dict)
+    # When each line arrived, on `clock`, so a run can tell how long its output has been quiet and when it said it was
+    # complete. `completed` is set the first time the run says so, by MSG:5036/5037 or by the save reaching 100 %.
+    clock: Callable[[], float] = field(default=time.monotonic, compare=False)
+    last_line_at: float | None = field(default=None, compare=False)
+    copy_complete: CopyComplete | None = None
+    copy_complete_at: float | None = None
+    save_full_at: float | None = None
+    completed: asyncio.Event = field(default_factory=asyncio.Event, compare=False)
 
 
 async def _call_safely(label: str, callback: Callable[..., Awaitable[None]], *args: Any) -> None:
@@ -173,6 +184,7 @@ class _LineParser:
             self._apply_save_position,
             self._apply_title_line,
             self._apply_milestone,
+            self._apply_copy_complete,
             self._apply_msg,
         ):
             if await apply(line):
@@ -203,6 +215,7 @@ class _LineParser:
         fractions = parse_progress_fractions(line)
         if fractions is None:
             return False
+        self._note_save_full(*fractions)
         if self._saving():
             await self._report_progress(*fractions)
         return True
@@ -244,6 +257,14 @@ class _LineParser:
     def _saving(self) -> bool:
         """The save phase has begun (or this run has no analyse phase to skip)."""
         return self._state.save_phase_started or self._state.current_title is not None or not self._gate_disc_progress
+
+    def _note_save_full(self, cur_frac: float, total_frac: float) -> None:
+        """The first PRGV of the save phase with both `current` and `total` at `max`: record when the whole run's save
+        reached 100 %. `current` alone reaches `max` at the end of every title of an `mkv all` run."""
+        in_save_phase = self._state.save_phase_started or self._state.current_title is not None
+        if cur_frac >= 1.0 and total_frac >= 1.0 and in_save_phase and self._state.save_full_at is None:
+            self._state.save_full_at = self._state.last_line_at
+            self._state.completed.set()
 
     async def _apply_save_position(self, line: str) -> bool:
         """PRGC:5017: map the output position to its source title and start it, ending the previous one."""
@@ -323,6 +344,16 @@ class _LineParser:
                 self._state.save_phase_started = True
             logger.info("makemkvcon milestone: %s", prgt.group(3))
             return True
+        return False
+
+    async def _apply_copy_complete(self, line: str) -> bool:
+        """MSG:5036/5037, the first time it appears: record the run's own word that it is complete. Never takes the
+        line (5037 is also a diagnostic), so the MSG handler still sees it."""
+        done = parse_copy_complete(line)
+        if done is not None and self._state.copy_complete is None:
+            self._state.copy_complete = done
+            self._state.copy_complete_at = self._state.last_line_at
+            self._state.completed.set()
         return False
 
     async def _apply_msg(self, line: str) -> bool:
@@ -421,6 +452,7 @@ async def stream_output(
             # the backend's tailer. ~30 k lines per BD rip; gated on
             # ARM_LOG_LEVEL=debug so it's free in INFO-mode operation.
             logger.debug("makemkv-raw: %s", line)
+            state.last_line_at = state.clock()
             await parser.feed(line)
     finally:
         _log_repeated_errors(state)

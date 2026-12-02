@@ -21,8 +21,6 @@ class TransferStats(TypedDict):
     bytes_done: int
     bytes_total: int | None
     rate_bps: float | None
-    # "verifying" while the ripped files are hashed after makemkvcon exits.
-    phase: NotRequired[str]
 
 
 class TrackTransfer(TypedDict):

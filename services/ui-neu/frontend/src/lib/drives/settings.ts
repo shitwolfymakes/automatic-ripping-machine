@@ -1,3 +1,5 @@
+import type { RipMethod } from '$lib/types/api.gen';
+
 /**
  * Reads a whole number from a settings input: null when the input is blank,
  * undefined when it is not a number or falls outside min..max.
@@ -102,6 +104,52 @@ export function prescanInputTexts(d: { [K in PrescanKey]?: number | null } | und
 	};
 }
 
+/** The global rip settings a drive with no override of its own follows. */
+export interface GlobalRipSettings {
+	rip_method: RipMethod;
+	rip_end_on_completion_message: boolean;
+}
+
+/** The rip method's names, shared by the drive card and the job page. */
+export const RIP_METHOD_LABELS: Record<RipMethod, string> = {
+	auto: 'Auto',
+	mkv_all: 'Always full disc',
+	per_title: 'Always per title'
+};
+
+/** The methods in the order their select lists them. */
+export const RIP_METHODS = Object.keys(RIP_METHOD_LABELS) as RipMethod[];
+
+/** The select value for a drive's stored rip method: '' when the drive follows the global. */
+export function ripMethodChoice(value: RipMethod | null | undefined): '' | RipMethod {
+	return value ?? '';
+}
+
+/** The rip method to save for a select value: null clears it, so the drive follows the global. */
+export function parseRipMethodChoice(choice: string): RipMethod | null {
+	return RIP_METHODS.find((m) => m === choice) ?? null;
+}
+
+/** The value of the on/off/default select for a nullable boolean override: '' when the drive follows the global. */
+export type OverrideChoice = '' | 'on' | 'off';
+
+/** The select value for a drive's stored override. */
+export function overrideChoice(value: boolean | null | undefined): OverrideChoice {
+	if (value == null) return '';
+	return value ? 'on' : 'off';
+}
+
+/** The override to save for a select value: null clears it, so the drive follows the global. */
+export function parseOverrideChoice(choice: string): boolean | null {
+	if (choice === '') return null;
+	return choice === 'on';
+}
+
+/** The "On"/"Off" a select's Default option names for the global value. */
+export function onOffLabel(value: boolean): 'On' | 'Off' {
+	return value ? 'On' : 'Off';
+}
+
 /** The drive settings fields, the friendly name and 4K setting included, in the field docs registry. */
 export const FIELD_IDS = {
 	name: 'form.drive.name',
@@ -109,5 +157,16 @@ export const FIELD_IDS = {
 	rip_speed: 'form.drive.rip_speed',
 	prescan_timeout: 'form.drive.prescan_timeout',
 	scan_idle_timeout_seconds: 'form.drive.scan_idle_timeout_seconds',
-	uhd_capable: 'form.drive.uhd_capable'
-} as const satisfies Record<'name' | 'default_session' | 'rip_speed' | 'uhd_capable' | PrescanKey, string>;
+	uhd_capable: 'form.drive.uhd_capable',
+	rip_method: 'form.drive.rip_method',
+	rip_end_on_completion_message: 'form.drive.rip_end_on_completion_message'
+} as const satisfies Record<
+	| 'name'
+	| 'default_session'
+	| 'rip_speed'
+	| 'uhd_capable'
+	| 'rip_method'
+	| 'rip_end_on_completion_message'
+	| PrescanKey,
+	string
+>;

@@ -471,10 +471,6 @@ export type CompleteTaskRequest = {
      * Duration Seconds
      */
     duration_seconds?: number | null;
-    /**
-     * Sha256
-     */
-    sha256?: string | null;
 };
 
 /**
@@ -617,6 +613,11 @@ export type ConfigUpdateRequest = {
      * Block On Miss
      */
     block_on_miss?: boolean | null;
+    rip_method?: RipMethod | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
     /**
      * Community Keydb Enabled
      */
@@ -764,6 +765,11 @@ export type ConfigView = {
      * Block On Miss
      */
     block_on_miss: boolean;
+    rip_method: RipMethod;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message: boolean;
     /**
      * Community Keydb Enabled
      */
@@ -1229,6 +1235,11 @@ export type Drive = {
      * Uhd Capable
      */
     uhd_capable?: boolean | null;
+    rip_method?: RipMethod | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
     /**
      * Prescan Timeout
      */
@@ -1462,10 +1473,15 @@ export type DriveUpdateRequest = {
      */
     rip_speed?: number | null;
     drive_mode?: DriveMode | null;
+    rip_method?: RipMethod | null;
     /**
      * Uhd Capable
      */
     uhd_capable?: boolean | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
     /**
      * Prescan Timeout
      */
@@ -1515,10 +1531,15 @@ export type DriveView = {
      */
     rip_speed: number | null;
     drive_mode: DriveMode | null;
+    rip_method: RipMethod | null;
     /**
      * Uhd Capable
      */
     uhd_capable: boolean | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message: boolean | null;
     /**
      * Prescan Timeout
      */
@@ -2690,6 +2711,8 @@ export type Job = {
      * Pending Session Id
      */
     pending_session_id?: string | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     /**
      * Disc Number
      */
@@ -3095,6 +3118,8 @@ export type JobView = {
     failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -4521,6 +4546,21 @@ export type RipAgainResponse = {
 };
 
 /**
+ * RipInvocation
+ *
+ * How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The
+ * one the job's `RipMethod` chose at Start.
+ */
+export type RipInvocation = 'mkv_all' | 'per_title';
+
+/**
+ * RipMethod
+ *
+ * How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way.
+ */
+export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
+
+/**
  * RipPresetCreateRequest
  */
 export type RipPresetCreateRequest = {
@@ -4658,6 +4698,11 @@ export type RipStartResponse = {
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
+    rip_invocation: RipInvocation | null;
+    /**
+     * End On Completion Message
+     */
+    end_on_completion_message: boolean;
 };
 
 /**
@@ -5859,7 +5904,7 @@ export type TrackSelection = 'main_feature' | 'all_tracks' | 'archive' | 'custom
 /**
  * TrackStatus
  */
-export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed';
+export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped';
 
 /**
  * TrackUpdateRequest
@@ -5879,10 +5924,6 @@ export type TrackUpdateRequest = {
      * Size Bytes
      */
     size_bytes?: number | null;
-    /**
-     * Sha256
-     */
-    sha256?: string | null;
     /**
      * Duration Seconds
      */
@@ -6517,6 +6558,8 @@ export type JobViewWritable = {
     failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
 };
 
 /**
