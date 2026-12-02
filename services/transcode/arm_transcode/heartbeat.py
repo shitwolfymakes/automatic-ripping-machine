@@ -1,4 +1,4 @@
-"""Heartbeat loop — REST every 30 s, WS publish every ~1 s.
+"""Heartbeat loop — REST every 30 s (5 s when the Backend did not answer), WS every ~1 s.
 
 The REST heartbeat is the durable surface the Backend's stale-claim
 sweep reads (`claim_heartbeat_at < now() - 90s` triggers reset). The WS
@@ -13,13 +13,27 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
+import httpx
+
 from arm_transcode.api_client import BackendClient
 from arm_transcode.ws_client import WSClient
 
 logger = logging.getLogger("arm_transcode.heartbeat")
 
 REST_HEARTBEAT_INTERVAL_SECONDS = 30.0
+# A REST heartbeat the Backend did not answer (transport error, timeout or
+# 5xx) is retried this soon, so a brief Backend stall does not leave the
+# claim unrefreshed until the stale-claim sweep fires. A 4xx reply keeps the
+# full interval: the Backend is up, so retrying sooner cannot help.
+REST_HEARTBEAT_RETRY_SECONDS = 5.0
 WS_PUBLISH_INTERVAL_SECONDS = 1.0
+
+
+def _delay_after_failure(exc: Exception) -> float:
+    """Return the wait before retrying a heartbeat that failed with *exc*."""
+    if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code < 500:
+        return REST_HEARTBEAT_INTERVAL_SECONDS
+    return REST_HEARTBEAT_RETRY_SECONDS
 
 
 @dataclass
@@ -65,33 +79,39 @@ class HeartbeatPump:
             except asyncio.TimeoutError:
                 t.cancel()
 
+    async def _stopped_within(self, seconds: float) -> bool:
+        """Wait up to *seconds* for stop; return whether it was requested."""
+        try:
+            await asyncio.wait_for(self._stop.wait(), timeout=seconds)
+        except asyncio.TimeoutError:
+            return False
+        return True
+
     async def _rest_loop(self) -> None:
-        while not self._stop.is_set():
-            try:
-                await asyncio.wait_for(self._stop.wait(), timeout=REST_HEARTBEAT_INTERVAL_SECONDS)
-                return
-            except asyncio.TimeoutError:
-                pass
-            try:
-                await self._api.heartbeat(
-                    self._task_id,
-                    progress_pct=self._state.pct,
-                    current_pass=self._state.current_pass,
-                    eta_seconds=self._state.eta_seconds,
-                    fps=self._state.fps,
-                    avg_fps=self._state.avg_fps,
-                )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning("heartbeat REST failed (will retry): %s", exc)
+        delay = REST_HEARTBEAT_INTERVAL_SECONDS
+        while not await self._stopped_within(delay):
+            delay = await self._send_rest_heartbeat()
+
+    async def _send_rest_heartbeat(self) -> float:
+        """Report the progress state over REST; return the wait before the next heartbeat."""
+        try:
+            await self._api.heartbeat(
+                self._task_id,
+                progress_pct=self._state.pct,
+                current_pass=self._state.current_pass,
+                eta_seconds=self._state.eta_seconds,
+                fps=self._state.fps,
+                avg_fps=self._state.avg_fps,
+            )
+        except Exception as exc:  # noqa: BLE001
+            delay = _delay_after_failure(exc)
+            logger.warning("heartbeat REST failed (retrying in %.0f s): %s", delay, exc)
+            return delay
+        return REST_HEARTBEAT_INTERVAL_SECONDS
 
     async def _ws_loop(self) -> None:
         last_pct = -1
-        while not self._stop.is_set():
-            try:
-                await asyncio.wait_for(self._stop.wait(), timeout=WS_PUBLISH_INTERVAL_SECONDS)
-                return
-            except asyncio.TimeoutError:
-                pass
+        while not await self._stopped_within(WS_PUBLISH_INTERVAL_SECONDS):
             if self._state.pct == last_pct:
                 continue
             last_pct = self._state.pct
