@@ -130,7 +130,8 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 			title: 'Transcode concurrency',
 			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes'],
 			custom: 'concurrency'
-		}
+		},
+		{ title: 'Staging', keys: ['max_parallel_stages'] }
 	]
 };
 
