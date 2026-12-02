@@ -18,7 +18,7 @@ from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
     OnTrackProgress,
     OnTrackStart,
-    active_index,
+    cd_byte_progress,
     track_byte_progress,
 )
 
@@ -181,13 +181,11 @@ async def _rip_audio_cd(
         await on_track_start(track)
     track_by_index = {t.index: t for t in tracks}
     indexes = [t.index for t in tracks]
-    finished: set[int] = set()
 
     async def _cd_on_track_done(idx: int, result: RipResult) -> None:
         track = track_by_index.get(idx)
         if track is None:
             return
-        finished.add(idx)
         await on_track_done(track, result)
 
     results = await rip_cd(
@@ -195,9 +193,7 @@ async def _rip_audio_cd(
         output_dir=output_dir,
         track_indexes=indexes,
         on_track_done=_cd_on_track_done,
-        on_progress=track_byte_progress(lambda: track_by_index[active_index(indexes, finished)], on_track_progress)
-        if tracks
-        else None,
+        on_progress=cd_byte_progress(track_by_index, on_track_progress),
         expected_bytes=expected_wav_bytes([t.expected_duration_seconds for t in tracks]),
     )
     # Defensive: rip_cd's contract is to fire on_track_done for every
