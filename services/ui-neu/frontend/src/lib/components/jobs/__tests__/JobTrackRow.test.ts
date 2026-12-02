@@ -432,7 +432,6 @@ describe('JobTrackRow', () => {
 			bytesDone: null,
 			bytesTotal: null,
 			rateBps: null,
-			phase: null,
 			trackId,
 			// The fixture track's attempts, so the row takes the sample as its current attempt's.
 			attempts: createTrack().attempts
