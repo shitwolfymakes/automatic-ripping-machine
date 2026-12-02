@@ -118,6 +118,16 @@
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
     },
+    "config.max_parallel_cpu_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
+    "config.max_parallel_audio_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
     "config.min_title_length_seconds": {
       "type": "internal",
       "page": "guide/configuring-arm",

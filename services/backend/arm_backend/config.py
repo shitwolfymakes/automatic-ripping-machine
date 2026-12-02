@@ -70,7 +70,7 @@ class Settings(BaseSettings):
     # transcode pegs every CPU core, so the default is conservative; bump it
     # on a many-core host. Counted live against `transcode_tasks WHERE status
     # = 'in_progress'` so the value survives Backend restarts.
-    MAX_PARALLEL_TRANSCODES: int = 1
+    MAX_PARALLEL_TRANSCODES: int = 16
 
     # The image name the dispatcher passes to docker. Dev builds it locally as
     # arm-transcode:latest (the arm-transcode compose service, deploy.replicas:0,

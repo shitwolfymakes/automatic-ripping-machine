@@ -106,6 +106,8 @@ def _to_view(cfg: Config) -> ConfigView:
         max_parallel_transcodes=int(cfg.max_parallel_transcodes)
         if cfg.max_parallel_transcodes is not None
         else settings.MAX_PARALLEL_TRANSCODES,
+        max_parallel_cpu_transcodes=int(cfg.max_parallel_cpu_transcodes),
+        max_parallel_audio_transcodes=int(cfg.max_parallel_audio_transcodes),
         max_parallel_iso_rips=int(cfg.max_parallel_iso_rips or 1),
         max_parallel_stages=int(cfg.max_parallel_stages or 1),
         min_title_length_seconds=min_title_length_seconds(cfg),

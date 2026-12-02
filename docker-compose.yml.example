@@ -62,7 +62,7 @@ services:
       # The transcode dispatcher needs host paths (the docker daemon
       # interprets these, NOT the Backend container's filesystem).
       MEDIA_ROOT: /media
-      MAX_PARALLEL_TRANSCODES: ${MAX_PARALLEL_TRANSCODES:-1}
+      MAX_PARALLEL_TRANSCODES: ${MAX_PARALLEL_TRANSCODES:-16}
       ARM_TRANSCODE_IMAGE: ${ARM_TRANSCODE_IMAGE:-arm-transcode:latest}
       ARM_TRANSCODE_IMAGE_QSV: ${ARM_TRANSCODE_IMAGE_QSV:-}
       ARM_TRANSCODE_IMAGE_VAAPI: ${ARM_TRANSCODE_IMAGE_VAAPI:-}

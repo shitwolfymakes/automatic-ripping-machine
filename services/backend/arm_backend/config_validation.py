@@ -54,6 +54,8 @@ def _validate_positive_ints(fields: dict[str, Any]) -> None:
         "drive_scan_interval_seconds",
         "drive_detected_prune_days",
         "max_parallel_transcodes",
+        "max_parallel_cpu_transcodes",
+        "max_parallel_audio_transcodes",
         "max_parallel_stages",
         "thediscdb_refresh_days",
     ):

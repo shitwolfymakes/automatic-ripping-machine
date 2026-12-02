@@ -22,8 +22,9 @@ unprobed.
 
 Mutual exclusion with the dispatcher's GPU claim: a row's id sits in
 `dispatcher.probing_gpu_ids` for the whole probe (the claim skips those
-rows), and a row that is BUSY with a transcode, or claimed by this process
-but not yet committed (`dispatcher.claimed_gpu_ids`), is never probed.
+rows), and a row that any live task holds (`gpu_id` set, see
+`transcode_queue.live_slots`), or that this process has claimed but not yet
+committed (`dispatcher.pending_gpu_claims`), is never probed.
 
 Triggers: the boot pass (`start_boot_pass` -> `probe_unprobed`: removes
 probe containers orphaned by a previous process, then probes, one at a time,
@@ -43,6 +44,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -51,13 +53,16 @@ from sqlalchemy.orm.exc import StaleDataError
 from sqlmodel import col, select
 
 from arm_backend.config import Settings, effective_transcode_capable
+from arm_backend.live_slots import claims_per_gpu
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_access_message import ACCESS_ERROR_PREFIX, access_failure_message, parse_access_failure
 from arm_backend.transcode_container_spec import container_identity_env, gpu_run_kwargs, task_volumes
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.transcode_images import image_for
+from arm_backend.transcode_queue import live_slots
 from arm_backend.ws import WSHub
 from arm_common import Gpu
-from arm_common.enums import GpuStatus, VideoCodec
+from arm_common.enums import VideoCodec
 
 logger = logging.getLogger("arm_backend.gpu_probe_runner")
 
@@ -195,16 +200,13 @@ class GpuProbeRunner:
         self._db_factory = db_factory
         self._dispatcher = dispatcher
         self._hub = hub
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks = TrackedTasks()
 
-    def gpu_in_use(self, gpu: Gpu) -> bool:
-        """BUSY with a transcode, or claimed by this process for a spawn whose
-        claim is not yet committed (other sessions still read it AVAILABLE)."""
-        return (
-            gpu.claimed_by_task_id is not None
-            or gpu.status == GpuStatus.BUSY
-            or gpu.id in self._dispatcher.claimed_gpu_ids
-        )
+    def gpu_in_use(self, gpu: Gpu, live_claims: Mapping[str, int]) -> bool:
+        """Held by a live task (`live_claims`: `claims_per_gpu` over the live
+        slots), or claimed by this process for a spawn whose claim is not yet
+        committed (other sessions cannot see it yet)."""
+        return live_claims.get(gpu.id, 0) > 0 or self._dispatcher.pending_gpu_claims[gpu.id] > 0
 
     def capable(self) -> bool:
         """Whether probes can run at all: a transcode-capable deployment with
@@ -219,19 +221,14 @@ class GpuProbeRunner:
         reserved immediately, so a second request for it is refused even
         before the task starts."""
         probing = self._dispatcher.probing_gpu_ids
-        if gpu_id in probing or gpu_id in self._dispatcher.claimed_gpu_ids:
+        if gpu_id in probing or self._dispatcher.pending_gpu_claims[gpu_id] > 0:
             return False
         probing.add(gpu_id)
-        task = asyncio.create_task(self._probe_reserved(gpu_id))
-        self._tasks.add(task)
 
-        def _release(done: asyncio.Task[None]) -> None:
-            # A done-callback rather than a `finally`: a task cancelled before
-            # its first step never enters the coroutine at all.
-            self._tasks.discard(done)
+        def _release(_task: asyncio.Task[None]) -> None:
             probing.discard(gpu_id)
 
-        task.add_done_callback(_release)
+        self._tasks.spawn(self._probe_reserved(gpu_id), on_done=_release)
         return True
 
     def start_boot_pass(self) -> asyncio.Task[None]:
@@ -243,30 +240,21 @@ class GpuProbeRunner:
         dispatcher = self._dispatcher
         if self.capable():
             dispatcher.boot_probe_listing = True
-        task = asyncio.create_task(self.probe_unprobed())
-        self._tasks.add(task)
 
-        def _done(done: asyncio.Task[None]) -> None:
-            # Also covers a task cancelled before its first step.
-            self._tasks.discard(done)
+        def _done(_task: asyncio.Task[None]) -> None:
             dispatcher.boot_probe_listing = False
 
-        task.add_done_callback(_done)
-        return task
+        return self._tasks.spawn(self.probe_unprobed(), on_done=_done)
 
     def pending_tasks(self) -> list[asyncio.Task[None]]:
-        return list(self._tasks)
+        return self._tasks.pending()
 
     async def shutdown(self, grace_s: float = SHUTDOWN_GRACE_S) -> None:
         """Cancel the boot pass and every scheduled probe, then wait briefly
         so each cancelled probe's `finally` removes its container (a probe
         container has no lifetime limit of its own beyond the runner's
         `wait`)."""
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        if tasks:
-            await asyncio.wait(tasks, timeout=grace_s)
+        await self._tasks.cancel_all(grace_s)
 
     async def remove_orphans(self) -> int:
         """Remove probe containers a previous backend process left behind
@@ -342,7 +330,7 @@ class GpuProbeRunner:
         if gpu_id in probing:
             logger.info("gpu probe: %s already being probed; skipping", gpu_id)
             return
-        if gpu_id in self._dispatcher.claimed_gpu_ids:
+        if self._dispatcher.pending_gpu_claims[gpu_id] > 0:
             logger.info("gpu probe: %s is being claimed by a transcode; skipping", gpu_id)
             return
         probing.add(gpu_id)
@@ -358,10 +346,11 @@ class GpuProbeRunner:
         try:
             async with self._db_factory() as db:
                 gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
+                live_claims = claims_per_gpu(await live_slots(db))
             if gpu is None:
                 logger.info("gpu probe: %s no longer exists; nothing to probe", gpu_id)
                 return
-            if self.gpu_in_use(gpu):
+            if self.gpu_in_use(gpu, live_claims):
                 logger.info("gpu probe: %s is in use by a running transcode; not probing", gpu_id)
                 return
             docker = self._dispatcher.docker_client

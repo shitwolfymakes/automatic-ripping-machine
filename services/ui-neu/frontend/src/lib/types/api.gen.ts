@@ -635,6 +635,14 @@ export type ConfigUpdateRequest = {
      */
     max_parallel_transcodes?: number | null;
     /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes?: number | null;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes?: number | null;
+    /**
      * Max Parallel Iso Rips
      */
     max_parallel_iso_rips?: number | null;
@@ -790,6 +798,14 @@ export type ConfigView = {
      * Max Parallel Transcodes
      */
     max_parallel_transcodes: number;
+    /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes: number;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes: number;
     /**
      * Max Parallel Iso Rips
      */
@@ -1977,21 +1993,21 @@ export type GpuProbeScheduled = {
 };
 
 /**
- * GpuStatus
- */
-export type GpuStatus = 'available' | 'busy';
-
-/**
  * GpuUpdateRequest
  *
- * PATCH body for a GPU row - the enable/disable switch only. Vendor,
- * path and encoder kinds describe hardware; they are re-seeded, not edited.
+ * PATCH body for a GPU row: the enable switch and the per-device task
+ * limit, at least one of them. Vendor, path and encoder kinds describe
+ * hardware; they are re-seeded, not edited.
  */
 export type GpuUpdateRequest = {
     /**
      * Enabled
      */
-    enabled: boolean;
+    enabled?: boolean | null;
+    /**
+     * Max Concurrent Tasks
+     */
+    max_concurrent_tasks?: number | null;
 };
 
 /**
@@ -2002,7 +2018,9 @@ export type GpuVendor = 'vaapi' | 'nvenc' | 'qsv';
 /**
  * GpuView
  *
- * One row of the DB-authoritative GPU inventory (Settings > GPUs).
+ * One row of the DB-authoritative GPU inventory (Settings > GPUs), with
+ * the live tasks holding a slot on it (at most `max_concurrent_tasks`, unless
+ * the limit was lowered under running work).
  */
 export type GpuView = {
     /**
@@ -2018,15 +2036,18 @@ export type GpuView = {
      * Encoder Kinds
      */
     encoder_kinds: Array<string>;
-    status: GpuStatus;
     /**
      * Enabled
      */
     enabled: boolean;
     /**
-     * Claimed By Task Id
+     * Max Concurrent Tasks
      */
-    claimed_by_task_id?: string | null;
+    max_concurrent_tasks: number;
+    /**
+     * Active Task Ids
+     */
+    active_task_ids?: Array<string>;
     /**
      * Last Seen At
      */
@@ -6104,6 +6125,14 @@ export type TrackView = {
 };
 
 /**
+ * TranscodePool
+ *
+ * The resource pool a spawned transcode task occupies: a GPU device, a
+ * CPU (software) encode slot, or an audio (abcde) slot.
+ */
+export type TranscodePool = 'gpu' | 'cpu' | 'audio';
+
+/**
  * TranscodePresetCreateRequest
  */
 export type TranscodePresetCreateRequest = {
@@ -6219,8 +6248,8 @@ export type TranscodePresetView = {
  * is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
- * claimed): while it is above 0 the job cannot be deleted.
+ * that `transcode_task_blocks_job_delete` (in progress, or queued and
+ * spawned in any pool): while it is above 0 the job cannot be deleted.
  */
 export type TranscodeProgressSummary = {
     /**
@@ -6251,6 +6280,13 @@ export type TranscodeProgressSummary = {
 
 /**
  * TranscodeStatsView
+ *
+ * Task counts plus slot usage per pool. A usable device is enabled, probed
+ * and has a verified encoder; `gpus_available` counts the usable devices with
+ * at least one free slot, and `gpu_slots_total` sums their
+ * `max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,
+ * so it can exceed `gpu_slots_total`: a disabled device still running work,
+ * or a limit lowered under running work.
  */
 export type TranscodeStatsView = {
     /**
@@ -6271,6 +6307,30 @@ export type TranscodeStatsView = {
      * Gpus Available
      */
     gpus_available: number;
+    /**
+     * Gpu Slots In Use
+     */
+    gpu_slots_in_use: number;
+    /**
+     * Gpu Slots Total
+     */
+    gpu_slots_total: number;
+    /**
+     * Cpu In Use
+     */
+    cpu_in_use: number;
+    /**
+     * Max Parallel Cpu
+     */
+    max_parallel_cpu: number;
+    /**
+     * Audio In Use
+     */
+    audio_in_use: number;
+    /**
+     * Max Parallel Audio
+     */
+    max_parallel_audio: number;
     /**
      * Max Parallel
      */
@@ -6390,6 +6450,7 @@ export type TranscodeWorkerView = {
      * Gpu Id
      */
     gpu_id?: string | null;
+    pool?: TranscodePool | null;
     /**
      * Source Track Id
      */

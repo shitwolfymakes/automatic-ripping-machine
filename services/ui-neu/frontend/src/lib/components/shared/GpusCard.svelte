@@ -13,6 +13,7 @@
 	import { wsClient, type WSEnvelope } from '$lib/api/ws';
 	import { isAdmin } from '$lib/stores/auth';
 	import { encodersStore } from '$lib/stores/encoders.svelte';
+	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import Toggle from '$lib/components/shared/Toggle.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
@@ -83,10 +84,18 @@
 		}
 	}
 
+	async function setLimit(g: GpuView, raw: string) {
+		const n = Number(raw);
+		if (!Number.isInteger(n) || n < 1) throw new Error('Enter a whole number of 1 or more.');
+		const updated = await updateGpu(g.id, { max_concurrent_tasks: n });
+		gpus = gpus.map((x) => (x.id === g.id ? updated : x));
+		error = null;
+	}
+
 	async function toggle(g: GpuView, next: boolean) {
 		await pending.run(g.id, async () => {
 			try {
-				const updated = await updateGpu(g.id, next);
+				const updated = await updateGpu(g.id, { enabled: next });
 				gpus = gpus.map((x) => (x.id === g.id ? updated : x));
 				error = null;
 				encodersStore.refresh();
@@ -99,6 +108,7 @@
 	async function removeConfirmed() {
 		const g = confirmTarget;
 		confirmTarget = null;
+		/* v8 ignore next -- cannot run: the delete dialog renders only while confirmTarget is set, and its confirm button is the only caller; the guard narrows the nullable type */
 		if (!g) return;
 		await pending.run(g.id, async () => {
 			try {
@@ -168,6 +178,14 @@
 						{/snippet}
 						{#snippet controls()}
 							{#if $isAdmin}
+								<InlineField
+									label="Max concurrent transcodes for {g.vendor} {g.device_path}"
+									value={String(g.max_concurrent_tasks)}
+									type="number"
+									min={1}
+									canEdit
+									onsave={(raw) => setLimit(g, raw)}
+								/>
 								<Toggle
 									checked={g.enabled}
 									label="Enable {g.vendor} {g.device_path}"
@@ -205,6 +223,12 @@
 				</div>
 			{/each}
 		</div>
+		{#if $isAdmin}
+			<p class="gpus-card-note" data-testid="gpu-limit-help">
+				How many transcodes this device runs at once. Max parallel transcodes still caps the total. An integrated GPU
+				shares the processor's power and memory, so a second encode there also slows the CPU.
+			</p>
+		{/if}
 		<p class="gpus-card-note">
 			Rows come from device discovery; each device's encoders are verified by a per-device probe. Use Re-probe to
 			re-verify a device without restarting the backend.

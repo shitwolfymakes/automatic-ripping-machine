@@ -274,11 +274,18 @@ describe('sectionFields: Transcoding', () => {
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
 			meta('max_parallel_stages'),
-			meta('max_parallel_transcodes')
+			meta('max_parallel_transcodes'),
+			meta('max_parallel_cpu_transcodes'),
+			meta('max_parallel_audio_transcodes')
 		]);
 		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency']);
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
-		expect(sections[1].fields.map((f) => f.key)).toEqual(['max_parallel_transcodes', 'max_parallel_stages']);
+		expect(sections[1].fields.map((f) => f.key)).toEqual([
+			'max_parallel_transcodes',
+			'max_parallel_cpu_transcodes',
+			'max_parallel_audio_transcodes',
+			'max_parallel_stages'
+		]);
 	});
 });
 

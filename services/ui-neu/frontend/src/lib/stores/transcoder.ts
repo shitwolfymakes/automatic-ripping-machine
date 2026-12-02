@@ -9,7 +9,13 @@ export const emptyStats: TranscodeStatsView = {
 	total_tasks: 0,
 	gpus_total: 0,
 	gpus_available: 0,
-	max_parallel: 0
+	max_parallel: 0,
+	gpu_slots_in_use: 0,
+	gpu_slots_total: 0,
+	cpu_in_use: 0,
+	max_parallel_cpu: 0,
+	audio_in_use: 0,
+	max_parallel_audio: 0
 };
 // The bare worker array.
 const emptyWorkers: TranscodeWorkerView[] = [];

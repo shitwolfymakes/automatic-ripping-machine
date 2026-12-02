@@ -11,6 +11,7 @@ type Props = {
 	label?: string;
 	value?: string | null;
 	type?: 'text' | 'number';
+	min?: number;
 	canEdit?: boolean;
 	class?: string;
 	onsave?: (raw: string) => Promise<void> | void;
@@ -74,6 +75,26 @@ describe('InlineField', () => {
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
 		expect(onsave).not.toHaveBeenCalled();
+	});
+
+	it('closes without saving when the field loses focus on the current value', async () => {
+		const { onsave } = render();
+		const input = await openEditor();
+		await fireEvent.blur(input);
+		expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+		expect(onsave).not.toHaveBeenCalled();
+	});
+
+	it('passes min through to a number input when given', async () => {
+		render({ label: 'Limit', value: '2', type: 'number', min: 1 });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Limit' }));
+		expect(screen.getByRole('spinbutton', { name: 'Limit' })).toHaveAttribute('min', '1');
+	});
+
+	it('leaves min off a number input when not given', async () => {
+		render({ label: 'Limit', value: '2', type: 'number' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit Limit' }));
+		expect(screen.getByRole('spinbutton', { name: 'Limit' })).not.toHaveAttribute('min');
 	});
 
 	it('hands a cleared number field to the owner as blank text', async () => {

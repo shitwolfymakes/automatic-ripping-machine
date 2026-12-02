@@ -1,8 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
-from collections.abc import Collection
 from datetime import UTC, datetime
-from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -10,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -114,7 +112,6 @@ def _summarize_transcode_progress(
     tasks: list[TranscodeTask],
     *,
     parked_settled: bool = False,
-    gpu_claimed_task_ids: Collection[str] = frozenset(),
 ) -> TranscodeProgressSummary | None:
     """Roll a job's session_applications (+ their tasks) into one job-level
     transcode state. Returns None when no session has been applied.
@@ -127,9 +124,6 @@ def _summarize_transcode_progress(
     application with no tasks is then not in flight, only parked (its reason
     is shown through `parked_session_ids`), so it is left out of the rollup;
     otherwise a ripped job would read "Transcoding 0/0" forever.
-
-    `gpu_claimed_task_ids`: the tasks a GPU row is claimed by, which
-    `tasks_active` needs to tell a spawned queued task from a held one.
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
@@ -149,9 +143,7 @@ def _summarize_transcode_progress(
     tasks_total = len(tasks)
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
-    tasks_active = sum(
-        1 for t in tasks if transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in gpu_claimed_task_ids)
-    )
+    tasks_active = sum(1 for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None))
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
     state: Literal["transcoding", "done", "done_partial", "failed"]
@@ -205,7 +197,6 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
     tracks_by_job = await _tracks_for_ripping(session, jobs)
     job_ids = [j.id for j in jobs]
     sas_by_job, transcode_tasks_by_job = await apps_and_tasks_for(session, job_ids)
-    gpu_claimed = await gpu_claimed_queued_tasks(session, chain.from_iterable(transcode_tasks_by_job.values()))
 
     views: list[JobView] = []
     for j in jobs:
@@ -216,7 +207,6 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
             sas_by_job.get(j.id, []),
             transcode_tasks_by_job.get(j.id, []),
             parked_settled=_parked_apps_are_settled(j),
-            gpu_claimed_task_ids=gpu_claimed,
         )
         view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
         views.append(view)
@@ -280,7 +270,6 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         sas,
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
-        gpu_claimed_task_ids=await gpu_claimed_queued_tasks(session, job_tasks),
     )
     job_view.parked_session_ids = _parked_session_ids(sas)
     latest_task = _latest_task_by_track(job_tasks)
