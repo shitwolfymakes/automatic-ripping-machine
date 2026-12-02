@@ -4,6 +4,9 @@
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
+	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
+	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
+	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import { formatFps } from '$lib/transcode/fps';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -222,6 +225,10 @@
 			{track.last_error}
 		</td>
 	</tr>
+{/if}
+<!-- The live rip feed (job rip sample and per-track samples) is filled by the page's StageRail watch. -->
+{#if showsRipRow(job, track, jobLive.get(job.id).rip?.trackId ?? null)}
+	<TrackRipRow jobId={job.id} trackId={track.id} attempts={track.attempts} video={isVideoDisc(job)} />
 {/if}
 {#if track.stage && showsStageLine(track.stage)}
 	<TrackStageRow jobId={job.id} trackId={track.id} stage={track.stage} onretried={onstageretried} />

@@ -2,6 +2,7 @@
 // words, whether it is moving, and the transcode wait it causes. Pure; the
 // live bytes come from the job-live store.
 import type { TrackStageView, TrackView } from '$lib/types/api.gen';
+import { shownPct, type PctHighWater } from '$lib/jobs/high-water';
 import { copyPercent, EMPTY_SAMPLE, type LiveSample } from '$lib/live/feeds';
 
 type StageStatus = TrackStageView['status'];
@@ -50,25 +51,6 @@ export function stageSnapshot(stage: Pick<TrackStageView, 'bytes_durable' | 'sou
 	};
 }
 
-/** The highest percent drawn for a track within one claim attempt. */
-export interface StageHighWater {
-	attempts: number;
-	pct: number | null;
-}
-
-/**
- * The percent to draw: never below the stored high-water within one attempt (a refetch that falls
- * back to the checkpoint must not move the bar back), and a new attempt starts over.
- */
-export function shownStagePct(
-	highWater: StageHighWater | undefined,
-	attempts: number,
-	pct: number | null
-): StageHighWater {
-	if (highWater?.attempts !== attempts || highWater.pct === null) return { attempts, pct };
-	return { attempts, pct: pct === null ? highWater.pct : Math.max(highWater.pct, pct) };
-}
-
 /**
  * The sample the stage's progress line draws: the live report of this attempt, else the checkpoint,
  * held at its high-water. A report kept from an earlier attempt is not this attempt's progress.
@@ -76,8 +58,8 @@ export function shownStagePct(
 export function stageProgressSample(
 	stage: Pick<TrackStageView, 'bytes_durable' | 'source_size' | 'attempts'>,
 	live: LiveSample | null,
-	highWater: StageHighWater | undefined
+	highWater: PctHighWater | undefined
 ): LiveSample {
 	const sample = live?.attempts === stage.attempts ? live : stageSnapshot(stage);
-	return { ...sample, pct: shownStagePct(highWater, stage.attempts, sample.pct).pct };
+	return { ...sample, pct: shownPct(highWater, stage.attempts, sample.pct).pct };
 }
