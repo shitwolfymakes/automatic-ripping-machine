@@ -17,8 +17,6 @@ function renderDetails(overrides: Partial<JobView> = {}, props: Record<string, u
 		props: {
 			job,
 			typeConfig: getVideoTypeConfig(null, job.disc_type ?? null),
-			active: false,
-			stageWords: null,
 			...props
 		}
 	} as Defaults);
@@ -107,21 +105,6 @@ describe('ActiveJobRowDetails', () => {
 	it('shows a dash for tracks without rip_progress', () => {
 		renderDetails({ rip_progress: null });
 		expect(valueCell('Tracks').textContent?.trim()).toBe('-');
-	});
-
-	it('shows the rip stage words', () => {
-		renderDetails({}, { active: true, stageWords: 'Copying to shared storage' });
-		expect(valueCell('Progress')).toHaveTextContent('Copying to shared storage');
-	});
-
-	it('shows a dash for progress when the job is not active', () => {
-		renderDetails({}, { active: false, stageWords: 'ripping' });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
-	it('shows a dash for progress when there is no stage', () => {
-		renderDetails({}, { active: true, stageWords: null });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
 	});
 
 	it('gives a CD the square large poster class', () => {

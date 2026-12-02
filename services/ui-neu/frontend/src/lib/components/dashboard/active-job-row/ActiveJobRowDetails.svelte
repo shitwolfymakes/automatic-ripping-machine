@@ -14,13 +14,9 @@
 		job: JobView;
 		/** The type pill's label and colours. */
 		typeConfig: VideoTypeConfig;
-		/** Whether the job is in progress, which gates the Progress cell. */
-		active: boolean;
-		/** The ripper's current stage in words, if it reported one. */
-		stageWords: string | null;
 	}
 
-	let { job, typeConfig, active, stageWords }: Props = $props();
+	let { job, typeConfig }: Props = $props();
 
 	// No tracks, or a total of 0, hides the count.
 	let tracksLabel = $derived(
@@ -80,16 +76,6 @@
 					<td class="job-active-row-detail-value">
 						{#if tracksLabel}
 							{tracksLabel}
-						{:else}
-							-
-						{/if}
-					</td>
-				</tr>
-				<tr>
-					<td class="job-active-row-detail-label">Progress</td>
-					<td class="job-active-row-detail-value" colspan="3">
-						{#if active && stageWords}
-							{stageWords}
 						{:else}
 							-
 						{/if}

@@ -9,7 +9,7 @@ directory and then appends `movetrack-NN` to abcde's status file
   - Live reporting: each track is reported as abcde moves it, while
     abcde is still running.
   - Happy path: each callback fires once, in track order, with a
-    populated RipResult (size + sha256).
+    populated RipResult (size).
   - Late move: a WAV that lands after the last poll is caught by the
     post-exit sweep.
   - abcde executable missing: synthetic FileNotFoundError → every
@@ -27,7 +27,6 @@ directory and then appends `movetrack-NN` to abcde's status file
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -253,12 +252,10 @@ async def test_rip_cd_fails_a_track_with_the_read_error_abcde_recorded_for_it(mo
 
 @pytest.mark.asyncio
 async def test_rip_cd_streams_per_track_callbacks_in_order(monkeypatch, tmp_path):
-    """Happy path: abcde moved all three tracks into place; each is reported once, in track order, with size and
-    sha256."""
+    """Happy path: abcde moved all three tracks into place; each is reported once, in track order, with size."""
     paths = [_write_track_wav(tmp_path, i) for i in (1, 2, 3)]
     _append_status(tmp_path, "movetrack-01", "movetrack-02", "movetrack-03")
     expected_sizes = [p.stat().st_size for p in paths]
-    expected_shas = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
 
     _stub_subprocess(
         monkeypatch,
@@ -282,9 +279,6 @@ async def test_rip_cd_streams_per_track_callbacks_in_order(monkeypatch, tmp_path
         (2, True, expected_sizes[1]),
         (3, True, expected_sizes[2]),
     ]
-    assert results[1].sha256 == expected_shas[0]
-    assert results[2].sha256 == expected_shas[1]
-    assert results[3].sha256 == expected_shas[2]
     assert results[1].output_path == tmp_path / "track01.wav"
 
 
@@ -668,7 +662,6 @@ async def test_cd_tracks_finalize_records_the_wav_and_fires_the_callback_once(tm
     assert first.ok is True
     assert first.size_bytes == 3
     assert first.duration_seconds == 0
-    assert first.sha256 == hashlib.sha256(b"abc").hexdigest()
     assert tracks.results[1] is first
     assert calls == [(1, first)]
 

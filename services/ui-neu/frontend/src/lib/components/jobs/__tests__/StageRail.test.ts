@@ -46,7 +46,7 @@ beforeEach(() => {
 	h.watch.mockReset().mockImplementation(() => h.unwatch);
 	h.live = {
 		...EMPTY_LIVE,
-		rip: { pct: 42, etaSeconds: 600, phase: null }
+		rip: { pct: 42, etaSeconds: 600 }
 	} as unknown as JobLive;
 	(dashboard as unknown as ReturnType<typeof writable>).set({ review_wait_seconds: 60, ripping_enabled: true });
 });
@@ -99,7 +99,7 @@ describe('StageRail', () => {
 	});
 
 	it('clamps a tiny known percent to a visible sliver', () => {
-		h.live = { ...EMPTY_LIVE, rip: { pct: 0, etaSeconds: null, phase: null } } as unknown as JobLive;
+		h.live = { ...EMPTY_LIVE, rip: { pct: 0, etaSeconds: null } } as unknown as JobLive;
 		const { container } = render(StageRail, { job: job() });
 		expect((container.querySelector('.stage-rail-fill') as HTMLElement).style.getPropertyValue('--fill-width')).toBe(
 			'2%'
@@ -107,7 +107,7 @@ describe('StageRail', () => {
 	});
 
 	it('shows an unknown-length fill for an active stage without a percent', () => {
-		h.live = { ...EMPTY_LIVE, rip: { pct: null, etaSeconds: null, phase: null } } as unknown as JobLive;
+		h.live = { ...EMPTY_LIVE, rip: { pct: null, etaSeconds: null } } as unknown as JobLive;
 		const { container } = render(StageRail, { job: job() });
 		expect(container.querySelector('.stage-rail-fill')?.getAttribute('data-known')).toBe('false');
 	});
