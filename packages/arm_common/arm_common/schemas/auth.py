@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import PreviouslyRippedAction, RetentionPolicy, UserRole
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, UserRole
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
 
 
@@ -61,6 +61,10 @@ class ConfigView(BaseModel):
     max_parallel_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
+    # Shortest title the scan lists and the rip writes, in seconds.
+    min_title_length_seconds: int
+    # The MakeMKV scan timeout a drive uses unless it sets its own (read-only).
+    default_scan_timeout_seconds: int
     # transcode_enabled: the runtime switch (a Config DB column, editable).
     # transcode_capable: the deployment capability (read-only, derived from env
     # Settings, not a Config column). capable=False renders the toggle locked.
@@ -77,6 +81,8 @@ class ConfigView(BaseModel):
     hold_for_review: bool
     manual_wait_seconds: int
     on_previously_ripped: PreviouslyRippedAction
+    miss_media_type: MissMediaType
+    miss_titles_kept: MissTitlesKept
     default_retention_policy: RetentionPolicy
     notification_apprise_urls: list[str]
     notifications_enabled: bool
@@ -111,6 +117,7 @@ class ConfigUpdateRequest(BaseModel):
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
+    min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None
     makemkv_sdf_enabled: bool | None = None
     thediscdb_enabled: bool | None = None
@@ -123,6 +130,8 @@ class ConfigUpdateRequest(BaseModel):
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
     on_previously_ripped: PreviouslyRippedAction | None = None
+    miss_media_type: MissMediaType | None = None
+    miss_titles_kept: MissTitlesKept | None = None
     notifications_enabled: bool | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None

@@ -3,12 +3,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
-
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from arm_backend.crash_recovery import _sweep
 from arm_backend.db import get_session
 from arm_backend import rip_preset_resolution
 from arm_backend.routers import ripper as ripper_router
@@ -204,6 +205,46 @@ def test_resume_wrong_hostname_returns_403() -> None:
             headers={"Authorization": "Bearer tok-service", "X-ARM-Hostname": "wrong-host"},
         )
     assert r.status_code == 403
+
+
+# ---------- a backend restart after a ripper restarted mid-rip ----------
+
+
+def _crashed_and_restarted(db: FakeSession) -> datetime:
+    """Seed a rip whose ripper crashed and was restarted: the job's rip began
+    an hour ago, its new container started a minute ago. Returns that start."""
+    _seed(db)
+    now = datetime.now(UTC)
+    db.rows["jobs"][0].started_at = now - timedelta(hours=1)
+    return now - timedelta(minutes=1)
+
+
+async def _restart_sweep(db: FakeSession, container_started: datetime) -> int:
+    return await _sweep(db, {"drv_x": container_started})  # type: ignore[arg-type]
+
+
+async def test_sweep_leaves_a_rip_resumed_via_resume_alone() -> None:
+    db = FakeSession()
+    container_started = _crashed_and_restarted(db)
+    with TestClient(_make_app(db, hub=_CapturingHub())) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resume", headers=_service_headers())
+    assert r.status_code == 200, r.text
+    db.rows["tracks"][0].status = TrackStatus.DONE
+
+    assert await _restart_sweep(db, container_started) == 0
+    assert db.rows["tracks"][0].status == TrackStatus.DONE
+
+
+async def test_sweep_leaves_a_rip_reacquired_via_rip_start_alone() -> None:
+    db = FakeSession()
+    container_started = _crashed_and_restarted(db)
+    with TestClient(_make_app(db, hub=_CapturingHub())) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_service_headers())
+    assert r.status_code == 200, r.text
+    db.rows["tracks"][0].status = TrackStatus.DONE
+
+    assert await _restart_sweep(db, container_started) == 0
+    assert db.rows["tracks"][0].status == TrackStatus.DONE
 
 
 # ---------- /drives/{id}/in-flight-job ----------

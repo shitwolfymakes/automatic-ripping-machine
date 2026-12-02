@@ -4,20 +4,21 @@ and the not-capable guard (ripper-only deployments can't turn it on)."""
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, get_args
 
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arm_backend import config_effects
+from arm_backend import config_effects, session_drain
 from arm_backend.config import Settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
 from arm_common import Config, JobStatus, SessionApplication, SessionApplicationStatus, User
 from arm_common.enums import RetentionPolicy
+from arm_common.schemas import ApplySkippedReason
 
 from tests._fakes import FakeSession
 
@@ -220,6 +221,90 @@ def test_reenable_promotes_encode_application_parked_while_disabled(
     assert any(e["event_type"] == "session.queued" for e in hub.events)
 
 
+@pytest.mark.parametrize("job_status", [JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL])
+def test_rip_finished_while_disabled_is_recovered_on_reenable(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path, job_status: JobStatus
+) -> None:
+    """#607: a rip that finishes while transcoding is off, routed to an encode
+    session, is queued once transcoding is switched back on."""
+    import asyncio
+
+    from arm_backend.auto_session import apply_session_internal
+    from tests.test_auto_session import CapturingHub
+    from tests.test_auto_session import _seed as seed_job
+
+    config_row.transcode_enabled = False
+    job = seed_job(db, job_status=job_status)
+    asyncio.run(
+        apply_session_internal(
+            db,
+            job=job,
+            session_id="ses_x",
+            overwrite=False,
+            created_by_user_id=None,
+            source="auto",
+            hub=CapturingHub(),  # type: ignore[arg-type]
+        )
+    )
+    assert db.rows["transcode_tasks"] == []
+    c, _hub = _client_with_hub(signing_key, db)
+
+    r = c.patch("/api/config", json={"transcode_enabled": True})
+
+    assert r.status_code == 200, r.text
+    assert db.rows["transcode_tasks"], "the rip stayed in /raw with nothing queued"
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+
+
+def test_pre_rip_application_held_while_disabled_wins_over_drive_default_on_reenable(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path
+) -> None:
+    """The operator's pre-rip application, held by the after-rip drain while
+    transcoding is off, still wins over the drive default: re-enabling
+    queues that one application only, not a second parked drive default."""
+    import asyncio
+
+    from arm_backend.session_drain import after_rip
+    from arm_common import Drive, DriveStatus, Session
+    from arm_common.enums import MediaType
+    from tests.test_auto_session import CapturingHub
+
+    config_row.transcode_enabled = False
+    config_row.auto_transcode_on_idle = True
+    _seed_parked_encode(db, job_status=JobStatus.RIPPED)
+    db.rows["session_applications"][0].created_by_user_id = "usr_admin"
+    db.rows["sessions"].append(
+        Session(
+            id="ses_default",
+            name="Drive default",
+            media_type=MediaType.MOVIE,
+            is_builtin=False,
+            rip_preset_id="rpr_x",
+            transcode_preset_id="tpr_x",
+            output_path_template="{title} ({year})/{title} - default.{ext}",
+        )
+    )
+    db.rows["drives"] = [
+        Drive(
+            id="drv_x",
+            hostname="h",
+            device_path="/dev/sr0",
+            status=DriveStatus.ONLINE,
+            default_session_id="ses_default",
+        )
+    ]
+    asyncio.run(after_rip(db, db.rows["jobs"][0], CapturingHub()))  # type: ignore[arg-type]
+    c, _hub = _client_with_hub(signing_key, db)
+
+    r = c.patch("/api/config", json={"transcode_enabled": True})
+
+    assert r.status_code == 200, r.text
+    assert [(a.session_id, a.status) for a in db.rows["session_applications"]] == [
+        ("ses_x", SessionApplicationStatus.QUEUED)
+    ]
+    assert [t.session_application_id for t in db.rows["transcode_tasks"]] == ["sap_encode"]
+
+
 @pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_REVIEW])
 def test_reenable_leaves_pre_rip_application_parked_even_with_review_tracks(
     signing_key: bytes,
@@ -381,3 +466,33 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
 
     assert drained == []
     assert "rollback" not in db.call_log
+
+
+@pytest.mark.parametrize(
+    "reason",
+    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled"}),
+)
+async def test_an_application_held_for_another_reason_leaves_the_drive_default_to_apply(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """Only a promoted application, or one held while transcoding is off,
+    keeps the operator's choice; any other hold lets the drive default apply."""
+    held = session_drain.ResolveFanOutOutcome(
+        application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
+        tasks=[],
+        skipped_reason=reason,  # type: ignore[arg-type]
+        error_detail="held",
+    )
+    auto_applied: list[str] = []
+
+    async def _drain(*_a: Any, **_k: Any) -> list[session_drain.ResolveFanOutOutcome]:
+        return [held]
+
+    async def _auto(_db: Any, job: Any, _hub: Any) -> None:
+        auto_applied.append(job.id)
+
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    monkeypatch.setattr(session_drain, "maybe_auto_apply_session", _auto)
+    job = type("J", (), {"id": "job_1"})()
+    assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
+    assert auto_applied == ["job_1"]

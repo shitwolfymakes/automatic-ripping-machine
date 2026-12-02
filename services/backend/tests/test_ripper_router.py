@@ -48,8 +48,16 @@ from arm_common import (
     TranscodePreset,
     TranscodeTool,
 )
-from arm_common.enums import IdentificationMode, OutputMode, TrackKind, TrackSelection
+from arm_common.enums import (
+    IdentificationMode,
+    MissMediaType,
+    MissTitlesKept,
+    OutputMode,
+    TrackKind,
+    TrackSelection,
+)
 from arm_common.models import Track
+from arm_common.schemas.job_metadata import flag_is_set
 
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
@@ -147,6 +155,8 @@ def _config(
     movie_auto_apply: bool = True,
     episode_auto_apply: bool = True,
     music_auto_apply: bool = True,
+    miss_media_type: MissMediaType = MissMediaType.MOVIE,
+    miss_titles_kept: MissTitlesKept = MissTitlesKept.ALL,
 ) -> Config:
     return Config(
         id=1,
@@ -161,6 +171,8 @@ def _config(
         movie_auto_apply=movie_auto_apply,
         episode_auto_apply=episode_auto_apply,
         music_auto_apply=music_auto_apply,
+        miss_media_type=miss_media_type,
+        miss_titles_kept=miss_titles_kept,
         **({"disc_hint_sources": disc_hint_sources} if disc_hint_sources is not None else {}),
         manual_wait_seconds=60,
         default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
@@ -252,6 +264,8 @@ def test_get_config_returns_flag() -> None:
         "makemkv_sdf_enabled": True,
         "ripping_paused": False,
         "manual_wait_seconds": 60,
+        "min_title_length_seconds": 120,
+        "scan_timeout_seconds": 300,
     }
 
 
@@ -706,24 +720,255 @@ def test_identify_paused_without_hold_still_409s() -> None:
     assert r.status_code == 409
 
 
-def test_identify_unidentified_with_hold_does_not_park(signing_key: bytes) -> None:
-    """hold_for_review on but identify MISSES (block_on_miss off) -> the synthetic
-    IDENTIFIED-unidentified must NOT park in review (gate on genuine
-    success, not status==IDENTIFIED)."""
+def _main_feature_default_preset() -> RipPreset:
+    """The disc-type default preset id, selecting only the main feature, so a
+    miss that keeps every title is told apart from one that follows the preset."""
+    return RipPreset(
+        id="rpr_builtin_movie_archive",
+        name="Main feature only",
+        media_type=MediaType.MOVIE,
+        is_builtin=True,
+        track_selection=TrackSelection.MAIN_FEATURE,
+        identification_mode=IdentificationMode.SKIP,
+        output_mode=OutputMode.TRACKS,
+    )
+
+
+def _four_title_scan(disc_type: str = "dvd") -> dict[str, Any]:
+    scan = _scan_dict(disc_type)
+    scan["titles"] = [
+        {"index": 1, "duration_seconds": 4200},
+        {"index": 2, "duration_seconds": 3000},
+        {"index": 3, "duration_seconds": 600},
+        {"index": 4, "duration_seconds": 30},
+    ]
+    return scan
+
+
+def _miss_db(**cfg: Any) -> FakeSession:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config(hold_for_review=True, block_on_miss=False)]
-    app = _make_app(db, dispatcher=_Dispatcher(None))
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict()},
-            headers=_SERVICE_AUTH,
-        )
-    assert r.status_code == 200
-    out = r.json()
-    assert out["status"] == "identified"  # not awaiting_review
+    db.rows["config"] = [_config(**cfg)]
+    db.rows["rip_presets"] = [_main_feature_default_preset()]
+    return db
+
+
+def _added_tracks(db: FakeSession) -> list[Track]:
+    return [row for row in db.added if type(row).__name__ == "Track"]
+
+
+@pytest.mark.parametrize(
+    ("block_on_miss", "hold_for_review", "status", "countdown"),
+    [
+        (True, False, "awaiting_review", False),
+        (True, True, "awaiting_review", False),
+        (False, True, "awaiting_review", True),
+        (False, False, "identified", False),
+    ],
+)
+def test_identify_video_miss_keeps_every_title_and_parks_per_setting(
+    block_on_miss: bool, hold_for_review: bool, status: str, countdown: bool
+) -> None:
+    """A DVD that misses: flagged unidentified, the default media type stored,
+    the label as title, every scanned title kept, and the status the
+    block_on_miss / hold_for_review table gives."""
+    db = _miss_db(block_on_miss=block_on_miss, hold_for_review=hold_for_review)
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan())
+    assert out["status"] == status
+    assert (out.get("wait_start_time") is not None) is countdown
     assert out["metadata_json"]["flags"]["unidentified"] is True
+    assert out["media_type"] == "movie"
+    assert out["title"] == "MY DISC"
+    tracks = _added_tracks(db)
+    assert {t.source_ref: t.excluded for t in tracks} == {"1": False, "2": False, "3": False, "4": False}
+    preset_claims = out["metadata_json"]["identity_claims"]["sources"]["preset"]["tracks"]
+    assert {ref: c["selected"] for ref, c in preset_claims.items()} == {"1": True, "2": True, "3": True, "4": True}
+
+
+@pytest.mark.parametrize(("label", "title"), [("2001", "2001"), (None, None)])
+def test_identify_video_miss_keeps_a_label_that_cleans_to_nothing(label: str | None, title: str | None) -> None:
+    """A label the cleaner empties (a bare year) names the miss as written; no label leaves no title."""
+    db = _miss_db(block_on_miss=True)
+    scan = _four_title_scan()
+    scan["volume_label"] = label
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), scan)
+    assert out["title"] == title
+
+
+def test_identify_video_miss_is_named_from_the_cleaned_label() -> None:
+    """A miss is named from the label the lookups searched for, underscores
+    as spaces, so its files never land under the raw label."""
+    db = _miss_db(block_on_miss=True)
+    scan = _four_title_scan()
+    scan["volume_label"] = "SCI_FI_CREATURE_CLASSICS"
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), scan)
+    assert out["title"] == "SCI FI CREATURE CLASSICS"
+
+
+class _StaleCountdownDispatcher(_Dispatcher):
+    """Misses, after stamping a stale countdown on the job being identified."""
+
+    def __init__(self, db: FakeSession) -> None:
+        super().__init__(None)
+        self.db = db
+
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        for row in self.db.added:
+            if isinstance(row, Job):
+                row.wait_start_time = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        return await super().identify(_scan, _cfg, **_kw)
+
+
+@pytest.mark.parametrize("hold_for_review", [False, True])
+def test_identify_blocked_video_miss_is_marked_and_has_no_countdown(hold_for_review: bool) -> None:
+    """A blocked miss carries the blocked_miss marker and no countdown, even
+    over a stale one; the marker keeps unpause and resume from starting one."""
+    db = _miss_db(block_on_miss=True, hold_for_review=hold_for_review)
+    out = _identify(_make_app(db, dispatcher=_StaleCountdownDispatcher(db)), _four_title_scan())
+    assert out["wait_start_time"] is None
+    assert out["metadata_json"]["flags"]["blocked_miss"] is True
+
+
+def test_identify_countdown_video_miss_is_not_marked_blocked() -> None:
+    db = _miss_db(block_on_miss=False, hold_for_review=True)
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan())
+    assert "blocked_miss" not in out["metadata_json"]["flags"]
+
+
+@pytest.mark.parametrize(
+    ("block_on_miss", "hold_for_review", "event_type"),
+    [
+        (True, False, "rip.needs_user_input"),
+        (True, True, "rip.needs_user_input"),
+        (False, True, "rip.awaiting_review"),
+    ],
+)
+def test_identify_video_miss_parked_emits_the_event_its_wait_needs(
+    block_on_miss: bool, hold_for_review: bool, event_type: str
+) -> None:
+    """A blocked miss waits for the operator with no countdown, so it raises the
+    notifiable rip.needs_user_input; the countdown row is a plain review hold."""
+    db = _miss_db(block_on_miss=block_on_miss, hold_for_review=hold_for_review)
+    hub = _Hub()
+    _identify(_make_app(db, dispatcher=_Dispatcher(None), hub=hub), _four_title_scan())
+    assert [e["event_type"] for e in hub.events] == [event_type]
+
+
+def test_identify_blocked_video_miss_held_as_previously_ripped_emits_awaiting_review() -> None:
+    """The previously-ripped hold wins over the blocked miss: the disc waits for
+    Rip again or Discard, a review hold."""
+    db = _miss_db(block_on_miss=True)
+    earlier = _job("job_01JZXR7K3M5Q8N4VWA0000PREV", status=JobStatus.RIPPED)
+    db.rows["jobs"] = [earlier]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id=earlier.id, algo="crc64", value="abc")]
+    scan = _four_title_scan()
+    scan["fingerprints"] = [{"algo": "crc64", "value": "abc"}]
+    hub = _Hub()
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None), hub=hub), scan)
+    assert out["metadata_json"]["previously_ripped"] == {"job_id": earlier.id}
+    assert [e["event_type"] for e in hub.events] == ["rip.awaiting_review"]
+
+
+def test_identify_video_miss_as_tv_routes_the_tracks_through_the_tv_session() -> None:
+    """miss_media_type=tv is stored before the tracks are picked, so the tv
+    route's preset decides them (titles kept = preset, main feature only)."""
+    db = _miss_db(miss_media_type=MissMediaType.TV, miss_titles_kept=MissTitlesKept.PRESET)
+    db.rows["rip_presets"].append(
+        RipPreset(
+            id="rpr_tv_all",
+            name="TV all",
+            media_type=MediaType.TV,
+            is_builtin=False,
+            track_selection=TrackSelection.ALL_TRACKS,
+            identification_mode=IdentificationMode.SKIP,
+            output_mode=OutputMode.TRACKS,
+        )
+    )
+    db.rows["sessions"] = [
+        Session(
+            id="ses_tv",
+            name="TV",
+            media_type=MediaType.TV,
+            is_builtin=False,
+            rip_preset_id="rpr_tv_all",
+            output_path_template="{title}",
+        )
+    ]
+    db.rows["session_routes"] = [SessionRoute(media_type=MediaType.TV, disc_type=DiscType.DVD, session_id="ses_tv")]
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan())
+    assert out["media_type"] == "tv"
+    # The tv route's ALL_TRACKS preset keeps the three long titles and drops
+    # the 30 s stub; the movie default (main feature only) would keep one.
+    assert {t.source_ref: t.excluded for t in _added_tracks(db)} == {"1": False, "2": False, "3": False, "4": True}
+
+
+def test_identify_cd_miss_keeps_awaiting_user_id_without_tracks() -> None:
+    db = _miss_db(block_on_miss=True)
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan("cd"))
+    assert out["status"] == "awaiting_user_id"
+    assert out["media_type"] is None
+    assert "unidentified" not in (out["metadata_json"].get("flags") or {})
+    assert _added_tracks(db) == []
+
+
+def test_identify_video_miss_repost_adds_no_duplicate_tracks() -> None:
+    """The ripper re-POSTs identify for the parked disc: the reused job keeps
+    its four tracks and gains no copies."""
+    db = _miss_db(block_on_miss=True)
+    scan = _four_title_scan()
+    scan["fingerprints"] = [{"algo": "crc64", "value": "abc"}]
+    app = _make_app(db, dispatcher=_Dispatcher(None))
+    first = _identify(app, scan)
+    second = _identify(app, scan)
+    assert second["id"] == first["id"]
+    assert second["status"] == "awaiting_review"
+    assert sorted(t.source_ref for t in db.rows["tracks"]) == ["1", "2", "3", "4"]
+
+
+async def test_resolve_on_a_parked_miss_keeps_every_track_and_its_title() -> None:
+    """Identifying the parked disc keeps it in review with all four tracks and
+    the titles the operator gave them."""
+    from arm_backend.identity.proposals import record_manual_track
+    from arm_backend.identity.resolve_service import resolve_identity
+    from arm_common.schemas import ResolveRequest
+
+    db = _miss_db(block_on_miss=True)
+    _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan())
+    job = db.rows["jobs"][0]
+    job.resumed_from_crash = False  # the column's server default, which the fake session does not apply
+    for track in db.rows["tracks"]:
+        record_manual_track(job, track, {"title": f"Part {track.source_ref}"})
+        track.title = f"Part {track.source_ref}"
+    out = await resolve_identity(
+        db,  # type: ignore[arg-type]
+        job,
+        ResolveRequest(title="Box Set", year=2001),
+        hub=_Hub(),  # type: ignore[arg-type]
+        stage_runner=None,
+    )
+    assert out.job.status == JobStatus.AWAITING_REVIEW
+    tracks = sorted(db.rows["tracks"], key=lambda t: t.source_ref)
+    assert [(t.source_ref, t.title, t.excluded) for t in tracks] == [
+        (ref, f"Part {ref}", False) for ref in ("1", "2", "3", "4")
+    ]
+
+
+@pytest.mark.parametrize(
+    ("block_on_miss", "hold_for_review", "outcome"),
+    [
+        (True, False, "waiting for review"),
+        (False, True, "ripping when the review countdown ends"),
+        (False, False, "ripping as unidentified"),
+    ],
+)
+def test_identify_video_miss_logs_what_happens_next(
+    job_log: LineCapture, block_on_miss: bool, hold_for_review: bool, outcome: str
+) -> None:
+    db = _miss_db(block_on_miss=block_on_miss, hold_for_review=hold_for_review)
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan())
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["job_id"] == out["id"]
+    assert missed["msg"].endswith(f"; {outcome}")
 
 
 def test_identify_repost_on_held_disc_leaves_tracks_and_claims_alone(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -838,7 +1083,7 @@ def test_identify_snapshots_drive_serial_onto_job() -> None:
     assert r.json()["drive_serial"] == "SN-ABC"
 
 
-def test_identify_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
+def test_identify_cd_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -847,7 +1092,7 @@ def test_identify_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> Non
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict()},
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200
@@ -856,7 +1101,7 @@ def test_identify_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> Non
     assert any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
 
 
-def test_identify_miss_without_block_marks_identified_unidentified() -> None:
+def test_identify_cd_miss_without_block_marks_identified_unidentified() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=False)]
@@ -864,7 +1109,7 @@ def test_identify_miss_without_block_marks_identified_unidentified() -> None:
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict()},
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200
@@ -872,7 +1117,8 @@ def test_identify_miss_without_block_marks_identified_unidentified() -> None:
     assert r.json()["metadata_json"]["flags"]["unidentified"] is True
 
 
-def test_identify_timeout_records_diagnostic(job_log: LineCapture) -> None:
+@pytest.mark.parametrize(("disc_type", "status"), [("dvd", "awaiting_review"), ("cd", "awaiting_user_id")])
+def test_identify_timeout_records_diagnostic(job_log: LineCapture, disc_type: str, status: str) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -880,11 +1126,11 @@ def test_identify_timeout_records_diagnostic(job_log: LineCapture) -> None:
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict()},
+            json={"drive_id": "drv_x", "scan_result": _scan_dict(disc_type)},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200
-    assert r.json()["status"] == "awaiting_user_id"
+    assert r.json()["status"] == status
     assert r.json()["metadata_json"]["flags"]["dispatch_timeout"] is True
     [timeout] = job_log.lines(logger_prefix="arm_backend.identify_flow", level="info")
     assert timeout["msg"] == "identify dispatch_timeout"
@@ -911,7 +1157,7 @@ def test_identify_miss_stores_the_attempts() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
     out = _identify(_make_app(db, dispatcher=_Dispatcher(None, attempts=[_MISS])))
-    assert out["status"] == "awaiting_user_id"
+    assert out["status"] == "awaiting_review"
     assert out["metadata_json"]["identify_attempts"] == [_MISS]
 
 
@@ -1127,10 +1373,51 @@ def test_identify_without_hold_then_rip_start_schedules_episode_stage() -> None:
         assert db.rows.get("tracks", []) == []
         db.rows["jobs"][0].resumed_from_crash = False
         new = [_track("trk_new", status=TrackStatus.QUEUED, job_id=job_id)]
-        with _patch_select_tracks(new):
+        with _patch_rip_selection(new):
             r2 = client.post(f"/api/ripper/jobs/{job_id}/rip-start", headers=_OWNER_HEADERS)
     assert r2.status_code == 200
     assert stage_runner.scheduled == [job_id, job_id]
+
+
+def test_rip_start_of_a_straight_auto_rip_miss_announces_the_rip_and_schedules_the_stage() -> None:
+    """A miss that rips straight away already has its tracks from identify,
+    yet rip-start still emits rip.started (once) and schedules the stage."""
+    db = _miss_db(block_on_miss=False, hold_for_review=False, miss_media_type=MissMediaType.TV)
+    hub = _Hub()
+    app = _make_app(db, dispatcher=_Dispatcher(None), hub=hub)
+    stage_runner = _StageRunner()
+    app.state.episode_stage = stage_runner
+    out = _identify(app, _four_title_scan())
+    assert out["status"] == "identified"
+    db.rows["jobs"][0].resumed_from_crash = False
+    for track in db.rows["tracks"]:  # the column defaults a real insert applies
+        track.status, track.attempts = TrackStatus.QUEUED, 0
+    with TestClient(app) as client:
+        r = client.post(f"/api/ripper/jobs/{out['id']}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert db.rows["jobs"][0].status == JobStatus.RIPPING
+    assert [e["event_type"] for e in hub.events].count("rip.started") == 1
+    assert stage_runner.scheduled == [out["id"], out["id"]]
+
+
+def test_rip_start_after_the_operators_start_announces_nothing_more() -> None:
+    """The operator's Start moved the job to RIPPING and emitted rip.started;
+    the ripper's rip-start that follows adds no second one."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    job = _job(status=JobStatus.RIPPING)
+    job.media_type = MediaType.TV
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    hub = _Hub()
+    app = _make_app(db, hub=hub)
+    stage_runner = _StageRunner()
+    app.state.episode_stage = stage_runner
+    with TestClient(app) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert "rip.started" not in [e["event_type"] for e in hub.events]
+    assert stage_runner.scheduled == []
 
 
 def test_rip_start_movie_does_not_schedule_episode_stage() -> None:
@@ -1144,7 +1431,7 @@ def test_rip_start_movie_does_not_schedule_episode_stage() -> None:
     app = _make_app(db)
     stage_runner = _StageRunner()
     app.state.episode_stage = stage_runner
-    with TestClient(app) as client, _patch_select_tracks([_track("trk_new", status=TrackStatus.QUEUED)]):
+    with TestClient(app) as client, _patch_rip_selection([_track("trk_new", status=TrackStatus.QUEUED)]):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert stage_runner.scheduled == []
@@ -1547,6 +1834,20 @@ def test_held_job_paused_flag_from_global() -> None:
     assert r.json()["paused"] is True
 
 
+def test_held_job_blocked_miss_reports_paused() -> None:
+    """A blocked miss waits for the operator with no countdown, so a ripper
+    restart re-parks it instead of abandoning it."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(ripping_paused=False)]
+    meta = {"flags": {"unidentified": True, "blocked_miss": True}}
+    db.rows["jobs"] = [_job("job_01JZXR7K3M5Q8N4VWA0000H03", status=JobStatus.AWAITING_REVIEW, meta=meta)]
+    with TestClient(_make_app(db)) as client:
+        r = client.get("/api/ripper/drives/drv_x/held-job", headers=_SERVICE_AUTH)
+    assert r.status_code == 200
+    assert r.json()["paused"] is True
+
+
 _SUGGESTION = {
     "provider": "tmdb",
     "title": "Iron Man",
@@ -1776,21 +2077,36 @@ def test_rip_start_existing_tracks_transitions_non_ripping() -> None:
     assert db.rows["jobs"][0].started_at is not None
 
 
-def test_rip_start_existing_tracks_preserves_started_at() -> None:
-    """The transition keeps an already-set started_at (covers the started_at-not-
-    None branch) rather than overwriting it."""
+def test_rip_start_countdown_release_keeps_the_unidentified_flag() -> None:
+    """The review countdown releasing a parked miss is not the operator
+    matching it: the flag stays, so auto-apply still waits after the rip."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
-    job = _job(status=JobStatus.AWAITING_REVIEW)
-    stamped = datetime(2026, 1, 1, tzinfo=timezone.utc)
-    job.started_at = stamped
-    db.rows["jobs"] = [job]
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW, meta={"flags": {"unidentified": True}})]
     db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
     with TestClient(_make_app(db)) as client:
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert db.rows["jobs"][0].status == JobStatus.RIPPING
-    assert db.rows["jobs"][0].started_at == stamped  # preserved, not overwritten
+    assert flag_is_set(db.rows["jobs"][0].metadata_json, "unidentified")
+
+
+def test_rip_start_existing_tracks_restamps_started_at() -> None:
+    """A ripper starting a rip on a RIPPING job (a restarted ripper re-acquiring
+    it) stamps started_at with the new attempt's start."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    job = _job(status=JobStatus.RIPPING)
+    earlier = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    job.started_at = earlier
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.IN_PROGRESS)]
+    with TestClient(_make_app(db)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert db.rows["jobs"][0].status == JobStatus.RIPPING
+    started = db.rows["jobs"][0].started_at
+    assert started is not None and started > earlier
 
 
 def test_rip_start_awaiting_review_no_tracks_selects_and_rips() -> None:
@@ -1805,7 +2121,7 @@ def test_rip_start_awaiting_review_no_tracks_selects_and_rips() -> None:
     db.rows["tracks"] = []
     db.rows["rip_presets"] = [_movie_preset()]
     new = [_track("trk_new", status=TrackStatus.QUEUED)]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert [t["id"] for t in r.json()["tracks"]] == ["trk_new"]
@@ -1868,7 +2184,7 @@ def test_rip_start_zero_tracks_422() -> None:
     db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, meta={"scan_result": _scan_dict()})]
     db.rows["tracks"] = []
     db.rows["rip_presets"] = [_movie_preset()]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks([]):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection([]):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 422
     assert "zero tracks" in r.json()["detail"]
@@ -1883,7 +2199,7 @@ def test_rip_start_success_creates_tracks_and_emits() -> None:
     hub = _Hub()
     app = _make_app(db, hub=hub)
     new = [_track("trk_new", status=TrackStatus.QUEUED)]
-    with TestClient(app) as client, _patch_select_tracks(new):
+    with TestClient(app) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert [t["id"] for t in r.json()["tracks"]] == ["trk_new"]
@@ -1907,7 +2223,7 @@ def test_rip_start_applies_stored_thediscdb_claims_to_new_tracks() -> None:
     db.rows["tracks"] = []
     db.rows["rip_presets"] = [_movie_preset()]
     new = [_track("trk_new", status=TrackStatus.QUEUED, index=1)]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     out_track = r.json()["tracks"][0]
@@ -1917,6 +2233,138 @@ def test_rip_start_applies_stored_thediscdb_claims_to_new_tracks() -> None:
     assert out_track["identity_provenance"]["role"] == "thediscdb"
     stored = db.rows["jobs"][0].metadata_json["identity_claims"]["sources"]
     assert stored["preset"]["tracks"]["1"] == {"selected": True}
+
+
+# --- rip-start stores every video title (MakeMKV output pairing) --------------
+
+
+def _selection_preset(
+    selection: TrackSelection,
+    *,
+    filters: dict[str, Any] | None = None,
+    preset_id: str = "rpr_builtin_movie_archive",
+    media_type: MediaType = MediaType.MOVIE,
+) -> RipPreset:
+    return RipPreset(
+        id=preset_id,
+        name=preset_id,
+        media_type=media_type,
+        is_builtin=True,
+        track_selection=selection,
+        track_filters_json=filters,
+        identification_mode=IdentificationMode.SKIP,
+        output_mode=OutputMode.TRACKS,
+    )
+
+
+def _titled_scan(durations: dict[int, int], disc_type: str = "dvd") -> dict[str, Any]:
+    return {
+        "disc_type": disc_type,
+        "volume_label": "MY_DISC",
+        "titles": [{"index": i, "duration_seconds": d} for i, d in durations.items()],
+        "fingerprints": [],
+        "raw": {},
+    }
+
+
+class _ServerDefaultsSession(FakeSession):
+    """Fills the Track columns Postgres defaults (status, attempts) as rows are added."""
+
+    def add(self, obj: Any) -> None:
+        if isinstance(obj, Track):
+            obj.status = obj.status or TrackStatus.QUEUED
+            obj.attempts = obj.attempts or 0
+        super().add(obj)
+
+
+def _rip_start_with(
+    preset: RipPreset, scan: dict[str, Any], *, disc_type: DiscType = DiscType.DVD
+) -> tuple[Any, FakeSession, _Hub]:
+    db = _ServerDefaultsSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, disc_type=disc_type, meta={"scan_result": scan})]
+    db.rows["tracks"] = []
+    db.rows["rip_presets"] = [preset]
+    hub = _Hub()
+    with TestClient(_make_app(db, hub=hub)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    return r, db, hub
+
+
+def _excluded_by_index(tracks: list[Track]) -> dict[int, bool]:
+    return {t.index: t.excluded for t in tracks}
+
+
+def _response_excluded_by_index(r: Any) -> dict[int, bool]:
+    return {t["index"]: t["excluded"] for t in r.json()["tracks"]}
+
+
+def _rip_started_count(hub: _Hub) -> int:
+    return next(e["payload"]["track_count"] for e in hub.events if e["event_type"] == "rip.started")
+
+
+def test_rip_start_main_feature_stores_every_dvd_title_with_the_rest_excluded(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    preset = _selection_preset(TrackSelection.MAIN_FEATURE)
+    with caplog.at_level(logging.DEBUG, logger=ripper_router.logger.name):
+        r, db, hub = _rip_start_with(preset, _titled_scan({1: 600, 2: 300, 3: 7200}))
+    assert r.status_code == 200, r.text
+    assert _excluded_by_index(db.rows["tracks"]) == {1: True, 2: True, 3: False}
+    assert _response_excluded_by_index(r) == {1: True, 2: True, 3: False}
+    assert _rip_started_count(hub) == 1
+    assert any("tracks=1" in rec.getMessage() for rec in caplog.records if "rip-start" in rec.getMessage())
+
+
+def test_rip_start_custom_preset_keeps_the_titles_around_a_dropped_long_one() -> None:
+    preset = _selection_preset(TrackSelection.CUSTOM, filters={"title_indices_exclude": [2]})
+    r, db, hub = _rip_start_with(preset, _titled_scan({1: 3000, 2: 4000, 3: 5000}))
+    assert r.status_code == 200, r.text
+    assert _excluded_by_index(db.rows["tracks"]) == {1: False, 2: True, 3: False}
+    assert len(r.json()["tracks"]) == 3
+    assert _rip_started_count(hub) == 2
+
+
+def test_rip_start_video_preset_keeping_nothing_is_still_422() -> None:
+    preset = _selection_preset(TrackSelection.CUSTOM, filters={"title_indices": [99]})
+    r, db, _hub = _rip_start_with(preset, _titled_scan({1: 3000, 2: 4000}))
+    assert r.status_code == 422
+    assert r.json()["detail"] == "track selection produced zero tracks"
+    assert db.rows["tracks"] == []
+
+
+def test_rip_start_cd_custom_selection_stores_only_the_selected_tracks() -> None:
+    preset = _selection_preset(
+        TrackSelection.CUSTOM,
+        filters={"title_indices": [1, 3]},
+        preset_id="rpr_builtin_music_standard",
+        media_type=MediaType.MUSIC,
+    )
+    r, db, hub = _rip_start_with(preset, _titled_scan({1: 200, 2: 210, 3: 220}, "cd"), disc_type=DiscType.CD)
+    assert r.status_code == 200, r.text
+    assert _excluded_by_index(db.rows["tracks"]) == {1: False, 3: False}
+    assert _rip_started_count(hub) == 2
+
+
+def test_rip_start_checks_only_the_kept_tracks_for_a_tv_candidate(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[int]] = []
+
+    def _record(_job: Any, tracks: Any) -> bool:
+        seen.append(sorted(t.index for t in tracks))
+        return False
+
+    monkeypatch.setattr(ripper_router, "is_tv_candidate", _record)
+    db = _ServerDefaultsSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, meta={"scan_result": _titled_scan({1: 600, 2: 300, 3: 7200})})]
+    db.rows["tracks"] = []
+    db.rows["rip_presets"] = [_selection_preset(TrackSelection.MAIN_FEATURE)]
+    app = _make_app(db)
+    app.state.episode_stage = _StageRunner()
+    with TestClient(app) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert seen == [[3]]
 
 
 # --- /resume (no-default-preset branch; happy path is in test_ripper_resume) --
@@ -1994,9 +2442,34 @@ def test_update_track_failed_without_last_error() -> None:
     assert r.json()["status"] == "failed"
 
 
-def test_update_track_bad_to_done_409() -> None:
+def test_update_track_queued_to_done_accepted_for_ripping_job() -> None:
+    """A track the backend reset to queued (restart recovery) while its ripper
+    kept ripping: the ripper's done report is accepted, not 409."""
+    db = FakeSession()
+    hub = _Hub()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED), hub=hub)
+    body = {"status": "done", "output_path": "/m/a.mkv", "size_bytes": 99}
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json=body, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["status"] == "done"
+    assert r.json()["output_path"] == "/m/a.mkv"
+    assert any(e["event_type"] == "track.completed" for e in hub.events)
+
+
+def test_update_track_queued_to_done_409_when_job_not_ripping() -> None:
     db = FakeSession()
     app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPED)]
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 409
+    assert "queued -> done" in r.json()["detail"]
+
+
+def test_update_track_done_to_done_409() -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.DONE))
     with TestClient(app) as client:
         r = client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
     assert r.status_code == 409
@@ -2070,9 +2543,18 @@ def test_update_track_in_progress_logs_no_track_event(job_log: LineCapture) -> N
     assert job_log.lines(event="track.failed") == []
 
 
-def test_update_track_bad_to_failed_409() -> None:
+def test_update_track_queued_to_failed_accepted_for_ripping_job() -> None:
     db = FakeSession()
     app = _track_app(db, _track("trk_1", status=TrackStatus.QUEUED))
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json={"status": "failed"}, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["status"] == "failed"
+
+
+def test_update_track_done_to_failed_409() -> None:
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.DONE))
     with TestClient(app) as client:
         r = client.patch("/api/ripper/tracks/trk_1", json={"status": "failed"}, headers=_OWNER_HEADERS)
     assert r.status_code == 409
@@ -2196,22 +2678,37 @@ def test_rip_complete_zero_tracks_failed(monkeypatch: pytest.MonkeyPatch) -> Non
     assert r.json()["status"] == "failed"
 
 
+def test_rip_complete_ignores_an_excluded_track_in_the_outcome_and_totals(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    dropped = _track("t1", status=TrackStatus.FAILED, index=1)
+    dropped.excluded = True
+    db.rows["tracks"] = [dropped, _track("t3", status=TrackStatus.DONE, index=3)]
+    hub = _Hub()
+    r = _rip_complete(db, hub, monkeypatch)
+    assert r.status_code == 200
+    assert r.json()["status"] == "ripped"
+    payload = next(e["payload"] for e in hub.events if e["event_type"] == "rip.completed")
+    assert (payload["tracks_done"], payload["tracks_failed"], payload["tracks_total"]) == (1, 0, 1)
+
+
 # --- helpers -----------------------------------------------------------------
 
 
-class _patch_select_tracks:
-    """Context manager swapping ripper_router.select_tracks for a fixed list."""
+class _patch_rip_selection:
+    """Context manager swapping ripper_router.select_rip_tracks for a fixed list."""
 
     def __init__(self, tracks: list[Track]) -> None:
         self._tracks = tracks
         self._orig: Any = None
 
     def __enter__(self) -> None:
-        self._orig = ripper_router.select_tracks
-        ripper_router.select_tracks = lambda *_a, **_k: self._tracks  # type: ignore[assignment]
+        self._orig = ripper_router.select_rip_tracks
+        ripper_router.select_rip_tracks = lambda *_a, **_k: self._tracks  # type: ignore[assignment]
 
     def __exit__(self, *_exc: Any) -> None:
-        ripper_router.select_tracks = self._orig  # type: ignore[assignment]
+        ripper_router.select_rip_tracks = self._orig  # type: ignore[assignment]
 
 
 # --- dedupe / reuse (identify wires find_reusable_job_for_disc) ------
@@ -2681,7 +3178,7 @@ def test_rip_start_uses_pending_session_rip_preset() -> None:
     db.rows["sessions"] = [_session_row()]
     db.rows["rip_presets"] = [_movie_preset(), _movie_preset("rpr_session")]
     new = [_track("trk_new", status=TrackStatus.QUEUED)]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200, r.text
     assert r.json()["rip_preset_id"] == "rpr_session"
@@ -2716,7 +3213,7 @@ def test_rip_start_resolves_routed_session_exactly_once() -> None:
 
     rip_preset_resolution.resolve_routed_session_id = _counting  # type: ignore[assignment]
     try:
-        with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+        with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
             r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     finally:
         rip_preset_resolution.resolve_routed_session_id = orig  # type: ignore[assignment]
@@ -2739,7 +3236,7 @@ def test_rip_start_uses_drive_default_session_preset_without_auto_flag() -> None
     db.rows["sessions"] = [_session_row()]
     db.rows["rip_presets"] = [_movie_preset(), _movie_preset("rpr_session")]
     new = [_track("trk_new", status=TrackStatus.QUEUED)]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200, r.text
     assert r.json()["rip_preset_id"] == "rpr_session"
@@ -2758,7 +3255,7 @@ def test_rip_start_falls_back_when_routed_session_row_missing() -> None:
     db.rows["sessions"] = []
     db.rows["rip_presets"] = [_movie_preset()]
     new = [_track("trk_new", status=TrackStatus.QUEUED)]
-    with TestClient(_make_app(db)) as client, _patch_select_tracks(new):
+    with TestClient(_make_app(db)) as client, _patch_rip_selection(new):
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200, r.text
     assert r.json()["rip_preset_id"] == "rpr_builtin_movie_archive"
@@ -2783,18 +3280,83 @@ def test_rip_start_routed_session_preset_not_seeded_500() -> None:
     assert "not seeded" in r.json()["detail"]
 
 
-# --- rip-complete parks unidentified placeholder rips -----------------
+# --- rip-complete of unidentified rips ----------------------------------
 
 
-def test_rip_complete_unidentified_parks_awaiting_identify(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A placeholder rip (identify missed, block_on_miss=false) that ripped
+def test_rip_complete_unidentified_video_rip_finishes_ripped_and_drains(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unidentified DVD rip finishes plain ripped and runs after_rip: the
+    operator's parked application fans out (named from the disc title)."""
+    from arm_backend import config as bcfg
+
+    bcfg.settings.MEDIA_ROOT = str(tmp_path)
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"flags": {"unidentified": True}})]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    _seed_parked_session(db)
+    hub = _Hub()
+    r = _rip_complete(db, hub, monkeypatch)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ripped"
+    assert any(e["event_type"] == "rip.completed" for e in hub.events)
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+    assert len(db.rows["transcode_tasks"]) == 1
+
+
+def test_rip_complete_unidentified_video_rip_runs_auto_apply(monkeypatch: pytest.MonkeyPatch) -> None:
+    """after_rip reaches the auto-apply hook for an unidentified video rip;
+    whether it queues anything is auto_apply_allowed's call."""
+    from arm_backend import session_drain as session_drain_mod
+
+    calls: list[str] = []
+
+    async def _record(_db: Any, job: Any, _hub: Any) -> None:
+        calls.append(job.id)
+
+    monkeypatch.setattr(session_drain_mod, "maybe_auto_apply_session", _record)
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"flags": {"unidentified": True}})]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
+    with TestClient(_make_app(db, hub=_Hub())) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-complete", json={}, headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert calls == ["job_01JZXR7K3M5Q8N4VWA00000001"]
+
+
+def test_rip_complete_unidentified_video_rip_with_an_excluded_failure_runs_after_rip(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """An unidentified DVD rip whose only failure is a title the preset excluded
+    finishes RIPPED (excluded titles do not count) and runs after_rip, queuing
+    the parked application."""
+    from arm_backend import config as bcfg
+
+    bcfg.settings.MEDIA_ROOT = str(tmp_path)
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"flags": {"unidentified": True}})]
+    db.rows["drives"] = [_drive()]
+    failed_track = _track("t2", status=TrackStatus.FAILED, index=2)
+    failed_track.excluded = True
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE, index=1), failed_track]
+    _seed_parked_session(db)
+    r = _rip_complete(db, _Hub(), monkeypatch)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "ripped"
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+
+
+def test_rip_complete_unidentified_cd_parks_awaiting_identify(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A CD placeholder rip (identify missed, block_on_miss=false) that ripped
     clean parks at ripped_awaiting_identify: transcode is gated on identity,
     so neither the parked application nor auto-apply may fire yet."""
     from arm_backend import config as bcfg
 
     bcfg.settings.MEDIA_ROOT = str(tmp_path)
     db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"unidentified": True})]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.CD, meta={"unidentified": True})]
     db.rows["drives"] = [_drive()]
     db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
     _seed_parked_session(db)
@@ -2808,7 +3370,7 @@ def test_rip_complete_unidentified_parks_awaiting_identify(monkeypatch: pytest.M
     assert db.rows["transcode_tasks"] == []
 
 
-def test_rip_complete_partial_unidentified_stays_ripped_partial(
+def test_rip_complete_partial_unidentified_cd_stays_ripped_partial(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Partiality wins over the placeholder flag: the enum has no
@@ -2818,7 +3380,7 @@ def test_rip_complete_partial_unidentified_stays_ripped_partial(
 
     bcfg.settings.MEDIA_ROOT = str(tmp_path)
     db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"unidentified": True})]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.CD, meta={"unidentified": True})]
     db.rows["drives"] = [_drive()]
     db.rows["tracks"] = [
         _track("t1", status=TrackStatus.DONE, index=1),
@@ -2829,7 +3391,7 @@ def test_rip_complete_partial_unidentified_stays_ripped_partial(
     assert r.json()["status"] == "ripped_partial"
 
 
-def test_rip_complete_partial_unidentified_does_not_run_after_rip(
+def test_rip_complete_partial_unidentified_cd_does_not_run_after_rip(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """A RIPPED_PARTIAL placeholder (identify missed,
@@ -2844,17 +3406,11 @@ def test_rip_complete_partial_unidentified_does_not_run_after_rip(
 
     bcfg.settings.MEDIA_ROOT = str(tmp_path)
     db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"unidentified": True})]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.CD, meta={"unidentified": True})]
     db.rows["drives"] = [_drive()]
-    failed_track = _track("t2", status=TrackStatus.FAILED, index=2)
-    # Excluded from transcode-output resolution (compute_outputs skips
-    # excluded tracks) so it can't collide on output_path with t1's -- the
-    # movie template doesn't key on track index, only the failed COUNT
-    # matters for RIPPED_PARTIAL here, not which tracks fan out.
-    failed_track.excluded = True
     db.rows["tracks"] = [
         _track("t1", status=TrackStatus.DONE, index=1),
-        failed_track,
+        _track("t2", status=TrackStatus.FAILED, index=2),
     ]
     _seed_parked_session(db)
     hub = _Hub()
@@ -2899,14 +3455,14 @@ def test_identify_tv_kind_sets_media_type_tv() -> None:
     assert db.rows["jobs"][0].media_type == MediaType.TV
 
 
-def test_identify_miss_leaves_media_type_unset() -> None:
-    """An identify miss knows nothing about the kind; the column stays None
+def test_identify_cd_miss_leaves_media_type_unset() -> None:
+    """A missed CD knows nothing about the kind; the column stays None
     for resolve to fill."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     app = _make_app(db, dispatcher=_Dispatcher(None))
-    body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
+    body = {"drive_id": "drv_x", "scan_result": _scan_dict("cd")}
     with TestClient(app) as client:
         r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
     assert r.status_code == 200
@@ -3179,10 +3735,10 @@ def test_identify_reuse_records_no_new_hint_claims() -> None:
     assert "identity_claims" not in (existing.metadata_json or {})
 
 
-def test_identify_awaiting_user_id_still_applies_label_hints() -> None:
+def test_identify_blocked_miss_still_applies_label_hints() -> None:
     """A total identify miss with block_on_miss on still runs disc hints and
     resolve_job: the label-derived season/disc land on the job even though
-    the job parks at AWAITING_USER_ID for the operator to pick a title."""
+    the job parks in review for the operator to identify."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -3193,7 +3749,7 @@ def test_identify_awaiting_user_id_still_applies_label_hints() -> None:
     with TestClient(app) as client:
         r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
     assert r.status_code == 200
-    assert r.json()["status"] == "awaiting_user_id"
+    assert r.json()["status"] == "awaiting_review"
     job = db.rows["jobs"][0]
     assert job.season == 2
     assert job.disc_number == 3
@@ -3549,6 +4105,26 @@ def test_get_config_resolves_per_drive_mode(mode: str | None, global_value: bool
     assert r.json()["auto_rip_on_insert"] is expected
 
 
+@pytest.mark.parametrize(("override", "expected"), [(None, 300), (900, 900)])
+def test_get_config_resolves_the_drive_scan_timeout(override: int | None, expected: int) -> None:
+    """#325: the drive's scan timeout override, else the default the scan always used."""
+    db = FakeSession()
+    db.rows["config"] = [_config()]
+    db.rows["drives"] = [Drive(id="drv_1", hostname="h", device_path="/dev/sr0", prescan_timeout=override)]
+    with TestClient(_make_app(db)) as client:
+        r = client.get("/api/ripper/config", params={"drive_id": "drv_1"}, headers=_SERVICE_AUTH)
+    assert r.status_code == 200
+    assert r.json()["scan_timeout_seconds"] == expected
+
+
+def test_get_config_scan_timeout_without_a_drive_is_the_default() -> None:
+    db = FakeSession()
+    db.rows["config"] = [_config()]
+    with TestClient(_make_app(db)) as client:
+        r = client.get("/api/ripper/config", params={"drive_id": "nope"}, headers=_SERVICE_AUTH)
+    assert r.json()["scan_timeout_seconds"] == 300
+
+
 def test_get_config_unknown_drive_falls_back_to_global() -> None:
     db = FakeSession()
     cfg = _config()
@@ -3826,21 +4402,21 @@ def test_identify_miss_title_uses_the_bdmt_hint_but_not_the_label_hint() -> None
             r = client.post(
                 "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH
             )
-        assert r.status_code == 200 and r.json()["status"] == "awaiting_user_id"
+        assert r.status_code == 200 and r.json()["status"] == "awaiting_review"
         return str(r.json()["title"])
 
     bd = _scan_dict("bluray")
     bd["volume_label"] = "THE_OFFICE_S1_D2"
     bd["bd_meta"] = {"name": "The Office: Season One"}
     assert _miss(bd) == "The Office: Season One"  # the disc's name as written
-    assert _miss(bd, disc_hint_sources=["label"]) == "THE_OFFICE_S1_D2"  # bd_title off: gate
+    assert _miss(bd, disc_hint_sources=["label"]) == "THE OFFICE S1 D2"  # bd_title off: gate
     dvd = _scan_dict()
     dvd["volume_label"] = "THE_OFFICE_S1_D2"
-    assert _miss(dvd) == "THE_OFFICE_S1_D2"
+    assert _miss(dvd) == "THE OFFICE S1 D2"
 
 
 def test_identify_miss_title_prefers_release_then_label() -> None:
-    """Miss title: TheDiscDB release title → raw label (with every hint off)."""
+    """Miss title: TheDiscDB release title → cleaned label (with every hint off)."""
     # 1. Release title beats the raw label when every lookup misses.
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -3866,9 +4442,9 @@ def test_identify_miss_title_prefers_release_then_label() -> None:
             json={"drive_id": "drv_x", "scan_result": _scan_dict_with_hash()},
             headers=_SERVICE_AUTH,
         )
-    assert r.status_code == 200 and r.json()["status"] == "awaiting_user_id"
+    assert r.status_code == 200 and r.json()["status"] == "awaiting_review"
     assert r.json()["title"] == "Round Midnight"
-    # 2. With every hint off and no match, the raw label is the last resort (review focus 3).
+    # 2. With every hint off and no match, the label is the last resort (review focus 3).
     db2 = FakeSession()
     db2.rows["drives"] = [_drive()]
     db2.rows["config"] = [_config(block_on_miss=True, disc_hint_sources=[])]
@@ -3877,7 +4453,7 @@ def test_identify_miss_title_prefers_release_then_label() -> None:
         r2 = client.post(
             "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
         )
-    assert r2.json()["title"] == "MY_DISC"
+    assert r2.json()["title"] == "MY DISC"
 
 
 # --- identify: auto-apply switches off -----------------------------------------
@@ -4044,6 +4620,54 @@ def test_identify_single_fuzzy_cd_hit_is_applied_with_music_auto_apply_on() -> N
     assert out["metadata_json"].get("identity_suggestion") is None
 
 
+# --- rip-start carries the scan's minimum title length (#647) ---------------
+
+
+def _floor_of(db: FakeSession, endpoint: str = "rip-start") -> Any:
+    with TestClient(_make_app(db)) as client:
+        r = client.post(f"/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/{endpoint}", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    return r.json()["min_title_length_seconds"]
+
+
+def test_rip_start_returns_the_minimum_the_scan_listed_titles_with() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    db.rows["config"][0].min_title_length_seconds = 300
+    scan = {**_scan_dict(), "min_title_length_seconds": 60}
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"scan_result": scan})]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    assert _floor_of(db) == 60
+
+
+def test_rip_start_falls_back_to_the_configured_minimum_for_an_older_scan() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config()]
+    db.rows["config"][0].min_title_length_seconds = 90
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"scan_result": _scan_dict()})]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    assert _floor_of(db) == 90
+
+
+def test_rip_start_without_a_config_row_uses_the_env_seed() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    assert _floor_of(db) == 120
+
+
+def test_resume_returns_the_minimum_the_scan_listed_titles_with() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    scan = {**_scan_dict(), "min_title_length_seconds": 45}
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, meta={"scan_result": scan})]
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED)]
+    assert _floor_of(db, "resume") == 45
+
+
 # --- job log context ----------------------------------------------------------
 
 _JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
@@ -4119,7 +4743,7 @@ def test_identify_miss_emits_missed_with_the_attempt_reason(job_log: LineCapture
     ]
     with TestClient(_make_app(db, dispatcher=_Dispatcher(None, attempts=attempts))) as c:
         r = c.post(
-            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")}, headers=_SERVICE_AUTH
         )
     assert r.json()["status"] == "awaiting_user_id"
     [missed] = job_log.lines(event="identify.missed")
@@ -4162,7 +4786,7 @@ def test_rip_start_logs_in_the_jobs_context(job_log: LineCapture) -> None:
     db.rows["rip_presets"] = [_movie_preset()]
     hub = _LoggingHub()
     with TestClient(_make_app(db, hub=hub)) as client:
-        with _patch_select_tracks([_track("trk_new", status=TrackStatus.QUEUED)]):
+        with _patch_rip_selection([_track("trk_new", status=TrackStatus.QUEUED)]):
             r = client.post(f"/api/ripper/jobs/{_JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert any(e["event_type"] == "rip.started" for e in hub.events)
@@ -4214,7 +4838,7 @@ def test_identify_flow_warnings_carry_the_new_jobs_context(job_log: LineCapture)
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    body = {"drive_id": "drv_x", "scan_result": _scan_dict(), "pending_session_id": "ses_gone"}
+    body = {"drive_id": "drv_x", "scan_result": _scan_dict("cd"), "pending_session_id": "ses_gone"}
     with TestClient(_make_app(db, dispatcher=_Dispatcher(None))) as client:
         r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
     [warning] = job_log.lines(logger_prefix="arm_backend.identify_flow", level="warning")
@@ -4251,7 +4875,7 @@ def test_rip_start_leaves_the_info_line_to_the_rippers_rip_started(job_log: Line
     db.rows["tracks"] = []
     db.rows["rip_presets"] = [_movie_preset()]
     with TestClient(_make_app(db, hub=_LoggingHub())) as client:
-        with _patch_select_tracks([_track("trk_new", status=TrackStatus.QUEUED)]):
+        with _patch_rip_selection([_track("trk_new", status=TrackStatus.QUEUED)]):
             r = client.post(f"/api/ripper/jobs/{_JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200
     assert not [

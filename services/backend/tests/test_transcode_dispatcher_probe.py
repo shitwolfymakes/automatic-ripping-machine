@@ -606,7 +606,7 @@ async def test_spawn_failures_count_toward_max_attempts() -> None:
     assert task.status == TranscodeTaskStatus.QUEUED and task.attempts == 1
     await d.spawn_pending(db)
     assert task.status == TranscodeTaskStatus.FAILED
-    assert task.last_error == "transcode container could not start (attempts=2): RuntimeError: invalid mount config"
+    assert task.last_error == "transcode container could not start: RuntimeError: invalid mount config (attempts=2)"
 
 
 async def test_commit_failure_after_a_started_spawn_is_not_an_attempt() -> None:
@@ -888,3 +888,24 @@ async def test_an_error_counting_a_failed_spawn_does_not_abort_the_tick(caplog) 
     assert await d.spawn_pending(db) == 0
     assert "could not count the failed spawn task_id=txt_1" in caplog.text
     assert db.call_log.count("rollback") == 2  # the spawn failure, then the count failure
+
+
+async def test_counting_an_attempt_below_the_limit_keeps_the_task_queued() -> None:
+    db = _one_encode_task_db(attempts=1)
+    task = db.rows["transcode_tasks"][0]
+    d = _disp(db, ARM_TRANSCODE_MAX_ATTEMPTS=3)
+
+    await d._count_attempt(db, task, "did not run")
+
+    assert (task.status, task.attempts, task.last_error) == (TranscodeTaskStatus.QUEUED, 2, None)
+    assert db.committed == 1
+
+
+async def test_counting_the_last_attempt_fails_the_task_with_the_reason() -> None:
+    db = _one_encode_task_db(attempts=2)
+    task = db.rows["transcode_tasks"][0]
+    d = _disp(db, ARM_TRANSCODE_MAX_ATTEMPTS=3)
+
+    await d._count_attempt(db, task, "did not run")
+
+    assert (task.status, task.attempts, task.last_error) == (TranscodeTaskStatus.FAILED, 3, "did not run (attempts=3)")

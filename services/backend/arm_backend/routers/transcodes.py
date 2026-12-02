@@ -10,8 +10,6 @@ removes the row immediately.
 """
 
 import asyncio
-import io
-import zipfile
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
@@ -24,7 +22,7 @@ from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
-from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice
+from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
 from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
@@ -39,6 +37,13 @@ def _transcode_log_path(task_id: str) -> Path:
     # transcode_dispatcher._spawn_container). LOG_DIR is read at call time so
     # tests can monkeypatch it.
     return LOG_DIR / f"arm-transcode-{task_id[-12:]}.log"
+
+
+def _zip_transcode_log(path: Path) -> bytes | None:
+    """The task's log as an in-memory zip of one entry, or None when there is no log file. Blocking."""
+    if not path.is_file():
+        return None
+    return zip_entries([(path.name, file_log_slice(path))])
 
 
 async def _require_task(db: AsyncSession, task_id: str) -> TranscodeTask:
@@ -181,14 +186,11 @@ async def download_transcode_log_zip(
     db: AsyncSession = Depends(get_session),
 ) -> Response:
     await _require_task(db, task_id)
-    path = _transcode_log_path(task_id)
-    if not path.is_file():
+    # /logs is often a network share: the stat, the read and the zip run in a
+    # worker thread so a slow share never stalls the event loop.
+    body = await asyncio.to_thread(_zip_transcode_log, _transcode_log_path(task_id))
+    if body is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"no transcoder log for task {task_id}")
-    lines = file_log_slice(path)
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-        zf.writestr(path.name, "".join(lines))
-    body = buf.getvalue()
     return Response(
         content=body,
         media_type="application/zip",

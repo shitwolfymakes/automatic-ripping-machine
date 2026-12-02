@@ -1,6 +1,8 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
+from collections.abc import Collection
 from datetime import UTC, datetime
+from itertools import chain
 from pathlib import Path
 from typing import Literal
 
@@ -8,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
+from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -18,7 +21,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES
+from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from arm_common.schemas import (
     DiscFingerprintView,
@@ -34,6 +37,10 @@ from arm_common.schemas.job_metadata import previously_ripped_job_id
 
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     """Aggregate `tracks` (one job's worth) into a `RipProgressSummary`.
+
+    Progress covers every title the drive reads, excluded ones included:
+    MakeMKV rips them too, so the counts and the current track follow the
+    drive. The rip's outcome (`rip_outcome_counts`) counts kept tracks only.
 
     `current_track_index` is the 1-based ordinal among tracks sorted by
     `Track.index` of the row in `IN_PROGRESS`. The dispatcher transitions
@@ -104,6 +111,7 @@ def _summarize_transcode_progress(
     tasks: list[TranscodeTask],
     *,
     parked_settled: bool = False,
+    gpu_claimed_task_ids: Collection[str] = frozenset(),
 ) -> TranscodeProgressSummary | None:
     """Roll a job's session_applications (+ their tasks) into one job-level
     transcode state. Returns None when no session has been applied.
@@ -116,6 +124,9 @@ def _summarize_transcode_progress(
     application with no tasks is then not in flight, only parked (its reason
     is shown through `parked_session_ids`), so it is left out of the rollup;
     otherwise a ripped job would read "Transcoding 0/0" forever.
+
+    `gpu_claimed_task_ids`: the tasks a GPU row is claimed by, which
+    `tasks_active` needs to tell a spawned queued task from a held one.
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
@@ -135,6 +146,9 @@ def _summarize_transcode_progress(
     tasks_total = len(tasks)
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
+    tasks_active = sum(
+        1 for t in tasks if transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in gpu_claimed_task_ids)
+    )
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
     state: Literal["transcoding", "done", "done_partial", "failed"]
@@ -154,6 +168,7 @@ def _summarize_transcode_progress(
         tasks_done=tasks_done,
         tasks_failed=tasks_failed,
         percent=round(percent, 1),
+        tasks_active=tasks_active,
     )
 
 
@@ -182,49 +197,12 @@ async def _tracks_for_ripping(session: AsyncSession, jobs: list[Job]) -> dict[st
     return tracks_by_job
 
 
-async def _apps_and_tasks_for(
-    session: AsyncSession, job_ids: list[str]
-) -> tuple[dict[str, list[SessionApplication]], dict[str, list[TranscodeTask]]]:
-    """The session applications and transcode tasks of the given jobs, grouped by job id."""
-    # Batched session_application + transcode_task lookup keyed on ALL job ids
-    # in the page (any job can have a session, not just ripping jobs).
-    sas_by_job: dict[str, list[SessionApplication]] = {}
-    transcode_tasks_by_job: dict[str, list[TranscodeTask]] = {}
-    if job_ids:
-        sa_rows = (
-            (await session.execute(select(SessionApplication).where(col(SessionApplication.job_id).in_(job_ids))))
-            .scalars()
-            .all()
-        )
-        sa_id_to_job: dict[str, str] = {}
-        for sa in sa_rows:
-            sas_by_job.setdefault(sa.job_id, []).append(sa)
-            sa_id_to_job[sa.id] = sa.job_id
-        if sa_id_to_job:
-            task_rows = (
-                (
-                    await session.execute(
-                        select(TranscodeTask).where(
-                            col(TranscodeTask.session_application_id).in_(list(sa_id_to_job.keys()))
-                        )
-                    )
-                )
-                .scalars()
-                .all()
-            )
-            for t in task_rows:
-                # The task query filters on sa_id_to_job's keys, so every
-                # returned task's session_application_id is in the map.
-                owning_job = sa_id_to_job[t.session_application_id]
-                transcode_tasks_by_job.setdefault(owning_job, []).append(t)
-    return sas_by_job, transcode_tasks_by_job
-
-
 async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView]:
     """The JobView of each job, with its rip and transcode progress filled in."""
     tracks_by_job = await _tracks_for_ripping(session, jobs)
     job_ids = [j.id for j in jobs]
-    sas_by_job, transcode_tasks_by_job = await _apps_and_tasks_for(session, job_ids)
+    sas_by_job, transcode_tasks_by_job = await apps_and_tasks_for(session, job_ids)
+    gpu_claimed = await gpu_claimed_queued_tasks(session, chain.from_iterable(transcode_tasks_by_job.values()))
 
     views: list[JobView] = []
     for j in jobs:
@@ -232,7 +210,10 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
         if j.status == JobStatus.RIPPING:
             view.rip_progress = _summarize_rip_progress(tracks_by_job.get(j.id, []))
         view.transcode_progress = _summarize_transcode_progress(
-            sas_by_job.get(j.id, []), transcode_tasks_by_job.get(j.id, []), parked_settled=_parked_apps_are_settled(j)
+            sas_by_job.get(j.id, []),
+            transcode_tasks_by_job.get(j.id, []),
+            parked_settled=_parked_apps_are_settled(j),
+            gpu_claimed_task_ids=gpu_claimed,
         )
         view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
         views.append(view)
@@ -279,12 +260,15 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         .scalars()
         .all()
     )
-    sas_by_job, tasks_by_job = await _apps_and_tasks_for(session, [job.id])
+    sas_by_job, tasks_by_job = await apps_and_tasks_for(session, [job.id])
     sas = sas_by_job.get(job.id, [])
     job_tasks = tasks_by_job.get(job.id, [])
     job_view = JobView.model_validate(job)
     job_view.transcode_progress = _summarize_transcode_progress(
-        sas, job_tasks, parked_settled=_parked_apps_are_settled(job)
+        sas,
+        job_tasks,
+        parked_settled=_parked_apps_are_settled(job),
+        gpu_claimed_task_ids=await gpu_claimed_queued_tasks(session, job_tasks),
     )
     job_view.parked_session_ids = _parked_session_ids(sas)
     latest_task = _latest_task_by_track(job_tasks)
