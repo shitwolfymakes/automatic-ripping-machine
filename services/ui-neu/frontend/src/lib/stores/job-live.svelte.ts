@@ -4,15 +4,25 @@
 // job's status changes) and reads `jobLive.get(job.id)`. Every topic is
 // reference-counted, so overlapping surfaces never drop each other's feed.
 //
-// Rip: follows ripper.progress.{job} while a watched job is ripping.
+// Rip: follows ripper.progress.{job} while a watched job is ripping; the same messages also fill
+// each track's own sample (ripTrack).
 // Transcode: follows transcode.progress.{task} for each in-progress task of a
 // watched job (found from the dashboard store's active_transcodes rows) and for
 // every task passed to followTask.
+// Staging: follows staging.progress.{track} for each track passed to followStage.
 import { untrack } from 'svelte';
 import { wsClient } from '$lib/api/ws';
 import { dashboard } from '$lib/stores/dashboard';
 import type { JobView, TranscodeTaskView } from '$lib/types/api.gen';
-import { createRipFeed, estimateEtaSeconds, transcodeSample, type LiveSample } from '$lib/live/feeds';
+import { shownPct, type PctHighWater } from '$lib/jobs/high-water';
+import {
+	createRipFeed,
+	estimateEtaSeconds,
+	ripTrackSample,
+	stageSample,
+	transcodeSample,
+	type LiveSample
+} from '$lib/live/feeds';
 
 export interface TaskLive extends LiveSample {
 	taskId: string;
@@ -82,6 +92,19 @@ function mergeTask(
 export class JobLiveStore {
 	#rip = $state<Record<string, LiveSample>>({});
 	#samples = $state<Record<string, LiveSample>>({});
+	/**
+	 * track id -> last staging sample, kept past an unfollow so a remount draws it at once. It carries
+	 * its attempt, so a later attempt never draws it. Like the high-water below it goes with the job's
+	 * last unwatch: a row that leaves the page (staged, released) can't be told from a remount, and the
+	 * entries are bounded by the tracks of the watched jobs.
+	 */
+	#stages = $state<Record<string, LiveSample>>({});
+	/** track id -> highest stage percent drawn in its current attempt, with the job that shows it */
+	#stageHighWater = $state<Record<string, PctHighWater & { jobId: string }>>({});
+	/** track id -> last per-track rip sample, with the job whose rip subscription filled it */
+	#ripTracks = $state<Record<string, { jobId: string; sample: LiveSample }>>({});
+	/** track id -> highest rip percent drawn in its current attempt, with the job that shows it */
+	#ripHighWater = $state<Record<string, PctHighWater & { jobId: string }>>({});
 	#rows = $state<TranscodeTaskView[]>([]);
 
 	#topics = new RefCountedTopics();
@@ -122,6 +145,45 @@ export class JobLiveStore {
 			done = true;
 			untrack(() => this.#releaseTask(taskId));
 		};
+	};
+
+	/** Follow one track's staging copy by id (TrackStageRow); returns the unfollow. */
+	followStage = (trackId: string): (() => void) => {
+		untrack(() => this.#acquireStage(trackId));
+		let done = false;
+		return () => {
+			if (done) return;
+			done = true;
+			untrack(() => this.#releaseStage(trackId));
+		};
+	};
+
+	/** The live staging sample for a track, or null before its first report; reactive. */
+	stage = (trackId: string): LiveSample | null => this.#stages[trackId] ?? null;
+
+	/** The highest stage percent drawn for a track in its current attempt; reactive. */
+	stageHighWater = (trackId: string): PctHighWater | undefined => this.#stageHighWater[trackId];
+
+	/** Raise a track's high-water to what is drawn now (a new attempt starts over); untracked. */
+	noteStagePct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
+		untrack(() => {
+			const next = shownPct(this.#stageHighWater[trackId], attempts, pct);
+			this.#stageHighWater = { ...this.#stageHighWater, [trackId]: { ...next, jobId } };
+		});
+	};
+
+	/** The latest per-track rip sample for a track, or null before its first report; reactive. */
+	ripTrack = (trackId: string): LiveSample | null => this.#ripTracks[trackId]?.sample ?? null;
+
+	/** The highest rip percent drawn for a track in its current attempt; reactive. */
+	ripHighWater = (trackId: string): PctHighWater | undefined => this.#ripHighWater[trackId];
+
+	/** Raise a track's rip high-water to what is drawn now (a new attempt starts over); untracked. */
+	noteRipPct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
+		untrack(() => {
+			const next = shownPct(this.#ripHighWater[trackId], attempts, pct);
+			this.#ripHighWater = { ...this.#ripHighWater, [trackId]: { ...next, jobId } };
+		});
 	};
 
 	/** The live record for a job; reactive. */
@@ -166,10 +228,14 @@ export class JobLiveStore {
 		if (!this.#topics.release(`ripper.progress.${jobId}`)) return;
 		this.#ripFeeds.delete(jobId);
 		this.#rip = Object.fromEntries(Object.entries(this.#rip).filter(([id]) => id !== jobId));
+		this.#ripTracks = Object.fromEntries(Object.entries(this.#ripTracks).filter(([, t]) => t.jobId !== jobId));
+		this.#ripHighWater = Object.fromEntries(Object.entries(this.#ripHighWater).filter(([, m]) => m.jobId !== jobId));
 	}
 
 	#onRip(jobId: string, feed: RipFeed, payload: Payload): void {
 		this.#rip = { ...this.#rip, [jobId]: feed(payload, Date.now()) };
+		const track = ripTrackSample(payload);
+		if (track?.trackId) this.#ripTracks = { ...this.#ripTracks, [track.trackId]: { jobId, sample: track } };
 	}
 
 	#acquireTask(taskId: string): void {
@@ -183,6 +249,16 @@ export class JobLiveStore {
 		this.#samples = Object.fromEntries(Object.entries(this.#samples).filter(([id]) => id !== taskId));
 	}
 
+	#acquireStage(trackId: string): void {
+		this.#topics.acquire(`staging.progress.${trackId}`, (env) => {
+			this.#stages = { ...this.#stages, [trackId]: stageSample(env.payload) };
+		});
+	}
+
+	#releaseStage(trackId: string): void {
+		this.#topics.release(`staging.progress.${trackId}`);
+	}
+
 	#unwatchJob(jobId: string): void {
 		const remaining = (this.#watchedJobs.get(jobId) as number) - 1; // guarded: unwatch runs once per watch
 		if (remaining > 0) {
@@ -190,7 +266,22 @@ export class JobLiveStore {
 			return;
 		}
 		this.#watchedJobs.delete(jobId);
+		this.#dropStages(jobId);
 		this.#reconcileTasks();
+	}
+
+	/** Forget a job's staging samples and high-water marks once nothing watches it. */
+	#dropStages(jobId: string): void {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup, never stored
+		const tracks = new Set(
+			Object.entries(this.#stageHighWater)
+				.filter(([, mark]) => mark.jobId === jobId)
+				.map(([trackId]) => trackId)
+		);
+		const without = <T>(rec: Record<string, T>): Record<string, T> =>
+			Object.fromEntries(Object.entries(rec).filter(([id]) => !tracks.has(id)));
+		this.#stageHighWater = without(this.#stageHighWater);
+		this.#stages = without(this.#stages);
 	}
 
 	#ensureDashboard(): void {

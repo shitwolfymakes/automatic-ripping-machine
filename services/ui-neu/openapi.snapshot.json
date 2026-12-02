@@ -1260,7 +1260,7 @@
           "jobs"
         ],
         "summary": "Delete All Jobs",
-        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.",
+        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.\nEach deleted job's staged copies go either way.",
         "operationId": "delete_all_jobs_api_jobs_delete",
         "security": [
           {
@@ -1401,7 +1401,7 @@
           "jobs"
         ],
         "summary": "Delete Job",
-        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nwith a GPU claimed for it): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.",
+        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nwith a GPU claimed for it): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.\n\nThe job's staging is stopped and `<staging>/{job_id}/` removed either way.",
         "operationId": "delete_job_api_jobs__job_id__delete",
         "security": [
           {
@@ -1487,6 +1487,65 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/jobs/{job_id}/tracks/{track_id}/stage/retry": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Retry Track Stage",
+        "description": "Re-queue a FAILED staging copy with a fresh attempt budget and wake the stager.",
+        "operationId": "retry_track_stage_api_jobs__job_id__tracks__track_id__stage_retry_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          },
+          {
+            "name": "track_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^trk_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Track Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackStageView"
                 }
               }
             }
@@ -9101,6 +9160,17 @@
             ],
             "title": "Max Parallel Iso Rips"
           },
+          "max_parallel_stages": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Parallel Stages"
+          },
           "min_title_length_seconds": {
             "anyOf": [
               {
@@ -9474,6 +9544,10 @@
             "type": "integer",
             "title": "Max Parallel Iso Rips"
           },
+          "max_parallel_stages": {
+            "type": "integer",
+            "title": "Max Parallel Stages"
+          },
           "min_title_length_seconds": {
             "type": "integer",
             "title": "Min Title Length Seconds"
@@ -9687,6 +9761,7 @@
           "drive_detected_prune_days",
           "max_parallel_transcodes",
           "max_parallel_iso_rips",
+          "max_parallel_stages",
           "min_title_length_seconds",
           "default_scan_timeout_seconds",
           "default_scan_idle_timeout_seconds",
@@ -16175,9 +16250,9 @@
           "source_track": {
             "$ref": "#/components/schemas/TrackView"
           },
-          "raw_input_path": {
+          "source_path": {
             "type": "string",
-            "title": "Raw Input Path"
+            "title": "Source Path"
           },
           "media_root": {
             "type": "string",
@@ -16200,11 +16275,11 @@
           "session",
           "transcode_preset",
           "source_track",
-          "raw_input_path",
+          "source_path",
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`source_path` is the absolute path of the staged copy the transcoder should read from\n(`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for\naudio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
       },
       "RenameRequest": {
         "properties": {
@@ -18256,6 +18331,18 @@
         "title": "SourceSummary",
         "description": "One source's claims for a job, display-shaped."
       },
+      "StageStatus": {
+        "type": "string",
+        "enum": [
+          "pending",
+          "copying",
+          "staged",
+          "failed",
+          "stalled"
+        ],
+        "title": "StageStatus",
+        "description": "Where one track's copy from /raw to staging stands."
+      },
       "StatsResponse": {
         "properties": {
           "uptime_seconds": {
@@ -19013,6 +19100,74 @@
         ],
         "title": "TrackSelection"
       },
+      "TrackStageView": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/StageStatus"
+          },
+          "bytes_durable": {
+            "type": "integer",
+            "title": "Bytes Durable"
+          },
+          "source_size": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Size"
+          },
+          "linked": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Linked"
+          },
+          "attempts": {
+            "type": "integer",
+            "title": "Attempts"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "staged_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Staged At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "bytes_durable",
+          "attempts"
+        ],
+        "title": "TrackStageView",
+        "description": "A track's staging copy (raw to /staging): the state the job page shows beside the track."
+      },
       "TrackStatus": {
         "type": "string",
         "enum": [
@@ -19356,6 +19511,16 @@
               }
             ],
             "title": "Identity Provenance"
+          },
+          "stage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackStageView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

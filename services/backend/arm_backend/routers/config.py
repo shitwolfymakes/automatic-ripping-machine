@@ -107,6 +107,7 @@ def _to_view(cfg: Config) -> ConfigView:
         if cfg.max_parallel_transcodes is not None
         else settings.MAX_PARALLEL_TRANSCODES,
         max_parallel_iso_rips=int(cfg.max_parallel_iso_rips or 1),
+        max_parallel_stages=int(cfg.max_parallel_stages or 1),
         min_title_length_seconds=min_title_length_seconds(cfg),
         default_scan_timeout_seconds=DEFAULT_SCAN_TIMEOUT_SECONDS,
         default_scan_idle_timeout_seconds=DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS,

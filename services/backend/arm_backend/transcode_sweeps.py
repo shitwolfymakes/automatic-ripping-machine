@@ -16,6 +16,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
+from arm_backend.staging import release_if_settled, unlink_staged_copies
 from arm_backend.transcode_task_events import announce_failed
 from arm_common import (
     SessionApplication,
@@ -40,6 +41,7 @@ class _HardFailed(NamedTuple):
     application: SessionApplication
     outcome: AggregateOutcome
     error: str
+    released: list[Path]  # staged copies to unlink once the sweep commits
 
 
 def _requeue(task: TranscodeTask) -> None:
@@ -86,6 +88,7 @@ class TranscodeSweeps:
                 hard_failed.append(failure)
         await db.commit()
         for failure in hard_failed:
+            unlink_staged_copies(failure.released)
             await self._log_hard_failed(db, failure)
         return len(stale)
 
@@ -115,7 +118,8 @@ class TranscodeSweeps:
     async def _hard_fail(
         self, db: AsyncSession, task: TranscodeTask, stale_application: SessionApplication | None
     ) -> _HardFailed:
-        """Fail a task whose stale claims spent its attempts, emit `task.failed` and settle its application."""
+        """Fail a task whose stale claims spent its attempts, emit `task.failed`, settle its application and
+        release the staged copies no task will read again."""
         from arm_backend.transcode_apply import emit_task_failed, settle_session_application
 
         error = f"exceeded retry limit after stale claim (attempts={task.attempts})"
@@ -132,7 +136,8 @@ class TranscodeSweeps:
                 )
             ).scalar_one()
         outcome = await settle_session_application(db, self._hub, stale_application)
-        return _HardFailed(task, stale_application, outcome, error)
+        released = await release_if_settled(db, task.source_track_id)
+        return _HardFailed(task, stale_application, outcome, error, released)
 
     async def _log_hard_failed(self, db: AsyncSession, failure: _HardFailed) -> None:
         """Log a committed hard fail: `transcode.failed`, then any `session.completed`."""
@@ -204,7 +209,8 @@ class TranscodeSweeps:
                     if outcome.event_type is None:  # pragma: no cover
                         # Reached only if a live task reappears mid-sweep (a
                         # concurrent auto-retry re-queues a task between our task
-                        # read and aggregate's re-read); declining to settle is
+                        # read and aggregate's re-read), or every task left is being
+                        # cancelled (its delete settles); declining to settle is
                         # then correct. Hard to hit deterministically in tests.
                         continue
                     event_type = outcome.event_type

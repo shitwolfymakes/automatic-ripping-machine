@@ -1,6 +1,6 @@
 """Read-only queries over the transcode queue.
 
-The parallelism cap, the preset a task runs with, and the encode backlog.
+The parallelism caps (transcodes and stage copies), the preset a task runs with, and the encode backlog.
 """
 
 from __future__ import annotations
@@ -20,16 +20,26 @@ from arm_common import (
 )
 
 
+async def _config_row(db: AsyncSession) -> Config | None:
+    """The operator config row the parallelism caps are read from; None before it is seeded."""
+    return (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+
+
 async def max_parallel_transcodes(db: AsyncSession, *, default: int | None = None) -> int:
     """The dispatcher parallelism cap from operator config (Settings >
     Transcoding). Falls back to `default` (the caller's env-derived value)
     only while the config row predates the column (the seeder backfills it
     on the next boot)."""
-
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await _config_row(db)
     if cfg is None or cfg.max_parallel_transcodes is None:
         return default if default is not None else settings.MAX_PARALLEL_TRANSCODES
     return cfg.max_parallel_transcodes
+
+
+async def max_parallel_stages(db: AsyncSession) -> int:
+    """How many stage copies the stager may run at once (Settings > Transcoding); 1 without a config row."""
+    cfg = await _config_row(db)
+    return cfg.max_parallel_stages if cfg is not None else 1
 
 
 async def resolve_preset_for_task(db: AsyncSession, task: TranscodeTask) -> TranscodePreset | None:

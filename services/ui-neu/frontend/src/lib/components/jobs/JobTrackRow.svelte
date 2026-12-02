@@ -3,6 +3,11 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
+	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
+	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
+	import { jobLive } from '$lib/stores/job-live.svelte';
+	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import { formatFps } from '$lib/transcode/fps';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
@@ -28,6 +33,8 @@
 		musicTracks?: MusicTrackRow[];
 		canEditSongs?: boolean;
 		onsongsave?: (index: number, raw: string) => Promise<void>;
+		/** A failed staging copy was re-queued. */
+		onstageretried: () => void;
 	}
 
 	let {
@@ -43,7 +50,8 @@
 		ontitleapplied,
 		musicTracks = [],
 		canEditSongs = false,
-		onsongsave
+		onsongsave,
+		onstageretried
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -192,7 +200,11 @@
 	</td>
 	<!-- Transcode outcome (— when no transcode task yet) -->
 	<td class="table-cell" data-label="Transcode">
-		{#if track.transcode_status}
+		{#if waitingForFiles(track)}
+			<span class="job-detail-track-faint" title="The encode starts once the staged copy is ready"
+				>Waiting for files</span
+			>
+		{:else if track.transcode_status}
 			<span class="flex items-center gap-1">
 				<StatusBadge status={track.transcode_status} />
 				{#if track.transcode_status === 'in_progress' && track.transcode_fps != null}
@@ -213,6 +225,13 @@
 			{track.last_error}
 		</td>
 	</tr>
+{/if}
+<!-- The live rip feed (job rip sample and per-track samples) is filled by the page's StageRail watch. -->
+{#if showsRipRow(job, track, jobLive.get(job.id).rip?.trackId ?? null)}
+	<TrackRipRow jobId={job.id} trackId={track.id} attempts={track.attempts} video={isVideoDisc(job)} />
+{/if}
+{#if track.stage && showsStageLine(track.stage)}
+	<TrackStageRow jobId={job.id} trackId={track.id} stage={track.stage} onretried={onstageretried} />
 {/if}
 {#if editing && !isSongRow}
 	<tr>

@@ -382,7 +382,7 @@ async def _resolve_identity(
         before_identity = identity_snapshot(job)
 
     rip_waited_for_identity = _apply_resolve(job, req)
-    await resolve_job(session, job)
+    await resolve_job(session, job, hub=hub)
     session.add(job)
 
     # Commit the resolve's job mutations (title/year/status/etc.)

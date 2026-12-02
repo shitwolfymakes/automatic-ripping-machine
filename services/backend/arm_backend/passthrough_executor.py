@@ -31,17 +31,29 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings
 from arm_backend.log_safely import log_safely
+from arm_backend.task_cancel import cancel_requested
 from arm_backend.transcode_task_events import (
     announce_completed,
     announce_failed,
     announce_progress,
     announce_started,
 )
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC, transcode_progress_topic
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import (
+    emit_stage_event,
+    has_other_unfinished_task,
+    release_if_settled,
+    stage_for_track,
+    unlink_staged_copies,
+)
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
+    StageStatus,
     Track,
     TrackKind,
+    TrackStage,
     TranscodeTask,
     TranscodeTaskStatus,
     with_log_context,
@@ -71,6 +83,11 @@ IN_PROCESS_CLAIMANT = "backend-inprocess"
 # next chunk.
 _cancel_events: dict[str, threading.Event] = {}
 
+# The event names of a move's job-log lines (`log_safely`) and its progress publish.
+_STARTED_EVENT = "transcode.started"
+_PROGRESS_EVENT = "transcode.progress"
+_COMPLETED_EVENT = "transcode.completed"
+_FAILED_EVENT = "transcode.failed"
 
 # How often a running copy's progress is written to the task row (the
 # durable surface the Transcoder page reads) and published over WS.
@@ -104,6 +121,23 @@ def request_cancel(task_id: str) -> bool:
     return True
 
 
+def passthrough_source(track: Track, stage: TrackStage | None) -> Path:
+    """What a passthrough moves into media: the staged copy when its stage is STAGED and the file exists,
+    otherwise the raw output (a track the stager never reached, or whose copy has gone)."""
+    if stage is not None and stage.status == StageStatus.STAGED and Path(stage.dest_path).exists():
+        return Path(stage.dest_path)
+    return Path(track.output_path or "")
+
+
+def _remove_raw(raw: Path) -> None:
+    """Delete the raw file the staged move left behind (a folder is never staged); a failure is logged, never
+    raised."""
+    try:
+        raw.unlink(missing_ok=True)
+    except OSError as exc:
+        logger.warning("raw source not removed path=%s: %s", raw, exc)
+
+
 class _PassthroughRun:
     """One passthrough task's in-process run, from the claim to its terminal state."""
 
@@ -115,6 +149,9 @@ class _PassthroughRun:
     _track: Track | None
     _track_output_path: str | None
     _task_output_path: str | None
+    _stage: TrackStage | None
+    # The raw file to delete once the DONE commit holds, set when the staged copy is what moves.
+    _raw_to_remove: Path | None = None
 
     def __init__(self, db: AsyncSession, task: TranscodeTask, hub: "WSHub", settings: Settings) -> None:
         self._db = db
@@ -137,6 +174,7 @@ class _PassthroughRun:
             job_id=self._job_id, track_id=self._source_track_id, session_application_id=self._session_application_id
         ):
             await self._load_track()
+            await self._load_stage()
             self._task_output_path = self._task.output_path
 
             await self._write_claim()
@@ -150,7 +188,7 @@ class _PassthroughRun:
             # move so the tick's FOR UPDATE row locks aren't held across
             # blocking I/O (see docstring).
             await self._db.commit()
-            await log_safely("transcode.started", announce_started(self._db, self._task))
+            await log_safely(_STARTED_EVENT, announce_started(self._db, self._task))
 
             size, error = await self._move_or_reject()
 
@@ -196,6 +234,13 @@ class _PassthroughRun:
         ).scalar_one_or_none()
         self._track_output_path = self._track.output_path if self._track is not None else None
 
+    async def _load_stage(self) -> None:
+        """Load the track's stage, unless another unfinished task still reads it: the move would consume that copy."""
+        stage = await stage_for_track(self._db, self._source_track_id)
+        if stage is not None and await has_other_unfinished_task(self._db, self._source_track_id, self._task_id):
+            stage = None
+        self._stage = stage
+
     async def _write_claim(self) -> None:
         """Stamp the claim fields on the task and flush."""
         self._task.status = TranscodeTaskStatus.IN_PROGRESS
@@ -211,7 +256,7 @@ class _PassthroughRun:
             self._application.status = SessionApplicationStatus.RUNNING
             await self._db.flush()
             await self._hub.emit(
-                topic="transcode.events",
+                topic=TRANSCODE_EVENTS_TOPIC,
                 event_type="session.started",
                 payload={
                     "session_application_id": self._application.id,
@@ -225,7 +270,7 @@ class _PassthroughRun:
     async def _announce_task_started(self) -> None:
         """Emit task.started for the claimed task."""
         await self._hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type="task.started",
             payload={
                 "task_id": self._task_id,
@@ -245,16 +290,16 @@ class _PassthroughRun:
             return None, "source track has no output_path on disk; rip not complete or raw deleted"
         if not self._task_output_path:
             return None, "task has no output_path"
-        return await self._move(
-            track, Path(self._track_output_path), Path(self._settings.MEDIA_ROOT) / self._task_output_path
-        )
+        source = passthrough_source(track, self._stage)
+        if source != Path(self._track_output_path):
+            self._raw_to_remove = Path(self._track_output_path)
+        return await self._move(track, source, Path(self._settings.MEDIA_ROOT) / self._task_output_path)
 
     async def _move(self, track: Track, source: Path, final: Path) -> tuple[int | None, str | None]:
         """Move `source` to `final` in a worker thread with progress publishing; returns (size, error)."""
         error: str | None = None
         size: int | None = None
         is_folder = track.kind == TrackKind.DISC_BACKUP
-        mover = move_tree if is_folder else transcode_none
         cancel = _cancel_events[self._task_id] = threading.Event()
         progress = _CopyProgress(sizer=(lambda: tree_size(source)) if is_folder else None)
         stop_publisher = asyncio.Event()
@@ -273,9 +318,7 @@ class _PassthroughRun:
         try:
             # Move and chown together in the worker thread: a backup
             # tree's chown walks every file, too much for the event loop.
-            size = await asyncio.to_thread(
-                _move_and_chown, mover, source, final, self._settings, is_folder, cancel, progress
-            )
+            size = await asyncio.to_thread(_move_and_chown, source, final, self._settings, is_folder, cancel, progress)
         except CopyCancelled:
             error = "cancelled"
             logger.info("passthrough task_id=%s cancelled mid-copy; source kept", self._task_id)
@@ -288,7 +331,7 @@ class _PassthroughRun:
 
     async def _report_progress(self, previous_pct: int, current_pct: int) -> None:
         """Log the quarter a copy's progress write crossed, if any."""
-        await log_safely("transcode.progress", announce_progress(self._db, self._task, previous_pct, current_pct))
+        await log_safely(_PROGRESS_EVENT, announce_progress(self._db, self._task, previous_pct, current_pct))
 
     async def _stop_publisher(self, publisher: asyncio.Future[None], stop: asyncio.Event) -> None:
         """Stop the progress publisher and wait for it, logging rather than raising its failure."""
@@ -302,7 +345,8 @@ class _PassthroughRun:
             logger.exception("passthrough progress publisher failed task_id=%s", self._task_id)
 
     async def _finish(self, size: int | None, error: str | None) -> bool:
-        """Write the terminal state and its events, commit, and return whether the task succeeded."""
+        """Write the terminal state and its events, commit, and return whether the task succeeded. A failure
+        `cancel_running` caused is recorded without events or a settle (`task_cancel.cancel_requested`)."""
         fresh_task = await self._refetch_task()
         await self._reload_application()
         if fresh_task is None:
@@ -312,14 +356,47 @@ class _PassthroughRun:
         # The last progress the copy wrote, before the terminal state sets 100.
         previous_pct = fresh_task.progress_pct
         event_type, payload_extra = await self._record_terminal(fresh_task, size, error)
+        if error is not None and cancel_requested(self._task_id):
+            # Stopped by cancel_running, whose delete settles and announces the application; the source stays.
+            await self._db.commit()
+            logger.info(
+                "passthrough task_id=%s stopped by its cancel; the cancel settles its application", self._task_id
+            )
+            return False
         await self._announce_terminal(event_type, payload_extra)
         outcome = await self._settle_application()
+        restaged = await self._keep_raw_for_late_reader(error)
+        released = await release_if_settled(self._db, self._source_track_id)
         # Commit the terminal state (+ any aggregate transition) as its own
         # transaction, separate from the claim commit above.
         await self._db.commit()
+        if restaged:
+            wake_active_stager()
         await self._log_terminal(fresh_task, size, error, previous_pct)
         await self._log_settled(outcome)
+        unlink_staged_copies(released)
+        if error is None and self._raw_to_remove is not None:
+            # The staged copy was what moved, so the raw original goes too, once the DONE commit holds.
+            await asyncio.to_thread(_remove_raw, self._raw_to_remove)
         return error is None
+
+    async def _keep_raw_for_late_reader(self, error: str | None) -> bool:
+        """When a task for the track appeared during the move, keep raw and send the consumed stage back to
+        PENDING (announced as `stage.restarted`), so that task gets a fresh copy; returns whether it did, so
+        the caller wakes the stager after the commit. Joins the caller's transaction."""
+        stage = self._stage
+        if error is not None or self._raw_to_remove is None or stage is None:
+            return False
+        if not await has_other_unfinished_task(self._db, self._source_track_id, self._task_id):
+            return False
+        self._raw_to_remove = None
+        stage.status = StageStatus.PENDING
+        stage.bytes_durable = 0
+        stage.linked = None
+        stage.staged_at = None
+        await self._db.flush()
+        await emit_stage_event(self._hub, self._db, "stage.restarted", stage)
+        return True
 
     async def _settle_application(self) -> AggregateOutcome | None:
         """Recompute the task's application from its tasks; None when the application row is gone."""
@@ -343,12 +420,10 @@ class _PassthroughRun:
         """Log the committed terminal state: the last progress quarter and `transcode.completed`, or
         `transcode.failed`. The copy's progress writes cap at 99 %, so completion reports the 100 % mark."""
         if error is None:
-            await log_safely("transcode.progress", announce_progress(self._db, task, previous_pct, 100))
-            await log_safely(
-                "transcode.completed", announce_completed(self._db, task, self._task_output_path or "", size)
-            )
+            await log_safely(_PROGRESS_EVENT, announce_progress(self._db, task, previous_pct, 100))
+            await log_safely(_COMPLETED_EVENT, announce_completed(self._db, task, self._task_output_path or "", size))
         else:
-            await log_safely("transcode.failed", announce_failed(self._db, task, error))
+            await log_safely(_FAILED_EVENT, announce_failed(self._db, task, error))
 
     async def _refetch_task(self) -> TranscodeTask | None:
         """Re-select the task row, None when a concurrent cancel deleted it."""
@@ -402,7 +477,7 @@ class _PassthroughRun:
     async def _announce_terminal(self, event_type: str, payload_extra: dict[str, Any]) -> None:
         """Emit the task's terminal event."""
         await self._hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type=event_type,
             payload={
                 "task_id": self._task_id,
@@ -507,8 +582,8 @@ async def _publish_progress(
         await report(previous_pct, pct)
         try:
             await hub.emit(
-                topic=f"transcode.progress.{task_id}",
-                event_type="transcode.progress",
+                topic=transcode_progress_topic(task_id),
+                event_type=_PROGRESS_EVENT,
                 payload={"task_id": task_id, "progress_pct": pct, "eta_seconds": eta, "current_pass": None},
                 persist=False,
                 job_id=job_id,
@@ -519,7 +594,6 @@ async def _publish_progress(
 
 
 def _move_and_chown(
-    mover: Callable[..., int],
     source: Path,
     final: Path,
     settings: Settings,
@@ -527,9 +601,12 @@ def _move_and_chown(
     cancel: threading.Event,
     progress: _CopyProgress,
 ) -> int:
-    if not is_folder:
+    """Move a file or a folder and return its size, then chown."""
+    if is_folder:
+        size = move_tree(source, final, cancel=cancel, on_bytes=progress.add)
+    else:
         progress.total = source.stat().st_size
-    size = mover(source, final, cancel=cancel, on_bytes=progress.add)
+        size = transcode_none(source, final, cancel=cancel, on_bytes=progress.add).size
     if settings.ARM_TRANSCODE_PUID:
         _best_effort_chown(final, settings, tree=is_folder)
     return size

@@ -273,11 +273,12 @@ describe('sectionFields: Transcoding', () => {
 		const sections = sectionFields('Transcoding', [
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
+			meta('max_parallel_stages'),
 			meta('max_parallel_transcodes')
 		]);
 		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency']);
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
-		expect(sections[1].fields.map((f) => f.key)).toEqual(['max_parallel_transcodes']);
+		expect(sections[1].fields.map((f) => f.key)).toEqual(['max_parallel_transcodes', 'max_parallel_stages']);
 	});
 });
 

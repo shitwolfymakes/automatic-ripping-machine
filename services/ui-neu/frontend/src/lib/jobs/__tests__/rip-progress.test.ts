@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { railRipProgress, ripProgressFromTracks } from '../rip-progress';
+import { isVideoDisc, railRipProgress, ripProgressFromTracks, showsRipRow } from '../rip-progress';
 
 describe('ripProgressFromTracks', () => {
 	it('counts done, failed and total and finds the current track', () => {
@@ -69,5 +69,36 @@ describe('railRipProgress', () => {
 		expect(railRipProgress({ status: 'failed', rip_progress: null }, tracks)).toBeNull();
 		expect(railRipProgress({ status: 'failed' }, tracks)).toBeNull();
 		expect(railRipProgress({ status: 'abandoned', rip_progress: sent }, tracks)).toBe(sent);
+	});
+});
+
+describe('isVideoDisc', () => {
+	it('is true for a DVD or Blu-ray only', () => {
+		expect(isVideoDisc({ disc_type: 'dvd' })).toBe(true);
+		expect(isVideoDisc({ disc_type: 'bluray' })).toBe(true);
+		expect(isVideoDisc({ disc_type: 'cd' })).toBe(false);
+		expect(isVideoDisc({ disc_type: 'data' })).toBe(false);
+	});
+});
+
+describe('showsRipRow', () => {
+	const bluray = { status: 'ripping', disc_type: 'bluray' } as const;
+	const cd = { status: 'ripping', disc_type: 'cd' } as const;
+	const active = { id: 't1', status: 'in_progress' } as const;
+
+	it('needs a ripping job and an in-progress track', () => {
+		expect(showsRipRow({ ...bluray, status: 'ripped' }, active, 't1')).toBe(false);
+		expect(showsRipRow(bluray, { id: 't1', status: 'done' }, 't1')).toBe(false);
+		expect(showsRipRow(bluray, { id: 't1', status: 'failed' }, 't1')).toBe(false);
+	});
+
+	it('follows the track the latest report names', () => {
+		expect(showsRipRow(cd, active, 't1')).toBe(true);
+		expect(showsRipRow(cd, active, 't2')).toBe(false);
+	});
+
+	it('before any report, only a video disc shows its in-progress title', () => {
+		expect(showsRipRow(bluray, active, null)).toBe(true);
+		expect(showsRipRow(cd, active, null)).toBe(false);
 	});
 });

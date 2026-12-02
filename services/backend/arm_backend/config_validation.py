@@ -54,6 +54,7 @@ def _validate_positive_ints(fields: dict[str, Any]) -> None:
         "drive_scan_interval_seconds",
         "drive_detected_prune_days",
         "max_parallel_transcodes",
+        "max_parallel_stages",
         "thediscdb_refresh_days",
     ):
         if key in fields and (fields[key] is None or fields[key] < 1):

@@ -2558,6 +2558,38 @@ def test_update_track_done_emits_completed() -> None:
     assert any(e["event_type"] == "track.completed" for e in hub.events)
 
 
+def test_update_track_done_hands_the_track_to_early_staging(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged: list[str] = []
+
+    async def stage(_db: Any, _hub: Any, track: Track) -> None:
+        staged.append(track.id)
+
+    monkeypatch.setattr(ripper_router, "stage_finished_track", stage)
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.IN_PROGRESS), hub=_Hub())
+    with TestClient(app) as client:
+        client.patch("/api/ripper/tracks/trk_1", json={"status": "done"}, headers=_OWNER_HEADERS)
+    assert staged == ["trk_1"]
+
+
+def test_update_track_done_answers_with_the_committed_track_whatever_early_staging_does(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def stage(_db: Any, _hub: Any, track: Track) -> None:
+        # A failed early stage rolls the request session back, which expires the track it holds.
+        for name in ("output_path", "size_bytes", "status"):
+            setattr(track, name, None)
+
+    monkeypatch.setattr(ripper_router, "stage_finished_track", stage)
+    db = FakeSession()
+    app = _track_app(db, _track("trk_1", status=TrackStatus.IN_PROGRESS), hub=_Hub())
+    body = {"status": "done", "output_path": "/m/a.mkv", "size_bytes": 99}
+    with TestClient(app) as client:
+        r = client.patch("/api/ripper/tracks/trk_1", json=body, headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert (r.json()["status"], r.json()["output_path"], r.json()["size_bytes"]) == ("done", "/m/a.mkv", 99)
+
+
 def test_update_track_done_without_optional_fields() -> None:
     """status=done with no output_path/size/sha/duration — every `is not
     None` guard takes its false branch."""
