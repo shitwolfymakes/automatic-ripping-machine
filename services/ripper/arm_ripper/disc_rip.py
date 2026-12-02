@@ -150,8 +150,8 @@ class DiscRip:
         self._kept: set[Path] = set()
         # IN_PROGRESS is sent once per track across every pass.
         self._started: set[str] = set()
-        # Each track's current `attempts`: the rip-start's figure, replaced by
-        # the backend's bumped one when this rip marks the track IN_PROGRESS.
+        # Each track's current `attempts`: the rip-start's figure, replaced
+        # when a track starts by the backend's bumped one.
         self._attempts = {t.id: t.attempts for t in self._tracks}
         # The scan's minimum comes back on rip-start; an older backend sends
         # none, and the host minimum stands in for it.

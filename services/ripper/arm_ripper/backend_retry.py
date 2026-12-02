@@ -62,8 +62,9 @@ class BackendRetry:
         return await self.call(lambda: self._client.rip_complete(job_id), f"rip-complete {job_id}")
 
     async def patch_track(self, track_id: str, **fields: object) -> TrackView:
-        """PATCH one track's fields on the backend, retrying a transient failure; the track as the backend now has
-        it."""
+        """PATCH one track's fields on the backend, retrying a transient failure.
+
+        Returns the track as the backend now has it."""
         return await self.call(lambda: self._client.update_track(track_id, **fields), f"PATCH track {track_id}")
 
     async def identify(

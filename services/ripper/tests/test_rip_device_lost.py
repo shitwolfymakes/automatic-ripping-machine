@@ -57,7 +57,10 @@ class _Client:
 
     async def update_track(self, track_id: str, **fields: object) -> TrackView:
         self.patches.append((track_id, fields))
-        return _track(0)
+        # As the backend does on the IN_PROGRESS transition: the requested track, one attempt further on. Each
+        # track starts from its own index, so attempts stored under the wrong id show up as the wrong number.
+        idx = int(track_id.removeprefix("trk_"))
+        return _track(idx).model_copy(update={"attempts": idx + 1})
 
     async def rip_complete(self, job_id: str) -> JobView:
         self.completed.append(job_id)
@@ -428,7 +431,7 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
             "phase": "copy",
         },
         {"track_id": "trk_0", "progress_pct": 75.0, "bytes_done": 2, "bytes_total": 4, "rate_bps": None},
-        {"track_id": "trk_0", "progress_pct": 80.0, "track_pct": 40.0, "track_attempts": 0},
+        {"track_id": "trk_0", "progress_pct": 80.0, "track_pct": 40.0, "track_attempts": 1},
     ]
 
 
@@ -454,6 +457,22 @@ async def test_a_started_tracks_progress_carries_the_attempt_its_start_was_given
 
     await _run_one_pass(env, monkeypatch, [track], one)
     assert ws.published[0]["payload"]["track_attempts"] == 3
+
+
+async def test_each_started_track_reports_its_own_attempt(monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]) -> None:
+    """Attempts from the PATCH response are kept per track id: a second title reports its own number."""
+    tracks = [_track(0), _track(1)]
+    ws = _Ws()
+    env["controller"]._ws = ws
+
+    async def one(**kw: Any) -> None:
+        for track in tracks:
+            await kw["on_track_start"](track)
+        for track in tracks:
+            await kw["on_track_progress"](track, 0.1, None, {"track_fraction": 0.05})
+
+    await _run_one_pass(env, monkeypatch, tracks, one)
+    assert [p["payload"]["track_attempts"] for p in ws.published] == [1, 2]
 
 
 async def test_a_track_already_in_progress_reports_the_rip_start_attempt(
