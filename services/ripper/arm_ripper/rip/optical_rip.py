@@ -27,6 +27,7 @@ from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
     OnTrackProgress,
     OnTrackStart,
+    TrackTransfer,
     TrackTransferMeter,
     TransferStats,
     active_index,
@@ -470,12 +471,19 @@ async def rip_optical(
 
 
 def _disc_wide(on_track_progress: OnTrackProgress | None, disc: DiscProgress, title: int) -> OnTrackProgress | None:
-    """`on_track_progress` reporting the disc-wide fraction for a title's own fraction; None when nothing listens."""
+    """`on_track_progress` reporting the disc-wide fraction for a title run's own fraction, with the run's track figures
+    passed through unchanged (the run is for this one title); None when nothing listens."""
     if on_track_progress is None:
         return None
 
-    async def report(track: TrackView, fraction: float, stats: TransferStats | None = None, /) -> None:
-        await on_track_progress(track, disc.fraction(title, fraction), stats)
+    async def report(
+        track: TrackView,
+        fraction: float,
+        stats: TransferStats | None = None,
+        track_transfer: TrackTransfer | None = None,
+        /,
+    ) -> None:
+        await on_track_progress(track, disc.fraction(title, fraction), stats, track_transfer)
 
     return report
 
@@ -586,8 +594,9 @@ async def _rip_each_title(
     """One `mkv … <title>` per selected, unsettled eligible title, each into `output_dir/title-NN`, in source order.
 
     Settled and SKIPPED titles are never read. Each title waits for the drive to be readable first, and one that
-    fails because the drive was not ready is tried once more. Progress is reported disc-wide. Once `stop` is set (the
-    drive dropped), the titles not yet reached are reported stopped so the caller leaves them for its next resume.
+    fails because the drive was not ready is tried once more. Progress is reported disc-wide, with each run's own
+    fraction as its title's track figures. Once `stop` is set (the drive dropped), the titles not yet reached are
+    reported stopped so the caller leaves them for its next resume.
     Selected titles MakeMKV would not rip (below the minimum length) fail first, with the same reason a full pass gives
     them, so no ending of the loop leaves them queued.
     Each run passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what

@@ -2,6 +2,7 @@
 
 import asyncio
 import functools
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -49,6 +50,9 @@ class _Rig:
         self.done: list[tuple[str, bool, str | None]] = []
         self.started: list[str] = []
         self.progress: list[tuple[str, float]] = []
+        self.transfers: list[Any] = []
+        # Which title each run's PRGV lines name as saving (from the run's title); None sends no title figure.
+        self.saving: Callable[[int], int | None] | None = None
         self.failures: dict[int, list[str]] = {}
         self.stop_after: int | None = None
         self.stop: asyncio.Event | None = None
@@ -82,6 +86,8 @@ class _Rig:
         title = kw["title"]
         self.events.append(f"rip-{title}")
         for fraction in (0.0, 0.5, 1.0):
+            if self.saving is not None:
+                kw["on_title_progress"](self.saving(title), fraction)
             await kw["on_disc_progress"](fraction)
         if self.failures.get(title):
             return RipDiscResult(overall_error=self.failures[title].pop(0), titles={})
@@ -108,8 +114,9 @@ class _Rig:
         async def on_done(track: TrackView, result: RipResult) -> None:
             self.done.append((track.id, result.ok, result.error))
 
-        async def on_progress(track: TrackView, fraction: float, _stats: Any = None, /) -> None:
+        async def on_progress(track: TrackView, fraction: float, _stats: Any = None, transfer: Any = None, /) -> None:
             self.progress.append((track.id, fraction))
+            self.transfers.append(transfer)
 
         await optical_rip_module.rip_optical(
             device_path="/dev/sr0",
@@ -273,6 +280,39 @@ async def test_progress_is_disc_wide_and_never_goes_back_across_three_titles(mon
     # Title 2 at half: title 1's 10 and half of 30, over 100.
     assert fractions[4] == pytest.approx(0.25)
     assert [tid for tid, _f in rig.progress[3:6]] == ["trk_2"] * 3
+
+
+async def test_each_title_runs_own_fraction_is_its_tracks_progress_next_to_the_disc_wide_figure(
+    monkeypatch, tmp_path
+) -> None:
+    rig = _Rig(monkeypatch)
+    rig.saving = lambda title: title
+    await rig.rip(tmp_path, [_track(1, expected=1000), _track(2, expected=3000)])
+
+    # One report per PRGV line, and the disc-wide figure is the one a run without title figures gives.
+    assert [tid for tid, _f in rig.progress] == ["trk_1"] * 3 + ["trk_2"] * 3
+    assert [f for _tid, f in rig.progress] == pytest.approx([0.0, 0.125, 0.25, 0.25, 0.625, 1.0])
+    assert [t["track_fraction"] for t in rig.transfers] == [0.0, 0.5, 1.0, 0.0, 0.5, 1.0]
+    assert [t["track_bytes_done"] for t in rig.transfers] == [0, 500, 1000, 0, 1500, 3000]
+    assert {t["track_bytes_total"] for t in rig.transfers[:3]} == {1000}
+    assert {t["track_bytes_total"] for t in rig.transfers[3:]} == {3000}
+
+
+async def test_a_title_run_credits_its_track_before_makemkv_names_the_saving_title(monkeypatch, tmp_path) -> None:
+    rig = _Rig(monkeypatch)
+    rig.saving = lambda _title: None
+    await rig.rip(tmp_path, [_track(1, expected=1000)])
+
+    assert [t["track_fraction"] for t in rig.transfers] == [0.0, 0.5, 1.0]
+
+
+async def test_a_title_run_credits_no_track_figures_to_a_title_it_is_not_for(monkeypatch, tmp_path) -> None:
+    rig = _Rig(monkeypatch)
+    rig.saving = lambda title: title + 10
+    await rig.rip(tmp_path, [_track(1, expected=1000)])
+
+    assert [f for _tid, f in rig.progress] == [0.0, 0.5, 1.0]
+    assert rig.transfers == [None, None, None]
 
 
 async def test_unticked_titles_are_no_work_in_the_disc_wide_progress(monkeypatch, tmp_path) -> None:

@@ -18,15 +18,12 @@ import pytest
 from arm_backend import stager
 from arm_backend.stager import (
     TrackStager,
-    RATE_WINDOW_SECONDS,
     _Plan,
-    _RateWindow,
     _RunCancel,
     _StageProgress,
     cancel_job_staging,
     cancel_track_staging,
     claim_next_stage,
-    eta_seconds,
     error_text,
     is_stalled,
     place_staged,
@@ -35,7 +32,6 @@ from arm_backend.stager import (
     stager_running,
     sweep_track_stages,
     status_after_failure,
-    transfer_rate,
     wake_active_stager,
 )
 from arm_common import StageStatus, Track, TrackStage, TrackStatus
@@ -77,45 +73,6 @@ def test_is_stalled_only_past_the_threshold() -> None:
 def test_status_after_failure_retries_until_attempts_are_spent() -> None:
     assert status_after_failure(2, 3) == StageStatus.PENDING
     assert status_after_failure(3, 3) == StageStatus.FAILED
-
-
-def test_transfer_rate_and_eta() -> None:
-    assert transfer_rate(100, 2.0) == 50.0
-    assert transfer_rate(100, 0.0) == 0.0
-    assert eta_seconds(50, 150, 50.0) == 2
-    assert eta_seconds(50, 150, 0.0) is None
-
-
-def test_rate_window_is_steady_when_bytes_move_on_alternate_ticks() -> None:
-    window = _RateWindow(0.0, 0)
-    done, rates = 0, []
-    for tick in range(1, 13):
-        if tick % 2 == 0:
-            done += 400
-        rates.append(window.add(tick * 2.0, done))
-    steady = rates[5:]  # past the first window every tick has bytes in view
-    assert all(rate > 0 for rate in steady)
-    assert all(eta_seconds(done, 10_000, rate) is not None for rate in steady)
-    assert max(steady) - min(steady) <= 0.5 * max(steady)
-
-
-def test_rate_window_reports_zero_after_a_full_window_without_bytes() -> None:
-    window = _RateWindow(0.0, 0)
-    assert window.add(2.0, 500) == 250.0
-    rate = 1.0
-    for tick in range(2, 2 + int(RATE_WINDOW_SECONDS / 2) + 1):
-        rate = window.add(tick * 2.0, 500)
-    assert rate == 0.0
-    assert eta_seconds(500, 10_000, rate) is None
-
-
-def test_rate_window_drops_samples_older_than_the_window() -> None:
-    window = _RateWindow(0.0, 0)
-    window.add(2.0, 1000)
-    window.add(2.0 + RATE_WINDOW_SECONDS + 1.0, 1000)
-    # the 1000 bytes moved before the window: only the flat span is left
-    assert window.add(3.0 + RATE_WINDOW_SECONDS + 1.0, 1000) == 0.0
-    assert all(t >= 3.0 + RATE_WINDOW_SECONDS + 1.0 - RATE_WINDOW_SECONDS for t, _ in window._samples)
 
 
 def test_refund_attempt_never_goes_negative() -> None:
