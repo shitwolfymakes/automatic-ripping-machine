@@ -14,7 +14,7 @@ export interface LiveSample {
 	rateBps: number | null;
 	phase: string | null;
 	trackId: string | null;
-	/** The staging attempt a stage sample belongs to; unset for every other feed. */
+	/** The attempt a stage or per-track rip sample belongs to; unset for every other feed. */
 	attempts?: number | null;
 }
 
@@ -129,7 +129,8 @@ export function ripTrackSample(payload: Payload): LiveSample | null {
 		bytesDone: num(payload.track_bytes_done),
 		bytesTotal: num(payload.track_bytes_total),
 		rateBps: num(payload.track_rate_bps),
-		trackId: str(payload.track_id)
+		trackId: str(payload.track_id),
+		attempts: num(payload.track_attempts)
 	};
 }
 

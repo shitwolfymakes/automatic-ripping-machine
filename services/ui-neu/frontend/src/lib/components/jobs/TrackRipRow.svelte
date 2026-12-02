@@ -14,17 +14,12 @@
 
 	let { jobId, trackId, attempts, video }: Props = $props();
 
-	// A sample carries no attempt, so a retry drops the old attempt's sample and high-water and waits for a
-	// report of its own. The first run only records the mounted attempt. Declared before the effect below so
-	// the reset lands first.
-	let seenAttempts = attempts;
-	$effect(() => {
-		if (attempts === seenAttempts) return;
-		seenAttempts = attempts;
-		jobLive.restartRipTrack(trackId);
+	// A sample from another attempt (the hub replays the last frame for a minute, and the store keeps the old
+	// attempt's sample through a retry) is no sample: the row waits and the high-water is not noted.
+	const live = $derived.by(() => {
+		const reported = jobLive.ripTrack(trackId);
+		return reported?.attempts === attempts ? reported : null;
 	});
-
-	const live = $derived(jobLive.ripTrack(trackId));
 
 	const sample = $derived(
 		live ? { ...live, pct: shownPct(jobLive.ripHighWater(trackId), attempts, live.pct).pct } : null

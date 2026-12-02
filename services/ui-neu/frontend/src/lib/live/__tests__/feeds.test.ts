@@ -247,10 +247,12 @@ describe('ripTrackSample', () => {
 				track_bytes_done: 425,
 				track_bytes_total: 1000,
 				track_rate_bps: 50,
-				track_eta_seconds: 12
+				track_eta_seconds: 12,
+				track_attempts: 3
 			})
 		).toMatchObject({
 			pct: 42.5,
+			attempts: 3,
 			bytesDone: 425,
 			bytesTotal: 1000,
 			rateBps: 50,
@@ -265,7 +267,8 @@ describe('ripTrackSample', () => {
 			bytesDone: null,
 			bytesTotal: null,
 			rateBps: null,
-			etaSeconds: null
+			etaSeconds: null,
+			attempts: null
 		});
 	});
 

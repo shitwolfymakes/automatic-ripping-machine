@@ -7,7 +7,6 @@ import type { LiveSample } from '$lib/live/feeds';
 const ripRead = vi.spyOn(jobLive, 'ripTrack');
 const highWaterRead = vi.spyOn(jobLive, 'ripHighWater');
 const noteRip = vi.spyOn(jobLive, 'noteRipPct');
-const restartRip = vi.spyOn(jobLive, 'restartRipTrack');
 
 const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 	pct: 42,
@@ -20,7 +19,7 @@ const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 	rateBps: 1_000_000,
 	phase: null,
 	trackId: 'trk_1',
-	attempts: null,
+	attempts: 1,
 	...over
 });
 
@@ -33,7 +32,6 @@ describe('TrackRipRow', () => {
 		ripRead.mockReset().mockReturnValue(null);
 		highWaterRead.mockReset().mockReturnValue(undefined);
 		noteRip.mockReset();
-		restartRip.mockReset();
 	});
 	afterEach(cleanup);
 
@@ -47,7 +45,7 @@ describe('TrackRipRow', () => {
 	});
 
 	it('records the drawn percent against the track and attempt', () => {
-		ripRead.mockReturnValue(sampleOf());
+		ripRead.mockReturnValue(sampleOf({ attempts: 2 }));
 		renderRow(true, 2);
 		expect(noteRip).toHaveBeenCalledWith('job_1', 'trk_1', 2, 42);
 	});
@@ -60,7 +58,7 @@ describe('TrackRipRow', () => {
 	});
 
 	it('starts over on a new attempt', () => {
-		ripRead.mockReturnValue(sampleOf({ pct: 3 }));
+		ripRead.mockReturnValue(sampleOf({ pct: 3, attempts: 2 }));
 		highWaterRead.mockReturnValue({ attempts: 1, pct: 90 });
 		renderRow(true, 2);
 		expect(screen.getByText('3%')).toBeTruthy();
@@ -83,18 +81,25 @@ describe('TrackRipRow', () => {
 		expect(screen.getByText(/\/s/)).toBeTruthy();
 	});
 
-	it('does not restart the track on mount', () => {
-		ripRead.mockReturnValue(sampleOf());
+	it('waits, and seeds no high-water, on a replayed sample from an earlier attempt', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 80, attempts: 1 }));
 		renderRow(true, 2);
-		expect(restartRip).not.toHaveBeenCalled();
+		expect(screen.getByText('Waiting for MakeMKV')).toBeTruthy();
+		expect(screen.queryByText('80%')).toBeNull();
+		expect(noteRip).not.toHaveBeenCalled();
 	});
 
-	it('restarts the track when attempts goes up', async () => {
-		ripRead.mockReturnValue(sampleOf({ pct: 80 }));
-		const { rerender } = renderRow(true, 1);
-		expect(restartRip).not.toHaveBeenCalled();
-		await rerender({ jobId: 'job_1', trackId: 'trk_1', attempts: 2, video: true });
-		expect(restartRip).toHaveBeenCalledTimes(1);
-		expect(restartRip).toHaveBeenCalledWith('trk_1');
+	it('waits on a sample that names no attempt', () => {
+		ripRead.mockReturnValue(sampleOf({ attempts: null }));
+		renderRow(false, 1);
+		expect(screen.getByText('Waiting for the next report')).toBeTruthy();
+		expect(noteRip).not.toHaveBeenCalled();
+	});
+
+	it("draws the current attempt's own sample once it arrives", () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 5, attempts: 2 }));
+		renderRow(true, 2);
+		expect(screen.getByText('5%')).toBeTruthy();
+		expect(noteRip).toHaveBeenCalledWith('job_1', 'trk_1', 2, 5);
 	});
 });
