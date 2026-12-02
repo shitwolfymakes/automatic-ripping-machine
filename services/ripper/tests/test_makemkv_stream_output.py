@@ -42,6 +42,19 @@ class _Recorder:
             raise self._exc
 
 
+class _SyncRecorder:
+    """Synchronous callback recording its calls; optionally raising."""
+
+    def __init__(self, exc: Exception | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self._exc = exc
+
+    def __call__(self, *args: Any) -> None:
+        self.calls.append(args)
+        if self._exc is not None:
+            raise self._exc
+
+
 async def _run(lines: list[bytes], state: ParserState | None = None, **kwargs: Any) -> ParserState:
     state = state or ParserState()
     names = ("on_title_start", "on_title_progress", "on_disc_progress", "on_title_done")
@@ -112,7 +125,7 @@ async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_tot
     """PRGV cur=2500, total=5000, max=10000 while saving gives title 0.25 and disc 0.5, the title's first."""
     order: list[tuple[str, float]] = []
 
-    async def on_title(title_idx: int | None, fraction: float) -> None:
+    def on_title(title_idx: int | None, fraction: float) -> None:
         order.append(("title", fraction))
 
     async def on_disc(fraction: float) -> None:
@@ -125,7 +138,7 @@ async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_tot
 
 async def test_pre_save_prgv_reports_no_title_progress() -> None:
     """PRGV during the analyse phase carries no title figure, as it carries no disc-wide one."""
-    title = _Recorder()
+    title = _SyncRecorder()
     await _run([PRGV], on_title_progress=title)
     assert title.calls == []
 
@@ -136,7 +149,7 @@ async def test_a_failing_title_progress_callback_is_logged_and_the_disc_report_s
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     disc = _Recorder()
     state = ParserState(current_title=3, save_phase_started=True)
-    await _run([PRGV], state, on_title_progress=_Recorder(ValueError("bad")), on_disc_progress=disc)
+    await _run([PRGV], state, on_title_progress=_SyncRecorder(ValueError("bad")), on_disc_progress=disc)
     _assert_one(caplog, logging.DEBUG, "title progress callback raised: bad")
     assert disc.calls == [(0.5,)]
 
@@ -534,7 +547,7 @@ async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeyp
 
 async def test_title_progress_names_the_title_it_belongs_to_across_a_title_change() -> None:
     """PRGC position 0, PRGV, PRGC position 1, PRGV: each report carries the title saving at that moment."""
-    title = _Recorder()
+    title = _SyncRecorder()
     await _run(
         [
             b'PRGT:5024,0,"Saving all titles"',
@@ -550,6 +563,6 @@ async def test_title_progress_names_the_title_it_belongs_to_across_a_title_chang
 
 
 async def test_title_progress_names_no_title_when_none_has_been_announced() -> None:
-    title = _Recorder()
+    title = _SyncRecorder()
     await _run([PRGV], on_title_progress=title)
     assert title.calls == []

@@ -2040,7 +2040,7 @@ async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
     """The title's figures ride on the disc-wide report: one call, disc fraction 0.5, title fraction 0.25."""
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0, 0.25)
+    rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     assert len(seen) == 1
     track_id, fraction, stats, transfer = seen[0]
@@ -2053,7 +2053,7 @@ async def test_one_report_per_prgv_line_carries_both_figures(tmp_path):
 async def test_title_bytes_come_from_the_expected_size_and_are_omitted_without_it(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, None)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0, 0.25)
+    rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     assert seen[0][3] == {"track_fraction": 0.25}
 
@@ -2068,7 +2068,7 @@ async def test_a_disc_report_without_a_title_fraction_carries_no_title_figures(t
 async def test_a_title_fraction_is_used_for_one_disc_report_only(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(0, 0.25)
+    rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     await rip._on_disc_progress(0.6)
     assert seen[1][3] is None
@@ -2081,13 +2081,13 @@ async def test_a_new_title_starts_its_own_rate_window(tmp_path):
     rip = _optical([_sized(0, 1000), _sized(2, 1000)], seen, lambda: now[0], tmp_path)
     for t, frac in [(0.0, 0.1), (1.0, 0.2)]:
         now[0] = t
-        await rip._on_title_progress(0, frac)
+        rip._on_title_progress(0, frac)
         await rip._on_disc_progress(frac / 2)
     assert seen[1][3]["track_rate_bps"] == 100.0
     assert seen[1][3]["track_eta_seconds"] == 8
     rip._done_emitted.add(0)
     now[0] = 2.0
-    await rip._on_title_progress(2, 0.0)
+    rip._on_title_progress(2, 0.0)
     await rip._on_disc_progress(0.5)
     assert seen[2][0] == "trk_2"
     assert seen[2][3]["track_rate_bps"] == 0.0
@@ -2191,7 +2191,7 @@ async def test_a_settled_titles_progress_is_never_reported_under_the_active_trac
 async def test_a_title_fraction_with_no_known_title_is_reported_for_the_active_track(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
-    await rip._on_title_progress(None, 0.25)
+    rip._on_title_progress(None, 0.25)
     await rip._on_disc_progress(0.5)
     assert seen[0][3]["track_bytes_done"] == 250
 
@@ -2200,7 +2200,7 @@ async def test_a_held_title_fraction_is_dropped_when_nothing_reports(tmp_path):
     seen: list[Any] = []
     rip = _optical([_sized(0, 1000)], seen, lambda: 0.0, tmp_path)
     rip._on_track_progress = None
-    await rip._on_title_progress(0, 0.25)
+    rip._on_title_progress(0, 0.25)
     await rip._on_disc_progress(0.5)
     assert rip._title_progress is None
     assert seen == []

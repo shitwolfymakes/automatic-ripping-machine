@@ -299,7 +299,7 @@ async def test_rip_disc_reports_each_prgv_title_fraction_before_its_disc_fractio
     (tmp_path / "Disc_t00.mkv").write_bytes(b"x" * 64)
     seen: list[tuple[str, float]] = []
 
-    async def on_title_progress(_title_idx: int | None, frac: float) -> None:
+    def on_title_progress(_title_idx: int | None, frac: float) -> None:
         seen.append(("title", frac))
 
     async def on_disc_progress(frac: float) -> None:

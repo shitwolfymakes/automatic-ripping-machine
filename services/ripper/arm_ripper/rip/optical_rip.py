@@ -181,7 +181,7 @@ class _OpticalRip:
         self._started.add(title_idx)
         await self._on_track_start(track)
 
-    async def _on_title_progress(self, title_idx: int | None, fraction: float) -> None:
+    def _on_title_progress(self, title_idx: int | None, fraction: float) -> None:
         """Hold the saving title's own fraction, with which title it is, for the disc-wide report that follows on the
         same PRGV line."""
         self._title_progress = (title_idx, fraction)

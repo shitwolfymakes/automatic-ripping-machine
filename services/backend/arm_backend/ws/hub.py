@@ -116,8 +116,13 @@ class WSHub:
         """Send the socket the last progress envelope of each track on the
         topic that is still within the replay window."""
         self._prune_progress()
-        for (entry_topic, _track), (_stamp, envelope) in list(self._last_progress.items()):
-            if entry_topic == topic and not await self._send(ws, topic, envelope.model_dump(mode="json")):
+        entries = [
+            envelope
+            for (entry_topic, _track), (_stamp, envelope) in self._last_progress.items()
+            if entry_topic == topic
+        ]
+        for envelope in entries:
+            if not await self._send(ws, topic, envelope.model_dump(mode="json")):
                 return
 
     def _remember_progress(self, topic: str, track_id: str | None, envelope: WSEnvelope) -> None:
@@ -137,7 +142,7 @@ class WSHub:
         """Send one frame; on failure evict the socket and report False."""
         try:
             await asyncio.wait_for(ws.send_json(frame), timeout=SEND_TIMEOUT_SECONDS)
-        except (asyncio.TimeoutError, Exception) as exc:
+        except Exception as exc:
             logger.warning("ws send failed on topic=%s: %s; evicting", topic, exc)
             await self.disconnect(ws)
             return False
