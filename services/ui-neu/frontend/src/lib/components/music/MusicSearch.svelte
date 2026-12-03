@@ -28,6 +28,9 @@
 	let loadingDetail = $state(false);
 	// A failed release load, shown with the results it was opened from.
 	let loadError = $state<string | null>(null);
+	// Counts release loads. A load that lands after a later click or a search
+	// is dropped, so it can never replace the release the user went on with.
+	let loadSeq = 0;
 
 	// Cards flipped to show their tracklist on the back face.
 	const flips = new MusicFlipCards();
@@ -51,6 +54,8 @@
 		searchError = null;
 		loadError = null;
 		detail = null;
+		loadSeq++;
+		loadingDetail = false;
 		flips.clear();
 		try {
 			const resp = await searchMusicMetadata(q, opts);
@@ -66,15 +71,17 @@
 
 	async function openDetail(c: MetadataCandidate) {
 		if (!c.provider_id) return;
+		const seq = ++loadSeq;
 		loadingDetail = true;
 		loadError = null;
 		release.feedback = null;
 		try {
-			detail = await fetchMusicDetail(c.provider_id);
+			const loaded = await fetchMusicDetail(c.provider_id);
+			if (seq === loadSeq) detail = loaded;
 		} catch (e) {
-			loadError = errorMessage(e, 'Load failed');
+			if (seq === loadSeq) loadError = errorMessage(e, 'Load failed');
 		} finally {
-			loadingDetail = false;
+			if (seq === loadSeq) loadingDetail = false;
 		}
 	}
 
