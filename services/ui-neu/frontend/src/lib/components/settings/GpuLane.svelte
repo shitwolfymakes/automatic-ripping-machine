@@ -6,7 +6,7 @@
 	// is a box at the lane's full width: its name and path on the left, its
 	// limit at the right edge, level with the CPU and audio limits; the limit
 	// wraps under the name when narrow. The card's state, chips and controls
-	// stay in the Transcode GPUs list.
+	// stay in the Transcode GPUs list, which sits right above this lane.
 	// Used by Settings > Transcoding > Transcode concurrency and by the setup
 	// walkthrough's Transcoding step. The limits are read-only to a guest
 	// (no session), the same rule that keeps a guest out of Settings.
@@ -23,10 +23,8 @@
 		gpus: GpuView[];
 		/** Whether that card has loaded the list yet. */
 		loaded: boolean;
-		/** Where the Transcode GPUs card is, when it has a deep link (Settings). */
-		gpusHref?: string;
 	}
-	let { gpus = $bindable(), loaded, gpusHref }: Props = $props();
+	let { gpus = $bindable(), loaded }: Props = $props();
 
 	const lane = $derived(gpuLane(gpus));
 	/** A card's refused limit, by card id: ours (not a whole number of 1 or more) or the server's. */
@@ -49,11 +47,7 @@
 
 <ConcurrencyLane lane="gpu" title="GPU video encodes">
 	{#snippet help()}
-		<p class="field-help">
-			One limit per card. An integrated GPU shares the processor's power and memory, so a second encode there also slows
-			the CPU. Cards are added, probed and removed under
-			{#if gpusHref}<a href={gpusHref}>Transcode GPUs</a>{:else}Transcode GPUs{/if}.
-		</p>
+		<p class="field-help">One limit per card. Enable and disable cards above.</p>
 		{#if loaded}<p class="field-help gpu-lane-summary tabular">{lane.summary}</p>{/if}
 	{/snippet}
 	{#if !loaded}

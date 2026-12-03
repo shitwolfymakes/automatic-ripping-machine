@@ -44,7 +44,7 @@
 
 <!-- A config limit's lane: its backend help under the title, its row on the right. -->
 {#snippet limitLane(lane: keyof typeof LANE_COLORS, title: string, f: ConfigFieldMeta)}
-	<ConcurrencyLane {lane} {title}>
+	<ConcurrencyLane {lane} {title} limitLabel="Encodes at once">
 		{#snippet help()}
 			<p class="field-help" id={helpId(f)}>{f.help}</p>
 		{/snippet}
@@ -76,16 +76,13 @@
 					when everything is busy.
 				</p>
 			{:else if lanes.balance === 'under'}
-				<p class="field-help">
-					The lanes add up to less than the ceiling, so the ceiling is never reached. Each lane is held by its own
-					limit.
-				</p>
+				<p class="field-help">You are still under the maximum.</p>
 			{/if}
 		</div>
 	</div>
 
 	<div class="transcode-concurrency-list">
-		<GpuLane bind:gpus {loaded} gpusHref="#transcoding/gpus" />
+		<GpuLane bind:gpus {loaded} />
 		{#if cpuField}{@render limitLane('cpu', 'CPU video encodes', cpuField)}{/if}
 		{#if audioField}{@render limitLane('audio', 'Audio encodes', audioField)}{/if}
 	</div>

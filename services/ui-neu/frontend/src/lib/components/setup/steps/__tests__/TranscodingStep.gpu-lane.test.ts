@@ -64,7 +64,7 @@ describe('TranscodingStep GPU lane', () => {
 		expect(lane).toHaveTextContent('1 of 2 cards enabled, 2 encodes at once');
 		// There is no Settings page here to link to; the card is right above.
 		expect(within(lane).queryByRole('link')).toBeNull();
-		expect(lane).toHaveTextContent('Cards are added, probed and removed under Transcode GPUs.');
+		expect(lane).toHaveTextContent('One limit per card. Enable and disable cards above.');
 	});
 
 	it("saves a card's limit through the GPU API", async () => {

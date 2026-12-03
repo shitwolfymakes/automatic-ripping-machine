@@ -10,6 +10,8 @@
 	// still on the right, when narrow. `children` runs under that row at the
 	// lane's full width (the GPU lane's cards). The title's id names the limit
 	// (`laneTitleId`). Lane limits share one width, `--lane-limit-width`.
+	// `limitLabel` is a caption beside the limit ("Encodes at once"), the
+	// same caption the GPU lane puts beside each card's limit.
 	import type { Snippet } from 'svelte';
 	import { LANE_COLORS } from '$lib/settings/concurrency-lanes';
 
@@ -18,9 +20,10 @@
 		title: string;
 		help?: Snippet;
 		control?: Snippet;
+		limitLabel?: string;
 		children?: Snippet;
 	}
-	let { lane, title, help, control, children }: Props = $props();
+	let { lane, title, help, control, limitLabel, children }: Props = $props();
 </script>
 
 <div class="concurrency-lane" style:--lane-color={LANE_COLORS[lane]} data-testid="concurrency-lane-{lane}">
@@ -33,7 +36,10 @@
 			</div>
 		</div>
 		{#if control}
-			<div class="concurrency-lane-control">{@render control()}</div>
+			<div class="concurrency-lane-control">
+				{#if limitLabel}<span class="concurrency-lane-limit-label">{limitLabel}</span>{/if}
+				{@render control()}
+			</div>
 		{/if}
 	</div>
 	{#if children}
@@ -89,8 +95,16 @@
 		flex: 3 1 35rem;
 		min-width: 0;
 		display: flex;
+		align-items: center;
 		justify-content: flex-end;
+		gap: 0.75rem;
 		padding-right: calc(0.75rem + 1px);
+	}
+	/* the limit's caption, as the GPU lane's card caption */
+	.concurrency-lane-limit-label {
+		white-space: nowrap;
+		font-size: 0.75rem;
+		color: var(--color-text-secondary);
 	}
 	/* the form's number input (drawn by the caller's row) at the lane limit width */
 	.concurrency-lane-control :global(.field-control-number) {

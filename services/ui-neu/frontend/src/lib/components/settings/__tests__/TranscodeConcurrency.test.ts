@@ -27,7 +27,6 @@ vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() 
 
 import TranscodingSettings from '../TranscodingSettings.svelte';
 import { saveArmConfig } from '$lib/api/settings';
-import { fieldFromHash, tabFromHash } from '$lib/settings/tabs';
 
 const field = (key: string, label: string, type = 'int') => ({
 	key,
@@ -285,10 +284,10 @@ describe('Transcode concurrency section', () => {
 		expect(within(section).getAllByText('Max parallel transcodes')).toHaveLength(1);
 	});
 
-	it('says the ceiling is never reached when the lanes add up to less', async () => {
+	it('says the lanes are still under the maximum when they add up to less', async () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
-		const note = within(section).getByText(/The lanes add up to less than the ceiling/);
+		const note = within(section).getByText('You are still under the maximum.');
 		// A plain note, not a box: only the over case asks for attention.
 		expect(note).toHaveClass('field-help');
 		expect(note).not.toHaveClass('alert');
@@ -302,7 +301,7 @@ describe('Transcode concurrency section', () => {
 		const warning = await within(section).findByText(/The lanes add up to more than the ceiling/);
 		expect(warning).toHaveClass('alert', 'alert-warning');
 		expect(within(section).getByTestId('concurrency-total')).toHaveTextContent('17 of 16');
-		expect(within(section).queryByText(/less than the ceiling/)).toBeNull();
+		expect(within(section).queryByText('You are still under the maximum.')).toBeNull();
 	});
 
 	it('shows neither note when the lanes add up to the ceiling', async () => {
@@ -324,14 +323,22 @@ describe('Transcode concurrency section', () => {
 		expect(within(section).getAllByText('Max parallel CPU encodes backend help')).toHaveLength(1);
 	});
 
-	it('links the GPU lane to the Transcode GPUs list, a deep link the settings page resolves to the GPU card', async () => {
+	it('points the GPU lane at the Transcode GPUs card above it, with no link', async () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
-		const href = within(section).getByRole('link', { name: 'Transcode GPUs' }).getAttribute('href') ?? '';
-		expect(href).toBe('#transcoding/gpus');
-		// The settings page opens the hash's tab, then scrolls to `setting-<field>`.
-		expect(tabFromHash(href)).toBe('transcoding');
-		expect(document.getElementById(`setting-${fieldFromHash(href)}`)).toBe(screen.getByTestId('gpus-card'));
+		const gpuLane = within(section).getByTestId('concurrency-lane-gpu');
+		expect(gpuLane).toHaveTextContent('One limit per card. Enable and disable cards above.');
+		expect(within(gpuLane).queryByRole('link')).toBeNull();
+	});
+
+	it('captions the CPU and audio limits "Encodes at once", like each GPU card', async () => {
+		mockFetchGpus.mockResolvedValue(GPUS);
+		const section = await render();
+		for (const lane of ['cpu', 'audio']) {
+			expect(
+				within(within(section).getByTestId(`concurrency-lane-${lane}`)).getByText('Encodes at once')
+			).toBeInTheDocument();
+		}
 	});
 
 	it('says the cards are loading until the GPU list arrives', async () => {
