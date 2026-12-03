@@ -44,7 +44,7 @@ from arm_common import (
     TranscodeTaskStatus,
     User,
 )
-from arm_common.enums import IdentificationMode, OutputMode, TrackKind, TrackSelection
+from arm_common.enums import OutputMode, TrackKind, TrackSelection
 from arm_common.models import Track
 
 from tests._fakes import FakeSession
@@ -144,7 +144,6 @@ def _preset() -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 

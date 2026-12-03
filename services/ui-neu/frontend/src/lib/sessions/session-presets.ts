@@ -35,7 +35,6 @@ export function ripPresetCopy(p: RipPresetView, taken: Iterable<string> = []): R
 		name: copyName(p.name, taken),
 		media_type: p.media_type,
 		track_selection: p.track_selection,
-		identification_mode: p.identification_mode,
 		output_mode: p.output_mode,
 		// track_filters_json is { [key: string]: unknown } | null in the API;
 		// RipPresetView carries it as unknown - narrow with a cast.

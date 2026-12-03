@@ -23,7 +23,6 @@ from arm_common import (
     DiscType,
     Gpu,
     GpuVendor,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -92,7 +91,6 @@ def _seed(db: FakeSession, *, job_status: JobStatus = JobStatus.RIPPED) -> Job:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
@@ -493,7 +491,6 @@ def _add_backup_session(db: FakeSession) -> None:
             media_type=MediaType.ISO,
             is_builtin=True,
             track_selection=TrackSelection.ALL_TRACKS,
-            identification_mode=IdentificationMode.SKIP,
             output_mode=OutputMode.FOLDER,
         )
     )
