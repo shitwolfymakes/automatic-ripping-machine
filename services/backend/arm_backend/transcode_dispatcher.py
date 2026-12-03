@@ -3,7 +3,8 @@
 The dispatcher is a single asyncio task started in `main.py` lifespan. Every
 `ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS` ticks it:
 
-1. Sweeps stale claims (every tick — cheap; just one UPDATE).
+1. Sweeps stale claims (every tick — cheap: one select, plus a docker check
+   for each stale task).
 2. Reads the live slots once and admits queued tasks, locked via
    `SELECT ... FOR UPDATE SKIP LOCKED`, into their pool (GPU, CPU or audio)
    while that pool and the overall ceiling (`max_parallel_transcodes`) have
@@ -25,6 +26,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
+from docker.errors import APIError  # type: ignore[import-untyped]
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select, update
 
@@ -49,11 +51,14 @@ from arm_backend.log_safely import log_safely
 from arm_backend.passthrough_worker import PassthroughWorker
 from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_container_spec import (
+    DOCKER_LABEL_KEY,
     backend_url_for_spawn,
     container_identity_env,
     gpu_env,
     gpu_run_kwargs,
     spawn_network,
+    stop_task_containers,
+    task_container_name,
     task_env,
     task_volumes,
 )
@@ -92,7 +97,6 @@ logger = logging.getLogger("arm_backend.transcode_dispatcher")
 # How long after `task.cancel` we wait for the transcoder to call /fail
 # gracefully before falling back to `docker stop`.
 _CANCEL_GRACE_SECONDS = 10
-_DOCKER_LABEL_KEY = "arm.task_id"
 # Why a deployment cannot run encode work (or a GPU probe) at all: shared by
 # `probe()` and the GPU probe endpoints so both report the same reason.
 NO_DOCKER_CLIENT_DETAIL = "no docker client (ripper-only deployment or docker unavailable)"
@@ -145,6 +149,11 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     """`TranscodeDispatcher.awaiting_probe` on the running dispatcher; False
     when none is running."""
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
+
+
+def _is_name_conflict(exc: Exception) -> bool:
+    """Docker refused the spawn because a container of the task's name still exists."""
+    return isinstance(exc, APIError) and exc.status_code == 409
 
 
 def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
@@ -435,17 +444,23 @@ class _SpawnPass:
                 self.gpu_claims[claimed_gpu_id] += 1
         except Exception as exc:
             self._dispatcher.last_spawn_error = f"{type(exc).__name__}: {exc}"[:300]
+            leftover = not started and _is_name_conflict(exc)
             # `task_id` (loop variable), never `task.id`: after a failed
             # flush or commit no ORM attribute may be read before the
             # rollback below.
-            logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
+            if leftover:
+                logger.warning("transcode spawn met a leftover container, removing it task_id=%s: %s", task_id, exc)
+            else:
+                logger.exception("transcode spawn failed task_id=%s: %s", task_id, exc)
             await self._db.rollback()
             if started:
                 await self._keep_started_claim(task_id, claimed_gpu_id, pool)
             else:
-                await self._revert_failed_claim(task_id)
+                await self._revert_failed_claim(task_id, count_attempt=not leftover)
                 # No container: the slot is free again for the rest of this pass.
                 self.budget.give_back(pool)
+                if leftover:
+                    await asyncio.to_thread(self._dispatcher._remove_leftover_container, task_id)
         finally:
             # Committed (counted in `gpu_claims`) or rolled back and released:
             # either way the pending claim is done.
@@ -474,8 +489,9 @@ class _SpawnPass:
         if gpu_id is not None:
             self.gpu_claims[gpu_id] += 1
 
-    async def _revert_failed_claim(self, task_id: str) -> None:
-        """The container never started: release the task's pool and device and count the attempt."""
+    async def _revert_failed_claim(self, task_id: str, *, count_attempt: bool) -> None:
+        """The container never started: release the task's pool and device and, unless a leftover
+        container of the task's own name was in the way, count the attempt."""
         # Release the pool and any GPU claim so the task holds nothing
         # and is admitted afresh on a later tick. A real SQLAlchemy session's
         # rollback (expire_on_rollback=True by default) already
@@ -495,6 +511,11 @@ class _SpawnPass:
         await self._db.commit()
         # Only a container that never started counts as an attempt: when
         # just the commit failed, the transcoder is running and will claim the task.
+        # A leftover of the task's previous run (a stale reset or recovered
+        # spawn whose container is still stopping) says nothing about the
+        # task: it is removed and the spawn retried on a later pass.
+        if not count_attempt:
+            return
         try:
             await self._dispatcher._count_failed_spawn(self._db, task_id)
         except Exception:
@@ -528,7 +549,7 @@ class TranscodeDispatcher:
         )
         self.images = TranscodeImagePool(settings, self._docker_client)
         self._hub = hub
-        self.sweeps = TranscodeSweeps(settings, hub, db_factory)
+        self.sweeps = TranscodeSweeps(settings, hub, db_factory, self._docker_client, clock=lambda: self._clock())
         self._stop = asyncio.Event()
         # Set to cut the wait between ticks short: by `stop()` and by the
         # passthrough worker when a move ends.
@@ -759,19 +780,20 @@ class TranscodeDispatcher:
         if self._docker_client is None:
             return
         try:
-            self._stop_labelled_containers(task_id)
+            stop_task_containers(self._docker_client, task_id)
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
 
-    def _stop_labelled_containers(self, task_id: str) -> list[str]:
-        """Stop every container labelled with `task_id` and return their ids.
-        Raises whatever docker raises. Blocking; needs a docker client."""
+    def _remove_leftover_container(self, task_id: str) -> None:
+        """Force-remove the container holding `task_id`'s name, so its next spawn can
+        take the name. Only a queued task that holds no slot is spawned, so nothing
+        live owns it. Best effort: a removal that fails leaves the task queued and the
+        next spawn meets the name again. Blocking."""
         assert self._docker_client is not None
-        stopped: list[str] = []
-        for container in self._docker_client.containers.list(filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}):
-            container.stop(timeout=5)
-            stopped.append(container.id)
-        return stopped
+        try:
+            self._docker_client.containers.get(task_container_name(task_id)).remove(force=True)
+        except Exception as exc:
+            logger.warning("could not remove the leftover transcoder task_id=%s: %s", task_id, exc)
 
     # --- spawn loop ---------------------------------------------------------
 
@@ -1055,16 +1077,13 @@ class TranscodeDispatcher:
         }
         volumes = task_volumes(self._settings)
         extra_run_kwargs = gpu_run_kwargs(gpu) if gpu is not None else {}
-        # Container hostname is the last 12 chars of the ULID — short enough
-        # for `docker ps` and unique enough that two simultaneous transcoders
-        # never collide.
-        hostname = f"arm-transcode-{task.id[-12:]}"
+        hostname = task_container_name(task.id)
         image = image_for(self._settings, gpu_vendor, exists=self.images.variant_available)
         run_kwargs: dict[str, Any] = dict(
             image=image,
             name=hostname,
             hostname=hostname,
-            labels={_DOCKER_LABEL_KEY: task.id},
+            labels={DOCKER_LABEL_KEY: task.id},
             environment=env,
             volumes=volumes,
             network=spawn_network(self._settings),
@@ -1142,7 +1161,7 @@ class TranscodeDispatcher:
         # below still runs.
         if still_running and self._docker_client is not None:
             try:
-                for container_id in self._stop_labelled_containers(task_id):
+                for container_id in stop_task_containers(self._docker_client, task_id):
                     logger.warning(
                         "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
                     )
