@@ -29,6 +29,33 @@ def test_probe_reports_zero_percent_for_a_zero_sized_filesystem(monkeypatch: pyt
     assert sh.probe("/empty") == {"total": 0, "free": 0, "used": 0, "percent": 0.0}
 
 
+def test_probe_percent_matches_df_on_a_filesystem_with_reserved_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """df's Use% leaves out the blocks reserved for root: used / (used + bavail)."""
+
+    class _Reserved:
+        f_frsize = 1
+        f_blocks = 1000
+        f_bfree = 100  # 50 of them reserved for root
+        f_bavail = 50
+
+    monkeypatch.setattr(sh.os, "statvfs", lambda _p: _Reserved())
+    usage = sh.probe("/raw")
+    assert usage["used"] == 900
+    assert usage["free"] == 50
+    assert usage["percent"] == round(900 / 950 * 100, 1)
+
+
+def test_probe_reports_full_when_nothing_is_left_for_arm(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _OnlyReservedLeft:
+        f_frsize = 4096
+        f_blocks = 1000
+        f_bfree = 50
+        f_bavail = 0
+
+    monkeypatch.setattr(sh.os, "statvfs", lambda _p: _OnlyReservedLeft())
+    assert sh.probe("/raw")["percent"] == 100.0
+
+
 def _prober(timeout: float = 5) -> sh.Prober:
     return sh.Prober(timeout=timeout)
 

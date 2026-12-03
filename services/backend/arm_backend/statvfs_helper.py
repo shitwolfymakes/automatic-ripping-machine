@@ -21,12 +21,18 @@ TIMEOUT_REPLY: dict[str, object] = {"error": "timeout"}
 
 
 def probe(path: str) -> dict[str, float]:
-    """Return the usage of the filesystem holding *path*."""
+    """Return the usage of the filesystem holding *path*.
+
+    The percent is df's Use%: ``used / (used + free)``. ARM runs unprivileged,
+    so the blocks reserved for root are neither free nor counted as usable,
+    and a disk with nothing left for ARM reads 100 %.
+    """
     s = os.statvfs(path)
     total = s.f_frsize * s.f_blocks
     free = s.f_frsize * s.f_bavail
     used = total - (s.f_frsize * s.f_bfree)
-    pct = round(used / total * 100, 1) if total else 0.0
+    usable = used + free
+    pct = round(used / usable * 100, 1) if usable else 0.0
     return {"total": total, "free": free, "used": used, "percent": pct}
 
 
