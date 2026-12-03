@@ -32,6 +32,11 @@ export function retryTranscoderJob(id: string): Promise<TranscodeTaskView> {
 	return post<TranscodeTaskView>(`/api/transcodes/${id}/retry`);
 }
 
+/** Stop a running task; the backend keeps it as cancelled. */
+export function stopTranscoderJob(id: string): Promise<TranscodeTaskView> {
+	return post<TranscodeTaskView>(`/api/transcodes/${id}/stop`);
+}
+
 export function deleteTranscoderJob(id: string): Promise<void> {
 	return del(`/api/transcodes/${id}`);
 }

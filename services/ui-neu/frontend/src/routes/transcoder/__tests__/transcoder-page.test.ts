@@ -10,7 +10,8 @@ import {
 	fetchTranscoderJobs,
 	fetchTranscoderStats,
 	retryTranscoderJob,
-	deleteTranscoderJob
+	deleteTranscoderJob,
+	stopTranscoderJob
 } from '$lib/api/transcoder';
 import { fetchGpus } from '$lib/api/gpus';
 
@@ -92,7 +93,8 @@ vi.mock('$lib/api/transcoder', () => ({
 		])
 	),
 	retryTranscoderJob: vi.fn(),
-	deleteTranscoderJob: vi.fn()
+	deleteTranscoderJob: vi.fn(),
+	stopTranscoderJob: vi.fn()
 }));
 
 let transcodeEventHandler: (() => void) | null = null;
@@ -266,6 +268,31 @@ describe('Transcoder Page', () => {
 			await fireEvent.click(within(dialog).getByRole('button', { name: 'Delete' }));
 			expect(screen.queryByRole('dialog')).toBeNull();
 			await waitFor(() => expect(screen.getByText('transcode dispatcher unavailable')).toBeInTheDocument());
+		});
+
+		it('asks through the confirm dialog before stopping a running task', async () => {
+			vi.mocked(stopTranscoderJob)
+				.mockClear()
+				.mockResolvedValueOnce(undefined as never);
+			renderComponent(TranscoderPage);
+			await waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Stop'));
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByText('Stop transcode task')).toBeInTheDocument();
+			expect(stopTranscoderJob).not.toHaveBeenCalled();
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			await waitFor(() => expect(stopTranscoderJob).toHaveBeenCalledWith('t-1'));
+		});
+
+		it('does not stop the task when the stop dialog is cancelled', async () => {
+			vi.mocked(stopTranscoderJob).mockClear();
+			renderComponent(TranscoderPage);
+			await waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Stop'));
+			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(stopTranscoderJob).not.toHaveBeenCalled();
 		});
 
 		it('does not call delete when the confirm dialog is cancelled', async () => {

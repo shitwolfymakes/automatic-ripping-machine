@@ -1089,7 +1089,7 @@ async def test_passthrough_task_logs_started_completed_and_the_session(tmp_path:
     assert completed["fields"]["size_bytes"] == 4 and completed["fields"]["output"] == "Title (2020)/t0.mkv"
     assert completed["msg"] == "track 1/1 transcoded: .../t0.mkv (4 B)"
     (session_done,) = job_log.lines(event="session.completed")
-    assert session_done["fields"] == {"done": 1, "failed": 0, "total": 1}
+    assert session_done["fields"] == {"done": 1, "failed": 0, "cancelled": 0, "total": 1}
     assert job_log.lines(logger_prefix="arm_backend.passthrough_executor") == []
 
 

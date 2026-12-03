@@ -1,4 +1,10 @@
-"""Transcode-task list + delete.
+"""Transcode-task list, stop, retry + delete.
+
+`POST /api/transcodes/{id}/stop` stops a running task and keeps its row:
+it is marked CANCELLED with who stopped it, its slot is freed and its
+session application settled at once, then `stop_running` (WS cancel +
+grace + docker-stop fallback) ends its transcoder. The transcoder's late
+/fail or /complete is refused, as the task is no longer in progress.
 
 `DELETE /api/transcodes/{id}` is a true delete: the row vanishes from
 the DB whatever its prior state. For `IN_PROGRESS` we first kick off
@@ -22,13 +28,20 @@ from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
+from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.task_cancel import delete_task_row
-from arm_backend.transcode_apply import reopen_session_application
+from arm_backend.transcode_apply import (
+    aggregate_session_application,
+    emit_session_outcome,
+    log_session_settled,
+    reopen_session_application,
+)
 from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import Gpu, SessionApplication, Track, TranscodePool, TranscodeTaskStatus, User
+from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
 from arm_common.schemas import TranscodeStatsView, TranscodeTaskView, TranscodeWorkerView
@@ -172,6 +185,65 @@ async def transcode_workers(
     ]
 
 
+_RETRYABLE_STATES = (TranscodeTaskStatus.FAILED, TranscodeTaskStatus.CANCELLED)
+
+
+@router.post("/{task_id}/stop", response_model=TranscodeTaskView)
+async def stop_transcode(
+    task_id: str,
+    request: Request,
+    user: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+) -> TranscodeTaskView:
+    """Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED."""
+    row = await _require_task(db, task_id)
+    if not transcode_task_blocks_job_delete(row.status, spawned=row.pool is not None):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"only a running task can be stopped; task is {row.status.value}",
+        )
+    dispatcher = getattr(request.app.state, "transcode_dispatcher", None)
+    if dispatcher is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcode dispatcher unavailable; cannot stop a running task",
+        )
+    row.status = TranscodeTaskStatus.CANCELLED
+    row.last_error = f"Stopped by {user.username}"
+    row.claimed_by = None
+    row.claim_heartbeat_at = None
+    await release_gpu_for_task(db, row.id)
+    application = (
+        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))
+    ).scalar_one_or_none()
+    job_id = application.job_id if application is not None else None
+    hub = getattr(request.app.state, "ws_hub", None)
+    if hub is not None:
+        await hub.emit(
+            topic="transcode.events",
+            event_type="task.cancelled",
+            payload={
+                "task_id": row.id,
+                "session_application_id": row.session_application_id,
+                "last_error": row.last_error,
+            },
+            job_id=job_id,
+            track_id=row.source_track_id,
+            session=db,
+        )
+    outcome = await aggregate_session_application(db, application) if application is not None else None
+    if hub is not None and application is not None and outcome is not None and outcome.event_type is not None:
+        await emit_session_outcome(hub, db, application, outcome.event_type)
+    await db.commit()
+    await db.refresh(row)
+    if application is not None and outcome is not None:
+        await log_session_settled(db, application, outcome)
+    dispatcher.stop_in_background(row.id)
+    view = TranscodeTaskView.model_validate(row)
+    view.job_id = job_id
+    return view
+
+
 @router.post("/{task_id}/retry", response_model=TranscodeTaskView)
 async def retry_transcode(
     task_id: str,
@@ -180,10 +252,10 @@ async def retry_transcode(
     db: AsyncSession = Depends(get_session),
 ) -> TranscodeTask:
     row = await _require_task(db, task_id)
-    if row.status != TranscodeTaskStatus.FAILED:
+    if row.status not in _RETRYABLE_STATES:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail=f"only FAILED tasks can be retried; task is {row.status.value}",
+            detail=f"only failed or stopped tasks can be retried; task is {row.status.value}",
         )
     track = (await db.execute(select(Track).where(col(Track.id) == row.source_track_id))).scalar_one_or_none()
     if track is not None and track.excluded:
@@ -197,7 +269,7 @@ async def retry_transcode(
     row.started_at = None  # set again at the next claim; the UI's "Took" reads it
     # attempts intentionally preserved (audit trail); the dispatcher's QUEUED
     # spawn loop picks the task up on its next tick — no dispatcher change here.
-    # The application was settled when this task failed; reopen it so the job
+    # The application was settled when this task failed or stopped; reopen it so the job
     # reads as transcoding again, not "done" while the retry runs.
     application = (
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))

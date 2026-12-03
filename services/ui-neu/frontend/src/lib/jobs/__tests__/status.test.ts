@@ -23,6 +23,11 @@ describe('effectiveJobStatus', () => {
 			effectiveJobStatus(job('ripped', { state: 'done_partial', tasks_total: 2, tasks_done: 1, percent: 50 }))
 		).toBe('transcode_failed');
 	});
+	it('ripped + cancelled -> transcode_cancelled (every task stopped on purpose, not a failure)', () => {
+		expect(effectiveJobStatus(job('ripped', { state: 'cancelled', tasks_total: 2, tasks_done: 0, percent: 0 }))).toBe(
+			'transcode_cancelled'
+		);
+	});
 	it('ripped + failed -> transcode_failed (all tracks failed; rip itself was fine)', () => {
 		expect(effectiveJobStatus(job('ripped', { state: 'failed', tasks_total: 1, tasks_done: 0, percent: 0 }))).toBe(
 			'transcode_failed'
@@ -56,6 +61,12 @@ describe('transcodeColumnStatus', () => {
 		expect(transcodeColumnStatus(tp('done_partial', 4, 2, 2))).toEqual({
 			label: 'Transcode failed',
 			badgeStatus: 'transcode_failed'
+		});
+	});
+	it('cancelled -> Transcode cancelled (neutral, not a failure)', () => {
+		expect(transcodeColumnStatus(tp('cancelled', 4, 0, 0))).toEqual({
+			label: 'Transcode cancelled',
+			badgeStatus: 'transcode_cancelled'
 		});
 	});
 	it('failed -> Transcode failed (red)', () => {

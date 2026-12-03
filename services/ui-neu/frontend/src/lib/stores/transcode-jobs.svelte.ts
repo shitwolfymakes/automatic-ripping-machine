@@ -7,14 +7,15 @@ import { sortTranscodeTasks } from '$lib/transcode/sort';
 
 const emptyJobs: TranscodeTaskView[] = [];
 
-// v3 statuses: queued | in_progress | done | failed. The UI tabs map onto
+// v3 statuses: queued | in_progress | done | failed | cancelled. The UI tabs map onto
 // these; "online" is implied by a successful poll (store.initialized).
 const TAB_STATUS: Record<string, string | undefined> = {
 	all: undefined,
 	queued: 'queued',
 	in_progress: 'in_progress',
 	done: 'done',
-	failed: 'failed'
+	failed: 'failed',
+	cancelled: 'cancelled'
 };
 
 export class TranscodeJobs {

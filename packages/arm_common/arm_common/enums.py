@@ -344,6 +344,9 @@ class TranscodeTaskStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    # Stopped by a user: terminal like FAILED, but intentional, so it never
+    # counts as a failure. `last_error` says who stopped it.
+    CANCELLED = "cancelled"
 
 
 def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, spawned: bool) -> bool:

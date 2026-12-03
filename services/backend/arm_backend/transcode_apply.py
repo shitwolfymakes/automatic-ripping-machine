@@ -565,7 +565,7 @@ def stat_exists(media_root: Path, relative: str) -> bool:
 
 
 _TERMINAL_TASK_STATES: frozenset[TranscodeTaskStatus] = frozenset(
-    {TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED}
+    {TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED, TranscodeTaskStatus.CANCELLED}
 )
 
 
@@ -641,26 +641,33 @@ def gpu_encoder_state(spec: EncoderSpec, gpus: Sequence[Gpu]) -> GpuEncoderState
 class AggregateOutcome(NamedTuple):
     """Result of `_aggregate_application`. `transitioned_to` is None when the
     application is still RUNNING (some tasks remain non-terminal); otherwise
-    one of DONE / DONE_PARTIAL / FAILED.
+    one of DONE / DONE_PARTIAL / FAILED / CANCELLED.
     """
 
     transitioned_to: SessionApplicationStatus | None
-    event_type: str | None  # "session.completed" / "session.partial" / "session.failed"
+    # "session.completed" / "session.partial" / "session.failed" / "session.cancelled"
+    event_type: str | None
     done: int = 0  # task counts once the application settled; 0 while it has not
     failed: int = 0
+    cancelled: int = 0
     total: int = 0
 
 
 # Settled by `aggregate_session_application` once every task finished; a
-# re-queued failed task puts the application back in flight.
+# re-queued failed or stopped task puts the application back in flight.
 _REOPENABLE_APPLICATION_STATUSES: frozenset[SessionApplicationStatus] = frozenset(
-    {SessionApplicationStatus.FAILED, SessionApplicationStatus.DONE_PARTIAL, SessionApplicationStatus.DONE}
+    {
+        SessionApplicationStatus.FAILED,
+        SessionApplicationStatus.DONE_PARTIAL,
+        SessionApplicationStatus.DONE,
+        SessionApplicationStatus.CANCELLED,
+    }
 )
 
 
 def reopen_session_application(application: SessionApplication) -> bool:
     """Put a settled application back to RUNNING (completed_at cleared) after
-    one of its failed tasks was re-queued, so the job reads as transcoding
+    one of its failed or stopped tasks was re-queued, so the job reads as transcoding
     again and the aggregate settles it afresh when the retry finishes.
     Returns whether it changed; an application still in flight is left as is.
     The caller commits."""
@@ -698,10 +705,16 @@ async def aggregate_session_application(
     if any(s not in _TERMINAL_TASK_STATES for s in statuses):
         return AggregateOutcome(transitioned_to=None, event_type=None)
 
-    done_count = sum(1 for s in statuses if s == TranscodeTaskStatus.DONE)
-    if done_count == len(statuses):
+    done_count = statuses.count(TranscodeTaskStatus.DONE)
+    failed_count = statuses.count(TranscodeTaskStatus.FAILED)
+    # A stopped task was the user's choice, not a failure: it neither fails
+    # nor makes partial an application whose other tasks all finished.
+    if failed_count == 0 and done_count > 0:
         target = SessionApplicationStatus.DONE
         event = "session.completed"
+    elif failed_count == 0:
+        target = SessionApplicationStatus.CANCELLED
+        event = "session.cancelled"
     elif done_count == 0:
         target = SessionApplicationStatus.FAILED
         event = "session.failed"
@@ -719,7 +732,8 @@ async def aggregate_session_application(
         transitioned_to=target,
         event_type=event,
         done=done_count,
-        failed=len(statuses) - done_count,
+        failed=failed_count,
+        cancelled=statuses.count(TranscodeTaskStatus.CANCELLED),
         total=len(statuses),
     )
 
@@ -786,5 +800,10 @@ async def _log_session_settled(db: AsyncSession, application: SessionApplication
     if job is None:
         return
     job_events.log_session_completed(
-        job, outcome.done, outcome.failed, outcome.total, session_application_id=application.id
+        job,
+        outcome.done,
+        outcome.failed,
+        outcome.total,
+        cancelled=outcome.cancelled,
+        session_application_id=application.id,
     )

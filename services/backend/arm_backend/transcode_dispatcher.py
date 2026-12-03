@@ -1204,9 +1204,58 @@ class TranscodeDispatcher:
             self.cancel_running(task_id), on_done=lambda done: _log_background_cancel_end(task_id, done)
         )
 
+    def stop_in_background(self, task_id: str) -> None:
+        """Run `stop_running` without waiting for it; tracked with the cancels."""
+        self.background_cancels.spawn(
+            self.stop_running(task_id), on_done=lambda done: _log_background_cancel_end(task_id, done)
+        )
+
     async def stop_background_cancels(self) -> None:
         """Cancel every cancel still running, at shutdown."""
         await self.background_cancels.cancel_all()
+
+    async def stop_running(self, task_id: str) -> None:
+        """Stop the transcoder of a task the stop route already marked CANCELLED:
+        send `task.cancel`, wait `_CANCEL_GRACE_SECONDS`, then docker-stop a
+        survivor. The row stays. A task retried during the grace is queued
+        again and its new container is left alone."""
+        await self._send_cancel(task_id)
+        await asyncio.sleep(_CANCEL_GRACE_SECONDS)
+        async with self._db_factory() as db:
+            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
+            if row is None or row.status != TranscodeTaskStatus.CANCELLED:
+                return
+        self._stop_survivors(task_id)
+
+    async def _send_cancel(self, task_id: str) -> None:
+        """Ask the task's transcoder to stop over WS, and stop an in-process passthrough copy directly."""
+        # An in-process passthrough has no container and no WS listener;
+        # stop its copy directly (it then fails itself as "cancelled", or
+        # leaves a row the stop route already marked CANCELLED as it is).
+        from arm_backend.passthrough_executor import request_cancel
+
+        request_cancel(task_id)
+        async with self._db_factory() as db:
+            await self._hub.emit(
+                topic=f"transcoder.commands.{task_id}",
+                event_type="task.cancel",
+                payload={"task_id": task_id},
+                job_id=None,
+                session=db,
+            )
+            await db.commit()
+
+    def _stop_survivors(self, task_id: str) -> None:
+        """Force-stop a container that did not honour the WS cancel inside the
+        grace window. No docker client (ripper-only deployment) means there is
+        no container to stop."""
+        if self._docker_client is None:
+            return
+        try:
+            for container_id in stop_task_containers(self._docker_client, task_id):
+                logger.warning("force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id)
+        except Exception as exc:
+            logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
 
     async def cancel_running(self, task_id: str) -> None:
         """Send `task.cancel` over WS (and stop an in-process passthrough
@@ -1223,22 +1272,8 @@ class TranscodeDispatcher:
         is left, so a cancel never ends as or announces a failure) and
         releases the stage of a disabled track.
         """
-        # An in-process passthrough has no container and no WS listener;
-        # stop its copy directly (it then fails itself as "cancelled").
-        from arm_backend.passthrough_executor import request_cancel
-
         with cancelling(task_id):
-            request_cancel(task_id)
-            async with self._db_factory() as db:
-                await self._hub.emit(
-                    topic=f"transcoder.commands.{task_id}",
-                    event_type="task.cancel",
-                    payload={"task_id": task_id},
-                    job_id=None,
-                    session=db,
-                )
-                await db.commit()
-
+            await self._send_cancel(task_id)
             await asyncio.sleep(_CANCEL_GRACE_SECONDS)
 
             # Fetch once to decide whether docker-stop is still needed and to
@@ -1252,18 +1287,9 @@ class TranscodeDispatcher:
                 still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
                 track_id = row.source_track_id
 
-            # Force-stop the container if the transcoder didn't honour the WS
-            # cancel inside the grace window. No docker client (ripper-only
-            # deployment) means there's no container to stop; the row delete
-            # below still runs.
-            if still_running and self._docker_client is not None:
-                try:
-                    for container_id in stop_task_containers(self._docker_client, task_id):
-                        logger.warning(
-                            "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
-                        )
-                except Exception as exc:
-                    logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
+            # The row delete below runs whether or not a survivor was stopped.
+            if still_running:
+                self._stop_survivors(task_id)
 
             # Delete the row + emit task.deleted. Re-select fresh in case the
             # transcoder /fail call mutated the row between our fetch and now.

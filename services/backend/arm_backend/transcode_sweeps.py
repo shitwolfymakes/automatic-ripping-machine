@@ -48,12 +48,22 @@ class _HardFailed(NamedTuple):
     released: list[Path]  # staged copies to unlink once the sweep commits
 
 
-def _requeue(task: TranscodeTask) -> None:
-    """Put a stale task back on the queue for another attempt."""
+# Why the stale sweep took a task's claim away, kept in `last_error` so the
+# transcoder page explains the next attempt; a completed attempt clears it.
+_SILENT_STOPPED = "its transcoder stayed silent and was stopped"
+_CONTAINER_GONE = "its transcoder stopped responding and its container was gone"
+_NO_RESPONSE = "its transcoder stopped responding"
+
+
+def _requeue(task: TranscodeTask, reason: str) -> None:
+    """Put a stale task back on the queue for another attempt, noting why its claim was taken."""
     task.status = TranscodeTaskStatus.QUEUED
     task.claimed_by = None
     task.claim_heartbeat_at = None
-    logger.warning("transcode task reset to queued after stale claim task_id=%s attempts=%d", task.id, task.attempts)
+    task.last_error = reason
+    logger.warning(
+        "transcode task reset to queued after stale claim task_id=%s attempts=%d: %s", task.id, task.attempts, reason
+    )
 
 
 class TranscodeSweeps:
@@ -89,7 +99,7 @@ class TranscodeSweeps:
         transcoder (a backend stall, a network blip to a remote GPU host): its
         container may still be encoding. A stale task whose container still
         runs keeps its claim until it has stayed silent for another threshold
-        while this backend watched (`_keeps_claim`), so a transcoder that was
+        while this backend watched (`_release_reason`), so a transcoder that was
         only cut off finishes its encode once it reaches the backend again.
         """
         threshold = self._stale_before()
@@ -113,7 +123,8 @@ class TranscodeSweeps:
         touched = 0
         hard_failed: list[_HardFailed] = []
         for task_id in stale_ids:
-            if await self._keeps_claim(task_id):
+            reason = await self._release_reason(task_id)
+            if reason is None:
                 continue
             # Re-read under its row lock: the container check or stop took
             # seconds, and a heartbeat, /complete or /fail may have landed meanwhile.
@@ -121,7 +132,7 @@ class TranscodeSweeps:
             if task is None:
                 continue
             touched += 1
-            failure = await self._sweep_stale_task(db, task)
+            failure = await self._sweep_stale_task(db, task, reason)
             if failure is not None:
                 hard_failed.append(failure)
         await db.commit()
@@ -145,8 +156,9 @@ class TranscodeSweeps:
         )
         return (await db.execute(query)).scalar_one_or_none()
 
-    async def _keeps_claim(self, task_id: str) -> bool:
-        """Whether a stale task keeps its claim this pass because its container still runs.
+    async def _release_reason(self, task_id: str) -> str | None:
+        """Why a stale task loses its claim this pass, or None while it keeps
+        the claim because its container still runs.
 
         The grace is one more stale threshold, counted from the first pass
         that found the container running and silent. A container still silent
@@ -155,7 +167,7 @@ class TranscodeSweeps:
         encode may still be going, and the grace bounds the wait."""
         if not await asyncio.to_thread(self._container_running, task_id):
             self._silent_since.pop(task_id, None)
-            return False
+            return _NO_RESPONSE if self._docker is None else _CONTAINER_GONE
         now = self._clock()
         if task_id not in self._silent_since:
             self._silent_since[task_id] = now
@@ -165,11 +177,11 @@ class TranscodeSweeps:
             )
         first_seen = self._silent_since[task_id]
         if now - first_seen <= self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS:
-            return True
+            return None
         logger.warning("transcode container still silent, stopping it before requeueing task_id=%s", task_id)
         await asyncio.to_thread(self._stop_containers, task_id)
         del self._silent_since[task_id]
-        return False
+        return _SILENT_STOPPED
 
     def _container_running(self, task_id: str) -> bool:
         """Blocking."""
@@ -190,8 +202,9 @@ class TranscodeSweeps:
         except Exception as exc:
             logger.warning("could not stop the silent transcoder task_id=%s: %s", task_id, exc)
 
-    async def _sweep_stale_task(self, db: AsyncSession, task: TranscodeTask) -> _HardFailed | None:
-        """Release the stale task's slot and device, then re-queue it, or hard-fail it once its attempts are spent."""
+    async def _sweep_stale_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> _HardFailed | None:
+        """Release the stale task's slot and device, then re-queue it for `reason`, or hard-fail it once its
+        attempts are spent."""
         # Per-task wrap so the per-job log view picks up every line emitted
         # for this task. job_id is loaded once via application.
         stale_application = (
@@ -205,11 +218,11 @@ class TranscodeSweeps:
             track_id=task.source_track_id,
             session_application_id=task.session_application_id,
         ):
-            # Its container is gone or was just stopped (`_keeps_claim`).
+            # Its container is gone or was just stopped (`_release_reason`).
             await release_gpu_for_task(db, task.id)
             if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
                 return await self._hard_fail(db, task, stale_application)
-            _requeue(task)
+            _requeue(task, reason)
             return None
 
     async def _hard_fail(

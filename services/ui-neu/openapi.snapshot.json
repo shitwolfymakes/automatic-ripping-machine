@@ -4421,6 +4421,54 @@
         ]
       }
     },
+    "/api/transcodes/{task_id}/stop": {
+      "post": {
+        "tags": [
+          "transcodes"
+        ],
+        "summary": "Stop Transcode",
+        "description": "Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED.",
+        "operationId": "stop_transcode_api_transcodes__task_id__stop_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeTaskView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/transcodes/{task_id}/retry": {
       "post": {
         "tags": [
@@ -19892,7 +19940,8 @@
               "transcoding",
               "done",
               "done_partial",
-              "failed"
+              "failed",
+              "cancelled"
             ],
             "title": "State"
           },
@@ -19927,7 +19976,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued and\nspawned in any pool): while it is above 0 the job cannot be deleted."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued and\nspawned in any pool): while it is above 0 the job cannot be deleted."
       },
       "TranscodeStatsView": {
         "properties": {
@@ -20007,7 +20056,8 @@
           "queued",
           "in_progress",
           "done",
-          "failed"
+          "failed",
+          "cancelled"
         ],
         "title": "TranscodeTaskStatus"
       },
@@ -20038,6 +20088,16 @@
           },
           "status": {
             "$ref": "#/components/schemas/TranscodeTaskStatus"
+          },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePool"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "output_path": {
             "anyOf": [

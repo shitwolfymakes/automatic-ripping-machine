@@ -130,11 +130,17 @@ def session_applied_message(session_name: str, source: str, task_count: int) -> 
     return f"{session_name} applied ({source}): {task_count} {noun} queued"
 
 
-def session_completed_message(done: int, failed: int, total: int) -> str:
-    """`transcode complete: 17/19 (2 failed)`; `transcode failed: 0/19` when nothing was transcoded."""
+def session_completed_message(done: int, failed: int, total: int, *, cancelled: int) -> str:
+    """`transcode complete: 17/19 (1 failed, 1 stopped)`; `transcode failed: 0/19` when nothing was
+    transcoded and something failed; `transcode stopped: 0/19` when every task was stopped."""
     if done == 0:
-        return f"transcode failed: {done}/{total}"
-    suffix = f" ({failed} failed)" if failed else ""
+        return f"transcode {'failed' if failed else 'stopped'}: {done}/{total}"
+    gaps = []
+    if failed:
+        gaps.append(f"{failed} failed")
+    if cancelled:
+        gaps.append(f"{cancelled} stopped")
+    suffix = f" ({', '.join(gaps)})" if gaps else ""
     return f"transcode complete: {done}/{total}{suffix}"
 
 
@@ -270,15 +276,16 @@ def log_session_applied(
 
 
 def log_session_completed(
-    job: Job, done: int, failed: int, total: int, *, session_application_id: str | None = None
+    job: Job, done: int, failed: int, total: int, *, cancelled: int, session_application_id: str | None = None
 ) -> None:
     with with_log_context(job_id=job.id, session_application_id=session_application_id):
         log_event(
             logger,
             "session.completed",
-            session_completed_message(done, failed, total),
+            session_completed_message(done, failed, total, cancelled=cancelled),
             level=logging.WARNING if failed else logging.INFO,
             done=done,
             failed=failed,
+            cancelled=cancelled,
             total=total,
         )
