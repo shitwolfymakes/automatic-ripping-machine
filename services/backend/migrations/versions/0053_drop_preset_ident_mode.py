@@ -8,7 +8,7 @@ The downgrade restores the NOT NULL column. Existing rows are backfilled
 with 'required' through a temporary server default, which is then removed
 so the column matches 0001_initial (no default).
 
-Revision ID: 0053_drop_rip_preset_identification_mode
+Revision ID: 0053_drop_preset_ident_mode
 Revises: 0052_config_min_title_length
 Create Date: 2026-12-03
 """
@@ -18,7 +18,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0053_drop_rip_preset_identification_mode"
+revision: str = "0053_drop_preset_ident_mode"
 down_revision: Union[str, None] = "0052_config_min_title_length"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
