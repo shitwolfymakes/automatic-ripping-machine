@@ -104,6 +104,20 @@ describe('SchemaConfigForm', () => {
 			expect(screen.getByRole('heading', { name: 'Transcode GPUs' })).toBeInTheDocument();
 			expect(screen.getByRole('heading', { name: 'Transcode concurrency' })).toBeInTheDocument();
 		});
+
+		it('still renders every section when an unmapped field falls back to a section titled like the first', () => {
+			// The fallback section for unmapped fields takes the group's name,
+			// "Transcoding", which is also the first section's title.
+			const group: SettingsGroup = {
+				name: 'Transcoding',
+				fields: [meta('transcode_enabled'), meta('max_parallel_transcodes'), meta('max_parallel_stages')]
+			};
+			renderComponent(SchemaConfigForm, { props: { group, config: {} } });
+			expect(screen.getAllByTestId('settings-section')).toHaveLength(4);
+			// The form's own title, the first section and the fallback section.
+			expect(screen.getAllByRole('heading', { name: 'Transcoding' })).toHaveLength(3);
+			expect(screen.getByRole('spinbutton', { name: 'max_parallel_stages' })).toBeInTheDocument();
+		});
 	});
 
 	it('renders the beforeSections snippet above the first section card', () => {

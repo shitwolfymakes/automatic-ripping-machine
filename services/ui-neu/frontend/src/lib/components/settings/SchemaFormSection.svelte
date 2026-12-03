@@ -9,8 +9,8 @@
 	interface Props {
 		/** The section, with its fields split into their layout buckets. */
 		section: SectionFieldGroups;
-		/** Draws one field's row, given the id of the note that describes it. */
-		fieldRow: Snippet<[ConfigFieldMeta, string | undefined]>;
+		/** Draws one field's row, given the id of the note that describes it (and of the heading that names it, when a layout has one). */
+		fieldRow: Snippet<[ConfigFieldMeta, string | undefined, string?]>;
 		/** Draws the body of a custom section (`section.custom`). */
 		custom?: Snippet;
 	}

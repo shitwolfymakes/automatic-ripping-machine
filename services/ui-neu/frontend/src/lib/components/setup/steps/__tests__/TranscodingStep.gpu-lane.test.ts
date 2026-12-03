@@ -17,7 +17,7 @@ vi.mock('$lib/api/gpus', () => ({
 	probeAllGpus: vi.fn()
 }));
 vi.mock('$lib/api/system', () => ({ fetchSystemDiagnostics: vi.fn(() => Promise.resolve({ checks: [] })) }));
-vi.mock('$lib/stores/auth', () => ({ isAdmin: readable(true) }));
+vi.mock('$lib/stores/auth', () => ({ isAdmin: readable(true), isGuest: readable(false) }));
 vi.mock('$lib/stores/encoders.svelte', () => ({ encodersStore: { refresh: vi.fn() } }));
 vi.mock('$lib/api/ws', () => ({ wsClient: { start: vi.fn(), subscribe: vi.fn(() => () => {}) } }));
 vi.mock('../../SetupConfigFields.svelte', () => ({ default: () => undefined }));
@@ -70,12 +70,8 @@ describe('TranscodingStep GPU lane', () => {
 	it("saves a card's limit through the GPU API", async () => {
 		mockUpdateGpu.mockResolvedValue({ ...GPUS[0], max_concurrent_tasks: 4 });
 		const lane = await renderLane();
-		await fireEvent.click(
-			within(lane).getByRole('button', { name: 'Edit Encodes at once for VAAPI /dev/dri/renderD128' })
-		);
-		const input = within(lane).getByLabelText('Encodes at once for VAAPI /dev/dri/renderD128');
-		await fireEvent.input(input, { target: { value: '4' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
+		const input = within(lane).getByRole('spinbutton', { name: 'Encodes at once for VAAPI /dev/dri/renderD128' });
+		await fireEvent.change(input, { target: { value: '4' } });
 		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_0', { max_concurrent_tasks: 4 }));
 		await waitFor(() => expect(lane).toHaveTextContent('1 of 2 cards enabled, 4 encodes at once'));
 	});
