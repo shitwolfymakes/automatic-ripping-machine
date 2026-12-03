@@ -1415,7 +1415,7 @@ async def test_musicbrainz_toc_404_falls_back_to_fuzzy_single_release(http_clien
     assert params["toc"] == "1 2 200000 150 100000"
     assert "toc=1+2+200000+150+100000" in str(fuzzy.calls.last.request.url)
     assert params["cdstubs"] == "no"
-    assert params["inc"] == "artists+recordings+release-groups"
+    assert params["inc"] == "artists+recordings+release-groups+genres"
     assert params["fmt"] == "json"
     assert fuzzy.calls.last.request.headers["User-Agent"] == "arm/test"
 

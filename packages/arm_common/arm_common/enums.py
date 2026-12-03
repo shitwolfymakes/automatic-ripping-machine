@@ -221,6 +221,7 @@ class MusicTagField(StrEnum):
     TRACK_TOTAL = "track_total"
     DISC_NUMBER = "disc_number"
     YEAR = "year"
+    GENRE = "genre"
     MUSICBRAINZ_RELEASE_ID = "musicbrainz_release_id"
     COVER = "cover"
 

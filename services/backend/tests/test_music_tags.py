@@ -58,6 +58,7 @@ def test_identified_cd_track_gets_every_tag() -> None:
         "album": "OK Computer",
         "title": "Paranoid Android",
         "year": 1997,
+        "genre": None,
         "disc_number": 1,
         "track_number": 2,
         "track_total": 3,
@@ -155,3 +156,43 @@ def test_job_identified_as_music_on_a_non_cd_disc_gets_tags() -> None:
 
     assert tags is not None
     assert tags.title == "Airbag"
+
+
+def test_the_release_genres_are_one_tag_most_votes_first() -> None:
+    metadata = _identified_metadata()
+    metadata["music"]["genres"] = ["Alternative Rock", "Art Rock"]
+
+    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
+
+    assert tags is not None
+    assert tags.genre == "Alternative Rock; Art Rock"
+
+
+def test_a_release_without_genres_has_no_genre_tag() -> None:
+    metadata = _identified_metadata()
+    metadata["music"]["genres"] = []
+
+    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
+
+    assert tags is not None
+    assert tags.genre is None
+
+
+def test_odd_genre_entries_are_skipped() -> None:
+    metadata = _identified_metadata()
+    metadata["music"]["genres"] = ["Trip Hop", "", None, 3]
+
+    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
+
+    assert tags is not None
+    assert tags.genre == "Trip Hop"
+
+
+def test_a_genres_value_that_is_not_a_list_is_no_genre_tag() -> None:
+    metadata = _identified_metadata()
+    metadata["music"]["genres"] = "Trip Hop"
+
+    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
+
+    assert tags is not None
+    assert tags.genre is None

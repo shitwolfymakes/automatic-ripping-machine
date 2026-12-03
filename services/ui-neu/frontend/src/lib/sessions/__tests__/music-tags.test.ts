@@ -19,6 +19,7 @@ describe('MUSIC_TAG_OPTIONS', () => {
 			'track_total',
 			'disc_number',
 			'year',
+			'genre',
 			'musicbrainz_release_id',
 			'cover'
 		]);
@@ -26,6 +27,7 @@ describe('MUSIC_TAG_OPTIONS', () => {
 
 	it('labels each tag', () => {
 		expect(MUSIC_TAG_OPTIONS.find((o) => o.value === 'musicbrainz_release_id')?.label).toBe('MusicBrainz release ID');
+		expect(MUSIC_TAG_OPTIONS.find((o) => o.value === 'genre')?.label).toBe('Genre');
 		expect(MUSIC_TAG_OPTIONS.every((o) => o.label.length > 0)).toBe(true);
 	});
 });

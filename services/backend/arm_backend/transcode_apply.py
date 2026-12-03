@@ -110,6 +110,17 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+# Between the genres in the one genre tag: the separator Picard and beets split on.
+_GENRE_SEPARATOR = "; "
+
+
+def _music_genre(music_meta: dict[str, Any]) -> str | None:
+    """The release's genres as one tag value, most votes first; None without any."""
+    genres = music_meta.get("genres")
+    names = [g for g in genres if isinstance(g, str) and g] if isinstance(genres, list) else []
+    return _GENRE_SEPARATOR.join(names) or None
+
+
 def music_tags_for(job: Job, track: Track) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
@@ -131,6 +142,7 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
         album=_str_or_none(music_meta.get("album") or metadata.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
+        genre=_music_genre(music_meta),
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,

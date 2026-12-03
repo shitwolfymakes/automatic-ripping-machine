@@ -1,7 +1,9 @@
 import asyncio
 import logging
 import math
+import re
 import time
+from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -116,12 +118,13 @@ class MusicBrainzClient:
         """Exact disc-ID lookup. When that disc isn't listed (404 or no
         releases) and `toc` is given, fall back to MusicBrainz's fuzzy TOC
         match (track count and lengths): other pressings of a listed album."""
-        inc = "artists+recordings+release-groups"
+        inc = "artists+recordings+release-groups+genres"
         try:
             body = await self._get(
                 f"/discid/{disc_id}",
                 # release-groups: so extract_poster_url can carry the album's
                 # release-group cover as the fallback when this release has none.
+                # genres: the release's and its release group's, for the genre tag.
                 params={"inc": inc, "fmt": "json"},
                 not_found_detail=_DISC_NOT_FOUND,
             )
@@ -174,6 +177,7 @@ class MusicBrainzClient:
             "artist": artist,
             "album": title_val,
             "tracks": tracks,
+            "genre_names": release_genres(top),
             **top,
         }
         # The matched medium's position IS this disc's number — plumb it so
@@ -210,7 +214,8 @@ class MusicBrainzClient:
             f"/release/{quote(release_id, safe='')}",
             # release-groups: so extract_poster_url can carry the album's
             # release-group cover as the fallback when this release has none.
-            params={"inc": "artists+recordings+labels+release-groups", "fmt": "json"},
+            # genres: the release's and its release group's, for the genre tag.
+            params={"inc": "artists+recordings+labels+release-groups+genres", "fmt": "json"},
             not_found_detail="musicbrainz release not found",
         )
         title_val = body.get("title")
@@ -235,6 +240,7 @@ class MusicBrainzClient:
             "format": fmt,
             "disc_count": len(media),
             "track_count": len(tracks),
+            "genre_names": release_genres(body),
             **body,
         }
         return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
@@ -292,6 +298,44 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
     fmt = _first_medium_format(media)
     payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
     return MetadataResult(title=title, year=year, kind="music", payload=payload)
+
+
+# Genres a release keeps at most: MusicBrainz lists every genre anyone voted for.
+_GENRE_LIMIT = 5
+# A letter that starts a word: at the start, or after anything but a letter,
+# digit or apostrophe ("r&b" -> "R&B", "rock 'n' roll" keeps its "n").
+_WORD_START = re.compile(r"(^|[^\w'\u2019])([^\W\d_])")
+
+
+def _genre_votes(genres: Any) -> Counter[str]:
+    """Votes per genre name in a MusicBrainz `genres` list; an entry without a count is one vote."""
+    votes: Counter[str] = Counter()
+    for genre in genres if isinstance(genres, list) else []:
+        name = genre.get("name") if isinstance(genre, dict) else None
+        if isinstance(name, str) and name.strip():
+            count = genre.get("count")
+            votes[name.strip()] += count if isinstance(count, int) and not isinstance(count, bool) else 1
+    return votes
+
+
+def _title_case(name: str) -> str:
+    """`name` with each word's first letter in capitals and the rest as MusicBrainz wrote it."""
+    return _WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), name)
+
+
+def release_genres(release: Mapping[str, Any]) -> list[str]:
+    """The genre names a MusicBrainz release carries, most votes first.
+
+    The release's own genres and its release group's (where most are voted),
+    with votes for the same genre added together, as Picard counts them; a
+    genre with no votes left is dropped. Ties go alphabetically. At most
+    `_GENRE_LIMIT`, title-cased the way Picard writes them.
+    """
+    group = release.get("release-group")
+    votes = _genre_votes(release.get("genres"))
+    votes.update(_genre_votes(group.get("genres") if isinstance(group, dict) else None))
+    ranked = sorted((name for name, count in votes.items() if count > 0), key=lambda name: (-votes[name], name))
+    return [_title_case(name) for name in ranked[:_GENRE_LIMIT]]
 
 
 def _escape_lucene(term: str) -> str:

@@ -54,6 +54,7 @@ def _flac_tags(tags: MusicTags) -> list[tuple[str, object]]:
         ("TRACKTOTAL", tags.track_total),
         ("DISCNUMBER", tags.disc_number),
         ("DATE", tags.year),
+        ("GENRE", tags.genre),
         ("MUSICBRAINZ_ALBUMID", tags.musicbrainz_release_id),
     ]
 
@@ -70,6 +71,7 @@ def _mp3_tags(tags: MusicTags) -> list[tuple[str, object]]:
         ("track", track),
         ("disc", tags.disc_number),
         ("date", tags.year),
+        ("genre", tags.genre),
         # Not an ID3 frame name, so ffmpeg writes it as TXXX with this
         # description: the name Picard and beets read the release id from.
         ("MusicBrainz Album Id", tags.musicbrainz_release_id),

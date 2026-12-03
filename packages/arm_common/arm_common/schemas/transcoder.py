@@ -48,6 +48,8 @@ class MusicTags(BaseModel):
     album: str | None = None
     title: str | None = None
     year: int | None = None
+    # The release's genres as one value, most votes first, joined with "; ".
+    genre: str | None = None
     disc_number: int | None = None
     track_number: int | None = None
     track_total: int | None = None

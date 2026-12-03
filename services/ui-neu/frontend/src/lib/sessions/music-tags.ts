@@ -14,6 +14,7 @@ const LABELS: Record<MusicTagField, string> = {
 	track_total: 'Track total',
 	disc_number: 'Disc number',
 	year: 'Year',
+	genre: 'Genre',
 	musicbrainz_release_id: 'MusicBrainz release ID',
 	cover: 'Cover art'
 };

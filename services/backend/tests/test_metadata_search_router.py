@@ -449,6 +449,7 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
                 "date": "1973-03-01",
                 "artist-credit": [{"name": "Pink Floyd"}],
                 "media": [{"tracks": [{"position": "1", "title": "Speak to Me"}]}],
+                "release-group": {"genres": [{"name": "progressive rock", "count": 7}]},
             },
         )
     )
@@ -467,6 +468,8 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
     assert len(body["tracks"]) > 0
     assert body["tracks"][0]["title"] == "Speak to Me"
     assert body["tracks"][0]["position"] == 1
+    # Applying the release from the detail view stores these for the genre tag.
+    assert body["genres"] == ["Progressive Rock"]
 
 
 # ---------------------------------------------------------------------------

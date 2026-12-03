@@ -91,7 +91,7 @@
 				jobId: job.id,
 				totalMismatch: discTracks.length > 0 && matchIndicator(mbTotalMs, discTotalSec) === 'mismatch',
 				needsMapping: audioDiscTracks.length > 0 && visibleTracks.length > 0,
-				resolveBody: musicReleaseBody(fields, visibleTracks),
+				resolveBody: musicReleaseBody(fields, visibleTracks, detail.genres),
 				// Persist the release cover + any track-title mappings in one PATCH so
 				// the cover art shows on the job's cards/rows (resolve doesn't set it).
 				// Built now, from the release being applied.

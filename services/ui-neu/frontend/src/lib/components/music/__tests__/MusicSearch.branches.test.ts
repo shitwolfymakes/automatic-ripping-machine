@@ -1040,14 +1040,15 @@ describe('both gates', () => {
 });
 
 describe('resolve request', () => {
-	it('sends the trimmed fields, numbers and the release tracks', async () => {
+	it("sends the trimmed fields, numbers, the release tracks and the release's genres", async () => {
 		await openRelease(
 			rel({
 				tracks: [
 					trk(1, 'Come Together', 259000, 1),
 					{ position: 2, title: 'Something' },
 					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
-				]
+				],
+				genres: ['Rock', 'Pop Rock']
 			})
 		);
 		await typeInto(albumInput(), '  New Album ');
@@ -1069,9 +1070,17 @@ describe('resolve request', () => {
 					{ position: 1, title: 'Come Together', length_ms: 259000, disc_number: 1 },
 					{ position: 2, title: 'Something', length_ms: null, disc_number: null },
 					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
-				]
+				],
+				genres: ['Rock', 'Pop Rock']
 			}
 		});
+	});
+
+	it('sends no genres for a release without any', async () => {
+		await openRelease(rel());
+		await fireEvent.click(applyBtn());
+		await waitFor(() => expect(mockResolve).toHaveBeenCalledTimes(1));
+		expect(mockResolve.mock.calls[0][1].music?.genres).toEqual([]);
 	});
 
 	it.each([

@@ -22,6 +22,7 @@ _FULL = MusicTags(
     album="OK Computer",
     title="Airbag",
     year=1997,
+    genre="Alternative Rock",
     disc_number=1,
     track_number=1,
     track_total=12,
@@ -125,11 +126,8 @@ def test_0054_moves_the_column_to_sessions_and_keeps_own_music_sessions_choice()
     assert sql.index(add) < sql.index(copy) < sql.index(drop)
 
 
-def test_0054_default_matches_the_session_model() -> None:
-    column = Session.__table__.columns["music_tag_fields"]  # type: ignore[attr-defined]
-    assert not column.nullable
-    assert column.server_default.arg == "{" + ",".join(MUSIC_TAG_CHOICES) + "}"
-    assert _ALL_TAGS_SQL.removesuffix("::text[]") == "'" + column.server_default.arg + "'"
+def test_0054_default_is_every_tag_before_genre() -> None:
+    assert _ALL_TAGS_SQL == "'{" + ",".join(c for c in MUSIC_TAG_CHOICES if c != "genre") + "}'::text[]"
 
 
 def test_0054_downgrade_puts_the_column_back_on_config() -> None:

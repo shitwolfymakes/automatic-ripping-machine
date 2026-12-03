@@ -141,12 +141,19 @@ transcoded as reusable objects you manage in the UI:
 
 A music session that encodes also picks the tags ARM writes into each track
 (**Music file tags** in the session editor): artist, album artist, album,
-track title, track number, track total, disc number, year, MusicBrainz release
-ID, and the embedded cover art. A new session writes them all; a tag that is
-not ticked is left out of the file. Built-in sessions can't be edited, so clone
-one (Music to FLAC, say) to change its tags, and keep a clone for each
+track title, track number, track total, disc number, year, genre, MusicBrainz
+release ID, and the embedded cover art. A new session writes them all; a tag
+that is not ticked is left out of the file. Built-in sessions can't be edited,
+so clone one (Music to FLAC, say) to change its tags, and keep a clone for each
 behaviour you want. In an MP3 the track total is written as part of the track
 number (`4/12`), so it is only written when the track number is too.
+
+The genre comes from MusicBrainz: the genres voted on the release and on its
+release group, up to five, most votes first, joined with `; ` (`Alternative
+Rock; Art Rock`). A disc identified without MusicBrainz, or a release with no
+genres voted, gets no genre tag. Sessions you made before Genre was a choice
+keep the tags you picked, so tick Genre on them to start writing it; built-in
+sessions write it already.
 
 With the cover ticked, **Cover art size** picks the Cover Art Archive image to
 embed: 250, 500 or 1200 px on its longest side, or the original upload. New

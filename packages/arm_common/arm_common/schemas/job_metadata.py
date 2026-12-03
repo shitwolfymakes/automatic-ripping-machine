@@ -101,6 +101,8 @@ class MusicMeta(BaseModel):
     artist: str | None = None
     album: str | None = None
     tracks: list[MusicTrackMeta] = Field(default_factory=list)
+    # The release's genres, most votes first (MusicBrainz: the release's and its release group's).
+    genres: list[str] = Field(default_factory=list)
 
 
 class JobFlags(BaseModel):

@@ -710,6 +710,7 @@ _ALL_TAGS = [
     "track_total",
     "disc_number",
     "year",
+    "genre",
     "musicbrainz_release_id",
     "cover",
 ]
@@ -832,7 +833,7 @@ def test_update_leaves_music_tags_alone_when_not_sent(signing_key: bytes) -> Non
     [
         (None, 400, "music_tag_fields must not be null"),
         (["artist", "artist"], 400, "music_tag_fields: duplicate values"),
-        (["genre"], 422, None),
+        (["composer"], 422, None),
     ],
 )
 def test_update_rejects_a_bad_tag_list(signing_key: bytes, value: object, status: int, detail: str | None) -> None:

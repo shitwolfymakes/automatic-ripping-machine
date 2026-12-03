@@ -335,6 +335,7 @@ _FULL_TAGS = MusicTags(
     album='Ágætis byrjun / "Live"',
     title="Svefn-g-englar",
     year=1999,
+    genre="Post-Rock; Ambient",
     disc_number=1,
     track_number=4,
     track_total=10,
@@ -359,6 +360,7 @@ def test_build_audio_command_flac_writes_vorbis_comments(tmp_path):
         "TRACKTOTAL=10",
         "DISCNUMBER=1",
         "DATE=1999",
+        "GENRE=Post-Rock; Ambient",
         "MUSICBRAINZ_ALBUMID=mb-rel-1",
     ]
     # Each pair is its own argv item, and the output path stays last.
@@ -378,6 +380,7 @@ def test_build_audio_command_mp3_writes_id3v2_3_frames(tmp_path):
         "track=4/10",
         "disc=1",
         "date=1999",
+        "genre=Post-Rock; Ambient",
         "MusicBrainz Album Id=mb-rel-1",
     ]
     assert cmd[-1] == str(out)

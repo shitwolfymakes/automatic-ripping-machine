@@ -48,6 +48,8 @@ class MetadataReleaseDetail(BaseModel):
     disc_count: int | None = None
     track_count: int | None = None
     tracks: list[MetadataReleaseTrack] = Field(default_factory=list)
+    # The release's genres, most votes first; applying the release stores them for the genre tag.
+    genres: list[str] = Field(default_factory=list)
 
 
 class MetadataSearchResponse(BaseModel):

@@ -140,7 +140,12 @@ describe('musicReleaseBody', () => {
 	it('trims the album as title and music.album, and the artist', () => {
 		const body = musicReleaseBody(fields(), []);
 		expect(body.title).toBe('Album');
-		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [] });
+		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [], genres: [] });
+	});
+
+	it("carries the release's genres for the genre tag", () => {
+		const body = musicReleaseBody(fields(), [], ['Art Rock', 'Alternative Rock']);
+		expect(body.music?.genres).toEqual(['Art Rock', 'Alternative Rock']);
 	});
 
 	it.each([
@@ -172,7 +177,7 @@ describe('musicReleaseBody', () => {
 	it('keeps the keys in order', () => {
 		const body = musicReleaseBody(fields(), [{ position: 1, title: 'One' }]);
 		expect(Object.keys(body)).toEqual(['title', 'year', 'disc_number', 'disc_total', 'music']);
-		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks']);
+		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks', 'genres']);
 		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number']);
 	});
 });
