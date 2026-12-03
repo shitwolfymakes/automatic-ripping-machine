@@ -9483,6 +9483,10 @@
             "type": "integer",
             "title": "Max Parallel Stages"
           },
+          "stages_copy": {
+            "type": "boolean",
+            "title": "Stages Copy"
+          },
           "min_title_length_seconds": {
             "type": "integer",
             "title": "Min Title Length Seconds"
@@ -9691,6 +9695,7 @@
           "max_parallel_transcodes",
           "max_parallel_iso_rips",
           "max_parallel_stages",
+          "stages_copy",
           "min_title_length_seconds",
           "default_scan_timeout_seconds",
           "transcode_enabled",

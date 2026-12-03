@@ -311,6 +311,13 @@ def staging_root(s: Settings) -> Path:
     return Path(_staging_location(s, s.RAW_ROOT, s.STAGING_ROOT))
 
 
+def stages_copy(s: Settings) -> bool:
+    """True when staging is on its own mount, so each stage is a real copy that
+    `max_parallel_stages` paces; False while staging sits inside raw and a stage
+    is an instant hard link."""
+    return not _staging_inside_raw(s)
+
+
 def effective_staging_host_path(s: Settings) -> str:
     """The host path the transcoder mounts as /staging: the host-side spelling of `staging_root`."""
     return _staging_location(s, s.ARM_HOST_RAW_PATH, os.path.normpath(s.ARM_HOST_STAGING_PATH))
