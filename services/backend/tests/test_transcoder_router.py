@@ -22,7 +22,6 @@ from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
     DiscType,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -67,7 +66,6 @@ def _seed(db: FakeSession, *, task_status: TranscodeTaskStatus = TranscodeTaskSt
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]

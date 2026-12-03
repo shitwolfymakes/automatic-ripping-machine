@@ -18,7 +18,6 @@ from arm_common import (
     ContainerFormat,
     Drive,
     DriveStatus,
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -51,7 +50,6 @@ def _movie_rip_preset(builtin: bool = True) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=builtin,
         track_selection=TrackSelection.MAIN_FEATURE,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -75,7 +73,6 @@ def _tv_rip_preset() -> RipPreset:
         media_type=MediaType.TV,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 

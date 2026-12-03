@@ -278,11 +278,6 @@
       "page": "guide/notification-scripts",
       "section": "Failures and timeouts"
     },
-    "form.rip_preset.identification_mode": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip presets, transcode presets, and sessions"
-    },
     "form.rip_preset.max_duration": {
       "none": "Explained by the custom filters hint above the fields; no docs page covers track filters."
     },

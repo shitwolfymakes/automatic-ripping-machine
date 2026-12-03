@@ -49,7 +49,6 @@ from arm_common import (
     TranscodeTool,
 )
 from arm_common.enums import (
-    IdentificationMode,
     MissMediaType,
     MissTitlesKept,
     OutputMode,
@@ -223,7 +222,6 @@ def _movie_preset(preset_id: str = "rpr_builtin_movie_archive") -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -584,7 +582,6 @@ def test_identify_hold_with_pending_session_uses_routed_preset() -> None:
             media_type=MediaType.MOVIE,
             is_builtin=False,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.SKIP,
             output_mode=OutputMode.TRACKS,
         ),
     ]
@@ -729,7 +726,6 @@ def _main_feature_default_preset() -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=True,
         track_selection=TrackSelection.MAIN_FEATURE,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -880,7 +876,6 @@ def test_identify_video_miss_as_tv_routes_the_tracks_through_the_tv_session() ->
             media_type=MediaType.TV,
             is_builtin=False,
             track_selection=TrackSelection.ALL_TRACKS,
-            identification_mode=IdentificationMode.SKIP,
             output_mode=OutputMode.TRACKS,
         )
     )
@@ -2183,7 +2178,6 @@ def _selection_preset(
         is_builtin=True,
         track_selection=selection,
         track_filters_json=filters,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -3606,7 +3600,6 @@ def _iso_dump_preset() -> RipPreset:
         media_type=MediaType.ISO,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.ISO,
     )
 
@@ -3630,7 +3623,6 @@ def _bd_backup_preset() -> RipPreset:
         media_type=MediaType.ISO,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.FOLDER,
     )
 
@@ -4289,7 +4281,6 @@ def test_identify_auto_apply_off_routes_review_tracks_through_the_hit() -> None:
             media_type=MediaType.MOVIE,
             is_builtin=False,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.SKIP,
             output_mode=OutputMode.TRACKS,
         )
     )

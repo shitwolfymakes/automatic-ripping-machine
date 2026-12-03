@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.enums import (
     ContainerFormat,
-    IdentificationMode,
     MediaType,
     OutputMode,
     SessionApplicationStatus,
@@ -48,7 +47,6 @@ class RipPresetView(BaseModel):
     media_type: MediaType
     is_builtin: bool
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None
     created_by_user_id: str | None
@@ -60,7 +58,6 @@ class RipPresetCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     media_type: MediaType
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None = None
 
@@ -68,7 +65,6 @@ class RipPresetCreateRequest(BaseModel):
 class RipPresetUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     track_selection: TrackSelection | None = None
-    identification_mode: IdentificationMode | None = None
     output_mode: OutputMode | None = None
     track_filters_json: dict[str, Any] | None = None
 
