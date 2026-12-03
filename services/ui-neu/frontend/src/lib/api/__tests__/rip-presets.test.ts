@@ -33,7 +33,6 @@ describe('ripPresets CRUD api module', () => {
 			name: 'Movies',
 			media_type: 'dvd',
 			track_selection: 'main_feature',
-			identification_mode: 'auto',
 			output_mode: 'transcode',
 			track_filters_json: { min_duration_seconds: 120 }
 		} as unknown as Parameters<typeof createRipPreset>[0];

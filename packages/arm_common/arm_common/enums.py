@@ -229,12 +229,6 @@ class TrackSelection(StrEnum):
     CUSTOM = "custom"
 
 
-class IdentificationMode(StrEnum):
-    REQUIRED = "required"
-    SKIP = "skip"
-    DEFERRED_PLACEHOLDER = "deferred_placeholder"
-
-
 class OutputMode(StrEnum):
     TRACKS = "tracks"
     ISO = "iso"

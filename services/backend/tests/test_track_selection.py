@@ -11,7 +11,6 @@ from arm_backend.track_selection import (
 )
 from arm_common import (
     DiscType,
-    IdentificationMode,
     MediaType,
     MissTitlesKept,
     OutputMode,
@@ -29,7 +28,6 @@ def _preset(rule: TrackSelection) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=rule,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -151,7 +149,6 @@ def _iso_preset() -> RipPreset:
         media_type=MediaType.ISO,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.ISO,
     )
 
@@ -191,7 +188,6 @@ def _backup_preset() -> RipPreset:
         media_type=MediaType.ISO,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.FOLDER,
     )
 

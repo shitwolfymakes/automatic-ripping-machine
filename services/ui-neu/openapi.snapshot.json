@@ -12056,15 +12056,6 @@
         "title": "HeldJobView",
         "description": "Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).\n\n`paused` is true when the held disc should survive a ripper reboot as a hold\n(global `ripping_paused`, or the per-job `manual_pause` set by review-pause).\nThe ripper uses it to choose re-park (paused) vs. abandon-and-self-heal\n(counting down) on restart."
       },
-      "IdentificationMode": {
-        "type": "string",
-        "enum": [
-          "required",
-          "skip",
-          "deferred_placeholder"
-        ],
-        "title": "IdentificationMode"
-      },
       "IdentifyRequest": {
         "properties": {
           "drive_id": {
@@ -16265,9 +16256,6 @@
           "track_selection": {
             "$ref": "#/components/schemas/TrackSelection"
           },
-          "identification_mode": {
-            "$ref": "#/components/schemas/IdentificationMode"
-          },
           "output_mode": {
             "$ref": "#/components/schemas/OutputMode"
           },
@@ -16289,7 +16277,6 @@
           "name",
           "media_type",
           "track_selection",
-          "identification_mode",
           "output_mode"
         ],
         "title": "RipPresetCreateRequest"
@@ -16312,16 +16299,6 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TrackSelection"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "identification_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IdentificationMode"
               },
               {
                 "type": "null"
@@ -16373,9 +16350,6 @@
           },
           "track_selection": {
             "$ref": "#/components/schemas/TrackSelection"
-          },
-          "identification_mode": {
-            "$ref": "#/components/schemas/IdentificationMode"
           },
           "output_mode": {
             "$ref": "#/components/schemas/OutputMode"
@@ -16435,7 +16409,6 @@
           "media_type",
           "is_builtin",
           "track_selection",
-          "identification_mode",
           "output_mode",
           "track_filters_json",
           "created_by_user_id",

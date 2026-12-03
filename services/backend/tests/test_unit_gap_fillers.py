@@ -15,7 +15,7 @@ from arm_backend.track_selection import TrackSelectionError, select_tracks
 from arm_backend.ws.authz import _split
 from arm_backend.ws.hub import WSHub
 from arm_common import DiscType, RipPreset, MediaType, TrackSelection
-from arm_common.enums import IdentificationMode, OutputMode
+from arm_common.enums import OutputMode
 from arm_common.schemas import ScanResult
 
 
@@ -87,7 +87,6 @@ def _preset() -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.SKIP,
         output_mode=OutputMode.TRACKS,
     )
 

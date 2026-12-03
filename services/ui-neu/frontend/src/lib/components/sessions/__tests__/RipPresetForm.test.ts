@@ -20,7 +20,6 @@ function makePreset(overrides: Partial<RipPresetView> = {}): RipPresetView {
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'custom',
-		identification_mode: 'required',
 		output_mode: 'tracks',
 		track_filters_json: null,
 		created_by_user_id: 'user_1',
@@ -41,19 +40,17 @@ describe('RipPresetForm', () => {
 	});
 
 	describe('create mode', () => {
-		it('renders all five selects with enum options and an enabled media_type', () => {
+		it('renders the name field and the selects with enum options and an enabled media_type', () => {
 			renderComponent(RipPresetFormHarness, {
 				props: { preset: null, onsaved: vi.fn() }
 			});
 
 			const mediaType = screen.getByTestId('preset-media-type') as HTMLSelectElement;
 			const trackSelection = screen.getByTestId('preset-track-selection') as HTMLSelectElement;
-			const idMode = screen.getByTestId('preset-identification-mode') as HTMLSelectElement;
 			const outputMode = screen.getByTestId('preset-output-mode') as HTMLSelectElement;
 
 			expect(mediaType).toBeInTheDocument();
 			expect(trackSelection).toBeInTheDocument();
-			expect(idMode).toBeInTheDocument();
 			expect(outputMode).toBeInTheDocument();
 			expect(screen.getByTestId('preset-name')).toBeInTheDocument();
 
@@ -63,7 +60,6 @@ describe('RipPresetForm', () => {
 			const optionValues = (el: HTMLSelectElement) => Array.from(el.options).map((o) => o.value);
 			expect(optionValues(mediaType)).toEqual(['movie', 'tv', 'music', 'data', 'iso']);
 			expect(optionValues(trackSelection)).toEqual(['main_feature', 'all_tracks', 'archive', 'custom']);
-			expect(optionValues(idMode)).toEqual(['required', 'skip', 'deferred_placeholder']);
 			expect(optionValues(outputMode)).toEqual(['tracks', 'iso', 'data_copy', 'folder']);
 		});
 
@@ -90,7 +86,6 @@ describe('RipPresetForm', () => {
 					name: 'Big movies',
 					media_type: 'tv',
 					track_selection: 'all_tracks',
-					identification_mode: 'required',
 					output_mode: 'tracks',
 					track_filters_json: null
 				});
@@ -124,7 +119,6 @@ describe('RipPresetForm', () => {
 					name: 'Custom set',
 					media_type: 'movie',
 					track_selection: 'custom',
-					identification_mode: 'required',
 					output_mode: 'tracks',
 					track_filters_json: { min_duration_seconds: 120 }
 				});
@@ -141,7 +135,6 @@ describe('RipPresetForm', () => {
 				name: 'Existing',
 				media_type: 'music',
 				track_selection: 'all_tracks',
-				identification_mode: 'skip',
 				output_mode: 'iso',
 				is_builtin: false
 			});
@@ -166,7 +159,6 @@ describe('RipPresetForm', () => {
 				expect(updateRipPresetMock).toHaveBeenCalledWith('preset_99', {
 					name: 'Renamed',
 					track_selection: 'all_tracks',
-					identification_mode: 'skip',
 					output_mode: 'iso',
 					track_filters_json: null
 				});
@@ -193,7 +185,6 @@ describe('RipPresetForm', () => {
 			expect(screen.getByTestId('preset-name')).toBeDisabled();
 			expect(screen.getByTestId('preset-media-type')).toBeDisabled();
 			expect(screen.getByTestId('preset-track-selection')).toBeDisabled();
-			expect(screen.getByTestId('preset-identification-mode')).toBeDisabled();
 			expect(screen.getByTestId('preset-output-mode')).toBeDisabled();
 
 			// Warning banner rather than an "only the name is editable" note.
@@ -291,12 +282,11 @@ describe('RipPresetForm inside a sidebar (formId)', () => {
 		for (const [label, testId] of [
 			['Media type', 'preset-media-type'],
 			['Track selection', 'preset-track-selection'],
-			['Identification mode', 'preset-identification-mode'],
 			['Output mode', 'preset-output-mode']
 		]) {
 			expect(screen.getByLabelText(label)).toBe(screen.getByTestId(testId));
 		}
-		for (const label of ['Track selection', 'Identification mode', 'Output mode']) {
+		for (const label of ['Track selection', 'Output mode']) {
 			expect(screen.getByRole('link', { name: `Docs for ${label} (opens in a new tab)` })).toHaveAttribute(
 				'href',
 				'/help/guide/configuring-arm#rip-presets-transcode-presets-and-sessions'

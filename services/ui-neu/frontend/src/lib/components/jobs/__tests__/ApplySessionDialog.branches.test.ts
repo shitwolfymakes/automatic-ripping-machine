@@ -63,7 +63,6 @@ function createRipPreset(overrides: Partial<RipPresetView> = {}): RipPresetView 
 		media_type: 'movie',
 		is_builtin: false,
 		track_selection: 'longest',
-		identification_mode: 'auto',
 		output_mode: 'mkv',
 		track_filters_json: {},
 		...overrides
