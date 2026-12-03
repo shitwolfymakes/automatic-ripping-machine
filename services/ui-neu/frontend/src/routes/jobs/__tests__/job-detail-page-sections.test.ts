@@ -821,6 +821,7 @@ describe('action note', () => {
 		music_cover_size: '500',
 		music_cover_max_size: '2mb',
 		music_genre_limit: '5',
+		music_genre_min_usage: 90,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null

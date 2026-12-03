@@ -65,6 +65,7 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	music_cover_size: '500' as const,
 	music_cover_max_size: '2mb' as const,
 	music_genre_limit: '5' as const,
+	music_genre_min_usage: 90,
 	created_by_user_id: null,
 	created_at: null,
 	updated_at: null

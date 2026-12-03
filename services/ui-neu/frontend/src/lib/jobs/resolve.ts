@@ -3,7 +3,7 @@
 // apply, the title search's apply, and whether a fact edit re-runs the episode
 // match. Pure, so each rule is tested without the page or the dialog.
 import type { MatchProvider, resolveJob } from '$lib/api/jobs';
-import type { ExternalIds, JobView, MetadataCandidate, MetadataReleaseTrack } from '$lib/types/api.gen';
+import type { ExternalIds, GenreVote, JobView, MetadataCandidate, MetadataReleaseTrack } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
 
 export type ResolveBody = Parameters<typeof resolveJob>[1];
@@ -72,7 +72,7 @@ export function videoIdentifyBody(f: { title: string; year: number | null }): Re
 export function musicReleaseBody(
 	f: { album: string; artist: string; year: string; discNumber: string; discTotal: string },
 	tracks: MetadataReleaseTrack[],
-	genres: string[] = []
+	genres: GenreVote[] = []
 ): ResolveBody {
 	return {
 		title: f.album.trim(),

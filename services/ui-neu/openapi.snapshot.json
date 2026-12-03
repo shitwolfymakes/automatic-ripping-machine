@@ -11593,6 +11593,31 @@
         ],
         "title": "FixPermsResponse"
       },
+      "GenreVote": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "votes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Votes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "GenreVote",
+        "description": "A genre and the MusicBrainz votes it has. A bare name (as genres were\nstored before their votes were) reads as a genre with no known votes."
+      },
       "GpuProbeAllScheduled": {
         "properties": {
           "scheduled": {
@@ -14538,7 +14563,7 @@
           },
           "genres": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GenreVote"
             },
             "type": "array",
             "title": "Genres"
@@ -14592,7 +14617,7 @@
           },
           "genres": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GenreVote"
             },
             "type": "array",
             "title": "Genres"
@@ -14775,7 +14800,7 @@
           },
           "genres": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GenreVote"
             },
             "type": "array",
             "title": "Genres"
@@ -14964,7 +14989,7 @@
           },
           "genres": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/GenreVote"
             },
             "type": "array",
             "title": "Genres"
@@ -17179,6 +17204,19 @@
                 "type": "null"
               }
             ]
+          },
+          "music_genre_min_usage": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Music Genre Min Usage"
           }
         },
         "type": "object",
@@ -17379,6 +17417,19 @@
                 "type": "null"
               }
             ]
+          },
+          "music_genre_min_usage": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Music Genre Min Usage"
           }
         },
         "type": "object",
@@ -17448,6 +17499,10 @@
           "music_genre_limit": {
             "$ref": "#/components/schemas/MusicGenreLimit"
           },
+          "music_genre_min_usage": {
+            "type": "integer",
+            "title": "Music Genre Min Usage"
+          },
           "created_by_user_id": {
             "anyOf": [
               {
@@ -17498,6 +17553,7 @@
           "music_cover_size",
           "music_cover_max_size",
           "music_genre_limit",
+          "music_genre_min_usage",
           "created_by_user_id",
           "created_at",
           "updated_at"

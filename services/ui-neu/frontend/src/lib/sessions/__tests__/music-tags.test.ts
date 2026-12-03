@@ -6,7 +6,9 @@ import {
 	DEFAULT_COVER_MAX_SIZE,
 	DEFAULT_COVER_SIZE,
 	DEFAULT_GENRE_LIMIT,
+	DEFAULT_GENRE_MIN_USAGE,
 	GENRE_LIMIT_OPTIONS,
+	genreMinUsageOptions,
 	MUSIC_TAG_OPTIONS
 } from '../music-tags';
 
@@ -87,5 +89,23 @@ describe('GENRE_LIMIT_OPTIONS', () => {
 
 	it('starts a new session at 5, the count the genre tag held before it was a choice', () => {
 		expect(DEFAULT_GENRE_LIMIT).toBe('5');
+	});
+});
+
+describe('genreMinUsageOptions', () => {
+	it('lists 0% to 100% in steps of 5', () => {
+		const options = genreMinUsageOptions(90);
+		expect(options.map((o) => o.value)).toEqual(Array.from({ length: 21 }, (_, i) => i * 5));
+		expect(options[18]).toEqual({ value: 90, label: '90%' });
+	});
+
+	it('adds a value that is not a step, in its place', () => {
+		const values = genreMinUsageOptions(73).map((o) => o.value);
+		expect(values).toHaveLength(22);
+		expect(values.slice(14, 17)).toEqual([70, 73, 75]);
+	});
+
+	it("starts a new session at 90%, Picard's default", () => {
+		expect(DEFAULT_GENRE_MIN_USAGE).toBe(90);
 	});
 });

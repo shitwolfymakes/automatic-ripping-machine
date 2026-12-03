@@ -479,9 +479,12 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
     assert body["tracks"][0]["title"] == "Speak to Me"
     assert body["tracks"][0]["position"] == 1
     # Applying the release from the detail view stores these for the genre tag.
-    assert body["genres"] == ["Progressive Rock"]
+    assert body["genres"] == [{"name": "Progressive Rock", "votes": 7}]
     # The track counts its recording's votes with the album's.
-    assert body["tracks"][0]["genres"] == ["Progressive Rock", "Psychedelic Rock"]
+    assert body["tracks"][0]["genres"] == [
+        {"name": "Progressive Rock", "votes": 7},
+        {"name": "Psychedelic Rock", "votes": 2},
+    ]
 
 
 # ---------------------------------------------------------------------------

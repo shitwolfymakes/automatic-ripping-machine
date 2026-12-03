@@ -27,7 +27,8 @@ export const FIELD_IDS = {
 	music_tags: 'form.session.music_tags',
 	cover_size: 'form.session.cover_size',
 	cover_max_size: 'form.session.cover_max_size',
-	genre_limit: 'form.session.genre_limit'
+	genre_limit: 'form.session.genre_limit',
+	genre_min_usage: 'form.session.genre_min_usage'
 } as const;
 
 export const RIP_PRESET_REQUIRED = 'Choose a rip preset';
@@ -84,6 +85,8 @@ export interface SessionForm {
 	coverMaxSize: MusicCoverMaxSize;
 	/** How many genres a music session writes; ignored for any other media type. */
 	genreLimit: MusicGenreLimit;
+	/** The percent of the top genre's votes a genre needs to be written; ignored for any other media type. */
+	genreMinUsage: number;
 }
 
 /** Whether the builder offers the music file tags: a music session that
@@ -121,7 +124,8 @@ function musicFields(form: SessionForm) {
 		music_tag_fields: form.musicTags,
 		music_cover_size: form.coverSize,
 		music_cover_max_size: form.coverMaxSize,
-		music_genre_limit: form.genreLimit
+		music_genre_limit: form.genreLimit,
+		music_genre_min_usage: form.genreMinUsage
 	};
 }
 

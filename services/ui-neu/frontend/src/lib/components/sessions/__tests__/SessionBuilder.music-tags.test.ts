@@ -41,6 +41,7 @@ const musicSession = (over = {}) =>
 		music_cover_size: '1200',
 		music_cover_max_size: '5mb',
 		music_genre_limit: '3',
+		music_genre_min_usage: 60,
 		...over
 	}) as any;
 
@@ -49,6 +50,7 @@ const tagsField = () => screen.queryByTestId('sb-music-tags');
 const sizeSelect = () => screen.queryByLabelText(/^cover art size/i) as HTMLSelectElement | null;
 const maxSizeSelect = () => screen.queryByLabelText(/^max cover file size/i) as HTMLSelectElement | null;
 const genreLimitSelect = () => screen.queryByLabelText(/^max genres/i) as HTMLSelectElement | null;
+const minUsageSelect = () => screen.queryByLabelText(/^minimal genre usage/i) as HTMLSelectElement | null;
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
 beforeEach(() => {
@@ -239,5 +241,42 @@ describe('SessionBuilder music file tags', () => {
 	it('locks the genre count on a built-in session', () => {
 		renderComponent(SessionBuilder, props({ session: musicSession({ is_builtin: true }) }));
 		expect(genreLimitSelect()).toBeDisabled();
+	});
+
+	it('shows the session minimal genre usage and saves the one chosen', async () => {
+		vi.mocked(updateSession).mockResolvedValue(musicSession());
+		renderComponent(SessionBuilder, props({ session: musicSession() }));
+
+		expect(minUsageSelect()?.value).toBe('60');
+		expect(minUsageSelect()).toHaveAttribute('aria-describedby', 'sb-genre-min-usage-help');
+		await fireEvent.change(minUsageSelect() as HTMLSelectElement, { target: { value: '0' } });
+		await submit();
+
+		await waitFor(() =>
+			expect(updateSession).toHaveBeenCalledWith('ses-music', expect.objectContaining({ music_genre_min_usage: 0 }))
+		);
+	});
+
+	it('shows a minimal genre usage that is not a step', () => {
+		renderComponent(SessionBuilder, props({ session: musicSession({ music_genre_min_usage: 73 }) }));
+		expect(minUsageSelect()?.value).toBe('73');
+	});
+
+	it('hides the minimal genre usage once Genre is unticked', async () => {
+		renderComponent(SessionBuilder, props({ session: musicSession() }));
+		await fireEvent.click(box('Genre'));
+		expect(minUsageSelect()).toBeNull();
+	});
+
+	it('starts a new music session at 90%', async () => {
+		renderComponent(SessionBuilder, props());
+		await fireEvent.click(screen.getByRole('button', { name: 'Music' }));
+		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: 't-flac' } });
+		expect(minUsageSelect()?.value).toBe('90');
+	});
+
+	it('locks the minimal genre usage on a built-in session', () => {
+		renderComponent(SessionBuilder, props({ session: musicSession({ is_builtin: true }) }));
+		expect(minUsageSelect()).toBeDisabled();
 	});
 });

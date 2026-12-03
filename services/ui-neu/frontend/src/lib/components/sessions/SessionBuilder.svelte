@@ -25,7 +25,9 @@
 		DEFAULT_COVER_MAX_SIZE,
 		DEFAULT_COVER_SIZE,
 		DEFAULT_GENRE_LIMIT,
+		DEFAULT_GENRE_MIN_USAGE,
 		GENRE_LIMIT_OPTIONS,
+		genreMinUsageOptions,
 		MUSIC_TAG_OPTIONS
 	} from '$lib/sessions/music-tags';
 	import {
@@ -89,6 +91,7 @@
 	let coverSize = $state<MusicCoverSize>(session?.music_cover_size ?? DEFAULT_COVER_SIZE);
 	let coverMaxSize = $state<MusicCoverMaxSize>(session?.music_cover_max_size ?? DEFAULT_COVER_MAX_SIZE);
 	let genreLimit = $state<MusicGenreLimit>(session?.music_genre_limit ?? DEFAULT_GENRE_LIMIT);
+	let genreMinUsage = $state<number>(session?.music_genre_min_usage ?? DEFAULT_GENRE_MIN_USAGE);
 	// The Advanced section opens itself when Save sends focus to the overrides field inside it.
 	let advancedOpen = $state(false);
 	let submitError = $state<string | null>(null);
@@ -171,7 +174,8 @@
 			musicTags,
 			coverSize,
 			coverMaxSize,
-			genreLimit
+			genreLimit,
+			genreMinUsage
 		};
 
 		submitting = true;
@@ -296,6 +300,27 @@
 			</div>
 		{/if}
 
+		<!-- Minimal genre usage: when the genre is one of the music tags -->
+		{#if showsGenreLimit(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-genre-min-usage">
+				<FieldLabel for="sb-genre-min-usage" label="Minimal genre usage" docsId={FIELD_IDS.genre_min_usage} />
+				<select
+					id="sb-genre-min-usage"
+					bind:value={genreMinUsage}
+					aria-describedby="sb-genre-min-usage-help"
+					disabled={readOnly}
+				>
+					{#each genreMinUsageOptions(genreMinUsage) as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-genre-min-usage-help">
+					How popular a genre must be to be written, as a share of the track's most voted genre. At 90%, as in Picard,
+					usually only the top genre is written. Lower it to write more.
+				</p>
+			</div>
+		{/if}
+
 		<!-- Max genres: when the genre is one of the music tags -->
 		{#if showsGenreLimit(mediaType, tcId, musicTags)}
 			<div class="field" data-testid="sb-genre-limit">
@@ -306,8 +331,8 @@
 					{/each}
 				</select>
 				<p class="field-help" id="sb-genre-limit-help">
-					How many MusicBrainz genres the genre tag holds, most votes first. Unlimited writes every genre the release
-					has.
+					How many of the genres popular enough to write the genre tag holds, most votes first. Unlimited writes all of
+					them.
 				</p>
 			</div>
 		{/if}

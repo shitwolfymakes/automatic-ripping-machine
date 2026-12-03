@@ -8,10 +8,11 @@ from arm_backend.music_tag_settings import (
     cover_max_bytes,
     enabled_music_tags,
     genre_limit,
-    limited_genres,
     music_tag_fields_setting,
+    session_genre_choice,
     session_music_tags,
 )
+from arm_backend.genre_choice import GenreChoice
 from arm_common import MediaType, Session
 from arm_common.enums import MusicCoverMaxSize, MusicGenreLimit
 from arm_common.music_tags import MUSIC_TAG_CHOICES
@@ -184,25 +185,20 @@ def test_a_session_keeps_five_genres_by_default() -> None:
     assert genre_limit(_session()) == 5
 
 
-def test_limited_genres_keeps_the_most_voted() -> None:
-    assert limited_genres(_FULL, 2).genre == ["Alternative Rock", "Art Rock"]
-    assert _FULL.genre == ["Alternative Rock", "Art Rock", "Electronic"]  # the input is left alone
+def test_session_genre_choice_reads_min_usage_and_limit() -> None:
+    sess = _session(music_genre_min_usage=60, music_genre_limit=MusicGenreLimit.G_3)
+    assert session_genre_choice(sess) == GenreChoice(min_usage=60, limit=3)
 
 
-def test_limited_genres_without_a_limit_keeps_every_genre() -> None:
-    assert limited_genres(_FULL, None) is _FULL
+def test_a_session_chooses_genres_as_picard_does_by_default() -> None:
+    assert session_genre_choice(_session()) == GenreChoice(min_usage=90, limit=5)
 
 
-def test_limited_genres_leaves_tags_without_genres_alone() -> None:
-    tags = MusicTags(title="Airbag")
-    assert limited_genres(tags, 1) is tags
+def test_session_genre_choice_with_unlimited_genres_has_no_limit() -> None:
+    sess = _session(music_genre_min_usage=0, music_genre_limit=MusicGenreLimit.UNLIMITED)
+    assert session_genre_choice(sess) == GenreChoice(min_usage=0, limit=None)
 
 
-def test_session_music_tags_applies_the_genre_count() -> None:
-    sess = _session(music_tag_fields=["title", "genre"], music_genre_limit=MusicGenreLimit.G_1)
-    assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag", genre=["Alternative Rock"])
-
-
-def test_session_music_tags_with_unlimited_genres_writes_them_all() -> None:
-    sess = _session(music_tag_fields=["genre"], music_genre_limit=MusicGenreLimit.UNLIMITED)
-    assert session_music_tags(_FULL, sess) == MusicTags(genre=["Alternative Rock", "Art Rock", "Electronic"])
+def test_session_music_tags_keeps_the_chosen_genres_as_given() -> None:
+    sess = _session(music_tag_fields=["title", "genre"])
+    assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag", genre=_FULL.genre)

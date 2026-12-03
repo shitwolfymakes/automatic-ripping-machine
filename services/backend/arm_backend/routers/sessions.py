@@ -56,7 +56,13 @@ async def _load_transcode_preset(db: AsyncSession, transcode_preset_id: str | No
 
 
 # Fields only a music session has.
-_MUSIC_ONLY_FIELDS = ("music_tag_fields", "music_cover_size", "music_cover_max_size", "music_genre_limit")
+_MUSIC_ONLY_FIELDS = (
+    "music_tag_fields",
+    "music_cover_size",
+    "music_cover_max_size",
+    "music_genre_limit",
+    "music_genre_min_usage",
+)
 
 
 def _validate_music_fields(media_type: MediaType, fields: dict[str, Any]) -> None:
@@ -278,6 +284,7 @@ async def clone_session(
         music_cover_size=src.music_cover_size,
         music_cover_max_size=src.music_cover_max_size,
         music_genre_limit=src.music_genre_limit,
+        music_genre_min_usage=src.music_genre_min_usage,
         created_by_user_id=user.id,
     )
     db.add(clone)

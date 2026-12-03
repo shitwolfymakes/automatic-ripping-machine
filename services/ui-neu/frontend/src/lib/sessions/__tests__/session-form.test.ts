@@ -22,7 +22,8 @@ const form: SessionForm = {
 	musicTags: ['artist'],
 	coverSize: '1200',
 	coverMaxSize: 'unlimited',
-	genreLimit: 'unlimited'
+	genreLimit: 'unlimited',
+	genreMinUsage: 40
 };
 
 describe('parseOverrides', () => {
@@ -64,12 +65,14 @@ describe('sessionUpdate', () => {
 		expect(sessionUpdate(music).music_cover_size).toBe('1200');
 		expect(sessionUpdate(music).music_cover_max_size).toBe('unlimited');
 		expect(sessionUpdate(music).music_genre_limit).toBe('unlimited');
+		expect(sessionUpdate(music).music_genre_min_usage).toBe(40);
 		expect(sessionCreate(music)).toMatchObject({
 			media_type: 'music',
 			music_tag_fields: ['title', 'cover'],
 			music_cover_size: '1200',
 			music_cover_max_size: 'unlimited',
-			music_genre_limit: 'unlimited'
+			music_genre_limit: 'unlimited',
+			music_genre_min_usage: 40
 		});
 	});
 

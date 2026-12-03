@@ -177,7 +177,7 @@ class MusicBrainzClient:
             "artist": artist,
             "album": title_val,
             "tracks": tracks,
-            "genre_names": release_genres(top),
+            "genre_votes": release_genres(top),
             **top,
         }
         # The matched medium's position IS this disc's number — plumb it so
@@ -240,7 +240,7 @@ class MusicBrainzClient:
             "format": fmt,
             "disc_count": len(media),
             "track_count": len(tracks),
-            "genre_names": release_genres(body),
+            "genre_votes": release_genres(body),
             **body,
         }
         return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
@@ -321,19 +321,20 @@ def _title_case(name: str) -> str:
     return _WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), name)
 
 
-def _ranked_genres(*genre_lists: Any) -> list[str]:
-    """The genre names in MusicBrainz `genres` lists, most votes first.
+def _ranked_genres(*genre_lists: Any) -> list[dict[str, Any]]:
+    """The genres in MusicBrainz `genres` lists, most votes first, each as
+    {name, votes} (`GenreVote`).
 
     Votes for the same genre are added together across the lists, as Picard
     counts them; a genre with no votes left is dropped. Ties go
-    alphabetically. Every one, title-cased the way Picard writes them: the
-    session picks how many to write.
+    alphabetically. Every one, title-cased the way Picard writes them, with
+    its votes: the session picks which to write.
     """
     votes: Counter[str] = Counter()
     for genres in genre_lists:
         votes.update(_genre_votes(genres))
     ranked = sorted((name for name, count in votes.items() if count > 0), key=lambda name: (-votes[name], name))
-    return [_title_case(name) for name in ranked]
+    return [{"name": _title_case(name), "votes": votes[name]} for name in ranked]
 
 
 def _dict_or_empty(value: Any) -> Mapping[str, Any]:
@@ -345,16 +346,16 @@ def album_genre_lists(release: Mapping[str, Any]) -> tuple[Any, Any]:
     return release.get("genres"), _dict_or_empty(release.get("release-group")).get("genres")
 
 
-def release_genres(release: Mapping[str, Any]) -> list[str]:
-    """The genre names a MusicBrainz release carries, most votes first: the
-    release's own and its release group's, counted together."""
+def release_genres(release: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The genres a MusicBrainz release carries with their votes, most first:
+    the release's own and its release group's, counted together."""
     return _ranked_genres(*album_genre_lists(release))
 
 
-def track_genres(track: Mapping[str, Any], album_genres: Sequence[Any]) -> list[str]:
-    """The genre names a MusicBrainz track carries, most votes first: its
-    recording's votes and the album's (`album_genre_lists`) counted together,
-    as Picard counts a track's genres."""
+def track_genres(track: Mapping[str, Any], album_genres: Sequence[Any]) -> list[dict[str, Any]]:
+    """The genres a MusicBrainz track carries with their votes, most first:
+    its recording's votes and the album's (`album_genre_lists`) counted
+    together, as Picard counts a track's genres."""
     return _ranked_genres(_dict_or_empty(track.get("recording")).get("genres"), *album_genres)
 
 

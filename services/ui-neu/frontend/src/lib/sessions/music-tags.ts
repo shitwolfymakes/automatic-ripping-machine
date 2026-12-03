@@ -81,3 +81,21 @@ export const GENRE_LIMIT_OPTIONS: readonly { value: MusicGenreLimit; label: stri
 
 /** A new music session's genre count: the one the genre tag held before it was a choice. */
 export const DEFAULT_GENRE_LIMIT: MusicGenreLimit = '5';
+
+/** A new music session's Minimal genre usage, in percent: Picard's default. */
+export const DEFAULT_GENRE_MIN_USAGE = 90;
+
+/** The Minimal genre usage steps the builder offers, in percent. */
+const GENRE_MIN_USAGE_STEPS: readonly number[] = Array.from({ length: 21 }, (_, i) => i * 5);
+
+/**
+ * Every Minimal genre usage step, lowest first, with its label, and `current`
+ * among them when it isn't a step (a value set outside the builder), so the
+ * select can still show it.
+ */
+export function genreMinUsageOptions(current: number): { value: number; label: string }[] {
+	const values = GENRE_MIN_USAGE_STEPS.includes(current)
+		? GENRE_MIN_USAGE_STEPS
+		: [...GENRE_MIN_USAGE_STEPS, current].sort((a, b) => a - b);
+	return values.map((value) => ({ value, label: `${value}%` }));
+}

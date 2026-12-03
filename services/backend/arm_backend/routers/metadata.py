@@ -335,5 +335,5 @@ async def music_release_detail(
         disc_count=payload.get("disc_count"),
         track_count=payload.get("track_count"),
         tracks=tracks,
-        genres=payload.get("genre_names") or [],
+        genres=payload.get("genre_votes") or [],
     )

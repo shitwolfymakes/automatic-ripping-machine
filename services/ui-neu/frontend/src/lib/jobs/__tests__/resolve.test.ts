@@ -144,8 +144,8 @@ describe('musicReleaseBody', () => {
 	});
 
 	it("carries the release's genres for the genre tag", () => {
-		const body = musicReleaseBody(fields(), [], ['Art Rock', 'Alternative Rock']);
-		expect(body.music?.genres).toEqual(['Art Rock', 'Alternative Rock']);
+		const body = musicReleaseBody(fields(), [], [{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
+		expect(body.music?.genres).toEqual([{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
 	});
 
 	it.each([
@@ -165,11 +165,11 @@ describe('musicReleaseBody', () => {
 
 	it('maps each track, with a missing position, length and disc number null and missing genres empty', () => {
 		const body = musicReleaseBody(fields(), [
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: ['Dub'] },
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
 			{ title: 'Two' }
 		]);
 		expect(body.music?.tracks).toEqual([
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: ['Dub'] },
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
 			{ position: undefined, title: 'Two', length_ms: null, disc_number: null, genres: [] }
 		]);
 	});

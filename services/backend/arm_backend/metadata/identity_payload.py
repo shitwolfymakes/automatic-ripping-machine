@@ -65,7 +65,7 @@ def metadata_with_identity(
             artist=first_str(payload.get("artist")),
             album=first_str(payload.get("album")),
             tracks=payload.get("tracks") or [],
-            genres=payload.get("genre_names") or [],
+            genres=payload.get("genre_votes") or [],
         )
         md["music"] = music.model_dump(mode="json", exclude_none=True)
     return md

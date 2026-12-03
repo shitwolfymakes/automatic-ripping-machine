@@ -6,6 +6,7 @@ The choice belongs to the music session the track is transcoded with.
 
 from collections.abc import Collection
 
+from arm_backend.genre_choice import GenreChoice
 from arm_common import Session
 from arm_common.enums import MusicCoverMaxSize, MusicGenreLimit
 from arm_common.music_tags import MUSIC_TAG_CHOICES
@@ -31,19 +32,17 @@ def genre_limit(sess: Session) -> int | None:
     return None if setting == MusicGenreLimit.UNLIMITED else int(setting.value)
 
 
-def limited_genres(tags: MusicTags, limit: int | None) -> MusicTags:
-    """`tags` keeping only the first `limit` genres (the most voted); every genre for None."""
-    if tags.genre is None or limit is None:
-        return tags
-    return tags.model_copy(update={"genre": tags.genre[:limit]})
+def session_genre_choice(sess: Session) -> GenreChoice:
+    """How the session picks a track's genres: its Minimal genre usage, then its Max genres."""
+    return GenreChoice(min_usage=sess.music_genre_min_usage, limit=genre_limit(sess))
 
 
 def session_music_tags(tags: MusicTags | None, sess: Session) -> MusicTags | None:
-    """A track's tags as its session has them switched on, with as many genres as it keeps;
-    None for a track with no tags (anything but an audio CD track)."""
+    """A track's tags as its session has them switched on; None for a track with no tags
+    (anything but an audio CD track)."""
     if tags is None:
         return None
-    return limited_genres(enabled_music_tags(tags, music_tag_fields_setting(sess)), genre_limit(sess))
+    return enabled_music_tags(tags, music_tag_fields_setting(sess))
 
 
 _MIB = 1024 * 1024

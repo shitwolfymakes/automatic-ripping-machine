@@ -240,6 +240,39 @@ def test_register_sends_the_track_genres_up_to_the_session_genre_limit() -> None
     assert r.json()["music_tags"]["genre"] == ["Electronic", "Art Rock"]
 
 
+def test_register_chooses_the_track_genres_by_the_session_minimal_usage() -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].music_tag_fields = ["genre"]
+    db.rows["sessions"][0].music_genre_min_usage = 90
+    job = db.rows["jobs"][0]
+    job.disc_type = DiscType.CD
+    job.media_type = MediaType.MUSIC
+    job.metadata_json = {
+        "music": {
+            "tracks": [
+                {
+                    "title": "Airbag",
+                    "genres": [
+                        {"name": "Acid Jazz", "votes": 10},
+                        {"name": "Funk", "votes": 6},
+                        {"name": "Electronic", "votes": 5},
+                    ],
+                }
+            ],
+        }
+    }
+    db.rows["tracks"][0].kind = TrackKind.AUDIO_TRACK
+    with TestClient(_make_app(db)) as client:
+        r = client.post(
+            "/api/transcoder/register",
+            json={"task_id": "txt_1", "hostname": _HOSTNAME, "hw_caps": {"cpu_count": 4}},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["music_tags"]["genre"] == ["Acid Jazz"]
+
+
 def test_register_sends_only_the_switched_on_tags() -> None:
     db = FakeSession()
     _seed(db)

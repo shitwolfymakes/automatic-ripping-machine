@@ -1,13 +1,13 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import Boolean, Column, ForeignKey, String
+from sqlalchemy import Boolean, Column, ForeignKey, Integer, String
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
 from arm_common.enums import MediaType, MusicCoverMaxSize, MusicCoverSize, MusicGenreLimit
-from arm_common.music_tags import MUSIC_TAG_CHOICES
+from arm_common.music_tags import DEFAULT_GENRE_MIN_USAGE, MUSIC_TAG_CHOICES
 from arm_common.ulid import new_id
 
 
@@ -53,6 +53,12 @@ class Session(SQLModel, table=True):
     music_genre_limit: MusicGenreLimit = Field(
         default=MusicGenreLimit.G_5,
         sa_column=enum_column(MusicGenreLimit, "music_genre_limit", server_default=MusicGenreLimit.G_5.value),
+    )
+    # Music sessions only: the percent of a track's top genre's votes another
+    # genre needs to be written (Picard's "Minimal genre usage"), 0 to 100.
+    music_genre_min_usage: int = Field(
+        default=DEFAULT_GENRE_MIN_USAGE,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_GENRE_MIN_USAGE)),
     )
     created_by_user_id: str | None = Field(
         sa_column=Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

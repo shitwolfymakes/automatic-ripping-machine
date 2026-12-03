@@ -39,7 +39,12 @@ from arm_backend.preset_views import preset_view
 from arm_backend.routers._deps import get_hub, get_schema_runner
 from arm_backend.routers.images import ImageTooLarge, ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
-from arm_backend.music_tag_settings import cover_max_bytes, music_tag_fields_setting, session_music_tags
+from arm_backend.music_tag_settings import (
+    cover_max_bytes,
+    music_tag_fields_setting,
+    session_genre_choice,
+    session_music_tags,
+)
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -166,7 +171,7 @@ async def register(
         source_track=TrackView.model_validate(track),
         raw_input_path=track.output_path,
         media_root=media_root,
-        music_tags=session_music_tags(music_tags_for(job, track), sess),
+        music_tags=session_music_tags(music_tags_for(job, track, session_genre_choice(sess)), sess),
     )
 
 

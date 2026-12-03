@@ -2,6 +2,7 @@
 
 from typing import Any
 
+from arm_backend.genre_choice import GenreChoice
 from arm_backend.transcode_apply import music_tags_for
 from arm_common import DiscType, Job, JobStatus, MediaType, Track, TrackKind
 from arm_common.schemas import MusicTags
@@ -202,3 +203,31 @@ def test_odd_genre_entries_are_skipped() -> None:
 
 def test_a_genres_value_that_is_not_a_list_is_no_genre_tag() -> None:
     assert _genre_of(_with_genres("Trip Hop", {1: "Dub"}), 1) is None
+
+
+def _votes(*pairs: tuple[str, int]) -> list[dict[str, Any]]:
+    return [{"name": name, "votes": votes} for name, votes in pairs]
+
+
+def test_the_session_choice_picks_the_track_genres_by_their_votes() -> None:
+    metadata = _with_genres(_votes(("Funk", 4)), {1: _votes(("Acid Jazz", 10), ("Funk", 6), ("Electronic", 5))})
+    job = _cd_job(metadata)
+
+    picard = music_tags_for(job, _audio_track(1), GenreChoice(min_usage=90, limit=5))
+    wider = music_tags_for(job, _audio_track(1), GenreChoice(min_usage=50, limit=2))
+
+    assert picard is not None and picard.genre == ["Acid Jazz"]
+    assert wider is not None and wider.genre == ["Acid Jazz", "Funk"]
+
+
+def test_the_release_genres_fallback_is_chosen_the_same_way() -> None:
+    metadata = _with_genres(_votes(("Funk", 10), ("Soul", 2)), {1: []})
+    tags = music_tags_for(_cd_job(metadata), _audio_track(1), GenreChoice(min_usage=90, limit=None))
+    assert tags is not None and tags.genre == ["Funk"]
+
+
+def test_entries_that_are_not_genres_are_skipped() -> None:
+    metadata = _with_genres(
+        [], {1: [{"votes": 3}, {"name": ""}, {"name": "Dub", "votes": "x"}, {"name": "Ska", "votes": 2}]}
+    )
+    assert _genre_of(metadata, 1) == ["Ska"]

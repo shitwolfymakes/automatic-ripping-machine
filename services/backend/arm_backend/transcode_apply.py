@@ -18,11 +18,13 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.config_row import load_config_or_none
+from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -49,7 +51,7 @@ from arm_common import (
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
 from arm_common.enums import SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
-from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
 
 if TYPE_CHECKING:
     from arm_backend.ws.hub import WSHub
@@ -110,25 +112,35 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def _genre_names(section: dict[str, Any]) -> list[str]:
-    """The genre names a metadata section lists under `genres`, in order; [] for none."""
+def _genre_votes(section: dict[str, Any]) -> list[GenreVote]:
+    """The genres a metadata section lists under `genres`, in order; an entry
+    that isn't a named genre is skipped. [] for none."""
     genres = section.get("genres")
-    return [g for g in genres if isinstance(g, str) and g] if isinstance(genres, list) else []
+    votes: list[GenreVote] = []
+    for raw in genres if isinstance(genres, list) else []:
+        try:
+            vote = GenreVote.model_validate(raw)
+        except ValidationError:
+            continue
+        if vote.name:
+            votes.append(vote)
+    return votes
 
 
-def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[str] | None:
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[GenreVote]:
     """A track's genres, most votes first: its listing entry's (its recording's
     votes and the album's, counted together), else the release's for an entry
-    stored without any. None when neither has any."""
-    return _genre_names(entry) or _genre_names(music_meta) or None
+    stored without any."""
+    return _genre_votes(entry) or _genre_votes(music_meta)
 
 
-def music_tags_for(job: Job, track: Track) -> MusicTags | None:
+def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
     Read from the same stored identity the output filename uses, and resolved
     the same way: the 1-based track index into the music track listing.
     Unknown fields stay None so the transcoder leaves them out of the file.
+    `genres` picks which of the track's genres the genre tag holds.
     """
     if routing_media_type(job) != MediaType.MUSIC:
         return None
@@ -144,7 +156,7 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
         album=_str_or_none(music_meta.get("album") or metadata.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
-        genre=_track_genres(music_meta, entry),
+        genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,

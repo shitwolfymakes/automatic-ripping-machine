@@ -23,6 +23,10 @@ def _genre(name: Any, count: Any = None) -> dict[str, Any]:
     return entry
 
 
+def _names(genres: list[dict[str, Any]]) -> list[str]:
+    return [g["name"] for g in genres]
+
+
 # --- release_genres ---
 
 
@@ -32,33 +36,41 @@ def test_release_and_release_group_votes_add_up_most_votes_first() -> None:
         "release-group": {"genres": [_genre("alternative rock", 4), _genre("art rock", 3), _genre("electronic", 1)]},
     }
     # art rock 5, alternative rock 4, electronic 2.
-    assert release_genres(release) == ["Art Rock", "Alternative Rock", "Electronic"]
+    assert _names(release_genres(release)) == ["Art Rock", "Alternative Rock", "Electronic"]
+
+
+def test_each_genre_carries_its_summed_votes() -> None:
+    release = {
+        "genres": [_genre("art rock", 2), _genre("electronic")],
+        "release-group": {"genres": [_genre("art rock", 3)]},
+    }
+    assert release_genres(release) == [{"name": "Art Rock", "votes": 5}, {"name": "Electronic", "votes": 1}]
 
 
 def test_ties_go_alphabetically() -> None:
     release = {"genres": [_genre("pop", 1), _genre("jazz", 1), _genre("rock", 2)]}
-    assert release_genres(release) == ["Rock", "Jazz", "Pop"]
+    assert _names(release_genres(release)) == ["Rock", "Jazz", "Pop"]
 
 
 def test_every_genre_is_kept_for_the_session_to_limit() -> None:
     release = {"genres": [_genre(f"genre {i}", 20 - i) for i in range(12)]}
-    assert release_genres(release) == [f"Genre {i}" for i in range(12)]
+    assert _names(release_genres(release)) == [f"Genre {i}" for i in range(12)]
 
 
 def test_a_genre_without_a_count_is_one_vote() -> None:
     release = {"genres": [_genre("ambient"), _genre("idm", 2)], "release-group": {"genres": [_genre("ambient")]}}
-    assert release_genres(release) == ["Ambient", "Idm"]
+    assert _names(release_genres(release)) == ["Ambient", "Idm"]
 
 
 def test_a_genre_with_no_votes_left_is_dropped() -> None:
     release = {"genres": [_genre("noise", 0), _genre("drone", -1), _genre("rock", 1)]}
-    assert release_genres(release) == ["Rock"]
+    assert _names(release_genres(release)) == ["Rock"]
 
 
 def test_a_boolean_count_is_not_a_vote_count() -> None:
     # True is an int to Python; it counts as a missing count (one vote), not as 1 by accident.
     release = {"genres": [_genre("folk", True), _genre("pop", 3)]}
-    assert release_genres(release) == ["Pop", "Folk"]
+    assert _names(release_genres(release)) == ["Pop", "Folk"]
 
 
 @pytest.mark.parametrize(
@@ -75,7 +87,7 @@ def test_a_boolean_count_is_not_a_vote_count() -> None:
     ],
 )
 def test_each_word_starts_with_a_capital(name: str, written: str) -> None:
-    assert release_genres({"genres": [_genre(name, 1)]}) == [written]
+    assert _names(release_genres({"genres": [_genre(name, 1)]})) == [written]
 
 
 @pytest.mark.parametrize(
@@ -89,7 +101,7 @@ def test_each_word_starts_with_a_capital(name: str, written: str) -> None:
     ],
 )
 def test_odd_shapes_carry_no_genres(release: dict[str, Any]) -> None:
-    assert release_genres(release) == []
+    assert _names(release_genres(release)) == []
 
 
 # --- track_genres: the recording's votes and the album's, counted together ---
@@ -102,19 +114,19 @@ def test_a_track_counts_its_recording_votes_with_the_album_votes() -> None:
         "release-group": {"genres": [_genre("alternative rock", 9), _genre("art rock", 5)]},
     }
     track = {"title": "Airbag", "recording": {"genres": [_genre("art rock", 1), _genre("electronic", 2)]}}
-    assert track_genres(track, album_genre_lists(release)) == ["Alternative Rock", "Art Rock", "Electronic"]
+    assert _names(track_genres(track, album_genre_lists(release))) == ["Alternative Rock", "Art Rock", "Electronic"]
 
 
 def test_a_recording_vote_can_outrank_an_album_genre() -> None:
     release = {"release-group": {"genres": [_genre("rock", 3), _genre("pop", 2)]}}
     # pop 2 + 2 overtakes rock 3; ballad, voted on this recording only, does too.
     track = {"recording": {"genres": [_genre("ballad", 5), _genre("pop", 2)]}}
-    assert track_genres(track, album_genre_lists(release)) == ["Ballad", "Pop", "Rock"]
+    assert _names(track_genres(track, album_genre_lists(release))) == ["Ballad", "Pop", "Rock"]
 
 
 def test_a_track_without_an_album_has_its_recording_genres() -> None:
     track = {"recording": {"genres": [_genre("art rock", 1), _genre("alternative rock", 3)]}}
-    assert track_genres(track, ()) == ["Alternative Rock", "Art Rock"]
+    assert _names(track_genres(track, ())) == ["Alternative Rock", "Art Rock"]
 
 
 @pytest.mark.parametrize(
@@ -123,8 +135,8 @@ def test_a_track_without_an_album_has_its_recording_genres() -> None:
 )
 def test_a_track_without_recording_genres_has_the_album_genres(track: dict[str, Any]) -> None:
     release = {"genres": [_genre("dub", 1)]}
-    assert track_genres(track, album_genre_lists(release)) == ["Dub"]
-    assert track_genres(track, ()) == []
+    assert _names(track_genres(track, album_genre_lists(release))) == ["Dub"]
+    assert _names(track_genres(track, ())) == []
 
 
 def test_album_genre_lists_reads_the_release_and_its_group() -> None:
@@ -162,6 +174,10 @@ _RELEASE = {
 }
 
 
+# The album's votes: release group 9 alternative rock, 5 + 1 art rock.
+_ALBUM_VOTES = [{"name": "Alternative Rock", "votes": 9}, {"name": "Art Rock", "votes": 6}]
+
+
 @respx.mock
 async def test_disc_lookup_fetches_and_projects_the_genres(http_client: httpx.AsyncClient) -> None:
     route = respx.get("https://musicbrainz.org/ws/2/discid/disc-1").mock(
@@ -170,11 +186,11 @@ async def test_disc_lookup_fetches_and_projects_the_genres(http_client: httpx.As
     result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("disc-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+release-groups+genres"
-    assert result.payload["genre_names"] == ["Alternative Rock", "Art Rock"]
+    assert result.payload["genre_votes"] == _ALBUM_VOTES
     # Each track counts its recording's votes with the album's.
     assert [t["genres"] for t in result.payload["tracks"]] == [
-        ["Alternative Rock", "Art Rock", "Electronic"],
-        ["Alternative Rock", "Art Rock"],
+        [*_ALBUM_VOTES, {"name": "Electronic", "votes": 2}],
+        _ALBUM_VOTES,
     ]
     # The raw vote lists stay as MusicBrainz sent them.
     assert result.payload["genres"] == _RELEASE["genres"]
@@ -188,10 +204,10 @@ async def test_release_detail_fetches_and_projects_the_genres(http_client: httpx
     result = await MusicBrainzClient("arm/test", http_client).get_release("rel-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+labels+release-groups+genres"
-    assert result.payload["genre_names"] == ["Alternative Rock", "Art Rock"]
+    assert result.payload["genre_votes"] == _ALBUM_VOTES
     assert [t["genres"] for t in result.payload["tracks"]] == [
-        ["Alternative Rock", "Art Rock", "Electronic"],
-        ["Alternative Rock", "Art Rock"],
+        [*_ALBUM_VOTES, {"name": "Electronic", "votes": 2}],
+        _ALBUM_VOTES,
     ]
 
 
@@ -203,9 +219,10 @@ def _music_hit(payload: dict[str, Any]) -> MetadataResult:
 
 
 def test_identify_stores_the_genres_in_the_music_section() -> None:
-    hit = _music_hit({"id": "rel-1", "artist": "Radiohead", "album": "OK Computer", "genre_names": ["Art Rock"]})
+    votes = [{"name": "Art Rock", "votes": 6}]
+    hit = _music_hit({"id": "rel-1", "artist": "Radiohead", "album": "OK Computer", "genre_votes": votes})
     md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
-    assert md["music"]["genres"] == ["Art Rock"]
+    assert md["music"]["genres"] == votes
 
 
 def test_a_hit_without_genres_stores_none() -> None:
@@ -214,8 +231,16 @@ def test_a_hit_without_genres_stores_none() -> None:
 
 
 def test_identify_stores_each_track_genres() -> None:
-    tracks = [{"title": "Airbag", "genres": ["Electronic"]}, {"title": "Paranoid Android"}]
+    tracks = [{"title": "Airbag", "genres": [{"name": "Electronic", "votes": 2}]}, {"title": "Paranoid Android"}]
     md = metadata_with_identity(
         {}, _music_hit({"id": "rel-1", "tracks": tracks}), identified_at=datetime.now(timezone.utc)
     )
-    assert [t["genres"] for t in md["music"]["tracks"]] == [["Electronic"], []]
+    assert [t["genres"] for t in md["music"]["tracks"]] == [[{"name": "Electronic", "votes": 2}], []]
+
+
+def test_identify_reads_genres_stored_as_bare_names() -> None:
+    # Genres stored before their votes were: a name with no known votes.
+    md = metadata_with_identity(
+        {}, _music_hit({"id": "rel-1", "genre_votes": ["Dub"]}), identified_at=datetime.now(timezone.utc)
+    )
+    assert md["music"]["genres"] == [{"name": "Dub"}]

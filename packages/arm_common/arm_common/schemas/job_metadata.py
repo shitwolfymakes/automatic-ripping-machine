@@ -31,7 +31,7 @@ once those rows are confirmed gone. The pending session lives in the
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
@@ -86,6 +86,19 @@ class JobIdentity(BaseModel):
     facts_fetched_at: datetime | None = None
 
 
+class GenreVote(BaseModel):
+    """A genre and the MusicBrainz votes it has. A bare name (as genres were
+    stored before their votes were) reads as a genre with no known votes."""
+
+    name: str
+    votes: int | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_bare_name(cls, value: Any) -> Any:
+        return {"name": value} if isinstance(value, str) else value
+
+
 class MusicTrackMeta(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -93,8 +106,8 @@ class MusicTrackMeta(BaseModel):
     position: int | None = None
     length_ms: int | None = None
     disc_number: int | None = None
-    # The genres voted on this track's recording, most votes first.
-    genres: list[str] = Field(default_factory=list)
+    # The track's genres, most votes first: its recording's votes and the album's, counted together.
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MusicMeta(BaseModel):
@@ -104,7 +117,7 @@ class MusicMeta(BaseModel):
     album: str | None = None
     tracks: list[MusicTrackMeta] = Field(default_factory=list)
     # The release's genres, most votes first (MusicBrainz: the release's and its release group's).
-    genres: list[str] = Field(default_factory=list)
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class JobFlags(BaseModel):

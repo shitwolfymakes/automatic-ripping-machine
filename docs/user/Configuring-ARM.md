@@ -159,9 +159,16 @@ genres voted anywhere, gets no genre tag. Sessions you made before Genre was a c
 the tags you picked, so tick Genre on them to start writing it; built-in
 sessions write it already.
 
-With the genre ticked, **Max genres** sets how many genres each track's tag
-holds, the most voted first: 1 to 10, or Unlimited for every genre MusicBrainz
-lists. New sessions use 5.
+With the genre ticked, two settings pick which of a track's genres are
+written, the same two Picard has:
+
+- **Minimal genre usage** is how popular a genre must be, as a share of the
+  track's most voted genre. With Acid Jazz at 10 votes and Funk at 6, Funk is
+  at 60%: written at 60% or lower, left out above. New sessions use 90%,
+  Picard's default, which usually leaves only the top genre. Lower it to write
+  more; at 0% every genre counts.
+- **Max genres** then caps how many of those are written, the most voted
+  first: 1 to 10, or Unlimited for all of them. New sessions use 5.
 
 With the cover ticked, **Cover art size** picks the Cover Art Archive image to
 embed: 250, 500 or 1200 px on its longest side, or the original upload. New

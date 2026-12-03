@@ -2,7 +2,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts
+from arm_common.schemas.job_metadata import ExternalIds, GenreVote, IdentityFacts
 
 MetadataProvider = Literal["omdb", "tmdb", "tvdb", "makemkv"]
 
@@ -32,8 +32,8 @@ class MetadataReleaseTrack(BaseModel):
     title: str
     length_ms: int | None = None
     disc_number: int | None = None
-    # The genres voted on the track's recording, most votes first.
-    genres: list[str] = Field(default_factory=list)
+    # The track's genres, most votes first: its recording's votes and the album's, counted together.
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MetadataReleaseDetail(BaseModel):
@@ -51,7 +51,7 @@ class MetadataReleaseDetail(BaseModel):
     track_count: int | None = None
     tracks: list[MetadataReleaseTrack] = Field(default_factory=list)
     # The release's genres, most votes first; applying the release stores them for the genre tag.
-    genres: list[str] = Field(default_factory=list)
+    genres: list[GenreVote] = Field(default_factory=list)
 
 
 class MetadataSearchResponse(BaseModel):
