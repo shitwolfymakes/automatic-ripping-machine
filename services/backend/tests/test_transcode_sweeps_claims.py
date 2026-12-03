@@ -37,6 +37,34 @@ async def test_stale_sweep_requeue_clears_gpu_and_pool() -> None:
     assert await live_slots(db) == []  # type: ignore[arg-type]
 
 
+async def test_a_stale_reset_reason_stays_through_the_next_claim_and_clears_on_success() -> None:
+    db = FakeSession()
+    _seed_running_task_with_claimed_gpu(db)
+    task = db.rows["transcode_tasks"][0]
+    task.claim_heartbeat_at = datetime.now(UTC) - timedelta(seconds=300)
+    docker = MagicMock()
+    docker.containers.list.return_value = []
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
+
+    assert await disp.sweeps.sweep_stale_claims(db) == 1  # type: ignore[arg-type]
+    reason = "its transcoder stopped responding and its container was gone"
+    assert (task.status, task.last_error) == (TranscodeTaskStatus.QUEUED, reason)
+
+    with TestClient(_make_app(db)) as client:
+        claimed = client.post("/api/transcoder/tasks/txt_1/claim", headers=_SERVICE_AUTH)
+        assert claimed.status_code == 200, claimed.text
+        assert (task.status, task.last_error) == (TranscodeTaskStatus.IN_PROGRESS, reason)
+
+        done = client.patch(
+            "/api/transcoder/tasks/txt_1/complete",
+            json={"output_path": "X (2020)/X.mkv", "size_bytes": 1024000},
+            headers=_SERVICE_AUTH,
+        )
+
+    assert done.status_code == 200, done.text
+    assert (task.status, task.last_error) == (TranscodeTaskStatus.DONE, None)
+
+
 async def test_unclaimed_spawn_recovery_clears_gpu_and_pool() -> None:
     db = _build_db(gpus=[(GpuVendor.NVENC, ["h265"], None)])
     docker = MagicMock()

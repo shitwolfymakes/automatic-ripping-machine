@@ -25,6 +25,8 @@ from tests.test_transcode_dispatcher import _db_factory, _settings
 from tests.test_transcode_unclaimed_spawns import _NOTHING, _ON_GPU, _STALE, _dispatcher, _held, _nvenc_db
 
 _LABEL_FILTER = {"filters": {"label": "arm.task_id=txt_1"}}
+_STOPPED = "its transcoder stayed silent and was stopped"
+_GONE = "its transcoder stopped responding and its container was gone"
 
 
 def _running_db() -> Any:
@@ -62,10 +64,11 @@ async def test_a_stale_task_whose_container_runs_keeps_its_claim() -> None:
     assert await disp.sweeps.sweep_stale_claims(db) == 0
 
     task = _task(db)
-    assert (task.status, task.claimed_by, task.attempts) == (
+    assert (task.status, task.claimed_by, task.attempts, task.last_error) == (
         TranscodeTaskStatus.IN_PROGRESS,
         "arm-transcode-000000txt_1",
         1,
+        None,
     )
     assert _held(db) == _ON_GPU
     docker.containers.list.assert_called_once_with(**_LABEL_FILTER)
@@ -87,7 +90,12 @@ async def test_a_container_silent_for_another_threshold_is_stopped_and_its_task_
 
     survivor.stop.assert_called_once_with(timeout=5)
     task = _task(db)
-    assert (task.status, task.claimed_by, task.attempts) == (TranscodeTaskStatus.QUEUED, None, 1)
+    assert (task.status, task.claimed_by, task.attempts, task.last_error) == (
+        TranscodeTaskStatus.QUEUED,
+        None,
+        1,
+        _STOPPED,
+    )
     assert _held(db) == _NOTHING
 
 
@@ -117,7 +125,7 @@ async def test_a_stale_task_with_no_container_is_requeued_at_once() -> None:
     assert await disp.sweeps.sweep_stale_claims(db) == 1
 
     docker.containers.list.assert_called_once_with(**_LABEL_FILTER)
-    assert (_task(db).status, _held(db)) == (TranscodeTaskStatus.QUEUED, _NOTHING)
+    assert (_task(db).status, _held(db), _task(db).last_error) == (TranscodeTaskStatus.QUEUED, _NOTHING, _GONE)
 
 
 async def test_a_stale_task_is_requeued_without_a_docker_client() -> None:
@@ -126,7 +134,10 @@ async def test_a_stale_task_is_requeued_without_a_docker_client() -> None:
 
     assert await disp.sweeps.sweep_stale_claims(db) == 1
 
-    assert _task(db).status == TranscodeTaskStatus.QUEUED
+    assert (_task(db).status, _task(db).last_error) == (
+        TranscodeTaskStatus.QUEUED,
+        "its transcoder stopped responding",
+    )
 
 
 async def test_an_unanswered_container_check_keeps_the_claim_until_the_grace_ends() -> None:
@@ -142,7 +153,32 @@ async def test_an_unanswered_container_check_keeps_the_claim_until_the_grace_end
 
     clock.now += _STALE + 1
     assert await disp.sweeps.sweep_stale_claims(db) == 1
-    assert (_task(db).status, _held(db)) == (TranscodeTaskStatus.QUEUED, _NOTHING)
+    assert (_task(db).status, _held(db), _task(db).last_error) == (TranscodeTaskStatus.QUEUED, _NOTHING, _STOPPED)
+
+
+async def test_a_later_stale_reset_replaces_the_earlier_reason() -> None:
+    db = _running_db()
+    docker = _docker_with()
+    disp, _ = _dispatcher(db, docker)
+    _task(db).last_error = _STOPPED
+
+    assert await disp.sweeps.sweep_stale_claims(db) == 1
+
+    assert _task(db).last_error == _GONE
+
+
+async def test_a_stale_task_out_of_attempts_fails_with_the_retry_limit_error() -> None:
+    db = _running_db()
+    _task(db).attempts = 3
+    disp, _ = _dispatcher(db, _docker_with())
+
+    assert await disp.sweeps.sweep_stale_claims(db) == 1
+
+    task = _task(db)
+    assert (task.status, task.last_error) == (
+        TranscodeTaskStatus.FAILED,
+        "exceeded retry limit after stale claim (attempts=3)",
+    )
 
 
 async def test_a_task_that_completes_while_its_container_stops_is_left_alone() -> None:
