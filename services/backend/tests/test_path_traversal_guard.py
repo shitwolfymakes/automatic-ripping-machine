@@ -166,3 +166,22 @@ def test_valid_id_passes_pattern_to_handler(
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{VALID_JOB_ID}", headers=_auth(token))
     assert r.status_code == 404  # passed validation, then unknown id
+
+
+def test_delete_job_files_refuses_a_media_output_outside_media_root(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    outside = tmp_path / "outside.mkv"
+    outside.write_text("keep me")
+    inside = media_root / "Film" / "film.mkv"
+    inside.parent.mkdir()
+    inside.write_text("ours")
+    counts = job_files.delete_job_files(
+        VALID_JOB_ID,
+        [media_root / "../outside.mkv", outside, inside],
+        raw_root=tmp_path / "raw",
+        media_root=media_root,
+    )
+    assert outside.exists()
+    assert not inside.exists()
+    assert counts["media_files_removed"] == 1

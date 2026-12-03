@@ -721,3 +721,30 @@ def test_naming_preview_422_when_optional_tokens_empty_the_path(signing_key: byt
         r = client.post("/api/naming/preview", json=body, headers=_auth(token))
     assert r.status_code == 422, r.text
     assert "empty" in r.json()["detail"]
+
+
+def test_naming_validate_rejects_absolute_template(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"template": "/{title}.{ext}", "media_type": "movie", "has_transcode_preset": True}
+    with TestClient(app) as client:
+        r = client.post("/api/naming/validate", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "media root" in r.json()["detail"]
+
+
+def test_naming_preview_rejects_variables_escaping_the_media_root(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "template": "{title}/{title}.{ext}",
+        "media_type": "movie",
+        "has_transcode_preset": True,
+        "variables": {"title": "../../etc"},
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/naming/preview", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "media root" in r.json()["detail"]

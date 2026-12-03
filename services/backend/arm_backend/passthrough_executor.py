@@ -47,6 +47,7 @@ from arm_common import (
     with_log_context,
 )
 from arm_common.fileops import CopyCancelled, move_tree, transcode_none, tree_size
+from arm_common.path_containment import safe_join
 
 if TYPE_CHECKING:
     from arm_backend.transcode_apply import AggregateOutcome
@@ -245,9 +246,11 @@ class _PassthroughRun:
             return None, "source track has no output_path on disk; rip not complete or raw deleted"
         if not self._task_output_path:
             return None, "task has no output_path"
-        return await self._move(
-            track, Path(self._track_output_path), Path(self._settings.MEDIA_ROOT) / self._task_output_path
-        )
+        try:
+            final = safe_join(Path(self._settings.MEDIA_ROOT), self._task_output_path)
+        except ValueError as exc:
+            return None, str(exc)
+        return await self._move(track, Path(self._track_output_path), final)
 
     async def _move(self, track: Track, source: Path, final: Path) -> tuple[int | None, str | None]:
         """Move `source` to `final` in a worker thread with progress publishing; returns (size, error)."""

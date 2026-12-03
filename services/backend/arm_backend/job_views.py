@@ -23,6 +23,7 @@ from arm_common import (
 )
 from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
+from arm_common.path_containment import is_within
 from arm_common.schemas import (
     DiscFingerprintView,
     JobDetailView,
@@ -295,9 +296,9 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
     track_ids = [
         t.id for t in (await db.execute(select(Track).where(col(Track.job_id) == previous.id))).scalars().all()
     ]
+    media_root = Path(settings.MEDIA_ROOT)
     outputs: list[Path] = []
     if track_ids:
-        media_root = Path(settings.MEDIA_ROOT)
         done = (
             (
                 await db.execute(
@@ -310,11 +311,12 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
             .all()
         )
         outputs = [media_root / t.output_path for t in done if t.output_path]
+    # An output recorded outside the media root counts as not present.
     return PreviousRipView(
         job_id=previous.id,
         title=previous.title,
         year=previous.year,
         status=previous.status,
         ripped_at=previous.ripped_at,
-        outputs_present=all(p.exists() for p in outputs) if outputs else None,
+        outputs_present=all(is_within(p, media_root) and p.exists() for p in outputs) if outputs else None,
     )

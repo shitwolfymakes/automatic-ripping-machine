@@ -442,3 +442,14 @@ async def test_report_complete_output_equal_to_media_root_is_dot() -> None:
         duration=7,
     )
     assert api.calls[0][1]["output_path"] == "."
+
+
+@pytest.mark.parametrize("output_path", ["../etc/x.mkv", "/etc/x.mkv"])
+async def test_output_path_outside_media_root_fails_before_encoding(h: Harness, output_path: str) -> None:
+    h.response.task.output_path = output_path
+    assert await m.run() == 1
+    assert h.encoder_kwargs == {}
+    ((args, kwargs),) = h.fail_kwargs
+    assert args == ("t1",)
+    assert "escapes" in kwargs["last_error"]
+    assert "complete" not in h.names()
