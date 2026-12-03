@@ -119,7 +119,7 @@ async def resources(
         percent=mem.percent,
     )
     storage: list[StorageRoot] = []
-    for name, path in system_roots(request).items():
+    for name, path in system_roots(request.app).items():
         usage = get_disk_usage(path)
         if usage is None:
             continue

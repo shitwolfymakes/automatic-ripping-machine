@@ -69,6 +69,7 @@ from arm_backend.routers import (
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
+from arm_backend.system_diagnostics import system_roots
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.utils import ensure_roots, default_roots
@@ -417,13 +418,7 @@ class _BackendServices:
 
     async def _start_disk_refresher(self) -> None:
         """Start the statvfs helper and the periodic disk-usage refresh of the data roots."""
-        _roots_map = getattr(self._app.state, "system_paths", None) or {
-            "MEDIA_ROOT": settings.MEDIA_ROOT,
-            "RAW_ROOT": settings.RAW_ROOT,
-            "ISO_INGRESS_ROOT": settings.ISO_INGRESS_ROOT,
-            "LOG_DIR": "/logs",
-        }
-        self._disk_refresher = DiskRefresher(list(_roots_map.values()))
+        self._disk_refresher = DiskRefresher(list(system_roots(self._app).values()))
         await self._disk_refresher.start()
         self._disk_refresher_task = asyncio.create_task(self._disk_refresher.run())
         self._app.state.disk_refresher = self._disk_refresher
