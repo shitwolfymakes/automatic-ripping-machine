@@ -110,13 +110,13 @@ describe('SchemaConfigForm', () => {
 			// "Transcoding", which is also the first section's title.
 			const group: SettingsGroup = {
 				name: 'Transcoding',
-				fields: [meta('transcode_enabled'), meta('max_parallel_transcodes'), meta('max_parallel_stages')]
+				fields: [meta('transcode_enabled'), meta('max_parallel_transcodes'), meta('a_setting_no_section_maps')]
 			};
 			renderComponent(SchemaConfigForm, { props: { group, config: {} } });
 			expect(screen.getAllByTestId('settings-section')).toHaveLength(4);
 			// The form's own title, the first section and the fallback section.
 			expect(screen.getAllByRole('heading', { name: 'Transcoding' })).toHaveLength(3);
-			expect(screen.getByRole('spinbutton', { name: 'max_parallel_stages' })).toBeInTheDocument();
+			expect(screen.getByRole('spinbutton', { name: 'a_setting_no_section_maps' })).toBeInTheDocument();
 		});
 	});
 
