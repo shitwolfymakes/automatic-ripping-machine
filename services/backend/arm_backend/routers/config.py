@@ -24,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
-from arm_backend.config import effective_transcode_capable, settings
+from arm_backend.config import effective_transcode_capable, settings, stages_copy
 from arm_backend.config_effects import reresolve_identity, redrain_parked_applications
 from arm_backend.config_validation import reject_non_editable_keys, validate_config_update
 from arm_backend.db import get_session
@@ -118,6 +118,7 @@ def _to_view(cfg: Config) -> ConfigView:
         # enforcement point already treats it.
         transcode_enabled=effective_transcode_capable(settings) and cfg.transcode_enabled is not False,
         transcode_capable=effective_transcode_capable(settings),
+        stages_copy=stages_copy(settings),
         default_retention_policy=cfg.default_retention_policy,
         # Credentials live inside the URLs; the read shows only their scheme.
         notification_apprise_urls=[redact_apprise_url(u) for u in cfg.notification_apprise_urls or []],

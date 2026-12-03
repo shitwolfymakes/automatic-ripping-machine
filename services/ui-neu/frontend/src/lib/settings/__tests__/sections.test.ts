@@ -269,7 +269,7 @@ describe('foldSavedConfig', () => {
 describe('sectionFields: Transcoding', () => {
 	const meta = (key: string, editable = true) => ({ key, group: 'Transcoding', editable }) as ConfigFieldMeta;
 
-	it('leads with the toggle, hides the capability flag, claims the transcode limits for the custom concurrency section and puts staging in its own section', () => {
+	it('leads with the toggle, hides the capability flag, claims the transcode limits for the custom concurrency section and puts stage copies (Performance) in their own section', () => {
 		const sections = sectionFields('Transcoding', [
 			meta('transcode_enabled'),
 			meta('transcode_capable', false),
@@ -278,7 +278,14 @@ describe('sectionFields: Transcoding', () => {
 			meta('max_parallel_cpu_transcodes'),
 			meta('max_parallel_audio_transcodes')
 		]);
-		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Transcode GPUs', 'Transcode concurrency', 'Staging']);
+		expect(sections.map((s) => s.title)).toEqual([
+			'Transcoding',
+			'Transcode GPUs',
+			'Transcode concurrency',
+			'Performance'
+		]);
+		// Stage copies only pace real copies: off while staging sits inside raw.
+		expect(sections[3].onlyWhen?.flag).toBe('stages_copy');
 		expect(sections[0].fields.map((f) => f.key)).toEqual(['transcode_enabled']);
 		expect(sections[1].custom).toBe('gpus');
 		expect(sections[2].custom).toBe('concurrency');

@@ -815,6 +815,10 @@ export type ConfigView = {
      */
     max_parallel_stages: number;
     /**
+     * Stages Copy
+     */
+    stages_copy: boolean;
+    /**
      * Min Title Length Seconds
      */
     min_title_length_seconds: number;
