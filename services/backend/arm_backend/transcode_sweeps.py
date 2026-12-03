@@ -5,7 +5,9 @@ Stale claims, orphaned applications and orphaned `.arm-inprogress` files.
 
 from __future__ import annotations
 
+import asyncio
 import logging
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
@@ -17,6 +19,7 @@ from arm_backend.config import Settings
 from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.log_safely import log_safely
 from arm_backend.staging import release_if_settled, unlink_staged_copies
+from arm_backend.transcode_container_spec import running_task_containers, stop_task_containers
 from arm_backend.transcode_task_events import announce_failed
 from arm_common import (
     SessionApplication,
@@ -28,6 +31,7 @@ from arm_common import (
 from arm_common.fileops import remove_path
 
 if TYPE_CHECKING:
+    from arm_backend.docker_client import HealingDockerClient
     from arm_backend.transcode_apply import AggregateOutcome
     from arm_backend.ws.hub import WSHub
 
@@ -56,20 +60,42 @@ class TranscodeSweeps:
     """The recovery passes: re-queue or fail stale claims, settle orphaned
     applications, delete orphaned `.arm-inprogress` files."""
 
-    def __init__(self, settings: Settings, hub: WSHub, db_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        hub: WSHub,
+        db_factory: async_sessionmaker[AsyncSession],
+        docker: HealingDockerClient | None,
+        clock: Callable[[], float],
+    ) -> None:
         self._settings = settings
         self._hub = hub
         self._db_factory = db_factory
+        # The client the dispatcher spawns with (a remote host under
+        # ARM_TRANSCODE_DOCKER_HOST); None on a ripper-only deployment.
+        self._docker = docker
+        self._clock = clock
+        # Stale tasks whose container was still running: task id -> when
+        # this process first saw it so, on `clock`.
+        self._silent_since: dict[str, float] = {}
 
     # --- stale claim sweep ---------------------------------------------------
 
     async def sweep_stale_claims(self, db: AsyncSession) -> int:
         """Reset stale `in_progress` rows back to `queued` (or terminal-fail
         when attempts exhausted). Returns the number of rows touched.
+
+        A missed heartbeat only means the backend did not hear from the
+        transcoder (a backend stall, a network blip to a remote GPU host): its
+        container may still be encoding. A stale task whose container still
+        runs keeps its claim until it has stayed silent for another threshold
+        while this backend watched (`_keeps_claim`), so a transcoder that was
+        only cut off finishes its encode once it reaches the backend again.
         """
-        threshold = datetime.now(UTC) - timedelta(seconds=self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS)
-        stale = (
-            (
+        threshold = self._stale_before()
+        stale_ids = [
+            task.id
+            for task in (
                 await db.execute(
                     select(TranscodeTask)
                     .where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
@@ -78,11 +104,23 @@ class TranscodeSweeps:
             )
             .scalars()
             .all()
-        )
-        if not stale:
+        ]
+        # A task no longer stale has heartbeated (or ended): its next silence starts a new grace.
+        for task_id in set(self._silent_since) - set(stale_ids):
+            del self._silent_since[task_id]
+        if not stale_ids:
             return 0
+        touched = 0
         hard_failed: list[_HardFailed] = []
-        for task in stale:
+        for task_id in stale_ids:
+            if await self._keeps_claim(task_id):
+                continue
+            # Re-read under its row lock: the container check or stop took
+            # seconds, and a heartbeat, /complete or /fail may have landed meanwhile.
+            task = await self._load_stale_task(db, task_id)
+            if task is None:
+                continue
+            touched += 1
             failure = await self._sweep_stale_task(db, task)
             if failure is not None:
                 hard_failed.append(failure)
@@ -90,7 +128,67 @@ class TranscodeSweeps:
         for failure in hard_failed:
             unlink_staged_copies(failure.released)
             await self._log_hard_failed(db, failure)
-        return len(stale)
+        return touched
+
+    def _stale_before(self) -> datetime:
+        return datetime.now(UTC) - timedelta(seconds=self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS)
+
+    async def _load_stale_task(self, db: AsyncSession, task_id: str) -> TranscodeTask | None:
+        """Fresh, locked load of `task_id`, or None once it is no longer a stale `in_progress` claim."""
+        query = (
+            select(TranscodeTask)
+            .where(col(TranscodeTask.id) == task_id)
+            .where(col(TranscodeTask.status) == TranscodeTaskStatus.IN_PROGRESS)
+            .where(col(TranscodeTask.claim_heartbeat_at) < self._stale_before())
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return (await db.execute(query)).scalar_one_or_none()
+
+    async def _keeps_claim(self, task_id: str) -> bool:
+        """Whether a stale task keeps its claim this pass because its container still runs.
+
+        The grace is one more stale threshold, counted from the first pass
+        that found the container running and silent. A container still silent
+        when the grace ends is stopped, and its task reset like one whose
+        container is gone. A docker host that cannot be asked counts as running: the
+        encode may still be going, and the grace bounds the wait."""
+        if not await asyncio.to_thread(self._container_running, task_id):
+            self._silent_since.pop(task_id, None)
+            return False
+        now = self._clock()
+        if task_id not in self._silent_since:
+            self._silent_since[task_id] = now
+            logger.warning(
+                "transcode task missed its heartbeats but its container still runs; keeping its claim task_id=%s",
+                task_id,
+            )
+        first_seen = self._silent_since[task_id]
+        if now - first_seen <= self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS:
+            return True
+        logger.warning("transcode container still silent, stopping it before requeueing task_id=%s", task_id)
+        await asyncio.to_thread(self._stop_containers, task_id)
+        del self._silent_since[task_id]
+        return False
+
+    def _container_running(self, task_id: str) -> bool:
+        """Blocking."""
+        if self._docker is None:
+            return False
+        try:
+            return bool(running_task_containers(self._docker, task_id))
+        except Exception as exc:
+            logger.warning("could not check for a running transcoder task_id=%s: %s", task_id, exc)
+            return True
+
+    def _stop_containers(self, task_id: str) -> None:
+        """Stop the task's silent container; best effort, as a respawn removes a
+        leftover that is still there. Blocking."""
+        assert self._docker is not None
+        try:
+            stop_task_containers(self._docker, task_id)
+        except Exception as exc:
+            logger.warning("could not stop the silent transcoder task_id=%s: %s", task_id, exc)
 
     async def _sweep_stale_task(self, db: AsyncSession, task: TranscodeTask) -> _HardFailed | None:
         """Release the stale task's slot and device, then re-queue it, or hard-fail it once its attempts are spent."""
@@ -107,8 +205,7 @@ class TranscodeSweeps:
             track_id=task.source_track_id,
             session_application_id=task.session_application_id,
         ):
-            # Release the slot and any device this task held; a stale claim
-            # cannot be holding a real container any more.
+            # Its container is gone or was just stopped (`_keeps_claim`).
             await release_gpu_for_task(db, task.id)
             if task.attempts >= self._settings.ARM_TRANSCODE_MAX_ATTEMPTS:
                 return await self._hard_fail(db, task, stale_application)

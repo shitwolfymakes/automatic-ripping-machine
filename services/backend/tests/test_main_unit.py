@@ -584,7 +584,13 @@ def _stub_boot_except_ripper_and_crash_sweep(
 
     for name in ("_run_migrations", "ensure_roots", "default_roots"):
         monkeypatch.setattr(main_mod, name, _noop)
-    for name in ("_run_seeders", "_load_signing_key", "refresh_gpu_inventory", "_sweep_orphaned_applications"):
+    for name in (
+        "_run_seeders",
+        "_load_signing_key",
+        "refresh_gpu_inventory",
+        "_sweep_orphaned_applications",
+        "_redrain_parked_applications",
+    ):
         monkeypatch.setattr(main_mod, name, _async_zero)
     monkeypatch.setattr(main_mod.image_cache, "startup_scan", _noop)
     monkeypatch.setattr(services, "_attach_request_services", _attach)
@@ -652,3 +658,58 @@ async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(mon
     await services.start()
 
     assert events == ["disk refresher", "transcode dispatcher"]
+
+
+# --- boot redrain of parked applications (#673) ------------------------------
+
+
+async def test_start_redrains_parked_applications_once_after_the_gpu_probe_runner_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rip parked for a GPU that became usable while the backend was down
+    is redrained at boot, after the probe runner has marked never-probed rows
+    as awaiting their boot probe."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[object] = []
+
+    async def _start_ripper_manager() -> dict[str, datetime | None]:
+        return {}
+
+    async def _crash_sweep(*_a: object) -> int:
+        return 0
+
+    runner = SimpleNamespace(shutdown=lambda *_a: None)
+
+    def _start_gpu_probe_runner() -> object:
+        events.append("gpu probe runner")
+        return runner
+
+    async def _redrain(hub: object) -> int:
+        events.append(("redrain", hub))
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _start_ripper_manager)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _crash_sweep)
+    monkeypatch.setattr(services, "_start_gpu_probe_runner", _start_gpu_probe_runner)
+    monkeypatch.setattr(main_mod, "_redrain_parked_applications", _redrain)
+
+    await services.start()
+
+    assert events == ["gpu probe runner", ("redrain", services._app.state.ws_hub)]
+
+
+async def test_boot_redrain_runs_on_its_own_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = object()
+    hub = object()
+    calls: list[tuple[object, object, str]] = []
+
+    async def _redrain(session: object, ws_hub: object, *, trigger: str) -> int:
+        calls.append((session, ws_hub, trigger))
+        return 2
+
+    monkeypatch.setattr(main_mod, "SessionLocal", lambda: _SessionCtx(db))
+    monkeypatch.setattr(main_mod, "redrain_parked_applications", _redrain)
+
+    assert await main_mod._redrain_parked_applications(hub) == 2  # type: ignore[arg-type]
+    assert calls == [(db, hub, "backend startup")]

@@ -1,6 +1,7 @@
 """What a transcode-family container is run with (its environment, mounts and GPU run options).
 
-Shared by task spawns and GPU probes.
+Shared by task spawns and GPU probes. Also how a task's container is named and
+found again (its label) once it runs.
 """
 
 from __future__ import annotations
@@ -16,6 +17,31 @@ from arm_common.encoders import EncoderSpec
 from arm_common.enums import GpuVendor
 
 logger = logging.getLogger(__name__)
+
+# Every task container carries its task id under this label.
+DOCKER_LABEL_KEY = "arm.task_id"
+
+
+def task_container_name(task_id: str) -> str:
+    """The container name (and hostname) of `task_id`'s transcoder: the last 12
+    chars of the ULID, short enough for `docker ps` and unique per task."""
+    return f"arm-transcode-{task_id[-12:]}"
+
+
+def running_task_containers(docker: Any, task_id: str) -> list[Any]:
+    """The running containers labelled with `task_id`. Blocking; raises what docker raises."""
+    return list(docker.containers.list(filters={"label": f"{DOCKER_LABEL_KEY}={task_id}"}))
+
+
+def stop_task_containers(docker: Any, task_id: str) -> list[str]:
+    """Stop every running container labelled with `task_id` and return their ids.
+    Task containers run with auto_remove, so a stopped one is also removed.
+    Blocking; raises what docker raises."""
+    stopped: list[str] = []
+    for container in running_task_containers(docker, task_id):
+        container.stop(timeout=5)
+        stopped.append(container.id)
+    return stopped
 
 
 def container_identity_env(settings: Settings, gpu_vendor: GpuVendor | None) -> dict[str, str]:
@@ -120,7 +146,7 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
         "ARM_LOG_LEVEL": settings.ARM_LOG_LEVEL,
         # Per-task log filename so parallel transcoders don't
         # clobber a shared `/logs/arm-transcode.log` rotation.
-        "ARM_SERVICE_NAME": f"arm-transcode-{task.id[-12:]}",
+        "ARM_SERVICE_NAME": task_container_name(task.id),
     }
 
 

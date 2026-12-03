@@ -16,6 +16,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from arm_backend.transcode_container_spec import stop_task_containers
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_task
 from arm_backend.ws import WSHub
 from arm_backend.constants import CONFIG_SINGLETON_ID
@@ -437,9 +438,8 @@ def test_stopping_labelled_containers_stops_each_and_returns_their_ids() -> None
     docker = MagicMock()
     first, second = MagicMock(id="c1"), MagicMock(id="c2")
     docker.containers.list.return_value = [first, second]
-    disp, _ = _dispatcher(FakeSession(), docker)
 
-    assert disp._stop_labelled_containers("txt_1") == ["c1", "c2"]
+    assert stop_task_containers(docker, "txt_1") == ["c1", "c2"]
 
     docker.containers.list.assert_called_once_with(filters={"label": "arm.task_id=txt_1"})
     first.stop.assert_called_once_with(timeout=5)
@@ -449,10 +449,9 @@ def test_stopping_labelled_containers_stops_each_and_returns_their_ids() -> None
 def test_stopping_labelled_containers_raises_what_docker_raises() -> None:
     docker = MagicMock()
     docker.containers.list.side_effect = RuntimeError("docker host unreachable")
-    disp, _ = _dispatcher(FakeSession(), docker)
 
     with pytest.raises(RuntimeError, match="unreachable"):
-        disp._stop_labelled_containers("txt_1")
+        stop_task_containers(docker, "txt_1")
 
 
 # --- _load_queued_task -----------------------------------------------------------

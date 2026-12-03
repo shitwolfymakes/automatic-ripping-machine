@@ -4,6 +4,8 @@ The `gpus` table is DB-authoritative (ARM_GPUS only seeds an empty table at
 boot; see `gpu_inventory.refresh_gpu_inventory`), so this router is where
 operators manage the inventory: list devices with the live tasks holding
 each one, flip the enabled switch, set a device's task limit, delete a row.
+Enabling a row redrains rips parked because no GPU could run their pinned
+encoder (`redrain_parked_applications`).
 Deleting every row and restarting the backend re-seeds from the env
 descriptor — the Settings > Transcoding > Transcode GPUs card documents that path.
 
@@ -26,6 +28,7 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.live_slots import claims_per_gpu, task_ids_per_gpu
+from arm_backend.session_drain import redrain_parked_applications
 from arm_backend.transcode_dispatcher import NO_DOCKER_CLIENT_DETAIL
 from arm_backend.transcode_queue import live_slots
 from arm_common import Gpu, User
@@ -93,7 +96,9 @@ async def update_gpu(
     # start (a live task holds the device, it is already being probed, or this
     # host can't run probes) the update still succeeds and the row stays
     # unprobed. Disabling or lowering the limit leaves running tasks alone; it
-    # only stops new claims.
+    # only stops new claims. Enabling also redrains parked rips, after the
+    # probe is reserved so a pinned encoder awaiting it queues; the task limit
+    # is at least 1, so changing it never makes an encoder usable.
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=_NOT_FOUND_DETAIL)
@@ -107,7 +112,10 @@ async def update_gpu(
         runner = getattr(request.app.state, "gpu_probe_runner", None)
         if runner is not None and runner.capable() and not runner.gpu_in_use(gpu, claims_per_gpu(slots)):
             runner.start_probe(gpu_id)
-    return _view(gpu, task_ids_per_gpu(slots))
+    view = _view(gpu, task_ids_per_gpu(slots))
+    if newly_enabled:
+        await redrain_parked_applications(db, getattr(request.app.state, "ws_hub", None), trigger="gpu enabled")
+    return view
 
 
 @router.delete("/{gpu_id}", status_code=status.HTTP_204_NO_CONTENT)
