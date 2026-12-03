@@ -1,7 +1,9 @@
 """Heartbeat loop — REST every 30 s (5 s when the Backend did not answer), WS every ~1 s.
 
 The REST heartbeat is the durable surface the Backend's stale-claim
-sweep reads (`claim_heartbeat_at < now() - 90s` triggers reset). The WS
+sweep reads (`claim_heartbeat_at < now() - 90s` triggers reset). A
+refusal saying the claim is gone (see `CLAIM_GONE_STATUSES`) stops both
+loops and sets `claim_lost`, which tells the encoder to stop. The WS
 publish is fire-and-forget telemetry the UI consumes for live progress
 bars; the hub already throttles `transcode.progress.*` at 1 Hz so a
 publisher tick rate slightly above 1 Hz is harmless.
@@ -26,6 +28,11 @@ REST_HEARTBEAT_INTERVAL_SECONDS = 30.0
 # claim unrefreshed until the stale-claim sweep fires. A 4xx reply keeps the
 # full interval: the Backend is up, so retrying sooner cannot help.
 REST_HEARTBEAT_RETRY_SECONDS = 5.0
+# Heartbeat refusals that mean the Backend has moved the task on: 403 this
+# container no longer owns the claim, 404 the task is gone, 409 it is no
+# longer in progress. Encoding further only holds a slot for a result the
+# Backend will refuse.
+CLAIM_GONE_STATUSES = frozenset({403, 404, 409})
 WS_PUBLISH_INTERVAL_SECONDS = 1.0
 
 
@@ -55,11 +62,13 @@ class HeartbeatPump:
         ws: WSClient,
         task_id: str,
         state: ProgressState,
+        claim_lost: asyncio.Event,
     ) -> None:
         self._api = api
         self._ws = ws
         self._task_id = task_id
         self._state = state
+        self._claim_lost = claim_lost
         self._stop = asyncio.Event()
         self._rest_task: asyncio.Task[None] | None = None
         self._ws_task: asyncio.Task[None] | None = None
@@ -103,11 +112,25 @@ class HeartbeatPump:
                 fps=self._state.fps,
                 avg_fps=self._state.avg_fps,
             )
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code not in CLAIM_GONE_STATUSES:
+                return self._retry_after(exc)
+            logger.warning(
+                "backend refused the heartbeat with HTTP %d: the task has moved on; stopping the encode",
+                exc.response.status_code,
+            )
+            self._claim_lost.set()
+            self._stop.set()
         except Exception as exc:  # noqa: BLE001
-            delay = _delay_after_failure(exc)
-            logger.warning("heartbeat REST failed (retrying in %.0f s): %s", delay, exc)
-            return delay
+            return self._retry_after(exc)
         return REST_HEARTBEAT_INTERVAL_SECONDS
+
+    @staticmethod
+    def _retry_after(exc: Exception) -> float:
+        """Log a heartbeat that failed with *exc* and return the wait before retrying it."""
+        delay = _delay_after_failure(exc)
+        logger.warning("heartbeat REST failed (retrying in %.0f s): %s", delay, exc)
+        return delay
 
     async def _ws_loop(self) -> None:
         last_pct = -1

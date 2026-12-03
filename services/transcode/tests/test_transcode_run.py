@@ -57,6 +57,7 @@ class Harness:
         self.complete_kwargs: dict[str, Any] = {}
         self.size = 4242
         self.encoder_exc: BaseException | None = None
+        self.lose_claim_during_encode = False
         self.register_exc: BaseException | None = None
         self.cover: tuple[bytes, str] | None = None
         self.cover_exc: BaseException | None = None
@@ -160,6 +161,8 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         cover = kwargs.get("cover_path")
         hs.cover_seen = cover.read_bytes() if cover is not None else None
         hs.calls.append(("encode", None))
+        if hs.lose_claim_during_encode:
+            hs.pump_kwargs["claim_lost"].set()
         if hs.encoder_exc is not None:
             raise hs.encoder_exc
         return hs.size
@@ -212,6 +215,9 @@ async def test_success(h: Harness) -> None:
     assert h.pump_kwargs["ws"] is not None
     assert isinstance(ek["cancel_event"], asyncio.Event)
     assert not ek["cancel_event"].is_set()
+    assert isinstance(ek["claim_lost"], asyncio.Event)
+    assert h.pump_kwargs["claim_lost"] is ek["claim_lost"]
+    assert not ek["claim_lost"].is_set()
     assert ek["music_tags"] is None
     assert ek["cover_path"] is None
     # No music tags, no music job: the cover is never asked for.
@@ -302,6 +308,22 @@ async def test_cancel_requested_reports_cancelled_and_returns_zero(h: Harness) -
     h.encoder_exc = m.CancelRequested()
     assert await m.run() == 0
     assert h.fail_kwargs == [(("t1",), {"last_error": "cancelled by user"})]
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_stops_without_reporting_and_returns_zero(h: Harness) -> None:
+    h.encoder_exc = m.ClaimLost()
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_after_the_last_progress_tick_skips_complete(h: Harness) -> None:
+    h.lose_claim_during_encode = True
+    assert await m.run() == 0
+    assert "fail" not in h.names()
     assert "complete" not in h.names()
     assert h.names()[-1] == "close"
 

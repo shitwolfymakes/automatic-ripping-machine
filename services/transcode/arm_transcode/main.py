@@ -12,6 +12,8 @@ Run order:
    files land as `*.arm-inprogress` and only get renamed on success.
 6. PATCH /complete with size + duration metadata.
 7. On exception or cancel: PATCH /fail with the error string.
+8. When a heartbeat says the claim is gone: stop, reporting nothing (the
+   Backend has already moved the task on and would refuse either report).
 
 Container exits when the run() coroutine returns.
 """
@@ -82,6 +84,10 @@ class CancelRequested(Exception):
     pass
 
 
+class ClaimLost(Exception):
+    """The Backend refused a heartbeat because this container no longer holds the task."""
+
+
 def _detect_hw_caps() -> HardwareCaps:
     """Diagnostic-only: reports the GPU vendor the dispatcher assigned us.
 
@@ -99,8 +105,11 @@ def _detect_hw_caps() -> HardwareCaps:
     )
 
 
-def _progress_recorder(state: ProgressState, cancel_event: asyncio.Event) -> ProgressCallback:
-    """Build a progress callback that records each tick on `state` and raises CancelRequested once cancelled."""
+def _progress_recorder(
+    state: ProgressState, cancel_event: asyncio.Event, claim_lost: asyncio.Event
+) -> ProgressCallback:
+    """Build a progress callback that records each tick on `state`, then raises ClaimLost once the claim is gone,
+    or CancelRequested once cancelled."""
 
     async def _on_progress(
         pct: int, eta: int | None, current: str | None, fps: float | None, avg_fps: float | None
@@ -110,6 +119,8 @@ def _progress_recorder(state: ProgressState, cancel_event: asyncio.Event) -> Pro
         state.current_pass = current
         state.fps = fps
         state.avg_fps = avg_fps
+        if claim_lost.is_set():
+            raise ClaimLost("heartbeat refused: the claim is gone")
         if cancel_event.is_set():
             raise CancelRequested("task.cancel received")
 
@@ -329,6 +340,7 @@ async def _run_encoder(
     duration_seconds: int | None,
     state: ProgressState,
     cancel_event: asyncio.Event,
+    claim_lost: asyncio.Event,
     music_tags: MusicTags | None = None,
     cover_path: Path | None = None,
 ) -> int:
@@ -339,7 +351,7 @@ async def _run_encoder(
         raw_input=raw_input,
         final_output=final_output,
         duration_seconds=duration_seconds,
-        progress_callback=_progress_recorder(state, cancel_event),
+        progress_callback=_progress_recorder(state, cancel_event, claim_lost),
         music_tags=music_tags,
         cover_path=cover_path,
     )
@@ -435,9 +447,10 @@ async def _encode_and_report(
     duration = registered.source_track.duration_seconds
 
     state = ProgressState()
+    claim_lost = asyncio.Event()
     try:
         async with (
-            HeartbeatPump(api=api, ws=ws, task_id=task_id, state=state),
+            HeartbeatPump(api=api, ws=ws, task_id=task_id, state=state, claim_lost=claim_lost),
             _cover_art_file(api, task_id, wanted=registered.music_tags is not None) as cover_path,
         ):
             size = await _run_encoder(
@@ -448,9 +461,15 @@ async def _encode_and_report(
                 duration_seconds=duration,
                 state=state,
                 cancel_event=cancel_event,
+                claim_lost=claim_lost,
                 music_tags=registered.music_tags,
                 cover_path=cover_path,
             )
+            if claim_lost.is_set():
+                # Lost after the last progress tick: the output is in place, but the Backend refuses /complete.
+                raise ClaimLost("heartbeat refused: the claim is gone")
+    except ClaimLost:
+        return 0
     except CancelRequested:
         await api.fail(task_id, last_error="cancelled by user")
         logger.info("task cancelled cleanly")

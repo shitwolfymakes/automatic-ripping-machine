@@ -35,7 +35,7 @@ async def test_pump_sends_eta_pass_and_frame_rates_over_rest_and_ws(monkeypatch)
     api, ws = _FakeApi(), _FakeWs()
     state = ProgressState(pct=42, eta_seconds=600, current_pass="1/2", fps=45.67, avg_fps=23.45)
 
-    async with HeartbeatPump(api=api, ws=ws, task_id="txt_1", state=state):  # type: ignore[arg-type]
+    async with HeartbeatPump(api=api, ws=ws, task_id="txt_1", state=state, claim_lost=asyncio.Event()):  # type: ignore[arg-type]
         for _ in range(100):
             if api.calls and ws.published:
                 break
@@ -81,7 +81,7 @@ def _status_error(status: int) -> httpx.HTTPStatusError:
 
 async def _waits_of_rest_loop(api: _FlakyApi, beats: int) -> list[float]:
     """Run the REST loop for *beats* heartbeats on fake time; return each wait it asked for."""
-    pump = HeartbeatPump(api=api, ws=_FakeWs(), task_id="txt_1", state=ProgressState())  # type: ignore[arg-type]
+    pump = HeartbeatPump(api=api, ws=_FakeWs(), task_id="txt_1", state=ProgressState(), claim_lost=asyncio.Event())  # type: ignore[arg-type]
     waits: list[float] = []
 
     async def _stopped_within(seconds: float) -> bool:
@@ -118,9 +118,53 @@ async def test_rest_loop_retries_a_5xx_reply_after_the_short_interval() -> None:
 
 
 @pytest.mark.asyncio
-async def test_rest_loop_keeps_the_full_interval_after_a_4xx_reply() -> None:
-    waits = await _waits_of_rest_loop(_FlakyApi(failing={0, 1}, error=_status_error(409)), beats=2)
+@pytest.mark.parametrize("status", [400, 422])
+async def test_rest_loop_keeps_the_full_interval_after_other_4xx_replies(status: int) -> None:
+    waits = await _waits_of_rest_loop(_FlakyApi(failing={0, 1}, error=_status_error(status)), beats=2)
     assert waits == [hb.REST_HEARTBEAT_INTERVAL_SECONDS] * 3
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [403, 404, 409])
+async def test_a_refusal_saying_the_claim_is_gone_stops_the_pump_and_signals_claim_lost(
+    status: int, caplog: pytest.LogCaptureFixture
+) -> None:
+    api = _FlakyApi(failing={0}, error=_status_error(status))
+    claim_lost = asyncio.Event()
+    pump = HeartbeatPump(api=api, ws=_FakeWs(), task_id="txt_1", state=ProgressState(), claim_lost=claim_lost)  # type: ignore[arg-type]
+    waits: list[float] = []
+
+    async def _stopped_within(seconds: float) -> bool:
+        waits.append(seconds)
+        return pump._stop.is_set() or len(waits) > 3
+
+    pump._stopped_within = _stopped_within  # type: ignore[method-assign]
+    with caplog.at_level("WARNING", logger="arm_transcode.heartbeat"):
+        await pump._rest_loop()
+
+    assert api.attempts == 1
+    assert claim_lost.is_set()
+    assert pump._stop.is_set()
+    assert len(waits) == 2
+    (record,) = caplog.records
+    assert f"HTTP {status}" in record.getMessage()
+    assert "stopping the encode" in record.getMessage()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error", [_status_error(400), _status_error(503), httpx.ConnectError("down")])
+async def test_other_heartbeat_failures_leave_the_claim_alone(error: Exception) -> None:
+    claim_lost = asyncio.Event()
+    pump = HeartbeatPump(  # type: ignore[arg-type]
+        api=_FlakyApi(failing={0}, error=error),
+        ws=_FakeWs(),
+        task_id="txt_1",
+        state=ProgressState(),
+        claim_lost=claim_lost,
+    )
+    await pump._send_rest_heartbeat()
+    assert not claim_lost.is_set()
+    assert not pump._stop.is_set()
 
 
 def test_retry_interval_is_five_seconds() -> None:
@@ -129,7 +173,9 @@ def test_retry_interval_is_five_seconds() -> None:
 
 @pytest.mark.asyncio
 async def test_stopped_within_reports_a_stop_before_the_timeout() -> None:
-    pump = HeartbeatPump(api=_FakeApi(), ws=_FakeWs(), task_id="txt_1", state=ProgressState())  # type: ignore[arg-type]
+    pump = HeartbeatPump(
+        api=_FakeApi(), ws=_FakeWs(), task_id="txt_1", state=ProgressState(), claim_lost=asyncio.Event()
+    )  # type: ignore[arg-type]
     assert await pump._stopped_within(0) is False
     pump._stop.set()
     assert await pump._stopped_within(30) is True
@@ -139,7 +185,7 @@ async def test_stopped_within_reports_a_stop_before_the_timeout() -> None:
 async def test_ws_loop_publishes_only_when_the_percentage_changes() -> None:
     ws = _FakeWs()
     state = ProgressState(pct=10)
-    pump = HeartbeatPump(api=_FakeApi(), ws=ws, task_id="txt_1", state=state)  # type: ignore[arg-type]
+    pump = HeartbeatPump(api=_FakeApi(), ws=ws, task_id="txt_1", state=state, claim_lost=asyncio.Event())  # type: ignore[arg-type]
     ticks = 0
 
     async def _stopped_within(seconds: float) -> bool:

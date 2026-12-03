@@ -121,6 +121,7 @@ async def _run(tmp_path: Path, preset: TranscodePresetView) -> int:
         duration_seconds=100,
         state=ProgressState(),
         cancel_event=asyncio.Event(),
+        claim_lost=asyncio.Event(),
     )
 
 

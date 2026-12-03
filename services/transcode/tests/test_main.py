@@ -156,6 +156,7 @@ async def test_run_encoder_ffmpeg_vaapi_routes_without_preset_ref(monkeypatch, t
         duration_seconds=100,
         state=state,
         cancel_event=asyncio.Event(),
+        claim_lost=asyncio.Event(),
     )
     assert size == 99
     assert state.pct == 100
@@ -188,6 +189,7 @@ async def test_run_encoder_progress_callback_records_frame_rates(monkeypatch, tm
         duration_seconds=100,
         state=state,
         cancel_event=asyncio.Event(),
+        claim_lost=asyncio.Event(),
     )
     assert (state.eta_seconds, state.current_pass, state.fps, state.avg_fps) == (600, "1/2", 45.67, 23.45)
     assert state.pct == 100
@@ -216,6 +218,7 @@ async def test_run_encoder_ffmpeg_vaapi_requires_gpu_device(monkeypatch, tmp_pat
             duration_seconds=100,
             state=state,
             cancel_event=asyncio.Event(),
+            claim_lost=asyncio.Event(),
         )
 
 
@@ -230,7 +233,9 @@ def _audio_preset(*, preset_ref: str | None) -> TranscodePresetView:
     )
 
 
-async def _call_run_encoder(tmp_path, *, tool, preset, state=None, cancel_event=None, duration_seconds=100):
+async def _call_run_encoder(
+    tmp_path, *, tool, preset, state=None, cancel_event=None, claim_lost=None, duration_seconds=100
+):
     import arm_transcode.main as m
 
     return await m._run_encoder(
@@ -241,6 +246,7 @@ async def _call_run_encoder(tmp_path, *, tool, preset, state=None, cancel_event=
         duration_seconds=duration_seconds,
         state=state if state is not None else ProgressState(),
         cancel_event=cancel_event if cancel_event is not None else asyncio.Event(),
+        claim_lost=claim_lost if claim_lost is not None else asyncio.Event(),
     )
 
 
@@ -395,6 +401,7 @@ async def test_run_encoder_abcde_passes_music_tags(monkeypatch, tmp_path) -> Non
         duration_seconds=10,
         state=ProgressState(),
         cancel_event=asyncio.Event(),
+        claim_lost=asyncio.Event(),
         music_tags=tags,
         cover_path=tmp_path / "cover.jpg",
     )
@@ -427,6 +434,7 @@ async def test_run_encoder_abcde_retries_without_a_cover_ffmpeg_rejects(monkeypa
         duration_seconds=10,
         state=ProgressState(),
         cancel_event=asyncio.Event(),
+        claim_lost=asyncio.Event(),
         music_tags=tags,
         cover_path=tmp_path / "cover.jpg",
     )
@@ -520,6 +528,33 @@ async def test_run_encoder_cancel_raises_from_progress_after_recording_state(mon
 
 
 @pytest.mark.asyncio
+async def test_run_encoder_claim_lost_stops_like_a_cancel_and_leaves_the_partial_for_the_sweeper(
+    monkeypatch, tmp_path
+) -> None:
+    import arm_transcode.main as m
+
+    _clear_encoder_env(monkeypatch)
+
+    async def fake_transcode_handbrake(**kwargs):
+        kwargs["output_path"].write_bytes(b"partial")
+        await kwargs["progress_callback"](10, None, None, None, None)
+        return 1
+
+    monkeypatch.setattr(m, "transcode_handbrake", fake_transcode_handbrake)
+    claim_lost = asyncio.Event()
+    claim_lost.set()
+    with pytest.raises(m.ClaimLost):
+        await _call_run_encoder(
+            tmp_path,
+            tool=TranscodeTool.HANDBRAKE,
+            preset=_handbrake_preset(preset_ref="Fast 1080p30"),
+            claim_lost=claim_lost,
+        )
+    assert not (tmp_path / "out.mkv").exists()
+    assert (tmp_path / "out.mkv.arm-inprogress").exists()
+
+
+@pytest.mark.asyncio
 async def test_run_encoder_unknown_tool_raises(monkeypatch, tmp_path) -> None:
     import types
 
@@ -537,7 +572,7 @@ async def test_progress_recorder_records_all_fields_while_not_cancelled() -> Non
     import arm_transcode.main as m
 
     state = ProgressState()
-    on_progress = m._progress_recorder(state, asyncio.Event())
+    on_progress = m._progress_recorder(state, asyncio.Event(), asyncio.Event())
 
     result = await on_progress(42, 90, "pass 1", 24.5, 23.0)
 
@@ -557,12 +592,39 @@ async def test_progress_recorder_records_then_raises_once_cancelled() -> None:
     state = ProgressState()
     cancel_event = asyncio.Event()
     cancel_event.set()
-    on_progress = m._progress_recorder(state, cancel_event)
+    on_progress = m._progress_recorder(state, cancel_event, asyncio.Event())
 
     with pytest.raises(m.CancelRequested, match="task.cancel received"):
         await on_progress(7, None, None, 1.5, 1.0)
 
     assert (state.pct, state.eta_seconds, state.current_pass, state.fps, state.avg_fps) == (7, None, None, 1.5, 1.0)
+
+
+async def test_progress_recorder_raises_claim_lost_once_the_backend_moved_the_task_on() -> None:
+    import arm_transcode.main as m
+
+    state = ProgressState()
+    claim_lost = asyncio.Event()
+    claim_lost.set()
+    on_progress = m._progress_recorder(state, asyncio.Event(), claim_lost)
+
+    with pytest.raises(m.ClaimLost):
+        await on_progress(7, None, None, 1.5, 1.0)
+
+    assert state.pct == 7
+
+
+async def test_progress_recorder_prefers_claim_lost_over_cancel() -> None:
+    """With the claim gone the Backend refuses /fail, so the cancel report must not be attempted."""
+    import arm_transcode.main as m
+
+    cancel_event, claim_lost = asyncio.Event(), asyncio.Event()
+    cancel_event.set()
+    claim_lost.set()
+    on_progress = m._progress_recorder(ProgressState(), cancel_event, claim_lost)
+
+    with pytest.raises(m.ClaimLost):
+        await on_progress(7, None, None, None, None)
 
 
 def test_require_gpu_device_returns_the_configured_path(monkeypatch: pytest.MonkeyPatch) -> None:
