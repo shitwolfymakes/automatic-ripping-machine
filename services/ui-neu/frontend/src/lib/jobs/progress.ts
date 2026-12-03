@@ -260,6 +260,8 @@ const POSITION: Record<string, Builder> = {
 		at(row('attention', 'done', 'done', 'pending', 'pending'), 'Ripped', 'waiting for identification'),
 	transcoding,
 	transcode_failed: (job) => transcodeFailed(job),
+	transcode_cancelled: () =>
+		at(row('done', 'done', 'done', 'pending', 'pending'), 'Transcode cancelled', 'stopped by a user'),
 	complete: (job) => complete(job),
 	failed: (job) => failed(job, false),
 	abandoned: (job) => failed(job, true)

@@ -165,6 +165,15 @@ describe('TranscodeCard', () => {
 			expect(screen.queryByText(/Previous attempt stopped/)).toBeNull();
 		});
 
+		it('shows who stopped a cancelled task when expanded', async () => {
+			renderComponent(TranscodeCard, {
+				props: { job: createTranscodeTask({ status: 'cancelled', last_error: 'Stopped by admin' }) }
+			});
+			await fireEvent.click(screen.getByText('my_movie.mkv'));
+			expect(await screen.findByText('Stopped by admin')).toHaveClass('alert-warning');
+			expect(screen.queryByTitle('Stopped by admin')).toBeNull();
+		});
+
 		it.each(['queued', 'in_progress'] as const)(
 			'notes why the previous attempt stopped on a %s task when expanded',
 			async (status) => {

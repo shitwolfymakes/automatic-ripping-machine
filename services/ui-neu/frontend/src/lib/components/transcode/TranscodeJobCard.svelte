@@ -7,7 +7,7 @@
 	import { fadeIn, fadeOut } from '$lib/ui/transitions';
 	import { formatElapsed } from '$lib/utils/format';
 	import { pathBasename } from '$lib/utils/path';
-	import { previousAttemptNote } from '$lib/transcode/previous-attempt';
+	import { transcodeTaskNote } from '$lib/transcode/task-note';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
 
@@ -15,12 +15,16 @@
 		job: TranscodeTaskView;
 		onretry: (id: string) => unknown;
 		ondelete: (id: string) => unknown;
+		onstop: (id: string) => unknown;
 	}
 
-	let { job, onretry, ondelete }: Props = $props();
+	let { job, onretry, ondelete, onstop }: Props = $props();
 
 	const sourceFile = $derived(pathBasename(job.output_path));
-	const stoppedNote = $derived(previousAttemptNote(job));
+	const note = $derived(transcodeTaskNote(job));
+	// Running: in progress, or queued with its transcoder spawned (its pool set).
+	const stoppable = $derived(job.status === 'in_progress' || (job.status === 'queued' && job.pool != null));
+	const retryable = $derived(job.status === 'failed' || job.status === 'cancelled');
 </script>
 
 <div
@@ -40,9 +44,13 @@
 			</div>
 			{#if $isAdmin}
 				<div class="flex shrink-0 gap-2">
-					{#if job.status === 'failed'}
+					{#if retryable}
 						<button type="button" onclick={() => onretry(job.id)} class="btn btn-primary transcoder-page-job-action-btn"
 							>Retry</button
+						>
+					{/if}
+					{#if stoppable}
+						<button type="button" onclick={() => onstop(job.id)} class="btn transcoder-page-job-action-btn">Stop</button
 						>
 					{/if}
 					<button
@@ -69,13 +77,13 @@
 			{/if}
 		</div>
 
-		<!-- Error message for failed tasks; why the previous attempt stopped for live ones -->
+		<!-- Error message for failed tasks; otherwise why the previous attempt or the task stopped -->
 		{#if job.status === 'failed' && job.last_error}
 			<p class="mt-2 alert alert-danger">
 				{job.last_error}
 			</p>
-		{:else if stoppedNote}
-			<p class="mt-2 alert alert-warning">{stoppedNote}</p>
+		{:else if note}
+			<p class="mt-2 alert alert-warning">{note}</p>
 		{/if}
 
 		<!-- Progress bar for queued/in_progress -->

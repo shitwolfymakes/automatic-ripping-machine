@@ -50,8 +50,9 @@ function makeTask(overrides: Partial<TranscodeTaskView> = {}): TranscodeTaskView
 function renderCard(job: TranscodeTaskView) {
 	const onretry = vi.fn();
 	const ondelete = vi.fn();
-	const view = renderComponent(TranscodeJobCard, { props: { job, onretry, ondelete } });
-	return { ...view, onretry, ondelete };
+	const onstop = vi.fn();
+	const view = renderComponent(TranscodeJobCard, { props: { job, onretry, ondelete, onstop } });
+	return { ...view, onretry, ondelete, onstop };
 }
 
 function timestamps(container: HTMLElement): string {
@@ -93,6 +94,39 @@ describe('TranscodeJobCard admin actions', () => {
 	it('shows no Retry on a task that has not failed', () => {
 		renderCard(makeTask({ status: 'done' }));
 		expect(screen.queryByText('Retry')).not.toBeInTheDocument();
+	});
+
+	it('shows Retry on a cancelled task', async () => {
+		const { onretry } = renderCard(makeTask({ status: 'cancelled', last_error: 'Stopped by admin' }));
+		await fireEvent.click(screen.getByText('Retry'));
+		expect(onretry).toHaveBeenCalledWith('t-1');
+	});
+
+	it('shows Stop on an in-progress task and calls onstop with the id', async () => {
+		const { onstop } = renderCard(makeTask({ status: 'in_progress' }));
+		await fireEvent.click(screen.getByText('Stop'));
+		expect(onstop).toHaveBeenCalledWith('t-1');
+	});
+
+	it('shows Stop on a queued task once it is spawned', () => {
+		renderCard(makeTask({ status: 'queued', pool: 'gpu' }));
+		expect(screen.getByText('Stop')).toBeInTheDocument();
+	});
+
+	it.each([
+		['queued', null],
+		['done', null],
+		['failed', null],
+		['cancelled', null]
+	] as const)('shows no Stop on a %s task with pool %s', (status, pool) => {
+		renderCard(makeTask({ status, pool }));
+		expect(screen.queryByText('Stop')).not.toBeInTheDocument();
+	});
+
+	it('shows no Stop to a non-admin', async () => {
+		await setRole('guest');
+		renderCard(makeTask({ status: 'in_progress' }));
+		expect(screen.queryByText('Stop')).not.toBeInTheDocument();
 	});
 
 	it('shows Delete on every task and calls ondelete with the id', async () => {
@@ -160,6 +194,13 @@ describe('TranscodeJobCard error and progress', () => {
 	it.each(['queued', 'in_progress'] as const)('notes why the previous attempt stopped on a %s task', (status) => {
 		renderCard(makeTask({ status, attempts: 2, last_error: 'its transcoder stayed silent and was stopped' }));
 		const note = screen.getByText('Previous attempt stopped: its transcoder stayed silent and was stopped');
+		expect(note).toHaveClass('alert-warning');
+		expect(note).not.toHaveClass('alert-danger');
+	});
+
+	it('shows who stopped a cancelled task as a warning, not a failure', () => {
+		renderCard(makeTask({ status: 'cancelled', last_error: 'Stopped by admin' }));
+		const note = screen.getByText('Stopped by admin');
 		expect(note).toHaveClass('alert-warning');
 		expect(note).not.toHaveClass('alert-danger');
 	});
@@ -263,7 +304,7 @@ describe('TranscodeJobCard transition', () => {
 		document.body.appendChild(target);
 		const component = mount(TranscodeJobCard, {
 			target,
-			props: { job: makeTask(), onretry: vi.fn(), ondelete: vi.fn() }
+			props: { job: makeTask(), onretry: vi.fn(), ondelete: vi.fn(), onstop: vi.fn() }
 		});
 		await unmount(component, { outro: true });
 		expect(target.textContent).toBe('');

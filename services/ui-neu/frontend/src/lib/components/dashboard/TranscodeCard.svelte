@@ -6,7 +6,7 @@
 	import { statusAccentVar } from '$lib/jobs/status-format';
 	import { elapsedTime, formatDuration } from '$lib/utils/format';
 	import { fpsLabel } from '$lib/transcode/fps';
-	import { previousAttemptNote } from '$lib/transcode/previous-attempt';
+	import { transcodeTaskNote } from '$lib/transcode/task-note';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import TimeAgo from '../shared/TimeAgo.svelte';
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
@@ -24,7 +24,7 @@
 	let sourceFile = $derived(job?.output_path?.split('/').pop() ?? null);
 	let displayTitle = $derived(sourceFile || `Transcode #${job?.id}`);
 	let hasError = $derived(job?.status === 'failed' && !!job.last_error);
-	let stoppedNote = $derived(job ? previousAttemptNote(job) : null);
+	let note = $derived(job ? transcodeTaskNote(job) : null);
 	let isActive = $derived(job?.status === 'in_progress');
 	let accentVar = $derived(statusAccentVar(job?.status));
 	// Follow exactly when the task id or its running state changes, not on every row update.
@@ -185,8 +185,8 @@
 							</svg>
 							<span>{job.last_error}</span>
 						</div>
-					{:else if stoppedNote}
-						<p class="mt-2 alert alert-warning">{stoppedNote}</p>
+					{:else if note}
+						<p class="mt-2 alert alert-warning">{note}</p>
 					{/if}
 
 					<!-- Link to the owning job via job.job_id, when the task has one. -->
