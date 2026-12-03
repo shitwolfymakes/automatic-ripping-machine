@@ -1,4 +1,4 @@
-"""0061_drop_rip_preset_identification_mode: the unread column goes away,
+"""0061_drop_preset_ident_mode: the unread column goes away,
 and the downgrade restores it NOT NULL with existing rows set to 'required'."""
 
 from __future__ import annotations
@@ -7,7 +7,7 @@ from arm_common import RipPreset
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0060_config_max_parallel_stages"
-_REV = "0061_drop_rip_preset_identification_mode"
+_REV = "0061_drop_preset_ident_mode"
 
 
 def test_0061_drops_the_column() -> None:
