@@ -73,6 +73,7 @@ async def test_cmd_order_with_encoder_args(monkeypatch: pytest.MonkeyPatch, tmp_
         extra_args="--verbose 1",
         encoder_args=["--encoder", "x265"],
         progress_callback=_noop_progress,
+        stop=asyncio.Event(),
     )
 
     assert len(captured) == 1
@@ -106,6 +107,7 @@ async def test_cmd_omits_encoder_args_when_empty(monkeypatch: pytest.MonkeyPatch
         extra_args=None,
         encoder_args=[],
         progress_callback=_noop_progress,
+        stop=asyncio.Event(),
     )
 
     assert len(captured) == 1

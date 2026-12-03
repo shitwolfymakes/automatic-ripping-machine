@@ -22,6 +22,7 @@ from pathlib import Path
 from arm_common import ContainerFormat
 from arm_common.encoders import EncoderSpec
 from arm_transcode.ffmpeg_progress import ProgressCallback, consume_progress, drain_stderr
+from arm_transcode.stop import run_until_stopped
 
 logger = logging.getLogger("arm_transcode.engines.ffmpeg_vaapi")
 
@@ -94,7 +95,10 @@ async def transcode_ffmpeg_vaapi(
     extra_args: str | None,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
 ) -> int:
+    """Run ffmpeg with VAAPI; return the output size. Raises `RuntimeError` on a non-zero exit
+    and `EncodeStopped` once `stop` is set, ending ffmpeg first."""
     cmd = build_command(
         input_path=input_path,
         output_path=output_path,
@@ -106,12 +110,17 @@ async def transcode_ffmpeg_vaapi(
     logger.info("ffmpeg_vaapi start encoder=%s device=%s", spec.engine_encoder, device)
     proc = await asyncio.create_subprocess_exec(*cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
     stderr_buf: list[str] = []
-    assert proc.stdout is not None and proc.stderr is not None
-    await asyncio.gather(
-        consume_progress(proc.stdout, duration_seconds, progress_callback),
-        drain_stderr(proc.stderr, stderr_buf),
-    )
-    rc = await proc.wait()
+    stdout, stderr = proc.stdout, proc.stderr
+    assert stdout is not None and stderr is not None
+
+    async def _read_until_exit() -> int:
+        await asyncio.gather(
+            consume_progress(stdout, duration_seconds, progress_callback),
+            drain_stderr(stderr, stderr_buf),
+        )
+        return await proc.wait()
+
+    rc = await run_until_stopped(proc, _read_until_exit(), stop)
     if rc != 0:
         raise RuntimeError(f"ffmpeg_vaapi exited {rc}: {' | '.join(stderr_buf[-30:])}")
     return output_path.stat().st_size
