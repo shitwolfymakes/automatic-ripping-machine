@@ -141,7 +141,7 @@ class _Hub:
     def __init__(self) -> None:
         self.events: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def emit(self, *, topic: str, event_type: str, payload: dict[str, Any], session: object) -> None:
+    async def emit(self, topic: str, event_type: str, payload: dict[str, Any], **_kw: Any) -> None:
         self.events.append((topic, event_type, payload))
 
 
@@ -1013,3 +1013,84 @@ async def test_orphan_cleanup_without_docker_is_a_no_op() -> None:
 
 def test_timeout_constant() -> None:
     assert runner_mod.PROBE_TIMEOUT_S == 120
+
+
+# --- redrain after a probe verifies something (#673) -------------------------
+
+
+async def test_a_probe_that_verifies_the_codec_redrains_a_rip_parked_for_it(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rip routed to a qsv_h265 session while the QSV device had verified
+    nothing parks; a re-probe that verifies h265 queues its tasks."""
+    from arm_backend import config as bcfg
+    from arm_backend.auto_session import apply_session_internal
+    from arm_common import SessionApplicationStatus
+    from tests.test_auto_session import _add_vendor_pinned_session
+    from tests.test_auto_session import _seed as seed_job
+
+    monkeypatch.setattr(bcfg.settings, "MEDIA_ROOT", str(tmp_path))
+    runner, db, _docker, hub, _d = _build([_gpu(probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    job = seed_job(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id="ses_vendor",
+        overwrite=False,
+        created_by_user_id=None,
+        source="auto",
+        hub=hub,  # type: ignore[arg-type]
+    )
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert db.rows["transcode_tasks"] == []
+
+    await runner.probe_gpu("gpu_1")
+
+    assert db.rows["gpus"][0].encoder_kinds == ["h265"]
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+    assert db.rows["transcode_tasks"], "the rip stayed in /raw with nothing queued"
+
+
+def _record_redrains(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    triggers: list[str] = []
+
+    async def _redrain(_db: object, _hub: object, *, trigger: str) -> int:
+        triggers.append(trigger)
+        return 0
+
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", _redrain)
+    return triggers
+
+
+async def test_a_probe_that_verifies_something_redrains(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, *_ = _build([_gpu()])
+    await runner.probe_gpu("gpu_1")
+    assert triggers == ["gpu probe"]
+
+
+async def test_a_probe_that_verifies_nothing_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, *_ = _build([_gpu()], _Container(stdout=_payload([], {"qsv_h265": "init failed"})))
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []
+
+
+async def test_a_probe_that_did_not_run_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An infra failure keeps the row's previous encoders: nothing changed, so nothing redrains."""
+    triggers = _record_redrains(monkeypatch)
+    runner, _db, docker, *_ = _build([_gpu(encoder_kinds=["h265"])])
+    assert docker is not None
+    docker.containers.run_exc = RuntimeError("ssh transport closed")
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []
+
+
+async def test_a_probe_of_a_deleted_row_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, db, docker, *_ = _build([_gpu()])
+    assert docker is not None
+    docker.containers.on_run = lambda _kw: db.rows.__setitem__("gpus", [])
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []

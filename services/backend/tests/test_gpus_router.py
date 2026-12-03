@@ -6,16 +6,19 @@ card calls."""
 from __future__ import annotations
 
 
+import asyncio
 import secrets
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import gpus as gpus_router
-from arm_common import Gpu, TranscodePool, TranscodeTask, TranscodeTaskStatus, User
+from arm_common import Gpu, SessionApplicationStatus, TranscodePool, TranscodeTask, TranscodeTaskStatus, User
 from arm_common.enums import GpuVendor
 
 from tests._fakes import FakeSession
@@ -500,3 +503,94 @@ def test_patch_sets_both_fields_at_once() -> None:
     assert r.status_code == 200, r.text
     gpu = db.rows["gpus"][0]
     assert (gpu.enabled, gpu.max_concurrent_tasks) == (True, 2)
+
+
+# --- redrain when a row is enabled (#673) ------------------------------------
+
+
+def test_enabling_a_gpu_redrains_a_rip_parked_for_its_pinned_encoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rip routed to a qsv_h265 session while the only QSV device was
+    disabled parks; enabling the device queues its tasks."""
+    from arm_backend import config as bcfg
+    from arm_backend.auto_session import apply_session_internal
+    from tests.test_auto_session import CapturingHub, _add_vendor_pinned_session
+    from tests.test_auto_session import _seed as seed_job
+
+    monkeypatch.setattr(bcfg.settings, "MEDIA_ROOT", str(tmp_path))
+    app, token, db = _app([_gpu(enabled=False, probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    app.state.ws_hub = CapturingHub()
+    job = seed_job(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    asyncio.run(
+        apply_session_internal(
+            db,  # type: ignore[arg-type]
+            job=job,
+            session_id="ses_vendor",
+            overwrite=False,
+            created_by_user_id=None,
+            source="auto",
+            hub=CapturingHub(),  # type: ignore[arg-type]
+        )
+    )
+    assert db.rows["transcode_tasks"] == []
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert r.json()["enabled"] is True
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+    assert db.rows["transcode_tasks"], "the rip stayed in /raw with nothing queued"
+
+
+def _record_redrains(monkeypatch: pytest.MonkeyPatch, events: list[object]) -> None:
+    async def _redrain(_db: object, hub: object, *, trigger: str) -> int:
+        events.append(("redrain", trigger))
+        return 0
+
+    monkeypatch.setattr(gpus_router, "redrain_parked_applications", _redrain)
+
+
+def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The redrain runs once the probe is reserved, so a pinned encoder whose
+    only device is awaiting that probe queues rather than staying parked."""
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(enabled=False, probed_at=None)])
+
+    class _OrderedRunner(_Runner):
+        def start_probe(self, gpu_id: str) -> bool:
+            events.append(("probe", gpu_id))
+            return super().start_probe(gpu_id)
+
+    app.state.gpu_probe_runner = _OrderedRunner()
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert events == [("probe", "gpu_1"), ("redrain", "gpu enabled")]
+
+
+@pytest.mark.parametrize(
+    ("row", "body"),
+    [
+        ({"enabled": True}, {"enabled": False}),
+        ({"enabled": True}, {"enabled": True}),
+        ({"enabled": True}, {"max_concurrent_tasks": 3}),
+        ({"enabled": False}, {"max_concurrent_tasks": 3}),
+    ],
+)
+def test_a_patch_that_enables_nothing_does_not_redrain(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, object], body: dict[str, object]
+) -> None:
+    """Only enabling a disabled row can make an encoder usable: the task limit
+    is at least 1, so changing it never does."""
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(**row)])
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert events == []

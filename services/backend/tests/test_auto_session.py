@@ -925,10 +925,11 @@ async def test_fan_out_parks_encode_application_but_promotes_passthrough_when_di
 
 
 @pytest.mark.asyncio
-async def test_auto_apply_refused_when_encoder_unavailable(tmp_path: Path) -> None:
-    """`maybe_auto_apply_session` runs this exact engine with `source="auto"`;
-    a vendor-pinned preset (qsv_h265) with no enabled/probed QSV device must
-    skip with `skipped_reason="encoder_unavailable"` and persist nothing."""
+async def test_auto_apply_parks_when_encoder_unavailable(tmp_path: Path) -> None:
+    """#673: the unattended apply of a vendor-pinned preset (qsv_h265) with no
+    enabled, verified QSV device parks a WAITING_IDENTIFY application with no
+    tasks, so a GPU becoming usable redrains it instead of leaving the rip in
+    /raw."""
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db)
@@ -942,6 +943,35 @@ async def test_auto_apply_refused_when_encoder_unavailable(tmp_path: Path) -> No
         overwrite=False,
         created_by_user_id=None,
         source="auto",
+        hub=hub,  # type: ignore[arg-type]
+    )
+
+    assert outcome.skipped_reason is None
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert [a.session_id for a in db.rows["session_applications"]] == ["ses_vendor"]
+    assert outcome.tasks == []
+    assert db.rows["transcode_tasks"] == []
+    assert hub.events == []
+
+
+@pytest.mark.asyncio
+async def test_manual_apply_refused_when_encoder_unavailable(tmp_path: Path) -> None:
+    """A click on Apply with no device for the pinned encoder keeps its 422
+    (`skipped_reason="encoder_unavailable"`) and persists nothing."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    hub = CapturingHub()
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_vendor",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
         hub=hub,  # type: ignore[arg-type]
     )
 

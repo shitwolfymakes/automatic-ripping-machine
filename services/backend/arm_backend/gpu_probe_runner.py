@@ -7,7 +7,9 @@ device passed through. The worker prints one JSON line,
 `{"verified": [<codec>...], "errors": {<encoder_id>: <str>}}`, and exits 0;
 the runner writes `encoder_kinds = verified`, `probed_at = now` and a short
 `probe_error` (None when anything verified) onto the row, then emits
-`gpu.probed` on the `transcode.events` topic.
+`gpu.probed` on the `transcode.events` topic. A probe that verified a
+codec then redrains rips parked because no GPU could run their pinned
+encoder (`redrain_parked_applications`).
 
 A failed probe is recorded with the worker's stderr tail, never as a silent
 "verified nothing": exit 3 means the test clip could not be generated, exit 2
@@ -54,6 +56,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings, effective_transcode_capable
 from arm_backend.live_slots import claims_per_gpu
+from arm_backend.session_drain import redrain_parked_applications
 from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_access_message import ACCESS_ERROR_PREFIX, access_failure_message, parse_access_failure
 from arm_backend.transcode_container_spec import container_identity_env, gpu_run_kwargs, task_volumes
@@ -483,6 +486,10 @@ class GpuProbeRunner:
                 topic="transcode.events", event_type="gpu.probed", payload={"gpu_id": gpu_id}, session=db
             )
             await db.commit()
+            if verified:
+                # A verified codec may be what a parked rip's pinned encoder
+                # was waiting for; the drain re-checks the gate per job.
+                await redrain_parked_applications(db, self._hub, trigger="gpu probe")
         if verified is None:
             logger.warning("gpu probe: %s did not run (%s); kept its previous encoders", gpu_id, error)
         else:
