@@ -140,18 +140,23 @@ def _summarize_transcode_progress(
     tasks_total = len(tasks)
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
+    tasks_cancelled = sum(1 for t in tasks if t.status == TranscodeTaskStatus.CANCELLED)
     tasks_active = sum(1 for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None))
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
-    state: Literal["transcoding", "done", "done_partial", "failed"]
+    state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
     if not all_terminal:
         state = "transcoding"
     elif tasks_failed and tasks_done:
         state = "done_partial"
     elif tasks_failed and not tasks_done:
         state = "failed"
+    elif tasks_cancelled and not tasks_done:
+        # every task was stopped by a user: intentional, not a failure
+        state = "cancelled"
     else:
-        # all terminal, no failures (incl. the 0-task absorbed case)
+        # all terminal, no failures (incl. the 0-task absorbed case); a
+        # stopped task beside finished ones was dropped on purpose
         state = "done"
 
     return TranscodeProgressSummary(

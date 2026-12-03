@@ -152,6 +152,7 @@ _GATED_ROUTES: list[tuple[str, str, dict[str, object]]] = [
     ("POST", "/api/config/keys/tmdb/check", {}),
     # transcodes
     ("POST", "/api/transcodes/tct_x/retry", {}),
+    ("POST", "/api/transcodes/tct_x/stop", {}),
     ("DELETE", "/api/transcodes/tct_x", {}),
     # notifications
     ("POST", "/api/notifications/channels", {}),

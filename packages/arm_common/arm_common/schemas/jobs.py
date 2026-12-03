@@ -180,7 +180,7 @@ class TranscodeProgressSummary(BaseModel):
     aggregating ALL of a job's `SessionApplication` rows. `state` is the
     job-level rollup (see `_summarize_transcode_progress`): `transcoding`
     while any session is in-flight, `done`/`done_partial`/`failed` once all
-    are terminal. `None` on `JobView` means no session was applied (the job
+    are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
     is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
     mean of the job's task `progress_pct`. `tasks_active` counts the tasks
@@ -188,7 +188,7 @@ class TranscodeProgressSummary(BaseModel):
     spawned in any pool): while it is above 0 the job cannot be deleted.
     """
 
-    state: Literal["transcoding", "done", "done_partial", "failed"]
+    state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
     tasks_total: int
     tasks_done: int
     tasks_failed: int

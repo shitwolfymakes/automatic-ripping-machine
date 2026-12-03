@@ -6083,7 +6083,7 @@ export type TranscodePresetView = {
  * aggregating ALL of a job's `SessionApplication` rows. `state` is the
  * job-level rollup (see `_summarize_transcode_progress`): `transcoding`
  * while any session is in-flight, `done`/`done_partial`/`failed` once all
- * are terminal. `None` on `JobView` means no session was applied (the job
+ * are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
  * is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
@@ -6094,7 +6094,7 @@ export type TranscodeProgressSummary = {
     /**
      * State
      */
-    state: 'transcoding' | 'done' | 'done_partial' | 'failed';
+    state: 'transcoding' | 'done' | 'done_partial' | 'failed' | 'cancelled';
     /**
      * Tasks Total
      */
@@ -6183,7 +6183,7 @@ export type TranscodeStatsView = {
 /**
  * TranscodeTaskStatus
  */
-export type TranscodeTaskStatus = 'queued' | 'in_progress' | 'done' | 'failed';
+export type TranscodeTaskStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'cancelled';
 
 /**
  * TranscodeTaskView
@@ -9023,6 +9023,36 @@ export type TranscodeWorkersApiTranscodesWorkersGetResponses = {
 };
 
 export type TranscodeWorkersApiTranscodesWorkersGetResponse = TranscodeWorkersApiTranscodesWorkersGetResponses[keyof TranscodeWorkersApiTranscodesWorkersGetResponses];
+
+export type StopTranscodeApiTranscodesTaskIdStopPostData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    query?: never;
+    url: '/api/transcodes/{task_id}/stop';
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostError = StopTranscodeApiTranscodesTaskIdStopPostErrors[keyof StopTranscodeApiTranscodesTaskIdStopPostErrors];
+
+export type StopTranscodeApiTranscodesTaskIdStopPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: TranscodeTaskView;
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostResponse = StopTranscodeApiTranscodesTaskIdStopPostResponses[keyof StopTranscodeApiTranscodesTaskIdStopPostResponses];
 
 export type RetryTranscodeApiTranscodesTaskIdRetryPostData = {
     body?: never;
