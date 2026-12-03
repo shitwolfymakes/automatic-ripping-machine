@@ -37,8 +37,8 @@ const path = (over: Partial<PathStatus>): PathStatus => ({
 	...over
 });
 const root = (name: string, free_gb: number): StorageRoot => ({
-	name,
-	path: `/${name}`,
+	names: [name],
+	paths: [`/${name}`],
 	total_gb: 100,
 	used_gb: 100 - free_gb,
 	free_gb,
@@ -275,6 +275,11 @@ describe('pathDetail', () => {
 describe('freeLabel', () => {
 	it('rounds the free space of the named root', () => {
 		expect(freeLabel([root('RAW_ROOT', 1), root('MEDIA_ROOT', 41.6)], 'MEDIA_ROOT')).toBe('42 GB free');
+	});
+
+	it('reads the free space of the filesystem the root shares with others', () => {
+		const shared: StorageRoot = { ...root('MEDIA_ROOT', 8.2), names: ['MEDIA_ROOT', 'LOG_DIR'] };
+		expect(freeLabel([root('RAW_ROOT', 1), shared], 'LOG_DIR')).toBe('8 GB free');
 	});
 
 	it('says Measuring... with no storage', () => {

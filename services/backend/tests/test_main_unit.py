@@ -19,6 +19,7 @@ from arm_backend import docker_factory, gpu_inventory
 from arm_backend import main as main_mod
 from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
+from arm_backend.system_diagnostics import system_roots
 from arm_common import configure_service_logging
 
 
@@ -713,3 +714,39 @@ async def test_boot_redrain_runs_on_its_own_session(monkeypatch: pytest.MonkeyPa
 
     assert await main_mod._redrain_parked_applications(hub) == 2  # type: ignore[arg-type]
     assert calls == [(db, hub, "backend startup")]
+
+
+class _RecordingRefresher:
+    """Stands in for DiskRefresher: records the paths it was given, runs nothing."""
+
+    paths: list[str] = []
+
+    def __init__(self, paths: list[str]) -> None:
+        _RecordingRefresher.paths = paths
+
+    async def start(self) -> None:
+        return None
+
+    async def run(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(SimpleNamespace(), id="settings roots"),
+        pytest.param(SimpleNamespace(system_paths={"MEDIA_ROOT": "/m", "EXTRA_ROOT": "/x"}), id="injected roots"),
+    ],
+)
+async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
+    monkeypatch: pytest.MonkeyPatch, state: SimpleNamespace
+) -> None:
+    """One root list: a root the stats show is probed, and nothing else is."""
+    app = SimpleNamespace(state=state)
+    services = main_mod._BackendServices(app)  # type: ignore[arg-type]
+    monkeypatch.setattr(main_mod, "DiskRefresher", _RecordingRefresher)
+
+    await services._start_disk_refresher()
+    await services._disk_refresher_task
+
+    assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]

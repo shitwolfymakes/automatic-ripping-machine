@@ -18419,13 +18419,19 @@
       },
       "StorageRoot": {
         "properties": {
-          "name": {
-            "type": "string",
-            "title": "Name"
+          "names": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Names"
           },
-          "path": {
-            "type": "string",
-            "title": "Path"
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
           },
           "total_gb": {
             "type": "number",
@@ -18446,14 +18452,15 @@
         },
         "type": "object",
         "required": [
-          "name",
-          "path",
+          "names",
+          "paths",
           "total_gb",
           "used_gb",
           "free_gb",
           "percent"
         ],
-        "title": "StorageRoot"
+        "title": "StorageRoot",
+        "description": "One filesystem and the data roots on it, in the order the roots are listed."
       },
       "SystemDiagnosticCheck": {
         "properties": {

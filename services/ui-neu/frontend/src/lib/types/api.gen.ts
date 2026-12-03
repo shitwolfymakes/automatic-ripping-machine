@@ -5588,16 +5588,18 @@ export type StatsResponse = {
 
 /**
  * StorageRoot
+ *
+ * One filesystem and the data roots on it, in the order the roots are listed.
  */
 export type StorageRoot = {
     /**
-     * Name
+     * Names
      */
-    name: string;
+    names: Array<string>;
     /**
-     * Path
+     * Paths
      */
-    path: string;
+    paths: Array<string>;
     /**
      * Total Gb
      */

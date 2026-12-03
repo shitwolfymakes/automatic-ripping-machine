@@ -11,7 +11,7 @@ import arm_backend.statvfs_client as sc
 def test_get_disk_usage_cache_hit(monkeypatch):
     duc._cache.clear()
     with duc._cache_lock:
-        duc._cache["/raw"] = {"total": 100, "used": 40, "free": 60, "percent": 40.0, "ts": 0.0}
+        duc._cache["/raw"] = {"total": 100, "used": 40, "free": 60, "percent": 40.0, "dev": 7, "ts": 0.0}
 
     # A cache hit must NOT query the statvfs helper.
     def boom(*a, **k):
@@ -19,7 +19,7 @@ def test_get_disk_usage_cache_hit(monkeypatch):
 
     monkeypatch.setattr(duc, "refresh_path", boom)
     out = duc.get_disk_usage("/raw")
-    assert out == {"total": 100, "used": 40, "free": 60, "percent": 40.0}
+    assert out == {"total": 100, "used": 40, "free": 60, "percent": 40.0, "dev": 7}
 
 
 def test_get_disk_usage_miss_returns_none(monkeypatch):
@@ -53,22 +53,24 @@ def test_refresh_path_timeout_leaves_no_entry(monkeypatch):
 def test_refresh_path_timeout_keeps_the_last_reading(monkeypatch):
     duc._cache.clear()
     with duc._cache_lock:
-        duc._cache["/raw"] = {"total": 100, "used": 40, "free": 60, "percent": 40.0, "ts": 0.0}
+        duc._cache["/raw"] = {"total": 100, "used": 40, "free": 60, "percent": 40.0, "dev": 7, "ts": 0.0}
 
     def timed_out(path):
         raise TimeoutError
 
     monkeypatch.setattr(duc._helper, "query", timed_out)
     duc.refresh_path("/raw")
-    assert duc.get_disk_usage("/raw") == {"total": 100, "used": 40, "free": 60, "percent": 40.0}
+    assert duc.get_disk_usage("/raw") == {"total": 100, "used": 40, "free": 60, "percent": 40.0, "dev": 7}
     assert duc._cache["/raw"]["ts"] == 0.0
 
 
 def test_refresh_path_caches_the_helper_reading(monkeypatch):
     duc._cache.clear()
-    monkeypatch.setattr(duc._helper, "query", lambda path: {"total": 200, "used": 50, "free": 150, "percent": 25.0})
+    monkeypatch.setattr(
+        duc._helper, "query", lambda path: {"total": 200, "used": 50, "free": 150, "percent": 25.0, "dev": 7}
+    )
     duc.refresh_path("/raw")
-    assert duc.get_disk_usage("/raw") == {"total": 200, "used": 50, "free": 150, "percent": 25.0}
+    assert duc.get_disk_usage("/raw") == {"total": 200, "used": 50, "free": 150, "percent": 25.0, "dev": 7}
     assert duc._cache["/raw"]["ts"] > 0
 
 

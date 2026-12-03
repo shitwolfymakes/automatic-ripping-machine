@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import runpy
 import sys
 import threading
@@ -13,11 +14,19 @@ import arm_backend.statvfs_helper as sh
 
 def test_probe_reports_usage_of_an_existing_directory(tmp_path: Path) -> None:
     usage = sh.probe(str(tmp_path))
-    assert set(usage) == {"total", "used", "free", "percent"}
+    assert set(usage) == {"total", "used", "free", "percent", "dev"}
     assert usage["total"] > 0
+    assert usage["dev"] == tmp_path.stat().st_dev
     assert 0.0 <= usage["percent"] <= 100.0
 
 
+@pytest.fixture
+def fake_stat(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give every path device 7, for tests that fake statvfs of a path that is not there."""
+    monkeypatch.setattr(sh.os, "stat", lambda _p: os.stat_result((0, 0, 7, 0, 0, 0, 0, 0, 0, 0)))
+
+
+@pytest.mark.usefixtures("fake_stat")
 def test_probe_reports_zero_percent_for_a_zero_sized_filesystem(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Empty:
         f_frsize = 4096
@@ -26,7 +35,36 @@ def test_probe_reports_zero_percent_for_a_zero_sized_filesystem(monkeypatch: pyt
         f_bfree = 0
 
     monkeypatch.setattr(sh.os, "statvfs", lambda _p: _Empty())
-    assert sh.probe("/empty") == {"total": 0, "free": 0, "used": 0, "percent": 0.0}
+    assert sh.probe("/empty") == {"total": 0, "free": 0, "used": 0, "percent": 0.0, "dev": 7}
+
+
+@pytest.mark.usefixtures("fake_stat")
+def test_probe_percent_matches_df_on_a_filesystem_with_reserved_blocks(monkeypatch: pytest.MonkeyPatch) -> None:
+    """df's Use% leaves out the blocks reserved for root: used / (used + bavail)."""
+
+    class _Reserved:
+        f_frsize = 1
+        f_blocks = 1000
+        f_bfree = 100  # 50 of them reserved for root
+        f_bavail = 50
+
+    monkeypatch.setattr(sh.os, "statvfs", lambda _p: _Reserved())
+    usage = sh.probe("/raw")
+    assert usage["used"] == 900
+    assert usage["free"] == 50
+    assert usage["percent"] == round(900 / 950 * 100, 1)
+
+
+@pytest.mark.usefixtures("fake_stat")
+def test_probe_reports_full_when_nothing_is_left_for_arm(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _OnlyReservedLeft:
+        f_frsize = 4096
+        f_blocks = 1000
+        f_bfree = 50
+        f_bavail = 0
+
+    monkeypatch.setattr(sh.os, "statvfs", lambda _p: _OnlyReservedLeft())
+    assert sh.probe("/raw")["percent"] == 100.0
 
 
 def _prober(timeout: float = 5) -> sh.Prober:

@@ -16,7 +16,7 @@ vi.mock('$lib/stores/resources.svelte', async () => {
 			cpu_percent: 95,
 			cpu_temp: 0,
 			memory: { total_gb: 16, used_gb: 8, free_gb: 8, percent: 50 },
-			storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 95, free_gb: 5, percent: 95 }]
+			storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 95, free_gb: 5, percent: 95 }]
 		}),
 		startResources: vi.fn(),
 		stopResources: vi.fn()
@@ -69,6 +69,30 @@ describe('BottomStatsBar', () => {
 		// CPU at 95% present somewhere
 		expect(screen.getByText(/95/)).toBeInTheDocument();
 		expect(startResources).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows one entry per filesystem, named for every folder on it', () => {
+		const store = resources as unknown as Writable<Record<string, unknown>>;
+		let saved: unknown;
+		store.update((r) => {
+			saved = r.storage;
+			return {
+				...r,
+				storage: [
+					{
+						names: ['MEDIA_ROOT', 'LOG_DIR'],
+						paths: ['/media', '/logs'],
+						total_gb: 100,
+						used_gb: 92,
+						free_gb: 8,
+						percent: 92
+					}
+				]
+			};
+		});
+		renderComponent(BottomStatsBar);
+		expect(screen.getByRole('link', { name: /Media, Logs/ })).toHaveAttribute('href', '/files?root=MEDIA');
+		store.update((r) => ({ ...r, storage: saved }));
 	});
 
 	it.each(['/login', '/change-password'])('does not render or poll on %s', (path) => {
