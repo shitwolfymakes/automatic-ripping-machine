@@ -39,7 +39,8 @@ export interface ConcurrencyLanes {
 	barLabel: string;
 }
 
-/** Lane colours: GPU video is the app's transcoding purple. */
+/** Lane colours, for the bar and each lane's accent: GPU video is the app's
+ *  transcoding purple. */
 export const LANE_COLORS = {
 	gpu: 'var(--color-status-transcoding)',
 	cpu: 'var(--color-accent-4)',

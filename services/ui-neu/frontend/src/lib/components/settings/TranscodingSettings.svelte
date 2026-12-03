@@ -1,6 +1,5 @@
 <script lang="ts">
 	import SchemaConfigForm from '$lib/components/settings/SchemaConfigForm.svelte';
-	import SchemaFormSection from './SchemaFormSection.svelte';
 	import TranscodeConcurrency from './TranscodeConcurrency.svelte';
 	import GpusCard from '$lib/components/shared/GpusCard.svelte';
 	import Toggle from '$lib/components/shared/Toggle.svelte';
@@ -36,11 +35,7 @@
 				{#if section.custom === 'gpus'}
 					<GpusCard bind:gpus bind:loaded={gpusLoaded} />
 				{:else}
-					<SchemaFormSection {section} {fieldRow}>
-						{#snippet custom()}
-							<TranscodeConcurrency fields={group.fields} {values} {fieldRow} bind:gpus loaded={gpusLoaded} />
-						{/snippet}
-					</SchemaFormSection>
+					<TranscodeConcurrency fields={group.fields} {values} {fieldRow} bind:gpus loaded={gpusLoaded} />
 				{/if}
 			{/snippet}
 		</SchemaConfigForm>

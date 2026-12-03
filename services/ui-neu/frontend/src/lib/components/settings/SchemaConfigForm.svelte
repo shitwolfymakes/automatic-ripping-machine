@@ -39,7 +39,7 @@
 		 *  values and the field row snippet that binds a field into them (so its
 		 *  fields save with the form). */
 		customSection?: Snippet<
-			[SectionFieldGroups, Record<string, unknown>, Snippet<[ConfigFieldMeta, string | undefined]>]
+			[SectionFieldGroups, Record<string, unknown>, Snippet<[ConfigFieldMeta, string | undefined, string?]>]
 		>;
 		/** No Save row: the parent saves through `save()` (setup walkthrough's Continue). */
 		deferred?: boolean;
@@ -135,7 +135,7 @@
 	const keyChecks = new KeyChecks();
 </script>
 
-{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string)}
+{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string, labelId?: string)}
 	{#if field.key in KEY_CHECK_NAMES && field.widget == null}
 		{@const result = keyChecks.results[field.key]}
 		<ConfigSchemaField
@@ -145,6 +145,7 @@
 			context={config}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
+			labelledBy={labelId}
 			onclear={() => (cleared = { ...cleared, [field.key]: true })}
 		>
 			{#snippet action()}
@@ -172,6 +173,7 @@
 			{keyTab}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
+			labelledBy={labelId}
 			onclear={() => (cleared = { ...cleared, [field.key]: true })}
 		/>
 	{/if}
@@ -204,7 +206,9 @@
 
 		<section class="stack stack-lg">
 			{#if beforeSections}{@render beforeSections()}{/if}
-			{#each sections as section (section.title)}
+			<!-- Keyed by position: the fallback section for unmapped fields takes
+			     the group's name, which a mapped section can share. -->
+			{#each sections as section, i (i)}
 				{#if section.custom && section.custom !== 'identity' && customSection}
 					{@render customSection(section, values, fieldRow)}
 				{:else}

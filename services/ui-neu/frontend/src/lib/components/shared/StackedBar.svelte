@@ -44,10 +44,14 @@
 </div>
 
 <style>
-	/* the shared track, laid out as a row of parts with a hairline between them */
+	/* the shared track, laid out as a row of parts with a hairline between
+	   them; taller than a progress meter, at a control's corner radius, so
+	   the parts read as blocks */
 	.stacked-bar-track {
 		display: flex;
 		gap: 2px;
+		height: 1rem;
+		border-radius: var(--radius-md);
 	}
 	.stacked-bar-segment {
 		flex: var(--segment-share) 1 0;
@@ -58,7 +62,7 @@
 		flex-wrap: wrap;
 		gap: 0.5rem 1rem;
 		font-size: 0.75rem;
-		color: var(--color-text-muted);
+		color: var(--color-text-secondary);
 	}
 	.stacked-bar-legend-item {
 		display: inline-flex;
@@ -70,7 +74,7 @@
 		width: 0.5rem;
 		height: 0.5rem;
 		border-radius: 2px;
-		border: 1px solid var(--segment-color, var(--color-border));
+		border: 1px solid var(--segment-color, var(--color-border-strong));
 		background: var(--segment-color, var(--color-primary-tint-2));
 	}
 </style>
