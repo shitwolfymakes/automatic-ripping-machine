@@ -17,10 +17,12 @@ import json
 import logging
 from pathlib import Path
 
+import httpx
 import pytest
 
+from arm_backend.metadata.omdb import OMDBClient
 from arm_common import configure_service_logging, with_log_context
-from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event
+from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event, redact_secrets
 
 REQUIRED_KEYS = {
     "ts",
@@ -282,3 +284,60 @@ def test_fields_may_share_a_name_with_log_events_own_parameters(caplog: pytest.L
     row = _format(caplog.records[-1])
     assert (row["event"], row["msg"]) == ("a.b", "m")
     assert row["fields"] == {"logger": "ripper", "event": "eject", "message": "tray open"}
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("GET https://x/?apikey=SECRET&s=matrix", "GET https://x/?apikey=***&s=matrix"),
+        ("https://x/?s=matrix&APIKEY=SECRET", "https://x/?s=matrix&APIKEY=***"),
+        ("?api_key=a&token=b&key=c&access_token=d", "?api_key=***&token=***&key=***&access_token=***"),
+        ("?client_secret=a&password=b&secret=c", "?client_secret=***&password=***&secret=***"),
+        ("url=https://x/?apikey=SECRET#frag", "url=https://x/?apikey=***#frag"),
+        ("<Request('GET', 'https://x/?apikey=SECRET')>", "<Request('GET', 'https://x/?apikey=***')>"),
+        ("monkey=banana season=3 cache_key=omdb:tt1", "monkey=banana season=3 cache_key=omdb:tt1"),
+    ],
+)
+def test_redact_secrets_masks_secret_query_params(raw: str, expected: str) -> None:
+    assert redact_secrets(raw) == expected
+
+
+async def test_omdb_key_never_reaches_debug_logs(tmp_path: Path) -> None:
+    """httpx/httpcore print full request URLs at DEBUG; the key in OMDb's query must not survive."""
+    secret = "s3cr3t-omdb-key"
+    configure_service_logging("test-svc", log_dir=str(tmp_path), level="debug")
+    transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"Response": "False"}))
+    async with httpx.AsyncClient(transport=transport) as http:
+        await OMDBClient(secret, http).search_candidates("matrix")
+    # httpcore's http11 logger prints the same URL on real sockets (MockTransport skips httpcore).
+    logging.getLogger("httpcore.http11").debug("send_request_headers url=https://x/?apikey=%s&s=matrix", secret)
+
+    text = (tmp_path / "test-svc.log").read_text(encoding="utf-8")
+    assert "HTTP Request" in text
+    assert secret not in text
+    assert "apikey=***" in text
+    assert "s=matrix" in text
+
+
+def test_secret_in_an_exception_message_and_traceback_is_redacted(tmp_path: Path) -> None:
+    secret = "s3cr3t-omdb-key"
+    configure_service_logging("test-svc", log_dir=str(tmp_path))
+    request = httpx.Request("GET", f"https://www.omdbapi.com/?apikey={secret}&i=tt0111161")
+    response = httpx.Response(500, request=request)
+    try:
+        response.raise_for_status()
+    except httpx.HTTPStatusError as e:
+        logging.getLogger("arm_common.tests.redact").exception("lookup failed: %s", e)
+
+    rows = _read_log_file(tmp_path, "test-svc")
+    failed = next(r for r in rows if str(r["msg"]).startswith("lookup failed"))
+    assert secret not in json.dumps(failed)
+    assert "apikey=***&i=tt0111161" in str(failed["msg"])
+    assert "apikey=***" in str(failed["exc"])
+
+
+def test_redacted_line_stays_valid_json_when_the_url_is_quoted() -> None:
+    """A URL inside quotes is JSON-escaped (`\\"`); redaction must not eat the escape."""
+    row = _format(_record('fetching "https://x/?apikey=SECRET" now', url="https://x/?token=T0K"))
+    assert row["msg"] == 'fetching "https://x/?apikey=***" now'
+    assert row["fields"] == {"url": "https://x/?token=***"}
