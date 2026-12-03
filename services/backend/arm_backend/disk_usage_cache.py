@@ -18,7 +18,7 @@ from arm_backend.statvfs_client import StatvfsHelper
 
 log = logging.getLogger("arm_backend")
 
-# path -> {"total","used","free","percent","ts"}
+# path -> {"total","used","free","percent","dev","ts"}
 _cache: dict[str, dict[str, float]] = {}
 _cache_lock = threading.Lock()
 
@@ -80,5 +80,5 @@ def get_disk_usage(path: str) -> dict[str, float] | None:
     with _cache_lock:
         entry = _cache.get(path)
     if entry and "total" in entry:
-        return {k: entry[k] for k in ("total", "used", "free", "percent")}
+        return {k: entry[k] for k in ("total", "used", "free", "percent", "dev")}
     return None

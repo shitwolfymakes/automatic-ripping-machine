@@ -8,7 +8,7 @@ const sample = {
 	cpu_percent: 10,
 	cpu_temp: 0,
 	memory: { total_gb: 16, used_gb: 2, free_gb: 13, percent: 12 },
-	storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
+	storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
 };
 
 describe('fetchResourcesSticky', () => {

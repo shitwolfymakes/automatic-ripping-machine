@@ -2,7 +2,7 @@
 
 Run as ``python -m arm_backend.statvfs_helper <timeout>``. Each stdin line is
 a JSON-encoded path; each reply is one stdout line of JSON, either the usage
-``{"total", "used", "free", "percent"}`` or ``{"error": "..."}``. A statvfs
+``{"total", "used", "free", "percent", "dev"}`` or ``{"error": "..."}``. A statvfs
 that takes longer than *timeout* seconds gets ``{"error": "timeout"}``, so the
 helper always answers in time and is never killed for a hung NFS mount. The
 process exits when stdin closes. ``arm_backend.statvfs_client`` runs and talks
@@ -25,15 +25,17 @@ def probe(path: str) -> dict[str, float]:
 
     The percent is df's Use%: ``used / (used + free)``. ARM runs unprivileged,
     so the blocks reserved for root are neither free nor counted as usable,
-    and a disk with nothing left for ARM reads 100 %.
+    and a disk with nothing left for ARM reads 100 %. ``dev`` is the path's
+    ``st_dev``, so roots on the same filesystem can be shown as one.
     """
     s = os.statvfs(path)
+    dev = os.stat(path).st_dev
     total = s.f_frsize * s.f_blocks
     free = s.f_frsize * s.f_bavail
     used = total - (s.f_frsize * s.f_bfree)
     usable = used + free
     pct = round(used / usable * 100, 1) if usable else 0.0
-    return {"total": total, "free": free, "used": used, "percent": pct}
+    return {"total": total, "free": free, "used": used, "percent": pct, "dev": dev}
 
 
 def _probe_into(path: str, result: dict[str, dict[str, object]]) -> None:

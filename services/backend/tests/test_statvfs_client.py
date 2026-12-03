@@ -42,7 +42,7 @@ def test_query_reports_usage_from_the_real_helper(tmp_path: Path, spawned: list[
     helper.start()
     usage = helper.query(str(tmp_path))
     assert usage is not None
-    assert set(usage) == {"total", "used", "free", "percent"}
+    assert set(usage) == {"total", "used", "free", "percent", "dev"}
     helper.stop()
 
 
