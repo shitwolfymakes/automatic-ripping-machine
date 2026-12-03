@@ -42,11 +42,21 @@ class _FakeProc:
         self.returncode = -9
 
 
-def _stub(monkeypatch, proc: _FakeProc, calls: list[tuple[Any, ...]], *, writes_to: Path | None = None) -> None:
-    """`writes_to`: the fake makemkvcon writes a backup there when it runs."""
+def _stub(
+    monkeypatch,
+    proc: _FakeProc,
+    calls: list[tuple[Any, ...]],
+    *,
+    writes_to: Path | None = None,
+    spawned: asyncio.Event | None = None,
+) -> None:
+    """`writes_to`: the fake makemkvcon writes a backup there when it runs.
+    `spawned`: set once makemkvcon has been started."""
 
     async def fake_exec(*args: Any, **_kwargs: Any) -> _FakeProc:
         calls.append(args)
+        if spawned is not None:
+            spawned.set()
         if writes_to is not None:
             _write_backup(writes_to)
         return proc
@@ -143,9 +153,12 @@ async def test_rip_backup_cancelled_kills_makemkvcon(monkeypatch, tmp_path):
             return self.returncode  # type: ignore[return-value]
 
     proc = _Hanging([])
-    _stub(monkeypatch, proc, [])
+    spawned = asyncio.Event()
+    _stub(monkeypatch, proc, [], spawned=spawned)
     task = asyncio.create_task(rip_backup("/dev/sr0", tmp_path))
-    await asyncio.sleep(0.01)
+    # rip_backup clears the old backup in a worker thread before it spawns
+    # makemkvcon, so a fixed sleep can cancel before there is a process.
+    await asyncio.wait_for(spawned.wait(), timeout=5)
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
