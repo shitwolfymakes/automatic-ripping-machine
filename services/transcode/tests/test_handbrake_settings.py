@@ -120,8 +120,7 @@ async def _run(tmp_path: Path, preset: TranscodePresetView) -> int:
         final_output=tmp_path / "out.mkv",
         duration_seconds=100,
         state=ProgressState(),
-        cancel_event=asyncio.Event(),
-        claim_lost=asyncio.Event(),
+        stop=asyncio.Event(),
     )
 
 

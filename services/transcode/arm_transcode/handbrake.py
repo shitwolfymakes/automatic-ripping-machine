@@ -32,6 +32,8 @@ import re
 from pathlib import Path
 from typing import Awaitable, Callable
 
+from arm_transcode.stop import run_until_stopped
+
 logger = logging.getLogger("arm_transcode.handbrake")
 
 # (pct, eta_seconds, current_pass, fps, avg_fps); the last four are None
@@ -103,12 +105,15 @@ async def transcode_handbrake(
     extra_args: str | None,
     encoder_args: list[str],
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
     preset_file: Path | None = None,
 ) -> int:
     """Run HandBrakeCLI; stream text progress; return final file size in bytes.
 
-    Raises `RuntimeError` on non-zero exit. The caller is responsible for
-    catching and dispatching to `BackendClient.fail`.
+    Raises `RuntimeError` on non-zero exit and `EncodeStopped` once `stop` is
+    set; HandBrakeCLI is ended before either a stop or a progress callback
+    error propagates. The caller is responsible for catching and dispatching
+    to `BackendClient.fail`.
     """
     cmd = build_handbrake_command(
         input_path=input_path,
@@ -132,8 +137,7 @@ async def transcode_handbrake(
     stderr_task = asyncio.create_task(_drain_stderr(proc.stderr, stderr_buf))
 
     try:
-        await _consume_progress(proc.stdout, progress_callback)
-        rc = await proc.wait()
+        rc = await run_until_stopped(proc, _read_until_exit(proc, progress_callback), stop)
     finally:
         with contextlib.suppress(asyncio.CancelledError):
             await stderr_task
@@ -143,6 +147,13 @@ async def transcode_handbrake(
         raise RuntimeError(f"HandBrakeCLI exited rc={rc}\nstderr tail:\n{tail}")
 
     return output_path.stat().st_size
+
+
+async def _read_until_exit(proc: asyncio.subprocess.Process, cb: ProgressCallback) -> int:
+    """Feed HandBrakeCLI's progress to `cb` until its stdout closes, then return its exit code."""
+    assert proc.stdout is not None
+    await _consume_progress(proc.stdout, cb)
+    return await proc.wait()
 
 
 async def _drain_stderr(stream: asyncio.StreamReader, buf: list[str]) -> None:
@@ -228,19 +239,8 @@ async def _process_progress_line(line: str, cb: ProgressCallback, last_emitted: 
     # for a two-pass encode) without having to know the schema's history.
     current_pass = f"{match.group('pass')}/{match.group('pass_total')}"
     fps, avg_fps = _parse_fps(match)
-    await _notify_progress(cb, pct, eta, current_pass, fps, avg_fps)
+    await cb(pct, eta, current_pass, fps, avg_fps)
     return pct
-
-
-async def _notify_progress(
-    cb: ProgressCallback, pct: int, eta: int | None, current_pass: str, fps: float | None, avg_fps: float | None
-) -> None:
-    """Hand one progress tick to the callback; a raising callback is logged at debug and ignored."""
-    try:
-        await cb(pct, eta, current_pass, fps, avg_fps)
-    except Exception as exc:  # noqa: BLE001
-        # Swallowing the error is current behaviour, tracked in issue #412.
-        logger.debug("progress_callback raised: %s", exc)
 
 
 def _parse_eta(match: re.Match[str]) -> int | None:

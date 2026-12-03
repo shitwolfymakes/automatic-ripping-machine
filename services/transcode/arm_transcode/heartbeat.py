@@ -3,7 +3,8 @@
 The REST heartbeat is the durable surface the Backend's stale-claim
 sweep reads (`claim_heartbeat_at < now() - 90s` triggers reset). A
 refusal saying the claim is gone (see `CLAIM_GONE_STATUSES`) stops both
-loops and sets `claim_lost`, which tells the encoder to stop. The WS
+loops and records the lost claim on the `StopRequest`, which stops the
+encoder. The WS
 publish is fire-and-forget telemetry the UI consumes for live progress
 bars; the hub already throttles `transcode.progress.*` at 1 Hz so a
 publisher tick rate slightly above 1 Hz is harmless.
@@ -18,6 +19,7 @@ from dataclasses import dataclass
 import httpx
 
 from arm_transcode.api_client import BackendClient
+from arm_transcode.stop import StopRequest
 from arm_transcode.ws_client import WSClient
 
 logger = logging.getLogger("arm_transcode.heartbeat")
@@ -62,13 +64,13 @@ class HeartbeatPump:
         ws: WSClient,
         task_id: str,
         state: ProgressState,
-        claim_lost: asyncio.Event,
+        stop: StopRequest,
     ) -> None:
         self._api = api
         self._ws = ws
         self._task_id = task_id
         self._state = state
-        self._claim_lost = claim_lost
+        self._stop_request = stop
         self._stop = asyncio.Event()
         self._rest_task: asyncio.Task[None] | None = None
         self._ws_task: asyncio.Task[None] | None = None
@@ -119,7 +121,7 @@ class HeartbeatPump:
                 "backend refused the heartbeat with HTTP %d: the task has moved on; stopping the encode",
                 exc.response.status_code,
             )
-            self._claim_lost.set()
+            self._stop_request.lose_claim()
             self._stop.set()
         except Exception as exc:  # noqa: BLE001
             return self._retry_after(exc)
