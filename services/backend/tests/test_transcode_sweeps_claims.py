@@ -16,6 +16,9 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.transcode_queue import live_slots
 from arm_backend.ws import WSHub
 from arm_common import GpuVendor, TranscodePool, TranscodeTask, TranscodeTaskStatus
+from arm_backend.config import staging_root
+from arm_backend.routers.transcoder import request_settings
+from arm_common import StageStatus, TrackStage
 from tests._fakes import FakeSession
 from tests._staged_sources import staged_by_default
 from tests.test_transcode_dispatcher_gpu import _build_db, _db_factory, _settings
@@ -49,6 +52,17 @@ async def test_a_stale_reset_reason_stays_through_the_next_claim_and_clears_on_s
     _seed_running_task_with_claimed_gpu(db)
     task = db.rows["transcode_tasks"][0]
     task.claim_heartbeat_at = datetime.now(UTC) - timedelta(seconds=300)
+    # The claim needs the source's staged copy on this branch.
+    db.rows["track_stages"] = [
+        TrackStage(
+            id="stg_1",
+            track_id="trk_1",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=StageStatus.STAGED,
+            source_path="/raw/job_01JZXR7K3M5Q8N4VWA00000001/title_t01.mkv",
+            dest_path=str(staging_root(request_settings()) / "job_01JZXR7K3M5Q8N4VWA00000001" / "title_t01.mkv"),
+        )
+    ]
     docker = MagicMock()
     docker.containers.list.return_value = []
     disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())

@@ -132,7 +132,7 @@ async def _tasks_by_track(db: AsyncSession, track_ids: list[str]) -> dict[str, l
 
 def _releasable(tasks: list[TranscodeTask], *, job_settled: bool) -> bool:
     """Whether no task will read the staged copy again: every task is DONE, or there is none and the job
-    has stopped transcoding. A FAILED task keeps it, so a retry needs no re-copy."""
+    has stopped transcoding. A FAILED or CANCELLED task keeps it, so a retry needs no re-copy."""
     if not tasks:
         return job_settled
     return all(t.status == TranscodeTaskStatus.DONE for t in tasks)
@@ -141,7 +141,7 @@ def _releasable(tasks: list[TranscodeTask], *, job_settled: bool) -> bool:
 async def has_other_unfinished_task(db: AsyncSession, track_id: str, task_id: str) -> bool:
     """Whether a task other than `task_id` on the track is not DONE, so may still read its staged copy.
 
-    Mirrors `_releasable`: a queued, running or FAILED task (its retry reads the stage) all count."""
+    Mirrors `_releasable`: a queued, running, FAILED or CANCELLED task (its retry reads the stage) all count."""
     tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
     return any(t.id != task_id and t.status != TranscodeTaskStatus.DONE for t in tasks)
 
