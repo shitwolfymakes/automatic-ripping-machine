@@ -6206,6 +6206,7 @@ export type TranscodeTaskView = {
      */
     source_track_id: string;
     status: TranscodeTaskStatus;
+    pool?: TranscodePool | null;
     /**
      * Output Path
      */

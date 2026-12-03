@@ -19540,6 +19540,16 @@
           "status": {
             "$ref": "#/components/schemas/TranscodeTaskStatus"
           },
+          "pool": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TranscodePool"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "output_path": {
             "anyOf": [
               {

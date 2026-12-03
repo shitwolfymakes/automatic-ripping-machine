@@ -87,6 +87,20 @@ def test_stopping_a_running_task_keeps_it_cancelled_with_who_stopped_it(signing_
     }
 
 
+def test_the_task_list_says_which_queued_tasks_are_spawned(signing_key: bytes) -> None:
+    """The Stop button shows for a queued task only once it is spawned (its pool set)."""
+    db, _ = _seeded(
+        _task("txt_held", status=TranscodeTaskStatus.QUEUED),
+        _task("txt_spawned", status=TranscodeTaskStatus.QUEUED, pool=TranscodePool.GPU, gpu_id="gpu_1"),
+    )
+    app, token = _make_app(signing_key, db)
+
+    with TestClient(app) as client:
+        rows = client.get("/api/transcodes", headers=_auth(token)).json()
+
+    assert {r["id"]: r["pool"] for r in rows} == {"txt_held": None, "txt_spawned": "gpu"}
+
+
 def test_stopping_a_spawned_queued_task(signing_key: bytes) -> None:
     db, _ = _seeded(_task("txt_q", status=TranscodeTaskStatus.QUEUED, pool=TranscodePool.CPU))
     dispatcher = _Dispatcher()
