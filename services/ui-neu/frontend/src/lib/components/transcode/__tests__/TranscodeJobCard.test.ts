@@ -151,6 +151,24 @@ describe('TranscodeJobCard error and progress', () => {
 		expect(screen.getByText('boom')).toBeInTheDocument();
 	});
 
+	it('shows the failure as a danger alert, not as a stopped attempt', () => {
+		renderCard(makeTask({ status: 'failed', last_error: 'boom' }));
+		expect(screen.getByText('boom')).toHaveClass('alert-danger');
+		expect(screen.queryByText(/Previous attempt stopped/)).toBeNull();
+	});
+
+	it.each(['queued', 'in_progress'] as const)('notes why the previous attempt stopped on a %s task', (status) => {
+		renderCard(makeTask({ status, attempts: 2, last_error: 'its transcoder stayed silent and was stopped' }));
+		const note = screen.getByText('Previous attempt stopped: its transcoder stayed silent and was stopped');
+		expect(note).toHaveClass('alert-warning');
+		expect(note).not.toHaveClass('alert-danger');
+	});
+
+	it.each(['queued', 'in_progress'] as const)('shows no note on a %s task without one', (status) => {
+		const { container } = renderCard(makeTask({ status }));
+		expect(container.querySelector('.alert')).toBeNull();
+	});
+
 	it('hides last_error on a done task that has one', () => {
 		renderCard(makeTask({ status: 'done', last_error: 'old failure' }));
 		expect(screen.queryByText('old failure')).not.toBeInTheDocument();

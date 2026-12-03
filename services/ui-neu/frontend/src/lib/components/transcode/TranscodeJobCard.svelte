@@ -7,6 +7,7 @@
 	import { fadeIn, fadeOut } from '$lib/ui/transitions';
 	import { formatElapsed } from '$lib/utils/format';
 	import { pathBasename } from '$lib/utils/path';
+	import { previousAttemptNote } from '$lib/transcode/previous-attempt';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
 
@@ -19,6 +20,7 @@
 	let { job, onretry, ondelete }: Props = $props();
 
 	const sourceFile = $derived(pathBasename(job.output_path));
+	const stoppedNote = $derived(previousAttemptNote(job));
 </script>
 
 <div
@@ -67,11 +69,13 @@
 			{/if}
 		</div>
 
-		<!-- Error message for failed tasks -->
+		<!-- Error message for failed tasks; why the previous attempt stopped for live ones -->
 		{#if job.status === 'failed' && job.last_error}
 			<p class="mt-2 alert alert-danger">
 				{job.last_error}
 			</p>
+		{:else if stoppedNote}
+			<p class="mt-2 alert alert-warning">{stoppedNote}</p>
 		{/if}
 
 		<!-- Progress bar for queued/in_progress -->
