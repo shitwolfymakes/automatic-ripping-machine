@@ -14589,6 +14589,13 @@
               }
             ],
             "title": "Disc Number"
+          },
+          "genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Genres"
           }
         },
         "type": "object",
@@ -14717,6 +14724,24 @@
         "title": "MusicCoverSize",
         "description": "The Cover Art Archive front cover a music session embeds: a thumbnail\nwhose longest side is this many pixels, or the image as uploaded. The\narchive sends the original when it is smaller than the size asked for."
       },
+      "MusicGenreLimit": {
+        "type": "string",
+        "enum": [
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "unlimited"
+        ],
+        "title": "MusicGenreLimit",
+        "description": "How many genres a music session writes into the genre tag, the most\nvoted first. UNLIMITED writes every genre the release has."
+      },
       "MusicMeta": {
         "properties": {
           "artist": {
@@ -14838,7 +14863,10 @@
           "genre": {
             "anyOf": [
               {
-                "type": "string"
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
               },
               {
                 "type": "null"
@@ -14933,6 +14961,13 @@
               }
             ],
             "title": "Disc Number"
+          },
+          "genres": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Genres"
           }
         },
         "additionalProperties": true,
@@ -17134,6 +17169,16 @@
                 "type": "null"
               }
             ]
+          },
+          "music_genre_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MusicGenreLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17324,6 +17369,16 @@
                 "type": "null"
               }
             ]
+          },
+          "music_genre_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MusicGenreLimit"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -17390,6 +17445,9 @@
           "music_cover_max_size": {
             "$ref": "#/components/schemas/MusicCoverMaxSize"
           },
+          "music_genre_limit": {
+            "$ref": "#/components/schemas/MusicGenreLimit"
+          },
           "created_by_user_id": {
             "anyOf": [
               {
@@ -17439,6 +17497,7 @@
           "music_tag_fields",
           "music_cover_size",
           "music_cover_max_size",
+          "music_genre_limit",
           "created_by_user_id",
           "created_at",
           "updated_at"

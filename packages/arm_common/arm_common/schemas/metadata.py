@@ -32,6 +32,8 @@ class MetadataReleaseTrack(BaseModel):
     title: str
     length_ms: int | None = None
     disc_number: int | None = None
+    # The genres voted on the track's recording, most votes first.
+    genres: list[str] = Field(default_factory=list)
 
 
 class MetadataReleaseDetail(BaseModel):

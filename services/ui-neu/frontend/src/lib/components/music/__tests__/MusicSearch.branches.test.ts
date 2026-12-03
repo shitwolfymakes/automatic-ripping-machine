@@ -1040,11 +1040,11 @@ describe('both gates', () => {
 });
 
 describe('resolve request', () => {
-	it("sends the trimmed fields, numbers, the release tracks and the release's genres", async () => {
+	it("sends the trimmed fields, numbers, the release tracks with their genres and the release's genres", async () => {
 		await openRelease(
 			rel({
 				tracks: [
-					trk(1, 'Come Together', 259000, 1),
+					{ ...trk(1, 'Come Together', 259000, 1), genres: ['Blues Rock'] },
 					{ position: 2, title: 'Something' },
 					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
 				],
@@ -1067,9 +1067,9 @@ describe('resolve request', () => {
 				artist: 'New Artist',
 				album: 'New Album',
 				tracks: [
-					{ position: 1, title: 'Come Together', length_ms: 259000, disc_number: 1 },
-					{ position: 2, title: 'Something', length_ms: null, disc_number: null },
-					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2 }
+					{ position: 1, title: 'Come Together', length_ms: 259000, disc_number: 1, genres: ['Blues Rock'] },
+					{ position: 2, title: 'Something', length_ms: null, disc_number: null, genres: [] },
+					{ position: null, title: 'Untitled', length_ms: 5000, disc_number: 2, genres: [] }
 				],
 				genres: ['Rock', 'Pop Rock']
 			}

@@ -5,6 +5,8 @@ import {
 	COVER_SIZE_OPTIONS,
 	DEFAULT_COVER_MAX_SIZE,
 	DEFAULT_COVER_SIZE,
+	DEFAULT_GENRE_LIMIT,
+	GENRE_LIMIT_OPTIONS,
 	MUSIC_TAG_OPTIONS
 } from '../music-tags';
 
@@ -61,5 +63,29 @@ describe('COVER_MAX_SIZE_OPTIONS', () => {
 
 	it('starts a new session at 2 MB, the limit every cover had before it was a choice', () => {
 		expect(DEFAULT_COVER_MAX_SIZE).toBe('2mb');
+	});
+});
+
+describe('GENRE_LIMIT_OPTIONS', () => {
+	it('lists 1 to 10 genres, then every genre', () => {
+		expect(GENRE_LIMIT_OPTIONS.map((o) => o.value)).toEqual([
+			'1',
+			'2',
+			'3',
+			'4',
+			'5',
+			'6',
+			'7',
+			'8',
+			'9',
+			'10',
+			'unlimited'
+		]);
+		expect(GENRE_LIMIT_OPTIONS.at(-1)).toEqual({ value: 'unlimited', label: 'Unlimited' });
+		expect(GENRE_LIMIT_OPTIONS[0]).toEqual({ value: '1', label: '1' });
+	});
+
+	it('starts a new session at 5, the count the genre tag held before it was a choice', () => {
+		expect(DEFAULT_GENRE_LIMIT).toBe('5');
 	});
 });

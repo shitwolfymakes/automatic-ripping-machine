@@ -148,12 +148,20 @@ so clone one (Music to FLAC, say) to change its tags, and keep a clone for each
 behaviour you want. In an MP3 the track total is written as part of the track
 number (`4/12`), so it is only written when the track number is too.
 
-The genre comes from MusicBrainz: the genres voted on the release and on its
-release group, up to five, most votes first, joined with `; ` (`Alternative
-Rock; Art Rock`). A disc identified without MusicBrainz, or a release with no
-genres voted, gets no genre tag. Sessions you made before Genre was a choice
-keep the tags you picked, so tick Genre on them to start writing it; built-in
+The genre comes from MusicBrainz, track by track, counted the way Picard
+counts it: the votes on the track's recording, on the release and on its
+release group are added together for each genre, and the genres are written
+most votes first, joined with `; ` (`Alternative Rock; Art Rock`). The album's
+votes usually outnumber a single recording's, so tracks often share their first
+genres, and a genre voted on one recording comes after them unless it has the
+votes to pass them. A disc identified without MusicBrainz, or one with no
+genres voted anywhere, gets no genre tag. Sessions you made before Genre was a choice keep
+the tags you picked, so tick Genre on them to start writing it; built-in
 sessions write it already.
+
+With the genre ticked, **Max genres** sets how many genres each track's tag
+holds, the most voted first: 1 to 10, or Unlimited for every genre MusicBrainz
+lists. New sessions use 5.
 
 With the cover ticked, **Cover art size** picks the Cover Art Archive image to
 embed: 250, 500 or 1200 px on its longest side, or the original upload. New

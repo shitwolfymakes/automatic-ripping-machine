@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
-from arm_common.enums import MediaType, MusicCoverMaxSize, MusicCoverSize
+from arm_common.enums import MediaType, MusicCoverMaxSize, MusicCoverSize, MusicGenreLimit
 from arm_common.music_tags import MUSIC_TAG_CHOICES
 from arm_common.ulid import new_id
 
@@ -47,6 +47,12 @@ class Session(SQLModel, table=True):
     music_cover_max_size: MusicCoverMaxSize = Field(
         default=MusicCoverMaxSize.MB_2,
         sa_column=enum_column(MusicCoverMaxSize, "music_cover_max_size", server_default=MusicCoverMaxSize.MB_2.value),
+    )
+    # Music sessions only: how many genres the genre tag holds. VARCHAR,
+    # validated app-side by MusicGenreLimit.
+    music_genre_limit: MusicGenreLimit = Field(
+        default=MusicGenreLimit.G_5,
+        sa_column=enum_column(MusicGenreLimit, "music_genre_limit", server_default=MusicGenreLimit.G_5.value),
     )
     created_by_user_id: str | None = Field(
         sa_column=Column(String, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

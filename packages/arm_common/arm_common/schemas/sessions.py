@@ -18,6 +18,7 @@ from arm_common.enums import (
     MediaType,
     MusicCoverMaxSize,
     MusicCoverSize,
+    MusicGenreLimit,
     MusicTagField,
     OutputMode,
     SessionApplicationStatus,
@@ -140,6 +141,8 @@ class SessionView(BaseModel):
     music_cover_size: MusicCoverSize
     # Music sessions: the largest cover file embedded.
     music_cover_max_size: MusicCoverMaxSize
+    # Music sessions: how many genres the genre tag holds, most votes first.
+    music_genre_limit: MusicGenreLimit
     created_by_user_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -158,6 +161,8 @@ class SessionCreateRequest(BaseModel):
     music_cover_size: MusicCoverSize | None = None
     # Music sessions only; 2 MB when left out.
     music_cover_max_size: MusicCoverMaxSize | None = None
+    # Music sessions only; 5 when left out.
+    music_genre_limit: MusicGenreLimit | None = None
 
 
 class SessionUpdateRequest(BaseModel):
@@ -170,6 +175,7 @@ class SessionUpdateRequest(BaseModel):
     music_tag_fields: list[MusicTagField] | None = None
     music_cover_size: MusicCoverSize | None = None
     music_cover_max_size: MusicCoverMaxSize | None = None
+    music_genre_limit: MusicGenreLimit | None = None
 
 
 class SessionCloneRequest(BaseModel):

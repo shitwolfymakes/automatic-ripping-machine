@@ -6,6 +6,7 @@ import {
 	sessionUpdate,
 	sessionCreate,
 	showsCoverSize,
+	showsGenreLimit,
 	showsMusicTags,
 	type SessionForm
 } from '../session-form';
@@ -20,7 +21,8 @@ const form: SessionForm = {
 	// Set on purpose: a movie session must not send these.
 	musicTags: ['artist'],
 	coverSize: '1200',
-	coverMaxSize: 'unlimited'
+	coverMaxSize: 'unlimited',
+	genreLimit: 'unlimited'
 };
 
 describe('parseOverrides', () => {
@@ -61,11 +63,13 @@ describe('sessionUpdate', () => {
 		expect(sessionUpdate(music).music_tag_fields).toEqual(['title', 'cover']);
 		expect(sessionUpdate(music).music_cover_size).toBe('1200');
 		expect(sessionUpdate(music).music_cover_max_size).toBe('unlimited');
+		expect(sessionUpdate(music).music_genre_limit).toBe('unlimited');
 		expect(sessionCreate(music)).toMatchObject({
 			media_type: 'music',
 			music_tag_fields: ['title', 'cover'],
 			music_cover_size: '1200',
-			music_cover_max_size: 'unlimited'
+			music_cover_max_size: 'unlimited',
+			music_genre_limit: 'unlimited'
 		});
 	});
 
@@ -134,5 +138,20 @@ describe('showsCoverSize', () => {
 	it('hides when the music tags do not show', () => {
 		expect(showsCoverSize('music', '', ['cover'])).toBe(false);
 		expect(showsCoverSize('movie', 'tc-1', ['cover'])).toBe(false);
+	});
+});
+
+describe('showsGenreLimit', () => {
+	it('shows when the music tags show and the genre is ticked', () => {
+		expect(showsGenreLimit('music', 'tc-1', ['artist', 'genre'])).toBe(true);
+	});
+
+	it('hides when the genre is not ticked', () => {
+		expect(showsGenreLimit('music', 'tc-1', ['artist', 'cover'])).toBe(false);
+	});
+
+	it('hides when the music tags do not show', () => {
+		expect(showsGenreLimit('music', '', ['genre'])).toBe(false);
+		expect(showsGenreLimit('movie', 'tc-1', ['genre'])).toBe(false);
 	});
 });

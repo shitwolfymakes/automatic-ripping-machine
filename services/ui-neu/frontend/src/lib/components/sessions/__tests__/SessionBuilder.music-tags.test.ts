@@ -37,9 +37,10 @@ const musicSession = (over = {}) =>
 		transcode_preset_id: 't-flac',
 		output_path_template: '{artist}/{album}/{track}.{ext}',
 		overrides_json: null,
-		music_tag_fields: ['artist', 'title', 'cover'],
+		music_tag_fields: ['artist', 'title', 'genre', 'cover'],
 		music_cover_size: '1200',
 		music_cover_max_size: '5mb',
+		music_genre_limit: '3',
 		...over
 	}) as any;
 
@@ -47,6 +48,7 @@ const box = (name: string) => screen.getByRole('checkbox', { name }) as HTMLInpu
 const tagsField = () => screen.queryByTestId('sb-music-tags');
 const sizeSelect = () => screen.queryByLabelText(/^cover art size/i) as HTMLSelectElement | null;
 const maxSizeSelect = () => screen.queryByLabelText(/^max cover file size/i) as HTMLSelectElement | null;
+const genreLimitSelect = () => screen.queryByLabelText(/^max genres/i) as HTMLSelectElement | null;
 const submit = () => fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
 
 beforeEach(() => {
@@ -75,7 +77,7 @@ describe('SessionBuilder music file tags', () => {
 		await waitFor(() =>
 			expect(updateSession).toHaveBeenCalledWith(
 				'ses-music',
-				expect.objectContaining({ music_tag_fields: ['artist', 'album', 'title'] })
+				expect.objectContaining({ music_tag_fields: ['artist', 'album', 'title', 'genre'] })
 			)
 		);
 	});
@@ -200,5 +202,42 @@ describe('SessionBuilder music file tags', () => {
 	it('locks the cover file size limit on a built-in session', () => {
 		renderComponent(SessionBuilder, props({ session: musicSession({ is_builtin: true }) }));
 		expect(maxSizeSelect()).toBeDisabled();
+	});
+
+	it('shows the session genre count and saves the one chosen', async () => {
+		vi.mocked(updateSession).mockResolvedValue(musicSession());
+		renderComponent(SessionBuilder, props({ session: musicSession() }));
+
+		expect(genreLimitSelect()?.value).toBe('3');
+		expect(genreLimitSelect()).toHaveAttribute('aria-describedby', 'sb-genre-limit-help');
+		await fireEvent.change(genreLimitSelect() as HTMLSelectElement, { target: { value: 'unlimited' } });
+		await submit();
+
+		await waitFor(() =>
+			expect(updateSession).toHaveBeenCalledWith(
+				'ses-music',
+				expect.objectContaining({ music_genre_limit: 'unlimited' })
+			)
+		);
+	});
+
+	it('hides the genre count once Genre is unticked, and shows it again when ticked', async () => {
+		renderComponent(SessionBuilder, props({ session: musicSession() }));
+		await fireEvent.click(box('Genre'));
+		expect(genreLimitSelect()).toBeNull();
+		await fireEvent.click(box('Genre'));
+		expect(genreLimitSelect()?.value).toBe('3');
+	});
+
+	it('starts a new music session at 5 genres', async () => {
+		renderComponent(SessionBuilder, props());
+		await fireEvent.click(screen.getByRole('button', { name: 'Music' }));
+		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: 't-flac' } });
+		expect(genreLimitSelect()?.value).toBe('5');
+	});
+
+	it('locks the genre count on a built-in session', () => {
+		renderComponent(SessionBuilder, props({ session: musicSession({ is_builtin: true }) }));
+		expect(genreLimitSelect()).toBeDisabled();
 	});
 });

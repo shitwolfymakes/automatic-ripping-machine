@@ -163,14 +163,14 @@ describe('musicReleaseBody', () => {
 		});
 	});
 
-	it('maps each track, with a missing position, length and disc number null', () => {
+	it('maps each track, with a missing position, length and disc number null and missing genres empty', () => {
 		const body = musicReleaseBody(fields(), [
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: ['Dub'] },
 			{ title: 'Two' }
 		]);
 		expect(body.music?.tracks).toEqual([
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
-			{ position: undefined, title: 'Two', length_ms: null, disc_number: null }
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: ['Dub'] },
+			{ position: undefined, title: 'Two', length_ms: null, disc_number: null, genres: [] }
 		]);
 	});
 
@@ -178,7 +178,7 @@ describe('musicReleaseBody', () => {
 		const body = musicReleaseBody(fields(), [{ position: 1, title: 'One' }]);
 		expect(Object.keys(body)).toEqual(['title', 'year', 'disc_number', 'disc_total', 'music']);
 		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks', 'genres']);
-		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number']);
+		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number', 'genres']);
 	});
 });
 

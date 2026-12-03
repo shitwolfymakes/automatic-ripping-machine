@@ -110,15 +110,17 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-# Between the genres in the one genre tag: the separator Picard and beets split on.
-_GENRE_SEPARATOR = "; "
+def _genre_names(section: dict[str, Any]) -> list[str]:
+    """The genre names a metadata section lists under `genres`, in order; [] for none."""
+    genres = section.get("genres")
+    return [g for g in genres if isinstance(g, str) and g] if isinstance(genres, list) else []
 
 
-def _music_genre(music_meta: dict[str, Any]) -> str | None:
-    """The release's genres as one tag value, most votes first; None without any."""
-    genres = music_meta.get("genres")
-    names = [g for g in genres if isinstance(g, str) and g] if isinstance(genres, list) else []
-    return _GENRE_SEPARATOR.join(names) or None
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[str] | None:
+    """A track's genres, most votes first: its listing entry's (its recording's
+    votes and the album's, counted together), else the release's for an entry
+    stored without any. None when neither has any."""
+    return _genre_names(entry) or _genre_names(music_meta) or None
 
 
 def music_tags_for(job: Job, track: Track) -> MusicTags | None:
@@ -142,7 +144,7 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
         album=_str_or_none(music_meta.get("album") or metadata.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
-        genre=_music_genre(music_meta),
+        genre=_track_genres(music_meta, entry),
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,

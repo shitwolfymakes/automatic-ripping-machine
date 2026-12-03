@@ -1,9 +1,10 @@
 // The tags a music session can write into each encoded track, the cover
-// sizes it can embed and the cover file size limits it can set, with the
-// labels the session builder shows. The values are the backend's
-// MusicTagField, MusicCoverSize and MusicCoverMaxSize: a Record over any of
-// them fails to compile when the backend adds one without a label here.
-import type { MusicCoverMaxSize, MusicCoverSize, MusicTagField } from '$lib/types/api.gen';
+// sizes it can embed, the cover file size limits it can set and how many
+// genres it can write, with the labels the session builder shows. The values
+// are the backend's MusicTagField, MusicCoverSize, MusicCoverMaxSize and
+// MusicGenreLimit: a Record over any of them fails to compile when the
+// backend adds one without a label here.
+import type { MusicCoverMaxSize, MusicCoverSize, MusicGenreLimit, MusicTagField } from '$lib/types/api.gen';
 
 const LABELS: Record<MusicTagField, string> = {
 	artist: 'Artist',
@@ -58,3 +59,25 @@ export const COVER_MAX_SIZE_OPTIONS: readonly { value: MusicCoverMaxSize; label:
 
 /** A new music session's limit: the one every cover fetch had before it was a choice. */
 export const DEFAULT_COVER_MAX_SIZE: MusicCoverMaxSize = '2mb';
+
+const GENRE_LIMIT_LABELS: Record<MusicGenreLimit, string> = {
+	'1': '1',
+	'2': '2',
+	'3': '3',
+	'4': '4',
+	'5': '5',
+	'6': '6',
+	'7': '7',
+	'8': '8',
+	'9': '9',
+	'10': '10',
+	unlimited: 'Unlimited'
+};
+
+/** Every genre count, fewest first, then every genre, with its label. */
+export const GENRE_LIMIT_OPTIONS: readonly { value: MusicGenreLimit; label: string }[] = (
+	Object.keys(GENRE_LIMIT_LABELS) as MusicGenreLimit[]
+).map((value) => ({ value, label: GENRE_LIMIT_LABELS[value] }));
+
+/** A new music session's genre count: the one the genre tag held before it was a choice. */
+export const DEFAULT_GENRE_LIMIT: MusicGenreLimit = '5';

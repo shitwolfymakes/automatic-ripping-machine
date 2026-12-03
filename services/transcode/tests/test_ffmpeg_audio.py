@@ -335,7 +335,7 @@ _FULL_TAGS = MusicTags(
     album='Ágætis byrjun / "Live"',
     title="Svefn-g-englar",
     year=1999,
-    genre="Post-Rock; Ambient",
+    genre=["Post-Rock", "Ambient"],
     disc_number=1,
     track_number=4,
     track_total=10,
@@ -513,3 +513,19 @@ def test_build_audio_command_preset_is_case_insensitive(tmp_path):
 def test_build_audio_command_unknown_preset_raises(tmp_path):
     with pytest.raises(RuntimeError, match="unsupported audio preset_ref='opus'"):
         build_audio_command(input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref="opus")
+
+
+@pytest.mark.parametrize(("preset", "key"), [("flac", "GENRE"), ("mp3", "genre")])
+def test_build_audio_command_writes_one_genre_as_is(tmp_path, preset, key):
+    cmd = build_audio_command(
+        input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref=preset, tags=MusicTags(genre=["Dub"])
+    )
+    assert _metadata_pairs(cmd) == [f"{key}=Dub"]
+
+
+@pytest.mark.parametrize("preset", ["flac", "mp3"])
+def test_build_audio_command_writes_no_genre_for_an_empty_list(tmp_path, preset):
+    cmd = build_audio_command(
+        input_path=tmp_path / "in.wav", output_path=tmp_path / "o", preset_ref=preset, tags=MusicTags(genre=[])
+    )
+    assert _metadata_pairs(cmd) == []

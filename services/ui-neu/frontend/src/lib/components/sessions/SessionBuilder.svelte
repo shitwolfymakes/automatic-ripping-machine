@@ -4,6 +4,7 @@
 		MediaType,
 		MusicCoverMaxSize,
 		MusicCoverSize,
+		MusicGenreLimit,
 		MusicTagField,
 		SessionView,
 		RipPresetView,
@@ -23,6 +24,8 @@
 		COVER_SIZE_OPTIONS,
 		DEFAULT_COVER_MAX_SIZE,
 		DEFAULT_COVER_SIZE,
+		DEFAULT_GENRE_LIMIT,
+		GENRE_LIMIT_OPTIONS,
 		MUSIC_TAG_OPTIONS
 	} from '$lib/sessions/music-tags';
 	import {
@@ -34,6 +37,7 @@
 		sessionUpdate,
 		sessionCreate,
 		showsCoverSize,
+		showsGenreLimit,
 		showsMusicTags,
 		type SessionForm
 	} from '../../sessions/session-form';
@@ -84,6 +88,7 @@
 	let musicTags = $state<MusicTagField[]>([...(session?.music_tag_fields ?? ALL_MUSIC_TAGS)]);
 	let coverSize = $state<MusicCoverSize>(session?.music_cover_size ?? DEFAULT_COVER_SIZE);
 	let coverMaxSize = $state<MusicCoverMaxSize>(session?.music_cover_max_size ?? DEFAULT_COVER_MAX_SIZE);
+	let genreLimit = $state<MusicGenreLimit>(session?.music_genre_limit ?? DEFAULT_GENRE_LIMIT);
 	// The Advanced section opens itself when Save sends focus to the overrides field inside it.
 	let advancedOpen = $state(false);
 	let submitError = $state<string | null>(null);
@@ -165,7 +170,8 @@
 			overrides: parseOverrides(overridesJson),
 			musicTags,
 			coverSize,
-			coverMaxSize
+			coverMaxSize,
+			genreLimit
 		};
 
 		submitting = true;
@@ -286,6 +292,22 @@
 				/>
 				<p class="field-help" id="sb-music-tags-help">
 					What this session writes into each track it encodes. An unticked tag is left out of the file.
+				</p>
+			</div>
+		{/if}
+
+		<!-- Max genres: when the genre is one of the music tags -->
+		{#if showsGenreLimit(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-genre-limit">
+				<FieldLabel for="sb-genre-limit" label="Max genres" docsId={FIELD_IDS.genre_limit} />
+				<select id="sb-genre-limit" bind:value={genreLimit} aria-describedby="sb-genre-limit-help" disabled={readOnly}>
+					{#each GENRE_LIMIT_OPTIONS as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-genre-limit-help">
+					How many MusicBrainz genres the genre tag holds, most votes first. Unlimited writes every genre the release
+					has.
 				</p>
 			</div>
 		{/if}

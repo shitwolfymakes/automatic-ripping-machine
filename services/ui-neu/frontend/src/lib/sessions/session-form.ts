@@ -5,6 +5,7 @@ import type {
 	MediaType,
 	MusicCoverMaxSize,
 	MusicCoverSize,
+	MusicGenreLimit,
 	MusicTagField,
 	SessionCreateRequest,
 	SessionUpdateRequest
@@ -25,7 +26,8 @@ export const FIELD_IDS = {
 	overrides: 'form.session.overrides',
 	music_tags: 'form.session.music_tags',
 	cover_size: 'form.session.cover_size',
-	cover_max_size: 'form.session.cover_max_size'
+	cover_max_size: 'form.session.cover_max_size',
+	genre_limit: 'form.session.genre_limit'
 } as const;
 
 export const RIP_PRESET_REQUIRED = 'Choose a rip preset';
@@ -80,6 +82,8 @@ export interface SessionForm {
 	coverSize: MusicCoverSize;
 	/** The largest cover file a music session embeds; ignored for any other media type. */
 	coverMaxSize: MusicCoverMaxSize;
+	/** How many genres a music session writes; ignored for any other media type. */
+	genreLimit: MusicGenreLimit;
 }
 
 /** Whether the builder offers the music file tags: a music session that
@@ -88,10 +92,27 @@ export function showsMusicTags(mediaType: MediaType, tcId: string): boolean {
 	return mediaType === 'music' && tcId !== '';
 }
 
+/** Whether the builder offers a setting of one music tag: the music tags
+ * show and `tag` is one of them. */
+function showsTagSetting(
+	mediaType: MediaType,
+	tcId: string,
+	musicTags: readonly MusicTagField[],
+	tag: MusicTagField
+): boolean {
+	return showsMusicTags(mediaType, tcId) && musicTags.includes(tag);
+}
+
 /** Whether the builder offers the cover size: the music tags show and the
  * cover is one of them. */
 export function showsCoverSize(mediaType: MediaType, tcId: string, musicTags: readonly MusicTagField[]): boolean {
-	return showsMusicTags(mediaType, tcId) && musicTags.includes('cover');
+	return showsTagSetting(mediaType, tcId, musicTags, 'cover');
+}
+
+/** Whether the builder offers the genre count: the music tags show and the
+ * genre is one of them. */
+export function showsGenreLimit(mediaType: MediaType, tcId: string, musicTags: readonly MusicTagField[]): boolean {
+	return showsTagSetting(mediaType, tcId, musicTags, 'genre');
 }
 
 /** The music-only fields of the requests. */
@@ -99,7 +120,8 @@ function musicFields(form: SessionForm) {
 	return {
 		music_tag_fields: form.musicTags,
 		music_cover_size: form.coverSize,
-		music_cover_max_size: form.coverMaxSize
+		music_cover_max_size: form.coverMaxSize,
+		music_genre_limit: form.genreLimit
 	};
 }
 

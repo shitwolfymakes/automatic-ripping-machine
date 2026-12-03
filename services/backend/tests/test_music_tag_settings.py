@@ -7,11 +7,13 @@ import pytest
 from arm_backend.music_tag_settings import (
     cover_max_bytes,
     enabled_music_tags,
+    genre_limit,
+    limited_genres,
     music_tag_fields_setting,
     session_music_tags,
 )
 from arm_common import MediaType, Session
-from arm_common.enums import MusicCoverMaxSize
+from arm_common.enums import MusicCoverMaxSize, MusicGenreLimit
 from arm_common.music_tags import MUSIC_TAG_CHOICES
 from arm_common.schemas import MusicTags
 from tests.test_migration_chain import _render_sql
@@ -22,7 +24,7 @@ _FULL = MusicTags(
     album="OK Computer",
     title="Airbag",
     year=1997,
-    genre="Alternative Rock",
+    genre=["Alternative Rock", "Art Rock", "Electronic"],
     disc_number=1,
     track_number=1,
     track_total=12,
@@ -160,3 +162,47 @@ def test_cover_max_bytes_reads_a_plain_stored_value() -> None:
 
 def test_cover_max_bytes_is_2mb_for_a_new_session() -> None:
     assert cover_max_bytes(_session()) == 2 * 1024 * 1024
+
+
+# --- the genre count ---
+
+
+@pytest.mark.parametrize(
+    ("setting", "limit"),
+    [*((MusicGenreLimit(str(n)), n) for n in range(1, 11)), (MusicGenreLimit.UNLIMITED, None)],
+)
+def test_genre_limit_reads_the_session_setting(setting: MusicGenreLimit, limit: int | None) -> None:
+    assert genre_limit(_session(music_genre_limit=setting)) == limit
+
+
+def test_genre_limit_reads_a_plain_string_value() -> None:
+    # A row read back from the database holds the bare VARCHAR.
+    assert genre_limit(_session(music_genre_limit="3")) == 3
+
+
+def test_a_session_keeps_five_genres_by_default() -> None:
+    assert genre_limit(_session()) == 5
+
+
+def test_limited_genres_keeps_the_most_voted() -> None:
+    assert limited_genres(_FULL, 2).genre == ["Alternative Rock", "Art Rock"]
+    assert _FULL.genre == ["Alternative Rock", "Art Rock", "Electronic"]  # the input is left alone
+
+
+def test_limited_genres_without_a_limit_keeps_every_genre() -> None:
+    assert limited_genres(_FULL, None) is _FULL
+
+
+def test_limited_genres_leaves_tags_without_genres_alone() -> None:
+    tags = MusicTags(title="Airbag")
+    assert limited_genres(tags, 1) is tags
+
+
+def test_session_music_tags_applies_the_genre_count() -> None:
+    sess = _session(music_tag_fields=["title", "genre"], music_genre_limit=MusicGenreLimit.G_1)
+    assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag", genre=["Alternative Rock"])
+
+
+def test_session_music_tags_with_unlimited_genres_writes_them_all() -> None:
+    sess = _session(music_tag_fields=["genre"], music_genre_limit=MusicGenreLimit.UNLIMITED)
+    assert session_music_tags(_FULL, sess) == MusicTags(genre=["Alternative Rock", "Art Rock", "Electronic"])

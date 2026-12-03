@@ -44,6 +44,15 @@ _CODEC_FLAGS: dict[str, list[str]] = {
 }
 
 
+# Between the genres in the one genre tag: the separator Picard and beets split on.
+_GENRE_SEPARATOR = "; "
+
+
+def _genre_value(tags: MusicTags) -> str | None:
+    """The track's genres as one tag value, in the order given; None without any."""
+    return _GENRE_SEPARATOR.join(tags.genre) if tags.genre else None
+
+
 def _flac_tags(tags: MusicTags) -> list[tuple[str, object]]:
     return [
         ("ARTIST", tags.artist),
@@ -54,7 +63,7 @@ def _flac_tags(tags: MusicTags) -> list[tuple[str, object]]:
         ("TRACKTOTAL", tags.track_total),
         ("DISCNUMBER", tags.disc_number),
         ("DATE", tags.year),
-        ("GENRE", tags.genre),
+        ("GENRE", _genre_value(tags)),
         ("MUSICBRAINZ_ALBUMID", tags.musicbrainz_release_id),
     ]
 
@@ -71,7 +80,7 @@ def _mp3_tags(tags: MusicTags) -> list[tuple[str, object]]:
         ("track", track),
         ("disc", tags.disc_number),
         ("date", tags.year),
-        ("genre", tags.genre),
+        ("genre", _genre_value(tags)),
         # Not an ID3 frame name, so ffmpeg writes it as TXXX with this
         # description: the name Picard and beets read the release id from.
         ("MusicBrainz Album Id", tags.musicbrainz_release_id),

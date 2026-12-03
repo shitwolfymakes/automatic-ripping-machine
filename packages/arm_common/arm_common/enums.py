@@ -249,6 +249,23 @@ class MusicCoverMaxSize(StrEnum):
     UNLIMITED = "unlimited"
 
 
+class MusicGenreLimit(StrEnum):
+    """How many genres a music session writes into the genre tag, the most
+    voted first. UNLIMITED writes every genre the release has."""
+
+    G_1 = "1"
+    G_2 = "2"
+    G_3 = "3"
+    G_4 = "4"
+    G_5 = "5"
+    G_6 = "6"
+    G_7 = "7"
+    G_8 = "8"
+    G_9 = "9"
+    G_10 = "10"
+    UNLIMITED = "unlimited"
+
+
 # Encoding settings do not depend on whether a video is a film or an episode,
 # so a movie and a TV transcode preset are interchangeable.
 VIDEO_MEDIA_TYPES: frozenset[MediaType] = frozenset({MediaType.MOVIE, MediaType.TV})

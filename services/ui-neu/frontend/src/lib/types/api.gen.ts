@@ -3557,6 +3557,10 @@ export type MetadataReleaseTrack = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<string>;
 };
 
 /**
@@ -3646,6 +3650,14 @@ export type MusicCoverMaxSize = '500kb' | '1mb' | '2mb' | '5mb' | '10mb' | 'unli
 export type MusicCoverSize = '250' | '500' | '1200' | 'source';
 
 /**
+ * MusicGenreLimit
+ *
+ * How many genres a music session writes into the genre tag, the most
+ * voted first. UNLIMITED writes every genre the release has.
+ */
+export type MusicGenreLimit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'unlimited';
+
+/**
  * MusicMeta
  */
 export type MusicMeta = {
@@ -3707,7 +3719,7 @@ export type MusicTags = {
     /**
      * Genre
      */
-    genre?: string | null;
+    genre?: Array<string> | null;
     /**
      * Disc Number
      */
@@ -3746,6 +3758,10 @@ export type MusicTrackMeta = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<string>;
     [key: string]: unknown;
 };
 
@@ -4967,6 +4983,7 @@ export type SessionCreateRequest = {
     music_tag_fields?: Array<MusicTagField> | null;
     music_cover_size?: MusicCoverSize | null;
     music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
 };
 
 /**
@@ -5037,6 +5054,7 @@ export type SessionUpdateRequest = {
     music_tag_fields?: Array<MusicTagField> | null;
     music_cover_size?: MusicCoverSize | null;
     music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
 };
 
 /**
@@ -5080,6 +5098,7 @@ export type SessionView = {
     music_tag_fields: Array<MusicTagField>;
     music_cover_size: MusicCoverSize;
     music_cover_max_size: MusicCoverMaxSize;
+    music_genre_limit: MusicGenreLimit;
     /**
      * Created By User Id
      */

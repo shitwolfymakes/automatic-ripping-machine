@@ -158,41 +158,47 @@ def test_job_identified_as_music_on_a_non_cd_disc_gets_tags() -> None:
     assert tags.title == "Airbag"
 
 
-def test_the_release_genres_are_one_tag_most_votes_first() -> None:
+def _with_genres(release: object, track_genres: dict[int, object] | None = None) -> dict[str, Any]:
+    """The identified metadata with the release's genres and, per 1-based track, its recording's."""
     metadata = _identified_metadata()
-    metadata["music"]["genres"] = ["Alternative Rock", "Art Rock"]
+    metadata["music"]["genres"] = release
+    for index, genres in (track_genres or {}).items():
+        metadata["music"]["tracks"][index - 1]["genres"] = genres
+    return metadata
 
-    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
 
+def _genre_of(metadata: dict[str, Any], index: int) -> list[str] | None:
+    tags = music_tags_for(_cd_job(metadata), _audio_track(index))
     assert tags is not None
-    assert tags.genre == "Alternative Rock; Art Rock"
+    return tags.genre
 
 
-def test_a_release_without_genres_has_no_genre_tag() -> None:
-    metadata = _identified_metadata()
-    metadata["music"]["genres"] = []
+def test_each_track_gets_its_own_genres() -> None:
+    metadata = _with_genres(["Alternative Rock"], {1: ["Art Rock", "Electronic"], 2: ["Progressive Rock"]})
 
-    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
+    assert _genre_of(metadata, 1) == ["Art Rock", "Electronic"]
+    assert _genre_of(metadata, 2) == ["Progressive Rock"]
 
-    assert tags is not None
-    assert tags.genre is None
+
+def test_a_track_entry_without_genres_gets_the_release_genres() -> None:
+    metadata = _with_genres(["Alternative Rock", "Art Rock"], {1: ["Electronic"], 2: []})
+
+    assert _genre_of(metadata, 2) == ["Alternative Rock", "Art Rock"]
+    assert _genre_of(metadata, 3) == ["Alternative Rock", "Art Rock"]  # an entry stored without genres
+
+
+def test_no_genres_anywhere_is_no_genre_tag() -> None:
+    assert _genre_of(_with_genres([], {1: []}), 1) is None
+
+
+def test_a_track_past_the_listing_gets_the_release_genres() -> None:
+    assert _genre_of(_with_genres(["Trip Hop"]), 9) == ["Trip Hop"]
 
 
 def test_odd_genre_entries_are_skipped() -> None:
-    metadata = _identified_metadata()
-    metadata["music"]["genres"] = ["Trip Hop", "", None, 3]
-
-    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
-
-    assert tags is not None
-    assert tags.genre == "Trip Hop"
+    assert _genre_of(_with_genres(["Trip Hop", "", None, 3], {1: [None, "", 4]}), 1) == ["Trip Hop"]
+    assert _genre_of(_with_genres([], {1: ["Dub", None]}), 1) == ["Dub"]
 
 
 def test_a_genres_value_that_is_not_a_list_is_no_genre_tag() -> None:
-    metadata = _identified_metadata()
-    metadata["music"]["genres"] = "Trip Hop"
-
-    tags = music_tags_for(_cd_job(metadata), _audio_track(1))
-
-    assert tags is not None
-    assert tags.genre is None
+    assert _genre_of(_with_genres("Trip Hop", {1: "Dub"}), 1) is None

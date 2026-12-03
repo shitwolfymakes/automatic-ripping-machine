@@ -448,7 +448,17 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
                 "title": "The Dark Side of the Moon",
                 "date": "1973-03-01",
                 "artist-credit": [{"name": "Pink Floyd"}],
-                "media": [{"tracks": [{"position": "1", "title": "Speak to Me"}]}],
+                "media": [
+                    {
+                        "tracks": [
+                            {
+                                "position": "1",
+                                "title": "Speak to Me",
+                                "recording": {"genres": [{"name": "psychedelic rock", "count": 2}]},
+                            }
+                        ]
+                    }
+                ],
                 "release-group": {"genres": [{"name": "progressive rock", "count": 7}]},
             },
         )
@@ -470,6 +480,8 @@ def test_music_release_detail_ok(signing_key: bytes) -> None:
     assert body["tracks"][0]["position"] == 1
     # Applying the release from the detail view stores these for the genre tag.
     assert body["genres"] == ["Progressive Rock"]
+    # The track counts its recording's votes with the album's.
+    assert body["tracks"][0]["genres"] == ["Progressive Rock", "Psychedelic Rock"]
 
 
 # ---------------------------------------------------------------------------
