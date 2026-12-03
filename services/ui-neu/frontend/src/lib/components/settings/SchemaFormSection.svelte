@@ -25,7 +25,7 @@
 </script>
 
 <div data-testid="settings-section" class="panel schema-form-section">
-	<h3 class="schema-form-section-title">{section.title}</h3>
+	<h3 class="section-title schema-form-section-title">{section.title}</h3>
 	{#if section.blurb}
 		<p class="schema-form-section-description schema-form-section-blurb">{section.blurb}</p>
 	{:else}
@@ -77,10 +77,6 @@
 	}
 	.schema-form-section-title {
 		margin-bottom: 0.25rem;
-		font-size: 1rem;
-		line-height: 1.5rem;
-		font-weight: 600;
-		color: var(--color-text);
 	}
 	.schema-form-section-blurb {
 		margin-bottom: 1rem;

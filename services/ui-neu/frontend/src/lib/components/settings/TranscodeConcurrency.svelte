@@ -55,7 +55,7 @@
 {/snippet}
 
 <section class="panel transcode-concurrency" data-testid="transcode-concurrency">
-	<h3 class="panel-title">Transcode concurrency</h3>
+	<h3 class="section-title">Transcode concurrency</h3>
 	<div class="transcode-concurrency-top">
 		{#if ceilingField}
 			<div class="transcode-concurrency-ceiling" data-testid="concurrency-ceiling">
@@ -89,14 +89,12 @@
 </section>
 
 <style>
+	/* the settings cards' padding (1.5rem), not .panel's own 1rem */
 	.transcode-concurrency {
 		display: flex;
 		flex-direction: column;
 		gap: 1rem;
-	}
-	/* the heading's own margin is the stack gap here */
-	.transcode-concurrency > .panel-title {
-		margin-bottom: 0;
+		padding: 1.5rem;
 	}
 	/* the ceiling (1 part, from 20rem) beside the lane bar (2 parts, from
 	   30rem); stacked when the two don't fit side by side */

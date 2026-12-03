@@ -1,10 +1,18 @@
-/* text helpers: eyebrow (small uppercase tracked label), label-caps, mono, kbd.
+/* text helpers: section-title, eyebrow (small uppercase tracked label), label-caps, mono, kbd.
    .mono is size-neutral (font-family + tabular-nums only): it sits inside
    many different contexts (a table cell, a card value, a read-only field)
    each with its own text size, so the size comes from the
    surrounding block or the consumer's own scoped rule, never from .mono
    itself. */
 @layer components {
+	/* section-title: the heading of a settings section card, in the page's
+	   text colour; every card on a settings tab uses it, custom ones included. */
+	.section-title {
+		font-size: 1rem;
+		line-height: 1.5rem;
+		font-weight: 600;
+		color: var(--color-text);
+	}
 	.eyebrow {
 		font-size: var(--eyebrow-size);
 		font-weight: 600;

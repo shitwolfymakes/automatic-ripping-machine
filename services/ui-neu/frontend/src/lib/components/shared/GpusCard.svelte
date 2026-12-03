@@ -136,7 +136,7 @@
 
 <section class="panel gpus-card" id="setting-gpus" data-testid="gpus-card">
 	<div class="gpus-card-head">
-		<h3 class="eyebrow">Transcode GPUs</h3>
+		<h3 class="section-title">Transcode GPUs</h3>
 		{#if $isAdmin && gpus.length > 0}
 			<button type="button" class="btn btn-sm" disabled={probingAll} onclick={reprobeAll}>
 				<Glyph name="refresh" class="h-3.5 w-3.5" /> Test encoders
