@@ -527,7 +527,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Max parallel stage copies",
-        help="Not a transcode, so it does not count against the transcode ceiling. Only helps when the link to staging is faster than a single copy; on a shared slow link it delays the first encode.",
+        help="For deployments with network storage and transcoding, staging allows for file transfers to happen before the transcode jobs are started so that jobs don't need to wait on transfers. Set to a smaller number depending on your network speed.",
         type="int",
         editable=True,
     ),
