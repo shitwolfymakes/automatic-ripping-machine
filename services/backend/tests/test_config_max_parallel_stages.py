@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 import pytest
 
+from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.transcode_queue import max_parallel_stages
 from arm_backend.jwt_utils import issue_access_token
@@ -77,6 +78,25 @@ def test_config_view_has_max_parallel_stages_default(signing_key: bytes) -> None
         r = client.get("/api/config", headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["max_parallel_stages"] == 1
+
+
+@pytest.mark.parametrize(
+    ("host_staging", "expected"),
+    [("", False), ("/data/raw/.staging", False), ("/data/staging", True)],
+)
+def test_config_view_says_whether_a_stage_is_a_copy(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, host_staging: str, expected: bool
+) -> None:
+    """Only staging on its own mount copies; inside raw a stage is a hard link and the limit has nothing to pace."""
+    monkeypatch.setattr(settings, "ARM_HOST_RAW_PATH", "/data/raw")
+    monkeypatch.setattr(settings, "ARM_HOST_STAGING_PATH", host_staging)
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get("/api/config", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["stages_copy"] is expected
 
 
 @pytest.mark.parametrize("value", [0, -1, None])
