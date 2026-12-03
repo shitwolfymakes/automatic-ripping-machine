@@ -221,12 +221,17 @@ describe('Transcode concurrency section', () => {
 		expect(input).toHaveValue(2);
 	});
 
-	it('heads the section with the accent eyebrow heading, in a panel of its own', async () => {
+	it("heads the GPU and concurrency panels with the same section title as the form's cards", async () => {
 		mockFetchGpus.mockResolvedValue(GPUS);
 		const section = await render();
 		expect(section).toHaveClass('panel');
-		expect(within(section).getByRole('heading', { name: 'Transcode concurrency' })).toHaveClass('panel-title');
-		// Not the form's section card with its large title.
+		expect(within(section).getByRole('heading', { name: 'Transcode concurrency' })).toHaveClass('section-title');
+		expect(within(screen.getByTestId('gpus-card')).getByRole('heading', { name: 'Transcode GPUs' })).toHaveClass(
+			'section-title'
+		);
+		const formCard = screen.getAllByTestId('settings-section')[0];
+		expect(within(formCard).getByRole('heading', { level: 3 })).toHaveClass('section-title');
+		// A panel of its own, not one of the form's section cards.
 		expect(section.closest('[data-testid="settings-section"]')).toBeNull();
 	});
 
