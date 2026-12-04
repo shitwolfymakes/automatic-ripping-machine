@@ -23,7 +23,13 @@ const mockGoto = vi.mocked(goto);
 const mockResolve = vi.mocked(resolveJob);
 
 const previewOf = (...trackIds: string[]) =>
-	({ job_output_dir: '', job_output_name: '', items: trackIds.map((track_id) => ({ track_id })) }) as never;
+	({
+		routed: true,
+		job_output_dir: '',
+		job_output_name: '',
+		items: trackIds.map((track_id) => ({ track_id }))
+	}) as never;
+const unrouted = { routed: false, job_output_dir: '', job_output_name: '', items: [] };
 
 function newDetail(id = 'job_1') {
 	return new JobDetail(() => id);
@@ -150,10 +156,13 @@ describe('JobDetail naming preview', () => {
 		expect(d.previewByTrack.get('t2')?.track_id).toBe('t2');
 	});
 
-	it('marks the preview unrouted on a 409, skips the next five poll loads and asks on the sixth', async () => {
+	it('marks the preview unrouted when no session is routed, skips the next five poll loads and asks on the sixth', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
+		expect(d.previewUnrouted).toBe(true);
+		expect(d.previewItems).toEqual([]);
+		expect(d.error).toBeNull();
 		expect(mockPreview).toHaveBeenCalledTimes(1);
 		for (let i = 0; i < 5; i++) await d.load({ poll: true });
 		expect(mockPreview).toHaveBeenCalledTimes(1);
@@ -163,23 +172,37 @@ describe('JobDetail naming preview', () => {
 
 	it('asks again on a non-poll load while unrouted', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
 		await d.load();
 		expect(mockPreview).toHaveBeenCalledTimes(2);
 	});
 
+	it('starts a fresh skip cycle after a non-poll load while unrouted', async () => {
+		const d = newDetail();
+		mockPreview.mockResolvedValue(unrouted);
+		await d.load();
+		for (let i = 0; i < 3; i++) await d.load({ poll: true });
+		await d.load();
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		for (let i = 0; i < 5; i++) await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(3);
+	});
+
 	it('leaves unrouted once a preview succeeds, so polls ask every time again', async () => {
 		const d = newDetail();
-		mockPreview.mockRejectedValueOnce(new ApiError(409, 'no route', null));
+		mockPreview.mockResolvedValueOnce(unrouted);
 		await d.load();
 		await d.load();
+		expect(d.previewUnrouted).toBe(false);
 		await d.load({ poll: true });
 		await d.load({ poll: true });
 		expect(mockPreview).toHaveBeenCalledTimes(4);
 	});
 
-	it('clears the items on a non-409 failure without skipping later polls', async () => {
+	it('clears the items on a failure without skipping later polls', async () => {
 		const d = newDetail();
 		mockPreview.mockResolvedValueOnce(previewOf('t1'));
 		await d.load();
@@ -190,7 +213,7 @@ describe('JobDetail naming preview', () => {
 		expect(mockPreview).toHaveBeenCalledTimes(3);
 	});
 
-	it('treats a non-ApiError preview failure as not unrouted', async () => {
+	it('treats a failed preview as not unrouted', async () => {
 		const d = newDetail();
 		mockPreview.mockRejectedValueOnce(new Error('network'));
 		await d.load();
