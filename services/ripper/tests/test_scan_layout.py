@@ -110,6 +110,44 @@ async def test_probe_layout_is_none_without_a_layout(tmp_path: Path) -> None:
     assert await layout_module.probe_layout(path) is None
 
 
+class _PrintingProc:
+    """A child that prints `out` and exits."""
+
+    returncode: int | None = 0
+    pid = 2**22 + 12346
+
+    def __init__(self, out: bytes) -> None:
+        self.out = out
+
+    async def communicate(self) -> tuple[bytes, bytes]:
+        return self.out, b""
+
+
+async def test_probe_layout_is_none_when_the_child_names_a_disc_type_that_is_not_video(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _exec(*_args: object, **_kwargs: object) -> _PrintingProc:
+        return _PrintingProc(f"{DiscType.DATA.value}\n".encode())
+
+    monkeypatch.setattr(layout_module.asyncio, "create_subprocess_exec", _exec)
+
+    assert await layout_module.probe_layout("/dev/sr0") is None
+
+
+@pytest.mark.parametrize(
+    ("files", "printed"),
+    [
+        ({("/VIDEO_TS/VIDEO_TS.IFO;1", "/VIDEO_TS/VIDEO_TS.IFO"): b"DVDVIDEO"}, "dvd\n"),
+        ({("/README.TXT;1", "/README.TXT"): b"files"}, "\n"),
+    ],
+)
+def test_main_prints_the_layout_or_nothing(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], files: dict[tuple[str, str], bytes], printed: str
+) -> None:
+    assert layout_module.main([_image(tmp_path, files)]) == 0
+    assert capsys.readouterr().out == printed
+
+
 class _HangingProc:
     returncode: int | None = None
     pid = 2**22 + 12345  # no such process: the group kill finds nothing and the direct kill is recorded

@@ -1866,6 +1866,20 @@ async def test_a_scan_past_the_probe_limit_fails_the_job_ejects_and_is_not_retri
     assert controller._active_job_id is None
 
 
+async def test_a_timeout_raised_inside_the_scan_is_not_read_as_the_probe_limit(monkeypatch, eject_spy):
+    """Only the limit's own expiry becomes a probe_timeout result; a TimeoutError from the scan itself goes on up."""
+
+    async def _scan_times_out(*_args, **_options):
+        raise TimeoutError("inner read timed out")
+
+    monkeypatch.setattr(jc_module, "scan_or_none", _scan_times_out)
+    controller = JobController(FakeClient(), "drv_test", probe_timeout_seconds=5.0)
+
+    with pytest.raises(TimeoutError, match="inner read timed out"):
+        await controller._scan_within_probe_limit("/dev/sr0", 120, 1200.0, 180.0)
+    assert eject_spy == []
+
+
 async def test_a_scan_under_the_probe_limit_is_unaffected(monkeypatch, eject_spy):
     async def _scan(_device_path, _min_title_length_seconds, **_options):
         await asyncio.sleep(0.01)
