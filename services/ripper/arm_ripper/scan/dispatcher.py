@@ -82,8 +82,8 @@ async def _fallback(device_path: str, mkv_result: ScanResult | MakemkvScanFailed
 
     A MakeMKV failure on a video disc (undecryptable, unreadable, timed out, expired) is re-raised: such a disc
     is never a data disc, so it must not reach blkid or the data-copy rip. A disc MakeMKV could not open at all
-    may be a data disc, so it is a data disc when blkid reads a label and no video layout shows; otherwise the
-    open failure is re-raised. A scan that ran and found nothing (or could not run) falls back to the volume
+    may be a data disc, so it is a data disc when blkid reads a label (and, for an ISO image, no video layout
+    shows); otherwise the open failure is re-raised. A scan that ran and found nothing (or could not run) falls back to the volume
     label.
     """
     if isinstance(mkv_result, MakemkvScanFailed):
