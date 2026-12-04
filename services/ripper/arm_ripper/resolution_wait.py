@@ -212,13 +212,19 @@ class ResolutionWaiter:
             return await self._ended_outcome(job_id, spec)
         view = await self._safe_get_job(job_id)
         outcome, proceed_view = self._classify_wait(view, job_id, spec)
-        if outcome != "wait":
-            return (outcome, proceed_view)
-        # Still parked. At a timed review gate whose countdown ran out, auto-start: return
-        # the parked view so the pipeline proceeds to _run_rip (rip-start transitions the status).
-        if await self._auto_start_due(view, spec):
+        # Still parked. At a timed review gate whose countdown ran out, auto-start: proceed with
+        # the parked view so the pipeline goes on to _run_rip (rip-start transitions the status).
+        auto_start = outcome == "wait" and await self._auto_start_due(view, spec)
+        # A removal or swap can end the wait while the job is read: it wins over what the read
+        # decided, so the old job never starts on a new disc. Nothing awaits between here and
+        # the clear below, so an end that landed meanwhile is never wiped from the Event.
+        if job_id in self._ended:
+            return await self._ended_outcome(job_id, spec)
+        if auto_start:
             logger.info("job %s review countdown elapsed; auto-starting rip", job_id)
             return ("proceed", view)
+        if outcome != "wait":
+            return (outcome, proceed_view)
         # If a WS wake was spurious, clear+re-arm the Event.
         if woke_via_ws:
             event.clear()

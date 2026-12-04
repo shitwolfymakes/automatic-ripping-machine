@@ -352,6 +352,33 @@ async def test_review_gate_auto_starts_when_countdown_elapsed(stub_scan, stub_ej
     assert client.rip_complete_calls == ["job_test"]
 
 
+async def test_a_disc_swap_while_the_expired_countdown_is_read_starts_no_rip(stub_scan, stub_eject):
+    """The review countdown has run out, and a new disc ends the wait while the cycle reads the job: the swap wins,
+    so the old job's rip never starts on the new disc."""
+    client = FakeClient()
+    client.manual_wait_seconds = 1
+    past = datetime.now(timezone.utc) - timedelta(seconds=10)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW, title="Held Movie"))
+    client.get_job_responses.extend([_view(JobStatus.AWAITING_REVIEW, wait_start_time=past) for _ in range(4)])
+    controller = JobController(client, "drv_test")
+    reads = {"n": 0}
+    real_get_job = client.get_job
+
+    async def _get_job_then_swap(job_id: str):
+        reads["n"] += 1
+        view = await real_get_job(job_id)
+        if reads["n"] == 2:  # the first long-wait cycle's read, after the first wait's one
+            controller._waiter.end_parked(report_removal=False)
+        return view
+
+    client.get_job = _get_job_then_swap  # type: ignore[method-assign]
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert reads["n"] == 2
+    assert client.rip_start_calls == []
+
+
 _HELD_POLLS = 6
 
 
