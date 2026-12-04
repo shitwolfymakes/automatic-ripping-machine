@@ -16,7 +16,7 @@ vi.mock('$lib/api/system', () => ({ fetchSystemDiagnostics: () => fetchSystemDia
 const fetchResources = vi.fn();
 vi.mock('$lib/api/resources', () => ({ fetchResources: () => fetchResources() }));
 
-const mediaStorage = { name: 'MEDIA_ROOT', path: '/media', total_gb: 1000, used_gb: 249, free_gb: 751 };
+const mediaStorage = { names: ['MEDIA_ROOT'], paths: ['/media'], total_gb: 1000, used_gb: 249, free_gb: 751 };
 
 type Check = Record<string, unknown>;
 type Path = Record<string, unknown>;

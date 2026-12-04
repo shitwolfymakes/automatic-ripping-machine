@@ -15,7 +15,14 @@ vi.mock('$lib/stores/resources.svelte', async () => {
 		cpu_percent: 12,
 		cpu_temp: null as number | null,
 		memory: { total_gb: 16, used_gb: 4, free_gb: 12, percent: 25 },
-		storage: [] as { name: string; path: string; total_gb: number; used_gb: number; free_gb: number; percent: number }[]
+		storage: [] as {
+			names: string[];
+			paths: string[];
+			total_gb: number;
+			used_gb: number;
+			free_gb: number;
+			percent: number;
+		}[]
 	});
 	const initialized = writable(false);
 	h.store = { snapshot, initialized };
@@ -93,12 +100,32 @@ describe('SidebarStats', () => {
 		snapshot().update((s) => ({
 			...s,
 			cpu_temp: 61,
-			storage: [{ name: 'Raw', path: '/raw', total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
+			storage: [{ names: ['Raw'], paths: ['/raw'], total_gb: 100, used_gb: 40, free_gb: 60, percent: 40 }]
 		}));
 		initialized().set(true);
 		renderComponent(SidebarStats);
 		expect(await screen.findByText('60 GB free')).toBeInTheDocument();
 		expect(screen.getByText(/61/)).toBeInTheDocument();
 		expect(screen.getByText('Raw')).toBeInTheDocument();
+	});
+
+	it('shows one row per filesystem, named for every folder on it', async () => {
+		snapshot().update((s) => ({
+			...s,
+			storage: [
+				{
+					names: ['MEDIA_ROOT', 'LOG_DIR'],
+					paths: ['/media', '/logs'],
+					total_gb: 100,
+					used_gb: 92,
+					free_gb: 8,
+					percent: 92
+				}
+			]
+		}));
+		initialized().set(true);
+		renderComponent(SidebarStats);
+		const row = await screen.findByRole('link', { name: /Media, Logs/ });
+		expect(row).toHaveAttribute('href', '/files?root=MEDIA');
 	});
 });

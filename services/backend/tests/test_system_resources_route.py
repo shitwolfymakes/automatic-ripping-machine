@@ -80,11 +80,17 @@ def test_resources_shape(signing_key: bytes, monkeypatch) -> None:
         ),
     )
     monkeypatch.setattr(system_mod.psutil, "sensors_temperatures", lambda: {})
-    monkeypatch.setattr(system_mod, "system_roots", lambda request: {"Raw": "/raw"})
+    monkeypatch.setattr(system_mod, "system_roots", lambda app: {"Raw": "/raw"})
     monkeypatch.setattr(
         system_mod,
         "get_disk_usage",
-        lambda path: {"total": 100 * 1073741824, "used": 40 * 1073741824, "free": 60 * 1073741824, "percent": 40.0},
+        lambda path: {
+            "total": 100 * 1073741824,
+            "used": 40 * 1073741824,
+            "free": 60 * 1073741824,
+            "percent": 40.0,
+            "dev": 7,
+        },
     )
 
     app, token = _make_app(signing_key)
@@ -97,8 +103,8 @@ def test_resources_shape(signing_key: bytes, monkeypatch) -> None:
     assert body["cpu_temp"] == 0.0  # no sensors → 0.0
     assert body["memory"]["free_gb"] == 13.0
     assert body["storage"][0] == {
-        "name": "Raw",
-        "path": "/raw",
+        "names": ["Raw"],
+        "paths": ["/raw"],
         "total_gb": 100.0,
         "used_gb": 40.0,
         "free_gb": 60.0,
@@ -114,7 +120,7 @@ def test_resources_omits_uncached_root(signing_key: bytes, monkeypatch) -> None:
         lambda: SimpleNamespace(total=1073741824, used=0, available=1073741824, percent=0.0),
     )
     monkeypatch.setattr(system_mod.psutil, "sensors_temperatures", lambda: {})
-    monkeypatch.setattr(system_mod, "system_roots", lambda request: {"Raw": "/raw", "Iso": "/iso"})
+    monkeypatch.setattr(system_mod, "system_roots", lambda app: {"Raw": "/raw", "Iso": "/iso"})
     monkeypatch.setattr(system_mod, "get_disk_usage", lambda path: None)  # nothing cached
 
     app, token = _make_app(signing_key)
@@ -123,6 +129,64 @@ def test_resources_omits_uncached_root(signing_key: bytes, monkeypatch) -> None:
 
     assert resp.status_code == 200
     assert resp.json()["storage"] == []
+
+
+def _usage(dev: int, free_gib: int) -> dict[str, float]:
+    gib = 1073741824
+    return {
+        "total": 100 * gib,
+        "used": (100 - free_gib) * gib,
+        "free": free_gib * gib,
+        "percent": 100.0 - free_gib,
+        "dev": dev,
+    }
+
+
+def _stub_cpu_and_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(system_mod.psutil, "cpu_percent", lambda interval=None: 1.0)
+    monkeypatch.setattr(
+        system_mod.psutil,
+        "virtual_memory",
+        lambda: SimpleNamespace(total=1073741824, used=0, available=1073741824, percent=0.0),
+    )
+    monkeypatch.setattr(system_mod.psutil, "sensors_temperatures", lambda: {})
+
+
+def test_resources_lists_roots_on_one_filesystem_as_one_row(signing_key: bytes, monkeypatch) -> None:
+    """Media and logs on the same NAS share are one row, named for both."""
+    _stub_cpu_and_memory(monkeypatch)
+    monkeypatch.setattr(
+        system_mod, "system_roots", lambda app: {"MEDIA_ROOT": "/media", "RAW_ROOT": "/raw", "LOG_DIR": "/logs"}
+    )
+    usage = {
+        "/media": _usage(dev=2, free_gib=8),
+        "/raw": _usage(dev=1, free_gib=74),
+        "/logs": _usage(dev=2, free_gib=8),
+    }
+    monkeypatch.setattr(system_mod, "get_disk_usage", usage.get)
+
+    app, token = _make_app(signing_key)
+    with TestClient(app) as c:
+        storage = c.get("/api/system/resources", headers=_auth(token)).json()["storage"]
+
+    assert [(row["names"], row["paths"], row["free_gb"]) for row in storage] == [
+        (["MEDIA_ROOT", "LOG_DIR"], ["/media", "/logs"], 8.0),
+        (["RAW_ROOT"], ["/raw"], 74.0),
+    ]
+
+
+def test_resources_leaves_an_uncached_root_out_of_its_filesystem_row(signing_key: bytes, monkeypatch) -> None:
+    """A root's filesystem is known only once it has a reading."""
+    _stub_cpu_and_memory(monkeypatch)
+    monkeypatch.setattr(system_mod, "system_roots", lambda app: {"MEDIA_ROOT": "/media", "LOG_DIR": "/logs"})
+    usage = {"/logs": _usage(dev=2, free_gib=8)}
+    monkeypatch.setattr(system_mod, "get_disk_usage", usage.get)
+
+    app, token = _make_app(signing_key)
+    with TestClient(app) as c:
+        storage = c.get("/api/system/resources", headers=_auth(token)).json()["storage"]
+
+    assert [row["names"] for row in storage] == [["LOG_DIR"]]
 
 
 def test_cpu_temp_reads_first_known_sensor(monkeypatch: pytest.MonkeyPatch) -> None:

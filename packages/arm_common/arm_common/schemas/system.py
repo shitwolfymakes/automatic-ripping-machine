@@ -65,8 +65,10 @@ class MemoryInfo(BaseModel):
 
 
 class StorageRoot(BaseModel):
-    name: str
-    path: str
+    """One filesystem and the data roots on it, in the order the roots are listed."""
+
+    names: list[str]
+    paths: list[str]
     total_gb: float
     used_gb: float
     free_gb: float

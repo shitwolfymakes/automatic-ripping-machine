@@ -20,6 +20,20 @@ const STORAGE_TO_FILES_ROOT: Record<string, string> = {
 	ISO_INGRESS_ROOT: 'ISO'
 };
 
+// Short names for the storage rows, which name every root on one filesystem.
+const STORAGE_ROW_NAMES: Record<string, string> = {
+	MEDIA_ROOT: 'Media',
+	RAW_ROOT: 'Raw',
+	LOG_DIR: 'Logs',
+	ISO_INGRESS_ROOT: 'ISO'
+};
+
+/** A storage row's label: the short name of every root on its filesystem,
+ *  e.g. "Media, Logs". A root with no short name shows its key. */
+export function storageRowLabel(names: readonly string[]): string {
+	return names.map((n) => STORAGE_ROW_NAMES[n] ?? n).join(', ');
+}
+
 /** Deep-link href into the files browser for a storage root, e.g. `/files?root=RAW`.
  *  Falls back to `/files` when the name has no known files-browser root. */
 export function filesHref(storageName: string): string {

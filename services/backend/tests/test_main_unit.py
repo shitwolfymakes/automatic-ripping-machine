@@ -19,6 +19,7 @@ from arm_backend import docker_factory, gpu_inventory
 from arm_backend import main as main_mod
 from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
+from arm_backend.system_diagnostics import system_roots
 from arm_common import configure_service_logging
 
 
@@ -640,9 +641,9 @@ def _stub_boot_except_ripper_and_crash_sweep(
         "_start_notifications",
         "_start_log_tailer",
         "_start_drive_scanner",
-        "_start_disk_refresher",
     ):
         monkeypatch.setattr(services, name, _noop)
+    monkeypatch.setattr(services, "_start_disk_refresher", _async_zero)
     monkeypatch.setattr(services, "_load_handbrake_schema_store", _async_zero)
     monkeypatch.setattr(services, "_build_transcode_dispatcher", lambda: dispatcher)
     monkeypatch.setattr(services, "_start_gpu_probe_runner", lambda: runner)
@@ -671,3 +672,64 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+async def test_start_runs_the_disk_refresher_before_the_transcode_dispatcher(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The statvfs helper must be spawned before staging writes can hold open NFS files."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[str] = []
+
+    async def _no_rippers() -> dict[str, datetime | None]:
+        return {}
+
+    async def _start_disk_refresher() -> None:
+        events.append("disk refresher")
+
+    async def _no_crash_sweep(*_a: object) -> int:
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _no_rippers)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _no_crash_sweep)
+    monkeypatch.setattr(services, "_start_disk_refresher", _start_disk_refresher)
+    monkeypatch.setattr(services, "_start_transcode_dispatcher", lambda: events.append("transcode dispatcher"))
+
+    await services.start()
+
+    assert events == ["disk refresher", "transcode dispatcher"]
+
+
+class _RecordingRefresher:
+    """Stands in for DiskRefresher: records the paths it was given, runs nothing."""
+
+    paths: list[str] = []
+
+    def __init__(self, paths: list[str]) -> None:
+        _RecordingRefresher.paths = paths
+
+    async def start(self) -> None:
+        return None
+
+    async def run(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(SimpleNamespace(), id="settings roots"),
+        pytest.param(SimpleNamespace(system_paths={"MEDIA_ROOT": "/m", "EXTRA_ROOT": "/x"}), id="injected roots"),
+    ],
+)
+async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
+    monkeypatch: pytest.MonkeyPatch, state: SimpleNamespace
+) -> None:
+    """One root list: a root the stats show is probed, and nothing else is."""
+    app = SimpleNamespace(state=state)
+    services = main_mod._BackendServices(app)  # type: ignore[arg-type]
+    monkeypatch.setattr(main_mod, "DiskRefresher", _RecordingRefresher)
+
+    await services._start_disk_refresher()
+    await services._disk_refresher_task
+
+    assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]

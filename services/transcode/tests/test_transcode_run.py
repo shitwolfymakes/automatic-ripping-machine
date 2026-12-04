@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import ssl
 from collections.abc import Awaitable, Callable, Iterator
@@ -18,6 +17,7 @@ import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
 from arm_common.schemas import HardwareCaps, MusicTags, TranscodePresetView, WSEnvelope
 from arm_transcode.heartbeat import ProgressState
+from arm_transcode.stop import EncodeStopped, StopRequest
 
 
 def _handbrake_preset(*, preset_ref: str | None, extra_args: str | None = None) -> TranscodePresetView:
@@ -57,6 +57,8 @@ class Harness:
         self.complete_kwargs: dict[str, Any] = {}
         self.size = 4242
         self.encoder_exc: BaseException | None = None
+        self.lose_claim_during_encode = False
+        self.cancel_during_encode = False
         self.register_exc: BaseException | None = None
         self.cover: tuple[bytes, str] | None = None
         self.cover_exc: BaseException | None = None
@@ -160,6 +162,10 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         cover = kwargs.get("cover_path")
         hs.cover_seen = cover.read_bytes() if cover is not None else None
         hs.calls.append(("encode", None))
+        if hs.lose_claim_during_encode:
+            hs.pump_kwargs["stop"].lose_claim()
+        if hs.cancel_during_encode:
+            hs.pump_kwargs["stop"].cancel()
         if hs.encoder_exc is not None:
             raise hs.encoder_exc
         return hs.size
@@ -210,8 +216,9 @@ async def test_success(h: Harness) -> None:
     assert h.pump_kwargs["task_id"] == "t1"
     assert h.pump_kwargs["api"] is not None
     assert h.pump_kwargs["ws"] is not None
-    assert isinstance(ek["cancel_event"], asyncio.Event)
-    assert not ek["cancel_event"].is_set()
+    assert isinstance(h.pump_kwargs["stop"], StopRequest)
+    assert ek["stop"] is h.pump_kwargs["stop"].event
+    assert not ek["stop"].is_set()
     assert ek["music_tags"] is None
     assert ek["cover_path"] is None
     # No music tags, no music job: the cover is never asked for.
@@ -299,11 +306,39 @@ async def test_no_output_path_falls_back_to_media_root(h: Harness) -> None:
 
 
 async def test_cancel_requested_reports_cancelled_and_returns_zero(h: Harness) -> None:
-    h.encoder_exc = m.CancelRequested()
+    h.cancel_during_encode = True
+    h.encoder_exc = EncodeStopped()
     assert await m.run() == 0
     assert h.fail_kwargs == [(("t1",), {"last_error": "cancelled by user"})]
     assert "complete" not in h.names()
     assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_stops_without_reporting_and_returns_zero(h: Harness) -> None:
+    h.lose_claim_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_after_the_last_progress_tick_skips_complete(h: Harness) -> None:
+    h.lose_claim_during_encode = True
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
+    assert h.names()[-1] == "close"
+
+
+async def test_claim_lost_after_a_cancel_reports_nothing(h: Harness) -> None:
+    """The Backend refuses /fail once the claim is gone, so a lost claim wins over a cancel."""
+    h.cancel_during_encode = True
+    h.lose_claim_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    assert await m.run() == 0
+    assert "fail" not in h.names()
+    assert "complete" not in h.names()
 
 
 async def test_long_error_is_clipped_and_returns_one(h: Harness) -> None:
@@ -328,7 +363,7 @@ async def test_short_error_is_passed_unchanged(h: Harness) -> None:
 async def test_cancel_handler_sets_event_only_for_task_cancel(h: Harness) -> None:
     await m.run()
     (_, handler) = h.subscriptions[0]
-    event = h.encoder_kwargs["cancel_event"]
+    event = h.encoder_kwargs["stop"]
 
     def envelope(event_type: str) -> WSEnvelope:
         return WSEnvelope(
@@ -353,16 +388,17 @@ def _cancel_envelope(event_type: str) -> WSEnvelope:
     )
 
 
-async def test_cancel_listener_sets_event_on_task_cancel() -> None:
-    event = asyncio.Event()
-    await m._cancel_listener(event)(_cancel_envelope("task.cancel"))
-    assert event.is_set()
+async def test_cancel_listener_requests_a_stop_on_task_cancel() -> None:
+    request = StopRequest()
+    await m._cancel_listener(request)(_cancel_envelope("task.cancel"))
+    assert request.event.is_set()
+    assert not request.claim_lost
 
 
 async def test_cancel_listener_ignores_other_event_types() -> None:
-    event = asyncio.Event()
-    await m._cancel_listener(event)(_cancel_envelope("something.else"))
-    assert not event.is_set()
+    request = StopRequest()
+    await m._cancel_listener(request)(_cancel_envelope("something.else"))
+    assert not request.event.is_set()
 
 
 async def test_register_failure_propagates_and_closes(h: Harness) -> None:
