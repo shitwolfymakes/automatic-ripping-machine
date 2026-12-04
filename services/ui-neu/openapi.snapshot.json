@@ -12106,7 +12106,14 @@
             "title": "Detail"
           },
           "reason": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Reason"
           }
         },
@@ -12119,7 +12126,7 @@
           "outcome"
         ],
         "title": "IdentifyAttempt",
-        "description": "One source the dispatcher tried (or skipped) during an identify call:\nwhy the automatic match missed, shown on the job's review card. A\nTypedDict, so the backend builds plain dicts that store as JSON as they\nare. `source` is a plain string (an `ExternalService` value; None for a\nwhole-dispatch entry) so an old stored row never fails to load; `detail`\nand `reason` are absent on a row that has none (`reason`: why a call\ntimed out or errored, never set on a hit or a miss)."
+        "description": "One source tried (or skipped) while identifying a disc, and how that\nlookup ended. `source` is the provider id (None for a whole-lookup\ntimeout); `step` is the lookup it belongs to; `detail` is what was searched\n(or a note); `reason` says why a call timed out or errored."
       },
       "IdentifyAttemptOutcome": {
         "type": "string",

@@ -2213,13 +2213,10 @@ export type IdentificationMode = 'required' | 'skip' | 'deferred_placeholder';
 /**
  * IdentifyAttempt
  *
- * One source the dispatcher tried (or skipped) during an identify call:
- * why the automatic match missed, shown on the job's review card. A
- * TypedDict, so the backend builds plain dicts that store as JSON as they
- * are. `source` is a plain string (an `ExternalService` value; None for a
- * whole-dispatch entry) so an old stored row never fails to load; `detail`
- * and `reason` are absent on a row that has none (`reason`: why a call
- * timed out or errored, never set on a hit or a miss).
+ * One source tried (or skipped) while identifying a disc, and how that
+ * lookup ended. `source` is the provider id (None for a whole-lookup
+ * timeout); `step` is the lookup it belongs to; `detail` is what was searched
+ * (or a note); `reason` says why a call timed out or errored.
  */
 export type IdentifyAttempt = {
     /**
@@ -2236,7 +2233,7 @@ export type IdentifyAttempt = {
     /**
      * Reason
      */
-    reason?: string;
+    reason?: string | null;
     [key: string]: unknown;
 };
 

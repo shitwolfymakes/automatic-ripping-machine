@@ -2545,3 +2545,27 @@ def test_accept_keeps_a_previously_ripped_hold_in_place(signing_key: bytes, hold
     assert body["title"] == "Iron Man"
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["previously_ripped"] == {"job_id": _PRIOR_JOB_ID}
+
+
+_STORED_GOOD_ATTEMPT = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
+
+
+@pytest.mark.parametrize(
+    ("method", "suffix", "body"),
+    [("get", "", None), ("post", "/resolve", {"title": "Blade Runner", "year": 1982})],
+)
+def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signing_key, method, suffix, body):
+    db = FakeSession()
+    stale = {**_STORED_GOOD_ATTEMPT, "outcome": "skipped", "reason": None}
+    job = _job(status=JobStatus.AWAITING_USER_ID, meta={"identify_attempts": [_STORED_GOOD_ATTEMPT, stale]})
+    db.rows["jobs"] = [job, _job("job_01JZXR7K3M5Q8N4VWA00000002")]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        listed = client.get("/api/jobs", headers=_auth(token))
+        one = getattr(client, method)(
+            f"/api/jobs/{job.id}{suffix}", headers=_auth(token), **({"json": body} if body else {})
+        )
+    assert listed.status_code == 200, listed.text
+    assert one.status_code == 200, one.text
+    row = next(j for j in listed.json() if j["id"] == job.id)
+    assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]

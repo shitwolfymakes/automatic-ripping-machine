@@ -17,7 +17,7 @@ The bag holds four kinds of content, and this module gives each a home:
   off; no countdown runs while it is set).
 - `identify_attempts` — on an automatic-match miss, each source the dispatcher
   tried and its outcome (`{source, step, kind, outcome, detail}` plus `reason`,
-  why the call failed, on an error or a safety-net timeout; at most 20);
+  why the call failed, on any timeout or error; at most 20);
   the review card says why the match missed. Dropped on a hit or a resolve.
 - `provider_raw` — everything a provider returned, keyed by provider name.
   Data for the raw viewer and future backfills, never read for behaviour.
@@ -32,7 +32,7 @@ once those rows are confirmed gone. The pending session lives in the
 from datetime import datetime
 from typing import Any, Literal, NotRequired, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
 from arm_common.enums import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas.identity import IdentityClaims
@@ -150,20 +150,28 @@ class IdentitySuggestion(BaseModel):
 
 
 class IdentifyAttempt(TypedDict):
-    """One source the dispatcher tried (or skipped) during an identify call:
-    why the automatic match missed, shown on the job's review card. A
-    TypedDict, so the backend builds plain dicts that store as JSON as they
-    are. `source` is a plain string (an `ExternalService` value; None for a
-    whole-dispatch entry) so an old stored row never fails to load; `detail`
-    and `reason` are absent on a row that has none (`reason`: why a call
-    timed out or errored, never set on a hit or a miss)."""
+    """One source tried (or skipped) while identifying a disc, and how that
+    lookup ended. `source` is the provider id (None for a whole-lookup
+    timeout); `step` is the lookup it belongs to; `detail` is what was searched
+    (or a note); `reason` says why a call timed out or errored."""
 
     source: str | None
     step: IdentifyAttemptStep
     kind: MediaType | None
     outcome: IdentifyAttemptOutcome
     detail: NotRequired[str | None]
-    reason: NotRequired[str]
+    reason: NotRequired[str | None]
+
+
+_ATTEMPT = TypeAdapter(IdentifyAttempt)
+
+
+def _is_attempt(entry: Any) -> bool:
+    try:
+        _ATTEMPT.validate_python(entry)
+    except ValidationError:
+        return False
+    return True
 
 
 class JobMetadata(BaseModel):
@@ -188,6 +196,16 @@ class JobMetadata(BaseModel):
     # attempt ended (arm_backend.metadata.dispatcher.last_attempts).
     identify_attempts: list[IdentifyAttempt] | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("identify_attempts", mode="before")
+    @classmethod
+    def _keep_valid_attempts(cls, value: Any) -> Any:
+        # Stored rows outlive the code that wrote them: an entry that no
+        # longer validates is dropped, so one bad entry never fails a read of
+        # the job (list, detail, resolve, ripper polling).
+        if not isinstance(value, list):
+            return None
+        return [a for a in value if _is_attempt(a)]
 
 
 def flag_is_set(metadata_json: dict[str, Any] | None, name: str) -> bool:

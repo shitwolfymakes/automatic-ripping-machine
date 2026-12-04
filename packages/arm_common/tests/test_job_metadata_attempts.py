@@ -1,5 +1,4 @@
 import pytest
-from pydantic import ValidationError
 
 from arm_common import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas import JobMetadata
@@ -40,7 +39,36 @@ def test_an_attempt_dumps_as_plain_json_strings():
     assert dumped["identify_attempts"] == [row]
 
 
-def test_an_unknown_outcome_is_rejected():
-    row = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "bogus"}
-    with pytest.raises(ValidationError):
-        JobMetadata.model_validate({"identify_attempts": [row]})
+GOOD = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {**GOOD, "outcome": "bogus"},
+        {**GOOD, "step": "elsewhere"},
+        {k: v for k, v in GOOD.items() if k != "kind"},
+        {k: v for k, v in GOOD.items() if k != "source"},
+        {**GOOD, "detail": 7},
+        "not a dict",
+    ],
+)
+def test_an_attempt_that_does_not_validate_is_dropped_and_the_rest_load(bad):
+    md = JobMetadata.model_validate({"identify_attempts": [GOOD, bad]})
+    assert md.identify_attempts is not None
+    assert [a["detail"] for a in md.identify_attempts] == ["HEAT"]
+
+
+def test_a_null_reason_loads():
+    md = JobMetadata.model_validate({"identify_attempts": [{**GOOD, "reason": None}]})
+    assert md.identify_attempts is not None and len(md.identify_attempts) == 1
+
+
+@pytest.mark.parametrize("value", ["junk", {"a": 1}, 5])
+def test_attempts_that_are_not_a_list_load_as_none(value):
+    assert JobMetadata.model_validate({"identify_attempts": value}).identify_attempts is None
+
+
+def test_an_empty_or_absent_list_is_kept():
+    assert JobMetadata.model_validate({"identify_attempts": []}).identify_attempts == []
+    assert JobMetadata.model_validate({}).identify_attempts is None
