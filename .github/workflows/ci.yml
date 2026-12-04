@@ -305,5 +305,6 @@ jobs:
           # Unset repo var/secret => empty values => official makemkv.com.
           build-args: |
             MAKEMKV_MIRROR_URL=${{ vars.MAKEMKV_MIRROR_URL }}
+            ARM_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
           secrets: |
             makemkv_mirror_password=${{ secrets.MAKEMKV_MIRROR_PASSWORD }}

@@ -143,6 +143,8 @@ class EnvironmentSummary(BaseModel):
 
 class SystemEnvironmentResponse(BaseModel):
     version: str
+    # The commit the backend image was built from (ARM_COMMIT build arg); None when the build recorded none.
+    commit: str | None = None
     summary: EnvironmentSummary
     groups: list[EnvGroupView]
     containers: list[ContainerView]

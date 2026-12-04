@@ -4,12 +4,13 @@
 	import SystemHealth from '$lib/components/shared/SystemHealth.svelte';
 	import FeedbackAlert from '$lib/components/shared/FeedbackAlert.svelte';
 	import EnvironmentSection from '$lib/components/settings/EnvironmentSection.svelte';
+	import TableGroup from '$lib/components/settings/TableGroup.svelte';
 	import ContainersSection from '$lib/components/settings/ContainersSection.svelte';
 	import CopyReportButton from '$lib/components/settings/CopyReportButton.svelte';
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
 	import { fetchDiagnostics } from '$lib/api/diagnostics';
 	import { ApiError } from '$lib/api/client';
-	import { buildDeploymentReport, REPORT_SHARING_NOTICE } from '$lib/settings/deployment-report';
+	import { buildDeploymentReport, REPORT_SHARING_NOTICE, shortCommit } from '$lib/settings/deployment-report';
 	import type {
 		DiagnosticsServiceView,
 		SystemDiagnosticsResponse,
@@ -44,11 +45,6 @@
 		health ??= await fetchSystemDiagnostics();
 		return buildDeploymentReport(current, health, logLevels, new Date());
 	}
-
-	function yesNo(v: boolean | null): string {
-		if (v === null) return 'unknown';
-		return v ? 'yes' : 'no';
-	}
 </script>
 
 <div class="stack stack-lg" data-page-section>
@@ -64,10 +60,26 @@
 		{/if}
 
 		{#if env}
-			<p class="settings-page-system-summary" data-testid="system-summary">
-				Version {env.version} | Host paths set: {yesNo(env.summary.host_paths_set)} | Transcode capable:
-				{yesNo(env.summary.transcode_capable)} | GPUs: {env.summary.gpus.length ? env.summary.gpus.join(', ') : 'none'}
-			</p>
+			<TableGroup name="Version" testid="system-summary">
+				<thead>
+					<tr>
+						<th class="table-header">Item</th>
+						<th class="table-header">Value</th>
+					</tr>
+				</thead>
+				<tbody>
+					<tr class="table-row">
+						<td class="table-cell">Version</td>
+						<td class="table-cell" data-testid="summary-version"><span class="mono">{env.version}</span></td>
+					</tr>
+					<tr class="table-row">
+						<td class="table-cell">Commit</td>
+						<td class="table-cell" data-testid="summary-commit">
+							<span class="mono">{shortCommit(env.commit) ?? 'not recorded'}</span>
+						</td>
+					</tr>
+				</tbody>
+			</TableGroup>
 		{:else if envError}
 			<p class="field-error" data-testid="environment-error">{envError}</p>
 		{:else if envForbidden}
@@ -87,8 +99,8 @@
 		</section>
 
 		{#if env}
-			<EnvironmentSection groups={env.groups} {logLevels} {logError} />
 			<ContainersSection containers={env.containers} />
+			<EnvironmentSection groups={env.groups} {logLevels} {logError} />
 		{:else if envError || envForbidden}
 			<!-- Log levels do not depend on the environment endpoint. -->
 			<EnvironmentSection groups={[{ name: 'Logging', vars: [] }]} {logLevels} {logError} />

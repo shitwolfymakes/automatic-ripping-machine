@@ -98,6 +98,11 @@ jobs:
         with:
           ref: ${{ needs.resolve-tag.outputs.tag }}
 
+      # The tag's commit, not the workflow's (github.sha is the default branch).
+      - name: Commit being rebuilt
+        id: commit
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
       # A stable tag cut before the Vue UI was removed still has
       # services/ui/, and its arm-ui image is that Vue build; rebuild it from
       # there so the tag keeps shipping what it was released with. Later tags
@@ -191,6 +196,7 @@ jobs:
           # Optional MakeMKV mirror (ripper build; ignored by the others).
           build-args: |
             MAKEMKV_MIRROR_URL=${{ vars.MAKEMKV_MIRROR_URL }}
+            ARM_COMMIT=${{ steps.commit.outputs.sha }}
           secrets: |
             makemkv_mirror_password=${{ secrets.MAKEMKV_MIRROR_PASSWORD }}
 
