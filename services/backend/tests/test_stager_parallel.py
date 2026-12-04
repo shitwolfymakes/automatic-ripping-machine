@@ -192,6 +192,45 @@ async def test_a_stall_cancels_only_its_own_copy(
     assert stalled == ["stuck"]
 
 
+async def test_a_stage_is_not_claimed_again_while_its_given_up_thread_runs(
+    env: Env, limit: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A copy given up on after a stall may still write to (or rename) the temp file a new claim would
+    resume, so its stage waits until that thread returns."""
+    monkeypatch.setattr(stager, "PROGRESS_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(stager, "IDLE_POLL_SECONDS", 0.02)
+    env.settings.ARM_STAGE_STALL_SECONDS = 0.2  # type: ignore[assignment]
+    env.settings.ARM_STAGE_MAX_ATTEMPTS = 3
+    limit[0] = 2
+    unblock = threading.Event()
+    calls: list[int] = []
+
+    def place(plan: _Plan, cancel: CancelFlag, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
+        calls.append(plan.attempts)
+        if len(calls) == 1:
+            unblock.wait(10)  # stuck in a syscall on a dead mount: the cancel flag is never read
+        return PlaceResult(size=plan.stamp.size, linked=False)
+
+    monkeypatch.setattr(stager, "place_staged", place)
+    ids = await _seed(env, JOB, ["stuck"])
+    worker = TrackStager(env.settings, env.hub, env.factory)  # type: ignore[arg-type]
+    task = asyncio.ensure_future(worker.run())
+    try:
+        await _until(lambda: calls == [1] and ids["stuck"] not in worker._runs)
+        worker.wake()
+        await _settle_briefly()
+        assert calls == [1]
+        assert await _status(env, ids["stuck"]) == StageStatus.PENDING
+
+        unblock.set()
+        await _until(_staged(env, ids["stuck"]))
+        assert calls == [1, 2]
+    finally:
+        unblock.set()
+        await asyncio.wait_for(worker.stop(), 10)
+        await asyncio.wait_for(task, 10)
+
+
 async def test_lowering_the_limit_lets_running_copies_finish(
     env: Env, copies: Copies, limit: list[int], worker: TrackStager
 ) -> None:

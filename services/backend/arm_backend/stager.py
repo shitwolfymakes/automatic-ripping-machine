@@ -20,7 +20,7 @@ import logging
 import threading
 import time
 from collections import deque
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -139,13 +139,18 @@ def stage_claim_order() -> list[ColumnElement[Any]]:
     ]
 
 
-async def claim_next_stage(db: AsyncSession, hub: WSHub) -> str | None:
-    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping; commits. Returns its id, or None."""
+async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = ()) -> str | None:
+    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping and whose id is
+    not in `exclude`; commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
             .join(Track, col(Track.id) == col(TrackStage.track_id))
-            .where(col(TrackStage.status) == StageStatus.PENDING, col(Track.status) == TrackStatus.DONE)
+            .where(
+                col(TrackStage.status) == StageStatus.PENDING,
+                col(Track.status) == TrackStatus.DONE,
+                col(TrackStage.id).not_in(list(exclude)),
+            )
             .order_by(*stage_claim_order())
             .limit(1)
             .with_for_update(skip_locked=True, of=TrackStage)
@@ -403,6 +408,8 @@ class _StageRun:
         # Known once the row is read; `job_cancelled` means the job went away (delete or abandon).
         self.job_id: str | None = None
         self.job_cancelled = False
+        # The placement of a copy thread this run gave up on after a stall, until that thread returns.
+        self.left_behind: asyncio.Future[PlaceResult] | None = None
         self.finished = asyncio.Event()
         self._db_factory = db_factory
 
@@ -487,6 +494,7 @@ class _StageRun:
             result: PlaceResult = placement.result()
             return result
         logger.warning("stage_id=%s copy thread is not returning after a stall; leaving it behind", self.stage_id)
+        self.left_behind = placement
         raise CopyCancelled(str(self.plan.source))
 
     async def _place(self) -> None:
@@ -657,6 +665,9 @@ class TrackStager:
         self._tasks: set[asyncio.Task[None]] = set()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
+        # Stages whose copy thread was given up on after a stall and has not returned yet. That thread may
+        # still write to, or rename, the temp file a new claim would resume, so they are not claimed.
+        self._left_behind: set[str] = set()
 
     def wake(self) -> None:
         """New work may be waiting."""
@@ -728,8 +739,22 @@ class TrackStager:
             logger.exception("stage run failed stage_id=%s", run.stage_id)
             self._unsettled.add(run.stage_id)
         finally:
+            self._hold_while_left_behind(run)
             self._runs.pop(run.stage_id, None)
             self.wake()
+
+    def _hold_while_left_behind(self, run: _StageRun) -> None:
+        """Keep the stage out of the claim until the copy thread its run gave up on returns."""
+        thread = run.left_behind
+        if thread is None:
+            return
+        self._left_behind.add(run.stage_id)
+
+        def returned(_placement: asyncio.Future[PlaceResult]) -> None:
+            self._left_behind.discard(run.stage_id)
+            self.wake()
+
+        thread.add_done_callback(returned)
 
     async def _requeue_unsettled(self) -> None:
         """Put stages whose run failed to record an outcome back in the queue (or fail them once their
@@ -778,7 +803,7 @@ class TrackStager:
 
     async def _claim(self) -> str | None:
         async with self._db_factory() as db:
-            return await claim_next_stage(db, self._hub)
+            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind))
 
 
 # The stager the running backend uses, so a fan-out can wake it (see `set_active_stager`).
