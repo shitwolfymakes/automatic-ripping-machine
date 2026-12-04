@@ -4320,7 +4320,7 @@
           "transcodes"
         ],
         "summary": "Stop Transcode",
-        "description": "Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED.",
+        "description": "Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED.\n\nThe row is locked first, so a transcoder's /complete that commits DONE meanwhile is either seen (the stop is\nrefused) or refused itself (it finds the row CANCELLED); neither overwrites the other.",
         "operationId": "stop_transcode_api_transcodes__task_id__stop_post",
         "security": [
           {
