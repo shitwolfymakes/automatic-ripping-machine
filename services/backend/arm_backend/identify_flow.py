@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 from typing import Any
@@ -160,8 +161,32 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
 }
 
 
+_PROBE_LIMIT_SECONDS = re.compile(r"exceeded (\d+(?:\.\d+)?)s")
+
+
+def _count(n: int, unit: str) -> str:
+    """Pure: `1 minute`, `2 minutes`."""
+    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
+
+
+def _spoken_limit(seconds: float) -> str:
+    """Pure: a limit in seconds as words: `20 seconds`, `1 minute`, `1 minute 30 seconds`, `25 minutes`."""
+    minutes, secs = divmod(round(seconds), 60)
+    parts = ([_count(minutes, "minute")] if minutes else []) + ([_count(secs, "second")] if secs or not minutes else [])
+    return " ".join(parts)
+
+
+def _probe_timeout_text(failure: ScanFailure) -> str:
+    """Pure: the probe time-limit sentence, naming the limit when the detail carries it in seconds."""
+    match = _PROBE_LIMIT_SECONDS.search(failure.detail)
+    limit = f"longer than {_spoken_limit(float(match.group(1)))}" if match else "too long"
+    return f"Reading the disc took {limit}; ARM stopped. Eject, check the disc and insert it again."
+
+
 def _failure_text(failure: ScanFailure) -> str:
     """Pure: the sentence that tells the operator why the scan failed and what to try."""
+    if failure.reason is ScanFailureReason.PROBE_TIMEOUT:
+        return _probe_timeout_text(failure)
     return _FAILURE_TEXT[failure.reason]
 
 
