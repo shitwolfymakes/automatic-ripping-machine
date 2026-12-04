@@ -26,8 +26,9 @@ _DEVICE_CGROUP_RULES = ["b 11:* rmw", "c 21:* rmw"]  # sr* block + sg* char majo
 _HOST_DISK_MOUNT = "/host-disk"
 # One named volume shared by every ripper (optical and virtual) for MakeMKV's
 # ~/.MakeMKV: downloaded keys, the SDF cache and settings.conf survive a
-# recreated container. Docker creates it on the first `containers.run`. Named
-# with the stack's compose project prefix, like its armv3_arm-data volume.
+# recreated container. The compose file declares it as arm-makemkv, so compose
+# creates it (and `down --volumes` removes it); this name is that one with the
+# stack's compose project prefix, like its armv3_arm-data volume.
 MAKEMKV_VOLUME = "armv3_arm-makemkv"
 _MAKEMKV_DIR = "/home/arm/.MakeMKV"
 # Optical-only env: a virtual (ISO) ripper has no device, no /dev/disk and no cdrom group.
