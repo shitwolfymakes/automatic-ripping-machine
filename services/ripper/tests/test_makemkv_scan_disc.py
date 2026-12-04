@@ -10,10 +10,11 @@ os.environ.setdefault("ARM_BACKEND_URL", "https://backend.invalid")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 
 import asyncio  # noqa: E402
+from pathlib import Path  # noqa: E402
 from typing import Any  # noqa: E402
 
 import pytest  # noqa: E402
-from arm_common.enums import DiscType  # noqa: E402
+from arm_common.enums import DiscType, ScanFailureReason  # noqa: E402
 from arm_common.schemas import DiscFingerprintInput  # noqa: E402
 
 import arm_ripper.scan.makemkv as makemkv_mod  # noqa: E402
@@ -21,7 +22,6 @@ from arm_ripper.scan.disc_probe import DiscProbe  # noqa: E402
 from arm_ripper.scan.makemkv import (
     MakemkvScanFailed,
     ScanError,
-    ScanFailureReason,
     _fingerprints,
     scan_disc,
 )  # noqa: E402
@@ -303,7 +303,11 @@ async def test_failure_carries_cinfo_disc_type_without_sniffing(monkeypatch: pyt
     assert excinfo.value.disc_type is DiscType.BLURAY
 
 
-async def test_failure_without_cinfo_sniffs_the_device_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_failure_without_cinfo_sniffs_an_iso_image_layout(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    iso = tmp_path / "movie.iso"
+    iso.write_bytes(b"\0")
     seen: list[str] = []
 
     def _sniff(path: str) -> DiscType | None:
@@ -314,10 +318,23 @@ async def test_failure_without_cinfo_sniffs_the_device_layout(monkeypatch: pytes
     _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
 
     with pytest.raises(MakemkvScanFailed) as excinfo:
-        await scan_disc("/dev/sr0", 120)
+        await scan_disc(str(iso), 120)
 
     assert excinfo.value.disc_type is DiscType.BLURAY
-    assert seen == ["/dev/sr0"]
+    assert seen == [str(iso)]
+
+
+async def test_failure_without_cinfo_never_sniffs_a_device_node(monkeypatch: pytest.MonkeyPatch) -> None:
+    def _boom(_path: str) -> DiscType | None:
+        raise AssertionError("sniff must not read a physical disc")
+
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", _boom)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:3303,0,1,"key unknown"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.disc_type is None
 
 
 async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -328,3 +345,40 @@ async def test_failure_with_no_cinfo_and_no_layout_has_no_disc_type(monkeypatch:
         await scan_disc("/dev/sr0", 120)
 
     assert excinfo.value.disc_type is None
+
+
+_MEDIUM_ERROR = (
+    b"MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR:L-EC UNCORRECTABLE ERROR' occurred while reading "
+    b'\'/dev/sr0\' at offset \'1234\'","fmt","a","/dev/sr0","1234"\n'
+)
+
+
+@pytest.mark.parametrize("tail", [b"TCOUNT:0\n", b""])
+async def test_medium_errors_with_no_titles_are_a_drive_read_error(
+    monkeypatch: pytest.MonkeyPatch, tail: bytes
+) -> None:
+    """The drive's read errors fail the scan with their own reason even when makemkvcon prints TCOUNT:0 or exits 0."""
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    _spawn(monkeypatch, _Proc(_Stream(_MEDIUM_ERROR + tail), returncode=0))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert any("MEDIUM ERROR" in line for line in excinfo.value.tail)
+
+
+async def test_a_plain_tcount_zero_is_still_not_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    _run_ok(monkeypatch, b"TCOUNT:0\n", DiscProbe(crc64=None))
+
+    assert (await scan_disc("/dev/sr0", 120)).titles == []
+
+
+async def test_a_medium_error_text_under_another_code_is_a_drive_read_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(makemkv_mod, "sniff_video_image", lambda _p: None)
+    _spawn(monkeypatch, _Proc(_Stream(b'MSG:1005,0,1,"Scsi error - MEDIUM ERROR"\nTCOUNT:0\n')))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_disc("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
