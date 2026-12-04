@@ -138,7 +138,7 @@ async def test_reset_requeues_an_intact_done_track_on_a_rip_that_reads_the_whole
     done.size_bytes = 16
     db.rows["tracks"] = [done]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 1
     assert done.status == TrackStatus.QUEUED
