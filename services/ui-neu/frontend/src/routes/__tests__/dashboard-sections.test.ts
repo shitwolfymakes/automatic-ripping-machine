@@ -611,6 +611,14 @@ describe('Dashboard sections', () => {
 			expect(screen.getByText("New discs won't start ripping while paused.")).toBeInTheDocument();
 		});
 
+		it('names the hold in the pause banner while paused with Review first on', async () => {
+			setDashboard(dash({ ripping_enabled: false, hold_for_review: true }));
+			await renderPage();
+			await waitFor(() => expect(screen.getByText('Hold for review')).toBeInTheDocument());
+			expect(screen.getByText('New discs wait for your review before they start ripping.')).toBeInTheDocument();
+			expect(screen.queryByText('Ripping Paused')).toBeNull();
+		});
+
 		it('hides the pause banner while ripping is enabled', async () => {
 			await renderPage();
 			await waitFor(() => expect(screen.getByText('1 job')).toBeInTheDocument());
