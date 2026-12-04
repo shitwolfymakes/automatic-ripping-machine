@@ -18,13 +18,12 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
 from arm_backend.external_http import LookupError as MetaLookupError
-from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.metadata.sources import build_online_sources
 from arm_backend.routers import metadata as metadata_router
 from arm_common import Config, ExternalService, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
+from tests._services import make_dispatcher, online_sources
 
 
 @pytest.fixture
@@ -44,7 +43,7 @@ def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     # The routes read the registry off the dispatcher, so one wiring line
     # serves both and they cannot disagree about order or enablement.
     app.state.external_http = build_service_http(app.state.http)
-    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http)
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http)
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -707,7 +706,7 @@ def test_search_provider_literal_matches_registry() -> None:
 
     from arm_backend.metadata.source_selection import known_source_ids
 
-    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
+    reg = online_sources(httpx.AsyncClient())
     assert set(get_args(metadata_router.SearchProvider)) == set(known_source_ids("movie", reg)) | set(
         known_source_ids("tv", reg)
     )
@@ -719,7 +718,7 @@ def test_key_check_map_matches_registry_requires_key() -> None:
     Keys tab checks the same key the source reads."""
     from arm_backend.routers.config import _KEY_ATTR
 
-    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
+    reg = online_sources(httpx.AsyncClient())
     for sid, source in reg.items():
         if source.requires_key is not None:
             assert _KEY_ATTR[sid] == source.requires_key, sid
@@ -1100,9 +1099,9 @@ def test_search_provider_without_candidate_search_returns_400(signing_key: bytes
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
-    app.state.dispatcher = MetadataDispatcher(
+    app.state.dispatcher = make_dispatcher(
         app.state.http,
-        app.state.external_http,
+        services=app.state.external_http,
         sources={"tmdb": _NoCapabilitySource("tmdb", frozenset({"movie", "tv"}))},
     )
     with TestClient(app) as c:
@@ -1119,7 +1118,7 @@ def test_music_search_without_a_release_search_returns_400(signing_key: bytes, r
     _seed(db)
     app, token = _make_app(signing_key, db)
     sources = {"musicbrainz": _NoCapabilitySource("musicbrainz", frozenset({"music"}))} if registered else {}
-    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http, sources=sources)
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http, sources=sources)
     with TestClient(app) as c:
         r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
     assert r.status_code == 400

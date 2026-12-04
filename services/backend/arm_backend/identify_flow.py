@@ -17,7 +17,7 @@ from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
 from arm_backend.external_http import call_deadline
-from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS, IdentifyAttempt
+from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -72,6 +72,7 @@ from arm_common.schemas import (
     ScanFailure,
     flag_is_set,
     with_flags,
+    IdentifyAttempt,
     IdentifyRequest,
     ScanResult,
 )

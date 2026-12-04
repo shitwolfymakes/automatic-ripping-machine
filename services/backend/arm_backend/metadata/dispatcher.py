@@ -4,19 +4,25 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import NotRequired, TypedDict
 
 import httpx
 
 from arm_backend.identity.sources.registry import hint_sources_setting
-from arm_backend.external_http import DEFAULT_TIMEOUT_S, ExternalHttp, LookupError, LookupTimeout, call_deadline
+from arm_backend.external_http import (
+    DEFAULT_TIMEOUT_S,
+    ExternalHttp,
+    LookupError,
+    LookupMiss,
+    LookupTimeout,
+    call_deadline,
+)
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
-from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
+from arm_backend.metadata.sources import Kind, OnlineSource, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.volume_label import RELEASE_YEAR, normalize_volume_label
 from arm_common import Config, DiscType, ExternalService, IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
-from arm_common.schemas import ScanResult
+from arm_common.schemas import IdentifyAttempt, ScanResult
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
 
@@ -31,17 +37,6 @@ DISPATCH_TIMEOUT_SECONDS = 25.0
 # A release year at the end of a disc-hint title (`THE_OFFICE_2005_S1_D2` ->
 # "the office 2005"), capped as RELEASE_YEAR is.
 _HINT_YEAR_SUFFIX_RE = re.compile(rf"\s*\(?{RELEASE_YEAR}\)?$")
-
-
-# One entry per source the dispatcher tried (or skipped) during an identify
-# call: why the automatic match missed, shown on the job's review card.
-class IdentifyAttempt(TypedDict):
-    source: str | None
-    step: IdentifyAttemptStep
-    kind: MediaType | None
-    outcome: IdentifyAttemptOutcome
-    detail: str | None
-    reason: NotRequired[str]
 
 
 @dataclass
@@ -118,14 +113,11 @@ class MetadataDispatcher:
         self,
         http: httpx.AsyncClient,
         services: dict[ExternalService, ExternalHttp],
-        *,
-        sources: Mapping[str, OnlineSource] | None = None,
+        sources: Mapping[str, OnlineSource],
     ) -> None:
         self._http = http
         self._services = services
-        self._sources: dict[str, OnlineSource] = (
-            dict(sources) if sources is not None else build_online_sources(services)
-        )
+        self._sources: dict[str, OnlineSource] = dict(sources)
 
     @property
     def last_attempts(self) -> list[IdentifyAttempt]:
@@ -441,12 +433,15 @@ def _answer_outcome(result: MetadataResult | None, detail: str | None) -> tuple[
 
 def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[IdentifyAttemptOutcome, str | None, str | None]:
     """(outcome, detail, reason) for a provider's LookupError. A provider that
-    searched and found nothing that fits (`LookupNoMatch`) is a miss (an
-    answer, not a fault, and its message is the detail); a timeout
-    (including running out of call budget) is a timeout; anything else is an
-    error. Both carry the message as the reason."""
+    searched and found nothing (`LookupMiss`: no results, not found, no
+    layout match) is a miss, an answer rather than a fault, with no reason;
+    `LookupNoMatch` carries its own message as the detail, any other miss the
+    call's detail. A timeout (including running out of call budget) is a
+    timeout and anything else an error; both carry the message as the reason."""
     if isinstance(e, LookupNoMatch):
         return IdentifyAttemptOutcome.MISS, str(e), None
+    if isinstance(e, LookupMiss):
+        return IdentifyAttemptOutcome.MISS, detail, None
     if isinstance(e, LookupTimeout):
         return IdentifyAttemptOutcome.TIMEOUT, detail, str(e)
     return IdentifyAttemptOutcome.ERROR, detail, str(e)

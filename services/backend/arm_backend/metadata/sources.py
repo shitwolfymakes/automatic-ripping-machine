@@ -2,8 +2,9 @@
 
 An adapter knows which client method implements which capability and which
 Config key it needs. It reads the key off `cfg` on every call, so a key saved
-after boot is used on the next lookup (TVDB, whose client holds a login token,
-keeps one client per key and replaces it when the key changes). Order and
+after boot is used on the next lookup (TVDB's login token lives in the shared
+`TvdbSession` for the current key, so its adapter builds a cheap client per
+call like the others). Order and
 enablement are not decided here: `metadata.source_selection.sources_for` does
 that."""
 
@@ -21,6 +22,7 @@ from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.tvdb import TVDBClient
+from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.metadata.tvmaze import TVMazeClient
 
 Kind = Literal["movie", "tv"]
@@ -166,22 +168,16 @@ class TvdbSource(_Adapter):
     media_types = frozenset({"tv"})
     requires_key: str | None = "tvdb_api_key"
 
-    def __init__(self, services: dict[ExternalService, ExternalHttp]) -> None:
+    def __init__(self, services: dict[ExternalService, ExternalHttp], sessions: TvdbSessions) -> None:
         super().__init__(services)
-        self._cached: TVDBClient | None = None
-        self._cached_key: str | None = None
+        self._sessions = sessions
 
     def _client(self, cfg: Config | None) -> TVDBClient:
-        """One client per key, reused. TVDB v4 authenticates with a login
-        handshake and caches the bearer token on the client, so building a
-        fresh one per call (as every other adapter does, their keys riding on
-        each request) cost a POST /login before every search and lookup. A key
-        saved after boot replaces the cached client on the next call."""
-        key = self._key(cfg)
-        if self._cached is None or self._cached_key != key:
-            self._cached = TVDBClient(key, self._service)
-            self._cached_key = key
-        return self._cached
+        """A client over the shared TVDB session for the configured key: the
+        login and its token live in the session (shared with the episode
+        provider), so a fresh client per call costs no extra POST /login. A key
+        saved after boot gets a new session on the next call."""
+        return TVDBClient(self._sessions.for_key(self._key(cfg)))
 
     async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         if kind != "tv":
@@ -247,13 +243,16 @@ class ArmServerSource(_Adapter):
         return await ArmServerClient(self._service).lookup_by_crc64(value)
 
 
-def build_online_sources(services: dict[ExternalService, ExternalHttp]) -> dict[str, OnlineSource]:
-    """Every online source, keyed by id, over the per-service handlers."""
+def build_online_sources(
+    services: dict[ExternalService, ExternalHttp], tvdb_sessions: TvdbSessions
+) -> dict[str, OnlineSource]:
+    """Every online source, keyed by id, over the per-service handlers and the
+    shared TVDB session holder."""
     sources: list[OnlineSource] = [
         TmdbSource(services),
         OmdbSource(services),
         TvmazeSource(services),
-        TvdbSource(services),
+        TvdbSource(services, tvdb_sessions),
         MusicBrainzSource(services),
         ArmServerSource(services),
     ]

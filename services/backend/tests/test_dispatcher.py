@@ -8,9 +8,9 @@ import httpx
 import pytest
 import respx
 
+from tests._services import make_dispatcher
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
-from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent, build_service_http
+from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent
 from arm_backend.metadata.volume_label import normalize_volume_label, release_year_pattern
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
@@ -153,7 +153,7 @@ async def test_dispatcher_dvd_tmdb_movie_hit():
         return_value=httpx.Response(200, json={"results": [{"title": "The Matrix", "release_date": "1999-03-31"}]})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="THE_MATRIX_1999")
         result = await dispatcher.identify(scan, _config())
     assert result is not None
@@ -172,7 +172,7 @@ async def test_dispatcher_falls_back_through_providers():
         )
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="OBSCURE_TITLE")
         result = await dispatcher.identify(scan, _config())
     assert result is not None
@@ -187,7 +187,7 @@ async def test_dispatcher_all_miss_returns_none():
         return_value=httpx.Response(200, json={"Response": "False", "Error": "no"})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="NOPE")
         result = await dispatcher.identify(scan, _config(episode_sources=["tmdb"]))
     assert result is None
@@ -202,7 +202,7 @@ async def test_dispatcher_cd_with_an_html_reply_from_musicbrainz_is_a_miss_not_a
         return_value=httpx.Response(200, text="<html>Proxy error</html>")
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc123")
         result = await dispatcher.identify(scan, _config())
     assert result is None
@@ -215,7 +215,7 @@ async def test_dispatcher_html_reply_from_one_provider_does_not_stop_the_walk():
     respx.get("https://api.themoviedb.org/3/search/tv").mock(return_value=httpx.Response(200, json={"results": []}))
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(200, text="<html>captive portal</html>"))
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="OBSCURE_TITLE")
         result = await dispatcher.identify(scan, _config(episode_sources=["tmdb"]))
     assert result is None
@@ -224,7 +224,7 @@ async def test_dispatcher_html_reply_from_one_provider_does_not_stop_the_walk():
 
 async def test_dispatcher_data_short_circuits():
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DATA, volume_label="WHATEVER")
         result = await dispatcher.identify(scan, _config())
     assert result is None
@@ -232,7 +232,7 @@ async def test_dispatcher_data_short_circuits():
 
 async def test_dispatcher_unknown_short_circuits():
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.UNKNOWN)
         result = await dispatcher.identify(scan, _config())
     assert result is None
@@ -244,7 +244,7 @@ async def test_dispatcher_cd_uses_only_musicbrainz():
         return_value=httpx.Response(200, json={"releases": [{"title": "Album", "date": "1990-05-01"}]})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="some-disc")
         result = await dispatcher.identify(scan, _config())
     assert result is not None
@@ -253,7 +253,7 @@ async def test_dispatcher_cd_uses_only_musicbrainz():
 
 async def test_dispatcher_cd_without_disc_id_misses():
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.CD)
         result = await dispatcher.identify(scan, _config())
     assert result is None
@@ -272,7 +272,7 @@ async def test_omdb_config_key_used_by_dispatcher():
     )
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="OBSCURE")
         result = await dispatcher.identify(scan, _config(omdb_api_key="from-config"))
     assert result is not None
@@ -304,7 +304,7 @@ async def test_identify_tries_title_hint_before_volume_label(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="WW_S3D2")
         # TVmaze is keyless and in the default TV list; pin the TV walk to TMDb so this test stays about TMDb ordering and never reaches the network.
         result = await dispatcher.identify(
@@ -340,7 +340,7 @@ async def test_identify_falls_back_to_label_when_hint_misses(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="WW_S3D2")
         result = await dispatcher.identify(
             scan, _config(omdb_api_key=None, episode_sources=["tmdb"]), title_hint="wrong hint"
@@ -373,7 +373,7 @@ async def test_identify_dedupes_hint_equal_to_label(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="ARRIVAL")
         result = await dispatcher.identify(
             scan, _config(omdb_api_key=None, episode_sources=["tmdb"]), title_hint="arrival"
@@ -407,7 +407,7 @@ async def test_identify_hint_is_tv_searches_tv_before_movie(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="LOST_S2D3")
         result = await dispatcher.identify(scan, _config(), title_hint="lost", title_hint_is_tv=True)
     assert result is not None and result.title == "Lost"
@@ -436,7 +436,7 @@ async def test_identify_hint_not_tv_keeps_movie_first_order(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="ARRIVAL")
         result = await dispatcher.identify(scan, _config(), title_hint="arrival", title_hint_is_tv=False)
     assert result is not None and result.title == "Arrival"
@@ -467,7 +467,7 @@ async def test_identify_tv_first_falls_back_to_movie_when_tv_misses(monkeypatch)
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="TRON")
         result = await dispatcher.identify(
             scan, _config(episode_sources=["tmdb"]), title_hint="tron", title_hint_is_tv=True
@@ -492,7 +492,7 @@ async def test_identify_hint_is_tv_tvmaze_miss_then_movie_walk():
         )
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="LOST_S2D3")
         result = await dispatcher.identify(scan, _config(tmdb_api_key=None), title_hint="lost", title_hint_is_tv=True)
     assert result is not None and result.title == "Lost" and result.kind == "movie"
@@ -511,7 +511,7 @@ async def test_keyless_install_identifies_tv_through_tvmaze():
         return_value=httpx.Response(200, json={})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="LOST_S2D3")
         result = await dispatcher.identify(scan, _config(tmdb_api_key=None, omdb_api_key=None), prefer_tv=True)
     assert result is not None and result.provider == "tvmaze" and result.title == "Lost"
@@ -525,7 +525,7 @@ async def test_keyless_install_does_not_take_a_far_tvmaze_match():
         return_value=httpx.Response(200, json={"id": 4607, "name": "Lost", "premiered": "2004-09-22"})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="BLADE_RUNNER_1982")
         result = await dispatcher.identify(scan, _config(tmdb_api_key=None, omdb_api_key=None), prefer_tv=True)
     assert result is None
@@ -544,7 +544,7 @@ async def test_identify_hint_is_tv_tmdb_tv_miss_then_movie_walk():
         )
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="LOST_S2D3")
         result = await dispatcher.identify(
             scan, _config(episode_sources=["tmdb"]), title_hint="lost", title_hint_is_tv=True
@@ -565,7 +565,7 @@ async def test_identify_hint_not_tv_uses_omdb_movie_when_no_tmdb_key():
         )
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="ARRIVAL")
         result = await dispatcher.identify(
             scan, _config(tmdb_api_key=None), title_hint="arrival", title_hint_is_tv=False
@@ -595,7 +595,7 @@ async def test_identify_hint_candidate_reuses_label_year(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="ALIEN_1979")
         result = await dispatcher.identify(
             scan, _config(omdb_api_key=None, episode_sources=["tmdb"]), title_hint="alien"
@@ -628,7 +628,7 @@ async def test_identify_retries_hint_without_trailing_year(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="THE_OFFICE_2005_S1_D2")
         result = await dispatcher.identify(
             scan,
@@ -660,7 +660,7 @@ async def test_identify_keeps_a_hint_that_is_only_a_year(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="1917_D1")
         result = await dispatcher.identify(
             scan, _config(omdb_api_key=None, episode_sources=["tmdb"]), title_hint="1917"
@@ -697,7 +697,7 @@ async def test_identify_from_imdb_walks_the_ranked_sources():
         "omdb": _source("omdb", None, MetadataResult(title="Round Midnight", year=1986, kind="movie")),
     }
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         hit = await dispatcher.identify_from_imdb("tt0090557", _config(movie_sources=["tmdb", "omdb"]))
         assert hit is not None and hit.title == "Round Midnight" and hit.provider == "omdb"
         assert hit.payload["imdb_id"] == "tt0090557"
@@ -731,7 +731,7 @@ async def test_identify_from_imdb_falls_through_a_miss_to_the_next_source():
 
     reg = {"tmdb": _source("tmdb", None), "omdb": _source("omdb", MetadataResult(title="T", year=None, kind="movie"))}
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         hit = await dispatcher.identify_from_imdb("tt1", _config(movie_sources=["tmdb", "omdb"]))
     assert hit is not None and hit.provider == "omdb"
     # The trailing tmdb call is fill_external_ids asking TMDb for the omdb hit's TMDb id.
@@ -756,7 +756,7 @@ async def test_identify_from_imdb_uses_the_kind_list():
             return MetadataResult(title="Lost", year=2004, kind="tv")
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"omdb": Omdb()})
+        dispatcher = make_dispatcher(client, sources={"omdb": Omdb()})
         cfg = _config(movie_sources=[], episode_sources=["tmdb", "tvmaze"])
         # OMDb is not in the TV list: no TV source offers the lookup.
         assert await dispatcher.identify_from_imdb("tt0411008", cfg, kind="tv") is None
@@ -785,7 +785,7 @@ async def test_label_candidate_skipped_when_the_label_hint_is_ignored():
             return None
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"tmdb": Tmdb()})
+        dispatcher = make_dispatcher(client, sources={"tmdb": Tmdb()})
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT_1995")
         cfg = _config(disc_hint_sources=["bd_title"], movie_sources=["tmdb"], episode_sources=["tmdb"])
         assert await dispatcher.identify(scan, cfg) is None
@@ -811,7 +811,7 @@ async def test_label_candidate_searched_when_the_label_hint_is_enabled():
             return None
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"tmdb": Tmdb()})
+        dispatcher = make_dispatcher(client, sources={"tmdb": Tmdb()})
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT_1995")
         cfg = _config(disc_hint_sources=["bd_title", "label"], movie_sources=["tmdb"], episode_sources=["tmdb"])
         assert await dispatcher.identify(scan, cfg) is None
@@ -832,7 +832,7 @@ async def test_omdb_skipped_when_config_key_empty():
     )
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="OBSCURE")
         result = await dispatcher.identify(scan, _config(omdb_api_key=None, episode_sources=["tmdb"]))
     assert result is None
@@ -846,7 +846,7 @@ async def test_call_stamps_the_source_id_as_provider() -> None:
     provider_raw key on it, overwriting anything the client set."""
     from arm_backend.metadata.base import MetadataResult
 
-    dispatcher = MetadataDispatcher(_c := httpx.AsyncClient(), build_service_http(_c))
+    dispatcher = make_dispatcher(httpx.AsyncClient())
 
     async def _hit() -> MetadataResult:
         return MetadataResult(title="X", year=None, kind="movie", payload={}, provider="spoofed")
@@ -892,7 +892,7 @@ async def test_identify_prefer_tv_searches_tv_first_for_every_candidate(monkeypa
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     monkeypatch.setattr(dispatcher_mod, "TMDBClient", FakeTMDB)  # the id enrichment in fill_external_ids
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="KOLCHAK_NIGHT_STALKER")
         result = await dispatcher.identify(
             scan,
@@ -940,9 +940,7 @@ async def test_two_candidates_walk_kind_major_per_candidate(monkeypatch):
     monkeypatch.setattr(sources_mod, "OMDBClient", FakeOMDB)
     async with httpx.AsyncClient() as client:
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="BETA")
-        result = await MetadataDispatcher(client, build_service_http(client)).identify(
-            scan, _config(episode_sources=["tmdb"]), title_hint="alpha"
-        )
+        result = await make_dispatcher(client).identify(scan, _config(episode_sources=["tmdb"]), title_hint="alpha")
     assert calls == [
         "tmdb:movie:alpha", "omdb:movie:alpha", "tmdb:tv:alpha",
         "tmdb:movie:BETA", "omdb:movie:BETA", "tmdb:tv:BETA",
@@ -971,7 +969,7 @@ async def test_identify_prefer_tv_omdb_only_asks_tvmaze_then_movie(monkeypatch):
         return_value=httpx.Response(404, json={})
     )
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="SHOW_DISC_1")
         result = await dispatcher.identify(scan, _config(tmdb_api_key=None, omdb_api_key="k"), prefer_tv=True)
     assert result is None
@@ -981,7 +979,7 @@ async def test_identify_prefer_tv_omdb_only_asks_tvmaze_then_movie(monkeypatch):
 
 async def test_identify_prefer_tv_with_no_provider_finds_nothing(monkeypatch):
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="SHOW_DISC_1")
         assert (
             await dispatcher.identify(
@@ -1003,7 +1001,7 @@ async def test_identify_enriches_the_tmdb_tv_hit_with_imdb_and_tvdb():
     )
     async with httpx.AsyncClient() as client:
         scan = ScanResult(disc_type=DiscType.BLURAY, volume_label="KOLCHAK")
-        hit = await MetadataDispatcher(client, build_service_http(client)).identify(
+        hit = await make_dispatcher(client).identify(
             scan, _config(omdb_api_key=None), title_hint="kolchak", title_hint_is_tv=True
         )
     assert hit is not None and hit.provider == "tmdb"
@@ -1020,7 +1018,7 @@ async def test_identify_keeps_the_hit_when_enrichment_fails():
     respx.get("https://api.themoviedb.org/3/movie/603/external_ids").mock(return_value=httpx.Response(500))
     async with httpx.AsyncClient() as client:
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="THE_MATRIX_1999")
-        hit = await MetadataDispatcher(client, build_service_http(client)).identify(scan, _config())
+        hit = await make_dispatcher(client).identify(scan, _config())
     assert hit is not None and hit.title == "The Matrix" and "tvdb_id" not in hit.payload
 
 
@@ -1039,7 +1037,7 @@ async def test_identify_from_imdb_keeps_the_known_imdb_and_adds_tvdb():
         return_value=httpx.Response(200, json={"imdb_id": "tt0071003", "tvdb_id": 77170})
     )
     async with httpx.AsyncClient() as client:
-        hit = await MetadataDispatcher(client, build_service_http(client)).identify_from_imdb("tt0071003", _config())
+        hit = await make_dispatcher(client).identify_from_imdb("tt0071003", _config())
     assert hit is not None and hit.kind == "tv"
     assert (hit.payload["imdb_id"], hit.payload["tvdb_id"]) == ("tt0071003", "77170")
 
@@ -1048,7 +1046,7 @@ async def test_fill_external_ids_skips_non_tmdb_keyless_and_idless_hits():
     from arm_backend.metadata.base import MetadataResult
 
     async with httpx.AsyncClient() as client:
-        d = MetadataDispatcher(client, build_service_http(client))
+        d = make_dispatcher(client)
         omdb = MetadataResult(provider="omdb", kind="movie", title="X", year=1999, payload={"imdbID": "tt1"})
         assert await d.fill_external_ids(None, _config()) is None
         assert await d.fill_external_ids(omdb, _config()) is omdb
@@ -1077,7 +1075,7 @@ async def test_fill_external_ids_timeout_keeps_the_hit(monkeypatch):
     monkeypatch.setattr(dispatcher_mod, "PROVIDER_TIMEOUT_SECONDS", 0.01)
     async with httpx.AsyncClient() as client:
         hit = MetadataResult(provider="tmdb", kind="tv", title="X", year=1999, payload={"id": 1})
-        assert await MetadataDispatcher(client, build_service_http(client)).fill_external_ids(hit, _config()) is hit
+        assert await make_dispatcher(client).fill_external_ids(hit, _config()) is hit
     assert hit.payload == {"id": 1}
 
 
@@ -1112,7 +1110,7 @@ async def test_title_search_is_kind_major(monkeypatch):
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     monkeypatch.setattr(sources_mod, "OMDBClient", FakeOMDB)
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client))
+        dispatcher = make_dispatcher(client)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="SOMETHING")
         assert await dispatcher.identify(scan, _config(episode_sources=["tmdb"])) is None
     assert order == ["tmdb:movie", "omdb:movie", "tmdb:tv"]
@@ -1133,7 +1131,7 @@ async def test_dispatcher_accepts_an_injected_registry():
             return MetadataResult(title=f"{kind}:{title}", year=year, kind=kind)
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"omdb": OnlyOmdb()})
+        dispatcher = make_dispatcher(client, sources={"omdb": OnlyOmdb()})
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="BLADE_RUNNER_1982")
         hit = await dispatcher.identify(scan, _config(tmdb_api_key=None, omdb_api_key=None))
     assert hit is not None and hit.title == "movie:BLADE RUNNER" and hit.provider == "omdb"
@@ -1162,7 +1160,7 @@ async def test_movie_order_follows_movie_sources():
     reg = {"tmdb": _recording_source("tmdb", calls), "omdb": _recording_source("omdb", calls)}
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT_1995")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         await dispatcher.identify(scan, _config(movie_sources=["omdb", "tmdb"]))
         movie_calls = [c for c in calls if c.endswith(":movie")]
         assert movie_calls == ["omdb:movie", "tmdb:movie"]
@@ -1194,14 +1192,14 @@ async def test_tv_order_follows_episode_sources():
 
     reg = {"tmdb": _source("tmdb"), "omdb": _source("omdb")}
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         scan = ScanResult(disc_type=DiscType.DVD, volume_label="SHOW_DISC_1")
         cfg = _config(movie_sources=[], episode_sources=["tvmaze", "tmdb", "tvdb"])
         assert await dispatcher.identify(scan, cfg, prefer_tv=True) is None
     assert calls == ["tmdb:tv"]
     calls.clear()
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         cfg = _config(movie_sources=["omdb"], episode_sources=["tvmaze"])
         assert await dispatcher.identify(scan, cfg) is None
     assert calls == ["omdb:movie"]
@@ -1227,7 +1225,7 @@ async def test_crc64_lookup_skipped_when_the_switch_is_off():
     reg = {"arm_server": FakeArmServer(), "tmdb": _recording_source("tmdb", [])}
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="X", fingerprints=[{"algo": "crc64", "value": "abc"}])
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         await dispatcher.identify(scan, _config(crc64service_enabled=False))
         assert calls == []
         hit = await dispatcher.identify(scan, _config())
@@ -1254,7 +1252,7 @@ async def test_fill_external_ids_adds_the_tmdb_id_to_a_tvmaze_hit():
             return MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 4607}, provider="tmdb")
 
     async with httpx.AsyncClient() as client:
-        d = MetadataDispatcher(client, build_service_http(client), sources={"tmdb": Tmdb()})
+        d = make_dispatcher(client, sources={"tmdb": Tmdb()})
         hit = MetadataResult(
             title="Lost", year=2004, kind="tv", payload={"id": 1, "imdb_id": "tt0411008"}, provider="tvmaze"
         )
@@ -1290,7 +1288,7 @@ async def test_fill_external_ids_ignores_a_kind_mismatch_and_failures():
 
     tmdb = Tmdb()
     async with httpx.AsyncClient() as client:
-        d = MetadataDispatcher(client, build_service_http(client), sources={"tmdb": tmdb})
+        d = make_dispatcher(client, sources={"tmdb": tmdb})
         hit = MetadataResult(title="Lost", year=2004, kind="tv", payload={"imdb_id": "tt0411008"}, provider="tvdb")
         assert "tmdb_id" not in (await d.fill_external_ids(hit, _config())).payload
         tmdb.mode = "raise"
@@ -1339,7 +1337,7 @@ async def test_attempts_record_hit_and_miss_with_the_searched_title():
     reg = {"tmdb": _attempt_source("tmdb", "miss"), "omdb": _attempt_source("omdb", "hit")}
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT_1995")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         hit = await dispatcher.identify(scan, _config(movie_sources=["tmdb", "omdb"], episode_sources=[]))
     assert hit is not None
     assert dispatcher.last_attempts == [
@@ -1356,7 +1354,7 @@ async def test_attempts_record_timeout_and_error():
     reg = {"tmdb": _attempt_source("tmdb", "timeout"), "omdb": _attempt_source("omdb", "error")}
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         assert await dispatcher.identify(scan, _config(movie_sources=["tmdb", "omdb"], episode_sources=[])) is None
     outcomes = [(a["source"], a["kind"], a["outcome"]) for a in dispatcher.last_attempts]
     assert ("tmdb", "movie", "timeout") in outcomes
@@ -1368,7 +1366,7 @@ async def test_attempts_reset_on_each_call():
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT")
     cfg = _config(movie_sources=["tmdb"], episode_sources=["tmdb"])
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         await dispatcher.identify(scan, cfg)
         first = len(dispatcher.last_attempts)
         await dispatcher.identify(scan, cfg)
@@ -1383,7 +1381,7 @@ async def test_an_empty_tv_walk_records_no_sources():
     reg = {"tmdb": _attempt_source("tmdb", "miss")}
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="SHOW_DISC_1")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         cfg = _config(movie_sources=["tmdb"], episode_sources=[])
         assert await dispatcher.identify(scan, cfg, prefer_tv=True) is None
     assert {"source": None, "step": "title", "kind": "tv", "outcome": "no_sources", "detail": "SHOW DISC 1"} in (
@@ -1400,7 +1398,7 @@ async def test_listed_sources_without_a_key_record_not_configured():
     }
     scan = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         cfg = _config(movie_sources=["tmdb", "omdb"], episode_sources=["tmdb"])
         assert await dispatcher.identify(scan, cfg) is None
     assert dispatcher.last_attempts
@@ -1428,7 +1426,7 @@ async def test_cd_attempts_record_the_disc_id_step():
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"musicbrainz": Mb()})
+        dispatcher = make_dispatcher(client, sources={"musicbrainz": Mb()})
         assert await dispatcher.identify(scan, _config()) is not None
     assert dispatcher.last_attempts == [
         {"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "hit", "detail": "abc"}
@@ -1454,7 +1452,7 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"musicbrainz": Mb()})
+        dispatcher = make_dispatcher(client, sources={"musicbrainz": Mb()})
         assert await dispatcher.identify(scan, _config()) is not None
     assert seen == ["1 2 3 4 5"]
     assert dispatcher.last_attempts == [
@@ -1482,7 +1480,7 @@ async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"musicbrainz": Mb()})
+        dispatcher = make_dispatcher(client, sources={"musicbrainz": Mb()})
         await dispatcher.identify(scan, _config())
     assert dispatcher.last_attempts[0] == {
         "source": "musicbrainz",
@@ -1511,7 +1509,7 @@ async def test_overlapping_identifies_keep_their_own_attempts():
             return None
 
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources={"tmdb": Interleaving()})
+        dispatcher = make_dispatcher(client, sources={"tmdb": Interleaving()})
         cfg = _config(movie_sources=["tmdb"], episode_sources=[])
 
         async def run(label: str) -> list[dict]:
@@ -1549,7 +1547,7 @@ def _one_source(sid, act, media_types=frozenset({"movie", "tv"})):
 
 def _dispatcher(sources):
     client = httpx.AsyncClient()
-    return MetadataDispatcher(client, build_service_http(client), sources=sources)
+    return make_dispatcher(client, sources=sources)
 
 
 async def test_call_sets_deadline_to_provider_budget():
@@ -1657,22 +1655,27 @@ async def test_provider_timeout_records_a_timeout_with_reason(error_cls, message
     ]
 
 
-async def test_plain_lookup_miss_is_an_error_attempt():
+async def test_plain_lookup_miss_is_a_miss_attempt_with_the_call_detail():
     async def act():
         raise LookupMiss("musicbrainz disc_id not found")
 
     d = _dispatcher({})
     await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")
     assert d.last_attempts == [
-        {
-            "source": "musicbrainz",
-            "step": "disc_id",
-            "kind": "music",
-            "outcome": "error",
-            "detail": "abc",
-            "reason": "musicbrainz disc_id not found",
-        }
+        {"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "miss", "detail": "abc"}
     ]
+
+
+async def test_tmdb_no_results_is_a_miss_that_job_events_words_as_no_match():
+    from arm_backend import job_events
+
+    async def act():
+        raise LookupMiss("tmdb: no results")
+
+    d = _dispatcher({})
+    await d._call("tmdb", act(), step="title", kind="movie", detail="HEAT")
+    assert d.last_attempts[0]["outcome"] == "miss"
+    assert job_events.miss_cause(d.last_attempts[0]) == ("tmdb", "no match for HEAT")
 
 
 async def test_toc_not_found_still_a_miss_without_reason():
@@ -1729,7 +1732,7 @@ async def test_sources_without_the_capability_are_skipped_in_every_walk():
     dvd = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT", fingerprints=[{"algo": "crc64", "value": "abc"}])
     cfg = _config(movie_sources=["tmdb", "omdb"], episode_sources=[])
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         assert await dispatcher.identify(cd, cfg) is None
         assert await dispatcher.identify(dvd, cfg) is None
         assert await dispatcher.identify_from_imdb("tt0113277", cfg) is None
@@ -1740,6 +1743,6 @@ async def test_fill_external_ids_without_a_tmdb_lookup_leaves_the_hit_alone():
     reg = {"tmdb": _NoCapabilities("tmdb")}
     hit = MetadataResult(title="X", year=None, kind="movie", payload={"imdb_id": "tt1"}, provider="omdb")
     async with httpx.AsyncClient() as client:
-        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        dispatcher = make_dispatcher(client, sources=reg)
         assert await dispatcher.fill_external_ids(hit, _config()) is hit
     assert "tmdb_id" not in hit.payload

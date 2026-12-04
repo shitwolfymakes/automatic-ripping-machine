@@ -20,7 +20,7 @@ from arm_backend import main as main_mod
 from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
 from arm_backend.system_diagnostics import system_roots
-from arm_common import configure_service_logging
+from arm_common import Config, configure_service_logging
 
 
 def test_run_migrations_invokes_alembic(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -763,5 +763,15 @@ async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> 
         assert app.state.episode_stage._services is services
         assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
         assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+        # One TVDB session holder feeds both the title-search source and the
+        # episode provider, so the two share a login.
+        sessions = app.state.tvdb_sessions
+        assert app.state.dispatcher.sources["tvdb"]._sessions is sessions
+        runner_tvdb = next(
+            p
+            for p in app.state.episode_stage._providers_for(Config(id=1, tvdb_api_key="k"))
+            if p.source_id == "episodes_tvdb"
+        )
+        assert runner_tvdb._session is sessions.for_key("k")
     finally:
         await app.state.http.aclose()

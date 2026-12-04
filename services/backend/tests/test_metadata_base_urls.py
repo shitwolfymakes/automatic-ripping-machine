@@ -9,7 +9,9 @@ from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
+from arm_backend.config import settings
 from arm_backend.metadata.tvdb import TVDBClient
+from arm_backend.metadata.tvdb_session import TvdbSession
 from tests._services import svc
 
 
@@ -59,9 +61,11 @@ async def test_omdb_uses_overridden_base_url(monkeypatch, http_client) -> None:
 @respx.mock
 async def test_tvdb_uses_overridden_base_url(monkeypatch, http_client) -> None:
     monkeypatch.setattr("arm_backend.metadata.tvdb._base_url", lambda: "http://tvdb.lan/v4")
-    route = respx.post("http://tvdb.lan/v4/login").mock(return_value=httpx.Response(200, json={"data": {"token": "t"}}))
-    await TVDBClient("k", svc("tvdb", http_client)).validate_key()
-    assert route.called
+    monkeypatch.setattr(settings, "ARM_TVDB_BASE_URL", "http://tvdb.lan/v4")
+    login = respx.post("http://tvdb.lan/v4/login").mock(return_value=httpx.Response(200, json={"data": {"token": "t"}}))
+    search = respx.get("http://tvdb.lan/v4/search").mock(return_value=httpx.Response(200, json={"data": []}))
+    await TVDBClient(TvdbSession(svc("tvdb", http_client), "k")).search_candidates("x")
+    assert login.called and search.called
 
 
 @respx.mock

@@ -1,10 +1,10 @@
-from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 
 from arm_backend.config import settings
-from arm_backend.external_http import ExternalHttp, LookupError
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.external_http import LookupError
+from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.tvdb_session import TvdbSession
 from arm_backend.metadata.years import year_from
 
 
@@ -60,51 +60,18 @@ def series_to_result(entry: Any) -> MetadataResult | None:
 
 
 class TVDBClient:
-    """TVDB v4 client. Key validation plus TV title search;
+    """TVDB v4 title search, IMDb lookup and series details;
     episode listing lives in identity/episodes/providers/tvdb.py.
 
-    TVDB v4 authenticates via a login handshake: POST /v4/login with the
-    API key returns a bearer token, cached on the instance for its lifetime.
-    Transport, retries, status handling and JSON parsing live in the shared
-    handler; a 401 on an authed call is the one status handled here.
+    Authentication (login, token, 401 retry) lives in the shared `TvdbSession`
+    this client is given, so building a client per call is cheap.
     """
 
-    def __init__(self, api_key: str, service: ExternalHttp) -> None:
-        self._api_key = api_key
-        self._service = service
-        # Per instance: the bearer token from the last successful login, so
-        # one client serves many calls on a single handshake. The adapter
-        # (metadata.sources.TvdbSource) holds one client per key for that.
-        self._token: str | None = None
-
-    async def _login(self) -> str:
-        body = await self._service.post_json(f"{_base_url()}/login", json={"apikey": self._api_key})
-        data = object_body(body, self._service.name).get("data")
-        token = data.get("token") if isinstance(data, dict) else None
-        if not isinstance(token, str) or not token:
-            raise LookupError("tvdb login returned no token")
-        self._token = token
-        return token
+    def __init__(self, session: TvdbSession) -> None:
+        self._session = session
 
     async def _get_authed(self, path: str, params: dict[str, Any] | None = None) -> Any:
-        token = self._token or await self._login()
-        try:
-            return await self._get(path, params, token)
-        except LookupError as e:
-            if e.status != HTTPStatus.UNAUTHORIZED:
-                raise
-        token = await self._login()  # expired token: one re-login
-        try:
-            return await self._get(path, params, token)
-        except LookupError as e:
-            if e.status == HTTPStatus.UNAUTHORIZED:
-                raise LookupError("tvdb auth failed after re-login", status=HTTPStatus.UNAUTHORIZED) from e
-            raise
-
-    async def _get(self, path: str, params: dict[str, Any] | None, token: str) -> Any:
-        return await self._service.get_json(
-            f"{_base_url()}{path}", params=params, headers={"Authorization": f"Bearer {token}"}
-        )
+        return await self._session.get_json(f"{_base_url()}{path}", params=params)
 
     async def search_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
         body = await self._get_authed("/search", {"query": title, "type": "series"})
@@ -138,11 +105,6 @@ class TVDBClient:
                 result.payload.setdefault("imdb_id", imdb_id)
                 return result
         raise LookupError("tvdb remoteid miss")
-
-    async def validate_key(self) -> None:
-        """POST /v4/login. Returns None on success; raises LookupError on
-        auth/transport failure, LookupTimeout on timeout."""
-        await self._login()
 
     async def series_details(self, tvdb_id: str) -> MetadataResult:
         """`/series/{id}/extended` with translations, characters included
