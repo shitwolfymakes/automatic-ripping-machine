@@ -178,6 +178,19 @@ describe('JobDetail naming preview', () => {
 		expect(mockPreview).toHaveBeenCalledTimes(2);
 	});
 
+	it('starts a fresh skip cycle after a non-poll load while unrouted', async () => {
+		const d = newDetail();
+		mockPreview.mockResolvedValue(unrouted);
+		await d.load();
+		for (let i = 0; i < 3; i++) await d.load({ poll: true });
+		await d.load();
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		for (let i = 0; i < 5; i++) await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(2);
+		await d.load({ poll: true });
+		expect(mockPreview).toHaveBeenCalledTimes(3);
+	});
+
 	it('leaves unrouted once a preview succeeds, so polls ask every time again', async () => {
 		const d = newDetail();
 		mockPreview.mockResolvedValueOnce(unrouted);
