@@ -295,9 +295,9 @@ async def music_release_detail(
     request: Request,
     _: User = Depends(require_jwt),
 ) -> MetadataReleaseDetail:
-    http: httpx.AsyncClient = request.app.state.http
+    service = request.app.state.external_http["musicbrainz"]
     try:
-        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, http).get_release(release_id)
+        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, service).get_release(release_id)
     except MetaLookupError as exc:
         # _get collapses every failure mode into a MetaLookupError subclass:
         # a real 404 (unknown MBID), transport failures (wrapped LookupError),

@@ -104,7 +104,7 @@ async def test_musicbrainz_hit(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("abc123")
     assert result.title == "Album Name"
     assert result.year == 2005
@@ -116,7 +116,7 @@ async def test_musicbrainz_hit(http_client):
 
 async def test_musicbrainz_requires_user_agent(http_client):
     with pytest.raises(ValueError):
-        MusicBrainzClient("", http_client)
+        MusicBrainzClient("", svc("musicbrainz", http_client))
 
 
 @respx.mock
@@ -151,7 +151,7 @@ async def test_musicbrainz_extracts_artist_album_tracks(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("abc123")
     assert result.title == "Dark Side of the Moon"
     assert result.year == 1973
@@ -204,7 +204,7 @@ async def test_musicbrainz_multi_disc_matches_by_disc_id(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("discB")
     assert [t["title"] for t in result.payload["tracks"]] == [
         "Twilight to Starlight 1",
@@ -242,7 +242,7 @@ async def test_musicbrainz_single_disc_release_no_discs_array(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("xyz")
     assert result.payload["tracks"] == [{"title": "Opener", "position": 1, "length_ms": None, "disc_number": 1}]
 
@@ -271,7 +271,7 @@ async def test_musicbrainz_multi_artist_credit_with_joinphrase(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.payload["artist"] == "Daft Punk & The Weeknd"
 
@@ -297,7 +297,7 @@ async def test_musicbrainz_empty_artist_credit_yields_empty_string(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.payload["artist"] == ""
     assert result.payload["album"] == "Unknown Artist Disc"
@@ -327,7 +327,7 @@ async def test_musicbrainz_skips_artist_credit_entries_without_name(http_client)
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.payload["artist"] == "Real Artist"
 
@@ -351,7 +351,7 @@ async def test_musicbrainz_no_media_yields_empty_tracks(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.payload["tracks"] == []
 
@@ -386,7 +386,7 @@ async def test_musicbrainz_tracks_drop_entries_without_title(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
+    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.payload["tracks"] == [
         {"title": "Good Track", "position": 1, "length_ms": None, "disc_number": 1},
@@ -859,7 +859,7 @@ async def test_musicbrainz_search_releases(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     results = await client.search_releases("dark side of the moon")
     assert results[0].title == "The Dark Side of the Moon"
     assert results[0].year == 1973
@@ -870,15 +870,15 @@ async def test_musicbrainz_search_releases(http_client):
 @respx.mock
 async def test_musicbrainz_search_empty(http_client):
     respx.get("https://musicbrainz.org/ws/2/release").mock(return_value=httpx.Response(200, json={"releases": []}))
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     assert await client.search_releases("zzz") == []
 
 
 @respx.mock
 async def test_musicbrainz_search_5xx_raises(http_client):
     respx.get("https://musicbrainz.org/ws/2/release").mock(return_value=httpx.Response(503))
-    client = MusicBrainzClient("arm/test", http_client)
-    with pytest.raises(LookupError, match="5xx"):
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
+    with pytest.raises(LookupError, match="status=503"):
         await client.search_releases("x")
 
 
@@ -897,7 +897,7 @@ async def test_musicbrainz_search_skips_releases_without_title(http_client):
             },
         )
     )
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     results = await client.search_releases("real")
     assert len(results) == 1
     assert results[0].title == "Real Album"
@@ -910,7 +910,7 @@ async def test_musicbrainz_search_timeout_raises(http_client):
         raise httpx.TimeoutException("timed out", request=request)
 
     respx.get("https://musicbrainz.org/ws/2/release").mock(side_effect=_raise_timeout)
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     with pytest.raises(LookupTimeout):
         await client.search_releases("x")
 
@@ -922,17 +922,17 @@ async def test_musicbrainz_transport_error_raises(http_client):
         raise httpx.ConnectError("conn refused", request=request)
 
     respx.get("https://musicbrainz.org/ws/2/release").mock(side_effect=_raise_transport)
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     with pytest.raises(LookupError, match="transport error"):
         await client.search_releases("x")
 
 
 @respx.mock
 async def test_musicbrainz_get_non200_raises(http_client):
-    # Covers the shared _get non-200 (non-5xx) branch.
-    respx.get("https://musicbrainz.org/ws/2/release").mock(return_value=httpx.Response(404))
-    client = MusicBrainzClient("arm/test", http_client)
-    with pytest.raises(LookupError, match="status=404"):
+    # A non-retried status the handler reports as-is.
+    respx.get("https://musicbrainz.org/ws/2/release").mock(return_value=httpx.Response(418))
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
+    with pytest.raises(LookupError, match="status=418"):
         await client.search_releases("x")
 
 
@@ -941,7 +941,7 @@ async def test_musicbrainz_disc_id_404_not_found(http_client):
     # A 404 on a disc lookup is an expected miss, with a disc-specific message
     # (not the generic "status=404" that search would give).
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     with pytest.raises(LookupError, match="disc_id not found"):
         await client.lookup_disc_id("abc")
 
@@ -950,7 +950,7 @@ async def test_musicbrainz_disc_id_404_not_found(http_client):
 async def test_musicbrainz_disc_id_no_releases_raises(http_client):
     # Covers lookup_disc_id's "no releases" branch.
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(200, json={"releases": []}))
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     with pytest.raises(LookupError, match="no releases"):
         await client.lookup_disc_id("abc")
 
@@ -961,7 +961,7 @@ async def test_musicbrainz_disc_id_top_release_missing_title_raises(http_client)
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(
         return_value=httpx.Response(200, json={"releases": [{"date": "1999"}]})
     )
-    client = MusicBrainzClient("arm/test", http_client)
+    client = MusicBrainzClient("arm/test", svc("musicbrainz", http_client))
     with pytest.raises(LookupError, match="missing title"):
         await client.lookup_disc_id("abc")
 
@@ -985,7 +985,7 @@ async def test_get_release_success(http_client):
             },
         )
     )
-    result = await MusicBrainzClient("armv3", http_client).get_release("mbid-1")
+    result = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-1")
     assert result.title == "The Dark Side of the Moon"
     assert result.year == 1973
     assert result.kind == "music"
@@ -997,7 +997,7 @@ async def test_get_release_success(http_client):
 async def test_get_release_not_found(http_client):
     respx.get("https://musicbrainz.org/ws/2/release/missing").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupError, match="release not found"):
-        await MusicBrainzClient("armv3", http_client).get_release("missing")
+        await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("missing")
 
 
 @respx.mock
@@ -1008,7 +1008,7 @@ async def test_get_release_missing_title_raises(http_client):
         return_value=httpx.Response(200, json={"id": "no-title", "date": "1973"})
     )
     with pytest.raises(LookupError, match="missing title"):
-        await MusicBrainzClient("armv3", http_client).get_release("no-title")
+        await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("no-title")
 
 
 @respx.mock
@@ -1037,7 +1037,7 @@ async def test_get_release_extracts_length_and_release_fields(http_client):
             },
         )
     )
-    result = await MusicBrainzClient("armv3", http_client).get_release("mbid-2")
+    result = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-2")
     p = result.payload
     assert p["tracks"][0] == {"title": "Come Together", "position": 1, "length_ms": 259000, "disc_number": 1}
     assert p["country"] == "GB"
@@ -1066,7 +1066,7 @@ async def test_get_release_multi_disc_tags_disc_number(http_client):
             },
         )
     )
-    p = (await MusicBrainzClient("armv3", http_client).get_release("mbid-3")).payload
+    p = (await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-3")).payload
     assert p["disc_count"] == 2
     assert [t["disc_number"] for t in p["tracks"]] == [1, 2]
     assert [t["title"] for t in p["tracks"]] == ["In the Flesh?", "Hey You"]
@@ -1077,7 +1077,9 @@ async def test_search_releases_artist_and_track_count_in_query(http_client):
     route = respx.get("https://musicbrainz.org/ws/2/release").mock(
         return_value=httpx.Response(200, json={"releases": []})
     )
-    await MusicBrainzClient("armv3", http_client).search_releases("Abbey Road", artist="The Beatles", track_count=17)
+    await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).search_releases(
+        "Abbey Road", artist="The Beatles", track_count=17
+    )
     sent = route.calls.last.request.url.params["query"]
     assert "Abbey Road" in sent
     assert 'artist:"The Beatles"' in sent
@@ -1372,7 +1374,7 @@ async def test_get_release_escapes_release_id_in_path(http_client):
     route = respx.get(url__startswith="https://musicbrainz.org/ws/2/release/").mock(
         return_value=httpx.Response(200, json={"id": "x", "title": "T"})
     )
-    await MusicBrainzClient("armv3", http_client).get_release("abc?inc=x")
+    await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("abc?inc=x")
     assert route.calls.last.request.url.raw_path.startswith(b"/ws/2/release/abc%3Finc%3Dx?")
 
 
@@ -1397,7 +1399,7 @@ async def test_musicbrainz_toc_exact_hit_makes_no_fuzzy_call(http_client):
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Exact")]})
     )
     fuzzy = respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(404))
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Exact"
     assert "toc_match" not in result.payload
     assert exact.called and not fuzzy.called
@@ -1409,7 +1411,7 @@ async def test_musicbrainz_toc_404_falls_back_to_fuzzy_single_release(http_clien
     fuzzy = respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Other Pressing")]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Other Pressing"
     assert result.payload["toc_match"] == "fuzzy"
     assert "toc_candidates" not in result.payload
@@ -1428,7 +1430,7 @@ async def test_musicbrainz_toc_no_releases_falls_back_to_fuzzy(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Fuzzy")]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.payload["toc_match"] == "fuzzy"
 
 
@@ -1439,7 +1441,7 @@ async def test_musicbrainz_toc_several_releases_capped_candidates(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": releases})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Album 0"
     assert result.payload["toc_match"] == "fuzzy"
     cands = result.payload["toc_candidates"]
@@ -1452,7 +1454,7 @@ async def test_musicbrainz_toc_fuzzy_zero_releases_raises(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(200, json={"releases": []}))
     with pytest.raises(LookupError, match="musicbrainz toc not found"):
-        await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+        await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
 
 
 @respx.mock
@@ -1460,7 +1462,7 @@ async def test_musicbrainz_toc_fuzzy_404_raises_toc_not_found(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupError, match="musicbrainz toc not found"):
-        await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+        await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
 
 
 @respx.mock
@@ -1468,7 +1470,7 @@ async def test_musicbrainz_no_toc_keeps_current_behaviour(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
     fuzzy = respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(200, json={}))
     with pytest.raises(LookupError, match="disc_id not found"):
-        await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc")
+        await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc")
     assert not fuzzy.called
 
 
@@ -1482,7 +1484,7 @@ async def test_musicbrainz_toc_fuzzy_picks_medium_by_track_count(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.payload["disc"] == 2
     assert result.payload["tracks"][0]["title"] == "two"
 
@@ -1494,7 +1496,7 @@ async def test_musicbrainz_toc_fuzzy_no_matching_medium_uses_first(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.payload["disc"] == 1
 
 
@@ -1519,7 +1521,7 @@ async def test_musicbrainz_toc_fuzzy_picks_medium_by_track_lengths(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC_180_200)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC_180_200)
     assert result.payload["disc"] == 2
     assert [t["title"] for t in result.payload["tracks"]] == ["d2t1", "d2t2"]
     assert {t["disc_number"] for t in result.payload["tracks"]} == {2}
@@ -1533,7 +1535,7 @@ async def test_musicbrainz_toc_fuzzy_missing_length_is_penalised(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC_180_200)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC_180_200)
     assert result.payload["disc"] == 2
 
 
@@ -1548,7 +1550,7 @@ async def test_musicbrainz_toc_fuzzy_ranks_releases_by_track_lengths(http_client
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": releases})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", _TOC_180_200)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC_180_200)
     assert result.title == "Close"
     assert result.payload["disc"] == 2
     assert [c["id"] for c in result.payload["toc_candidates"]] == ["close", "far", "nocount"]
@@ -1561,7 +1563,7 @@ async def test_musicbrainz_toc_malformed_falls_back_to_first_medium(http_client)
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", "1 two x")
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", "1 two x")
     assert result.payload["disc"] == 1
     assert result.payload["tracks"][0]["title"] == "d1t1"
 
@@ -1574,7 +1576,7 @@ async def test_musicbrainz_toc_unreadable_offsets_use_first_count_match(http_cli
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Box", media=media)]})
     )
-    result = await MusicBrainzClient("arm/test", http_client).lookup_disc_id("abc", toc)
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", toc)
     # "2 1 …" has no positive track count, so it keeps the first medium.
     assert result.payload["disc"] == (1 if toc.startswith("2 1") else 2)
 

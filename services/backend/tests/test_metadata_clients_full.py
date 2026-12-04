@@ -11,7 +11,15 @@ from __future__ import annotations
 import httpx
 import pytest
 import respx
-from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout
+from arm_backend.external_http import (
+    MAX_SENDS,
+    SERVICE_POLICIES,
+    ExternalHttp,
+    LookupError,
+    LookupMiss,
+    LookupTimeout,
+    call_deadline,
+)
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.base import MetadataResult
@@ -204,24 +212,24 @@ async def test_tmdb_movie_original_title_fallback(http_client) -> None:  # type:
 async def test_mb_timeout(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(side_effect=httpx.TimeoutException("t"))
     with pytest.raises(LookupTimeout):
-        await MusicBrainzClient("ua/1.0", http_client).lookup_disc_id("d1")
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
 
 
 @respx.mock
 async def test_mb_transport_error(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(side_effect=httpx.ConnectError("x"))
     with pytest.raises(LookupError, match="transport error"):
-        await MusicBrainzClient("ua/1.0", http_client).lookup_disc_id("d1")
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
 
 
 @respx.mock
 async def test_mb_404_5xx_other(http_client) -> None:  # type: ignore[no-untyped-def]
-    c = MusicBrainzClient("ua/1.0", http_client)
+    c = MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client))
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupError, match="not found"):
         await c.lookup_disc_id("d1")
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(return_value=httpx.Response(502))
-    with pytest.raises(LookupError, match="5xx"):
+    with pytest.raises(LookupError, match="status=502"):
         await c.lookup_disc_id("d1")
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(return_value=httpx.Response(418))
     with pytest.raises(LookupError, match="status=418"):
@@ -230,7 +238,7 @@ async def test_mb_404_5xx_other(http_client) -> None:  # type: ignore[no-untyped
 
 @respx.mock
 async def test_mb_no_releases_and_missing_title(http_client) -> None:  # type: ignore[no-untyped-def]
-    c = MusicBrainzClient("ua/1.0", http_client)
+    c = MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client))
     respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(return_value=httpx.Response(200, json={"releases": []}))
     with pytest.raises(LookupError, match="no releases"):
         await c.lookup_disc_id("d1")
@@ -241,20 +249,156 @@ async def test_mb_no_releases_and_missing_title(http_client) -> None:  # type: i
         await c.lookup_disc_id("d1")
 
 
-@respx.mock
-async def test_mb_rate_limit_sleeps(http_client, monkeypatch: pytest.MonkeyPatch) -> None:  # type: ignore[no-untyped-def]
-    """Two back-to-back calls within the min interval exercise both the
-    sleep and the no-sleep branch of _rate_limit."""
-    monkeypatch.setattr(mb_mod, "_MIN_INTERVAL_SECONDS", 0.02)
-    monkeypatch.setattr(mb_mod, "_last_call_at", 0.0)
-    respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(
-        return_value=httpx.Response(200, json={"releases": [{"title": "Album", "date": "2001-05-01"}]})
+_MB_DISC = "https://musicbrainz.org/ws/2/discid/d1"
+_MB_TOC = "https://musicbrainz.org/ws/2/discid/-"
+_MB_ALBUM = {"releases": [{"title": "Album", "date": "2001"}]}
+
+
+class _Clock:
+    """A fake clock whose sleeps advance it, so waits are measured, not slept."""
+
+    def __init__(self) -> None:
+        self.t = 1000.0
+        self.slept: list[float] = []
+
+    def now(self) -> float:
+        return self.t
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.t += seconds
+
+
+def _mb_service(http_client, clock: _Clock) -> ExternalHttp:  # type: ignore[no-untyped-def]
+    """The real MusicBrainz policy (1 req/s spacing) on the fake clock."""
+    return ExternalHttp(
+        http_client, SERVICE_POLICIES["musicbrainz"], clock=clock.now, sleep=clock.sleep, rand=lambda: 0.5
     )
-    c = MusicBrainzClient("ua/1.0", http_client)
-    first = await c.lookup_disc_id("d1")
-    second = await c.lookup_disc_id("d1")
-    assert first.title == second.title == "Album"
-    assert first.year == 2001
+
+
+@respx.mock
+async def test_musicbrainz_respects_one_request_per_second(http_client) -> None:  # type: ignore[no-untyped-def]
+    """Two back-to-back calls: the second send waits out the 1 s spacing."""
+    sent_at: list[float] = []
+    clock = _Clock()
+
+    def _answer(request: httpx.Request) -> httpx.Response:
+        sent_at.append(clock.now())
+        return httpx.Response(200, json=_MB_ALBUM)
+
+    respx.get(_MB_DISC).mock(side_effect=_answer)
+    c = MusicBrainzClient("ua/1.0", _mb_service(http_client, clock))
+    await c.lookup_disc_id("d1")
+    await c.lookup_disc_id("d1")
+    assert sent_at[1] - sent_at[0] >= 1.0
+
+
+@respx.mock
+async def test_disc_id_404_then_toc_fallback_shares_one_deadline(http_client) -> None:  # type: ignore[no-untyped-def]
+    """The disc-id 404 and the TOC retries (503 x2, then 200) draw on one
+    8 s deadline: the retry pauses and the spacing all fit inside it."""
+    clock = _Clock()
+    respx.get(_MB_DISC).mock(return_value=httpx.Response(404))
+    toc_route = respx.get(_MB_TOC).mock(
+        side_effect=[httpx.Response(503), httpx.Response(503), httpx.Response(200, json=_MB_ALBUM)]
+    )
+    started = clock.now()
+    with call_deadline(8, clock.now):
+        hit = await MusicBrainzClient("ua/1.0", _mb_service(http_client, clock)).lookup_disc_id("d1", "1 2 150 200")
+    assert hit.title == "Album"
+    assert toc_route.call_count == 3
+    assert clock.now() - started <= 8
+
+
+@respx.mock
+async def test_disc_not_found_message_kept(http_client) -> None:  # type: ignore[no-untyped-def]
+    """A handler LookupMiss on /discid reads as the disc-not-found miss the
+    TOC fallback keys on, with the 404 status carried."""
+    respx.get(_MB_DISC).mock(return_value=httpx.Response(404))
+    with pytest.raises(LookupMiss) as exc:
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert str(exc.value) == mb_mod._DISC_NOT_FOUND
+    assert exc.value.status == 404
+
+
+@respx.mock
+async def test_toc_not_found_message_kept(http_client) -> None:  # type: ignore[no-untyped-def]
+    respx.get(_MB_DISC).mock(return_value=httpx.Response(404))
+    respx.get(_MB_TOC).mock(return_value=httpx.Response(404))
+    with pytest.raises(LookupMiss) as exc:
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1", "1 2 150 200")
+    assert str(exc.value) == mb_mod.TOC_NOT_FOUND
+
+
+@respx.mock
+async def test_search_releases_404_keeps_the_handler_miss(http_client) -> None:  # type: ignore[no-untyped-def]
+    respx.get("https://musicbrainz.org/ws/2/release").mock(return_value=httpx.Response(404))
+    with pytest.raises(LookupMiss, match="musicbrainz not found"):
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).search_releases("q")
+
+
+@respx.mock
+async def test_mb_sends_its_user_agent_and_accept(http_client) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(return_value=httpx.Response(200, json=_MB_ALBUM))
+    await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    headers = route.calls.last.request.headers
+    assert headers["User-Agent"] == "ua/1.0"
+    assert headers["Accept"] == "application/json"
+
+
+# --- MusicBrainz retries (the shared handler's, reusing the cases that apply) ---
+
+
+@pytest.mark.parametrize("status", [502, 503])
+@respx.mock
+async def test_mb_retries_a_busy_or_bad_gateway_answer(http_client, status: int) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(side_effect=[httpx.Response(status), httpx.Response(200, json=_MB_ALBUM)])
+    hit = await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert hit.title == "Album"
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_mb_retries_a_dropped_connection(http_client) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(side_effect=[httpx.ConnectError("reset"), httpx.Response(200, json=_MB_ALBUM)])
+    hit = await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert hit.title == "Album"
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_mb_gives_up_on_a_busy_server_after_the_last_retry(http_client) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(return_value=httpx.Response(503))
+    with pytest.raises(LookupError, match="status=503"):
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert route.call_count == MAX_SENDS
+
+
+@respx.mock
+async def test_mb_does_not_retry_a_timeout(http_client) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(side_effect=httpx.ReadTimeout("slow"))
+    with pytest.raises(LookupTimeout):
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert route.call_count == 1
+
+
+@pytest.mark.parametrize("status", [400, 418])
+@respx.mock
+async def test_mb_does_not_retry_other_statuses(http_client, status: int) -> None:  # type: ignore[no-untyped-def]
+    route = respx.get(_MB_DISC).mock(return_value=httpx.Response(status))
+    with pytest.raises(LookupError):
+        await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_mb_retry_waits_for_a_longer_retry_after(http_client) -> None:  # type: ignore[no-untyped-def]
+    clock = _Clock()
+    respx.get(_MB_DISC).mock(
+        side_effect=[httpx.Response(503, headers={"Retry-After": "3"}), httpx.Response(200, json=_MB_ALBUM)]
+    )
+    await MusicBrainzClient("ua/1.0", _mb_service(http_client, clock)).lookup_disc_id("d1")
+    assert max(clock.slept) >= 3.0
 
 
 # --- ArmServer (1337server) --------------------------------------------------
@@ -266,45 +410,45 @@ _ARM = "https://1337server.pythonanywhere.com/api/v1/"
 async def test_arm_server_timeout(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(side_effect=httpx.TimeoutException("t"))
     with pytest.raises(LookupTimeout):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
 async def test_arm_server_transport_error(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(side_effect=httpx.ConnectError("x"))
     with pytest.raises(LookupError, match="transport error"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
 async def test_arm_server_5xx_and_other(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(return_value=httpx.Response(500))
-    with pytest.raises(LookupError, match="5xx"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+    with pytest.raises(LookupError, match="status=500"):
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     respx.get(_ARM).mock(return_value=httpx.Response(404))
-    with pytest.raises(LookupError, match="status=404"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+    with pytest.raises(LookupMiss, match="arm_server not found"):
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
 async def test_arm_server_miss(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(return_value=httpx.Response(200, json={"success": False, "error": "no match"}))
     with pytest.raises(LookupError, match="no match"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
 async def test_arm_server_results_not_dict(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(return_value=httpx.Response(200, json={"success": True, "results": []}))
     with pytest.raises(LookupError, match="missing results.0"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
 async def test_arm_server_missing_title(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(return_value=httpx.Response(200, json={"success": True, "results": {"0": {"year": 2008}}}))
     with pytest.raises(LookupError, match="missing title"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @respx.mock
@@ -318,7 +462,7 @@ async def test_arm_server_hit_movie_int_year_and_poster(http_client) -> None:  #
             },
         )
     )
-    result = await ArmServerClient(http_client).lookup_by_crc64("c1")
+    result = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert result.title == "Iron Man"
     assert result.year == 2008
     assert result.kind == "movie"
@@ -336,7 +480,7 @@ async def test_arm_server_hit_tv_string_year(http_client) -> None:  # type: igno
             },
         )
     )
-    result = await ArmServerClient(http_client).lookup_by_crc64("c1")
+    result = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert result.kind == "tv"
     assert result.year == 2002
     assert "Poster" not in result.payload
@@ -349,7 +493,7 @@ async def test_arm_server_hit_unparseable_year(http_client) -> None:  # type: ig
             200, json={"success": True, "results": {"0": {"title": "Mystery", "year": "unknown"}}}
         )
     )
-    result = await ArmServerClient(http_client).lookup_by_crc64("c1")
+    result = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert result.year is None
 
 
@@ -360,7 +504,7 @@ async def test_arm_server_strips_pipe_from_crc64(http_client) -> None:  # type: 
     route = respx.get(_ARM).mock(
         return_value=httpx.Response(200, json={"success": True, "results": {"0": {"title": "Sintel", "year": 2010}}})
     )
-    await ArmServerClient(http_client).lookup_by_crc64("79df7b12|8b27d001")
+    await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("79df7b12|8b27d001")
     sent = str(route.calls.last.request.url)
     assert "crc64=79df7b128b27d001" in sent
     assert "%7C" not in sent and "|" not in sent
@@ -370,15 +514,12 @@ async def test_arm_server_strips_pipe_from_crc64(http_client) -> None:  # type: 
 
 
 @respx.mock
-async def test_search_releases_builds_lucene_with_filters(  # type: ignore[no-untyped-def]
-    http_client, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_search_releases_builds_lucene_with_filters(http_client) -> None:  # type: ignore[no-untyped-def]
     # All filters present → each AND-clause appears in the Lucene query string.
-    monkeypatch.setattr(mb_mod, "_MIN_INTERVAL_SECONDS", 0)
     route = respx.get("https://musicbrainz.org/ws/2/release").mock(
         return_value=httpx.Response(200, json={"releases": []})
     )
-    client = MusicBrainzClient("UA/1.0", http_client)
+    client = MusicBrainzClient("UA/1.0", svc("musicbrainz", http_client))
     await client.search_releases(
         "greatest hits",
         artist="Metronomy",
@@ -417,14 +558,11 @@ _LUCENE_CASES = [
 
 @pytest.mark.parametrize(("filters", "expected"), _LUCENE_CASES)
 @respx.mock
-async def test_search_releases_sends_exact_lucene_query(  # type: ignore[no-untyped-def]
-    http_client, monkeypatch: pytest.MonkeyPatch, filters, expected
-) -> None:
-    monkeypatch.setattr(mb_mod, "_MIN_INTERVAL_SECONDS", 0)
+async def test_search_releases_sends_exact_lucene_query(http_client, filters, expected) -> None:  # type: ignore[no-untyped-def]
     route = respx.get("https://musicbrainz.org/ws/2/release").mock(
         return_value=httpx.Response(200, json={"releases": []})
     )
-    await MusicBrainzClient("UA/1.0", http_client).search_releases("q", **filters)
+    await MusicBrainzClient("UA/1.0", svc("musicbrainz", http_client)).search_releases("q", **filters)
     assert dict(route.calls.last.request.url.params)["query"] == expected
 
 
@@ -591,7 +729,9 @@ async def test_omdb_body_that_is_not_a_json_object(http_client, body, why) -> No
 async def test_musicbrainz_body_that_is_not_a_json_object(http_client, body, why) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://musicbrainz.org/ws/2/discid/abc123").mock(return_value=httpx.Response(200, **body))
     with pytest.raises(LookupError, match=f"musicbrainz returned a {why} response"):
-        await MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client).lookup_disc_id("abc123")
+        await MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client)).lookup_disc_id(
+            "abc123"
+        )
 
 
 @pytest.mark.parametrize(("body", "why"), _NOT_A_JSON_OBJECT)
@@ -599,7 +739,7 @@ async def test_musicbrainz_body_that_is_not_a_json_object(http_client, body, why
 async def test_arm_server_body_that_is_not_a_json_object(http_client, body, why) -> None:  # type: ignore[no-untyped-def]
     respx.get(_ARM).mock(return_value=httpx.Response(200, **body))
     with pytest.raises(LookupError, match=f"arm_server returned a {why} response"):
-        await ArmServerClient(http_client).lookup_by_crc64("c1")
+        await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
 
 
 @pytest.mark.parametrize(("body", "why"), _NOT_A_JSON_OBJECT)

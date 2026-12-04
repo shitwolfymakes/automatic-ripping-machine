@@ -43,7 +43,8 @@ def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     app.state.http = httpx.AsyncClient(timeout=5.0)
     # The routes read the registry off the dispatcher, so one wiring line
     # serves both and they cannot disagree about order or enablement.
-    app.state.dispatcher = MetadataDispatcher(app.state.http, build_service_http(app.state.http))
+    app.state.external_http = build_service_http(app.state.http)
+    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http)
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -575,6 +576,27 @@ def test_lookup_uses_omdb_when_tmdb_unkeyed(signing_key: bytes) -> None:
     assert r.json()["candidates"][0]["title"] == "Iron Man"
 
 
+def test_music_release_route_uses_shared_handler(signing_key: bytes) -> None:
+    """The release route reads the app's shared MusicBrainz handler, with ARM's
+    User-Agent on the request, not a client of its own."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    class _Handler:
+        async def get_json(self, url: str, *, params=None, headers=None, **_: object) -> dict:  # type: ignore[no-untyped-def]
+            seen.append((url, dict(headers or {})))
+            return {"id": "mbid-1", "title": "Album", "date": "2001", "artist-credit": [], "media": []}
+
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.external_http["musicbrainz"] = _Handler()
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/mbid-1", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert seen[0][0].endswith("/release/mbid-1")
+    assert seen[0][1]["User-Agent"] == metadata_router.MUSICBRAINZ_USER_AGENT
+
+
 @respx.mock
 def test_music_release_detail_404(signing_key: bytes) -> None:
     """Unknown MBID → upstream 404 → 404."""
@@ -718,7 +740,7 @@ def test_search_provider_literal_matches_registry() -> None:
 
     from arm_backend.metadata.source_selection import known_source_ids
 
-    reg = build_online_sources(_c := httpx.AsyncClient(), build_service_http(_c))
+    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
     assert set(get_args(metadata_router.SearchProvider)) == set(known_source_ids("movie", reg)) | set(
         known_source_ids("tv", reg)
     )
@@ -730,7 +752,7 @@ def test_key_check_map_matches_registry_requires_key() -> None:
     Keys tab checks the same key the source reads."""
     from arm_backend.routers.config import _KEY_ATTR
 
-    reg = build_online_sources(_c := httpx.AsyncClient(), build_service_http(_c))
+    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
     for sid, source in reg.items():
         if source.requires_key is not None:
             assert _KEY_ATTR[sid] == source.requires_key, sid

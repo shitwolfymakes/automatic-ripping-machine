@@ -70,7 +70,7 @@ async def test_musicbrainz_uses_overridden_base_url(monkeypatch, http_client) ->
     route = respx.get("http://mb.lan/ws/2/discid/d1").mock(
         return_value=httpx.Response(200, json={"releases": [{"title": "Album", "date": "2001-05-01"}]})
     )
-    await MusicBrainzClient("ua/1.0", http_client).lookup_disc_id("d1")
+    await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
     assert route.called
 
 
@@ -80,5 +80,5 @@ async def test_arm_server_uses_overridden_base_url(monkeypatch, http_client) -> 
     route = respx.get("http://arm.lan/api/v1/").mock(
         return_value=httpx.Response(200, json={"success": True, "results": {"0": {"title": "Sintel", "year": 2010}}})
     )
-    await ArmServerClient(http_client).lookup_by_crc64("c1")
+    await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert route.called

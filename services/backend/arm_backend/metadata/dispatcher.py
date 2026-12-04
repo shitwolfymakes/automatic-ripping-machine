@@ -121,7 +121,7 @@ class MetadataDispatcher:
         self._http = http
         self._services = services
         self._sources: dict[str, OnlineSource] = (
-            dict(sources) if sources is not None else build_online_sources(http, services)
+            dict(sources) if sources is not None else build_online_sources(services)
         )
 
     @property
