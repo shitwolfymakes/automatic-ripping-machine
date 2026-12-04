@@ -79,6 +79,25 @@ seed_makemkv_sdf "${seed}" "${vol}"
 [[ "$(<"${vol}/sdf.bin")" == "newer-seed" ]] || fail "symlinked sdf.bin not reseeded"
 [[ "${tmp}/victim-sentinel" -nt "${tmp}/held" ]] && fail "seed touched through a sentinel symlink"
 
+# --- case 7: a volume root cannot write (NFS root_squash) warns instead of
+# aborting the entrypoint, which runs under set -e, and leaves no temp file.
+# Run in a fresh shell so set -e applies as it does in the real entrypoint. ---
+seed_under_set_e() {  # <shadow function definitions>
+    bash -c 'set -euo pipefail
+        ARM_ENTRYPOINT_SOURCE_ONLY=1 source "$1"
+        eval "$2"
+        seed_makemkv_sdf "$3" "$4"
+        echo seeded-or-skipped' _ "${HERE}/docker-entrypoint.sh" "$1" "${seed}" "${vol}" 2>&1
+}
+rm -f "${vol}/.sdf_refreshed"
+printf 'kept' >"${vol}/sdf.bin"
+out="$(seed_under_set_e 'mktemp() { return 1; }')" || fail "unwritable volume aborted the entrypoint: ${out}"
+[[ "${out}" == *WARN* && "${out}" == *seeded-or-skipped ]] || fail "unwritable volume not reported: ${out}"
+[[ "$(<"${vol}/sdf.bin")" == "kept" ]] || fail "failed seed changed sdf.bin"
+out="$(seed_under_set_e 'mv() { return 1; }')" || fail "failed rename aborted the entrypoint: ${out}"
+[[ "${out}" == *WARN* ]] || fail "failed rename not reported: ${out}"
+compgen -G "${vol}/sdf.bin.??????" >/dev/null && fail "failed seed left its temp file"
+
 # --- prepare_makemkv_dir: creates, seeds-independent, chowns recursively ---
 rm -rf "${home}"
 mkdir -p "${home}"
