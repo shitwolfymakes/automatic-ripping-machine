@@ -10,6 +10,7 @@ from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds
 
 
 def _base_url() -> str:
@@ -36,17 +37,15 @@ def title_is_close(query: str, name: str) -> bool:
     return SequenceMatcher(None, q, n).ratio() >= 0.75
 
 
-def _externals_to_ids(raw_externals: Any) -> dict[str, str]:
-    """The IMDb and TVDB ids a TVmaze `externals` object carries, under the payload keys `external_ids_of` reads."""
+def _externals_to_ids(raw_externals: Any) -> ExternalIds:
+    """The IMDb and TVDB ids a TVmaze `externals` object carries."""
     externals: dict[str, Any] = raw_externals if isinstance(raw_externals, dict) else {}
-    ids: dict[str, str] = {}
     imdb = externals.get("imdb")
-    if isinstance(imdb, str) and imdb:
-        ids["imdb_id"] = imdb
     tvdb = externals.get("thetvdb")
-    if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb):
-        ids["tvdb_id"] = str(tvdb)
-    return ids
+    return ExternalIds(
+        imdb=imdb if isinstance(imdb, str) and imdb else None,
+        tvdb=str(tvdb) if isinstance(tvdb, int) or (isinstance(tvdb, str) and tvdb) else None,
+    )
 
 
 def _poster_of(raw_image: Any) -> str | None:
@@ -72,11 +71,16 @@ def show_to_result(show: Any) -> MetadataResult | None:
     payload: dict[str, Any] = dict(show)
     if show.get("id") is not None:
         payload["tvmaze_id"] = str(show["id"])
-    payload.update(_externals_to_ids(show.get("externals")))
+    external_ids = _externals_to_ids(show.get("externals"))
+    external_ids.tvmaze = payload.get("tvmaze_id")
+    if external_ids.imdb is not None:
+        payload["imdb_id"] = external_ids.imdb
+    if external_ids.tvdb is not None:
+        payload["tvdb_id"] = external_ids.tvdb
     poster = _poster_of(show.get("image"))
     if poster is not None:
         payload["poster_url"] = poster
-    return MetadataResult(title=name, year=year, kind="tv", payload=payload)
+    return MetadataResult(title=name, year=year, kind="tv", payload=payload, external_ids=external_ids)
 
 
 class TVMazeClient:

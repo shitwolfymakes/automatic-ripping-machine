@@ -15,7 +15,7 @@ from arm_backend.identity.sources.thediscdb import (
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_common import DiscType
 from arm_common.enums import TrackRole
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.schemas import ExternalIds, ScanResult, ScanTitle
 
 NOW = datetime(2026, 9, 28, tzinfo=timezone.utc)
 
@@ -411,6 +411,7 @@ def test_release_result_builds_the_thediscdb_identity() -> None:
     assert result is not None
     assert (result.title, result.year, result.kind, result.provider) == ("Round Midnight", 1986, "tv", "thediscdb")
     assert result.payload == {"imdb_id": "tt1", "thediscdb_release": "r"}
+    assert result.external_ids == ExternalIds(imdb="tt1")
     assert release_result(_release_match(title_slug=""), "tt1") is None
 
 

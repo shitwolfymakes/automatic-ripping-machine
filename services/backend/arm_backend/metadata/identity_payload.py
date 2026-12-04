@@ -3,17 +3,8 @@
 from datetime import datetime
 from typing import Any
 
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MetadataResult, first_str
 from arm_common.schemas import ExternalIds, JobIdentity, MusicMeta
-
-
-def first_str(*candidates: Any) -> str | None:
-    for c in candidates:
-        if isinstance(c, str) and c and c != "N/A":
-            return c
-        if isinstance(c, int):
-            return str(c)
-    return None
 
 
 def external_ids_of(result: MetadataResult) -> ExternalIds:

@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
+from arm_common.schemas import ExternalIds
 
 
 class MatchKind(StrEnum):
@@ -29,6 +30,16 @@ class MetadataResult:
     # which client produced the hit); None for results built outside it.
     provider: str | None = None
     match: MatchKind = MatchKind.EXACT
+    external_ids: ExternalIds = field(default_factory=ExternalIds)
+
+
+def first_str(*candidates: Any) -> str | None:
+    for c in candidates:
+        if isinstance(c, str) and c and c != "N/A":
+            return c
+        if isinstance(c, int):
+            return str(c)
+    return None
 
 
 def object_body(body: Any, provider: ExternalService) -> dict[str, Any]:

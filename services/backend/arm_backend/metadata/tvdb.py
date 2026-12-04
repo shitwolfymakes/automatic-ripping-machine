@@ -6,6 +6,7 @@ from arm_backend.external_http import LookupError
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.tvdb_session import TvdbSession
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds
 
 
 def _base_url() -> str:
@@ -56,7 +57,9 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     poster = _poster_of(entry)
     if poster is not None:
         payload["poster_url"] = poster
-    return MetadataResult(title=name, year=year, kind="tv", payload=payload)
+    return MetadataResult(
+        title=name, year=year, kind="tv", payload=payload, external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id)
+    )
 
 
 class TVDBClient:
@@ -103,6 +106,8 @@ class TVDBClient:
             result = series_to_result(series)
             if result is not None:
                 result.payload.setdefault("imdb_id", imdb_id)
+                if result.external_ids.imdb is None:
+                    result.external_ids.imdb = imdb_id
                 return result
         raise LookupError("tvdb remoteid miss")
 
@@ -117,4 +122,5 @@ class TVDBClient:
         imdb = _imdb_from_remote_ids(data.get("remoteIds"))
         if imdb is not None:
             result.payload["imdb_id"] = imdb
+            result.external_ids.imdb = imdb
         return result

@@ -8,6 +8,7 @@ from arm_backend.metadata.base import LookupNoMatch, MatchKind
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
+from arm_common.schemas import ExternalIds
 from tests._services import svc
 
 
@@ -1701,3 +1702,28 @@ async def test_tmdb_find_without_results_is_a_miss(http_client):
     )
     with pytest.raises(LookupMiss, match="tmdb find no results for tt9"):
         await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt9")
+
+
+@respx.mock
+async def test_omdb_ids(http_client):
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "Response": "True",
+                "Title": "The Matrix",
+                "Year": "1999",
+                "imdbID": "tt1",
+                "Search": [
+                    {"Title": "The Matrix", "Year": "1999", "imdbID": "tt1"},
+                    {"Title": "No Id", "Year": "2000", "imdbID": "N/A"},
+                ],
+            },
+        )
+    )
+    client = OMDBClient("k", svc("omdb", http_client))
+    assert (await client.lookup_by_title("The Matrix")).external_ids == ExternalIds(imdb="tt1")
+    assert (await client.lookup_by_imdb_id("tt1")).external_ids == ExternalIds(imdb="tt1")
+    found, no_id = await client.search_candidates("matrix")
+    assert found.external_ids == ExternalIds(imdb="tt1")
+    assert no_id.external_ids == ExternalIds()

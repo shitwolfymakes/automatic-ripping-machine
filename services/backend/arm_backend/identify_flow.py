@@ -11,8 +11,7 @@ from sqlmodel import col, select
 from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
 from arm_backend.metadata import MetadataDispatcher
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.identity_payload import first_str
+from arm_backend.metadata.base import MetadataResult, first_str
 from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label

@@ -6,8 +6,9 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, object_body
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, first_str, object_body
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
@@ -160,7 +161,14 @@ class MusicBrainzClient:
                 ]
 
         match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload, match=match)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind="music",
+            payload=payload,
+            match=match,
+            external_ids=ExternalIds(musicbrainz_release=first_str(top.get("id"))),
+        )
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.
@@ -200,7 +208,13 @@ class MusicBrainzClient:
             "track_count": len(tracks),
             **body,
         }
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind="music",
+            payload=payload,
+            external_ids=ExternalIds(musicbrainz_release=first_str(body.get("id"))),
+        )
 
     async def search_releases(
         self,
@@ -254,7 +268,13 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
     media = rel.get("media") or []
     fmt = _first_medium_format(media)
     payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
-    return MetadataResult(title=title, year=year, kind="music", payload=payload)
+    return MetadataResult(
+        title=title,
+        year=year,
+        kind="music",
+        payload=payload,
+        external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
+    )
 
 
 def _escape_lucene(term: str) -> str:

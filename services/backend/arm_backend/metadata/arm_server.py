@@ -17,8 +17,9 @@ from typing import Any, Literal
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.metadata.base import MetadataResult, first_str, object_body
 from arm_backend.metadata.years import year_from_any
+from arm_common.schemas import ExternalIds
 
 logger = logging.getLogger("arm_backend.metadata.arm_server")
 
@@ -81,7 +82,13 @@ class ArmServerClient:
 
         year_val = year_from_any(year_raw)
 
-        return MetadataResult(title=title_val, year=year_val, kind=_kind_of(top), payload=_with_poster(top))
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=_kind_of(top),
+            payload=_with_poster(top),
+            external_ids=ExternalIds(imdb=first_str(top.get("imdb_id"))),
+        )
 
     async def _fetch_envelope(self, crc64: str) -> dict[str, Any]:
         """GET the 1337server envelope for `crc64` through the shared handler.

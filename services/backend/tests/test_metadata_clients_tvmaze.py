@@ -10,7 +10,8 @@ import pytest  # noqa: E402
 import respx  # noqa: E402
 
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout  # noqa: E402
-from arm_backend.metadata.tvmaze import TVMazeClient, show_to_result, title_is_close  # noqa: E402
+from arm_backend.metadata.tvmaze import TVMazeClient, _externals_to_ids, show_to_result, title_is_close  # noqa: E402
+from arm_common.schemas import ExternalIds  # noqa: E402
 from tests._services import svc  # noqa: E402
 
 _BASE = "https://api.tvmaze.com"
@@ -188,3 +189,13 @@ async def test_tvmaze_404_is_a_miss_and_redirects_are_followed(http_client):
     respx.get(f"{_BASE}/shows/9").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupMiss, match="tvmaze not found"):
         await TVMazeClient(svc("tvmaze", http_client)).show_details("9")
+
+
+def test_tvmaze_ids():
+    result = show_to_result(_SHOW)
+    assert result is not None
+    assert result.external_ids == ExternalIds(tvmaze="4607", imdb="tt0411008", tvdb="73739")
+    bare = show_to_result({"name": "Untitled", "externals": {"imdb": None, "thetvdb": ""}})
+    assert bare is not None and bare.external_ids == ExternalIds()
+    assert _externals_to_ids("junk") == ExternalIds()
+    assert _externals_to_ids({"thetvdb": "12"}) == ExternalIds(tvdb="12")

@@ -13,6 +13,7 @@ import respx  # noqa: E402
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout  # noqa: E402
 from arm_backend.metadata.tvdb import TVDBClient, series_to_result  # noqa: E402
 from arm_backend.metadata.tvdb_session import TvdbSession  # noqa: E402
+from arm_common.schemas import ExternalIds  # noqa: E402
 from tests._services import svc  # noqa: E402
 
 _BASE = "https://api4.thetvdb.com/v4"
@@ -370,3 +371,42 @@ async def test_lookup_by_imdb_id_non_list_data_is_malformed(http_client):
     respx.get(f"{_BASE}/search/remoteid/tt1").mock(return_value=httpx.Response(200, json={"data": {}}))
     with pytest.raises(LookupError, match="tvdb malformed response"):
         await _client(http_client, "k").lookup_by_imdb_id("tt1")
+
+
+def test_tvdb_ids_from_the_entry():
+    result = series_to_result(_ENTRY)
+    assert result is not None
+    assert result.external_ids == ExternalIds(tvdb="73739", imdb="tt0411008")
+    bare = series_to_result({"name": "X"})
+    assert bare is not None and bare.external_ids == ExternalIds()
+
+
+@respx.mock
+async def test_tvdb_ids_and_imdb_fill(http_client):
+    """lookup_by_imdb_id keeps an entry's own imdb and fills a missing one."""
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/search/remoteid/tt0411008").mock(
+        return_value=httpx.Response(200, json={"data": [{"series": {"id": 73739, "name": "Lost"}}]})
+    )
+    filled = await _client(http_client, "key").lookup_by_imdb_id("tt0411008")
+    assert filled.external_ids == ExternalIds(tvdb="73739", imdb="tt0411008")
+    respx.get(f"{_BASE}/search/remoteid/tt0000001").mock(
+        return_value=httpx.Response(200, json={"data": [{"series": _ENTRY}]})
+    )
+    kept = await _client(http_client, "key").lookup_by_imdb_id("tt0000001")
+    assert kept.external_ids.imdb == "tt0411008"
+
+
+@respx.mock
+async def test_tvdb_series_details_ids(http_client):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/series/1/extended").mock(
+        return_value=httpx.Response(
+            200, json={"data": {"id": 1, "name": "X", "remoteIds": [{"id": "tt7", "sourceName": "IMDB"}]}}
+        )
+    )
+    assert (await _client(http_client, "k").series_details("1")).external_ids == ExternalIds(tvdb="1", imdb="tt7")
+    respx.get(f"{_BASE}/series/2/extended").mock(
+        return_value=httpx.Response(200, json={"data": {"id": 2, "name": "Y", "remoteIds": []}})
+    )
+    assert (await _client(http_client, "k").series_details("2")).external_ids == ExternalIds(tvdb="2")

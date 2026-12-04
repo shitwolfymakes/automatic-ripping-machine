@@ -2,8 +2,9 @@ from typing import Any, Literal
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.metadata.base import MetadataResult, first_str, object_body
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds
 
 
 # Our `kind` vocabulary ("movie"/"tv", shared with TMDb) isn't OMDb's own
@@ -55,7 +56,13 @@ class OMDBClient:
         if not title_val:
             raise LookupError("omdb hit missing title")
 
-        return MetadataResult(title=title_val, year=year_val, kind=kind, payload=body)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            payload=body,
+            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+        )
 
     async def search_candidates(
         self,
@@ -78,7 +85,15 @@ class OMDBClient:
                 continue
             year_str = item.get("Year") or ""
             year_val = year_from(year_str)
-            out.append(MetadataResult(title=title_val, year=year_val, kind=kind, payload=item))
+            out.append(
+                MetadataResult(
+                    title=title_val,
+                    year=year_val,
+                    kind=kind,
+                    payload=item,
+                    external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
+                )
+            )
         return out
 
     async def lookup_by_imdb_id(self, imdb_id: str) -> MetadataResult:
@@ -92,4 +107,10 @@ class OMDBClient:
         year_str = body.get("Year") or ""
         year_val = year_from(year_str)
         kind: Literal["movie", "tv"] = "tv" if body.get("Type") == "series" else "movie"
-        return MetadataResult(title=title_val, year=year_val, kind=kind, payload=body)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            payload=body,
+            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+        )
