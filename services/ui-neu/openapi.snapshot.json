@@ -5325,7 +5325,6 @@
             "required": true,
             "schema": {
               "type": "string",
-              "pattern": "^[A-Za-z0-9]{1,32}$",
               "title": "Id"
             }
           },
@@ -5389,7 +5388,9 @@
             "schema": {
               "anyOf": [
                 {
-                  "type": "string"
+                  "type": "string",
+                  "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161",
+                  "pattern": "^tt\\d{7,}$"
                 },
                 {
                   "type": "null"
@@ -5603,6 +5604,8 @@
             "required": true,
             "schema": {
               "type": "string",
+              "description": "MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11",
+              "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
               "title": "Release Id"
             }
           }
@@ -11768,6 +11771,107 @@
         "type": "object",
         "title": "ExternalIds"
       },
+      "ExternalIdsInput": {
+        "properties": {
+          "imdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Imdb"
+          },
+          "tmdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb"
+          },
+          "tvdb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tvdb"
+          },
+          "tvmaze": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tvmaze"
+          },
+          "anidb": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[1-9]\\d{0,9}$",
+                "description": "Provider id: a positive whole number, e.g. 1399"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Anidb"
+          },
+          "musicbrainz_release": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
+                "description": "MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Musicbrainz Release"
+          },
+          "tmdb_kind": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "movie",
+                  "tv"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tmdb Kind"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ExternalIdsInput",
+        "description": "`ExternalIds` as a request sends them: each id must have its\nprovider's format (see `external_id_formats`), so a malformed one is a\n422 naming the field instead of a failed provider lookup."
+      },
       "FailTaskRequest": {
         "properties": {
           "last_error": {
@@ -16582,7 +16686,7 @@
           "external_ids": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ExternalIds"
+                "$ref": "#/components/schemas/ExternalIdsInput"
               },
               {
                 "type": "null"
@@ -18912,7 +19016,9 @@
           "imdb_id": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
               },
               {
                 "type": "null"

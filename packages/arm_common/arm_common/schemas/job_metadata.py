@@ -33,6 +33,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from arm_common.schemas.external_id_formats import ImdbId, MusicBrainzId, NumericId
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
 
@@ -50,6 +51,36 @@ class ExternalIds(BaseModel):
     # separately, so a movie's id must never be used as a show id (episode
     # stage). None for ids stored before this field existed.
     tmdb_kind: Literal["movie", "tv"] | None = None
+
+
+class ExternalIdsInput(ExternalIds):
+    """`ExternalIds` as a request sends them: each id must have its
+    provider's format (see `external_id_formats`), so a malformed one is a
+    422 naming the field instead of a failed provider lookup."""
+
+    imdb: ImdbId | None = None
+    tmdb: NumericId | None = None
+    tvdb: NumericId | None = None
+    tvmaze: NumericId | None = None
+    anidb: NumericId | None = None
+    musicbrainz_release: MusicBrainzId | None = None
+
+    @classmethod
+    def well_formed(cls, ids: ExternalIds) -> tuple["ExternalIdsInput", list[str]]:
+        """`ids` without the ids that fail their format, and the names of the
+        fields left out. For ids a provider returned, which must not fail a
+        request built from them over one odd value. Fields `ids` set, nulls
+        included, stay set."""
+        kept: dict[str, Any] = {}
+        dropped: list[str] = []
+        for name, value in ids.model_dump(exclude_unset=True).items():
+            try:
+                cls.model_validate({name: value})
+            except ValidationError:
+                dropped.append(name)
+            else:
+                kept[name] = value
+        return cls.model_validate(kept), dropped
 
 
 class IdentityFacts(BaseModel):

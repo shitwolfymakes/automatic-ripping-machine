@@ -1867,6 +1867,45 @@ export type ExternalIds = {
 };
 
 /**
+ * ExternalIdsInput
+ *
+ * `ExternalIds` as a request sends them: each id must have its
+ * provider's format (see `external_id_formats`), so a malformed one is a
+ * 422 naming the field instead of a failed provider lookup.
+ */
+export type ExternalIdsInput = {
+    /**
+     * Imdb
+     */
+    imdb?: string | null;
+    /**
+     * Tmdb
+     */
+    tmdb?: string | null;
+    /**
+     * Tvdb
+     */
+    tvdb?: string | null;
+    /**
+     * Tvmaze
+     */
+    tvmaze?: string | null;
+    /**
+     * Anidb
+     */
+    anidb?: string | null;
+    /**
+     * Musicbrainz Release
+     */
+    musicbrainz_release?: string | null;
+    /**
+     * Tmdb Kind
+     */
+    tmdb_kind?: 'movie' | 'tv' | null;
+    [key: string]: unknown;
+};
+
+/**
  * FailTaskRequest
  */
 export type FailTaskRequest = {
@@ -4534,7 +4573,7 @@ export type ResolveRequest = {
      */
     season?: number | null;
     music?: MusicMeta | null;
-    external_ids?: ExternalIds | null;
+    external_ids?: ExternalIdsInput | null;
     match?: ResolveMatch | null;
 };
 
@@ -9892,6 +9931,8 @@ export type MusicReleaseDetailApiMetadataMusicReleaseIdGetData = {
     path: {
         /**
          * Release Id
+         *
+         * MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11
          */
         release_id: string;
     };
