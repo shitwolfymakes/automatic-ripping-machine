@@ -1101,6 +1101,27 @@ def test_identify_data_disc_miss_with_block_on_miss_awaits_user(signing_key: byt
     assert any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
 
 
+def test_identify_data_disc_miss_without_block_rips_as_unidentified() -> None:
+    """With block_on_miss off, a missed data disc does not wait for the
+    operator: it is IDENTIFIED under its label, flagged unidentified."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=False)]
+    hub = _Hub()
+    app = _make_app(db, dispatcher=_Dispatcher(None), hub=hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("data")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["title"] == "MY_DISC"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert not any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
+
+
 def test_identify_cd_miss_without_block_marks_identified_unidentified() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
