@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
 	import { sessionOptionLabel } from '$lib/sessions/routes';
-	import type { DriveView as Drive, SessionView } from '$lib/types/api.gen';
+	import type { DriveView as Drive, DriveUpdateRequest, SessionView } from '$lib/types/api.gen';
 	import { updateDrive } from '$lib/api/drives';
 	import {
 		FIELD_IDS,
@@ -44,13 +44,19 @@
 		onupdate
 	}: Props = $props();
 
-	let savingDefaultSession = $state(false);
-	let defaultSessionError = $state<string | null>(null);
+	// The select settings, each saved on change with its own saving flag and error line.
+	type SelectSetting = 'defaultSession' | 'endOnCompletion';
+	let saving = $state<Record<SelectSetting, boolean>>({
+		defaultSession: false,
+		endOnCompletion: false
+	});
+	let saveErrors = $state<Record<SelectSetting, string | null>>({
+		defaultSession: null,
+		endOnCompletion: null
+	});
 	let speedInput = $state('');
 	let savingSpeed = $state(false);
 	let savingPrescan = $state(false);
-	let savingEndOnCompletion = $state(false);
-	let endOnCompletionError = $state<string | null>(null);
 
 	// Prescan override inputs - empty string means "use global default"
 	let prescanInputs = $state<Record<PrescanKey, string>>(prescanInputTexts(undefined));
@@ -110,31 +116,27 @@
 		}
 	}
 
-	async function saveEndOnCompletion(choice: string) {
-		savingEndOnCompletion = true;
-		endOnCompletionError = null;
+	async function saveSetting(setting: SelectSetting, update: DriveUpdateRequest, failure: string) {
+		saving[setting] = true;
+		saveErrors[setting] = null;
 		try {
-			await updateDrive(drive.id, { rip_end_on_completion_message: parseOverrideChoice(choice) });
+			await updateDrive(drive.id, update);
 			onupdate?.();
 		} catch (e) {
-			endOnCompletionError = errorMessage(e, 'Failed to save the setting');
+			saveErrors[setting] = errorMessage(e, failure);
 		} finally {
-			savingEndOnCompletion = false;
+			saving[setting] = false;
 		}
 	}
 
-	async function saveDefaultSession(value: string) {
-		savingDefaultSession = true;
-		defaultSessionError = null;
-		try {
-			await updateDrive(drive.id, { default_session_id: value || null });
-			onupdate?.();
-		} catch (e) {
-			defaultSessionError = errorMessage(e, 'Failed to set default session');
-		} finally {
-			savingDefaultSession = false;
-		}
-	}
+	const saveEndOnCompletion = (choice: string) =>
+		saveSetting(
+			'endOnCompletion',
+			{ rip_end_on_completion_message: parseOverrideChoice(choice) },
+			'Failed to save the setting'
+		);
+	const saveDefaultSession = (value: string) =>
+		saveSetting('defaultSession', { default_session_id: value || null }, 'Failed to set default session');
 </script>
 
 <SlideOver bind:open title="{drive.display_name || drive.device_path || 'Drive'} settings" width="max-w-md">
@@ -146,7 +148,7 @@
 				data-testid="drive-default-session"
 				value={drive.default_session_id ?? ''}
 				onchange={(e) => saveDefaultSession((e.currentTarget as HTMLSelectElement).value)}
-				disabled={savingDefaultSession}
+				disabled={saving.defaultSession}
 			>
 				<option value="">- none -</option>
 				{#each sessions as s (s.id)}
@@ -154,8 +156,8 @@
 				{/each}
 			</select>
 			<p class="field-help">Auto-applied to auto-mode rips on this drive.</p>
-			{#if defaultSessionError}
-				<p class="field-error" data-testid="drive-default-session-error">{defaultSessionError}</p>
+			{#if saveErrors.defaultSession}
+				<p class="field-error" data-testid="drive-default-session-error">{saveErrors.defaultSession}</p>
 			{/if}
 		</div>
 
@@ -188,7 +190,7 @@
 				data-testid="drive-end-on-completion"
 				value={overrideChoice(drive.rip_end_on_completion_message)}
 				onchange={(e) => saveEndOnCompletion((e.currentTarget as HTMLSelectElement).value)}
-				disabled={savingEndOnCompletion}
+				disabled={saving.endOnCompletion}
 			>
 				<option value="">Default ({onOffLabel(globalRip.rip_end_on_completion_message)})</option>
 				<option value="on">On</option>
@@ -198,8 +200,8 @@
 				Finish each title as soon as MakeMKV reports the copy complete and the file is closed, instead of waiting for
 				MakeMKV to exit. Default follows the Ripping setting.
 			</p>
-			{#if endOnCompletionError}
-				<p class="field-error" data-testid="drive-end-on-completion-error">{endOnCompletionError}</p>
+			{#if saveErrors.endOnCompletion}
+				<p class="field-error" data-testid="drive-end-on-completion-error">{saveErrors.endOnCompletion}</p>
 			{/if}
 		</div>
 
