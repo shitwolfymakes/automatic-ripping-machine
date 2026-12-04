@@ -205,6 +205,7 @@ def test_stopping_a_task_whose_application_is_gone(signing_key: bytes) -> None:
     assert [e["event_type"] for e in hub.events] == ["task.cancelled"]
     assert dispatcher.stopped == ["txt_run"]
 
+
 def test_stop_unknown_task_is_404(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, FakeSession(), dispatcher=_Dispatcher())
     with TestClient(app) as client:
