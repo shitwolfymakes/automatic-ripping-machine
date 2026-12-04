@@ -99,15 +99,15 @@ def test_config_view_says_whether_a_stage_is_a_copy(
     assert r.json()["stages_copy"] is expected
 
 
-@pytest.mark.parametrize("value", [0, -1, None])
-def test_patch_rejects_a_non_positive_stage_limit(signing_key: bytes, value: int | None) -> None:
+@pytest.mark.parametrize("value", [0, -1, None, 9, 500])
+def test_patch_rejects_a_stage_limit_outside_one_to_eight(signing_key: bytes, value: int | None) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = _patch(client, token, {"max_parallel_stages": value})
     assert r.status_code == 400, r.text
-    assert r.json()["detail"] == "max_parallel_stages must be a positive integer"
+    assert r.json()["detail"] == "max_parallel_stages must be 1 to 8"
     assert _row(db).max_parallel_stages == 1
 
 
@@ -116,11 +116,11 @@ def test_patch_round_trips_the_stage_limit(signing_key: bytes) -> None:
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
-        r = _patch(client, token, {"max_parallel_stages": 3})
+        r = _patch(client, token, {"max_parallel_stages": 8})
         assert r.status_code == 200, r.text
-        assert r.json()["max_parallel_stages"] == 3
-        assert client.get("/api/config", headers=_auth(token)).json()["max_parallel_stages"] == 3
-    assert _row(db).max_parallel_stages == 3
+        assert r.json()["max_parallel_stages"] == 8
+        assert client.get("/api/config", headers=_auth(token)).json()["max_parallel_stages"] == 8
+    assert _row(db).max_parallel_stages == 8
 
 
 async def test_the_reader_returns_the_configured_limit() -> None:

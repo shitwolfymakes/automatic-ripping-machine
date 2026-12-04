@@ -54,7 +54,6 @@ def _validate_positive_ints(fields: dict[str, Any]) -> None:
         "drive_scan_interval_seconds",
         "drive_detected_prune_days",
         "max_parallel_transcodes",
-        "max_parallel_stages",
         "thediscdb_refresh_days",
     ):
         if key in fields and (fields[key] is None or fields[key] < 1):
@@ -90,11 +89,20 @@ def _validate_on_previously_ripped(fields: dict[str, Any]) -> None:
         )
 
 
-def _validate_iso_rip_cap(fields: dict[str, Any]) -> None:
-    if "max_parallel_iso_rips" in fields:
-        cap = fields["max_parallel_iso_rips"]
-        if cap is None or isinstance(cap, bool) or not 1 <= cap <= 8:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="max_parallel_iso_rips must be 1 to 8")
+# Each slot is a ripper (ISO rips) or a copy thread (stage copies); more than 8 only splits the same disks.
+_PARALLEL_CAPS = ("max_parallel_iso_rips", "max_parallel_stages")
+MAX_PARALLEL_CAP = 8
+
+
+def _validate_parallel_caps(fields: dict[str, Any]) -> None:
+    for key in _PARALLEL_CAPS:
+        if key not in fields:
+            continue
+        cap = fields[key]
+        if cap is None or isinstance(cap, bool) or not 1 <= cap <= MAX_PARALLEL_CAP:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be 1 to {MAX_PARALLEL_CAP}"
+            )
 
 
 def _validate_transcode_enabled_not_null(fields: dict[str, Any]) -> None:
@@ -156,7 +164,7 @@ def validate_config_update(fields: dict[str, Any], raw: dict[str, Any], cfg: Con
     _validate_manual_wait(fields)
     _validate_min_title_length(fields)
     _validate_on_previously_ripped(fields)
-    _validate_iso_rip_cap(fields)
+    _validate_parallel_caps(fields)
     _validate_transcode_enabled_not_null(fields)
     _validate_ranked_fields(fields)
     _validate_episode_tolerance(fields, raw)
