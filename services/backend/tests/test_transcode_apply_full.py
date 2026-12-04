@@ -89,12 +89,17 @@ def test_track_kinds_for_media_all_types() -> None:
 
 
 def test_build_track_ctx_reads_music_title_and_preset() -> None:
-    job = _job({"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"})
+    job = _job({"music": {"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"}})
     ctx = _build_track_ctx(job, _track(index=1), _tp())
     assert ctx["track_title"] == "Opening Theme"
     assert ctx["artist"] == "Band"
     assert ctx["transcode_slug"] == "plex-1080p"
     assert ctx["ext"] == "flac"
+
+
+def test_music_track_listing_ignores_a_top_level_tracks_key() -> None:
+    job = _job({"tracks": [{"title": "Old"}]})
+    assert _build_track_ctx(job, _track(index=1), None)["track_title"] == ""
 
 
 def test_build_track_ctx_no_preset_blank_slug() -> None:
@@ -107,9 +112,9 @@ def test_build_track_ctx_no_preset_blank_slug() -> None:
 def test_build_track_ctx_tracks_meta_edge_shapes() -> None:
     # index out of range (72->77), entry not a dict, raw_title not a str
     # (74->77) — each leaves track_title blank without raising.
-    assert _build_track_ctx(_job({"tracks": []}), _track(index=1), None)["track_title"] == ""
-    assert _build_track_ctx(_job({"tracks": ["nope"]}), _track(index=1), None)["track_title"] == ""
-    assert _build_track_ctx(_job({"tracks": [{"title": 123}]}), _track(index=1), None)["track_title"] == ""
+    assert _build_track_ctx(_job({"music": {"tracks": []}}), _track(index=1), None)["track_title"] == ""
+    assert _build_track_ctx(_job({"music": {"tracks": ["nope"]}}), _track(index=1), None)["track_title"] == ""
+    assert _build_track_ctx(_job({"music": {"tracks": [{"title": 123}]}}), _track(index=1), None)["track_title"] == ""
 
 
 def test_compute_outputs_no_relevant_tracks() -> None:
@@ -119,14 +124,14 @@ def test_compute_outputs_no_relevant_tracks() -> None:
 
 
 def test_compute_outputs_resolves_path() -> None:
-    job = _job({"tracks": [{"title": "Song One"}]})
+    job = _job({"music": {"tracks": [{"title": "Song One"}]}})
     out = compute_outputs(job, [_track(index=1)], _session(), _tp())
     assert len(out) == 1
     assert out[0].output_path.endswith(".flac")
 
 
 def test_compute_outputs_empty_token_raises() -> None:
-    job = _job({"tracks": [{"title": ""}]})  # track_title resolves empty
+    job = _job({"music": {"tracks": [{"title": ""}]}})  # track_title resolves empty
     with pytest.raises(TemplateValidationError, match="resolved empty"):
         compute_outputs(job, [_track(index=1)], _session(), _tp())
 

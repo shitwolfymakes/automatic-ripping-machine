@@ -95,8 +95,8 @@ def test_job_disc_number_wins_over_the_track_listing() -> None:
 
 
 def test_pre_0032_top_level_keys_still_tag() -> None:
-    # The same fallback the output filename uses.
-    md = {"artist": "Björk", "album": "Homogenic", "tracks": [{"title": "Hunter"}]}
+    # The same fallback the output filename uses; the track listing reads only the music section.
+    md = {"artist": "Björk", "album": "Homogenic", "music": {"tracks": [{"title": "Hunter"}]}}
 
     tags = music_tags_for(_cd_job(md), _audio_track(1))
 
