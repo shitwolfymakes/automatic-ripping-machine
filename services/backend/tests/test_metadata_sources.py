@@ -9,10 +9,12 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 import respx  # noqa: E402
 from arm_backend.metadata import sources as sources_mod  # noqa: E402
-from arm_backend.external_http import build_service_http
+from arm_backend.external_http import build_service_http  # noqa: E402
+from arm_backend.metadata.tvdb_session import TvdbSessions  # noqa: E402
+from tests._services import online_sources  # noqa: E402
 from arm_backend.metadata.base import MetadataResult  # noqa: E402
 from arm_backend.metadata.sources import build_online_sources, capability  # noqa: E402
-from arm_common import Config  # noqa: E402
+from arm_common import Config, ExternalService  # noqa: E402
 
 
 def _config(**overrides) -> Config:
@@ -23,7 +25,7 @@ def _config(**overrides) -> Config:
 
 async def test_registry_has_the_six_sources_with_their_media_types():
     async with httpx.AsyncClient() as http:
-        reg = build_online_sources(build_service_http(http))
+        reg = online_sources(http)
     assert set(reg) == {"tmdb", "omdb", "tvmaze", "tvdb", "musicbrainz", "arm_server"}
     assert reg["tmdb"].media_types == frozenset({"movie", "tv"})
     assert reg["omdb"].media_types == frozenset({"movie", "tv"})
@@ -40,7 +42,7 @@ async def test_registry_has_the_six_sources_with_their_media_types():
 @pytest.mark.parametrize("key", [None, "", "   "])
 async def test_keyed_sources_report_missing_key(key):
     async with httpx.AsyncClient() as http:
-        reg = build_online_sources(build_service_http(http))
+        reg = online_sources(http)
     cfg = _config(tmdb_api_key=key, omdb_api_key=key, tvdb_api_key=key)
     assert reg["tvdb"].configured(cfg) == "no tvdb key"
     assert reg["tmdb"].configured(cfg) == "no tmdb key"
@@ -51,7 +53,7 @@ async def test_keyed_sources_report_missing_key(key):
 
 async def test_keyless_sources_are_always_configured():
     async with httpx.AsyncClient() as http:
-        reg = build_online_sources(build_service_http(http))
+        reg = online_sources(http)
     cfg = _config(tmdb_api_key=None, omdb_api_key=None)
     assert reg["musicbrainz"].configured(cfg) is None
     assert reg["arm_server"].configured(cfg) is None
@@ -100,7 +102,7 @@ async def test_tmdb_adapter_delegates_by_kind(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TMDBClient", FakeTMDB)
     async with httpx.AsyncClient() as http:
-        tmdb = build_online_sources(build_service_http(http))["tmdb"]
+        tmdb = online_sources(http)["tmdb"]
         cfg = _config()
         assert (await tmdb.search_title(cfg, "movie", "alien", 1979)).title == "M"
         assert (await tmdb.search_title(cfg, "tv", "lost", 2004)).title == "T"
@@ -135,7 +137,7 @@ async def test_omdb_adapter_prefers_env_override_and_passes_kind(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "OMDBClient", FakeOMDB)
     async with httpx.AsyncClient() as http:
-        omdb = build_online_sources(build_service_http(http))["omdb"]
+        omdb = online_sources(http)["omdb"]
         cfg = _config(omdb_api_key="saved-k")
         assert await omdb.search_title(cfg, "tv", "lost", 2004) is None
         assert await omdb.search_candidates(cfg, "movie", "alien", limit=5) == []
@@ -163,7 +165,7 @@ async def test_musicbrainz_adapter_delegates(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "MusicBrainzClient", FakeMB)
     async with httpx.AsyncClient() as http:
-        mb = build_online_sources(build_service_http(http))["musicbrainz"]
+        mb = online_sources(http)["musicbrainz"]
         assert (await mb.lookup_disc_id(_config(), "d1", "1 2 3 4 5")).title == "A"
         assert await mb.search_releases(_config(), "abbey road", artist="beatles") == []
     assert ("disc", "d1", "1 2 3 4 5") in calls
@@ -184,7 +186,7 @@ async def test_arm_server_adapter_only_answers_crc64(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "ArmServerClient", FakeArm)
     async with httpx.AsyncClient() as http:
-        arm = build_online_sources(build_service_http(http))["arm_server"]
+        arm = online_sources(http)["arm_server"]
         assert await arm.lookup_fingerprint(_config(), "sha256", "zzz") is None
         assert (await arm.lookup_fingerprint(_config(), "crc64", "abc")).title == "C"
     assert calls == ["abc"]
@@ -213,7 +215,7 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
     monkeypatch.setattr(sources_mod, "TVMazeClient", FakeTVMaze)
     async with httpx.AsyncClient() as http:
         handlers = build_service_http(http)
-        tvmaze = build_online_sources(handlers)["tvmaze"]
+        tvmaze = build_online_sources(handlers, TvdbSessions(handlers[ExternalService.TVDB]))["tvmaze"]
         cfg = _config()
         assert await tvmaze.search_title(cfg, "movie", "lost", None) is None
         assert await tvmaze.search_candidates(cfg, "movie", "lost") == []
@@ -224,14 +226,13 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
     assert services_seen and all(x is handlers["tvmaze"] for x in services_seen)
 
 
-async def test_tvdb_adapter_is_tv_only_and_passes_the_key(monkeypatch):
+async def test_tvdb_adapter_is_tv_only_and_passes_the_key_session(monkeypatch):
     calls: list[tuple] = []
-    services_seen: list = []
+    sessions_seen: list = []
 
     class FakeTVDB:
-        def __init__(self, api_key, service):
-            calls.append(("init", api_key))
-            services_seen.append(service)
+        def __init__(self, session):
+            sessions_seen.append(session)
 
         async def search_series(self, title):
             calls.append(("series", title))
@@ -247,17 +248,43 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
     async with httpx.AsyncClient() as http:
-        handlers = build_service_http(http)
-        tvdb = build_online_sources(handlers)["tvdb"]
+        services = build_service_http(http)
+        sessions = TvdbSessions(services[ExternalService.TVDB])
+        tvdb = build_online_sources(services, sessions)["tvdb"]
         cfg = _config(tvdb_api_key="tvdb-k")
         assert await tvdb.search_title(cfg, "movie", "lost", None) is None
         assert await tvdb.search_candidates(cfg, "movie", "lost") == []
         assert (await tvdb.search_title(cfg, "tv", "lost", 2004)).title == "Lost"
         assert await tvdb.search_candidates(cfg, "tv", "lost", limit=2) == []
         assert (await tvdb.lookup_imdb(cfg, "tt0411008")).title == "Lost"
+        shared = sessions.for_key("tvdb-k")
     assert ("series", "lost") in calls and ("cands", "lost", 2) in calls and ("imdb", "tt0411008") in calls
-    assert all(c[1] == "tvdb-k" for c in calls if c[0] == "init")
-    assert len(services_seen) == 1 and services_seen[0] is handlers["tvdb"]  # one client per key
+    assert sessions_seen and all(x is shared for x in sessions_seen)  # the shared holder's session for the key
+
+
+async def test_tvdb_adapter_follows_the_shared_session_per_key(monkeypatch):
+    """The login lives in the session the holder keeps per key (shared with the
+    episode provider), so the adapter builds a cheap client per call over the
+    holder's current session; a changed key moves to a new session."""
+    sessions_seen: list = []
+
+    class FakeTVDB:
+        def __init__(self, session):
+            sessions_seen.append(session)
+
+        async def search_series(self, title):
+            return MetadataResult(title="Lost", year=2004, kind="tv")
+
+    monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
+    async with httpx.AsyncClient() as http:
+        services = build_service_http(http)
+        sessions = TvdbSessions(services[ExternalService.TVDB])
+        tvdb = build_online_sources(services, sessions)["tvdb"]
+        await tvdb.search_title(_config(tvdb_api_key="k1"), "tv", "lost", None)
+        await tvdb.search_title(_config(tvdb_api_key="k1"), "tv", "lost", None)
+        assert sessions_seen[0] is sessions_seen[1] is sessions.for_key("k1")
+        await tvdb.search_title(_config(tvdb_api_key="k2"), "tv", "lost", None)
+        assert sessions_seen[2] is sessions.for_key("k2") and sessions_seen[2] is not sessions_seen[0]
 
 
 @respx.mock
@@ -279,7 +306,7 @@ async def test_each_title_source_has_a_details_capability():
     )
     cfg = _config(tvdb_api_key="k")
     async with httpx.AsyncClient() as http:
-        sources = build_online_sources(build_service_http(http))
+        sources = online_sources(http)
         assert (await sources["tmdb"].details(cfg, "tv", "5")).title == "K"
         assert (await sources["omdb"].details(cfg, "tv", "tt1")).kind == "tv"
         assert (await sources["tvmaze"].details(cfg, "tv", "7")).payload["tvmaze_id"] == "7"
@@ -298,7 +325,7 @@ async def test_configured_is_derived_from_requires_key():
     """`requires_key` is the one declaration; `configured` reads it, so the
     two cannot disagree and a new adapter states its key once."""
     async with httpx.AsyncClient() as http:
-        reg = build_online_sources(build_service_http(http))
+        reg = online_sources(http)
     for sid, source in reg.items():
         if source.requires_key is None:
             assert source.configured(Config(id=1)) is None, sid
@@ -306,34 +333,3 @@ async def test_configured_is_derived_from_requires_key():
             continue
         assert source.configured(Config(id=1, **{source.requires_key: "k"})) is None, sid
         assert source.configured(Config(id=1, **{source.requires_key: " "})) == f"no {sid} key", sid
-
-
-async def test_tvdb_adapter_reuses_one_client_per_key(monkeypatch):
-    """TVDB caches its bearer token on the client, so the adapter must hold
-    one: a fresh client per call meant a POST /login before every search. A
-    changed key still replaces it."""
-    built: list[str] = []
-
-    class FakeTVDB:
-        def __init__(self, api_key, http):
-            built.append(api_key)
-
-        async def search_series(self, title):
-            return MetadataResult(title="Lost", year=2004, kind="tv")
-
-        async def search_candidates(self, title, limit=10):
-            return []
-
-        async def lookup_by_imdb_id(self, imdb_id):
-            return MetadataResult(title="Lost", year=2004, kind="tv")
-
-    monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
-    async with httpx.AsyncClient() as http:
-        tvdb = build_online_sources(build_service_http(http))["tvdb"]
-        cfg = _config(tvdb_api_key="k1")
-        await tvdb.search_title(cfg, "tv", "lost", None)
-        await tvdb.search_candidates(cfg, "tv", "lost")
-        await tvdb.lookup_imdb(cfg, "tt0411008")
-        assert built == ["k1"]
-        await tvdb.search_title(_config(tvdb_api_key="k2"), "tv", "lost", None)
-        assert built == ["k1", "k2"]

@@ -1,8 +1,6 @@
-"""TvdbEpisodes provider: login/token caching, resolve_show_id, seasons, season."""
+"""TvdbEpisodes provider: resolve_show_id, seasons, season."""
 
 from arm_common import ExternalService
-import asyncio
-from http import HTTPStatus
 
 import httpx
 import pytest
@@ -12,6 +10,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.episodes.providers.tvdb import TvdbEpisodes
+from arm_backend.metadata.tvdb_session import TvdbSession
 from arm_backend.external_http import LookupError, ExternalHttp, LookupMiss, ServicePolicy
 
 BASE = "https://api4.thetvdb.com/v4"
@@ -49,7 +48,7 @@ def source_http(http_client, clock):
 
 @pytest.fixture
 def provider(source_http, clock):
-    return TvdbEpisodes(source_http, "the-key", clock=clock.now)
+    return TvdbEpisodes(source_http, TvdbSession(source_http, "the-key", clock=clock.now))
 
 
 def _login_route(token: str = "tok-1"):
@@ -63,11 +62,6 @@ def _login_route(token: str = "tok-1"):
 
 def test_configured_without_key_returns_reason(source_http):
     p = TvdbEpisodes(source_http, None)
-    assert p.configured(Config(id=1)) == "no TVDB key"
-
-
-def test_configured_with_empty_string_key_returns_reason(source_http):
-    p = TvdbEpisodes(source_http, "")
     assert p.configured(Config(id=1)) == "no TVDB key"
 
 
@@ -90,133 +84,16 @@ def test_provider_satisfies_protocol_shape(provider):
         assert hasattr(provider, name)
 
 
-# ---------------------------------------------------------------------------
-# login / token caching / 401 re-login
-# ---------------------------------------------------------------------------
-
-
 @respx.mock
-async def test_login_once_for_several_calls(provider):
-    login = _login_route()
-    respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-    await provider.seasons("1")
-    await provider.seasons("1")
-    await provider.seasons("1")
-    assert login.call_count == 1
-
-
 @respx.mock
-async def test_token_refreshed_after_23_hours(provider, clock):
-    login = _login_route()
-    respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-    await provider.seasons("1")
-    clock.t += 23 * 3600
-    await provider.seasons("1")
-    assert login.call_count == 2
-
-
 @respx.mock
-async def test_token_not_refreshed_before_23_hours(provider, clock):
-    login = _login_route()
-    respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-    await provider.seasons("1")
-    clock.t += 23 * 3600 - 1
-    await provider.seasons("1")
-    assert login.call_count == 1
-
-
 @respx.mock
-async def test_concurrent_calls_after_token_expiry_all_use_fresh_token(provider, clock):
-    """Two concurrent `seasons()` calls made once the cached token has
-    expired must both succeed, and every authed request either of them
-    makes must carry the freshly-issued token — never the stale one."""
-    login_tokens = iter(["tok-old", "tok-new", "tok-new", "tok-new", "tok-new"])
-    respx.post(f"{BASE}/login").mock(
-        side_effect=lambda request: httpx.Response(200, json={"data": {"token": next(login_tokens)}})
-    )
-    # Show "0" primes the token; shows "1"/"2" are fresh URLs never requested
-    # before, so their GETs cannot be served from ExternalHttp's cache — each
-    # must make a real request and therefore carry whatever token was
-    # current at that moment, isolating the thing under test (token
-    # freshness) from the unrelated 24h response cache.
-    respx.get(f"{BASE}/series/0/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-    respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-    respx.get(f"{BASE}/series/2/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": []}}))
-
-    await provider.seasons("0")  # primes the token as "tok-old"
-    clock.t += 23 * 3600  # the cached token is now stale
-
-    before = len(respx.calls)
-    results = await asyncio.gather(provider.seasons("1"), provider.seasons("2"))
-    assert results == [[], []]
-
-    get_calls = [c for c in respx.calls[before:] if c.request.method == "GET"]
-    assert len(get_calls) == 2
-    for c in get_calls:
-        assert c.request.headers["Authorization"] == "Bearer tok-new"
-
-
 @respx.mock
-async def test_401_triggers_relogin_and_retry_succeeds(provider):
-    login = _login_route()
-    route = respx.get(f"{BASE}/series/1/extended").mock(
-        side_effect=[httpx.Response(401), httpx.Response(200, json={"data": {"seasons": []}})]
-    )
-    result = await provider.seasons("1")
-    assert result == []
-    assert login.call_count == 2
-    assert route.call_count == 2
-
-
 @respx.mock
-async def test_double_401_raises_source_error(provider):
-    login = _login_route()
-    route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(401))
-    with pytest.raises(LookupError, match="auth") as exc:
-        await provider.seasons("1")
-    assert exc.value.status == HTTPStatus.UNAUTHORIZED
-    assert login.call_count == 2
-    assert route.call_count == 2
-
-
 @respx.mock
-async def test_login_malformed_response_raises_source_error(provider):
-    respx.post(f"{BASE}/login").mock(return_value=httpx.Response(200, json={"data": {"nope": "x"}}))
-    with pytest.raises(LookupError):
-        await provider.seasons("1")
-
-
 @respx.mock
-async def test_login_non_string_token_raises_source_error(provider):
-    respx.post(f"{BASE}/login").mock(return_value=httpx.Response(200, json={"data": {"token": ""}}))
-    with pytest.raises(LookupError):
-        await provider.seasons("1")
-
-
 @respx.mock
-async def test_first_call_non_401_error_propagates_without_relogin(provider):
-    """A non-auth error (e.g. a 5xx) on the first attempt must surface as-is
-    — no re-login (the transport retries a 5xx on its own)."""
-    login = _login_route()
-    route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(503))
-    with pytest.raises(LookupError, match="status=503"):
-        await provider.seasons("1")
-    assert login.call_count == 1
-    assert route.call_count == 4
-
-
 @respx.mock
-async def test_retry_after_relogin_non_401_error_propagates(provider):
-    """401, then re-login succeeds, but the retried call fails with a
-    different error (not another 401) — that error must surface as-is."""
-    login = _login_route()
-    route = respx.get(f"{BASE}/series/1/extended").mock(side_effect=[httpx.Response(401), *[httpx.Response(503)] * 4])
-    with pytest.raises(LookupError, match="status=503"):
-        await provider.seasons("1")
-    assert login.call_count == 2
-    assert route.call_count == 5
-
-
 @respx.mock
 async def test_collect_pages_404_on_first_page_is_treated_as_empty(provider):
     """A season/dvd 404 (no dvd-order episodes for this season) must fall
@@ -231,14 +108,6 @@ async def test_collect_pages_404_on_first_page_is_treated_as_empty(provider):
 
 
 @respx.mock
-async def test_login_failure_propagates_without_looping(provider):
-    """A bad api key: the login call itself 401s. Must surface immediately,
-    not retry login forever."""
-    respx.post(f"{BASE}/login").mock(return_value=httpx.Response(401))
-    with pytest.raises(LookupError, match="auth"):
-        await provider.seasons("1")
-
-
 @respx.mock
 async def test_api_key_never_appears_in_a_url(provider):
     _login_route()

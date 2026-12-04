@@ -17,6 +17,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.external_http import LookupError, build_service_http
+from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.identity.proposals import claims_of, record_manual_job
 from arm_backend.identity import stage_runner as stage_runner_module
 from arm_backend.identity.stage_runner import (
@@ -875,7 +876,8 @@ def test_build_providers_wires_services_and_api_keys() -> None:
     }
     cfg = Config(id=1, tmdb_api_key="tmdb-key", tvdb_api_key="tvdb-key")
 
-    providers = build_providers(http_map, cfg)
+    sessions = TvdbSessions(http_map[ExternalService.TVDB])
+    providers = build_providers(http_map, cfg, sessions)
 
     by_id = {p.source_id: p for p in providers}
     assert set(by_id) == {"episodes_tmdb", "episodes_tvmaze", "episodes_tvdb"}
@@ -885,6 +887,30 @@ def test_build_providers_wires_services_and_api_keys() -> None:
     assert by_id["episodes_tmdb"].configured(cfg) is None
     assert by_id["episodes_tvdb"].configured(cfg) is None
     assert by_id["episodes_tvmaze"].configured(cfg) is None
+    # TVDB goes through the shared holder's session for the configured key.
+    assert by_id["episodes_tvdb"]._session is sessions.for_key("tvdb-key")
+
+
+def test_build_providers_without_a_tvdb_key_binds_no_session() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp
+
+    http = httpx.AsyncClient()
+    http_map = {sid: ExternalHttp(http, sid, SERVICE_POLICIES[sid]) for sid in ExternalService}
+    cfg = Config(id=1, tvdb_api_key=None)
+
+    providers = build_providers(http_map, cfg, TvdbSessions(http_map[ExternalService.TVDB]))
+
+    tvdb = next(p for p in providers if p.source_id == "episodes_tvdb")
+    assert tvdb.configured(cfg) == "no TVDB key"
+
+
+def test_default_provider_factory_shares_the_given_tvdb_sessions() -> None:
+    services = build_service_http(httpx.AsyncClient())
+    sessions = TvdbSessions(services[ExternalService.TVDB])
+    runner = EpisodeStageRunner(lambda: None, services, _Hub(), tvdb_sessions=sessions)  # type: ignore[arg-type]
+    cfg = Config(id=1, tvdb_api_key="tvdb-key")
+    tvdb = next(p for p in runner._providers_for(cfg) if p.source_id == "episodes_tvdb")
+    assert tvdb._session is sessions.for_key("tvdb-key")
 
 
 def test_public_providers_method_returns_the_cached_list() -> None:

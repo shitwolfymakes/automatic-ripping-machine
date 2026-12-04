@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import partial
 from collections.abc import Callable
 from typing import Any
 
@@ -54,6 +55,7 @@ from arm_backend.identity.episode_stage import (
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.episodes.providers.tmdb import TmdbEpisodes
 from arm_backend.identity.episodes.providers.tvdb import TvdbEpisodes
+from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.identity.episodes.providers.tvmaze import TvmazeEpisodes
 from arm_backend.identity.events import apply_outcomes_and_emit
 from arm_backend.external_http import ExternalHttp
@@ -86,13 +88,19 @@ _SWEEP_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
-def build_providers(services: dict[ExternalService, ExternalHttp], cfg: Config) -> list[EpisodeListProvider]:
+def build_providers(
+    services: dict[ExternalService, ExternalHttp], cfg: Config, tvdb_sessions: TvdbSessions
+) -> list[EpisodeListProvider]:
     """One provider per episode service, wired to that service's shared
-    `ExternalHttp` (`services`, built once at startup) and this Config's API keys."""
+    `ExternalHttp` (`services`, built once at startup) and this Config's API
+    keys; TVDB goes through the session shared with the title-search client."""
     return [
         TmdbEpisodes(services[ExternalService.TMDB], cfg.tmdb_api_key),
         TvmazeEpisodes(services[ExternalService.TVMAZE]),
-        TvdbEpisodes(services[ExternalService.TVDB], cfg.tvdb_api_key),
+        TvdbEpisodes(
+            services[ExternalService.TVDB],
+            tvdb_sessions.for_key(cfg.tvdb_api_key) if cfg.tvdb_api_key else None,
+        ),
     ]
 
 
@@ -115,13 +123,16 @@ class EpisodeStageRunner:
         services: dict[ExternalService, ExternalHttp],
         hub: WSHub,
         *,
-        providers_factory: Callable[
-            [dict[ExternalService, ExternalHttp], Config], list[EpisodeListProvider]
-        ] = build_providers,
+        tvdb_sessions: TvdbSessions | None = None,
+        providers_factory: Callable[[dict[ExternalService, ExternalHttp], Config], list[EpisodeListProvider]]
+        | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub
-        self._providers_factory = providers_factory
+        # The holder the metadata dispatcher also uses (main passes the one
+        # instance to both), so the TVDB login is shared.
+        sessions = tvdb_sessions or TvdbSessions(services[ExternalService.TVDB])
+        self._providers_factory = providers_factory or partial(build_providers, tvdb_sessions=sessions)
         # Shared with the dispatcher and kept for the runner's lifetime: state
         # (rate limit, cache, backoff) is per-instance and must survive runs.
         self._services = services

@@ -4,7 +4,9 @@ from dataclasses import replace
 
 import httpx
 from arm_common import ExternalService
-from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp
+from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp, build_service_http
+from arm_backend.metadata.sources import OnlineSource, build_online_sources
+from arm_backend.metadata.tvdb_session import TvdbSessions
 
 
 async def _no_sleep(_seconds: float) -> None:
@@ -15,3 +17,9 @@ def svc(name: ExternalService, http: httpx.AsyncClient) -> ExternalHttp:
     """The service's handler over `http`, with no rate-limit or retry pauses."""
     policy = SERVICE_POLICIES[name]
     return ExternalHttp(http, name, replace(policy, min_interval_s=0.0), sleep=_no_sleep)
+
+
+def online_sources(http: httpx.AsyncClient) -> dict[str, OnlineSource]:
+    """Every online source over fresh handlers and a fresh TVDB session holder."""
+    services = build_service_http(http)
+    return build_online_sources(services, TvdbSessions(services[ExternalService.TVDB]))

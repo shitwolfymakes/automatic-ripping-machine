@@ -17,6 +17,7 @@ from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
 from arm_backend.db import SessionLocal
 from arm_backend.external_http import build_service_http
+from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
@@ -75,7 +76,7 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dis
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
 from arm_backend.ws.router import router as ws_router
-from arm_common import Config, configure_service_logging
+from arm_common import Config, ExternalService, configure_service_logging
 
 configure_service_logging("arm-backend", level=settings.ARM_LOG_LEVEL)
 logger = logging.getLogger("arm_backend")
@@ -251,13 +252,18 @@ class _BackendServices:
         # episode runner: rate limit, cache and backoff state live in it.
         services = build_service_http(http)
         self._app.state.external_http = services
-        self._app.state.dispatcher = MetadataDispatcher(http, services)
+        # One TVDB login per key, shared by the title-search client and the
+        # episode provider.
+        tvdb_sessions = TvdbSessions(services[ExternalService.TVDB])
+        self._app.state.tvdb_sessions = tvdb_sessions
+        self._app.state.dispatcher = MetadataDispatcher(http, services, tvdb_sessions=tvdb_sessions)
         self._app.state.ws_hub = WSHub()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
-        # startup sweep below. TVDB's login token lives on the provider the runner
-        # builds from the shared handlers.
-        self._app.state.episode_stage = EpisodeStageRunner(SessionLocal, services, self._app.state.ws_hub)
+        # startup sweep below.
+        self._app.state.episode_stage = EpisodeStageRunner(
+            SessionLocal, services, self._app.state.ws_hub, tvdb_sessions=tvdb_sessions
+        )
 
     def _start_thediscdb(self) -> None:
         """Open the TheDiscDB snapshot and start its daily refresh loop."""

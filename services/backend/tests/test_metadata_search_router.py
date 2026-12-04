@@ -19,12 +19,12 @@ from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
 from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.metadata.sources import build_online_sources
 from arm_backend.routers import metadata as metadata_router
 from arm_common import Config, ExternalService, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
+from tests._services import online_sources
 
 
 @pytest.fixture
@@ -697,7 +697,7 @@ def test_search_provider_literal_matches_registry() -> None:
 
     from arm_backend.metadata.source_selection import known_source_ids
 
-    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
+    reg = online_sources(httpx.AsyncClient())
     assert set(get_args(metadata_router.SearchProvider)) == set(known_source_ids("movie", reg)) | set(
         known_source_ids("tv", reg)
     )
@@ -709,7 +709,7 @@ def test_key_check_map_matches_registry_requires_key() -> None:
     Keys tab checks the same key the source reads."""
     from arm_backend.routers.config import _KEY_ATTR
 
-    reg = build_online_sources(build_service_http(httpx.AsyncClient()))
+    reg = online_sources(httpx.AsyncClient())
     for sid, source in reg.items():
         if source.requires_key is not None:
             assert _KEY_ATTR[sid] == source.requires_key, sid
