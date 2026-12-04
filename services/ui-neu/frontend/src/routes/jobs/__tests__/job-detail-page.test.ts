@@ -53,7 +53,9 @@ const { buildDetail } = vi.hoisted(() => {
 
 vi.mock('$lib/api/jobs', () => ({
 	fetchJob: vi.fn(() => Promise.resolve(buildDetail())),
-	fetchNamingPreview: vi.fn(() => Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })),
+	fetchNamingPreview: vi.fn(() =>
+		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
+	),
 	updateTrack: vi.fn(() => Promise.resolve()),
 	resolveJob: vi.fn(() => Promise.resolve({ job: {}, fan_out: [] })),
 	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false }))

@@ -12,7 +12,7 @@ import { isPostRipStatus } from '$lib/jobs/status-groups';
 import { extractMusicTracks } from '$lib/music/tracks';
 import { handSetTrackCount, isSeriesTrackList } from '$lib/jobs/track-fields';
 
-// The last preview answered 409 (no routed session, so no template). The
+// The last preview answered that no session is routed to the job. The
 // 5s poll then asks again only every PREVIEW_UNROUTED_EVERY_N_POLLS polls,
 // so a route added elsewhere still shows up; explicit reloads always ask.
 const PREVIEW_UNROUTED_EVERY_N_POLLS = 6;
@@ -29,7 +29,8 @@ export class JobDetail {
 	previewItems = $state<NamingPreviewItem[]>([]);
 	// The last include/exclude toggle that failed: its track and why.
 	excludeError = $state<{ trackId: string; message: string } | null>(null);
-	#previewUnrouted = false;
+	// The last preview answered that no session is routed, so no file names.
+	previewUnrouted = $state(false);
 	#previewSkippedPolls = 0;
 	readonly #jobId: () => string;
 	// eslint-disable-next-line svelte/prefer-svelte-reactivity -- plain Map, rebuilt by $derived whenever previewItems changes and never mutated
@@ -84,19 +85,19 @@ export class JobDetail {
 		// Rendered filename preview is a best-effort SECOND fetch — never block
 		// or fail the job render on it. Excluded tracks may be absent from items[].
 		const skipPreview =
-			poll && this.#previewUnrouted && ++this.#previewSkippedPolls % PREVIEW_UNROUTED_EVERY_N_POLLS !== 0;
+			poll && this.previewUnrouted && ++this.#previewSkippedPolls % PREVIEW_UNROUTED_EVERY_N_POLLS !== 0;
 		if (skipPreview) {
 			return;
 		}
 		try {
 			const preview = await fetchNamingPreview(id);
 			this.previewItems = preview.items;
-			this.#previewUnrouted = false;
-		} catch (e) {
+			this.previewUnrouted = !preview.routed;
+		} catch {
 			this.previewItems = [];
-			this.#previewUnrouted = e instanceof ApiError && e.status === 409;
-			this.#previewSkippedPolls = 0;
+			this.previewUnrouted = false;
 		}
+		this.#previewSkippedPolls = 0;
 	};
 
 	load = async ({ poll = false } = {}): Promise<void> => {

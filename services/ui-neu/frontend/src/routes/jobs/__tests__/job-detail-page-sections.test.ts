@@ -153,7 +153,7 @@ function previewItem(trackId: string, outputName: string): NamingPreviewItem {
 }
 
 function previewOf(...items: NamingPreviewItem[]) {
-	return { job_output_dir: 'Dir', job_output_name: 'Dir', items };
+	return { routed: true, job_output_dir: 'Dir', job_output_name: 'Dir', items };
 }
 
 function loadJobPage(detail: JobDetailView = detailOf()) {
@@ -286,10 +286,10 @@ describe('naming preview', () => {
 		expect(cell).toHaveAttribute('title', 'Test Movie (2024).mkv');
 	});
 
-	it('a 409 marks the job unrouted: the next five polls skip the preview and the sixth asks again', async () => {
+	it('no routed session marks the job unrouted: the next five polls skip the preview and the sixth asks again', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mockFetchJob.mockResolvedValue(detailOf({ status: 'ripping' }));
-		mockPreview.mockRejectedValue(new ApiError(409, 'job has no output template', null));
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		renderComponent(Page);
 		await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(1));
 		await vi.advanceTimersByTimeAsync(25_000);
@@ -300,7 +300,16 @@ describe('naming preview', () => {
 		expect(mockPreview).toHaveBeenCalledTimes(2);
 	});
 
-	it('another failure clears the items and the next poll asks again', async () => {
+	it('no routed session shows a note above the tracks, not an error', async () => {
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
+		loadJobPage();
+		await screen.findByText('Tracks (1)');
+		const note = await screen.findByText(/No session is routed to this job yet/);
+		expect(note).toHaveClass('alert', 'alert-info');
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('a failure clears the items and the next poll asks again', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		mockFetchJob.mockResolvedValue(detailOf({ status: 'ripping' }));
 		mockPreview.mockResolvedValueOnce(previewOf(previewItem('trk_1', 'Named.mkv')));
@@ -316,7 +325,7 @@ describe('naming preview', () => {
 	});
 
 	it('an explicit reload asks even while the job is marked unrouted', async () => {
-		mockPreview.mockRejectedValue(new ApiError(409, 'job has no output template', null));
+		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
 		await screen.findByText('Tracks (1)');
 		expect(mockPreview).toHaveBeenCalledTimes(1);

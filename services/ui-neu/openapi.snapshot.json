@@ -13359,6 +13359,10 @@
       },
       "JobNamingPreviewResponse": {
         "properties": {
+          "routed": {
+            "type": "boolean",
+            "title": "Routed"
+          },
           "job_output_dir": {
             "type": "string",
             "title": "Job Output Dir"
@@ -13377,6 +13381,7 @@
         },
         "type": "object",
         "required": [
+          "routed",
           "job_output_dir",
           "job_output_name",
           "items"
