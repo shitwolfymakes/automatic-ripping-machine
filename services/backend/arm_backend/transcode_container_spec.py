@@ -112,6 +112,14 @@ def spawn_network(settings: Settings) -> str | None:
     return None if settings.ARM_TRANSCODE_DOCKER_HOST else settings.ARM_DOCKER_NETWORK
 
 
+def transcoder_hostname(task_id: str) -> str:
+    """The container name and hostname the dispatcher spawns a task's
+    transcoder under, also its per-task log name: the last 12 chars of the
+    ULID, short enough for `docker ps` and unique enough that two
+    simultaneous transcoders never collide."""
+    return f"arm-transcode-{task_id[-12:]}"
+
+
 def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[str, str]:
     return {
         "ARM_TRANSCODE_TASK_ID": task.id,
@@ -120,7 +128,7 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
         "ARM_LOG_LEVEL": settings.ARM_LOG_LEVEL,
         # Per-task log filename so parallel transcoders don't
         # clobber a shared `/logs/arm-transcode.log` rotation.
-        "ARM_SERVICE_NAME": f"arm-transcode-{task.id[-12:]}",
+        "ARM_SERVICE_NAME": transcoder_hostname(task.id),
     }
 
 

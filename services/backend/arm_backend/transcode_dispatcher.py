@@ -52,6 +52,7 @@ from arm_backend.transcode_container_spec import (
     spawn_network,
     task_env,
     task_volumes,
+    transcoder_hostname,
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
@@ -639,7 +640,7 @@ class TranscodeDispatcher:
             return  # claimed (or gone) since the check
         reason = (
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
-            f"see its log arm-transcode-{task_id[-12:]}.log"
+            f"see its log {transcoder_hostname(task_id)}.log"
         )
         self.last_spawn_error = reason
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
@@ -945,10 +946,7 @@ class TranscodeDispatcher:
         }
         volumes = task_volumes(self._settings)
         extra_run_kwargs = gpu_run_kwargs(gpu) if gpu is not None else {}
-        # Container hostname is the last 12 chars of the ULID — short enough
-        # for `docker ps` and unique enough that two simultaneous transcoders
-        # never collide.
-        hostname = f"arm-transcode-{task.id[-12:]}"
+        hostname = transcoder_hostname(task.id)
         image = image_for(self._settings, gpu_vendor, exists=self.images.variant_available)
         run_kwargs: dict[str, Any] = dict(
             image=image,
