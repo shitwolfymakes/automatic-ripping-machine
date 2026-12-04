@@ -166,9 +166,10 @@ def select_rip_tracks(job_id: str, scan: ScanResult, rip_preset: RipPreset) -> l
     """The tracks rip-start stores for a disc no review has persisted yet.
 
     A DVD or Blu-ray stores every scanned title, the preset's rejects marked
-    `excluded`: the ripper's one `makemkvcon mkv … all` writes a file for each
-    title over the minimum length and pairs those files with the tracks by
-    position, so it needs every title to credit each file correctly. A CD
+    `excluded`: a `makemkvcon mkv … all` rip writes a file for each title over
+    the minimum length and pairs those files with the tracks by position, so it
+    needs every title to credit each file correctly. A per-title rip instead
+    marks the unticked titles SKIPPED at Start and never reads them. A CD
     stores only the selection, because abcde rips exactly the tracks it is given.
     """
     if scan.disc_type in (DiscType.DVD, DiscType.BLURAY):
