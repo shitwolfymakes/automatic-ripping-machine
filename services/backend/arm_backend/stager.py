@@ -802,8 +802,10 @@ class TrackStager:
             logger.warning("stage copy for job_id=%s did not stop within %.1f s", job_id, wait)
 
     async def _claim(self) -> str | None:
+        # A stage whose run has not ended yet is never claimed again, even once its row is PENDING (a run
+        # that gave up on its thread requeues the row before it ends), nor one whose thread was left behind.
         async with self._db_factory() as db:
-            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind))
+            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind | self._runs.keys()))
 
 
 # The stager the running backend uses, so a fan-out can wake it (see `set_active_stager`).
