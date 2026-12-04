@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from arm_common import DiscType, RipInvocation, TrackKind, TrackStatus, with_log_context
+from arm_common.rip_route import keeps_settled_titles
 from arm_common.schemas import RipStartResponse, TrackView
 from arm_ripper.backend_retry import BackendRetry
 from arm_ripper.drive_handle import DriveHandle
@@ -13,7 +14,6 @@ from arm_ripper.makemkv_minlength import rip_min_length_seconds
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
 from arm_ripper.eject import Ejector
 from arm_ripper.rip import RipResult, rip_all
-from arm_ripper.rip.dispatcher import skips_settled_titles
 from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.track_callbacks import TransferStats
 from arm_ripper.source import is_file_source
@@ -129,7 +129,7 @@ class DiscRip:
         self._restart_resume = restart_resume
         settled = [t for t in self._tracks if t.status == TrackStatus.DONE]
         self._settled_at_start = len(settled)
-        keeps = skips_settled_titles(disc_type, self._tracks)
+        keeps = keeps_settled_titles(disc_type, [t.kind for t in self._tracks])
         self._kept: set[Path] = {Path(t.output_path) for t in settled if keeps and t.output_path is not None}
         # IN_PROGRESS is sent once per track across every pass.
         self._started: set[str] = set()

@@ -32,7 +32,7 @@ from arm_common.enums import TrackKind, TrackStatus
 from arm_common.schemas import TrackView
 
 from arm_ripper.drive_status import probe_drive_media
-from arm_ripper.rip.dispatcher import NO_RIP_TOOL, _effective_disc_type, rip_all, rip_tool
+from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_all, rip_tool
 from arm_ripper.rip.makemkv_rip import RipDiscResult
 from arm_ripper.rip.optical_rip import (
     _eligible_source_indexes,
@@ -1873,22 +1873,6 @@ def test_finished_file_is_none_and_warns_when_the_file_cannot_be_stat_ed(tmp_pat
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert warnings[0].getMessage().startswith(f"on_title_done: stat failed source_idx=0 path={dangling} err=")
-
-
-def test_effective_disc_type_is_data_when_every_track_is_a_full_disc_dump() -> None:
-    dump = _track(0, source_ref="full").model_copy(update={"kind": TrackKind.DATA_DUMP})
-
-    assert _effective_disc_type(DiscType.BLURAY, [dump]) == DiscType.DATA
-
-
-def test_effective_disc_type_keeps_the_scan_type_for_mixed_kinds() -> None:
-    dump = _track(0, source_ref="full").model_copy(update={"kind": TrackKind.DATA_DUMP})
-
-    assert _effective_disc_type(DiscType.BLURAY, [dump, _track(1)]) == DiscType.BLURAY
-
-
-def test_effective_disc_type_keeps_the_scan_type_without_tracks() -> None:
-    assert _effective_disc_type(DiscType.DVD, []) == DiscType.DVD
 
 
 def test_active_index_is_the_first_key_not_finished() -> None:
