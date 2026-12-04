@@ -7,6 +7,10 @@ The token whitelist per `MediaType` mirrors the token table in `docs/developers/
 Save-time validation expands the template against a synthetic context that
 populates every legal token; an empty expansion or an unknown token both
 raise `TemplateValidationError`.
+
+Every expansion is a path relative to MEDIA_ROOT: a template starting with `/`,
+or an expansion that is absolute, holds a `..` segment or a NUL byte, raises,
+so neither a template nor a metadata value can point an output outside it.
 """
 
 import re
@@ -116,8 +120,11 @@ def expand_template(template: str, ctx: dict[str, str], *, allow_empty: bool = F
     edge whitespace and empty ones (with leading/trailing `/`) collapse. That
     collapse only happens when an optional token was dropped; otherwise the
     output is left byte-identical. A result that is empty after that raises,
-    unless `allow_empty` (a caller expanding one segment at a time).
+    unless `allow_empty` (a caller expanding one segment at a time). A result
+    that could leave MEDIA_ROOT raises too (`check_inside_media_root`).
     """
+    if template.startswith("/"):
+        raise TemplateValidationError(_OUTSIDE_ROOT + ": remove the leading '/'")
     dropped = False
 
     def _optional(m: re.Match[str]) -> str:
@@ -139,7 +146,21 @@ def expand_template(template: str, ctx: dict[str, str], *, allow_empty: bool = F
         out = "/".join(seg for seg in (s.strip() for s in out.split("/")) if seg)
         if not out and not allow_empty:
             raise TemplateValidationError("output path is empty once optional tokens with no value are dropped")
+    check_inside_media_root(out)
     return out
+
+
+_OUTSIDE_ROOT = "output path must stay inside the media root"
+
+
+def check_inside_media_root(path: str) -> None:
+    """Raise unless `path` is relative with no `..` segment and no NUL byte."""
+    if "\x00" in path:
+        raise TemplateValidationError(_OUTSIDE_ROOT + ": it contains a NUL byte")
+    if path.startswith("/"):
+        raise TemplateValidationError(_OUTSIDE_ROOT + f": {path!r} is absolute")
+    if ".." in path.split("/"):
+        raise TemplateValidationError(_OUTSIDE_ROOT + f": {path!r} has a '..' segment")
 
 
 def referenced_tokens(template: str) -> set[str]:

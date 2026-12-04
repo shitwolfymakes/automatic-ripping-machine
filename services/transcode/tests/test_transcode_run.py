@@ -442,3 +442,32 @@ async def test_report_complete_output_equal_to_media_root_is_dot() -> None:
         duration=7,
     )
     assert api.calls[0][1]["output_path"] == "."
+
+
+@pytest.mark.parametrize("output_path", ["../etc/x.mkv", "/etc/x.mkv"])
+async def test_output_path_outside_media_root_fails_before_encoding(h: Harness, output_path: str) -> None:
+    h.response.task.output_path = output_path
+    assert await m.run() == 1
+    assert h.encoder_kwargs == {}
+    ((args, kwargs),) = h.fail_kwargs
+    assert args == ("t1",)
+    assert "escapes" in kwargs["last_error"]
+    assert "complete" not in h.names()
+
+
+async def test_report_complete_relativises_against_a_symlinked_media_root(tmp_path: Path) -> None:
+    """The final output is a resolved path; a symlinked MEDIA_ROOT is resolved too before relativising."""
+    real = tmp_path / "real"
+    (real / "Film").mkdir(parents=True)
+    media_root = tmp_path / "media"
+    media_root.symlink_to(real)
+    api = _CompleteRecorder()
+    await m._report_complete(
+        api=api,  # type: ignore[arg-type]
+        task_id="t1",
+        media_root=str(media_root),
+        final_output=(media_root / "Film" / "film.mkv").resolve(),
+        size=5,
+        duration=7,
+    )
+    assert api.calls[0][1]["output_path"] == "Film/film.mkv"
