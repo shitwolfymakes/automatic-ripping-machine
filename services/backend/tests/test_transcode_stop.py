@@ -167,6 +167,45 @@ def test_stop_without_a_dispatcher_is_503(signing_key: bytes) -> None:
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.IN_PROGRESS
 
 
+def test_stop_locks_the_task_row_before_reading_its_status(signing_key: bytes) -> None:
+    db, _ = _seeded(_task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU))
+    app, token = _make_app(signing_key, db, hub=_CapturingHub(), dispatcher=_Dispatcher())
+
+    with TestClient(app) as client:
+        assert client.post("/api/transcodes/txt_run/stop", headers=_auth(token)).status_code == 200
+
+    assert "transcode_tasks" in db.locked
+
+
+def test_stop_without_a_ws_hub_still_cancels_and_settles(signing_key: bytes) -> None:
+    db, application = _seeded(_task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU))
+    dispatcher = _Dispatcher()
+    app, token = _make_app(signing_key, db, hub=None, dispatcher=dispatcher)
+
+    with TestClient(app) as client:
+        r = client.post("/api/transcodes/txt_run/stop", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.CANCELLED
+    assert application.status == SessionApplicationStatus.CANCELLED
+    assert dispatcher.stopped == ["txt_run"]
+
+
+def test_stopping_a_task_whose_application_is_gone(signing_key: bytes) -> None:
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU)]
+    hub, dispatcher = _CapturingHub(), _Dispatcher()
+    app, token = _make_app(signing_key, db, hub=hub, dispatcher=dispatcher)
+
+    with TestClient(app) as client:
+        r = client.post("/api/transcodes/txt_run/stop", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert (r.json()["status"], r.json()["job_id"]) == ("cancelled", None)
+    assert [e["event_type"] for e in hub.events] == ["task.cancelled"]
+    assert dispatcher.stopped == ["txt_run"]
+
+
 def test_stop_unknown_task_is_404(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, FakeSession(), dispatcher=_Dispatcher())
     with TestClient(app) as client:

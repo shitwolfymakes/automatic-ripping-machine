@@ -65,8 +65,11 @@ def _zip_transcode_log(path: Path) -> bytes | None:
     return zip_entries([(path.name, file_log_slice(path))])
 
 
-async def _require_task(db: AsyncSession, task_id: str) -> TranscodeTask:
-    row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
+async def _require_task(db: AsyncSession, task_id: str, *, lock: bool = False) -> TranscodeTask:
+    query = select(TranscodeTask).where(col(TranscodeTask.id) == task_id)
+    if lock:
+        query = query.with_for_update()
+    row = (await db.execute(query)).scalar_one_or_none()
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_task_id: {task_id}")
     return row
@@ -194,8 +197,11 @@ async def stop_transcode(
     user: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> TranscodeTaskView:
-    """Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED."""
-    row = await _require_task(db, task_id)
+    """Stop a running task (in progress, or queued and spawned) and keep it as CANCELLED.
+
+    The row is locked first, so a transcoder's /complete that commits DONE meanwhile is either seen (the stop is
+    refused) or refused itself (it finds the row CANCELLED); neither overwrites the other."""
+    row = await _require_task(db, task_id, lock=True)
     if not transcode_task_blocks_job_delete(row.status, spawned=row.pool is not None):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

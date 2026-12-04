@@ -126,11 +126,16 @@ class TranscodeSweeps:
             reason = await self._release_reason(task_id)
             if reason is None:
                 continue
-            # Re-read under its row lock: the container check or stop took
-            # seconds, and a heartbeat, /complete or /fail may have landed meanwhile.
+            # Re-read under its row lock: the container check took time, and a
+            # heartbeat, /complete or /fail may have landed meanwhile. A silent
+            # container is stopped only after that, holding the lock, so one
+            # that just spoke up is never stopped under a live task.
             task = await self._load_stale_task(db, task_id)
             if task is None:
                 continue
+            if reason == _SILENT_STOPPED:
+                logger.warning("transcode container still silent, stopping it before requeueing task_id=%s", task_id)
+                await asyncio.to_thread(self._stop_containers, task_id)
             touched += 1
             failure = await self._sweep_stale_task(db, task, reason)
             if failure is not None:
@@ -162,8 +167,8 @@ class TranscodeSweeps:
 
         The grace is one more stale threshold, counted from the first pass
         that found the container running and silent. A container still silent
-        when the grace ends is stopped, and its task reset like one whose
-        container is gone. A docker host that cannot be asked counts as running: the
+        when the grace ends is to be stopped (the caller stops it once the row
+        is locked), and its task reset like one whose container is gone. A docker host that cannot be asked counts as running: the
         encode may still be going, and the grace bounds the wait."""
         if not await asyncio.to_thread(self._container_running, task_id):
             self._silent_since.pop(task_id, None)
@@ -178,8 +183,6 @@ class TranscodeSweeps:
         first_seen = self._silent_since[task_id]
         if now - first_seen <= self._settings.ARM_TRANSCODE_STALE_THRESHOLD_SECONDS:
             return None
-        logger.warning("transcode container still silent, stopping it before requeueing task_id=%s", task_id)
-        await asyncio.to_thread(self._stop_containers, task_id)
         del self._silent_since[task_id]
         return _SILENT_STOPPED
 
