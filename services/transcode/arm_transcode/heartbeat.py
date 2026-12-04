@@ -13,7 +13,7 @@ import asyncio
 import logging
 from dataclasses import dataclass
 
-from arm_transcode.api_client import BackendClient
+from arm_transcode.api_client import BackendClient, ClaimLost
 from arm_transcode.ws_client import WSClient
 
 logger = logging.getLogger("arm_transcode.heartbeat")
@@ -32,7 +32,10 @@ class ProgressState:
 
 
 class HeartbeatPump:
-    """Background task that periodically reports `state.pct` to Backend."""
+    """Background task that periodically reports `state.pct` to Backend.
+
+    A heartbeat the backend refuses because the task is no longer this transcoder's (`ClaimLost`) sets
+    `claim_lost` and ends the REST loop: the encode is then stopped, since its output belongs to no task."""
 
     def __init__(
         self,
@@ -41,11 +44,13 @@ class HeartbeatPump:
         ws: WSClient,
         task_id: str,
         state: ProgressState,
+        claim_lost: asyncio.Event | None = None,
     ) -> None:
         self._api = api
         self._ws = ws
         self._task_id = task_id
         self._state = state
+        self._claim_lost = claim_lost
         self._stop = asyncio.Event()
         self._rest_task: asyncio.Task[None] | None = None
         self._ws_task: asyncio.Task[None] | None = None
@@ -81,6 +86,11 @@ class HeartbeatPump:
                     fps=self._state.fps,
                     avg_fps=self._state.avg_fps,
                 )
+            except ClaimLost as exc:
+                logger.warning("the backend no longer holds this task; stopping the encode: %s", exc)
+                if self._claim_lost is not None:
+                    self._claim_lost.set()
+                return
             except Exception as exc:  # noqa: BLE001
                 logger.warning("heartbeat REST failed (will retry): %s", exc)
 
