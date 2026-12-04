@@ -114,7 +114,6 @@ function ripSample(attempts: number | null | undefined): LiveSample {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId: 't1',
 		attempts
 	};
