@@ -31,7 +31,7 @@
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
 		oncancel: () => void;
-		/** Called when Start rip, Rip again or Save identity is pressed. */
+		/** Called when Start rip, Rip again or Start (an already ripped disc) is pressed. */
 		onstartrip: () => void;
 	}
 
@@ -51,15 +51,16 @@
 		onstartrip
 	}: Props = $props();
 
-	// The disc already ripped: the button saves the identity, no rip starts.
-	let savesIdentityOnly = $derived(isRipped(job.status));
+	// The disc already ripped: Start saves the identity and the ripped files go
+	// on to their session (the after-rip pass); no rip starts.
+	let alreadyRipped = $derived(isRipped(job.status));
 	let startLabel = $derived.by(() => {
-		if (savesIdentityOnly) return actions.starting ? 'Saving...' : 'Save identity';
 		if (actions.starting) return 'Starting...';
+		if (alreadyRipped) return 'Start';
 		return previouslyRipped ? 'Rip again' : 'Start rip';
 	});
 	let startTitle = $derived.by(() => {
-		if (savesIdentityOnly) return 'Save the identity of this already ripped disc';
+		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
 		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
 	});
 </script>

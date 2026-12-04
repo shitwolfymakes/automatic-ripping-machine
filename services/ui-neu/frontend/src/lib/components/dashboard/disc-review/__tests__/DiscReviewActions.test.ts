@@ -286,24 +286,24 @@ describe('DiscReviewActions: Start rip', () => {
 	});
 });
 
-describe('DiscReviewActions: Save identity', () => {
+describe('DiscReviewActions: Start on an already ripped disc', () => {
 	const ripped = () =>
 		createJob({ status: 'ripped_awaiting_identify', actions: actionsFor('ripped_awaiting_identify') });
 
-	it('reads "Save identity" with its title on an already ripped disc, and calls onstartrip', async () => {
+	it('reads "Start" with its title on an already ripped disc, and calls onstartrip', async () => {
 		const { onstartrip } = setup({ job: ripped(), canStart: true });
 		expect(maybeBtn('Start rip')).toBeNull();
-		const button = btn('Save identity');
-		expect(button).toHaveAttribute('title', 'Save the identity of this already ripped disc');
+		const button = btn('Start');
+		expect(button).toHaveAttribute('title', 'Save the identity and send the ripped files on to their session');
 		await fireEvent.click(button);
 		expect(onstartrip).toHaveBeenCalledTimes(1);
 	});
 
-	it('reads "Saving..." and is disabled while saving', async () => {
+	it('reads "Starting..." and is disabled while starting', async () => {
 		const { actions } = setup({ job: ripped(), canStart: true });
 		actions.starting = true;
 		await tick();
-		expect(btn('Saving...')).toBeDisabled();
+		expect(btn('Starting...')).toBeDisabled();
 	});
 });
 
