@@ -11,6 +11,7 @@ refused and leaves the row CANCELLED; a retry requeues it.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import UTC, datetime
 from typing import Any
 from unittest.mock import MagicMock
@@ -22,6 +23,8 @@ import arm_backend.transcode_dispatcher as tdmod
 from arm_backend.job_events import session_completed_message
 from arm_backend.job_views import _summarize_transcode_progress
 from arm_backend.transcode_apply import aggregate_session_application
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.ws import WSHub
 from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
@@ -31,6 +34,7 @@ from arm_common import (
 from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from tests._fakes import FakeSession
+from tests.test_transcode_dispatcher import _db_factory, _settings
 from tests.test_transcode_dispatcher_full import _disp
 from tests.test_transcoder_router_gpu import _SERVICE_AUTH, _seed_running_task_with_claimed_gpu
 from tests.test_transcoder_router_gpu import _make_app as _make_transcoder_app
@@ -350,6 +354,29 @@ async def test_stop_running_leaves_a_task_retried_during_the_grace_alone(monkeyp
     await disp.stop_running("txt_1")
 
     disp._docker.containers.list.assert_not_called()
+
+
+async def test_stop_running_without_docker_only_signals_and_keeps_the_row(
+    _no_grace: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A ripper-only deployment has no docker client: the stop still sends
+    `task.cancel`, keeps the row, and skips the docker-stop fallback rather
+    than logging it as failed."""
+    db = _cancelled_db()
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), None, WSHub())
+    sent: list[tuple[str, str]] = []
+
+    async def _emit(topic: str, event_type: str, payload: dict[str, Any], **_: Any) -> None:
+        sent.append((topic, event_type))
+
+    disp._hub.emit = _emit  # type: ignore[method-assign]
+
+    await disp.stop_running("txt_1")
+
+    assert sent == [("transcoder.commands.txt_1", "task.cancel")]
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.CANCELLED
+    assert not db.deleted
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
 async def test_a_stop_runs_in_the_background_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
