@@ -124,6 +124,7 @@ def _to_view(cfg: Config) -> ConfigView:
         # Credentials live inside the URLs; the read shows only their scheme.
         notification_apprise_urls=[redact_apprise_url(u) for u in cfg.notification_apprise_urls or []],
         notifications_enabled=cfg.notifications_enabled,
+        event_retention_days=cfg.event_retention_days,
         movie_sources=list(movie_sources_setting(cfg)),
         music_sources=list(music_sources_setting(cfg)),
         search_provider_movie=search_provider_setting(cfg, "movie"),

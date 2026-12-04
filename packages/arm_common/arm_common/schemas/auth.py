@@ -105,6 +105,8 @@ class ConfigView(BaseModel):
     default_retention_policy: RetentionPolicy
     notification_apprise_urls: list[str]
     notifications_enabled: bool
+    # Days settled events are kept before the dispatcher prunes them; 0 = forever.
+    event_retention_days: int
     movie_sources: list[str]
     music_sources: list[str]
     search_provider_movie: str
@@ -157,6 +159,7 @@ class ConfigUpdateRequest(BaseModel):
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None
     notifications_enabled: bool | None = None
+    event_retention_days: int | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None
     search_provider_movie: str | None = None

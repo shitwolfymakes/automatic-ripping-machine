@@ -4,9 +4,11 @@ Routes mostly do `select(Model).where(col(Model.id) == X)` then `scalar_one_or_n
 sometimes `select(Model.id, Model.field)` with `.all()`. This fake keys rows by
 `(table_name, id)` and matches `where(col(Field) == value)` clauses recorded on
 the SQLAlchemy `Select` AST. It also evaluates `.is_(None)` / `.is_not(None)`
-(and `== False` style boolean constants), `startswith(...)`, `.limit(n)`, and `func.count()` with
-an optional `group_by(...)`, so routes can push those filters into SQL instead
-of scanning whole tables in Python.
+(and `== False` style boolean constants), `startswith(...)`, `.not_in(...)`,
+`or_(...)`, `.limit(n)`, and `func.count()` with an optional `group_by(...)`, so
+routes can push those filters into SQL instead of scanning whole tables in
+Python. A Core `delete(Model).where(col(Model.id).in_(select(...)))` removes the
+rows the inner select matches and reports them as `rowcount`.
 """
 
 from __future__ import annotations
@@ -15,8 +17,9 @@ import re
 from typing import Any
 from unittest.mock import MagicMock
 
-from sqlalchemy.sql import Select, Update
-from sqlalchemy.sql.elements import BinaryExpression, False_, Null, True_
+from sqlalchemy.sql import Delete, Select, Update, operators
+from sqlalchemy.sql.elements import BinaryExpression, BooleanClauseList, False_, Grouping, Null, True_
+from sqlalchemy.sql.selectable import ScalarSelect
 from sqlalchemy.sql.functions import count as _count_fn
 
 
@@ -25,7 +28,7 @@ def _all_filters(stmt: Select) -> list[BinaryExpression]:
     crit = stmt.whereclause
     if crit is None:
         return out
-    if hasattr(crit, "clauses"):
+    if hasattr(crit, "clauses") and getattr(crit, "operator", None) is not operators.or_:
         out.extend(crit.clauses)
     else:
         out.append(crit)
@@ -65,6 +68,12 @@ def _unescape_like(pattern: str, escape: str | None) -> str:
 
 def _matches(row: Any, filters: list[BinaryExpression]) -> bool:
     for clause in filters:
+        if isinstance(clause, Grouping):
+            clause = clause.element  # type: ignore[assignment]
+        if isinstance(clause, BooleanClauseList) and clause.operator is operators.or_:
+            if not any(_matches(row, [c]) for c in clause.clauses):  # type: ignore[list-item]
+                return False
+            continue
         col_name = getattr(getattr(clause, "left", None), "name", None)
         if col_name is None:
             return False
@@ -79,6 +88,10 @@ def _matches(row: Any, filters: list[BinaryExpression]) -> bool:
             if not isinstance(collection, (list, tuple, set)):
                 return False
             if actual not in collection:
+                return False
+        elif op_repr == "not_in_op":
+            collection = getattr(right, "value", None)
+            if not isinstance(collection, (list, tuple, set)) or actual in collection:
                 return False
         elif op_repr in ("is_", "is_not"):
             values = _extract_values(right)
@@ -157,6 +170,7 @@ class _Result:
     def __init__(self, rows: list[Any], scalar_columns: list[str] | None = None) -> None:
         self.rows = rows
         self.scalar_columns = scalar_columns
+        self.rowcount = len(rows)
 
     def scalar_one_or_none(self) -> Any | None:
         if not self.rows:
@@ -273,6 +287,16 @@ class FakeSession:
         self.expire_all_calls += 1
         self.call_log.append("expire_all")
 
+    async def _execute_delete(self, stmt: Delete) -> _Result:
+        """Core DELETE of `id IN (select ...)`: drop the rows the inner
+        select returns; the result's rowcount is how many went."""
+        clause = stmt.whereclause
+        assert isinstance(clause, BinaryExpression) and isinstance(clause.right, ScalarSelect)
+        doomed = (await self.execute(clause.right.element)).rows
+        table = stmt.table.name  # type: ignore[attr-defined]
+        self.rows[table] = [r for r in self.rows.get(table, []) if not any(r is d for d in doomed)]
+        return _Result(doomed)
+
     async def execute(self, stmt: Any) -> _Result:
         self.call_log.append("execute")
         if isinstance(stmt, Update):
@@ -283,6 +307,8 @@ class FakeSession:
                     for column, value in stmt._values.items():  # type: ignore[union-attr]
                         setattr(row, column.key if hasattr(column, "key") else str(column), value.value)
             return _Result([])
+        if isinstance(stmt, Delete):
+            return await self._execute_delete(stmt)
         if not isinstance(stmt, Select):
             return _Result([])
 

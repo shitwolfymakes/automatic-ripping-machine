@@ -60,6 +60,7 @@ def test_schema_returns_grouped_fields():
     assert by_key["omdb_api_key"]["tier"] == "secret"
     assert by_key["drive_scan_interval_seconds"]["group"] == "Drives"
     assert by_key["drive_detected_prune_days"]["group"] == "Drives"
+    assert by_key["event_retention_days"]["group"] == "Notifications"
     assert by_key["search_provider_movie"]["type"] == "enum"
     assert by_key["MEDIA_ROOT"]["editable"] is False
 

@@ -9423,6 +9423,17 @@
             ],
             "title": "Notifications Enabled"
           },
+          "event_retention_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Event Retention Days"
+          },
           "movie_sources": {
             "anyOf": [
               {
@@ -9722,6 +9733,10 @@
             "type": "boolean",
             "title": "Notifications Enabled"
           },
+          "event_retention_days": {
+            "type": "integer",
+            "title": "Event Retention Days"
+          },
           "movie_sources": {
             "items": {
               "type": "string"
@@ -9871,6 +9886,7 @@
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
+          "event_retention_days",
           "movie_sources",
           "music_sources",
           "search_provider_movie",
