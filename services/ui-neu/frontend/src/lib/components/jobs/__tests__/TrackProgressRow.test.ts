@@ -67,7 +67,7 @@ describe('TrackProgressRow', () => {
 			body: true
 		});
 		expect(screen.getByTestId('custom-body').textContent).toContain('custom text');
-		expect(container.querySelector('.track-progress-label')?.textContent).toBe('Staging:');
+		expect(container.querySelector('strong')?.textContent).toBe('Staging:');
 		expect(screen.queryByText('42%')).toBeNull();
 		expect(container.querySelector('tr > td[colspan="99"]')).not.toBeNull();
 	});
