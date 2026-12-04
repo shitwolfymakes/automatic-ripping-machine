@@ -33,6 +33,36 @@ def test_normalize_no_year():
     assert year is None
 
 
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        # Issue #466: a number that is part of the title is not its year.
+        ("BLADE_RUNNER_2049", ("BLADE RUNNER 2049", None)),
+        ("1917", ("1917", None)),
+        ("2001_A_SPACE_ODYSSEY", ("2001 A SPACE ODYSSEY", None)),
+        ("THE_MATRIX_1999", ("THE MATRIX", 1999)),
+        # A title number followed by a real release year.
+        ("2001_A_SPACE_ODYSSEY_1968", ("2001 A SPACE ODYSSEY", 1968)),
+        ("1917_2019", ("1917", 2019)),
+        ("THE_MATRIX_(1999)", ("THE MATRIX", 1999)),
+        ("THE MATRIX (1999)", ("THE MATRIX", 1999)),
+        ("THE-MATRIX-1999", ("THE-MATRIX", 1999)),
+        # A year that isn't at the end is ambiguous: left in the title.
+        ("THE_MATRIX_1999_DISC_2", ("THE MATRIX 1999 DISC 2", None)),
+        # Glued to a word, or a longer digit run: not a year token.
+        ("MATRIX1999", ("MATRIX1999", None)),
+        ("MOVIE_12345", ("MOVIE 12345", None)),
+        # Non-year trailing numbers stay in the title.
+        ("MOVIE_5000", ("MOVIE 5000", None)),
+        ("MOVIE_DISC_2", ("MOVIE DISC 2", None)),
+        ("SERIES_VOL_3", ("SERIES VOL 3", None)),
+        ("SHOW_S01", ("SHOW S01", None)),
+    ],
+)
+def test_normalize_year_only_from_trailing_year_token(label, expected):
+    assert normalize_volume_label(label) == expected
+
+
 def test_normalize_strips_ntsc_token():
     # `_NTSC` at end, before a year, and case-insensitively — all should drop out.
     assert normalize_volume_label("THE_MATRIX_NTSC") == ("THE MATRIX", None)

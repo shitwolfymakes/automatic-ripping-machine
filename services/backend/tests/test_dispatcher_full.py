@@ -80,9 +80,9 @@ async def test_no_volume_label_after_crc64_miss_returns_none() -> None:
 
 
 async def test_empty_title_after_normalize_returns_none() -> None:
-    """A volume label that is purely a year normalizes to an empty title."""
+    """A volume label that is only format branding normalizes to an empty title."""
     async with httpx.AsyncClient(timeout=5.0) as http:
-        result = await MetadataDispatcher(http).identify(_scan(volume_label="1999"), _config())
+        result = await MetadataDispatcher(http).identify(_scan(volume_label="BLU_RAY"), _config())
     assert result is None
 
 
