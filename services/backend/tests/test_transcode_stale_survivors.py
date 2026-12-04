@@ -181,23 +181,29 @@ async def test_a_stale_task_out_of_attempts_fails_with_the_retry_limit_error() -
     )
 
 
-async def test_a_task_that_completes_while_its_container_stops_is_left_alone() -> None:
+async def test_a_silent_container_that_speaks_up_before_the_row_lock_is_not_stopped() -> None:
+    # The grace ended, but a heartbeat lands while the container is checked: the locked re-read no longer finds a
+    # stale claim, so the container keeps running and the task keeps its claim.
     db = _running_db()
     survivor = MagicMock()
+    docker = MagicMock()
+    passes = {"n": 0}
 
-    def _completes_during_the_stop(**_: Any) -> None:
-        task = _task(db)
-        task.status = TranscodeTaskStatus.DONE
-        task.gpu_id, task.pool = None, None
+    def _list(**_: Any) -> list[MagicMock]:
+        passes["n"] += 1
+        if passes["n"] == 2:
+            _task(db).claim_heartbeat_at = datetime.now(UTC)
+        return [survivor]
 
-    survivor.stop.side_effect = _completes_during_the_stop
-    disp, clock = _dispatcher(db, _docker_with(survivor))
+    docker.containers.list.side_effect = _list
+    disp, clock = _dispatcher(db, docker)
     await disp.sweeps.sweep_stale_claims(db)
     clock.now += _STALE + 1
 
     assert await disp.sweeps.sweep_stale_claims(db) == 0
 
-    assert _task(db).status == TranscodeTaskStatus.DONE
+    survivor.stop.assert_not_called()
+    assert (_task(db).status, _task(db).claimed_by) == (TranscodeTaskStatus.IN_PROGRESS, "arm-transcode-000000txt_1")
 
 
 async def test_a_task_that_heartbeats_while_its_container_is_checked_is_left_alone() -> None:
