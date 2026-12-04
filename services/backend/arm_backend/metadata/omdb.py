@@ -1,14 +1,10 @@
-import logging
 from typing import Any, Literal
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.external_http import LookupError, LookupTimeout
-from arm_backend.metadata.base import MetadataResult, json_object
+from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
+from arm_backend.metadata.base import MetadataResult, object_body
 from arm_backend.metadata.years import year_from
 
-logger = logging.getLogger("arm_backend.metadata.omdb")
 
 # Our `kind` vocabulary ("movie"/"tv", shared with TMDb) isn't OMDb's own
 # `type=` values (movie/series/episode — "tv" is invalid and 400s), so every
@@ -28,34 +24,16 @@ class OMDBClient:
     log scrubbing (the URL never lands in metadata_json).
     """
 
-    def __init__(self, api_key: str, http: httpx.AsyncClient) -> None:
+    def __init__(self, api_key: str, service: ExternalHttp) -> None:
         self._api_key = api_key
-        self._http = http
+        self._service = service
 
     async def _get_json(self, params: dict[str, Any]) -> dict[str, Any]:
-        """GET the OMDB endpoint and return the parsed JSON body.
-
-        Centralizes the transport + HTTP-status handling shared by every OMDB
-        call: TimeoutException -> LookupTimeout, other transport errors and
-        401/5xx/non-200 -> LookupError. `apikey` is injected here so callers
-        only pass the query-specific params.
-        """
-        try:
-            r = await self._http.get(_base_url(), params={"apikey": self._api_key, **params})
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("omdb timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"omdb transport error: {e}") from e
-
-        if r.status_code == 401:
-            logger.warning("omdb auth_failed status=401")
-            raise LookupError("omdb auth failed")
-        if r.status_code >= 500:
-            raise LookupError(f"omdb 5xx status={r.status_code}")
-        if r.status_code != 200:
-            raise LookupError(f"omdb status={r.status_code}")
-
-        return json_object(r, "omdb")
+        """GET the OMDB endpoint through the shared handler and return the
+        JSON object. `apikey` is injected here so callers only pass the
+        query-specific params."""
+        body = await self._service.get_json(_base_url(), params={"apikey": self._api_key, **params})
+        return object_body(body, "omdb")
 
     async def lookup_by_title(
         self,
@@ -69,7 +47,7 @@ class OMDBClient:
 
         body = await self._get_json(params)
         if body.get("Response") != "True":
-            raise LookupError(f"omdb miss: {body.get('Error', 'unknown')}")
+            raise LookupMiss(f"omdb miss: {body.get('Error', 'unknown')}")
 
         title_val = body.get("Title")
         year_str = body.get("Year") or ""
@@ -107,7 +85,7 @@ class OMDBClient:
         """Full details for a known IMDb id (OMDB `i=`)."""
         body = await self._get_json({"i": imdb_id})
         if body.get("Response") != "True":
-            raise LookupError(f"omdb miss: {body.get('Error', 'unknown')}")
+            raise LookupMiss(f"omdb miss: {body.get('Error', 'unknown')}")
         title_val = body.get("Title")
         if not title_val:
             raise LookupError("omdb hit missing title")

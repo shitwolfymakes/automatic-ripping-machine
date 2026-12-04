@@ -19,6 +19,15 @@ class MetadataResult:
     provider: str | None = None
 
 
+def object_body(body: Any, provider: str) -> dict[str, Any]:
+    """A parsed JSON body as an object. A broken mirror can answer with a bare
+    list; that raises `LookupError` (one provider's miss) instead of an
+    AttributeError that would escape the dispatcher and fail identify."""
+    if not isinstance(body, dict):
+        raise LookupError(f"{provider} returned a non-object JSON response")
+    return body
+
+
 def json_object(r: httpx.Response, provider: str) -> dict[str, Any]:
     """The body of a 200 as a JSON object.
 

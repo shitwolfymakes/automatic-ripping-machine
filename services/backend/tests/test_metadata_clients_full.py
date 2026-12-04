@@ -8,19 +8,18 @@ and extract_poster_url's provider precedence.
 
 from __future__ import annotations
 
-
 import httpx
 import pytest
 import respx
-
+from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.external_http import LookupError, LookupTimeout
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.tmdb import TMDBClient
+from tests._services import svc
 
 
 @pytest.fixture
@@ -95,31 +94,31 @@ def test_poster_none_when_nothing_applies() -> None:
 async def test_omdb_timeout(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://www.omdbapi.com/").mock(side_effect=httpx.TimeoutException("t"))
     with pytest.raises(LookupTimeout):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @respx.mock
 async def test_omdb_transport_error(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://www.omdbapi.com/").mock(side_effect=httpx.ConnectError("boom"))
     with pytest.raises(LookupError):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @respx.mock
 async def test_omdb_auth_failed(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(401))
     with pytest.raises(LookupError, match="auth failed"):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @respx.mock
 async def test_omdb_5xx_and_other(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(503))
-    with pytest.raises(LookupError, match="5xx"):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+    with pytest.raises(LookupError, match="omdb status=503"):
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(404))
-    with pytest.raises(LookupError, match="status=404"):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+    with pytest.raises(LookupMiss, match="omdb not found"):
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @respx.mock
@@ -128,7 +127,7 @@ async def test_omdb_missing_title(http_client) -> None:  # type: ignore[no-untyp
         return_value=httpx.Response(200, json={"Response": "True", "Year": "2010"})
     )
     with pytest.raises(LookupError, match="missing title"):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @respx.mock
@@ -136,7 +135,7 @@ async def test_omdb_hit_with_unparseable_year(http_client) -> None:  # type: ign
     respx.get("https://www.omdbapi.com/").mock(
         return_value=httpx.Response(200, json={"Response": "True", "Title": "Movie", "Year": "n/a"})
     )
-    result = await OMDBClient("k", http_client).lookup_by_title("Movie")
+    result = await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("Movie")
     assert result.title == "Movie"
     assert result.year is None
 
@@ -148,24 +147,24 @@ async def test_omdb_hit_with_unparseable_year(http_client) -> None:  # type: ign
 async def test_tmdb_timeout(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://api.themoviedb.org/3/search/movie").mock(side_effect=httpx.TimeoutException("t"))
     with pytest.raises(LookupTimeout):
-        await TMDBClient("k", http_client).search_movie("x")
+        await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
 
 
 @respx.mock
 async def test_tmdb_transport_error(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://api.themoviedb.org/3/search/movie").mock(side_effect=httpx.ConnectError("boom"))
     with pytest.raises(LookupError, match="transport error"):
-        await TMDBClient("k", http_client).search_movie("x")
+        await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
 
 
 @respx.mock
 async def test_tmdb_5xx_and_other(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(500))
-    with pytest.raises(LookupError, match="5xx"):
-        await TMDBClient("k", http_client).search_movie("x")
+    with pytest.raises(LookupError, match="tmdb status=500"):
+        await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
     respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(403))
-    with pytest.raises(LookupError, match="status=403"):
-        await TMDBClient("k", http_client).search_movie("x")
+    with pytest.raises(LookupError, match="tmdb auth failed"):
+        await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
 
 
 @respx.mock
@@ -173,7 +172,7 @@ async def test_tmdb_tv_hit(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://api.themoviedb.org/3/search/tv").mock(
         return_value=httpx.Response(200, json={"results": [{"name": "The Wire", "first_air_date": "2002-06-02"}]})
     )
-    result = await TMDBClient("k", http_client).search_tv("the wire")
+    result = await TMDBClient("k", svc("tmdb", http_client)).search_tv("the wire")
     assert result.title == "The Wire"
     assert result.year == 2002
     assert result.kind == "tv"
@@ -185,7 +184,7 @@ async def test_tmdb_tv_missing_title(http_client) -> None:  # type: ignore[no-un
         return_value=httpx.Response(200, json={"results": [{"first_air_date": "2002"}]})
     )
     with pytest.raises(LookupError, match="missing title"):
-        await TMDBClient("k", http_client).search_tv("x")
+        await TMDBClient("k", svc("tmdb", http_client)).search_tv("x")
 
 
 @respx.mock
@@ -193,7 +192,7 @@ async def test_tmdb_movie_original_title_fallback(http_client) -> None:  # type:
     respx.get("https://api.themoviedb.org/3/search/movie").mock(
         return_value=httpx.Response(200, json={"results": [{"original_title": "Originale", "release_date": "bad"}]})
     )
-    result = await TMDBClient("k", http_client).search_movie("x")
+    result = await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
     assert result.title == "Originale"
     assert result.year is None
 
@@ -484,7 +483,7 @@ async def test_tmdb_search_candidates_fetch_detail_with_latest_season_credits(ht
         )
     )
     external = respx.get(f"{_TMDB}/tv/5084/external_ids")
-    [r] = await TMDBClient("k", http_client).search_tv_candidates("kolchak")
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("kolchak")
     assert detail.calls.last.request.url.params["append_to_response"] == "external_ids,credits"
     assert not external.called
     assert r.payload["imdb_id"] == "tt0071003" and r.payload["tvdb_id"] == "77170"
@@ -501,7 +500,7 @@ async def test_tmdb_movie_search_asks_for_credits(http_client):
         )
     )
     detail = respx.get(f"{_TMDB}/movie/603").mock(return_value=httpx.Response(200, json={"id": 603}))
-    await TMDBClient("k", http_client).search_movie_candidates("matrix")
+    await TMDBClient("k", svc("tmdb", http_client)).search_movie_candidates("matrix")
     assert detail.calls.last.request.url.params["append_to_response"] == "external_ids,credits"
 
 
@@ -511,7 +510,7 @@ async def test_tmdb_search_keeps_a_candidate_whose_detail_fails(http_client):
         return_value=httpx.Response(200, json={"results": [{"id": 1, "name": "A", "overview": "Plot."}]})
     )
     respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(500))
-    [r] = await TMDBClient("k", http_client).search_tv_candidates("a")
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("a")
     assert r.payload["imdb_id"] is None and r.payload["overview"] == "Plot."
 
 
@@ -519,14 +518,14 @@ async def test_tmdb_search_keeps_a_candidate_whose_detail_fails(http_client):
 async def test_tmdb_detail_result_raises_on_miss_and_maps_ids(http_client):
     respx.get(f"{_TMDB}/tv/404").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupError):
-        await TMDBClient("k", http_client).detail_result(404, "tv")
+        await TMDBClient("k", svc("tmdb", http_client)).detail_result(404, "tv")
     respx.get(f"{_TMDB}/tv/5").mock(
         return_value=httpx.Response(
             200,
             json={"id": 5, "name": "K", "first_air_date": "1974-01-01", "external_ids": {"imdb_id": "tt1"}},
         )
     )
-    r = await TMDBClient("k", http_client).detail_result(5, "tv")
+    r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
     assert (r.title, r.year, r.kind, r.payload["imdb_id"], r.payload["tvdb_id"]) == ("K", 1974, "tv", "tt1", None)
     assert "external_ids" not in r.payload
     assert respx.calls.last.request.url.params["append_to_response"] == "external_ids,aggregate_credits"
@@ -534,30 +533,28 @@ async def test_tmdb_detail_result_raises_on_miss_and_maps_ids(http_client):
 
 @respx.mock
 async def test_tmdb_fetch_detail_error_branches(http_client):
-    c = TMDBClient("k", http_client)
     route = respx.get(f"{_TMDB}/movie/9")
-    route.mock(side_effect=httpx.ReadTimeout("slow"))
-    with pytest.raises(LookupTimeout):
-        await c.fetch_detail(9, "movie")
-    route.mock(side_effect=httpx.ConnectError("down"))
-    with pytest.raises(LookupError, match="transport"):
-        await c.fetch_detail(9, "movie")
-    route.mock(return_value=httpx.Response(500))
-    with pytest.raises(LookupError, match="status=500"):
-        await c.fetch_detail(9, "movie")
-    route.mock(return_value=httpx.Response(200, content=b"not json"))
-    with pytest.raises(LookupError, match="tmdb returned a non-JSON response"):
-        await c.fetch_detail(9, "movie")
-    route.mock(return_value=httpx.Response(200, json=[1]))
-    with pytest.raises(LookupError, match="tmdb returned a non-object JSON response"):
-        await c.fetch_detail(9, "movie")
+    cases = [
+        (httpx.ReadTimeout("slow"), LookupTimeout, "tmdb timeout"),
+        (httpx.ConnectError("down"), LookupError, "tmdb transport error: ConnectError"),
+        (httpx.Response(500), LookupError, "tmdb status=500"),
+        (httpx.Response(404), LookupMiss, "tmdb not found"),
+        (httpx.Response(200, content=b"not json"), LookupError, "tmdb returned a non-JSON response"),
+        (httpx.Response(200, json=[1]), LookupError, "tmdb returned a non-object JSON response"),
+    ]
+    for outcome, exc_type, message in cases:
+        # A fresh handler per case: the failures must not trip its backoff.
+        c = TMDBClient("k", svc("tmdb", http_client))
+        route.mock(side_effect=outcome) if isinstance(outcome, Exception) else route.mock(return_value=outcome)
+        with pytest.raises(exc_type, match=message):
+            await c.fetch_detail(9, "movie")
 
 
 @respx.mock
 async def test_tmdb_detail_result_missing_title_raises(http_client):
     respx.get(f"{_TMDB}/movie/7").mock(return_value=httpx.Response(200, json={"id": 7}))
     with pytest.raises(LookupError, match="missing title"):
-        await TMDBClient("k", http_client).detail_result(7, "movie")
+        await TMDBClient("k", svc("tmdb", http_client)).detail_result(7, "movie")
 
 
 @respx.mock
@@ -565,7 +562,7 @@ async def test_tmdb_detail_result_tolerates_non_dict_external_ids(http_client):
     respx.get(f"{_TMDB}/movie/8").mock(
         return_value=httpx.Response(200, json={"id": 8, "title": "T", "external_ids": None})
     )
-    r = await TMDBClient("k", http_client).detail_result(8, "movie")
+    r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(8, "movie")
     assert r.payload["imdb_id"] is None
 
 
@@ -586,7 +583,7 @@ _NOT_A_JSON_OBJECT = [
 async def test_omdb_body_that_is_not_a_json_object(http_client, body, why) -> None:  # type: ignore[no-untyped-def]
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(200, **body))
     with pytest.raises(LookupError, match=f"omdb returned a {why} response"):
-        await OMDBClient("k", http_client).lookup_by_title("x")
+        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
 
 
 @pytest.mark.parametrize(("body", "why"), _NOT_A_JSON_OBJECT)
@@ -609,5 +606,5 @@ async def test_arm_server_body_that_is_not_a_json_object(http_client, body, why)
 @respx.mock
 async def test_tmdb_find_body_that_is_not_a_json_object(http_client, body, why) -> None:  # type: ignore[no-untyped-def]
     respx.get(f"{_TMDB}/find/tt0000001").mock(return_value=httpx.Response(200, **body))
-    with pytest.raises(LookupError, match=f"tmdb find returned a {why} response"):
-        await TMDBClient("k", http_client).find_by_imdb_id("tt0000001")
+    with pytest.raises(LookupError, match=f"tmdb returned a {why} response"):
+        await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt0000001")

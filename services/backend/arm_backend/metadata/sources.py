@@ -97,7 +97,7 @@ class TmdbSource(_Adapter):
     requires_key: str | None = "tmdb_api_key"
 
     def _client(self, cfg: Config) -> TMDBClient:
-        return TMDBClient(self._key(cfg), self._http)
+        return TMDBClient(self._key(cfg), self._service)
 
     async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         client = self._client(cfg)
@@ -122,7 +122,7 @@ class OmdbSource(_Adapter):
     requires_key: str | None = "omdb_api_key"
 
     def _client(self, cfg: Config) -> OMDBClient:
-        return OMDBClient(self._key(cfg), self._http)
+        return OMDBClient(self._key(cfg), self._service)
 
     async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         return await self._client(cfg).lookup_by_title(title, year, kind=kind)

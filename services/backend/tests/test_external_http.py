@@ -374,6 +374,8 @@ async def test_transport_error_exhausts_retries_with_no_status(http_client) -> N
     route = respx.get(URL).mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(LookupError, match="svc transport error") as exc:
         await quiet(http_client, Clock()).get_json(URL)
+    # The class name only: httpx exception text can carry the URL, and with it an API key.
+    assert str(exc.value) == "svc transport error: ConnectError"
     assert exc.value.status is None
     assert route.call_count == 4
 
@@ -637,6 +639,7 @@ async def test_decoding_error_is_sent_once_and_not_retried(http_client) -> None:
     c = Clock()
     with pytest.raises(LookupError, match="svc transport error") as exc:
         await quiet(http_client, c).get_json(URL)
+    assert str(exc.value) == "svc transport error: DecodingError"
     assert exc.value.status is None
     assert route.call_count == 1
     assert c.slept == []

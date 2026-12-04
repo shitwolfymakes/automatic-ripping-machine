@@ -119,6 +119,7 @@ class MetadataDispatcher:
         sources: Mapping[str, OnlineSource] | None = None,
     ) -> None:
         self._http = http
+        self._services = services
         self._sources: dict[str, OnlineSource] = (
             dict(sources) if sources is not None else build_online_sources(http, services)
         )
@@ -308,7 +309,7 @@ class MetadataDispatcher:
         try:
             with call_deadline(PROVIDER_TIMEOUT_SECONDS):
                 found = await asyncio.wait_for(
-                    TMDBClient(cfg.tmdb_api_key, self._http).get_external_id_map(tmdb_id, kind),
+                    TMDBClient(cfg.tmdb_api_key, self._services["tmdb"]).get_external_id_map(tmdb_id, kind),
                     timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S,
                 )
         except TimeoutError:

@@ -292,11 +292,11 @@ class ExternalHttp:
                 raise _BudgetSpent(f"{name} timeout") from e
             raise LookupTimeout(f"{name} timeout") from e
         except httpx.TransportError as e:
-            return None, LookupError(f"{name} transport error: {e}")
+            return None, LookupError(f"{name} transport error: {type(e).__name__}")
         except httpx.HTTPError as e:
             # A bad body, too many redirects, an unsupported protocol: a retry
             # would get the same answer.
-            raise LookupError(f"{name} transport error: {e}") from e
+            raise LookupError(f"{name} transport error: {type(e).__name__}") from e
         self._last_request_at = self._clock()
         if response.status_code in RETRY_STATUSES:
             status = response.status_code
