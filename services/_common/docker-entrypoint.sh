@@ -271,21 +271,30 @@ prepare_makemkv_dir() {  # <makemkv_dir>
 # Both files are written to a fresh temp file in the volume and renamed into
 # place (like update_sdf.sh): another ripper reading sdf.bin keeps the old
 # file, and a symlink the arm user planted in the volume is replaced, never
-# written through as root.
+# written through as root. This runs as root before prepare_makemkv_dir, so
+# on a volume root cannot write (NFS root_squash) it warns and leaves the
+# volume as it is instead of aborting the entrypoint; MakeMKV then fetches
+# the SDF itself.
 seed_makemkv_sdf() {  # <seed_dir> <makemkv_dir>
-    local seed="$1" dir="$2" tmp
+    local seed="$1" dir="$2" tmp=""
     [[ -s "${seed}/sdf.bin" && -e "${seed}/.sdf_refreshed" ]] || return 0
     if [[ -e "${dir}/.sdf_refreshed" && ! "${seed}/.sdf_refreshed" -nt "${dir}/.sdf_refreshed" ]]; then
         return 0
     fi
-    tmp="$(mktemp "${dir}/sdf.bin.XXXXXX")"
-    cp "${seed}/sdf.bin" "${tmp}"
-    chmod 0644 "${tmp}"
-    mv -fT "${tmp}" "${dir}/sdf.bin"
-    tmp="$(mktemp "${dir}/.sdf_refreshed.XXXXXX")"
-    chmod 0644 "${tmp}"
-    touch -h -r "${seed}/.sdf_refreshed" "${tmp}"
-    mv -fT "${tmp}" "${dir}/.sdf_refreshed"
+    if tmp="$(mktemp "${dir}/sdf.bin.XXXXXX")" \
+        && cp "${seed}/sdf.bin" "${tmp}" \
+        && chmod 0644 "${tmp}" \
+        && mv -fT "${tmp}" "${dir}/sdf.bin" \
+        && tmp="$(mktemp "${dir}/.sdf_refreshed.XXXXXX")" \
+        && chmod 0644 "${tmp}" \
+        && touch -h -r "${seed}/.sdf_refreshed" "${tmp}" \
+        && mv -fT "${tmp}" "${dir}/.sdf_refreshed"; then
+        return 0
+    fi
+    if [[ -n "${tmp}" ]]; then
+        rm -f "${tmp}" 2>/dev/null || true
+    fi
+    echo "WARN: could not seed the baked MakeMKV SDF into ${dir}; MakeMKV will download one when it first needs it" >&2
 }
 
 # Test seam: lets services/_common/test-entrypoint-render.sh source the
