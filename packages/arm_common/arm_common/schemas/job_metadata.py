@@ -16,7 +16,8 @@ The bag holds four kinds of content, and this module gives each a home:
 - `identity_suggestion` — a confident match held for the operator to confirm (auto-apply
   off; no countdown runs while it is set).
 - `identify_attempts` — on an automatic-match miss, each source the dispatcher
-  tried and its outcome (`{source, step, kind, outcome, detail}`, at most 20);
+  tried and its outcome (`{source, step, kind, outcome, detail}` plus `reason`,
+  why the call failed, on any timeout or error; at most 20);
   the review card says why the match missed. Dropped on a hit or a resolve.
 - `provider_raw` — everything a provider returned, keyed by provider name.
   Data for the raw viewer and future backfills, never read for behaviour.
@@ -29,10 +30,11 @@ once those rows are confirmed gone. The pending session lives in the
 """
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, ValidationError, field_validator
 
+from arm_common.enums import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
 
@@ -147,6 +149,31 @@ class IdentitySuggestion(BaseModel):
     suggested_at: datetime
 
 
+class IdentifyAttempt(TypedDict):
+    """One source tried (or skipped) while identifying a disc, and how that
+    lookup ended. `source` is the provider id (None for a whole-lookup
+    timeout); `step` is the lookup it belongs to; `detail` is what was searched
+    (or a note); `reason` says why a call timed out or errored."""
+
+    source: str | None
+    step: IdentifyAttemptStep
+    kind: MediaType | None
+    outcome: IdentifyAttemptOutcome
+    detail: NotRequired[str | None]
+    reason: NotRequired[str | None]
+
+
+_ATTEMPT = TypeAdapter(IdentifyAttempt)
+
+
+def _is_attempt(entry: Any) -> bool:
+    try:
+        _ATTEMPT.validate_python(entry)
+    except ValidationError:
+        return False
+    return True
+
+
 class JobMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -167,8 +194,18 @@ class JobMetadata(BaseModel):
     identity_suggestion: IdentitySuggestion | None = None
     # Set on an automatic-match miss: what the dispatcher tried and how each
     # attempt ended (arm_backend.metadata.dispatcher.last_attempts).
-    identify_attempts: list[dict[str, Any]] | None = None
+    identify_attempts: list[IdentifyAttempt] | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+    @field_validator("identify_attempts", mode="before")
+    @classmethod
+    def _keep_valid_attempts(cls, value: Any) -> Any:
+        # Stored rows outlive the code that wrote them: an entry that no
+        # longer validates is dropped, so one bad entry never fails a read of
+        # the job (list, detail, resolve, ripper polling).
+        if not isinstance(value, list):
+            return None
+        return [a for a in value if _is_attempt(a)]
 
 
 def flag_is_set(metadata_json: dict[str, Any] | None, name: str) -> bool:

@@ -5,12 +5,15 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import Any
+from typing import TYPE_CHECKING
 
 from arm_backend.track_labels import TrackLabel, track_label, track_position
-from arm_common import Job, JobStatus, Track
+from arm_common import IdentifyAttemptOutcome, IdentifyAttemptStep, Job, JobStatus, Track
 from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
+
+if TYPE_CHECKING:
+    from arm_common.schemas import IdentifyAttempt
 
 logger = logging.getLogger("arm_backend.job_events")
 
@@ -78,15 +81,15 @@ def episodes_matched_message(
     return f"matched {matched} {noun} to {target}{_season_label(season, episodes)} ({unmatched} unmatched)"
 
 
-_KEYED_STEPS = frozenset({"title", "fingerprint", "imdb"})
+_KEYED_STEPS = frozenset({IdentifyAttemptStep.TITLE, IdentifyAttemptStep.FINGERPRINT, IdentifyAttemptStep.IMDB})
 
 
-def miss_cause(attempt: dict[str, Any] | None) -> tuple[str | None, str]:
+def miss_cause(attempt: IdentifyAttempt | None) -> tuple[str | None, str]:
     """The provider and reason of the lookup attempt a miss ended on; no attempt means no source answered."""
     if attempt is None:
         return None, "no source answered"
-    detail = attempt["detail"] or attempt["outcome"]
-    if attempt["outcome"] == "miss" and attempt["step"] in _KEYED_STEPS:
+    detail = attempt.get("detail") or attempt["outcome"]
+    if attempt["outcome"] == IdentifyAttemptOutcome.MISS and attempt["step"] in _KEYED_STEPS:
         detail = f"no match for {detail}"
     return attempt["source"], detail
 

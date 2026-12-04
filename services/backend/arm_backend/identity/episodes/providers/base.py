@@ -1,7 +1,7 @@
 """What an episode-list provider is.
 
 One `EpisodeListProvider` per external episode-order source (TMDb, TVmaze,
-TVDB). Each provider owns its own `SourceHttp` instance (rate limit, cache,
+TVDB). Each provider owns its own `ExternalHttp` instance (rate limit, cache,
 and backoff state are never shared across providers) — the episode-match
 stage reads `provider.http.backing_off()` directly to decide whether to skip
 a provider without spending a request on it.
@@ -16,13 +16,13 @@ from arm_common import Config
 from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.model import Episode
-from arm_backend.identity.http import SourceHttp
+from arm_backend.external_http import ExternalHttp
 
 
 class EpisodeListProvider(Protocol):
     source_id: str  # "episodes_tmdb" etc.
     id_field: str  # ExternalIds field holding this provider's show id: "tmdb" | "tvmaze" | "tvdb"
-    http: SourceHttp
+    http: ExternalHttp
 
     def configured(self, cfg: Config) -> str | None:
         """None when usable; otherwise the skip reason (e.g. "no TVDB key")."""
@@ -37,7 +37,7 @@ class EpisodeListProvider(Protocol):
         ...
 
     async def season(self, show_id: str, number: int) -> list[Episode]:
-        """Episodes of one season in episode order. Raises SourceMiss when the season does not exist."""
+        """Episodes of one season in episode order. Raises LookupMiss when the season does not exist."""
         ...
 
 

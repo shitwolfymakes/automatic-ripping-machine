@@ -12065,6 +12065,93 @@
         ],
         "title": "IdentificationMode"
       },
+      "IdentifyAttempt": {
+        "properties": {
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "step": {
+            "$ref": "#/components/schemas/IdentifyAttemptStep"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "outcome": {
+            "$ref": "#/components/schemas/IdentifyAttemptOutcome"
+          },
+          "detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "required": [
+          "source",
+          "step",
+          "kind",
+          "outcome"
+        ],
+        "title": "IdentifyAttempt",
+        "description": "One source tried (or skipped) while identifying a disc, and how that\nlookup ended. `source` is the provider id (None for a whole-lookup\ntimeout); `step` is the lookup it belongs to; `detail` is what was searched\n(or a note); `reason` says why a call timed out or errored."
+      },
+      "IdentifyAttemptOutcome": {
+        "type": "string",
+        "enum": [
+          "hit",
+          "miss",
+          "timeout",
+          "error",
+          "not_configured",
+          "no_sources"
+        ],
+        "title": "IdentifyAttemptOutcome",
+        "description": "How one identify attempt ended."
+      },
+      "IdentifyAttemptStep": {
+        "type": "string",
+        "enum": [
+          "fingerprint",
+          "disc_id",
+          "title",
+          "imdb"
+        ],
+        "title": "IdentifyAttemptStep",
+        "description": "The lookup an identify attempt belongs to."
+      },
       "IdentifyRequest": {
         "properties": {
           "drive_id": {
@@ -13333,8 +13420,7 @@
             "anyOf": [
               {
                 "items": {
-                  "additionalProperties": true,
-                  "type": "object"
+                  "$ref": "#/components/schemas/IdentifyAttempt"
                 },
                 "type": "array"
               },

@@ -169,6 +169,37 @@ describe('DiscReviewFacts', () => {
 		});
 	});
 
+	describe('failed attempts', () => {
+		const failed: Partial<JobView> = {
+			status: 'awaiting_user_id',
+			metadata_json: {
+				identify_attempts: [
+					{ source: 'tmdb', step: 'title', kind: 'movie', outcome: 'timeout', reason: 'no answer within 8 s' },
+					{ source: 'omdb', step: 'title', kind: 'movie', outcome: 'error', reason: 'status=503' }
+				]
+			} as JobView['metadata_json']
+		};
+
+		it('lists each failed source under the miss line', () => {
+			renderFacts(createJob(failed));
+			const lines = screen.getAllByTestId('identify-failed-attempts');
+			expect(lines.map((l) => l.textContent?.trim())).toEqual([
+				'Sources TMDb: no answer within 8 s',
+				'OMDb: status=503'
+			]);
+		});
+
+		it('lists them on a music disc too', () => {
+			renderFacts(createJob({ ...failed, disc_type: 'cd' }), { isVideo: false, isMusic: true });
+			expect(screen.getAllByTestId('identify-failed-attempts')).toHaveLength(2);
+		});
+
+		it('shows nothing when no source failed', () => {
+			renderFacts(createJob(MISS_JOB));
+			expect(screen.queryByTestId('identify-failed-attempts')).toBeNull();
+		});
+	});
+
 	describe('Season row', () => {
 		it('shows "Season N" when a season is set', () => {
 			renderFacts(tvJob({ season: 3 }), { isTv: true, isPostRip: true });

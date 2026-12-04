@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { identitySuggestionOf, isIdentifyMiss, missReason, reviewPhaseBadge } from '$lib/jobs/review';
+import {
+	failedAttemptLines,
+	identitySuggestionOf,
+	isIdentifyMiss,
+	missReason,
+	reviewPhaseBadge
+} from '$lib/jobs/review';
 
 type TP = { state: string; tasks_total: number; tasks_done: number; percent: number } | null;
 
@@ -98,15 +104,17 @@ describe('isIdentifyMiss', () => {
 	});
 });
 
+// One stored identify attempt.
+const a = (outcome: string, extra: Record<string, unknown> = {}) => ({
+	source: 'tmdb',
+	step: 'title',
+	kind: 'movie',
+	outcome,
+	detail: null,
+	...extra
+});
+
 describe('missReason', () => {
-	const a = (outcome: string, extra: Record<string, unknown> = {}) => ({
-		source: 'tmdb',
-		step: 'title',
-		kind: 'movie',
-		outcome,
-		detail: null,
-		...extra
-	});
 	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
 		({
 			status: 'awaiting_user_id',
@@ -192,5 +200,54 @@ describe('missing or unknown values', () => {
 			label: '',
 			accent: 'var(--color-primary)'
 		});
+	});
+});
+
+describe('failedAttemptLines', () => {
+	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
+		({
+			status: 'awaiting_user_id',
+			metadata_json: { flags: {}, identify_attempts: attempts },
+			...over
+		}) as any;
+
+	it('names the provider and the reason of each timed out or errored attempt', () => {
+		const job = missed([
+			a('timeout', { reason: 'no answer within 8 s' }),
+			a('error', { source: 'musicbrainz', reason: 'status=503' }),
+			a('miss', { source: 'omdb' })
+		]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: no answer within 8 s', 'MusicBrainz: status=503']);
+	});
+
+	it('prefers the reason over the detail', () => {
+		const job = missed([a('error', { reason: 'status=503', detail: 'tt0133093' })]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: status=503']);
+	});
+
+	it('falls back to the detail, then the outcome, and to the raw id for an unknown provider', () => {
+		const job = missed([
+			a('error', { detail: 'tt0133093' }),
+			a('timeout', { source: 'newprov' }),
+			a('error', { source: 'omdb', reason: '' })
+		]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: tt0133093', 'newprov: timeout', 'OMDb: error']);
+	});
+
+	it('skips attempts without a source, such as the whole-dispatch timeout', () => {
+		expect(failedAttemptLines(missed([a('timeout', { source: null, detail: 'took longer than 30 s' })]))).toEqual([]);
+	});
+
+	it('drops repeated lines and keeps at most five', () => {
+		const same = [a('timeout', { reason: 'slow' }), a('timeout', { reason: 'slow' })];
+		expect(failedAttemptLines(missed(same))).toEqual(['TMDb: slow']);
+		const many = Array.from({ length: 8 }, (_, i) => a('error', { reason: `r${i}` }));
+		expect(failedAttemptLines(missed(many))).toHaveLength(5);
+	});
+
+	it('is empty for a job that is not a miss or has no attempts', () => {
+		expect(failedAttemptLines(missed([a('error', { reason: 'x' })], { status: 'awaiting_review' }))).toEqual([]);
+		expect(failedAttemptLines(missed(undefined))).toEqual([]);
+		expect(failedAttemptLines({ status: 'awaiting_user_id', metadata_json: null } as any)).toEqual([]);
 	});
 });

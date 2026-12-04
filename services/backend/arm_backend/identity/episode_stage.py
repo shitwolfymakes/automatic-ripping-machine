@@ -44,7 +44,7 @@ from arm_backend.identity.episodes.continuity import SiblingDisc, align_runs, ra
 from arm_backend.identity.episodes.matcher import effective_tolerance
 from arm_backend.identity.episodes.model import Episode, MatchResult, TitleIn, TitleMatch
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
 from arm_backend.identity.ids import resolve_show_ids
 from arm_backend.identity.hints import hint_season
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
@@ -225,7 +225,7 @@ class _StageContext:
 async def _fit_season(provider: EpisodeListProvider, req: _Request, season: int) -> SeasonFit | None:
     try:
         episodes = await provider.season(req.show_id, season)
-    except SourceMiss:
+    except LookupMiss:
         return None
     siblings, conflict = sibling_discs(req.rows, req.ids, season, req.disc_number)
     if held := req.placed.get(season):
@@ -372,12 +372,12 @@ def _kept_inputs(
 
 
 def _backoff_outcome(
-    source_id: str, kept: dict[str, Any], prior_inputs: Mapping[str, Any], now: datetime
+    source_id: str, kept: dict[str, Any], prior_inputs: Mapping[str, Any], now: datetime, http: ExternalHttp
 ) -> SourceOutcome:
     """The error outcome while the provider backs off: the keep-path inputs and
     the last stored `nominal_runtimes`, so put_source keeps the last good claims."""
     backoff_inputs = {**kept, "nominal_runtimes": prior_inputs.get("nominal_runtimes")} if kept else {}
-    claims = SourceClaims(run_at=now, status="error", detail="backing off", inputs=backoff_inputs)
+    claims = SourceClaims(run_at=now, status="error", detail=http.backing_off_detail(), inputs=backoff_inputs)
     return SourceOutcome(source_id, claims, None)
 
 
@@ -407,7 +407,7 @@ async def _season_order(
         return [(known_season, False)]
     try:
         listed = await provider.seasons(show_id)
-    except SourceMiss:
+    except LookupMiss:
         # A stale cached show id: the provider no longer knows the show.
         return _miss_outcome(provider.source_id, "show not found", inputs, ctx.now)
     if not listed:
@@ -433,11 +433,11 @@ async def _match(
     prior_inputs = previous.inputs if previous else {}
     kept = _kept_inputs(prior_inputs, known_season, disc_number, tolerance)
     if provider.http.backing_off():
-        return _backoff_outcome(source_id, kept, prior_inputs, ctx.now)
+        return _backoff_outcome(source_id, kept, prior_inputs, ctx.now, provider.http)
 
     try:
         ids = await resolve_show_ids(ctx.job, [provider], persist=ctx.opts.apply, raise_errors=True)
-    except SourceError:
+    except LookupError:
         # A transient failure, not "show not found".
         inputs.update(kept)
         raise
@@ -512,7 +512,7 @@ async def compute_episode_claims(
         inputs: dict[str, Any] = {}
         try:
             outcome = await _match(provider, ctx, inputs)
-        except SourceError as e:
+        except LookupError as e:
             logger.warning("episode stage: source %s failed job_id=%s: %s", provider.source_id, job.id, e)
             outcome = _error(job, provider.source_id, e, inputs, now)
         except Exception as e:

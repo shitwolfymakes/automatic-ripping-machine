@@ -21,7 +21,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from arm_backend.db import get_session
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MatchKind, MetadataResult
 from arm_backend import identify_flow, rip_preset_resolution
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
@@ -1216,6 +1216,26 @@ def test_identify_real_dispatch_timeout_keeps_the_partial_attempts(monkeypatch: 
     assert stored[0] == _MISS
     assert stored[-1]["outcome"] == "timeout" and stored[-1]["detail"].startswith("lookup took longer than")
     assert len(stored) == 2
+
+
+def test_identify_walk_runs_inside_the_dispatch_deadline() -> None:
+    """The walk's external calls see the dispatch budget, so a provider call
+    never outlives the 25 s dispatch."""
+    from arm_backend.external_http import time_left
+
+    seen: list[float | None] = []
+
+    class _Probe(_Dispatcher):
+        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+            seen.append(time_left())
+            return None
+
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    _identify(_make_app(db, dispatcher=_Probe()))
+    assert seen
+    assert all(left is not None and 0 < left <= identify_flow.DISPATCH_TIMEOUT_SECONDS for left in seen)
 
 
 def test_identify_hit_stores_no_attempts() -> None:
@@ -4365,7 +4385,8 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
         title="Album",
         year=1999,
         kind="music",
-        payload={"toc_match": "fuzzy", "toc_candidates": cands},
+        payload={"toc_candidates": cands},
+        match=MatchKind.TRACK_LAYOUT,
         provider="musicbrainz",
     )
     with caplog.at_level(logging.INFO, logger="arm_backend.job_events"):
@@ -4381,7 +4402,7 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
 def test_identify_single_fuzzy_cd_hit_is_applied_with_music_auto_apply_on() -> None:
     db = _suggestion_db(music_auto_apply=True)
     result = MetadataResult(
-        title="Album", year=1999, kind="music", payload={"toc_match": "fuzzy"}, provider="musicbrainz"
+        title="Album", year=1999, kind="music", match=MatchKind.TRACK_LAYOUT, provider="musicbrainz"
     )
     out = _identify_with(db, result, _scan_dict("cd")).json()
     assert out["status"] == "identified" and out["title"] == "Album"

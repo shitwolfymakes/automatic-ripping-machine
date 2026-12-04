@@ -1,5 +1,6 @@
 """TmdbEpisodes provider: resolve_show_id, seasons, season."""
 
+from arm_common import ExternalService
 import httpx
 import pytest
 import respx
@@ -8,7 +9,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.episodes.providers.tmdb import TmdbEpisodes
-from arm_backend.identity.http import SourceError, SourceHttp, SourceMiss, SourcePolicy
+from arm_backend.external_http import LookupError, ExternalHttp, LookupMiss, ServicePolicy
 
 BASE = "https://api.themoviedb.org/3"
 
@@ -25,7 +26,7 @@ async def http_client():
 
 @pytest.fixture
 def source_http(http_client):
-    return SourceHttp(http_client, SourcePolicy(min_interval_s=0), sleep=_noop_sleep)
+    return ExternalHttp(http_client, ExternalService.TMDB, ServicePolicy(min_interval_s=0), sleep=_noop_sleep)
 
 
 @pytest.fixture
@@ -130,11 +131,11 @@ async def test_resolve_show_id_with_no_ids_returns_none(provider):
 @respx.mock
 async def test_find_result_without_id_raises_source_error(provider):
     """A tv_results hit missing the "id" key is malformed, not a miss —
-    KeyError must be wrapped as SourceError, never leak past the provider."""
+    KeyError must be wrapped as LookupError, never leak past the provider."""
     respx.get(f"{BASE}/find/tt0000009").mock(
         return_value=httpx.Response(200, json={"tv_results": [{"name": "No Id"}], "movie_results": []})
     )
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.resolve_show_id(ExternalIds(imdb="tt0000009"))
 
 
@@ -176,7 +177,7 @@ async def test_seasons_entry_missing_season_number_is_skipped(provider):
 @respx.mock
 async def test_seasons_non_list_seasons_raises_source_error(provider):
     respx.get(f"{BASE}/tv/1399").mock(return_value=httpx.Response(200, json={"seasons": "not-a-list"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1399")
 
 
@@ -185,7 +186,7 @@ async def test_top_level_list_body_raises_source_error(provider):
     """A top-level JSON array instead of an object (e.g. a proxy error page
     shaped wrong) must not raise an uncaught AttributeError from `.get`."""
     respx.get(f"{BASE}/tv/1399").mock(return_value=httpx.Response(200, json=["unexpected"]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1399")
 
 
@@ -254,14 +255,14 @@ async def test_season_zero_runtime_maps_to_none(provider):
 @respx.mock
 async def test_season_non_list_episodes_raises_source_error(provider):
     respx.get(f"{BASE}/tv/1399/season/1").mock(return_value=httpx.Response(200, json={"episodes": "not-a-list"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1399", 1)
 
 
 @respx.mock
 async def test_season_top_level_list_body_raises_source_error(provider):
     respx.get(f"{BASE}/tv/1399/season/1").mock(return_value=httpx.Response(200, json=["unexpected"]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1399", 1)
 
 
@@ -320,14 +321,14 @@ async def test_season_zero_marks_special(provider):
 @respx.mock
 async def test_season_404_raises_source_miss(provider):
     respx.get(f"{BASE}/tv/1399/season/99").mock(return_value=httpx.Response(404))
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await provider.season("1399", 99)
 
 
 @respx.mock
 async def test_season_empty_episodes_raises_source_error(provider):
     respx.get(f"{BASE}/tv/1399/season/1").mock(return_value=httpx.Response(200, json={"episodes": []}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1399", 1)
 
 

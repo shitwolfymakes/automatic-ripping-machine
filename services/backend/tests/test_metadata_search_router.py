@@ -13,17 +13,17 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
+from arm_backend.external_http import build_service_http
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
-from arm_backend.metadata.base import LookupError as MetaLookupError
-from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.metadata.sources import build_online_sources
+from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.routers import metadata as metadata_router
-from arm_common import Config, User
+from arm_common import Config, ExternalService, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
+from tests._services import make_dispatcher, online_sources
 
 
 @pytest.fixture
@@ -42,7 +42,8 @@ def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     app.state.http = httpx.AsyncClient(timeout=5.0)
     # The routes read the registry off the dispatcher, so one wiring line
     # serves both and they cannot disagree about order or enablement.
-    app.state.dispatcher = MetadataDispatcher(app.state.http)
+    app.state.external_http = build_service_http(app.state.http)
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http)
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -362,38 +363,6 @@ def test_lookup_config_not_initialised_returns_400(signing_key: bytes) -> None:
     assert "config" in r.json()["detail"].lower()
 
 
-@respx.mock
-def test_search_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError escaping the OMDB client → 200 + empty (safety net branch)."""
-    db = FakeSession()
-    _seed(db, omdb_api_key="k")
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(omdb_mod.OMDBClient, "search_candidates", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get(
-                "/api/metadata/search",
-                params={"title": "x", "type": "movie", "provider": "omdb"},
-                headers=_auth(token),
-            )
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
-
-
-@respx.mock
-def test_lookup_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError in lookup_metadata safety net."""
-    db = FakeSession()
-    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
-
-
 def test_music_search_lookup_error_returns_200_empty(signing_key: bytes) -> None:
     """MetaLookupError in search_music → 200 + empty + detail."""
     db = FakeSession()
@@ -418,19 +387,6 @@ def test_lookup_lookup_error_returns_200_empty(signing_key: bytes) -> None:
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert "omdb miss" in r.json()["detail"]
-
-
-def test_music_search_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError in search_music safety net → 200 + empty + detail."""
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(mb_mod.MusicBrainzClient, "search_releases", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -572,6 +528,29 @@ def test_lookup_uses_omdb_when_tmdb_unkeyed(signing_key: bytes) -> None:
         r = c.get("/api/metadata/lookup", params={"imdb_id": "tt0371746"}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["candidates"][0]["title"] == "Iron Man"
+
+
+def test_music_release_route_uses_shared_handler(signing_key: bytes) -> None:
+    """The release route reads the app's shared MusicBrainz handler, with ARM's
+    User-Agent on the request, not a client of its own."""
+    seen: list[tuple[str, dict[str, str]]] = []
+
+    class _Handler:
+        name = ExternalService.MUSICBRAINZ
+
+        async def get_json(self, url: str, *, params=None, headers=None, **_: object) -> dict:  # type: ignore[no-untyped-def]
+            seen.append((url, dict(headers or {})))
+            return {"id": "mbid-1", "title": "Album", "date": "2001", "artist-credit": [], "media": []}
+
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.external_http[ExternalService.MUSICBRAINZ] = _Handler()
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/mbid-1", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert seen[0][0].endswith("/release/mbid-1")
+    assert seen[0][1]["User-Agent"] == metadata_router.MUSICBRAINZ_USER_AGENT
 
 
 @respx.mock
@@ -717,7 +696,7 @@ def test_search_provider_literal_matches_registry() -> None:
 
     from arm_backend.metadata.source_selection import known_source_ids
 
-    reg = build_online_sources(httpx.AsyncClient())
+    reg = online_sources(httpx.AsyncClient())
     assert set(get_args(metadata_router.SearchProvider)) == set(known_source_ids("movie", reg)) | set(
         known_source_ids("tv", reg)
     )
@@ -729,7 +708,7 @@ def test_key_check_map_matches_registry_requires_key() -> None:
     Keys tab checks the same key the source reads."""
     from arm_backend.routers.config import _KEY_ATTR
 
-    reg = build_online_sources(httpx.AsyncClient())
+    reg = online_sources(httpx.AsyncClient())
     for sid, source in reg.items():
         if source.requires_key is not None:
             assert _KEY_ATTR[sid] == source.requires_key, sid
@@ -1072,3 +1051,48 @@ def test_search_without_year_keeps_provider_order(signing_key: bytes) -> None:
             "/api/metadata/search", params={"title": "x", "type": "tv", "provider": "tvmaze"}, headers=_auth(token)
         )
     assert [c["title"] for c in r.json()["candidates"]] == ["B", "A"]
+
+
+class _NoSearch:
+    id = "tmdb"
+    media_types = frozenset({"movie", "tv"})
+    requires_key = None
+
+    def configured(self, cfg: Config) -> None:
+        return None
+
+
+def test_search_source_that_cannot_search_titles_returns_400(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.dispatcher = make_dispatcher(
+        app.state.http, services=app.state.external_http, sources={"tmdb": _NoSearch()}
+    )
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/search", params={"title": "x", "provider": "tmdb"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "tmdb cannot search titles"
+
+
+def test_music_search_without_a_music_source_returns_400(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http, sources={})
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "no music source configured"
+
+
+def test_lookup_source_answering_nothing_reports_no_match(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
+    app, token = _make_app(signing_key, db)
+    with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", return_value=None):
+        with TestClient(app) as c:
+            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["candidates"] == []
+    assert r.json()["detail"] == "no match"
