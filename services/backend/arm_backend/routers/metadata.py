@@ -317,6 +317,7 @@ async def music_release_detail(
             title=t.get("title") or "",
             length_ms=t.get("length_ms"),
             disc_number=t.get("disc_number"),
+            genres=t.get("genres") or [],
         )
         for t in raw_tracks
     ]
@@ -334,4 +335,5 @@ async def music_release_detail(
         disc_count=payload.get("disc_count"),
         track_count=payload.get("track_count"),
         tracks=tracks,
+        genres=payload.get("genre_votes") or [],
     )

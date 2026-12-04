@@ -157,9 +157,9 @@ async def test_musicbrainz_extracts_artist_album_tracks(http_client):
     assert result.payload["artist"] == "Pink Floyd"
     assert result.payload["album"] == "Dark Side of the Moon"
     assert result.payload["tracks"] == [
-        {"title": "Speak to Me", "position": 1, "length_ms": None, "disc_number": 1},
-        {"title": "Breathe", "position": 2, "length_ms": None, "disc_number": 1},
-        {"title": "On the Run", "position": 3, "length_ms": None, "disc_number": 1},
+        {"title": "Speak to Me", "position": 1, "length_ms": None, "disc_number": 1, "genres": []},
+        {"title": "Breathe", "position": 2, "length_ms": None, "disc_number": 1, "genres": []},
+        {"title": "On the Run", "position": 3, "length_ms": None, "disc_number": 1, "genres": []},
     ]
     # release["id"] is preserved by spread — extract_poster_url derives
     # the Cover Art Archive URL from it.
@@ -242,7 +242,9 @@ async def test_musicbrainz_single_disc_release_no_discs_array(http_client):
     )
     client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
     result = await client.lookup_disc_id("xyz")
-    assert result.payload["tracks"] == [{"title": "Opener", "position": 1, "length_ms": None, "disc_number": 1}]
+    assert result.payload["tracks"] == [
+        {"title": "Opener", "position": 1, "length_ms": None, "disc_number": 1, "genres": []}
+    ]
 
 
 @respx.mock
@@ -387,9 +389,9 @@ async def test_musicbrainz_tracks_drop_entries_without_title(http_client):
     client = MusicBrainzClient("arm-test/0.0 (test@example.com)", http_client)
     result = await client.lookup_disc_id("q")
     assert result.payload["tracks"] == [
-        {"title": "Good Track", "position": 1, "length_ms": None, "disc_number": 1},
-        {"title": "Mystery Position", "length_ms": None, "disc_number": 1},
-        {"title": "Int Position", "position": 4, "length_ms": None, "disc_number": 1},
+        {"title": "Good Track", "position": 1, "length_ms": None, "disc_number": 1, "genres": []},
+        {"title": "Mystery Position", "length_ms": None, "disc_number": 1, "genres": []},
+        {"title": "Int Position", "position": 4, "length_ms": None, "disc_number": 1, "genres": []},
     ]
 
 
@@ -988,7 +990,9 @@ async def test_get_release_success(http_client):
     assert result.year == 1973
     assert result.kind == "music"
     assert result.payload["artist"] == "Pink Floyd"
-    assert result.payload["tracks"] == [{"title": "Speak to Me", "position": 1, "length_ms": None, "disc_number": 1}]
+    assert result.payload["tracks"] == [
+        {"title": "Speak to Me", "position": 1, "length_ms": None, "disc_number": 1, "genres": []}
+    ]
 
 
 @respx.mock
@@ -1037,7 +1041,13 @@ async def test_get_release_extracts_length_and_release_fields(http_client):
     )
     result = await MusicBrainzClient("armv3", http_client).get_release("mbid-2")
     p = result.payload
-    assert p["tracks"][0] == {"title": "Come Together", "position": 1, "length_ms": 259000, "disc_number": 1}
+    assert p["tracks"][0] == {
+        "title": "Come Together",
+        "position": 1,
+        "length_ms": 259000,
+        "disc_number": 1,
+        "genres": [],
+    }
     assert p["country"] == "GB"
     assert p["barcode"] == "0094638246619"
     assert p["status"] == "Official"
@@ -1415,7 +1425,7 @@ async def test_musicbrainz_toc_404_falls_back_to_fuzzy_single_release(http_clien
     assert params["toc"] == "1 2 200000 150 100000"
     assert "toc=1+2+200000+150+100000" in str(fuzzy.calls.last.request.url)
     assert params["cdstubs"] == "no"
-    assert params["inc"] == "artists+recordings+release-groups"
+    assert params["inc"] == "artists+recordings+release-groups+genres"
     assert params["fmt"] == "json"
     assert fuzzy.calls.last.request.headers["User-Agent"] == "arm/test"
 

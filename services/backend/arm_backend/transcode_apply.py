@@ -18,11 +18,13 @@ from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
-from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.config_row import load_config_or_none
+from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -37,7 +39,6 @@ from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_common import (
-    Config,
     Gpu,
     Job,
     MediaType,
@@ -50,7 +51,7 @@ from arm_common import (
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
 from arm_common.enums import SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
-from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas import CollisionInfo, GenreVote, MusicTags
 
 if TYPE_CHECKING:
     from arm_backend.ws.hub import WSHub
@@ -111,12 +112,35 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def music_tags_for(job: Job, track: Track) -> MusicTags | None:
+def _genre_votes(section: dict[str, Any]) -> list[GenreVote]:
+    """The genres a metadata section lists under `genres`, in order; an entry
+    that isn't a named genre is skipped. [] for none."""
+    genres = section.get("genres")
+    votes: list[GenreVote] = []
+    for raw in genres if isinstance(genres, list) else []:
+        try:
+            vote = GenreVote.model_validate(raw)
+        except ValidationError:
+            continue
+        if vote.name:
+            votes.append(vote)
+    return votes
+
+
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[GenreVote]:
+    """A track's genres, most votes first: its listing entry's (its recording's
+    votes and the album's, counted together), else the release's for an entry
+    stored without any."""
+    return _genre_votes(entry) or _genre_votes(music_meta)
+
+
+def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
     Read from the same stored identity the output filename uses, and resolved
     the same way: the 1-based track index into the music track listing.
     Unknown fields stay None so the transcoder leaves them out of the file.
+    `genres` picks which of the track's genres the genre tag holds.
     """
     if routing_media_type(job) != MediaType.MUSIC:
         return None
@@ -124,11 +148,15 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
     music_meta = _music_meta(metadata)
     entry = _music_track_entry(music_meta, metadata, track.index)
     track_total = len(_music_tracks(music_meta, metadata))
+    # The release's artist: the stored listing has no per-track artist.
+    artist = _str_or_none(music_meta.get("artist") or metadata.get("artist"))
     return MusicTags(
-        artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
+        artist=artist,
+        album_artist=artist,
         album=_str_or_none(music_meta.get("album") or metadata.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
+        genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,
@@ -504,7 +532,7 @@ async def transcode_enabled_now(db: AsyncSession) -> bool:
 
     if not effective_transcode_capable(settings):
         return False
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await load_config_or_none(db)
     return cfg is None or cfg.transcode_enabled is not False
 
 

@@ -1,6 +1,15 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
-	import type { MediaType, SessionView, RipPresetView, TranscodePresetView } from '$lib/types/api.gen';
+	import type {
+		MediaType,
+		MusicCoverMaxSize,
+		MusicCoverSize,
+		MusicGenreLimit,
+		MusicTagField,
+		SessionView,
+		RipPresetView,
+		TranscodePresetView
+	} from '$lib/types/api.gen';
 	import { transcodePresetFits } from '$lib/sessions/sessions';
 	import type { JoinedSession } from '../../stores/sessions-data.svelte';
 	import { createSession, updateSession } from '$lib/api/sessions';
@@ -8,6 +17,19 @@
 	import OutputPathField from './OutputPathField.svelte';
 	import { errorId, focusFirstInvalid, invalidAttrs } from '$lib/ui/form-validation';
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
+	import CheckListField from '$lib/components/shared/CheckListField.svelte';
+	import {
+		ALL_MUSIC_TAGS,
+		COVER_MAX_SIZE_OPTIONS,
+		COVER_SIZE_OPTIONS,
+		DEFAULT_COVER_MAX_SIZE,
+		DEFAULT_COVER_SIZE,
+		DEFAULT_GENRE_LIMIT,
+		DEFAULT_GENRE_MIN_USAGE,
+		GENRE_LIMIT_OPTIONS,
+		genreMinUsageOptions,
+		MUSIC_TAG_OPTIONS
+	} from '$lib/sessions/music-tags';
 	import {
 		FIELD_IDS,
 		SESSION_FIELDS,
@@ -16,6 +38,9 @@
 		sessionErrors,
 		sessionUpdate,
 		sessionCreate,
+		showsCoverSize,
+		showsGenreLimit,
+		showsMusicTags,
 		type SessionForm
 	} from '../../sessions/session-form';
 
@@ -62,6 +87,11 @@
 	let tcId = $state(session?.transcode_preset_id ?? '');
 	let template = $state(session?.output_path_template ?? '');
 	let overridesJson = $state(session?.overrides_json ? JSON.stringify(session.overrides_json, null, 2) : '');
+	let musicTags = $state<MusicTagField[]>([...(session?.music_tag_fields ?? ALL_MUSIC_TAGS)]);
+	let coverSize = $state<MusicCoverSize>(session?.music_cover_size ?? DEFAULT_COVER_SIZE);
+	let coverMaxSize = $state<MusicCoverMaxSize>(session?.music_cover_max_size ?? DEFAULT_COVER_MAX_SIZE);
+	let genreLimit = $state<MusicGenreLimit>(session?.music_genre_limit ?? DEFAULT_GENRE_LIMIT);
+	let genreMinUsage = $state<number>(session?.music_genre_min_usage ?? DEFAULT_GENRE_MIN_USAGE);
 	// The Advanced section opens itself when Save sends focus to the overrides field inside it.
 	let advancedOpen = $state(false);
 	let submitError = $state<string | null>(null);
@@ -134,7 +164,19 @@
 		if (await focusFirstInvalid(found, SESSION_FIELD_ORDER)) return;
 		submitError = null;
 
-		const form: SessionForm = { name, mediaType, ripId, tcId, template, overrides: parseOverrides(overridesJson) };
+		const form: SessionForm = {
+			name,
+			mediaType,
+			ripId,
+			tcId,
+			template,
+			overrides: parseOverrides(overridesJson),
+			musicTags,
+			coverSize,
+			coverMaxSize,
+			genreLimit,
+			genreMinUsage
+		};
 
 		submitting = true;
 		try {
@@ -239,6 +281,98 @@
 			/>
 			{@render fieldError(SESSION_FIELDS.path)}
 		</div>
+
+		<!-- Music file tags: a music session that encodes -->
+		{#if showsMusicTags(mediaType, tcId)}
+			<div class="field" data-testid="sb-music-tags">
+				<FieldLabel label="Music file tags" docsId={FIELD_IDS.music_tags} />
+				<CheckListField
+					options={MUSIC_TAG_OPTIONS}
+					bind:value={musicTags}
+					legend="Music file tags"
+					idPrefix="sb-music-tag"
+					helpId="sb-music-tags-help"
+					disabled={readOnly}
+				/>
+				<p class="field-help" id="sb-music-tags-help">
+					What this session writes into each track it encodes. An unticked tag is left out of the file.
+				</p>
+			</div>
+		{/if}
+
+		<!-- Minimal genre usage: when the genre is one of the music tags -->
+		{#if showsGenreLimit(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-genre-min-usage">
+				<FieldLabel for="sb-genre-min-usage" label="Minimal genre usage" docsId={FIELD_IDS.genre_min_usage} />
+				<select
+					id="sb-genre-min-usage"
+					bind:value={genreMinUsage}
+					aria-describedby="sb-genre-min-usage-help"
+					disabled={readOnly}
+				>
+					{#each genreMinUsageOptions(genreMinUsage) as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-genre-min-usage-help">
+					How popular a genre must be to be written, as a share of the track's most voted genre. At 90%, as in Picard,
+					usually only the top genre is written. Lower it to write more.
+				</p>
+			</div>
+		{/if}
+
+		<!-- Max genres: when the genre is one of the music tags -->
+		{#if showsGenreLimit(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-genre-limit">
+				<FieldLabel for="sb-genre-limit" label="Max genres" docsId={FIELD_IDS.genre_limit} />
+				<select id="sb-genre-limit" bind:value={genreLimit} aria-describedby="sb-genre-limit-help" disabled={readOnly}>
+					{#each GENRE_LIMIT_OPTIONS as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-genre-limit-help">
+					How many of the genres popular enough to write the genre tag holds, most votes first. Unlimited writes all of
+					them.
+				</p>
+			</div>
+		{/if}
+
+		<!-- Cover art size: when the cover is one of the music tags -->
+		{#if showsCoverSize(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-cover-size">
+				<FieldLabel for="sb-cover-size" label="Cover art size" docsId={FIELD_IDS.cover_size} />
+				<select id="sb-cover-size" bind:value={coverSize} aria-describedby="sb-cover-size-help" disabled={readOnly}>
+					{#each COVER_SIZE_OPTIONS as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-cover-size-help">
+					The Cover Art Archive image embedded in each track, by its longest side. A cover uploaded smaller than the
+					size chosen is embedded as uploaded. A cover URL entered on the job is used as entered.
+				</p>
+			</div>
+		{/if}
+
+		<!-- Max cover file size: with the cover size -->
+		{#if showsCoverSize(mediaType, tcId, musicTags)}
+			<div class="field" data-testid="sb-cover-max-size">
+				<FieldLabel for="sb-cover-max-size" label="Max cover file size" docsId={FIELD_IDS.cover_max_size} />
+				<select
+					id="sb-cover-max-size"
+					bind:value={coverMaxSize}
+					aria-describedby="sb-cover-max-size-help"
+					disabled={readOnly}
+				>
+					{#each COVER_MAX_SIZE_OPTIONS as option (option.value)}
+						<option value={option.value}>{option.label}</option>
+					{/each}
+				</select>
+				<p class="field-help" id="sb-cover-max-size-help">
+					The largest cover file each track embeds. A Cover Art Archive cover over it is embedded at the next smaller
+					size that fits. A cover URL entered on the job over it is skipped.
+				</p>
+			</div>
+		{/if}
 
 		<!-- Advanced (collapsed) -->
 		<details class="session-builder-advanced" bind:open={advancedOpen}>

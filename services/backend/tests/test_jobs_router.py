@@ -1101,8 +1101,9 @@ def test_resolve_cd_writes_structured_metadata(signing_key: bytes) -> None:
     md = body["job"]["metadata_json"]
     assert md["music"]["artist"] == "Pink Floyd"
     assert md["music"]["album"] == "Animals"
-    assert md["music"]["tracks"] == [{"title": "Dogs", "position": None, "length_ms": None, "disc_number": None}] + [
-        {"title": "Pigs", "position": None, "length_ms": None, "disc_number": None}
+    assert md["music"]["tracks"] == [
+        {"title": "Dogs", "position": None, "length_ms": None, "disc_number": None, "genres": []},
+        {"title": "Pigs", "position": None, "length_ms": None, "disc_number": None, "genres": []},
     ]
     assert "artist" not in md  # nothing lands top-level
     # scan_result is still preserved alongside the user-supplied metadata.

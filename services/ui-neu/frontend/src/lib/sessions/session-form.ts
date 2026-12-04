@@ -1,6 +1,15 @@
 // What the session builder makes of its form: the field rules, the
-// overrides field read as JSON, and the create and update requests.
-import type { MediaType, SessionCreateRequest, SessionUpdateRequest } from '$lib/types/api.gen';
+// overrides field read as JSON, when the music tags show, and the create
+// and update requests.
+import type {
+	MediaType,
+	MusicCoverMaxSize,
+	MusicCoverSize,
+	MusicGenreLimit,
+	MusicTagField,
+	SessionCreateRequest,
+	SessionUpdateRequest
+} from '$lib/types/api.gen';
 import { NAME_REQUIRED, type FieldErrors } from '$lib/ui/form-validation';
 
 /** The builder's checked inputs, by element id, in form order. */
@@ -14,7 +23,12 @@ export const FIELD_IDS = {
 	rip_preset: 'form.session.rip_preset',
 	transcode_preset: 'form.session.transcode_preset',
 	output_path: 'form.session.output_path',
-	overrides: 'form.session.overrides'
+	overrides: 'form.session.overrides',
+	music_tags: 'form.session.music_tags',
+	cover_size: 'form.session.cover_size',
+	cover_max_size: 'form.session.cover_max_size',
+	genre_limit: 'form.session.genre_limit',
+	genre_min_usage: 'form.session.genre_min_usage'
 } as const;
 
 export const RIP_PRESET_REQUIRED = 'Choose a rip preset';
@@ -63,18 +77,70 @@ export interface SessionForm {
 	tcId: string;
 	template: string;
 	overrides: Record<string, unknown> | null;
+	/** The tags a music session writes; ignored for any other media type. */
+	musicTags: MusicTagField[];
+	/** The cover size a music session embeds; ignored for any other media type. */
+	coverSize: MusicCoverSize;
+	/** The largest cover file a music session embeds; ignored for any other media type. */
+	coverMaxSize: MusicCoverMaxSize;
+	/** How many genres a music session writes; ignored for any other media type. */
+	genreLimit: MusicGenreLimit;
+	/** The percent of the top genre's votes a genre needs to be written; ignored for any other media type. */
+	genreMinUsage: number;
+}
+
+/** Whether the builder offers the music file tags: a music session that
+ * encodes, since a rip-only session writes no tags. */
+export function showsMusicTags(mediaType: MediaType, tcId: string): boolean {
+	return mediaType === 'music' && tcId !== '';
+}
+
+/** Whether the builder offers a setting of one music tag: the music tags
+ * show and `tag` is one of them. */
+function showsTagSetting(
+	mediaType: MediaType,
+	tcId: string,
+	musicTags: readonly MusicTagField[],
+	tag: MusicTagField
+): boolean {
+	return showsMusicTags(mediaType, tcId) && musicTags.includes(tag);
+}
+
+/** Whether the builder offers the cover size: the music tags show and the
+ * cover is one of them. */
+export function showsCoverSize(mediaType: MediaType, tcId: string, musicTags: readonly MusicTagField[]): boolean {
+	return showsTagSetting(mediaType, tcId, musicTags, 'cover');
+}
+
+/** Whether the builder offers the genre count: the music tags show and the
+ * genre is one of them. */
+export function showsGenreLimit(mediaType: MediaType, tcId: string, musicTags: readonly MusicTagField[]): boolean {
+	return showsTagSetting(mediaType, tcId, musicTags, 'genre');
+}
+
+/** The music-only fields of the requests. */
+function musicFields(form: SessionForm) {
+	return {
+		music_tag_fields: form.musicTags,
+		music_cover_size: form.coverSize,
+		music_cover_max_size: form.coverMaxSize,
+		music_genre_limit: form.genreLimit,
+		music_genre_min_usage: form.genreMinUsage
+	};
 }
 
 /** The update request for the form. It leaves out media_type, which
  * can't change on edit: the update schema has no such field, so it is
- * not sent rather than left for the backend to drop. */
+ * not sent rather than left for the backend to drop. The music fields go
+ * only with a music session; the backend refuses them on any other. */
 export function sessionUpdate(form: SessionForm) {
 	return {
 		name: form.name,
 		rip_preset_id: form.ripId,
 		transcode_preset_id: form.tcId || null,
 		output_path_template: form.template,
-		overrides_json: form.overrides
+		overrides_json: form.overrides,
+		...(form.mediaType === 'music' ? musicFields(form) : {})
 	} satisfies SessionUpdateRequest;
 }
 

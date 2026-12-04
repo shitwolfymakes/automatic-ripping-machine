@@ -1,8 +1,10 @@
 import asyncio
 import logging
 import math
+import re
 import time
-from collections.abc import Mapping
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
 
@@ -116,12 +118,13 @@ class MusicBrainzClient:
         """Exact disc-ID lookup. When that disc isn't listed (404 or no
         releases) and `toc` is given, fall back to MusicBrainz's fuzzy TOC
         match (track count and lengths): other pressings of a listed album."""
-        inc = "artists+recordings+release-groups"
+        inc = "artists+recordings+release-groups+genres"
         try:
             body = await self._get(
                 f"/discid/{disc_id}",
                 # release-groups: so extract_poster_url can carry the album's
                 # release-group cover as the fallback when this release has none.
+                # genres: the release's, its release group's and each recording's, for the genre tag.
                 params={"inc": inc, "fmt": "json"},
                 not_found_detail=_DISC_NOT_FOUND,
             )
@@ -168,12 +171,13 @@ class MusicBrainzClient:
             medium, disc_number = _pick_medium_for_disc(top.get("media") or [], disc_id)
         else:
             medium, disc_number = _pick_medium_for_toc(top.get("media") or [], toc)
-        tracks = _extract_tracks(medium, disc_number)
+        tracks = _extract_tracks(medium, disc_number, album_genre_lists(top))
 
         payload: dict[str, Any] = {
             "artist": artist,
             "album": title_val,
             "tracks": tracks,
+            "genre_votes": release_genres(top),
             **top,
         }
         # The matched medium's position IS this disc's number — plumb it so
@@ -210,7 +214,8 @@ class MusicBrainzClient:
             f"/release/{quote(release_id, safe='')}",
             # release-groups: so extract_poster_url can carry the album's
             # release-group cover as the fallback when this release has none.
-            params={"inc": "artists+recordings+labels+release-groups", "fmt": "json"},
+            # genres: the release's, its release group's and each recording's, for the genre tag.
+            params={"inc": "artists+recordings+labels+release-groups+genres", "fmt": "json"},
             not_found_detail="musicbrainz release not found",
         )
         title_val = body.get("title")
@@ -221,7 +226,7 @@ class MusicBrainzClient:
         media = body.get("media") or []
         tracks: list[dict[str, Any]] = []
         for i, medium in enumerate(media):
-            tracks.extend(_extract_tracks(medium, i + 1))
+            tracks.extend(_extract_tracks(medium, i + 1, album_genre_lists(body)))
         label_info = body.get("label-info") or []
         catalog_number = None
         if label_info and isinstance(label_info[0], dict):
@@ -235,6 +240,7 @@ class MusicBrainzClient:
             "format": fmt,
             "disc_count": len(media),
             "track_count": len(tracks),
+            "genre_votes": release_genres(body),
             **body,
         }
         return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
@@ -292,6 +298,65 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
     fmt = _first_medium_format(media)
     payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
     return MetadataResult(title=title, year=year, kind="music", payload=payload)
+
+
+# A letter that starts a word: at the start, or after anything but a letter,
+# digit or apostrophe ("r&b" -> "R&B", "rock 'n' roll" keeps its "n").
+_WORD_START = re.compile(r"(^|[^\w'\u2019])([^\W\d_])")
+
+
+def _genre_votes(genres: Any) -> Counter[str]:
+    """Votes per genre name in a MusicBrainz `genres` list; an entry without a count is one vote."""
+    votes: Counter[str] = Counter()
+    for genre in genres if isinstance(genres, list) else []:
+        name = genre.get("name") if isinstance(genre, dict) else None
+        if isinstance(name, str) and name.strip():
+            count = genre.get("count")
+            votes[name.strip()] += count if isinstance(count, int) and not isinstance(count, bool) else 1
+    return votes
+
+
+def _title_case(name: str) -> str:
+    """`name` with each word's first letter in capitals and the rest as MusicBrainz wrote it."""
+    return _WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), name)
+
+
+def _ranked_genres(*genre_lists: Any) -> list[dict[str, Any]]:
+    """The genres in MusicBrainz `genres` lists, most votes first, each as
+    {name, votes} (`GenreVote`).
+
+    Votes for the same genre are added together across the lists, as Picard
+    counts them; a genre with no votes left is dropped. Ties go
+    alphabetically. Every one, title-cased the way Picard writes them, with
+    its votes: the session picks which to write.
+    """
+    votes: Counter[str] = Counter()
+    for genres in genre_lists:
+        votes.update(_genre_votes(genres))
+    ranked = sorted((name for name, count in votes.items() if count > 0), key=lambda name: (-votes[name], name))
+    return [{"name": _title_case(name), "votes": votes[name]} for name in ranked]
+
+
+def _dict_or_empty(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def album_genre_lists(release: Mapping[str, Any]) -> tuple[Any, Any]:
+    """A MusicBrainz release's raw `genres` lists: its own and its release group's (where most are voted)."""
+    return release.get("genres"), _dict_or_empty(release.get("release-group")).get("genres")
+
+
+def release_genres(release: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The genres a MusicBrainz release carries with their votes, most first:
+    the release's own and its release group's, counted together."""
+    return _ranked_genres(*album_genre_lists(release))
+
+
+def track_genres(track: Mapping[str, Any], album_genres: Sequence[Any]) -> list[dict[str, Any]]:
+    """The genres a MusicBrainz track carries with their votes, most first:
+    its recording's votes and the album's (`album_genre_lists`) counted
+    together, as Picard counts a track's genres."""
+    return _ranked_genres(_dict_or_empty(track.get("recording")).get("genres"), *album_genres)
 
 
 def _escape_lucene(term: str) -> str:
@@ -402,9 +467,12 @@ def _pick_medium_for_toc(media: list[dict[str, Any]], toc: str | None) -> tuple[
     return None, 1
 
 
-def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[dict[str, Any]]:
+def _extract_tracks(
+    medium: dict[str, Any] | None, disc_number: int, album_genres: Sequence[Any] = ()
+) -> list[dict[str, Any]]:
     """Build `metadata_json["tracks"]` entries for one medium (disc). Each entry
-    is {title, position?, length_ms, disc_number}. `length` from MB is already ms."""
+    is {title, position?, length_ms, disc_number, genres}: `length` from MB is
+    already ms, and `genres` count the recording's votes with `album_genres`."""
     if medium is None:
         return []
     out: list[dict[str, Any]] = []
@@ -421,5 +489,6 @@ def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[dic
         length = raw.get("length")
         entry["length_ms"] = length if isinstance(length, int) else None
         entry["disc_number"] = disc_number
+        entry["genres"] = track_genres(raw, album_genres)
         out.append(entry)
     return out
