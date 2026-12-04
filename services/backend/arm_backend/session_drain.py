@@ -60,6 +60,13 @@ class ResolveFanOutOutcome(NamedTuple):
     session_name: str | None = None  # the applied session's name when the application queued tasks
 
 
+def settle_cancelled_application(application: SessionApplication) -> None:
+    """End a parked application as CANCELLED. Intentional ends are never FAILED
+    or deleted; the caller adds the row and commits."""
+    application.status = SessionApplicationStatus.CANCELLED
+    application.completed_at = datetime.now(timezone.utc)
+
+
 async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
     """Cancel the job's WAITING_IDENTIFY applications: the rip failed or the
     job was abandoned, so the drain that would fill them never runs. Leaves
@@ -75,10 +82,8 @@ async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
         .scalars()
         .all()
     )
-    now = datetime.now(timezone.utc)
     for application in parked:
-        application.status = SessionApplicationStatus.CANCELLED
-        application.completed_at = now
+        settle_cancelled_application(application)
         db.add(application)
     if parked:
         logger.info("cancelled %d parked session application(s) job_id=%s", len(parked), job.id)

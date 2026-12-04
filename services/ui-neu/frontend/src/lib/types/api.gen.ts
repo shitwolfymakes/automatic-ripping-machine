@@ -7544,6 +7544,40 @@ export type ApplySessionApiJobsJobIdTranscodePostResponses = {
 
 export type ApplySessionApiJobsJobIdTranscodePostResponse = ApplySessionApiJobsJobIdTranscodePostResponses[keyof ApplySessionApiJobsJobIdTranscodePostResponses];
 
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Application Id
+         */
+        application_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/transcode/{application_id}/cancel';
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostError = CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors[keyof CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors];
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionApplicationView;
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponse = CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses[keyof CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses];
+
 export type GetIdentityApiJobsJobIdIdentityGetData = {
     body?: never;
     path: {
