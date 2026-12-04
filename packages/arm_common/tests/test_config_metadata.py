@@ -95,7 +95,7 @@ def test_enum_backed_choices_list_exactly_the_enum_members() -> None:
             continue
         assert m.enum_values == [member.value for member in enum_cls], m.key
         checked.add(m.key)
-    assert checked == {"on_previously_ripped", "miss_media_type", "miss_titles_kept"}
+    assert checked == {"on_previously_ripped", "miss_media_type", "miss_titles_kept", "rip_method"}
 
 
 def test_enum_requires_names_real_secret_keys() -> None:
