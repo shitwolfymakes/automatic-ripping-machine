@@ -14,7 +14,9 @@ logger = logging.getLogger("arm_ripper.scan")
 __all__ = ["MakemkvScanFailed", "ScanError", "scan"]
 
 
-async def _scan_extracted(device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> ScanResult | None:
+async def _scan_extracted(
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
+) -> ScanResult | None:
     """MakeMKV listed no titles from the image itself: unpack it (`iso_extract`)
     and scan the disc folder instead. None, with the extraction removed, when
     the image can't be unpacked or the folder has no titles either."""
@@ -23,7 +25,7 @@ async def _scan_extracted(device_path: str, min_title_length_seconds: int, timeo
     await prepare.report(IsoPreparePhase.SCANNING)
     try:
         result: ScanResult | None = await scan_makemkv(
-            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds
+            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
         )
     except ScanError as e:
         logger.warning("makemkv scan of the extracted image failed device=%s err=%s", device_path, e)
@@ -48,27 +50,33 @@ async def _scan_extracted(device_path: str, min_title_length_seconds: int, timeo
 
 
 async def scan(
-    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_MAX_SECONDS
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
 ) -> ScanResult:
-    """Heuristic disc scan: MakeMKV first (listing titles down to `min_title_length_seconds`), fall back to
-    MusicBrainz disc-id, then data.
+    """Heuristic disc scan: MakeMKV first (listing titles down to `min_title_length_seconds`, never longer than
+    `timeout_seconds`, giving up after `idle_seconds` of silence), fall back to MusicBrainz disc-id, then data.
 
     An ISO ripper reports this as its "preparing" phase (`prepare`, a no-op
     for a physical drive) until the scan is done and identify takes over."""
     await prepare.report(IsoPreparePhase.SCANNING)
     try:
-        return await _scan(device_path, min_title_length_seconds, timeout_seconds)
+        return await _scan(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
     finally:
         await prepare.finish()
 
 
 async def _makemkv_or_failure(
-    device_path: str, min_title_length_seconds: int, timeout_seconds: float
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
 ) -> ScanResult | MakemkvScanFailed | None:
     """MakeMKV's scan; its typed failure when it ran and failed (the caller decides what that means), None when
     it could not run at all."""
     try:
-        return await scan_makemkv(device_path, min_title_length_seconds, timeout_seconds=timeout_seconds)
+        return await scan_makemkv(
+            device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
+        )
     except MakemkvScanFailed as e:
         logger.info("makemkv scan failed device=%s reason=%s err=%s", device_path, e.reason.value, e)
         return e
@@ -113,8 +121,10 @@ async def _fallback(device_path: str, mkv_result: ScanResult | MakemkvScanFailed
     return data
 
 
-async def _scan(device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> ScanResult:
-    result = await _makemkv_or_failure(device_path, min_title_length_seconds, timeout_seconds)
+async def _scan(
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
+) -> ScanResult:
+    result = await _makemkv_or_failure(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
 
     if isinstance(result, ScanResult) and result.titles:
         logger.info(
@@ -127,7 +137,7 @@ async def _scan(device_path: str, min_title_length_seconds: int, timeout_seconds
         return result
 
     if is_iso_source(device_path):
-        rescued = await _scan_extracted(device_path, min_title_length_seconds, timeout_seconds)
+        rescued = await _scan_extracted(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         if rescued is not None:
             return rescued
 
