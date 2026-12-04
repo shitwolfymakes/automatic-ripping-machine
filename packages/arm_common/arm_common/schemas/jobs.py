@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -9,6 +9,7 @@ from arm_common.enums import (
     NON_TERMINAL_JOB_STATUSES,
     RESOLVABLE_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
     DiscType,
     JobStatus,
     MediaType,
@@ -20,7 +21,7 @@ from arm_common.enums import (
 )
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
-from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta
+from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
 
 
 class ResolveMatch(BaseModel):
@@ -208,6 +209,16 @@ class JobActions(BaseModel):
     can_apply: bool
     can_abandon: bool
     can_delete: bool
+
+
+def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, Any] | None) -> bool:
+    """Does the job's finished rip hold its after-rip pass for resolve? An
+    unidentified disc that is neither video nor an audio CD does: its paths
+    would come from the raw volume label. An unidentified DVD or Blu-ray
+    does not (its auto-apply waits instead), and neither does a CD: it is
+    applied at once, its files named with what is known (defaults for
+    anything blank)."""
+    return disc_type not in VIDEO_DISC_TYPES and disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
 
 
 def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:

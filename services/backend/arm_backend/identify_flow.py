@@ -52,7 +52,7 @@ from arm_common import (
     Session,
 )
 from arm_common.logging import with_log_context
-from arm_common.enums import VIDEO_DISC_TYPES, DriveKind, MissTitlesKept, PreviouslyRippedAction
+from arm_common.enums import VIDEO_DISC_TYPES, DiscType, DriveKind, MissTitlesKept, PreviouslyRippedAction
 from arm_common.models import Track
 from arm_common.schemas import (
     flag_is_set,
@@ -559,8 +559,9 @@ class IdentifyFlow:
             self._apply_plain_miss(job, cfg)
 
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
-        # A CD (or any non-video disc): blocking waits for the operator to
-        # identify it; otherwise it rips as an unidentified placeholder.
+        # A non-video disc other than an audio CD (see _apply_cd_miss):
+        # blocking waits for the operator to identify it; otherwise it rips
+        # as an unidentified placeholder.
         diagnostic = self._miss_diagnostic()
         if cfg.block_on_miss:
             job.status = JobStatus.AWAITING_USER_ID
@@ -600,6 +601,16 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
 
+    def _apply_cd_miss(self, job: Job, miss_title: str | None) -> None:
+        # A CD MusicBrainz doesn't know never parks for identity, whatever
+        # block_on_miss says (that setting covers every disc but an audio
+        # CD): it rips flagged unidentified, and its files are named at
+        # apply time with what is known (defaults for anything blank).
+        job.status = JobStatus.IDENTIFIED
+        job.title = miss_title
+        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
+        self._log_miss(job, job_events.MISS_RIPS_UNIDENTIFIED)
+
     async def _hold_previously_ripped(self, job: Job, scan: ScanResult, previous: Job) -> None:
         # on_previously_ripped=hold: whatever identify concluded, the disc
         # waits for Rip again or Discard. No countdown (wait_start_time
@@ -626,6 +637,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif job.disc_type == DiscType.CD:
+            self._apply_cd_miss(job, miss_title)
         else:
             await self._apply_miss(job, cfg, scan, miss_title)
 

@@ -27,6 +27,19 @@ export function identitySuggestionOf(
 	return job?.metadata_json?.identity_suggestion ?? null;
 }
 
+/**
+ * True for a CD MusicBrainz missed: flagged `unidentified` with no held
+ * suggestion. A CD MusicBrainz found but held for confirmation carries the
+ * same flag plus an `identity_suggestion`, so it is not a miss.
+ */
+export function isCdMusicBrainzMiss(
+	job: { disc_type?: JobView['disc_type']; metadata_json?: JobView['metadata_json'] } | null | undefined
+): boolean {
+	return (
+		job?.disc_type === 'cd' && job.metadata_json?.flags?.unidentified === true && identitySuggestionOf(job) === null
+	);
+}
+
 type MissAttempt = { source?: unknown; step?: unknown; outcome?: unknown; detail?: unknown };
 
 /**
