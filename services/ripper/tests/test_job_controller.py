@@ -1341,6 +1341,38 @@ async def test_scan_retry_does_not_rescan_a_drive_read_error(monkeypatch):
     assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
 
 
+@pytest.mark.parametrize("state", [DriveState.TRAY_OPEN, DriveState.NO_DISC])
+async def test_a_failed_scan_on_a_drive_whose_tray_opened_fails_no_job(monkeypatch, state):
+    # The operator ejected mid-scan and makemkvcon reported read errors before the poller saw it: an intentional
+    # eject, so no failure goes to the backend.
+    async def _scan(_p, _m, **_options):
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",))
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: state)
+
+    assert await disc_scan_module.scan_or_none("/dev/sr0", 120) is None
+
+
+async def test_a_failed_scan_of_an_iso_file_does_not_ask_for_a_drive_state(monkeypatch, tmp_path):
+    iso = tmp_path / "disc.iso"
+    iso.write_bytes(b"")
+
+    async def _scan(_p, _m, **_options):
+        raise disc_scan_module.MakemkvScanFailed(ScanFailureReason.VOLUME_KEY_UNKNOWN, "no key", ())
+
+    def _no_ioctl(_p):
+        raise AssertionError("an ISO file has no drive state")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", _no_ioctl)
+
+    out = await disc_scan_module.scan_or_none(str(iso), 120)
+
+    assert out is not None and out.failure is not None
+    assert out.failure.reason is ScanFailureReason.VOLUME_KEY_UNKNOWN
+
+
 async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatch):
     """makemkvcon's own output (read errors, TCOUNT:0), not a stubbed failure: no rescan and no data fallback."""
     import arm_ripper.scan.dispatcher as dispatcher_module
@@ -1645,6 +1677,7 @@ async def test_scan_retry_never_retries_a_makemkv_failure(monkeypatch):
         raise failure
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
     with pytest.raises(disc_scan_module.MakemkvScanFailed):
         await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
     assert calls["n"] == 1
@@ -1677,6 +1710,7 @@ async def test_scan_or_none_turns_a_makemkv_failure_into_a_result_carrying_it(mo
         raise failure
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
     result = await disc_scan_module.scan_or_none("/dev/sr0", 120)
 
     assert result is not None
@@ -1696,6 +1730,7 @@ async def test_scan_or_none_reports_an_unknown_disc_type_when_the_failure_has_no
         raise failure
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
     result = await disc_scan_module.scan_or_none("/dev/sr0", 120)
 
     assert result is not None
@@ -1724,6 +1759,7 @@ async def test_failed_scan_is_identified_logged_under_the_job_and_ejected(monkey
         raise failure
 
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.FAILED))
     controller = JobController(client, "drv_test")
