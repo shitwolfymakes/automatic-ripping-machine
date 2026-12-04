@@ -11,10 +11,11 @@ import { ALL_MUSIC_TAGS } from '$lib/sessions/music-tags';
 
 // The Music file tags field and the cover size: shown for a music session
 // that encodes, saved with it, and left out of every other session's request.
-// The coverage tool reports one open branch on each of the cover size's and
-// the cover file size limit's `<option value={option.value}>`, which is
-// Svelte's, not the component's: it compiles the attribute to
-// `(option.__value = option.value) ?? ''`, and neither value is ever null.
+// The coverage tool reports one open branch on each of the Minimal genre
+// usage's, the Max genres', the cover size's and the cover file size limit's
+// `<option value={option.value}>`, which is Svelte's, not the component's: it
+// compiles the attribute to `(option.__value = option.value) ?? ''`, and no
+// value is ever null.
 
 const preset = (id: string, mt: string) => ({ id, name: `preset ${id}`, media_type: mt }) as any;
 const props = (over = {}) => ({
