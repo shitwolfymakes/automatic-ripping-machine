@@ -7,10 +7,13 @@ swallows.
 
 from __future__ import annotations
 
+import asyncio
+import contextvars
 
 import httpx
 import respx
 
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.dispatcher import MetadataDispatcher
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
@@ -174,3 +177,100 @@ async def test_aclose_closes_http() -> None:
     http = httpx.AsyncClient()
     await MetadataDispatcher(http).aclose()
     assert http.is_closed
+
+
+class _Source:
+    """A configured fake source carrying only the capabilities it is given."""
+
+    requires_key = None
+
+    def __init__(self, sid: str, media_types: set[str], **capabilities: object) -> None:
+        self.id = sid
+        self.media_types = frozenset(media_types)
+        for name, method in capabilities.items():
+            setattr(self, name, method)
+
+    def configured(self, cfg: object) -> str | None:
+        return None
+
+
+def _returning(result: MetadataResult | None, calls: list[str], tag: str):  # type: ignore[no-untyped-def]
+    async def method(*args: object, **kwargs: object) -> MetadataResult | None:
+        calls.append(tag)
+        return result
+
+    return method
+
+
+async def test_cd_source_without_disc_id_lookup_is_skipped() -> None:
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources={"musicbrainz": _Source("musicbrainz", {"music"})})
+        scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="disc-1")
+        assert await dispatcher.identify(scan, _config(music_sources=["musicbrainz"])) is None
+        assert dispatcher.last_attempts == []
+
+
+async def test_fingerprint_source_without_lookup_is_skipped() -> None:
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources={"arm_server": _Source("arm_server", set())})
+        scan = _scan(fingerprints=[{"algo": "crc64", "value": "abc"}])
+        assert await dispatcher.identify_from_fingerprint(scan, _config()) is None
+
+
+async def test_title_search_skips_a_source_without_search_title() -> None:
+    calls: list[str] = []
+    hit = MetadataResult(title="Heat", year=1995, kind="movie")
+    sources = {
+        "tmdb": _Source("tmdb", {"movie", "tv"}),
+        "omdb": _Source("omdb", {"movie", "tv"}, search_title=_returning(hit, calls, "omdb")),
+    }
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources=sources)
+        result = await dispatcher.identify(_scan(volume_label="HEAT_1995"), _config(movie_sources=["tmdb", "omdb"]))
+    assert result is not None and result.provider == "omdb"
+    assert calls == ["omdb"]
+
+
+async def test_imdb_lookup_skips_a_source_without_lookup_imdb() -> None:
+    calls: list[str] = []
+    hit = MetadataResult(title="Heat", year=1995, kind="movie", payload={"tmdb_id": "949"})
+    sources = {
+        "tmdb": _Source("tmdb", {"movie", "tv"}),
+        "omdb": _Source("omdb", {"movie", "tv"}, lookup_imdb=_returning(hit, calls, "omdb")),
+    }
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources=sources)
+        result = await dispatcher.identify_from_imdb("tt0113277", _config(movie_sources=["tmdb", "omdb"]))
+    assert result is not None and result.provider == "omdb"
+    assert calls == ["omdb"]
+
+
+async def test_fill_external_ids_without_a_tmdb_imdb_lookup_keeps_the_hit() -> None:
+    """A configured tmdb source that cannot resolve an IMDb id leaves an
+    OMDb hit's ids as they are."""
+    hit = MetadataResult(title="Heat", year=1995, kind="movie", provider="omdb", payload={"imdb_id": "tt0113277"})
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources={"tmdb": _Source("tmdb", {"movie", "tv"})})
+        result = await dispatcher.fill_external_ids(hit, _config())
+    assert result is hit
+    assert result.payload == {"imdb_id": "tt0113277"}
+
+
+async def test_fingerprint_lookup_outside_identify_starts_its_own_attempt_log() -> None:
+    """identify_from_fingerprint called on its own (no identify reset first)
+    still records its attempt, in a log of the caller's context."""
+    hit = MetadataResult(title="Iron Man", year=2008, kind="movie")
+    sources = {"arm_server": _Source("arm_server", set(), lookup_fingerprint=_returning(hit, [], "arm"))}
+
+    async def lookup_in_fresh_context(dispatcher: MetadataDispatcher) -> list[dict[str, object]]:
+        assert dispatcher.last_attempts == []
+        scan = _scan(fingerprints=[{"algo": "crc64", "value": "abc"}])
+        assert await dispatcher.identify_from_fingerprint(scan, _config()) is hit
+        return dispatcher.last_attempts
+
+    async with httpx.AsyncClient() as http:
+        dispatcher = MetadataDispatcher(http, sources=sources)
+        attempts = await asyncio.create_task(lookup_in_fresh_context(dispatcher), context=contextvars.Context())
+    assert attempts == [
+        {"source": "arm_server", "step": "fingerprint", "kind": None, "outcome": "hit", "detail": "abc"}
+    ]

@@ -40,8 +40,9 @@ branch = true
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-# No `fail_under` yet — CI measures and prints but does not gate (the
-# threshold will be ratcheted up as the e2e suite fills the gaps).
+# No `fail_under`: branch coverage would count partial branches against it.
+# devtools/check-statement-coverage.sh gates instead, failing on any missed
+# statement (CI, and the pre-commit pre-push hook).
 exclude_lines = [
     "pragma: no cover",
     "if __name__ == .__main__.:",

@@ -1072,3 +1072,63 @@ def test_search_without_year_keeps_provider_order(signing_key: bytes) -> None:
             "/api/metadata/search", params={"title": "x", "type": "tv", "provider": "tvmaze"}, headers=_auth(token)
         )
     assert [c["title"] for c in r.json()["candidates"]] == ["B", "A"]
+
+
+class _NoCapabilitySource:
+    """A configured source that offers none of the search capabilities."""
+
+    requires_key = None
+
+    def __init__(self, sid: str, media_types: frozenset[str]) -> None:
+        self.id = sid
+        self.media_types = media_types
+
+    def configured(self, cfg: Config | None) -> str | None:
+        return None
+
+
+@pytest.mark.parametrize(
+    ("movie_sources", "named"),
+    [(["omdb", "tmdb"], "omdb"), ([], "tmdb")],
+)
+def test_search_no_key_with_unknown_chosen_provider_names_first_listed(
+    signing_key: bytes, movie_sources: list[str], named: str
+) -> None:
+    """A chosen provider the registry does not know cannot be named; the error
+    names the first ranked source, else tmdb when the list is empty."""
+    db = FakeSession()
+    _seed(db, search_provider_movie="bogus", tmdb_api_key=None, omdb_api_key=None)
+    db.rows["config"][0].movie_sources = movie_sources
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/search", params={"title": "x", "type": "movie"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == f"no {named} key configured"
+
+
+def test_search_provider_without_candidate_search_returns_400(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.dispatcher = MetadataDispatcher(
+        app.state.http, sources={"tmdb": _NoCapabilitySource("tmdb", frozenset({"movie", "tv"}))}
+    )
+    with TestClient(app) as c:
+        r = c.get(
+            "/api/metadata/search", params={"title": "x", "type": "movie", "provider": "tmdb"}, headers=_auth(token)
+        )
+    assert r.status_code == 400
+    assert r.json()["detail"] == "tmdb cannot search titles"
+
+
+@pytest.mark.parametrize("registered", [True, False], ids=["no-release-search", "no-music-source"])
+def test_music_search_without_a_release_search_returns_400(signing_key: bytes, registered: bool) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    sources = {"musicbrainz": _NoCapabilitySource("musicbrainz", frozenset({"music"}))} if registered else {}
+    app.state.dispatcher = MetadataDispatcher(app.state.http, sources=sources)
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "no music source configured"
