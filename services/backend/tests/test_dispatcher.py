@@ -1,5 +1,7 @@
 """Dispatcher routing rules — uses respx to mock all three providers."""
 
+import json
+
 import httpx
 import pytest
 import respx
@@ -1276,6 +1278,10 @@ async def test_attempts_record_hit_and_miss_with_the_searched_title():
         {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"},
         {"source": "omdb", "step": "title", "kind": "movie", "outcome": "hit", "detail": "HEAT"},
     ]
+    # The enums store as the same plain strings the JSON column always held.
+    assert json.dumps(dispatcher.last_attempts[1]) == (
+        '{"source": "omdb", "step": "title", "kind": "movie", "outcome": "hit", "detail": "HEAT"}'
+    )
 
 
 async def test_attempts_record_timeout_and_error():

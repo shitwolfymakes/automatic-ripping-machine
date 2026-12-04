@@ -4,7 +4,7 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import NotRequired, TypedDict
 
 import httpx
 
@@ -16,7 +16,7 @@ from arm_backend.metadata.source_selection import fingerprint_sources, online_so
 from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.volume_label import normalize_volume_label
-from arm_common import Config, DiscType, ExternalService
+from arm_common import Config, DiscType, ExternalService, IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas import ScanResult
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
@@ -34,18 +34,23 @@ DISPATCH_TIMEOUT_SECONDS = 25.0
 # (BLADE_RUNNER_2049) is never shortened.
 _HINT_YEAR_SUFFIX_RE = re.compile(r"\s*\(?(?:19\d{2}|20[0-2]\d)\)?$")
 
+
 # One entry per source the dispatcher tried (or skipped) during an identify
 # call: why the automatic match missed, shown on the job's review card.
-AttemptStep = Literal["fingerprint", "disc_id", "title", "imdb"]
-AttemptKind = Literal["movie", "tv", "music"]
-AttemptOutcome = Literal["hit", "miss", "timeout", "error", "not_configured", "no_sources"]
+class IdentifyAttempt(TypedDict):
+    source: str | None
+    step: IdentifyAttemptStep
+    kind: MediaType | None
+    outcome: IdentifyAttemptOutcome
+    detail: str | None
+    reason: NotRequired[str]
 
 
 @dataclass
 class _AttemptLog:
     """One identify call's attempts, plus the skips it already recorded."""
 
-    attempts: list[dict[str, Any]] = field(default_factory=list)
+    attempts: list[IdentifyAttempt] = field(default_factory=list)
     skips_seen: set[tuple[str | None, str, str | None, str]] = field(default_factory=set)
 
 
@@ -125,7 +130,7 @@ class MetadataDispatcher:
         )
 
     @property
-    def last_attempts(self) -> list[dict[str, Any]]:
+    def last_attempts(self) -> list[IdentifyAttempt]:
         """The attempts of the identify / identify_from_imdb call last made in
         the caller's context (task). Each call starts a fresh list in its own
         context (see `_attempt_log`), so concurrent identifies on this shared
@@ -167,12 +172,16 @@ class MetadataDispatcher:
         if not scan.musicbrainz_disc_id:
             return None
         disc_id = scan.musicbrainz_disc_id
-        for source in self._walk(cfg, "music", "disc_id", disc_id):
+        for source in self._walk(cfg, MediaType.MUSIC, IdentifyAttemptStep.DISC_ID, disc_id):
             lookup = capability(source, "lookup_disc_id")
             if lookup is None:
                 continue
             hit = await self._call(
-                source.id, lookup(cfg, disc_id, scan.cd_toc), step="disc_id", kind="music", detail=disc_id
+                source.id,
+                lookup(cfg, disc_id, scan.cd_toc),
+                step=IdentifyAttemptStep.DISC_ID,
+                kind=MediaType.MUSIC,
+                detail=disc_id,
             )
             if hit is not None:
                 return hit
@@ -235,18 +244,23 @@ class MetadataDispatcher:
             lookup = capability(source, "lookup_fingerprint")
             if lookup is None:
                 continue
-            hit = await self._call(source.id, lookup(cfg, "crc64", crc64), step="fingerprint", kind=None, detail=crc64)
+            hit = await self._call(
+                source.id, lookup(cfg, "crc64", crc64), step=IdentifyAttemptStep.FINGERPRINT, kind=None, detail=crc64
+            )
             if hit is not None:
                 return hit
         return None
 
     async def _search_kind(self, title: str, year: int | None, cfg: Config, kind: Kind) -> MetadataResult | None:
         """One kind: every enabled source for it, in the operator's order."""
-        for source in self._walk(cfg, kind, "title", title):
+        media_type = MediaType(kind)
+        for source in self._walk(cfg, media_type, IdentifyAttemptStep.TITLE, title):
             search = capability(source, "search_title")
             if search is None:
                 continue
-            hit = await self._call(source.id, search(cfg, kind, title, year), step="title", kind=kind, detail=title)
+            hit = await self._call(
+                source.id, search(cfg, kind, title, year), step=IdentifyAttemptStep.TITLE, kind=media_type, detail=title
+            )
             if hit is not None:
                 return hit
         return None
@@ -263,11 +277,14 @@ class MetadataDispatcher:
         self._reset_attempts()
         if not imdb_id:
             return None
-        for source in self._walk(cfg, kind, "imdb", imdb_id):
+        media_type = MediaType(kind)
+        for source in self._walk(cfg, media_type, IdentifyAttemptStep.IMDB, imdb_id):
             lookup = capability(source, "lookup_imdb")
             if lookup is None:
                 continue
-            hit = await self._call(source.id, lookup(cfg, imdb_id), step="imdb", kind=kind, detail=imdb_id)
+            hit = await self._call(
+                source.id, lookup(cfg, imdb_id), step=IdentifyAttemptStep.IMDB, kind=media_type, detail=imdb_id
+            )
             if hit is not None:
                 hit.payload.setdefault("imdb_id", imdb_id)
                 return await self.fill_external_ids(hit, cfg)
@@ -334,19 +351,21 @@ class MetadataDispatcher:
     def _record(
         self,
         source: str | None,
-        step: AttemptStep,
-        kind: AttemptKind | None,
-        outcome: AttemptOutcome,
+        step: IdentifyAttemptStep,
+        kind: MediaType | None,
+        outcome: IdentifyAttemptOutcome,
         detail: str | None,
         reason: str | None = None,
     ) -> None:
         """Append one attempt; `reason` (why a call failed) only when there is one."""
-        attempt: dict[str, Any] = {"source": source, "step": step, "kind": kind, "outcome": outcome, "detail": detail}
+        attempt: IdentifyAttempt = {"source": source, "step": step, "kind": kind, "outcome": outcome, "detail": detail}
         if reason is not None:
             attempt["reason"] = reason
         self._log().attempts.append(attempt)
 
-    def _walk(self, cfg: Config, kind: AttemptKind, step: AttemptStep, detail: str | None) -> tuple[OnlineSource, ...]:
+    def _walk(
+        self, cfg: Config, kind: MediaType, step: IdentifyAttemptStep, detail: str | None
+    ) -> tuple[OnlineSource, ...]:
         """`sources_for(cfg, kind)`, recording the listed sources skipped for a
         missing key (`not_configured`) and, when nothing is listed for the kind
         at all, one `no_sources` entry. Each skip is recorded once per call,
@@ -358,13 +377,18 @@ class MetadataDispatcher:
             if source is None or kind not in source.media_types or source.configured(cfg) is None:
                 continue
             skipped = True
-            self._record_skip(sid, step, kind, "not_configured", detail)
+            self._record_skip(sid, step, kind, IdentifyAttemptOutcome.NOT_CONFIGURED, detail)
         if not walk and not skipped:
-            self._record_skip(None, step, kind, "no_sources", detail)
+            self._record_skip(None, step, kind, IdentifyAttemptOutcome.NO_SOURCES, detail)
         return walk
 
     def _record_skip(
-        self, source: str | None, step: AttemptStep, kind: AttemptKind, outcome: AttemptOutcome, detail: str | None
+        self,
+        source: str | None,
+        step: IdentifyAttemptStep,
+        kind: MediaType,
+        outcome: IdentifyAttemptOutcome,
+        detail: str | None,
     ) -> None:
         key = (source, step, kind, outcome)
         seen = self._log().skips_seen
@@ -377,13 +401,13 @@ class MetadataDispatcher:
         source_id: str,
         coro,
         *,
-        step: AttemptStep | None = None,
-        kind: AttemptKind | None = None,
+        step: IdentifyAttemptStep | None = None,
+        kind: MediaType | None = None,
         detail: str | None = None,
     ) -> MetadataResult | None:
         """Await one provider call. With a `step`, the outcome is recorded in
         `last_attempts` (id enrichment passes none: it is not a match)."""
-        outcome: AttemptOutcome
+        outcome: IdentifyAttemptOutcome
         reason: str | None = None
         result: MetadataResult | None = None
         try:
@@ -393,7 +417,7 @@ class MetadataDispatcher:
                 result = await asyncio.wait_for(coro, timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S)
         except asyncio.TimeoutError:
             logger.info("metadata.%s timeout", source_id)
-            outcome, reason = "timeout", f"no answer within {PROVIDER_TIMEOUT_SECONDS:g} s"
+            outcome, reason = IdentifyAttemptOutcome.TIMEOUT, f"no answer within {PROVIDER_TIMEOUT_SECONDS:g} s"
         except LookupError as e:
             logger.info("metadata.%s miss: %s", source_id, e)
             outcome, detail, reason = _lookup_error_outcome(e, detail)
@@ -408,23 +432,23 @@ class MetadataDispatcher:
 
 
 def _answer_outcome(
-    result: MetadataResult | None, step: AttemptStep | None, detail: str | None
-) -> tuple[AttemptOutcome, str | None]:
+    result: MetadataResult | None, step: IdentifyAttemptStep | None, detail: str | None
+) -> tuple[IdentifyAttemptOutcome, str | None]:
     """(outcome, detail) for a provider call that answered."""
     if result is None:
-        return "miss", detail
-    if step == "disc_id" and (result.payload or {}).get("toc_match") == "fuzzy":
-        return "hit", "matched by track layout"
-    return "hit", detail
+        return IdentifyAttemptOutcome.MISS, detail
+    if step == IdentifyAttemptStep.DISC_ID and (result.payload or {}).get("toc_match") == "fuzzy":
+        return IdentifyAttemptOutcome.HIT, "matched by track layout"
+    return IdentifyAttemptOutcome.HIT, detail
 
 
-def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[AttemptOutcome, str | None, str | None]:
+def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[IdentifyAttemptOutcome, str | None, str | None]:
     """(outcome, detail, reason) for a provider's LookupError. The fuzzy TOC
     fallback finding nothing is a miss (an answer, not a fault); a timeout
     (including running out of call budget) is a timeout; anything else is an
     error. Both carry the message as the reason."""
     if str(e) == TOC_NOT_FOUND:
-        return "miss", "no release fits the track layout", None
+        return IdentifyAttemptOutcome.MISS, "no release fits the track layout", None
     if isinstance(e, LookupTimeout):
-        return "timeout", detail, str(e)
-    return "error", detail, str(e)
+        return IdentifyAttemptOutcome.TIMEOUT, detail, str(e)
+    return IdentifyAttemptOutcome.ERROR, detail, str(e)

@@ -213,6 +213,26 @@ class ExternalService(StrEnum):
     ARM_SERVER = "arm_server"
 
 
+class IdentifyAttemptStep(StrEnum):
+    """The lookup an identify attempt belongs to."""
+
+    FINGERPRINT = "fingerprint"
+    DISC_ID = "disc_id"
+    TITLE = "title"
+    IMDB = "imdb"
+
+
+class IdentifyAttemptOutcome(StrEnum):
+    """How one identify attempt ended."""
+
+    HIT = "hit"
+    MISS = "miss"
+    TIMEOUT = "timeout"
+    ERROR = "error"
+    NOT_CONFIGURED = "not_configured"
+    NO_SOURCES = "no_sources"
+
+
 class MediaType(StrEnum):
     MOVIE = "movie"
     TV = "tv"

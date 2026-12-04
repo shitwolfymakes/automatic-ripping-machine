@@ -4,7 +4,6 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -15,7 +14,7 @@ from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
 from arm_backend.external_http import call_deadline
-from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
+from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS, IdentifyAttempt
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -47,6 +46,8 @@ from arm_common import (
     DiscFingerprint,
     Drive,
     ExternalService,
+    IdentifyAttemptOutcome,
+    IdentifyAttemptStep,
     Job,
     JobStatus,
     MediaType,
@@ -213,7 +214,7 @@ class IdentifyFlow:
         self.thediscdb_match: DiscMatch | None = None
         self.result: MetadataResult | None = None
         self.timed_out = False
-        self.attempts: list[dict[str, Any]] = []
+        self.attempts: list[IdentifyAttempt] = []
         self.waits_for_identify = False
 
     async def _load_drive(self) -> Drive:
@@ -418,9 +419,9 @@ class IdentifyFlow:
             self.attempts.append(
                 {
                     "source": None,
-                    "step": "title",
+                    "step": IdentifyAttemptStep.TITLE,
                     "kind": None,
-                    "outcome": "timeout",
+                    "outcome": IdentifyAttemptOutcome.TIMEOUT,
                     "detail": f"lookup took longer than {DISPATCH_TIMEOUT_SECONDS:g} s",
                 }
             )
@@ -551,7 +552,9 @@ class IdentifyFlow:
 
     def _hit_method(self, result: MetadataResult) -> str:
         """How the hit was found: the step of the lookup that returned it, `release` when no lookup did."""
-        hits = [a for a in self.attempts if a["outcome"] == "hit" and a["source"] == result.provider]
+        hits = [
+            a for a in self.attempts if a["outcome"] == IdentifyAttemptOutcome.HIT and a["source"] == result.provider
+        ]
         return hits[-1]["step"] if hits else "release"
 
     def _miss_diagnostic(self) -> dict[str, bool]:
