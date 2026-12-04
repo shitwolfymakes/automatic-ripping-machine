@@ -669,3 +669,24 @@ def test_unpausing_does_not_start_a_countdown_on_a_blocked_miss() -> None:
         assert client.patch("/api/config", json={"ripping_paused": False}, headers=auth).status_code == 200
     assert blocked.wait_start_time is None
     assert counting.wait_start_time is not None
+
+
+def test_an_earlier_output_recorded_outside_the_media_root_counts_as_not_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The file exists, but `../` puts it outside MEDIA_ROOT, so it is not one of ours."""
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    (tmp_path / "outside.mkv").write_bytes(b"x")
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(media_root))
+    db = _db(PreviouslyRippedAction.HOLD)
+    db.rows["jobs"].append(_held())
+    db.rows["tracks"] = [
+        Track(id="trk_1", job_id=_PRIOR, kind=TrackKind.VIDEO_TITLE, index=0, source_ref="0", status=TrackStatus.DONE),
+    ]
+    db.rows["transcode_tasks"] = [_done_task("trk_1", "../outside.mkv")]
+    client, auth = _jobs_app(db, _Hub())
+    with client:
+        r = client.get("/api/jobs/job_01M4R7CH6DK8PA8MPD79PATMPD", headers=auth)
+    assert r.status_code == 200
+    assert r.json()["previous_rip"]["outputs_present"] is False
