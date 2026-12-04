@@ -306,16 +306,6 @@ async def test_cancel_requested_reports_cancelled_and_returns_zero(h: Harness) -
     assert h.names()[-1] == "close"
 
 
-async def test_a_lost_claim_stops_without_reporting_and_returns_zero(h: Harness) -> None:
-    h.encoder_exc = m.ClaimLost("heartbeat refused with 409")
-    assert await m.run() == 0
-    assert h.fail_kwargs == []
-    assert "complete" not in h.names()
-    assert h.names()[-1] == "close"
-    assert isinstance(h.pump_kwargs["claim_lost"], asyncio.Event)
-    assert h.encoder_kwargs["claim_lost"] is h.pump_kwargs["claim_lost"]
-
-
 async def test_long_error_is_clipped_and_returns_one(h: Harness) -> None:
     message = "x" * (m._MAX_ERROR_CHARS + 50)
     h.encoder_exc = RuntimeError(message)

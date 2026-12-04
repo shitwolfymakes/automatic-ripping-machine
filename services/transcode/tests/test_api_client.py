@@ -107,20 +107,3 @@ async def test_cover_art_raises_on_a_backend_error() -> None:
             await api.cover_art("t1")
     finally:
         await api.close()
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [403, 404, 409])
-async def test_a_refused_heartbeat_raises_claim_lost(status: int) -> None:
-    api = _client(httpx.MockTransport(lambda _r: httpx.Response(status, json={"detail": "not yours"})))
-
-    with pytest.raises(api_client.ClaimLost, match=str(status)):
-        await api.heartbeat("txt_1", progress_pct=10)
-
-
-@pytest.mark.asyncio
-async def test_a_heartbeat_server_error_is_no_lost_claim() -> None:
-    api = _client(httpx.MockTransport(lambda _r: httpx.Response(500)))
-
-    with pytest.raises(httpx.HTTPStatusError):
-        await api.heartbeat("txt_1", progress_pct=10)

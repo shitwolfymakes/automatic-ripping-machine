@@ -23,14 +23,6 @@ from arm_common.schemas import (
 from arm_transcode.schema_file import baked_schema_hash
 
 
-class ClaimLost(Exception):
-    """The backend no longer holds the task for this transcoder: a heartbeat came back 403 (another transcoder
-    owns it), 404 (it was deleted) or 409 (it is no longer in progress, e.g. the stale sweep requeued it)."""
-
-
-_CLAIM_LOST_STATUSES = frozenset({403, 404, 409})
-
-
 class BackendClient:
     def __init__(
         self,
@@ -101,8 +93,6 @@ class BackendClient:
             f"/api/transcoder/tasks/{task_id}/heartbeat",
             json=req.model_dump(),
         )
-        if r.status_code in _CLAIM_LOST_STATUSES:
-            raise ClaimLost(f"heartbeat refused with {r.status_code}: {r.text[:200]}")
         r.raise_for_status()
         return TranscodeTaskView.model_validate(r.json())
 

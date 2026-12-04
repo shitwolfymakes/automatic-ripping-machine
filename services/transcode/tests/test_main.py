@@ -565,18 +565,6 @@ async def test_progress_recorder_records_then_raises_once_cancelled() -> None:
     assert (state.pct, state.eta_seconds, state.current_pass, state.fps, state.avg_fps) == (7, None, None, 1.5, 1.0)
 
 
-async def test_progress_recorder_raises_once_the_claim_is_lost() -> None:
-    import arm_transcode.main as m
-
-    claim_lost = asyncio.Event()
-    on_progress = m._progress_recorder(ProgressState(), asyncio.Event(), claim_lost)
-    await on_progress(5, None, None, None, None)
-    claim_lost.set()
-
-    with pytest.raises(m.ClaimLost):
-        await on_progress(6, None, None, None, None)
-
-
 def test_require_gpu_device_returns_the_configured_path(monkeypatch: pytest.MonkeyPatch) -> None:
     import arm_transcode.main as m
 
