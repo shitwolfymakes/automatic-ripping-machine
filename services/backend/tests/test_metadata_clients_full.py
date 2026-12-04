@@ -780,10 +780,15 @@ async def test_tmdb_explicit_imdb_none_changes_no_value(http_client):
     respx.get(f"{_TMDB}/search/tv").mock(
         return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show"}]})
     )
-    respx.get(f"{_TMDB}/tv/42").mock(return_value=httpx.Response(200, json={"id": 42, "external_ids": {}}))
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(
+            200, json={"id": 42, "name": "Show", "external_ids": {"imdb_id": None, "tvdb_id": 7}}
+        )
+    )
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
-    assert r.external_ids == ExternalIds(tmdb="42", tmdb_kind="tv")
-    assert r.external_ids.model_dump() == ExternalIds(tmdb="42", imdb=None, tmdb_kind="tv").model_dump()
+    assert r.external_ids.imdb is None
+    assert (r.external_ids.tmdb, r.external_ids.tvdb, r.external_ids.tmdb_kind) == ("42", "7", "tv")
+    assert r.payload["name"] == "Show"
 
 
 @respx.mock

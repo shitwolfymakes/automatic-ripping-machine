@@ -410,3 +410,23 @@ async def test_tvdb_series_details_ids(http_client):
         return_value=httpx.Response(200, json={"data": {"id": 2, "name": "Y", "remoteIds": []}})
     )
     assert (await _client(http_client, "k").series_details("2")).external_ids == ExternalIds(tvdb="2")
+
+
+@respx.mock
+async def test_tvdb_series_details_imdb_overrides_the_entrys_own(http_client):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/series/3/extended").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": {
+                    "id": 3,
+                    "name": "Z",
+                    "remote_ids": [{"id": "tt1", "sourceName": "IMDB"}],
+                    "remoteIds": [{"id": "tt2", "sourceName": "IMDB"}],
+                }
+            },
+        )
+    )
+    result = await _client(http_client, "k").series_details("3")
+    assert result.external_ids == ExternalIds(tvdb="3", imdb="tt2")
