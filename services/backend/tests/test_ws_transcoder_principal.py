@@ -5,8 +5,8 @@ Covers:
   passes a service token AND `task_id_hint` is set (sourced from
   `X-ARM-Task-Id` at the handshake).
 - `can_subscribe` allows a transcoder to subscribe `transcoder.commands.{task_id}`
-  (its own task, while QUEUED pre-claim or IN_PROGRESS claimed by the same
-  hostname) but no other topic.
+  (its own task, while QUEUED pre-claim as the hostname the dispatcher spawns
+  for it, or IN_PROGRESS claimed by the same hostname) but no other topic.
 - `can_publish` allows a transcoder to publish on `transcode.progress.{task_id}`
   iff the underlying TranscodeTask is `claimed_by` the same hostname AND in
   `IN_PROGRESS`. Other progress topics, other tasks, or stale claim → 403.
@@ -57,6 +57,9 @@ class _FakeSession:
 
 
 _HOSTNAME = "arm-transcode-abc123"
+_QUEUED_ID = "txt_queued_abcdef123456"
+# The hostname the dispatcher spawns for _QUEUED_ID: `arm-transcode-` + the id's last 12 chars.
+_QUEUED_SPAWN_HOSTNAME = "arm-transcode-abcdef123456"
 
 
 @pytest.fixture
@@ -81,8 +84,8 @@ def session() -> Any:
                 attempts=1,
                 progress_pct=10,
             ),
-            "txt_stale": TranscodeTask(
-                id="txt_stale",
+            _QUEUED_ID: TranscodeTask(
+                id=_QUEUED_ID,
                 session_application_id="sap_1",
                 source_track_id="trk_3",
                 status=TranscodeTaskStatus.QUEUED,
@@ -126,9 +129,18 @@ async def test_transcoder_can_subscribe_own_command_topic(session: Any) -> None:
 
 
 async def test_transcoder_can_subscribe_queued_task_before_claim(session: Any) -> None:
-    # The transcoder subscribes before POST /claim, so the unclaimed QUEUED row must pass.
-    p = ServicePrincipal(kind="transcoder", hostname=_HOSTNAME, task_id="txt_stale")
-    assert await can_subscribe(p, "transcoder.commands.txt_stale", session) is True
+    # The transcoder subscribes before POST /claim, so the unclaimed QUEUED row
+    # must pass for the container the dispatcher spawned for it.
+    p = ServicePrincipal(kind="transcoder", hostname=_QUEUED_SPAWN_HOSTNAME, task_id=_QUEUED_ID)
+    assert await can_subscribe(p, f"transcoder.commands.{_QUEUED_ID}", session) is True
+
+
+async def test_transcoder_cannot_subscribe_queued_task_from_other_host(session: Any) -> None:
+    # A service-token holder naming a queued task in X-ARM-Task-Id must not
+    # receive its commands (task.cancel) unless it is the spawned container.
+    for hostname in (_HOSTNAME, "attacker-host", f"{_QUEUED_SPAWN_HOSTNAME}-x"):
+        p = ServicePrincipal(kind="transcoder", hostname=hostname, task_id=_QUEUED_ID)
+        assert await can_subscribe(p, f"transcoder.commands.{_QUEUED_ID}", session) is False
 
 
 async def test_transcoder_cannot_subscribe_task_claimed_by_other_host(session: Any) -> None:
@@ -183,8 +195,8 @@ async def test_transcoder_cannot_publish_when_claimed_by_other_host(session: Any
 
 
 async def test_transcoder_cannot_publish_when_task_not_in_progress(session: Any) -> None:
-    p = ServicePrincipal(kind="transcoder", hostname=_HOSTNAME, task_id="txt_stale")
-    assert await can_publish(p, "transcode.progress.txt_stale", session) is False
+    p = ServicePrincipal(kind="transcoder", hostname=_QUEUED_SPAWN_HOSTNAME, task_id=_QUEUED_ID)
+    assert await can_publish(p, f"transcode.progress.{_QUEUED_ID}", session) is False
 
 
 async def test_transcoder_cannot_publish_to_typed_events(session: Any) -> None:

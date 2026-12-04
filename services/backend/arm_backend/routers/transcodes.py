@@ -39,6 +39,7 @@ from arm_backend.transcode_apply import (
 from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
+from arm_backend.transcode_container_spec import task_container_name
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import Gpu, SessionApplication, Track, TranscodePool, TranscodeTaskStatus, User
 from arm_common.enums import transcode_task_blocks_job_delete
@@ -52,11 +53,9 @@ _DISABLED_TRACK_DETAIL = "the task's track is disabled; enable it to transcode i
 
 
 def _transcode_log_path(task_id: str) -> Path:
-    # The dispatcher names each task's container log by the last 12 chars of the
-    # task id (ARM_SERVICE_NAME = arm-transcode-<id[-12:]>; see
-    # transcode_dispatcher._spawn_container). LOG_DIR is read at call time so
-    # tests can monkeypatch it.
-    return LOG_DIR / f"arm-transcode-{task_id[-12:]}.log"
+    # Each task's container logs under its ARM_SERVICE_NAME. LOG_DIR is read
+    # at call time so tests can monkeypatch it.
+    return LOG_DIR / f"{task_container_name(task_id)}.log"
 
 
 def _zip_transcode_log(path: Path) -> bytes | None:
@@ -307,7 +306,7 @@ async def download_transcode_log_zip(
         content=body,
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="arm-transcode-{task_id[-12:]}.zip"',
+            "Content-Disposition": f'attachment; filename="{task_container_name(task_id)}.zip"',
             "Content-Length": str(len(body)),
         },
     )

@@ -58,9 +58,9 @@ from arm_backend.transcode_container_spec import (
     gpu_run_kwargs,
     spawn_network,
     stop_task_containers,
-    task_container_name,
     task_env,
     task_volumes,
+    task_container_name,
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
@@ -849,7 +849,7 @@ class TranscodeDispatcher:
             return  # claimed (or gone) since the check
         reason = (
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
-            f"see its log arm-transcode-{task_id[-12:]}.log"
+            f"see its log {task_container_name(task_id)}.log"
         )
         self.last_spawn_error = reason
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
