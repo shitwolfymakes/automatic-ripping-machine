@@ -6,7 +6,7 @@ import httpx
 import pytest
 import respx
 
-from arm_backend.metadata.base import LookupNoMatch, MatchKind
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.metadata.dispatcher import MetadataDispatcher
 from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent, build_service_http
 from arm_backend.metadata.volume_label import normalize_volume_label
@@ -1640,3 +1640,39 @@ async def test_hit_and_miss_have_no_reason_key():
     await d._call("tmdb", miss(), step="title", kind="movie", detail="a")
     assert [a["outcome"] for a in d.last_attempts] == ["hit", "miss"]
     assert all("reason" not in a for a in d.last_attempts)
+
+
+class _NoCapabilities:
+    """A configured source that implements no lookup at all."""
+
+    requires_key = None
+
+    def __init__(self, sid, media_types=frozenset({"movie", "tv", "music"})):
+        self.id = sid
+        self.media_types = media_types
+
+    def configured(self, cfg):
+        return None
+
+
+async def test_sources_without_the_capability_are_skipped_in_every_walk():
+    """Each walk passes over a source that lacks its capability method."""
+    reg = {sid: _NoCapabilities(sid) for sid in ("tmdb", "omdb", "arm_server", "musicbrainz")}
+    cd = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc")
+    dvd = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT", fingerprints=[{"algo": "crc64", "value": "abc"}])
+    cfg = _config(movie_sources=["tmdb", "omdb"], episode_sources=[])
+    async with httpx.AsyncClient() as client:
+        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        assert await dispatcher.identify(cd, cfg) is None
+        assert await dispatcher.identify(dvd, cfg) is None
+        assert await dispatcher.identify_from_imdb("tt0113277", cfg) is None
+    assert dispatcher.last_attempts == []
+
+
+async def test_fill_external_ids_without_a_tmdb_lookup_leaves_the_hit_alone():
+    reg = {"tmdb": _NoCapabilities("tmdb")}
+    hit = MetadataResult(title="X", year=None, kind="movie", payload={"imdb_id": "tt1"}, provider="omdb")
+    async with httpx.AsyncClient() as client:
+        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        assert await dispatcher.fill_external_ids(hit, _config()) is hit
+    assert "tmdb_id" not in hit.payload
