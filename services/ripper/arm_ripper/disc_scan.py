@@ -80,6 +80,16 @@ def _settled(outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
     return outcome
 
 
+def _final_answer(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
+    """The answer of a scan not worth repeating. A MakeMKV failure on a drive that no longer holds a disc is the
+    tray opening mid-scan (makemkvcon can report the read errors and exit before the poller sees the eject), so it
+    fails no job; an ISO file has no drive to ask."""
+    if isinstance(outcome, MakemkvScanFailed) and not is_file_source(device_path):
+        if not _drive_holds_disc(device_path, "after a failed scan"):
+            return _drive_left(device_path, outcome)
+    return _settled(outcome)
+
+
 def _drive_left(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
     """The answer of a scan whose drive no longer holds a readable disc: a zero-title result stands, but a MakeMKV
     failure is the drive's departure rather than the disc's fault, so it becomes a plain ScanError and fails no
@@ -127,7 +137,7 @@ async def _scan_with_ready_retry(
     for attempt in range(1, SCAN_NOT_READY_MAX_ATTEMPTS + 1):
         last = await _scan_once(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         if not _worth_rescanning(last):
-            return _settled(last)
+            return _final_answer(device_path, last)
 
         # An ISO file has no drive to settle: the CDROM_DRIVE_STATUS ioctl
         # below is invalid on a regular file (ENOTTY) and would crash the
