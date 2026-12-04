@@ -1,3 +1,6 @@
+from enum import Enum
+from typing import get_args
+
 from arm_common import Config
 from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
 from arm_common.schemas import ConfigUpdateRequest, ConfigView
@@ -70,6 +73,29 @@ def test_enum_labels_cover_exactly_the_enum_values() -> None:
         if m.enum_labels is not None:
             assert m.type in {"enum", "ranked"}, m.key
             assert set(m.enum_labels) == set(m.enum_values or []), m.key
+
+
+def _enum_type(annotation: object) -> type[Enum] | None:
+    """The Enum class a field annotation carries (unwrapping `X | None`), else None."""
+    for candidate in (annotation, *get_args(annotation)):
+        if isinstance(candidate, type) and issubclass(candidate, Enum):
+            return candidate
+    return None
+
+
+def test_enum_backed_choices_list_exactly_the_enum_members() -> None:
+    # Every enum/ranked field whose wire type is an Enum offers exactly that
+    # enum's members, in declaration order, so a new member can't go unoffered.
+    checked = set()
+    for m in CONFIG_FIELD_META:
+        if m.enum_values is None:
+            continue
+        enum_cls = _enum_type(ConfigUpdateRequest.model_fields[m.key].annotation)
+        if enum_cls is None:
+            continue
+        assert m.enum_values == [member.value for member in enum_cls], m.key
+        checked.add(m.key)
+    assert checked == {"on_previously_ripped", "miss_media_type", "miss_titles_kept"}
 
 
 def test_enum_requires_names_real_secret_keys() -> None:

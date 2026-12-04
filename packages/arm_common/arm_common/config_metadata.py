@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
+
 
 class ConfigFieldMeta(BaseModel):
     """Render + classification metadata for one configuration field. The single
@@ -15,6 +17,8 @@ class ConfigFieldMeta(BaseModel):
     help: str
     type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked"
     editable: bool
+    # Enum-backed fields derive these from the enum (declaration order is the
+    # order the UI offers them), so a new member can't go unoffered.
     enum_values: list[str] | None = None
     # Display names for enum / ranked values (value -> label).
     enum_labels: dict[str, str] | None = None
@@ -272,7 +276,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         "Rip again or Discard; Reject ejects it; Rip again rips it without asking.",
         type="enum",
         editable=True,
-        enum_values=["hold", "reject", "rip"],
+        enum_values=[m.value for m in PreviouslyRippedAction],
         enum_labels={"hold": "Hold for me", "reject": "Reject and eject", "rip": "Rip again"},
         setup_step="discs",
         setup_order=2,
@@ -427,7 +431,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The media type a DVD or Blu-ray that misses identification starts with. "
         "Flip it on the review screen before you start the rip.",
         type="enum",
-        enum_values=["movie", "tv"],
+        enum_values=[m.value for m in MissMediaType],
         enum_labels={"movie": "Movie", "tv": "TV"},
         editable=True,
     ),
@@ -439,7 +443,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
         "(for example only the main feature).",
         type="enum",
-        enum_values=["all", "preset"],
+        enum_values=[m.value for m in MissTitlesKept],
         enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
         editable=True,
     ),
