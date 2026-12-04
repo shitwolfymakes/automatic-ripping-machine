@@ -1,5 +1,6 @@
 // The job detail payload carries tracks but not the dashboard's rip_progress
 // summary, so derive the same summary from the tracks.
+import type { LiveSample } from '$lib/live/feeds';
 import type { JobView, RipProgressSummary, TrackView } from '$lib/types/api.gen';
 
 export function ripProgressFromTracks(tracks: Pick<TrackView, 'id' | 'index' | 'status'>[]): RipProgressSummary {
@@ -46,4 +47,24 @@ export function showsRipRow(
 ): boolean {
 	if (job.status !== 'ripping' || track.status !== 'in_progress') return false;
 	return liveTrackId === null ? isVideoDisc(job) : liveTrackId === track.id;
+}
+
+/** A per-track rip sample the row may draw, with the attempt it belongs to. */
+export interface CurrentRipSample {
+	live: LiveSample;
+	attempts: number;
+}
+
+/**
+ * The reported rip sample when it is current for a track on its `attempts`-th rip attempt, else null.
+ *
+ * A sample from an earlier attempt (the hub replays the last frame for a minute, and the store keeps the old
+ * attempt's sample through a retry) or one naming no attempt is no sample: the row waits and the high-water
+ * is not noted. A sample from a later attempt is current: the backend bumps attempts when a title starts
+ * without an event, so the page's count lags the ripper's frames until its next poll. The result keeps the
+ * attempt the sample names, so a high-water keyed by it is not reset when the page catches up.
+ */
+export function currentRipSample(reported: LiveSample | null, attempts: number): CurrentRipSample | null {
+	if (!reported || reported.attempts == null || reported.attempts < attempts) return null;
+	return { live: reported, attempts: reported.attempts };
 }

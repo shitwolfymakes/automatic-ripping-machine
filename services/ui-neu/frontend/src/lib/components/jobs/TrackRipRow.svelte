@@ -2,6 +2,7 @@
 	import TrackProgressRow from '$lib/components/jobs/TrackProgressRow.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { shownPct } from '$lib/jobs/high-water';
+	import { currentRipSample } from '$lib/jobs/rip-progress';
 
 	interface Props {
 		jobId: string;
@@ -14,15 +15,7 @@
 
 	let { jobId, trackId, attempts, video }: Props = $props();
 
-	// A sample from an earlier attempt (the hub replays the last frame for a minute, and the store keeps the old
-	// attempt's sample through a retry) or one naming no attempt is no sample: the row waits and the high-water
-	// is not noted. A sample from a later attempt is current: the backend bumps attempts when a title starts
-	// without an event, so the page's count lags the ripper's frames until its next poll.
-	const current = $derived.by(() => {
-		const reported = jobLive.ripTrack(trackId);
-		if (!reported || reported.attempts == null || reported.attempts < attempts) return null;
-		return { live: reported, attempts: reported.attempts };
-	});
+	const current = $derived(currentRipSample(jobLive.ripTrack(trackId), attempts));
 
 	// The high-water is keyed by the attempt the sample belongs to, so the page catching up does not reset it.
 	const sample = $derived(
