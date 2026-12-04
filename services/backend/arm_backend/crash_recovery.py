@@ -2,8 +2,10 @@
 
 `reset_job_for_recovery` resets a single RIPPING job's unsettled tracks
 back to `queued` (incrementing `attempts`) and stamps `resumed_from_crash`
-on the job. A `done` track whose file is still on disk at its recorded size
-stays `done`: the resumed rip skips it instead of ripping it again.
+on the job. On a DVD / Blu-ray title rip, a `done` track whose file is still
+on disk at its recorded size stays `done`: the resumed rip skips it instead of
+ripping it again. The CD, data and backup rips read the whole disc again, so
+their `done` tracks are queued like the rest.
 Idempotent: a track already at `queued` is left alone, so re-running the
 helper neither inflates `attempts` nor double-stamps. A track that was
 `done` and is ripped again loses its stage row: its staged copy is of the
@@ -41,6 +43,7 @@ from arm_backend.staging import drop_stages, unlink_staged_copies
 from arm_backend.utils import as_utc
 from arm_common import Job, JobStatus, TrackStatus
 from arm_common.models import Track
+from arm_common.rip_route import keeps_settled_titles
 
 logger = logging.getLogger("arm_backend.crash_recovery")
 
@@ -72,20 +75,22 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> RecoveryReset:
     to `unlink_staged_copies`.
 
     - Set `job.resumed_from_crash = True` (no-op if already true).
-    - For every track on the job that is not QUEUED or SKIPPED (never read, so nothing to redo), and is not a DONE
-      track whose file is intact, set status to QUEUED and increment
-      `attempts`. Tracks already QUEUED are left alone (idempotent re-runs
-      do not inflate counters).
+    - For every track on the job that is not QUEUED or SKIPPED (never read, so nothing to redo), set status to
+      QUEUED and increment `attempts`. Tracks already QUEUED are left alone (idempotent re-runs do not inflate
+      counters). A DONE track whose file is intact is kept DONE when the job's rip skips finished titles
+      (`keeps_settled_titles`); on a rip that reads the whole disc again it is queued, since the ripper would
+      rewrite its file and report it again.
     - Drop the stage rows of the DONE tracks set back to QUEUED.
     """
     job.resumed_from_crash = True
     all_tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    keeps = keeps_settled_titles(job.disc_type, [t.kind for t in all_tracks])
     touched = 0
     redone: list[str] = []
     for track in all_tracks:
         if track.status in (TrackStatus.QUEUED, TrackStatus.SKIPPED):
             continue
-        if track.status == TrackStatus.DONE and await asyncio.to_thread(_finished_file_intact, track):
+        if keeps and track.status == TrackStatus.DONE and await asyncio.to_thread(_finished_file_intact, track):
             continue
         if track.status == TrackStatus.DONE:
             redone.append(track.id)
