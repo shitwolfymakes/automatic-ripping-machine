@@ -80,13 +80,9 @@ def remove_staging_dir(job_id: str, staging_root: Path) -> int:
     return _remove_job_dir(_staging_dir_of(job_id, staging_root), job_id, "staging")
 
 
-def _remove_disc_backup(path: Path, media_root: Path) -> bool:
+def _remove_disc_backup(path: Path) -> bool:
     """Remove a disc backup folder's structure. True when the output counts as removed."""
-    # A disc backup's output is its title folder. Only ever the
-    # recorded path itself, and only inside media_root.
-    if not is_within(path, media_root):
-        logger.warning("delete: refusing folder not strictly inside media_root path=%s", path)
-        return False
+    # A disc backup's output is its title folder: only ever the recorded path itself.
     # Movie templates also write into "{title} ({year?})/", so the
     # folder can hold a sibling job's files: remove only the backup
     # structure, then the folder only once nothing else is left.
@@ -105,10 +101,15 @@ def _remove_disc_backup(path: Path, media_root: Path) -> bool:
 
 
 def _remove_media_output(path: Path, media_root: Path) -> bool:
-    """Remove one media output. True when it counts as removed; an OSError skips it."""
+    """Remove one media output. True when it counts as removed; an OSError skips it,
+    and so does an output whose directory entry is not strictly inside media_root
+    (the entry, not its target: a symlink inside the root is unlinked, not followed)."""
+    if path.name in ("", ".", "..") or not is_within(path.parent, media_root, allow_root=True):
+        logger.warning("delete: refusing output not strictly inside media_root path=%s", path)
+        return False
     try:
         if path.is_dir() and not path.is_symlink():
-            return _remove_disc_backup(path, media_root)
+            return _remove_disc_backup(path)
         if path.is_symlink() and path.is_dir():
             logger.warning("delete: refusing to follow symlinked folder path=%s", path)
             return False

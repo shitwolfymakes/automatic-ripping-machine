@@ -693,3 +693,20 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
     src = next(s for s in db.rows["sessions"] if s.id == "ses_with_overrides")
     clone = next(s for s in db.rows["sessions"] if s.id == out["id"])
     assert clone.overrides_json is not src.overrides_json
+
+
+@pytest.mark.parametrize("template", ["/{title}.mkv", "../{title}.mkv", "{title}/../../{title}.mkv"])
+def test_create_session_rejects_template_escaping_the_media_root(signing_key: bytes, template: str) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Bad",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": template,
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "media root" in r.text

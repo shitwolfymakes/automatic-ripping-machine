@@ -47,6 +47,7 @@ from arm_common.schemas import (
 )
 from arm_common.enums import GpuVendor, TranscodeTool
 from arm_common.fileops import atomic_output
+from arm_common.path_containment import safe_join
 
 from arm_transcode.api_client import BackendClient
 from arm_transcode.config import TranscoderConfig
@@ -386,7 +387,7 @@ async def _report_complete(
     *, api: BackendClient, task_id: str, media_root: str, final_output: Path, size: int, duration: int | None
 ) -> None:
     """Tell the Backend the task completed, with the output path relative to media_root."""
-    relative = final_output.relative_to(media_root).as_posix()
+    relative = final_output.relative_to(Path(media_root).resolve()).as_posix()
     await api.complete(
         task_id,
         output_path=relative,
@@ -443,7 +444,12 @@ async def _encode_and_report(
 ) -> int:
     """Encode the registered task under a heartbeat, report the outcome to the Backend, and return the exit code."""
     raw_input = Path(registered.source_path)
-    final_output = Path(registered.media_root) / (registered.task.output_path or "")
+    try:
+        final_output = safe_join(Path(registered.media_root), registered.task.output_path or "", allow_root=True)
+    except ValueError as exc:
+        logger.error("refusing output path: %s", exc)
+        await api.fail(task_id, last_error=_clip_error(str(exc)))
+        return 1
     preset = registered.transcode_preset
     if preset is None or preset.tool == TranscodeTool.NONE:
         await api.fail(task_id, last_error=_PASSTHROUGH_IN_BACKEND)

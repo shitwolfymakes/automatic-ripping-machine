@@ -52,6 +52,7 @@ from arm_common import (
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
 from arm_common.enums import DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
 from arm_common.models import SessionApplication, TranscodeTask
+from arm_common.path_containment import safe_join
 from arm_common.schemas import CollisionInfo, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
@@ -433,7 +434,7 @@ def _collisions_for_paths(
             continue
         seen.add(path)
         existing_id = db_hits.get(path)
-        on_fs = (media_root / path).exists() if path else False
+        on_fs = stat_exists(media_root, path)
         if existing_id is not None:
             application_id = hit_application_ids.get(path)
             existing_job_id = job_id_by_application.get(application_id) if application_id else None
@@ -554,10 +555,14 @@ async def claim_default_album_dir(
 
 
 def stat_exists(media_root: Path, relative: str) -> bool:
-    """Stand-alone path-exists helper (importable from tests)."""
+    """Does `relative` exist under `media_root`? A path that resolves outside the
+    root (an outward symlink on the way) raises `TemplateValidationError`."""
     if not relative:
         return False
-    full = media_root / relative
+    try:
+        full = safe_join(media_root, relative)
+    except ValueError as exc:
+        raise TemplateValidationError(f"output path must stay inside the media root: {exc}") from exc
     try:
         return full.exists()
     except OSError:
