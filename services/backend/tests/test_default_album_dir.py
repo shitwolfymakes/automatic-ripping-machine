@@ -77,7 +77,8 @@ async def _claim(db: FakeSession, job: Job, resolved: list[ResolvedTask], root: 
 async def test_a_free_folder_is_kept_and_its_index_stored(tmp_path: Path) -> None:
     job = _job()
     assert await _claim(FakeSession(), job, _album(), tmp_path) == [r.output_path for r in _album()]
-    assert job.metadata_json["default_album_index"] == 0
+    assert job.metadata_json["default_album_indexes"] == {_FOLDER: 0}
+    assert (tmp_path / _FOLDER).is_dir()
 
 
 async def test_a_folder_on_disk_is_numbered(tmp_path: Path) -> None:
@@ -85,7 +86,7 @@ async def test_a_folder_on_disk_is_numbered(tmp_path: Path) -> None:
     (tmp_path / f"{_FOLDER} (1)").mkdir()
     job = _job()
     assert await _claim(FakeSession(), job, _album(), tmp_path) == [r.output_path for r in _album(f"{_FOLDER} (2)")]
-    assert job.metadata_json["default_album_index"] == 2
+    assert job.metadata_json["default_album_indexes"] == {_FOLDER: 2}
 
 
 async def test_a_folder_another_job_writes_into_is_numbered(tmp_path: Path) -> None:
@@ -129,9 +130,29 @@ async def test_a_folder_name_with_like_wildcards_is_matched_literally(tmp_path: 
 async def test_the_job_reuses_the_index_it_claimed(tmp_path: Path) -> None:
     # Its own files are on disk by now; a second session must not move on to (2).
     (tmp_path / f"{_FOLDER} (1)").mkdir(parents=True)
-    job = _job({"default_album_index": 1})
+    job = _job({"default_album_indexes": {_FOLDER: 1}})
     assert await _claim(FakeSession(), job, _album(), tmp_path) == [r.output_path for r in _album(f"{_FOLDER} (1)")]
-    assert job.metadata_json["default_album_index"] == 1
+    assert job.metadata_json["default_album_indexes"] == {_FOLDER: 1}
+
+
+async def test_two_cds_applied_at_once_claim_different_folders(tmp_path: Path) -> None:
+    """Neither fan-out has committed its tasks when the other probes (two
+    sessions, nothing in either), so only the folder on disk can tell them
+    apart."""
+    first, second = _job(), _job()
+    second.id = "job_01JZXR7K3M5Q8N4VWA00000002"
+    assert await _claim(FakeSession(), first, _album(), tmp_path) == [r.output_path for r in _album()]
+    assert await _claim(FakeSession(), second, _album(), tmp_path) == [r.output_path for r in _album(f"{_FOLDER} (1)")]
+
+
+async def test_a_renamed_album_folder_is_numbered_afresh(tmp_path: Path) -> None:
+    """The index claimed for "Unknown Album" says nothing about "X": a free
+    "X" is used as it is, and the old claim is kept for its own folder."""
+    (tmp_path / f"{_FOLDER} (3)").mkdir(parents=True)
+    job = _job({"default_album_indexes": {_FOLDER: 3}})
+    renamed = "Unknown Artist/X"
+    assert await _claim(FakeSession(), job, _album(renamed), tmp_path) == [r.output_path for r in _album(renamed)]
+    assert job.metadata_json["default_album_indexes"] == {_FOLDER: 3, renamed: 0}
 
 
 @pytest.mark.parametrize(
@@ -143,7 +164,7 @@ async def test_outputs_not_in_one_folder_are_left_alone(paths: tuple[str, ...], 
     (tmp_path / "A").mkdir()
     job = _job()
     assert await _claim(FakeSession(), job, _resolved(*paths), tmp_path) == list(paths)
-    assert "default_album_index" not in job.metadata_json
+    assert "default_album_indexes" not in job.metadata_json
 
 
 async def test_fan_out_numbers_an_unidentified_cds_album_folder(tmp_path: Path) -> None:
@@ -182,4 +203,4 @@ async def test_fan_out_numbers_an_unidentified_cds_album_folder(tmp_path: Path) 
     )
     assert outcome.skipped_reason is None
     assert [t.output_path for t in outcome.tasks] == [f"{_FOLDER} (1)/01 - Track 01.mkv"]
-    assert job.metadata_json["default_album_index"] == 1
+    assert job.metadata_json["default_album_indexes"] == {_FOLDER: 1}
