@@ -5,7 +5,7 @@ import pytest
 import respx
 
 from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.external_http import build_service_http
+from arm_backend.external_http import LookupTimeout, _BudgetSpent, build_service_http
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
@@ -1569,6 +1569,20 @@ async def test_backing_off_is_an_error_with_reason():
     await d._call("tmdb", act(), step="title", kind="movie", detail="x")
     assert d.last_attempts[0]["outcome"] == "error"
     assert d.last_attempts[0]["reason"] == "tmdb backing off, next try in 20 s"
+
+
+@pytest.mark.parametrize(
+    ("error_cls", "message"), [(LookupTimeout, "tmdb timeout"), (_BudgetSpent, "tmdb no time left")]
+)
+async def test_provider_timeout_records_a_timeout_with_reason(error_cls, message):
+    async def act():
+        raise error_cls(message)
+
+    d = _dispatcher({})
+    await d._call("tmdb", act(), step="title", kind="movie", detail="x")
+    assert d.last_attempts == [
+        {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "timeout", "detail": "x", "reason": message}
+    ]
 
 
 async def test_toc_not_found_still_a_miss_without_reason():

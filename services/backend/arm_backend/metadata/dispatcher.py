@@ -9,7 +9,7 @@ from typing import Any, Literal
 import httpx
 
 from arm_backend.identity.sources.registry import hint_sources_setting
-from arm_backend.external_http import ExternalHttp, LookupError, call_deadline
+from arm_backend.external_http import ExternalHttp, LookupError, LookupTimeout, call_deadline
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
@@ -418,8 +418,11 @@ def _answer_outcome(
 
 def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[AttemptOutcome, str | None, str | None]:
     """(outcome, detail, reason) for a provider's LookupError. The fuzzy TOC
-    fallback finding nothing is a miss (an answer, not a fault); anything else
-    is an error whose message is the reason."""
+    fallback finding nothing is a miss (an answer, not a fault); a timeout
+    (including running out of call budget) is a timeout; anything else is an
+    error. Both carry the message as the reason."""
     if str(e) == TOC_NOT_FOUND:
         return "miss", "no release fits the track layout", None
+    if isinstance(e, LookupTimeout):
+        return "timeout", detail, str(e)
     return "error", detail, str(e)
