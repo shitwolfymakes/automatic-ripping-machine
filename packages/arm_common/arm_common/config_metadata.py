@@ -485,7 +485,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Max parallel stage copies",
-        help="For deployments with network storage and transcoding, staging allows for file transfers to happen before the transcode jobs are started so that jobs don't need to wait on transfers. Set to a smaller number depending on your network speed.",
+        help="For deployments with network storage and transcoding, staging allows for file transfers to happen before the transcode jobs are started so that jobs don't need to wait on transfers. Set to a smaller number depending on your network speed. Up to 8 copies can run at once.",
         type="int",
         editable=True,
     ),
