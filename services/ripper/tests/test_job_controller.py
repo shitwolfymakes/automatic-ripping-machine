@@ -789,6 +789,33 @@ async def test_cancel_scan_leaves_a_pipeline_whose_identify_is_in_flight(stub_sc
     assert client.rip_complete_calls == ["job_test"]
 
 
+async def test_cancel_scan_cancels_the_next_pipelines_scan_after_one_that_sent_identify(
+    stub_scan, stub_eject, monkeypatch
+):
+    """The identify-sent mark ends with its pipeline: eject can still cancel the next disc's pre-job scan."""
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+    scanning = asyncio.Event()
+
+    async def _hanging_scan(_device_path: str, _min_title_length_seconds: int, **_options: object) -> ScanResult:
+        scanning.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _hanging_scan)
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(scanning.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is True
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    assert len(client.identify_calls) == 1
+
+
 async def test_spawn_eject_creates_task_that_ejects_the_device(eject_spy):
     """With a device path and no running task, _spawn_eject runs Ejector.eject(device_path) in a new task."""
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")

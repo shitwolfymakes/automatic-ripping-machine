@@ -71,12 +71,40 @@ class _FakeClock:
         ('PRGC:1,0,"Scanning"', _EventKind.PROGRESS, None),
         ('MSG:3025,0,1,"see MSG:5021, nothing"', _EventKind.OTHER, None),
         ('MSG:1005,0,1,"started"', _EventKind.OTHER, None),
+        ('TINFO:3,9,0,"0:00:45"', _EventKind.TITLE_INFO, None),
     ],
 )
 def test_classify_line(line: str, kind: _EventKind, reason: ScanFailureReason | None) -> None:
     event = _classify_line(line)
 
     assert (event.kind, event.reason) == (kind, reason)
+
+
+@pytest.mark.parametrize(
+    ("line", "number"),
+    [
+        ("TCOUNT:4", 4),
+        ("TCOUNT:12\r", 12),
+        ("TCOUNT:x", None),
+        ('TINFO:3,9,0,"0:00:45"', 3),
+        ('TINFO:,9,0,"0:00:45"', None),
+        ('CINFO:1,6206,"Blu-ray disc"', None),
+    ],
+)
+def test_classify_line_reads_the_title_count_and_the_title_number(line: str, number: int | None) -> None:
+    assert _classify_line(line).number == number
+
+
+def test_observe_records_the_title_count_and_each_title_named_once() -> None:
+    watch = _watch_of("TCOUNT:3", 'TINFO:0,9,0,"1:00:00"', 'TINFO:0,11,0,"1"', 'TINFO:2,9,0,"0:01:00"', "TINFO:x")
+
+    assert (watch.title_count, watch.titles_listed) == (3, {0, 2})
+
+
+def test_an_unreadable_title_count_does_not_hold_back_the_grace_window() -> None:
+    watch = _watch_of('MSG:5011,0,0,"Operation successfully completed"', "TCOUNT:x")
+
+    assert watch.deadline() == 1.0 + mk.SCAN_TERMINAL_GRACE_SECONDS
 
 
 # ---- _ScanWatch -----------------------------------------------------------------------------
@@ -149,12 +177,32 @@ def test_deadline_never_passes_the_hard_ceiling() -> None:
     assert watch.deadline() == mk.SCAN_MAX_SECONDS
 
 
-def test_deadline_shrinks_to_the_grace_window_once_output_completed_with_titles() -> None:
+def test_deadline_shrinks_to_the_grace_window_once_output_completed_with_every_title_listed() -> None:
     watch = _fresh()
     watch.observe('MSG:5011,0,0,"Operation successfully completed"', 10.0)
-    watch.observe("TCOUNT:4", 11.0)
+    watch.observe("TCOUNT:2", 11.0)
+    watch.observe('TINFO:0,9,0,"2:31:10"', 12.0)
+    watch.observe('TINFO:1,9,0,"0:03:05"', 13.0)
 
-    assert watch.deadline() == 11.0 + mk.SCAN_TERMINAL_GRACE_SECONDS
+    assert watch.deadline() == 13.0 + mk.SCAN_TERMINAL_GRACE_SECONDS
+
+
+def test_deadline_keeps_the_idle_window_until_every_counted_title_is_listed() -> None:
+    watch = _fresh()
+    watch.observe('MSG:5011,0,0,"Operation successfully completed"', 10.0)
+    watch.observe("TCOUNT:2", 11.0)
+    watch.observe('TINFO:0,9,0,"2:31:10"', 12.0)
+    watch.observe('TINFO:0,11,0,"58720256000"', 13.0)
+
+    assert watch.deadline() == 13.0 + mk.SCAN_IDLE_TIMEOUT_SECONDS
+
+
+def test_expire_mid_listing_after_a_complete_output_is_still_not_a_timeout() -> None:
+    watch = _watch_of('MSG:5011,0,0,"Operation successfully completed"', "TCOUNT:2", 'TINFO:0,9,0,"2:31:10"')
+
+    watch.expire()
+
+    assert watch.timed_out is False
 
 
 @pytest.mark.parametrize("line", ['MSG:5011,0,0,"Operation successfully completed"', "TCOUNT:4"])
@@ -490,7 +538,7 @@ async def test_watch_complete_output_ends_normally_after_the_grace_keeping_the_t
     watch = _fresh(193.0)
     queue = _queue_of(
         _Chunk(True, 'MSG:5011,0,0,"Operation successfully completed"'),
-        _Chunk(True, "TCOUNT:4"),
+        _Chunk(True, "TCOUNT:1"),
         _Chunk(True, 'CINFO:1,6206,"Blu-ray disc"'),
         _Chunk(True, 'TINFO:0,9,0,"2:31:10"'),
     )
@@ -505,6 +553,24 @@ async def test_watch_complete_output_ends_normally_after_the_grace_keeping_the_t
     assert await _watch(queue, watch, _clock) is False
     assert len(watch.stdout) == 4
     assert (watch.scan_complete, watch.timed_out) == (True, False)
+
+
+async def test_watch_a_pause_mid_listing_longer_than_the_grace_keeps_the_later_titles() -> None:
+    pause = mk.SCAN_TERMINAL_GRACE_SECONDS + 1
+    watch = _fresh()
+    queue = _queue_of(
+        _Chunk(True, 'MSG:5011,0,0,"Operation successfully completed"'),
+        _Chunk(True, "TCOUNT:2"),
+        _Chunk(True, 'TINFO:0,9,0,"2:31:10"'),
+        _Chunk(True, 'TINFO:1,9,0,"0:03:05"'),
+        *_EOFS,
+    )
+    # two reads per line; the last title arrives after a pause longer than the grace
+    reads = iter([0.0, 0.0, 1.0, 1.0, 2.0, 2.0] + [2.0 + pause] * 6)
+
+    assert await _watch(queue, watch, lambda: next(reads)) is True
+    assert watch.stdout[-1] == 'TINFO:1,9,0,"0:03:05"'
+    assert watch.timed_out is False
 
 
 # ---- _run_info with a fake subprocess -------------------------------------------------------
