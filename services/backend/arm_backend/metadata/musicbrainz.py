@@ -8,6 +8,7 @@ from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, object_body
 from arm_backend.metadata.years import year_from
+from arm_common.schemas.job_metadata import TocCandidate
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
@@ -147,20 +148,22 @@ class MusicBrainzClient:
         if medium is not None and medium.get("position"):
             payload["disc"] = medium["position"]
 
-        if toc is not None:
-            if len(releases) > 1:
-                payload["toc_candidates"] = [
-                    {
-                        "id": r.get("id"),
-                        "title": r.get("title"),
-                        "date": r.get("date"),
-                        "artist": _join_artist_credit(r.get("artist-credit") or []),
-                    }
-                    for r in releases[:_TOC_CANDIDATES]
-                ]
+        toc_candidates: list[TocCandidate] = []
+        if toc is not None and len(releases) > 1:
+            toc_candidates = [
+                TocCandidate(
+                    id=r.get("id"),
+                    title=r.get("title"),
+                    date=r.get("date"),
+                    artist=_join_artist_credit(r.get("artist-credit") or []),
+                )
+                for r in releases[:_TOC_CANDIDATES]
+            ]
 
         match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload, match=match)
+        return MetadataResult(
+            title=title_val, year=year_val, kind="music", payload=payload, match=match, toc_candidates=toc_candidates
+        )
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.
