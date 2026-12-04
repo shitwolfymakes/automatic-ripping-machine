@@ -52,6 +52,7 @@ from arm_common.schemas import (
     ApplySessionResponse,
     BulkDeleteJobsRequest,
     BulkDeleteJobsResponse,
+    ExternalIdsInput,
     JobDetailView,
     JobStatsResponse,
     JobUpdateRequest,
@@ -802,9 +803,12 @@ async def accept_identity_suggestion(
             job.wait_start_time = None
         else:
             job.status = JobStatus.IDENTIFIED
-    req = ResolveRequest(
-        title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=external_ids_of(result)
-    )
+    # The hit's ids are a provider's, not the operator's: one in an odd format
+    # is left out of the request rather than failing the accept.
+    ids, dropped = ExternalIdsInput.well_formed(external_ids_of(result))
+    if dropped:
+        logger.warning("accept job_id=%s: malformed suggestion ids left out: %s", job.id, ", ".join(dropped))
+    req = ResolveRequest(title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids)
     logger.info("accept job_id=%s: %s suggestion %r applied -> %s", job.id, result.kind, result.title, job.status.value)
     return await resolve_identity(
         session, job, req, hub=hub, stage_runner=stage_runner, before_identity=before_identity
