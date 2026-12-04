@@ -9,7 +9,7 @@ from typing import Any, Literal
 import httpx
 
 from arm_backend.identity.sources.registry import hint_sources_setting
-from arm_backend.external_http import ExternalHttp, LookupError, LookupTimeout, call_deadline
+from arm_backend.external_http import DEFAULT_TIMEOUT_S, ExternalHttp, LookupError, LookupTimeout, call_deadline
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
@@ -23,7 +23,7 @@ logger = logging.getLogger("arm_backend.metadata.dispatcher")
 
 # A call's own deadline is PROVIDER_TIMEOUT_SECONDS; the safety net around it
 # only fires for a provider that ignores its deadline.
-PROVIDER_TIMEOUT_SECONDS = 8.0
+PROVIDER_TIMEOUT_SECONDS = DEFAULT_TIMEOUT_S
 
 SAFETY_SLACK_S = 1.0
 

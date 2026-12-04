@@ -20,6 +20,8 @@ from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
+from enum import StrEnum
+from http import HTTPStatus
 from typing import Any
 
 import httpx
@@ -68,10 +70,15 @@ class LookupBackingOff(LookupError):
         self.retry_in = retry_in
 
 
+# One external call may take this long unless a service policy says otherwise;
+# the metadata dispatcher bounds its provider calls with the same number.
+DEFAULT_TIMEOUT_S = 8.0
+
+
 @dataclass(frozen=True)
 class ServicePolicy:
     min_interval_s: float
-    timeout_s: float = 8.0
+    timeout_s: float = DEFAULT_TIMEOUT_S
     cache_ttl_s: float = 86400
     cache_max: int = 512
 
@@ -85,7 +92,16 @@ SERVICE_POLICIES: dict[ExternalService, ServicePolicy] = {
     ExternalService.ARM_SERVER: ServicePolicy(min_interval_s=0.1),
 }
 
-RETRY_STATUSES = frozenset({500, 502, 503, 504, 429})
+RETRY_STATUSES = frozenset(
+    {
+        HTTPStatus.INTERNAL_SERVER_ERROR,
+        HTTPStatus.BAD_GATEWAY,
+        HTTPStatus.SERVICE_UNAVAILABLE,
+        HTTPStatus.GATEWAY_TIMEOUT,
+        HTTPStatus.TOO_MANY_REQUESTS,
+    }
+)
+AUTH_STATUSES = frozenset({HTTPStatus.UNAUTHORIZED, HTTPStatus.FORBIDDEN})
 RETRY_PAUSES_S = (0.5, 1.0, 2.0)
 MAX_SENDS = len(RETRY_PAUSES_S) + 1
 JITTER = 0.2
@@ -121,15 +137,21 @@ def wait_estimate(skip_until: float | None, skip_s: float, probing: bool, now: f
     return skip_s if probing else 0.0
 
 
-def admission(skip_until: float | None, probing: bool, now: float) -> str:
-    """Whether a call may go out: "send" (healthy), "probe" (the skip is over,
-    this call is the single probe) or "refuse" (still skipping, or the probe
-    is already out)."""
+class Admission(StrEnum):
+    """Whether a call may go out."""
+
+    SEND = "send"  # healthy
+    PROBE = "probe"  # the skip is over; this call is the single probe
+    REFUSE = "refuse"  # still skipping, or the probe is already out
+
+
+def admission(skip_until: float | None, probing: bool, now: float) -> Admission:
+    """The `Admission` for a call made at `now`."""
     if skip_until is None:
-        return "send"
+        return Admission.SEND
     if now < skip_until or probing:
-        return "refuse"
-    return "probe"
+        return Admission.REFUSE
+    return Admission.PROBE
 
 
 class ExternalHttp:
@@ -236,13 +258,13 @@ class ExternalHttp:
     def _admit(self) -> bool:
         """Raise `LookupBackingOff` for a refused call; True when this call is the probe."""
         verdict = admission(self._skip_until, self._probing, self._clock())
-        if verdict == "refuse":
+        if verdict is Admission.REFUSE:
             wait = self.retry_in()
             logger.debug("provider=%s call refused next_probe_in=%.1f", self.name, wait)
             raise LookupBackingOff(_backing_off_message(self.name, wait), retry_in=wait)
-        if verdict == "probe":
+        if verdict is Admission.PROBE:
             self._probing = True
-        return verdict == "probe"
+        return verdict is Admission.PROBE
 
     async def _wait_for_rate_limit(self) -> None:
         async with self._lock:
@@ -356,10 +378,10 @@ class ExternalHttp:
         assert response is not None
         name = self.name
         status = response.status_code
-        if status == 404:
-            raise LookupMiss(f"{name} not found", status=404)
-        if status in (401, 403):
-            logger.warning("auth_failed service=%s status=%d", name, status)
+        if status == HTTPStatus.NOT_FOUND:
+            raise LookupMiss(f"{name} not found", status=HTTPStatus.NOT_FOUND)
+        if status in AUTH_STATUSES:
+            logger.warning("auth_failed provider=%s status=%d", name, status)
             raise LookupError(f"{name} auth failed", status=status)
         if status < 200 or status >= 300:
             raise LookupError(f"{name} status={status}", status=status)

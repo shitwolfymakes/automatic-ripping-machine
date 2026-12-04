@@ -1657,7 +1657,7 @@ async def test_tmdb_never_logs_api_key(http_client, caplog):
         await TMDBClient(_SECRET, svc("tmdb", http_client)).search_movie("x")
     assert str(exc.value) == "tmdb transport error: ConnectError"
     assert _SECRET not in _our_log(caplog)
-    assert "auth_failed" in _our_log(caplog)
+    assert "auth_failed provider=" in _our_log(caplog)
     assert _SECRET not in str(exc.value) + str(auth.value)
 
 
@@ -1672,7 +1672,7 @@ async def test_omdb_never_logs_api_key(http_client, caplog):
         await OMDBClient(_SECRET, svc("omdb", http_client)).lookup_by_title("x")
     assert str(exc.value) == "omdb transport error: ConnectError"
     assert _SECRET not in _our_log(caplog)
-    assert "auth_failed" in _our_log(caplog)
+    assert "auth_failed provider=" in _our_log(caplog)
     assert _SECRET not in str(exc.value) + str(auth.value)
 
 

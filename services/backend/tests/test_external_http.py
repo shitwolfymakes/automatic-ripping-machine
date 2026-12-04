@@ -22,6 +22,7 @@ from arm_backend.external_http import (
     MIN_ATTEMPT_S,
     RETRY_PAUSES_S,
     ServicePolicy,
+    Admission,
     admission,
     call_deadline,
     capped_by_caller,
@@ -1027,14 +1028,14 @@ def test_next_skip_doubles_to_the_ceiling() -> None:
 @pytest.mark.parametrize(
     ("skip_until", "probing", "now", "verdict"),
     [
-        (None, False, 10.0, "send"),
-        (20.0, False, 10.0, "refuse"),
-        (20.0, False, 20.0, "probe"),
-        (20.0, True, 25.0, "refuse"),
+        (None, False, 10.0, Admission.SEND),
+        (20.0, False, 10.0, Admission.REFUSE),
+        (20.0, False, 20.0, Admission.PROBE),
+        (20.0, True, 25.0, Admission.REFUSE),
     ],
 )
 def test_admission(skip_until, probing, now, verdict) -> None:
-    assert admission(skip_until, probing, now) == verdict
+    assert admission(skip_until, probing, now) is verdict
 
 
 def test_build_service_http_one_handler_per_service() -> None:

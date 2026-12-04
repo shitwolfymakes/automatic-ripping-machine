@@ -2,6 +2,7 @@
 
 from arm_common import ExternalService
 import asyncio
+from http import HTTPStatus
 
 import httpx
 import pytest
@@ -171,8 +172,9 @@ async def test_401_triggers_relogin_and_retry_succeeds(provider):
 async def test_double_401_raises_source_error(provider):
     login = _login_route()
     route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(401))
-    with pytest.raises(LookupError, match="auth"):
+    with pytest.raises(LookupError, match="auth") as exc:
         await provider.seasons("1")
+    assert exc.value.status == HTTPStatus.UNAUTHORIZED
     assert login.call_count == 2
     assert route.call_count == 2
 
