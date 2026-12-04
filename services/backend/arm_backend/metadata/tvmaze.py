@@ -2,19 +2,14 @@
 requests per 10 s, which a search box and identify stay well under.
 Episode listing lives in identity/episodes/providers/tvmaze.py."""
 
-import logging
 import re
 from difflib import SequenceMatcher
 from typing import Any
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.external_http import LookupError, LookupTimeout
+from arm_backend.external_http import ExternalHttp, LookupError
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.years import year_from
-
-logger = logging.getLogger("arm_backend.metadata.tvmaze")
 
 
 def _base_url() -> str:
@@ -85,24 +80,11 @@ def show_to_result(show: Any) -> MetadataResult | None:
 
 
 class TVMazeClient:
-    def __init__(self, http: httpx.AsyncClient) -> None:
-        self._http = http
+    def __init__(self, service: ExternalHttp) -> None:
+        self._service = service
 
     async def _get(self, path: str, params: dict[str, Any]) -> Any:
-        try:
-            r = await self._http.get(f"{_base_url()}{path}", params=params, follow_redirects=True)
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("tvmaze timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tvmaze transport error: {e}") from e
-        if r.status_code == 404:
-            raise LookupError("tvmaze miss")
-        if r.status_code != 200:
-            raise LookupError(f"tvmaze status={r.status_code}")
-        try:
-            return r.json()
-        except ValueError as e:
-            raise LookupError("tvmaze malformed response") from e
+        return await self._service.get_json(f"{_base_url()}{path}", params=params, follow_redirects=True)
 
     async def search_show(self, title: str) -> MetadataResult:
         result = show_to_result(await self._get("/singlesearch/shows", {"q": title}))

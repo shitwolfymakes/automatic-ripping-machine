@@ -1,15 +1,10 @@
-import logging
 from typing import Any
 from urllib.parse import quote
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.external_http import LookupError, LookupTimeout
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.external_http import ExternalHttp, LookupError
+from arm_backend.metadata.base import MetadataResult, object_body
 from arm_backend.metadata.years import year_from
-
-logger = logging.getLogger("arm_backend.metadata.tvdb")
 
 
 def _base_url() -> str:
@@ -63,48 +58,28 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     return MetadataResult(title=name, year=year, kind="tv", payload=payload)
 
 
-def _check_status(r: httpx.Response) -> None:
-    """Raise LookupError for a 404 or any other non-200 response."""
-    if r.status_code == 404:
-        raise LookupError("tvdb miss")
-    if r.status_code != 200:
-        raise LookupError(f"tvdb status={r.status_code}")
-
-
 class TVDBClient:
     """TVDB v4 client. Key validation plus TV title search;
     episode listing lives in identity/episodes/providers/tvdb.py.
 
     TVDB v4 authenticates via a login handshake: POST /v4/login with the
     API key returns a bearer token, cached on the instance for its lifetime.
+    Transport, retries, status handling and JSON parsing live in the shared
+    handler; a 401 on an authed call is the one status handled here.
     """
 
-    def __init__(self, api_key: str, http: httpx.AsyncClient) -> None:
+    def __init__(self, api_key: str, service: ExternalHttp) -> None:
         self._api_key = api_key
-        self._http = http
+        self._service = service
         # Per instance: the bearer token from the last successful login, so
         # one client serves many calls on a single handshake. The adapter
         # (metadata.sources.TvdbSource) holds one client per key for that.
         self._token: str | None = None
 
     async def _login(self) -> str:
-        try:
-            r = await self._http.post(f"{_base_url()}/login", json={"apikey": self._api_key})
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("tvdb login timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tvdb login transport error: {e}") from e
-        if r.status_code == 401:
-            logger.warning("tvdb auth_failed status=401")
-            raise LookupError("tvdb auth failed")
-        if r.status_code >= 500:
-            raise LookupError(f"tvdb login 5xx status={r.status_code}")
-        if r.status_code != 200:
-            raise LookupError(f"tvdb login status={r.status_code}")
-        try:
-            token = r.json()["data"]["token"]
-        except (ValueError, KeyError, TypeError) as e:
-            raise LookupError("tvdb login malformed response") from e
+        body = await self._service.post_json(f"{_base_url()}/login", json={"apikey": self._api_key})
+        data = object_body(body, "tvdb").get("data")
+        token = data.get("token") if isinstance(data, dict) else None
         if not isinstance(token, str) or not token:
             raise LookupError("tvdb login returned no token")
         self._token = token
@@ -112,28 +87,23 @@ class TVDBClient:
 
     async def _get_authed(self, path: str, params: dict[str, Any] | None = None) -> Any:
         token = self._token or await self._login()
-        r = await self._send(path, params, token)
-        if r.status_code == 401:
-            token = await self._login()  # expired token: one re-login
-            r = await self._send(path, params, token)
-            if r.status_code == 401:
-                raise LookupError("tvdb auth failed after re-login")
-        _check_status(r)
         try:
-            return r.json()
-        except ValueError as e:
-            raise LookupError("tvdb malformed response") from e
+            return await self._get(path, params, token)
+        except LookupError as e:
+            if e.status != 401:
+                raise
+        token = await self._login()  # expired token: one re-login
+        try:
+            return await self._get(path, params, token)
+        except LookupError as e:
+            if e.status == 401:
+                raise LookupError("tvdb auth failed after re-login", status=401) from e
+            raise
 
-    async def _send(self, path: str, params: dict[str, Any] | None, token: str) -> httpx.Response:
-        """One authenticated GET; transport failures become LookupTimeout/LookupError."""
-        try:
-            return await self._http.get(
-                f"{_base_url()}{path}", params=params, headers={"Authorization": f"Bearer {token}"}
-            )
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("tvdb timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tvdb transport error: {e}") from e
+    async def _get(self, path: str, params: dict[str, Any] | None, token: str) -> Any:
+        return await self._service.get_json(
+            f"{_base_url()}{path}", params=params, headers={"Authorization": f"Bearer {token}"}
+        )
 
     async def search_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
         body = await self._get_authed("/search", {"query": title, "type": "series"})

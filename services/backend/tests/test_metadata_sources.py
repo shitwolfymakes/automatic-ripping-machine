@@ -192,10 +192,11 @@ async def test_arm_server_adapter_only_answers_crc64(monkeypatch):
 
 async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
     calls: list[tuple] = []
+    services_seen: list = []
 
     class FakeTVMaze:
-        def __init__(self, http):
-            pass
+        def __init__(self, service):
+            services_seen.append(service)
 
         async def search_show(self, title):
             calls.append(("show", title))
@@ -211,7 +212,8 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TVMazeClient", FakeTVMaze)
     async with httpx.AsyncClient() as http:
-        tvmaze = build_online_sources(http, build_service_http(http))["tvmaze"]
+        handlers = build_service_http(http)
+        tvmaze = build_online_sources(http, handlers)["tvmaze"]
         cfg = _config()
         assert await tvmaze.search_title(cfg, "movie", "lost", None) is None
         assert await tvmaze.search_candidates(cfg, "movie", "lost") == []
@@ -219,14 +221,17 @@ async def test_tvmaze_adapter_is_tv_only_and_delegates(monkeypatch):
         assert await tvmaze.search_candidates(cfg, "tv", "lost", limit=3) == []
         assert (await tvmaze.lookup_imdb(cfg, "tt0411008")).title == "Lost"
     assert calls == [("show", "lost"), ("cands", "lost", 3), ("imdb", "tt0411008")]
+    assert services_seen and all(x is handlers["tvmaze"] for x in services_seen)
 
 
 async def test_tvdb_adapter_is_tv_only_and_passes_the_key(monkeypatch):
     calls: list[tuple] = []
+    services_seen: list = []
 
     class FakeTVDB:
-        def __init__(self, api_key, http):
+        def __init__(self, api_key, service):
             calls.append(("init", api_key))
+            services_seen.append(service)
 
         async def search_series(self, title):
             calls.append(("series", title))
@@ -242,7 +247,8 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key(monkeypatch):
 
     monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)
     async with httpx.AsyncClient() as http:
-        tvdb = build_online_sources(http, build_service_http(http))["tvdb"]
+        handlers = build_service_http(http)
+        tvdb = build_online_sources(http, handlers)["tvdb"]
         cfg = _config(tvdb_api_key="tvdb-k")
         assert await tvdb.search_title(cfg, "movie", "lost", None) is None
         assert await tvdb.search_candidates(cfg, "movie", "lost") == []
@@ -251,6 +257,7 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key(monkeypatch):
         assert (await tvdb.lookup_imdb(cfg, "tt0411008")).title == "Lost"
     assert ("series", "lost") in calls and ("cands", "lost", 2) in calls and ("imdb", "tt0411008") in calls
     assert all(c[1] == "tvdb-k" for c in calls if c[0] == "init")
+    assert len(services_seen) == 1 and services_seen[0] is handlers["tvdb"]  # one client per key
 
 
 @respx.mock

@@ -102,7 +102,7 @@ def test_details_are_cached_per_provider_type_and_id() -> None:
 @respx.mock
 def test_details_errors_are_reported_and_not_cached() -> None:
     route = respx.get("https://api.tvmaze.com/shows/1").mock(
-        side_effect=[httpx.Response(500), httpx.Response(200, json=_TVMAZE_SHOW)]
+        side_effect=[httpx.Response(400), httpx.Response(200, json=_TVMAZE_SHOW)]
     )
     client, auth, _ = _client()
     params = {"provider": "tvmaze", "type": "tv", "id": "1"}

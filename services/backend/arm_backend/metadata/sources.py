@@ -146,20 +146,20 @@ class TvmazeSource(_Adapter):
     async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         if kind != "tv":
             return None
-        return await TVMazeClient(self._http).search_show(title)
+        return await TVMazeClient(self._service).search_show(title)
 
     async def search_candidates(
         self, cfg: Config | None, kind: Kind, title: str, limit: int = 10
     ) -> list[MetadataResult]:
         if kind != "tv":
             return []
-        return await TVMazeClient(self._http).search_candidates(title, limit=limit)
+        return await TVMazeClient(self._service).search_candidates(title, limit=limit)
 
     async def lookup_imdb(self, cfg: Config | None, imdb_id: str) -> MetadataResult | None:
-        return await TVMazeClient(self._http).lookup_by_imdb_id(imdb_id)
+        return await TVMazeClient(self._service).lookup_by_imdb_id(imdb_id)
 
     async def details(self, cfg: Config | None, kind: Kind, provider_id: str) -> MetadataResult:
-        return await TVMazeClient(self._http).show_details(provider_id)
+        return await TVMazeClient(self._service).show_details(provider_id)
 
 
 class TvdbSource(_Adapter):
@@ -182,7 +182,7 @@ class TvdbSource(_Adapter):
         saved after boot replaces the cached client on the next call."""
         key = self._key(cfg)
         if self._cached is None or self._cached_key != key:
-            self._cached = TVDBClient(key, self._http)
+            self._cached = TVDBClient(key, self._service)
             self._cached_key = key
         return self._cached
 

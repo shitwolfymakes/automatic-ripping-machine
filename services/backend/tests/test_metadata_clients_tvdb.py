@@ -9,8 +9,9 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 import respx  # noqa: E402
 
-from arm_backend.external_http import LookupError, LookupTimeout  # noqa: E402
+from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout  # noqa: E402
 from arm_backend.metadata.tvdb import TVDBClient, series_to_result  # noqa: E402
+from tests._services import svc  # noqa: E402
 
 _BASE = "https://api4.thetvdb.com/v4"
 _LOGIN = {"status": "success", "data": {"token": "tok-1"}}
@@ -102,7 +103,7 @@ def test_series_to_result_year_parsing(entry_year, expected):
 async def test_search_series_logs_in_then_searches(http_client):
     login = respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     search = respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(200, json={"data": [_ENTRY]}))
-    client = TVDBClient("key", http_client)
+    client = TVDBClient("key", svc("tvdb", http_client))
     result = await client.search_series("lost")
     assert result.title == "Lost"
     assert login.call_count == 1
@@ -121,7 +122,7 @@ async def test_search_series_relogs_in_once_on_401(http_client):
     search = respx.get(f"{_BASE}/search").mock(
         side_effect=[httpx.Response(401), httpx.Response(200, json={"data": [_ENTRY]})]
     )
-    result = await TVDBClient("key", http_client).search_series("lost")
+    result = await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
     assert result.title == "Lost"
     assert search.calls[1].request.headers["Authorization"] == "Bearer tok-2"
 
@@ -130,8 +131,49 @@ async def test_search_series_relogs_in_once_on_401(http_client):
 async def test_search_series_second_401_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(401))
-    with pytest.raises(LookupError, match="after re-login"):
-        await TVDBClient("key", http_client).search_series("lost")
+    with pytest.raises(LookupError, match="tvdb auth failed after re-login"):
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
+
+
+@respx.mock
+async def test_tvdb_expired_token_relogs_once(http_client):
+    login = respx.post(f"{_BASE}/login").mock(
+        side_effect=[httpx.Response(200, json=_LOGIN), httpx.Response(200, json={"data": {"token": "tok-2"}})]
+    )
+    search = respx.get(f"{_BASE}/search").mock(
+        side_effect=[httpx.Response(401), httpx.Response(200, json={"data": [_ENTRY]})]
+    )
+    result = await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
+    assert result.title == "Lost"
+    assert login.call_count == 2 and search.call_count == 2
+
+
+@respx.mock
+async def test_tvdb_second_401_after_relogin_gives_up(http_client):
+    login2 = respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(401))
+    with pytest.raises(LookupError) as exc:
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
+    assert str(exc.value) == "tvdb auth failed after re-login"
+    assert login2.call_count == 2
+
+
+@respx.mock
+async def test_tvdb_login_503_retried(http_client):
+    login = respx.post(f"{_BASE}/login").mock(side_effect=[httpx.Response(503), httpx.Response(200, json=_LOGIN)])
+    respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(200, json={"data": [_ENTRY]}))
+    result = await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
+    assert result.title == "Lost"
+    assert login.call_count == 2
+
+
+@respx.mock
+async def test_tvdb_non_401_error_after_relogin_propagates(http_client):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/search").mock(side_effect=[httpx.Response(401), httpx.Response(400)])
+    with pytest.raises(LookupError) as exc:
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
+    assert str(exc.value) == "tvdb status=400" and exc.value.status == 400
 
 
 @respx.mock
@@ -139,7 +181,7 @@ async def test_search_series_empty_data_is_a_miss(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(200, json={"data": []}))
     with pytest.raises(LookupError):
-        await TVDBClient("key", http_client).search_series("nothing")
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("nothing")
 
 
 @respx.mock
@@ -148,7 +190,7 @@ async def test_search_candidates_and_limit(http_client):
     respx.get(f"{_BASE}/search").mock(
         return_value=httpx.Response(200, json={"data": [_ENTRY, {**_ENTRY, "name": "Lost 2"}]})
     )
-    results = await TVDBClient("key", http_client).search_candidates("lost", limit=1)
+    results = await TVDBClient("key", svc("tvdb", http_client)).search_candidates("lost", limit=1)
     assert [r.title for r in results] == ["Lost"]
 
 
@@ -158,7 +200,7 @@ async def test_lookup_by_imdb_id_uses_remoteid(http_client):
     respx.get(f"{_BASE}/search/remoteid/tt0411008").mock(
         return_value=httpx.Response(200, json={"data": [{"series": {"id": 73739, "name": "Lost", "year": "2004"}}]})
     )
-    result = await TVDBClient("key", http_client).lookup_by_imdb_id("tt0411008")
+    result = await TVDBClient("key", svc("tvdb", http_client)).lookup_by_imdb_id("tt0411008")
     assert result.payload["tvdb_id"] == "73739" and result.payload["imdb_id"] == "tt0411008"
 
 
@@ -166,10 +208,10 @@ async def test_lookup_by_imdb_id_uses_remoteid(http_client):
 async def test_login_failure_and_timeout(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(401))
     with pytest.raises(LookupError):
-        await TVDBClient("bad", http_client).search_series("lost")
+        await TVDBClient("bad", svc("tvdb", http_client)).search_series("lost")
     respx.post(f"{_BASE}/login").mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(LookupTimeout):
-        await TVDBClient("key", http_client).search_series("lost")
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
 
 
 @respx.mock
@@ -177,7 +219,7 @@ async def test_lookup_by_imdb_id_empty_data_is_a_miss(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search/remoteid/tt1").mock(return_value=httpx.Response(200, json={"data": []}))
     with pytest.raises(LookupError):
-        await TVDBClient("key", http_client).lookup_by_imdb_id("tt1")
+        await TVDBClient("key", svc("tvdb", http_client)).lookup_by_imdb_id("tt1")
 
 
 @respx.mock
@@ -185,16 +227,16 @@ async def test_lookup_by_imdb_id_nameless_series_is_a_miss(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search/remoteid/tt1").mock(return_value=httpx.Response(200, json={"data": [{"series": {}}]}))
     with pytest.raises(LookupError):
-        await TVDBClient("key", http_client).lookup_by_imdb_id("tt1")
+        await TVDBClient("key", svc("tvdb", http_client)).lookup_by_imdb_id("tt1")
 
 
 @respx.mock
 async def test_malformed_login_body_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json={"data": {}}))
     with pytest.raises(LookupError):
-        await TVDBClient("key", http_client).search_series("lost")
+        await TVDBClient("key", svc("tvdb", http_client)).search_series("lost")
     with pytest.raises(LookupError):
-        await TVDBClient("key", http_client).validate_key()
+        await TVDBClient("key", svc("tvdb", http_client)).validate_key()
 
 
 @respx.mock
@@ -219,7 +261,7 @@ async def test_series_details_reads_extended_with_translations(http_client):
             },
         )
     )
-    result = await TVDBClient("k", http_client).series_details("77170")
+    result = await TVDBClient("k", svc("tvdb", http_client)).series_details("77170")
     assert route.calls.last.request.url.params["meta"] == "translations"
     assert "short" not in route.calls.last.request.url.params
     assert (result.title, result.year) == ("Kolchak: The Night Stalker", 1974)
@@ -235,7 +277,7 @@ async def test_series_details_without_imdb_remote_id_skips_it(http_client):
             200, json={"data": {"id": 2, "name": "X", "remoteIds": [{"id": "1", "sourceName": "Other"}]}}
         )
     )
-    result = await TVDBClient("k", http_client).series_details("2")
+    result = await TVDBClient("k", svc("tvdb", http_client)).series_details("2")
     assert result.payload.get("imdb_id") in (None, "")
 
 
@@ -244,7 +286,7 @@ async def test_series_details_malformed_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": []}))
     with pytest.raises(LookupError):
-        await TVDBClient("k", http_client).series_details("1")
+        await TVDBClient("k", svc("tvdb", http_client)).series_details("1")
 
 
 @respx.mock
@@ -252,7 +294,7 @@ async def test_series_details_missing_name_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"id": 1}}))
     with pytest.raises(LookupError):
-        await TVDBClient("k", http_client).series_details("1")
+        await TVDBClient("k", svc("tvdb", http_client)).series_details("1")
 
 
 @respx.mock
@@ -260,7 +302,7 @@ async def test_get_authed_timeout_is_a_lookup_timeout(http_client):
     login = respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(LookupTimeout) as exc:
-        await TVDBClient("k", http_client).search_series("lost")
+        await TVDBClient("k", svc("tvdb", http_client)).search_series("lost")
     assert str(exc.value) == "tvdb timeout"
     assert login.call_count == 1
 
@@ -270,18 +312,18 @@ async def test_get_authed_transport_error_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(side_effect=httpx.ConnectError("refused"))
     with pytest.raises(LookupError) as exc:
-        await TVDBClient("k", http_client).search_series("lost")
+        await TVDBClient("k", svc("tvdb", http_client)).search_series("lost")
     assert not isinstance(exc.value, LookupTimeout)
-    assert str(exc.value).startswith("tvdb transport error: ")
+    assert str(exc.value) == "tvdb transport error: ConnectError"
 
 
 @respx.mock
 async def test_get_authed_404_is_a_miss(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/series/1/extended").mock(return_value=httpx.Response(404))
-    with pytest.raises(LookupError) as exc:
-        await TVDBClient("k", http_client).series_details("1")
-    assert str(exc.value) == "tvdb miss"
+    with pytest.raises(LookupMiss) as exc:
+        await TVDBClient("k", svc("tvdb", http_client)).series_details("1")
+    assert str(exc.value) == "tvdb not found"
 
 
 @respx.mock
@@ -289,7 +331,7 @@ async def test_get_authed_other_status_is_a_lookup_error(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(500))
     with pytest.raises(LookupError) as exc:
-        await TVDBClient("k", http_client).search_series("lost")
+        await TVDBClient("k", svc("tvdb", http_client)).search_series("lost")
     assert str(exc.value) == "tvdb status=500"
 
 
@@ -298,5 +340,5 @@ async def test_get_authed_non_json_200_is_malformed(http_client):
     respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
     respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(200, content=b"<html>nope</html>"))
     with pytest.raises(LookupError) as exc:
-        await TVDBClient("k", http_client).search_series("lost")
-    assert str(exc.value) == "tvdb malformed response"
+        await TVDBClient("k", svc("tvdb", http_client)).search_series("lost")
+    assert str(exc.value) == "tvdb returned a non-JSON response"
