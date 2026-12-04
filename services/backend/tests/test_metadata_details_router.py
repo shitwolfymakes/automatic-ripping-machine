@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from arm_backend.db import get_session  # noqa: E402
 from arm_backend.jwt_utils import issue_access_token  # noqa: E402
+from arm_backend.metadata.base import MetadataResult  # noqa: E402
 from arm_backend.routers import metadata as metadata_router  # noqa: E402
 from arm_common import Config, User  # noqa: E402
 from arm_common.models.user import GUEST_ROLE  # noqa: E402
@@ -182,3 +183,76 @@ def test_details_requires_auth() -> None:
             client.get("/api/metadata/details", params={"provider": "tvmaze", "type": "tv", "id": "1"}).status_code
             == 401
         )
+
+
+@respx.mock
+def test_tvdb_details_with_object_status_is_200_and_status_none() -> None:
+    """TVDB's extended `status` is an object ({"name": "Ended"}); it must
+    neither 500 the candidate nor leak into the music-only status field."""
+    respx.post("https://api4.thetvdb.com/v4/login").mock(
+        return_value=httpx.Response(200, json={"data": {"token": "t"}})
+    )
+    respx.get("https://api4.thetvdb.com/v4/series/77170/extended").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": {
+                    "id": 77170,
+                    "name": "Kolchak: The Night Stalker",
+                    "year": "1974",
+                    "status": {"id": 2, "name": "Ended", "recordType": "series", "keepUpdated": False},
+                }
+            },
+        )
+    )
+    client, auth, _ = _client(tvdb_api_key="k")
+    with client:
+        r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "77170"}, headers=auth)
+    assert r.status_code == 200, r.text
+    [cand] = r.json()["candidates"]
+    assert cand["status"] is None and cand["format"] is None and cand["country"] is None
+
+
+def test_to_candidate_video_leaves_release_fields_none() -> None:
+    result = MetadataResult(
+        title="Heat",
+        year=1995,
+        kind="movie",
+        payload={"id": 949, "status": "Released", "format": "x", "country": "US", "track_count": 3},
+        provider="tmdb",
+    )
+    cand = metadata_router._to_candidate(result)
+    assert (cand.status, cand.format, cand.country, cand.track_count, cand.release_type) == (None,) * 5
+
+
+def test_to_candidate_music_keeps_release_fields() -> None:
+    result = MetadataResult(
+        title="Wish You Were Here",
+        year=1975,
+        kind="music",
+        payload={
+            "id": "mb-2",
+            "release-group": {"primary-type": "Album"},
+            "format": "CD",
+            "country": "GB",
+            "status": "Official",
+            "track-count": 5,
+        },
+        provider="musicbrainz",
+    )
+    cand = metadata_router._to_candidate(result)
+    assert (cand.release_type, cand.format, cand.country, cand.status, cand.track_count) == (
+        "Album",
+        "CD",
+        "GB",
+        "Official",
+        5,
+    )
+
+
+def test_to_candidate_music_without_release_group_or_count() -> None:
+    result = MetadataResult(
+        title="X", year=None, kind="music", payload={"id": "mb-3", "release-group": "junk", "track_count": "5"}
+    )
+    cand = metadata_router._to_candidate(result)
+    assert cand.release_type is None and cand.track_count is None
