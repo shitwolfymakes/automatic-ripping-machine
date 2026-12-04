@@ -286,6 +286,27 @@ describe('DiscReviewActions: Start rip', () => {
 	});
 });
 
+describe('DiscReviewActions: Save identity', () => {
+	const ripped = () =>
+		createJob({ status: 'ripped_awaiting_identify', actions: actionsFor('ripped_awaiting_identify') });
+
+	it('reads "Save identity" with its title on an already ripped disc, and calls onstartrip', async () => {
+		const { onstartrip } = setup({ job: ripped(), canStart: true });
+		expect(maybeBtn('Start rip')).toBeNull();
+		const button = btn('Save identity');
+		expect(button).toHaveAttribute('title', 'Save the identity of this already ripped disc');
+		await fireEvent.click(button);
+		expect(onstartrip).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads "Saving..." and is disabled while saving', async () => {
+		const { actions } = setup({ job: ripped(), canStart: true });
+		actions.starting = true;
+		await tick();
+		expect(btn('Saving...')).toBeDisabled();
+	});
+});
+
 describe('DiscReviewActions: a non-admin', () => {
 	it('sees none of the admin buttons', async () => {
 		await setRole('viewer');

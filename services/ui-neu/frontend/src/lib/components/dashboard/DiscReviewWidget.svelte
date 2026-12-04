@@ -9,6 +9,7 @@
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
+	import { isAwaitingIdentity, isRipped } from '$lib/jobs/status-groups';
 	import { identitySuggestionOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
 	import { appliedSessionName, reviewSourceRow, reviewStatusLabel } from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
@@ -74,18 +75,20 @@
 	let isMusic = $derived(job?.disc_type === 'cd');
 	let isData = $derived(job?.disc_type === 'data');
 	let isVideo = $derived(!isMusic && !isData);
+	let status = $derived(reviewData.detail?.job?.status ?? job?.status ?? '');
 	// "Start rip" (save + start) stays available through the whole review phase —
 	// including after a metadata Save has identified the disc — so saving never
-	// removes the way to start the rip. Cancel still abandons.
+	// removes the way to start the rip. On a disc that already ripped the same
+	// button only saves the identity. Cancel still abandons.
 	let canStart = $derived(
-		['awaiting_user_id', 'awaiting_review', 'ripped_awaiting_identify', 'identified'].includes(
-			reviewData.detail?.job?.status ?? job?.status ?? ''
-		)
+		['awaiting_user_id', 'awaiting_review', 'ripped_awaiting_identify', 'identified'].includes(status)
 	);
+	// The rip is done but identification never landed.
+	let rippedNeedsIdentity = $derived(isRipped(status) && isAwaitingIdentity(status));
 	// Post-rip phase: the disc already ripped and is awaiting a transcode session.
 	// The card comes back so the operator can apply a session (which starts the
 	// transcode) and fix metadata. No countdown, and "Apply session" is primary.
-	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(reviewData.detail?.job?.status ?? job?.status ?? ''));
+	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status));
 
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
 	// `job` prop, so the poster/title update immediately without a full dashboard
@@ -114,7 +117,8 @@
 			previouslyRipped: !!previousId,
 			suggestion: !!suggestion,
 			reviewGate: isReviewGate,
-			postRip: isPostRip
+			postRip: isPostRip,
+			rippedNeedsIdentity
 		})
 	);
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
