@@ -2011,7 +2011,7 @@ async def test_pipeline_scans_with_the_default_timeout_when_the_config_is_unreac
 
     await asyncio.wait_for(controller.handle_manual_trigger(None), timeout=2.0)
 
-    assert seen == [300]
+    assert seen == [1200]
 
 
 def _rip_started_records(caplog) -> list[logging.LogRecord]:
