@@ -347,7 +347,7 @@ describe('Layout Auto-Start toggle', () => {
 		expect(screen.queryByRole('switch')).not.toBeInTheDocument();
 	});
 
-	it('pauses ripping and labels the switch Hold for Review', async () => {
+	it('pauses ripping and labels the switch Hold for review', async () => {
 		renderLayout();
 		const toggle = screen.getByRole('switch');
 		expect(toggle).toHaveAttribute('aria-checked', 'true');
@@ -355,7 +355,7 @@ describe('Layout Auto-Start toggle', () => {
 		await fireEvent.click(toggle);
 		expect(setRippingEnabled).toHaveBeenCalledWith(false);
 		await waitFor(() => expect(toggle).toHaveAttribute('aria-checked', 'false'));
-		expect(toggle).toHaveTextContent('Hold for Review');
+		expect(toggle).toHaveTextContent('Hold for review');
 		expect(toggle).not.toBeDisabled();
 	});
 

@@ -100,10 +100,10 @@ describe('HeaderActions auto-start toggle', () => {
 		expect(autoStart()).toHaveAttribute('aria-checked', 'true');
 	});
 
-	it('reads Hold for Review when paused with Review first on', () => {
+	it('reads Hold for review when paused with Review first on', () => {
 		setDash({ ripping_enabled: false, hold_for_review: true });
 		render();
-		expect(autoStart()).toHaveTextContent('Hold for Review');
+		expect(autoStart()).toHaveTextContent('Hold for review');
 		expect(autoStart()).toHaveAttribute('aria-checked', 'false');
 	});
 
@@ -133,7 +133,7 @@ describe('HeaderActions auto-start toggle', () => {
 		await waitFor(() => expect(autoStart()).not.toBeDisabled());
 		expect(dashState().ripping_enabled).toBe(false);
 		expect(dashState().hold_for_review).toBe(true);
-		expect(autoStart()).toHaveTextContent('Hold for Review');
+		expect(autoStart()).toHaveTextContent('Hold for review');
 	});
 
 	it('shows the ripping state from the reply to the change', async () => {
