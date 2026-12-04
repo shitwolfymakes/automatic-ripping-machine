@@ -8,6 +8,7 @@
 	import { formatElapsed } from '$lib/utils/format';
 	import { pathBasename } from '$lib/utils/path';
 	import { transcodeTaskNote } from '$lib/transcode/task-note';
+	import { canRetryTask, canStopTask } from '$lib/transcode/task-actions';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
 
@@ -22,9 +23,8 @@
 
 	const sourceFile = $derived(pathBasename(job.output_path));
 	const note = $derived(transcodeTaskNote(job));
-	// Running: in progress, or queued with its transcoder spawned (its pool set).
-	const stoppable = $derived(job.status === 'in_progress' || (job.status === 'queued' && job.pool != null));
-	const retryable = $derived(job.status === 'failed' || job.status === 'cancelled');
+	const stoppable = $derived(canStopTask(job));
+	const retryable = $derived(canRetryTask(job));
 </script>
 
 <div
