@@ -200,10 +200,11 @@ class JobMetadata(BaseModel):
     # Set on an automatic-match miss: what the dispatcher tried and how each
     # attempt ended (arm_backend.metadata.dispatcher.last_attempts).
     identify_attempts: list[dict[str, Any]] | None = None
-    # A CD named with a default artist or album: which numbered album folder
-    # its first apply claimed (0 = the plain folder, n = "<folder> (n)"), so
-    # its later sessions and retries land in the same one.
-    default_album_index: int | None = None
+    # A CD named with a default artist or album: for each album folder it was
+    # applied under, the numbered one it claimed (0 = the plain folder,
+    # n = "<folder> (n)"), so later sessions and retries for that folder land
+    # in the same one and a renamed folder is numbered afresh.
+    default_album_indexes: dict[str, int] = Field(default_factory=dict)
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 

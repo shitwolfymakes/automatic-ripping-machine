@@ -3024,9 +3024,11 @@ export type JobMetadata = {
         [key: string]: unknown;
     }> | null;
     /**
-     * Default Album Index
+     * Default Album Indexes
      */
-    default_album_index?: number | null;
+    default_album_indexes?: {
+        [key: string]: number;
+    };
     /**
      * Provider Raw
      */

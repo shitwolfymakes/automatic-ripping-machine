@@ -517,10 +517,8 @@ def _numbered_dir(folder: str, index: int) -> str:
     return folder if index == 0 else f"{folder} ({index})"
 
 
-async def _album_dir_taken(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> bool:
-    """Is the folder on disk, or holding a live task of another job?"""
-    if (media_root / folder).exists():
-        return True
+async def _held_by_another_job(db: AsyncSession, job_id: str, folder: str) -> bool:
+    """Does a live task of another job write into the folder?"""
     stmt = (
         select(TranscodeTask.id, TranscodeTask.session_application_id)
         .where(col(TranscodeTask.output_path).startswith(f"{folder}/", autoescape=True))
@@ -531,11 +529,25 @@ async def _album_dir_taken(db: AsyncSession, job_id: str, folder: str, media_roo
     return any(owners.get(application_id) != job_id for application_id in application_ids)
 
 
-async def _free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
+def _make_album_dir(media_root: Path, folder: str) -> bool:
+    """Create the folder; False when it is already on disk. The mkdir is the
+    claim: of two fan-outs racing for one name, only one creates it."""
+    path = media_root / folder
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        path.mkdir()
+    except FileExistsError:
+        return False
+    return True
+
+
+async def _claim_free_album_index(db: AsyncSession, job_id: str, folder: str, media_root: Path) -> int:
     index = 0
-    while await _album_dir_taken(db, job_id, _numbered_dir(folder, index), media_root):
+    while True:
+        numbered = _numbered_dir(folder, index)
+        if not await _held_by_another_job(db, job_id, numbered) and _make_album_dir(media_root, numbered):
+            return index
         index += 1
-    return index
 
 
 async def claim_default_album_dir(
@@ -545,16 +557,19 @@ async def claim_default_album_dir(
     uses_default_music_identity) so it never merges into another album:
     "Unknown Album", then "Unknown Album (1)", "(2)"... The folder is taken
     when it exists under the media root or another job's live task writes
-    into it. The index is stored on the job (default_album_index) the first
-    time, so its later sessions and retries reuse it. Outputs that span
-    several folders are left as they are."""
+    into it; a free one is claimed by creating it, so two CDs applied at
+    once never pick the same one. The index is stored on the job per album
+    folder (default_album_indexes) the first time, so later sessions and
+    retries for that folder reuse it, and a folder renamed by an edit is
+    numbered afresh. Outputs that span several folders are left as they are."""
     folder = _shared_parent(resolved)
     if folder is None:
         return resolved
-    index = JobMetadata.model_validate(job.metadata_json or {}).default_album_index
+    indexes = JobMetadata.model_validate(job.metadata_json or {}).default_album_indexes
+    index = indexes.get(folder)
     if index is None:
-        index = await _free_album_index(db, job.id, folder, media_root)
-        job.metadata_json = {**(job.metadata_json or {}), "default_album_index": index}
+        index = await _claim_free_album_index(db, job.id, folder, media_root)
+        job.metadata_json = {**(job.metadata_json or {}), "default_album_indexes": {**indexes, folder: index}}
     claimed = _numbered_dir(folder, index)
     return [r._replace(output_path=claimed + r.output_path[len(folder) :]) for r in resolved]
 
