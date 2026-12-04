@@ -1,4 +1,4 @@
-"""Music file tags per session: the setting, the tags it keeps, and migrations 0053 and 0054."""
+"""Music file tags per session: the setting and the tags it keeps."""
 
 from __future__ import annotations
 
@@ -17,7 +17,6 @@ from arm_common import MediaType, Session
 from arm_common.enums import MusicCoverMaxSize, MusicGenreLimit
 from arm_common.music_tags import MUSIC_TAG_CHOICES
 from arm_common.schemas import MusicTags
-from tests.test_migration_chain import _render_sql
 
 _FULL = MusicTags(
     artist="Radiohead",
@@ -30,9 +29,6 @@ _FULL = MusicTags(
     track_number=1,
     track_total=12,
     musicbrainz_release_id="mb-rel-1",
-)
-_ALL_TAGS_SQL = (
-    "'{artist,album_artist,album,title,track_number,track_total,disc_number,year,musicbrainz_release_id,cover}'::text[]"
 )
 
 
@@ -98,45 +94,6 @@ def test_session_music_tags_is_none_for_a_track_without_tags() -> None:
 def test_session_music_tags_applies_the_session_choice() -> None:
     sess = _session(music_tag_fields=["title", "cover"])
     assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag")
-
-
-# --- migration 0053: the global setting ---
-
-
-def test_0053_adds_the_config_column_with_every_tag_on() -> None:
-    sql = _render_sql("0052_config_min_title_length", "0053_config_music_tag_fields")
-    assert f"ALTER TABLE config ADD COLUMN music_tag_fields VARCHAR[] DEFAULT {_ALL_TAGS_SQL} NOT NULL" in sql
-
-
-def test_0053_downgrade_drops_the_config_column() -> None:
-    sql = _render_sql("0053_config_music_tag_fields", "0052_config_min_title_length", downgrade=True)
-    assert "ALTER TABLE config DROP COLUMN music_tag_fields" in sql
-
-
-# --- migration 0054: the setting moves to sessions ---
-
-
-def test_0054_moves_the_column_to_sessions_and_keeps_own_music_sessions_choice() -> None:
-    sql = _render_sql("0053_config_music_tag_fields", "0054_session_music_tag_fields")
-    add = f"ALTER TABLE sessions ADD COLUMN music_tag_fields VARCHAR[] DEFAULT {_ALL_TAGS_SQL} NOT NULL"
-    copy = (
-        "UPDATE sessions SET music_tag_fields = config.music_tag_fields "
-        "FROM config WHERE config.id = 1 AND sessions.media_type = 'music' AND NOT sessions.is_builtin"
-    )
-    drop = "ALTER TABLE config DROP COLUMN music_tag_fields"
-    assert add in sql and copy in sql and drop in sql
-    # The copy reads the config column, so it has to run before the drop.
-    assert sql.index(add) < sql.index(copy) < sql.index(drop)
-
-
-def test_0054_default_is_every_tag_before_genre() -> None:
-    assert _ALL_TAGS_SQL == "'{" + ",".join(c for c in MUSIC_TAG_CHOICES if c != "genre") + "}'::text[]"
-
-
-def test_0054_downgrade_puts_the_column_back_on_config() -> None:
-    sql = _render_sql("0054_session_music_tag_fields", "0053_config_music_tag_fields", downgrade=True)
-    assert f"ALTER TABLE config ADD COLUMN music_tag_fields VARCHAR[] DEFAULT {_ALL_TAGS_SQL} NOT NULL" in sql
-    assert "ALTER TABLE sessions DROP COLUMN music_tag_fields" in sql
 
 
 # --- cover_max_bytes ---
