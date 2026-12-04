@@ -17,7 +17,7 @@
 </script>
 
 {#snippet labelText()}
-	<span class="track-progress-label">{label}</span>
+	<strong>{label}</strong>
 {/snippet}
 
 <tr data-testid={testId}>
@@ -32,9 +32,3 @@
 		{/if}
 	</td>
 </tr>
-
-<style>
-	.track-progress-label {
-		font-weight: 600;
-	}
-</style>
