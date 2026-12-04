@@ -91,11 +91,11 @@ function healthSection(health: SystemDiagnosticsResponse): string[] {
 	return ['### Health', ...lines, ''];
 }
 
-/** The commit the backend was built from as shown: a full hash shortened to 12 characters, a short one (with any
- * dirty marker) as given; null when the build recorded none. */
+/** The commit the backend was built from as shown: a full hash (SHA-1 or SHA-256) shortened to 12 characters, a
+ * short one (with any dirty marker) as given; null when the build recorded none. */
 export function shortCommit(commit: string | null | undefined): string | null {
 	if (!commit) return null;
-	return /^[0-9a-f]{40}$/.test(commit) ? commit.slice(0, 12) : commit;
+	return /^([0-9a-f]{40}|[0-9a-f]{64})$/.test(commit) ? commit.slice(0, 12) : commit;
 }
 
 /** The running version with the commit the backend was built from; the version alone when the build recorded none. */
