@@ -79,7 +79,12 @@
 	let isMusic = $derived(job?.disc_type === 'cd');
 	let isData = $derived(job?.disc_type === 'data');
 	let isVideo = $derived(!isMusic && !isData);
-	let status = $derived(reviewData.detail?.job?.status ?? job?.status ?? '');
+	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
+	// `job` prop, so the poster/title update immediately without a full dashboard
+	// refresh. Falls back to the prop before the first detail load. Only read
+	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
+	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
+	let status = $derived(displayJob.status);
 	// The rip is done but identification never landed: the ripped placeholder,
 	// or a ripped (or partial) job still flagged unidentified.
 	let rippedNeedsIdentity = $derived.by(() => {
@@ -99,11 +104,6 @@
 	// "Apply session" is primary.
 	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
 
-	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
-	// `job` prop, so the poster/title update immediately without a full dashboard
-	// refresh. Falls back to the prop before the first detail load. Only read
-	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
-	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
 	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
