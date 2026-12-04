@@ -46,6 +46,9 @@ class FakeHttp:
     def backing_off(self) -> bool:
         return self._backing_off
 
+    def backing_off_detail(self) -> str:
+        return "svc backing off, next try in 5 s"
+
 
 class FakeProvider:
     """In-memory EpisodeListProvider: canned seasons, records every call."""
@@ -614,12 +617,12 @@ async def test_backoff_after_good_run_keeps_applied_episodes() -> None:
     provider.calls.clear()
     [outcome], _ = await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
-    assert (outcome.claims.status, outcome.claims.detail) == ("error", "backing off")
+    assert (outcome.claims.status, outcome.claims.detail) == ("error", "svc backing off, next try in 5 s")
     assert outcome.claims.inputs == good_inputs
     assert provider.network_calls() == []
     stored = claims_of(job).sources["episodes_tmdb"]
     assert stored.status == "ok"
-    assert stored.extra["last_error"]["detail"] == "backing off"
+    assert stored.extra["last_error"]["detail"] == "svc backing off, next try in 5 s"
     assert [_tracks(db, job)[r].episode_number for r in "0123"] == [3, 4, 5, 6]
 
 
@@ -673,7 +676,7 @@ async def test_backoff_with_a_new_season_does_not_keep_the_old_season() -> None:
 
     assert outcome.claims.inputs["season"] == 2
     stored = claims_of(job).sources["episodes_tmdb"]
-    assert (stored.status, stored.detail) == ("error", "backing off")
+    assert (stored.status, stored.detail) == ("error", "svc backing off, next try in 5 s")
     assert all(t.episode_number is None for t in _tracks(db, job).values())
 
 
@@ -830,7 +833,7 @@ async def test_skipped_reasons() -> None:
 
     assert [(o.source_id, o.claims.status, o.claims.detail) for o in outcomes] == [
         ("episodes_tmdb", "skipped", "no TMDb key"),
-        ("episodes_tvmaze", "error", "backing off"),
+        ("episodes_tvmaze", "error", "svc backing off, next try in 5 s"),
         ("episodes_tvdb", "miss", "show not found"),
     ]
     assert no_key.network_calls() == []

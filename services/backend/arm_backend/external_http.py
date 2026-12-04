@@ -86,13 +86,32 @@ RETRY_PAUSES_S = (0.5, 1.0, 2.0)
 MAX_SENDS = len(RETRY_PAUSES_S) + 1
 JITTER = 0.2
 MIN_ATTEMPT_S = 0.5
-_BACKOFF_AFTER = 3
-_BACKOFF_S = 600.0
+BACKOFF_AFTER = 3
+BACKOFF_FIRST_S = 5.0
+BACKOFF_MAX_S = 60.0
+
+
+def next_skip(current_skip_s: float | None) -> float:
+    """The next skip length: the first one, then doubling up to the ceiling."""
+    if current_skip_s is None:
+        return BACKOFF_FIRST_S
+    return min(current_skip_s * 2, BACKOFF_MAX_S)
+
+
+def admission(skip_until: float | None, probing: bool, now: float) -> str:
+    """Whether a call may go out: "send" (healthy), "probe" (the skip is over,
+    this call is the single probe) or "refuse" (still skipping, or the probe
+    is already out)."""
+    if skip_until is None:
+        return "send"
+    if now < skip_until or probing:
+        return "refuse"
+    return "probe"
 
 
 class ExternalHttp:
     """Per-service async HTTP handler: rate limit, opt-in TTL cache,
-    deadline-bounded retries, status-code error mapping, and consecutive-error backoff.
+    deadline-bounded retries, status-code error mapping, and short exponential provider backoff.
 
     An `asyncio.Lock` guards the rate-limit spacing wait and cache access only;
     the request itself runs outside it.
@@ -115,17 +134,23 @@ class ExternalHttp:
         self._lock = asyncio.Lock()
         self._last_request_at: float | None = None
         self._cache: dict[str, tuple[float, Any]] = {}
-        self._consecutive_errors = 0
-        self._backing_off_since: float | None = None
+        self._streak = 0
+        self._skip_until: float | None = None
+        self._skip_s = 0.0
+        self._down_since: float | None = None
+        self._probing = False
 
     def retry_in(self) -> float:
-        """Seconds until a paused handler sends again; 0.0 when not paused."""
-        if self._backing_off_since is None:
+        """Seconds until the next probe; 0.0 when not backing off. No side effects."""
+        if self._skip_until is None:
             return 0.0
-        return max(0.0, self._backing_off_since + _BACKOFF_S - self._clock())
+        return max(0.0, self._skip_until - self._clock())
 
     def backing_off(self) -> bool:
         return self.retry_in() > 0
+
+    def backing_off_detail(self) -> str:
+        return _backing_off_message(self._policy.name, self.retry_in())
 
     async def get_json(
         self,
@@ -159,36 +184,38 @@ class ExternalHttp:
         return await self._execute("POST", url, json=json, headers=headers)
 
     async def _execute(self, method: str, url: str, **kwargs: Any) -> Any:
-        self._clear_expired_backoff()
-        wait = self.retry_in()
-        if wait > 0:
-            raise LookupBackingOff(
-                f"{self._policy.name} backing off, next try in {int(wait)} s",
-                retry_in=wait,
-            )
-        # One call-level outcome for the error streak, however many sends the
+        probe = self._admit()
+        # One call-level outcome for the failure streak, however many sends the
         # retries took. A cancellation is not an outcome and counts nothing.
         try:
-            body = await self._send_with_retries(method, url, **kwargs)
+            body = await self._send_with_retries(method, url, max_sends=1 if probe else MAX_SENDS, **kwargs)
         except LookupMiss:
-            self._record_success()
+            self._record_healthy()
             raise
         except _BudgetSpent:
             # The caller's deadline ran out, not the provider's fault: no outcome.
             raise
         except LookupError:
-            self._record_error()
+            self._record_failure(probe)
             raise
-        self._record_success()
-        return body
+        else:
+            self._record_healthy()
+            return body
+        finally:
+            if probe:
+                self._probing = False
 
-    def _clear_expired_backoff(self) -> None:
-        # Once the pause has elapsed the next request starts from a clean
-        # slate: the error streak resets too, so one new error does not trip
-        # the pause again.
-        if self._backing_off_since is not None and self.retry_in() == 0:
-            self._backing_off_since = None
-            self._consecutive_errors = 0
+    def _admit(self) -> bool:
+        """Raise `LookupBackingOff` for a refused call; True when this call is the probe."""
+        verdict = admission(self._skip_until, self._probing, self._clock())
+        if verdict == "refuse":
+            # While the probe is out its outcome is unknown: hint the next skip.
+            wait = self.retry_in() or self._skip_s
+            logger.debug("provider=%s call refused next_probe_in=%.1f", self._policy.name, wait)
+            raise LookupBackingOff(_backing_off_message(self._policy.name, wait), retry_in=wait)
+        if verdict == "probe":
+            self._probing = True
+        return verdict == "probe"
 
     async def _wait_for_rate_limit(self) -> None:
         async with self._lock:
@@ -209,7 +236,7 @@ class ExternalHttp:
             raise _BudgetSpent(f"{self._policy.name} no time left")
         return left
 
-    async def _send_with_retries(self, method: str, url: str, **kwargs: Any) -> Any:
+    async def _send_with_retries(self, method: str, url: str, *, max_sends: int = MAX_SENDS, **kwargs: Any) -> Any:
         deadline = self._call_deadline()
         attempt = 0
         while True:
@@ -220,7 +247,7 @@ class ExternalHttp:
             response, failure = await self._send_once(method, url, timeout=min(self._policy.timeout_s, left), **kwargs)
             if failure is None:
                 return self._parse_response(response)
-            if attempt == MAX_SENDS:
+            if attempt == max_sends:
                 raise failure
             pause = self._retry_pause(response, attempt)
             if not self._fits(pause, deadline):
@@ -301,15 +328,28 @@ class ExternalHttp:
         except ValueError as e:
             raise LookupError(f"{name} returned a non-JSON response") from e
 
-    def _record_error(self) -> None:
-        self._consecutive_errors += 1
-        if self._consecutive_errors >= _BACKOFF_AFTER and self._backing_off_since is None:
-            self._backing_off_since = self._clock()
-            logger.warning("backing_off service=%s consecutive_errors=%d", self._policy.name, self._consecutive_errors)
+    def _record_failure(self, probe: bool) -> None:
+        self._streak += 1
+        # A call that was already in flight when another tripped the backoff
+        # finishes on its own; only a probe moves the skip on.
+        if self._streak < BACKOFF_AFTER or (self._skip_until is not None and not probe):
+            return
+        now = self._clock()
+        self._skip_s = next_skip(self._skip_s or None)
+        self._skip_until = now + self._skip_s
+        if self._down_since is None:
+            self._down_since = now
+        logger.warning(
+            "provider=%s backing off streak=%d next_probe_in=%g", self._policy.name, self._streak, self._skip_s
+        )
 
-    def _record_success(self) -> None:
-        self._consecutive_errors = 0
-        self._backing_off_since = None
+    def _record_healthy(self) -> None:
+        if self._down_since is not None:
+            logger.info("provider=%s recovered after %.0f s", self._policy.name, self._clock() - self._down_since)
+        self._streak = 0
+        self._skip_until = None
+        self._skip_s = 0.0
+        self._down_since = None
 
     @staticmethod
     def _make_cache_key(url: str, params: dict[str, Any] | None) -> str:
@@ -357,6 +397,10 @@ def _retry_after(response: httpx.Response | None) -> float | None:
     except ValueError:
         return None
     return value if math.isfinite(value) and value > 0 else None
+
+
+def _backing_off_message(name: str, wait: float) -> str:
+    return f"{name} backing off, next try in {math.ceil(wait)} s"
 
 
 def _failure_label(failure: LookupError) -> str:

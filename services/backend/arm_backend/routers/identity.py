@@ -357,7 +357,7 @@ async def _browse_show_id(provider: EpisodeListProvider, cfg: Config, job: Job, 
     if reason is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"{source}: {reason}")
     if provider.http.backing_off():
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=f"{source}: backing off")
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=provider.http.backing_off_detail())
 
     ids = current_ids(job)
     if ids.tmdb_kind == "movie":

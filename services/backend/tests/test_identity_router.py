@@ -51,6 +51,9 @@ class FakeHttp:
     def backing_off(self) -> bool:
         return self._backing_off
 
+    def backing_off_detail(self) -> str:
+        return "svc backing off, next try in 5 s"
+
 
 class FakeProvider:
     """In-memory `EpisodeListProvider` (mirrors test_stage_runner.py's)."""
@@ -958,6 +961,7 @@ def test_episodes_browse_backing_off_503(signing_key: bytes) -> None:
             headers=_auth(admin_token),
         )
     assert r.status_code == 503
+    assert r.json()["detail"] == "svc backing off, next try in 5 s"
 
 
 def test_episodes_browse_season_miss_404(signing_key: bytes) -> None:

@@ -14,11 +14,16 @@ from arm_backend.external_http import (
     LookupError,
     LookupMiss,
     LookupTimeout,
+    BACKOFF_AFTER,
+    BACKOFF_FIRST_S,
+    BACKOFF_MAX_S,
     JITTER,
     MIN_ATTEMPT_S,
     RETRY_PAUSES_S,
     ServicePolicy,
+    admission,
     call_deadline,
+    next_skip,
     time_left,
 )
 
@@ -113,41 +118,6 @@ async def test_404_is_miss_and_5xx_is_error(http_client) -> None:
         await s.get_json(URL + "/missing")
     with pytest.raises(LookupError):
         await s.get_json(URL + "/broken")
-
-
-@respx.mock
-async def test_backoff_after_three_errors(http_client) -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(500))
-    c = Clock()
-    s = make(http_client, c)
-    for _ in range(3):
-        with pytest.raises(LookupError):
-            await s.get_json(URL)
-    assert s.backing_off()
-    with pytest.raises(LookupBackingOff, match="svc backing off, next try in 600 s") as exc:
-        await s.get_json(URL)
-    assert exc.value.retry_in == 600
-    assert route.call_count == 12
-    c.t += 601
-    # Reading the state is side-effect free and reports the pause as over.
-    assert not s.backing_off()
-    assert s.retry_in() == 0.0
-    assert s._backing_off_since is not None
-
-
-@respx.mock
-async def test_request_after_pause_starts_a_clean_streak(http_client) -> None:
-    route = respx.get(URL).mock(return_value=httpx.Response(500))
-    c = Clock()
-    s = make(http_client, c)
-    for _ in range(3):
-        with pytest.raises(LookupError):
-            await s.get_json(URL)
-    c.t += 601
-    with pytest.raises(LookupError, match="status=500"):
-        await s.get_json(URL)  # clears the expired pause, then fails once
-    assert not s.backing_off()
-    assert route.call_count == 16
 
 
 @respx.mock
@@ -552,14 +522,14 @@ async def test_cancel_mid_pause_releases_lock_and_counts_nothing(http_client) ->
         await asyncio.Event().wait()
 
     s = quiet(http_client, c)
-    s._consecutive_errors = 2
+    s._streak = 2
     s._sleep = never
     task = asyncio.ensure_future(s.get_json(URL))
     await pausing.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
     s._sleep = c.sleep
     assert await s.get_json(URL) == 1
     assert not s.backing_off()
@@ -584,7 +554,7 @@ async def test_cancel_during_rate_limit_wait_releases_lock(http_client) -> None:
     with pytest.raises(asyncio.CancelledError):
         await task
     assert not s._lock.locked()
-    assert s._consecutive_errors == 0
+    assert s._streak == 0
 
 
 @respx.mock
@@ -594,7 +564,7 @@ async def test_retried_call_counts_once_toward_the_error_streak(http_client) -> 
     for _ in range(2):
         with pytest.raises(LookupError):
             await s.get_json(URL)
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
     assert not s.backing_off()
 
 
@@ -616,13 +586,13 @@ async def test_each_retry_logged_without_params(http_client, caplog) -> None:
 async def test_spent_deadline_records_no_outcome_and_skips_the_rate_limit(http_client) -> None:
     c = Clock()
     s = make(http_client, c)
-    s._consecutive_errors = 2
+    s._streak = 2
     s._last_request_at = 5.0
     with call_deadline(1.0, c.now):
         c.t += 2.0
         with pytest.raises(LookupTimeout, match="no time left"):
             await s.get_json(URL)
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
     assert s._last_request_at == 5.0
     assert c.slept == []
 
@@ -633,10 +603,10 @@ async def test_deadline_spent_during_rate_limit_wait_records_no_outcome(http_cli
     c = Clock()
     s = make(http_client, c, min_interval_s=5.0)
     await s.get_json(URL)
-    s._consecutive_errors = 2
+    s._streak = 2
     with call_deadline(1.0, c.now), pytest.raises(LookupTimeout, match="no time left"):
         await s.get_json(URL)  # the 5 s spacing wait outlasts the 1 s budget
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
 
 
 @respx.mock
@@ -644,21 +614,21 @@ async def test_timeout_capped_by_the_deadline_records_no_outcome(http_client) ->
     route = respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
     c = Clock()
     s = quiet(http_client, c)
-    s._consecutive_errors = 2
+    s._streak = 2
     with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
         await s.get_json(URL)
     assert route.call_count == 1
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
 
 
 @respx.mock
 async def test_full_window_timeout_counts_toward_the_streak(http_client) -> None:
     respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
     s = quiet(http_client, Clock())
-    s._consecutive_errors = 1
+    s._streak = 1
     with pytest.raises(LookupTimeout):
         await s.get_json(URL)
-    assert s._consecutive_errors == 2
+    assert s._streak == 2
 
 
 @respx.mock
@@ -670,3 +640,283 @@ async def test_decoding_error_is_sent_once_and_not_retried(http_client) -> None:
     assert exc.value.status is None
     assert route.call_count == 1
     assert c.slept == []
+
+
+# --- short exponential provider backoff ---------------------------------------
+
+
+async def trip(s: ExternalHttp) -> None:
+    for _ in range(BACKOFF_AFTER):
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+
+
+@respx.mock
+async def test_three_failed_calls_start_a_5s_skip(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(503))
+    s = quiet(http_client, Clock())
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+    assert not s.backing_off()
+    with pytest.raises(LookupError):
+        await s.get_json(URL)
+    assert s.backing_off()
+    assert s.retry_in() == 5.0
+    assert route.call_count == 12
+
+
+@respx.mock
+async def test_timeouts_and_bad_bodies_count_as_failures(http_client) -> None:
+    respx.get(URL + "/slow").mock(side_effect=httpx.ReadTimeout("slow"))
+    respx.get(URL + "/html").mock(return_value=httpx.Response(200, text="<html>"))
+    s = quiet(http_client, Clock())
+    with pytest.raises(LookupError):
+        await s.get_json(URL + "/slow")
+    with pytest.raises(LookupError):
+        await s.get_json(URL + "/html")
+    assert not s.backing_off()
+    with pytest.raises(LookupError):
+        await s.get_json(URL + "/slow")
+    assert s.backing_off()
+
+
+@respx.mock
+async def test_miss_resets_streak_and_ends_backoff(http_client) -> None:
+    respx.get(URL + "/err").mock(return_value=httpx.Response(500))
+    respx.get(URL + "/miss").mock(return_value=httpx.Response(404))
+    c = Clock()
+    s = quiet(http_client, c)
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            await s.get_json(URL + "/err")
+    with pytest.raises(LookupMiss):
+        await s.get_json(URL + "/miss")
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            await s.get_json(URL + "/err")
+    assert not s.backing_off()  # the miss reset the streak
+    with pytest.raises(LookupError):
+        await s.get_json(URL + "/err")
+    assert s.backing_off()
+    c.t += 5.0
+    with pytest.raises(LookupMiss):
+        await s.get_json(URL + "/miss")  # the probe gets a miss: healthy
+    assert s._skip_until is None
+    assert s._streak == 0
+
+
+@respx.mock
+async def test_skipped_call_raises_backing_off_without_sending(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    sent = route.call_count
+    c.t += 1.5
+    with pytest.raises(LookupBackingOff, match="svc backing off, next try in 4 s") as exc:
+        await s.get_json(URL)
+    assert exc.value.retry_in == 3.5
+    with pytest.raises(LookupBackingOff, match="backing off"):
+        await s.post_json(URL, json={})
+    assert route.call_count == sent
+    assert s.backing_off_detail() == "svc backing off, next try in 4 s"
+
+
+@respx.mock
+async def test_probe_is_one_send_without_retries(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    sent = route.call_count
+    c.t += 5.0
+    assert not s.backing_off()
+    with pytest.raises(LookupError, match="status=503"):
+        await s.get_json(URL)
+    assert route.call_count == sent + 1
+    assert s.retry_in() == 10.0
+    assert not s._probing
+
+
+@respx.mock
+async def test_skip_doubles_to_60_ceiling(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    skips = [s.retry_in()]
+    for _ in range(5):
+        c.t += s.retry_in()
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+        skips.append(s.retry_in())
+    assert skips == [5.0, 10.0, 20.0, 40.0, BACKOFF_MAX_S, BACKOFF_MAX_S]
+
+
+@respx.mock
+async def test_successful_probe_resets_at_once(http_client) -> None:
+    route = respx.get(URL).mock(
+        side_effect=[httpx.Response(503)] * 12 + [httpx.Response(200, json=1)] + [httpx.Response(503)] * 4
+    )
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    c.t += 5.0
+    assert await s.get_json(URL) == 1
+    assert not s.backing_off()
+    assert s._streak == 0
+    with pytest.raises(LookupError):
+        await s.get_json(URL)
+    assert route.call_count == 17  # the next call got its full four sends
+    assert not s.backing_off()
+
+
+@respx.mock
+async def test_only_one_probe_when_several_callers_arrive(http_client) -> None:
+    release = asyncio.Event()
+    entered = asyncio.Event()
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    c.t += 5.0
+    sends = 0
+    real = s._send_once
+
+    async def slow_send(*a, **kw):
+        nonlocal sends
+        sends += 1
+        entered.set()
+        await release.wait()
+        return await real(*a, **kw)
+
+    s._send_once = slow_send
+    probe = asyncio.ensure_future(s.get_json(URL))
+    await entered.wait()
+    for _ in range(2):
+        with pytest.raises(LookupBackingOff) as exc:
+            await s.get_json(URL)
+        assert exc.value.retry_in == 5.0  # outcome unknown: the skip a failed probe would start from
+    release.set()
+    with pytest.raises(LookupError, match="status=503"):
+        await probe
+    assert sends == 1
+    assert s.retry_in() == 10.0
+
+
+@respx.mock
+async def test_in_flight_call_failure_does_not_double_the_skip(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    s = quiet(http_client, Clock())
+    await trip(s)
+    # A call admitted before the trip fails afterwards: it only adds to the streak.
+    s._record_failure(False)
+    assert s.retry_in() == 5.0
+    assert s._streak == 4
+
+
+@respx.mock
+async def test_probe_that_spends_its_budget_records_nothing_and_frees_the_slot(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    c = Clock()
+    s = quiet(http_client, c)
+    s._streak = BACKOFF_AFTER
+    s._skip_until = c.t - 1
+    s._skip_s = 5.0
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout):
+        await s.get_json(URL)
+    assert route.call_count == 1
+    assert not s._probing
+    assert (s._streak, s._skip_s) == (BACKOFF_AFTER, 5.0)
+    respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    assert await s.get_json(URL) == 1  # the next caller probes
+    assert not s.backing_off()
+
+
+@respx.mock
+async def test_cancelled_probe_records_nothing_and_frees_the_slot(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    c = Clock()
+    s = make(http_client, c)
+    s._streak = BACKOFF_AFTER
+    s._skip_until = c.t - 1
+    s._skip_s = 5.0
+    waiting = asyncio.Event()
+
+    async def never(_s: float) -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    s._last_request_at = c.t
+    s._sleep = never
+    task = asyncio.ensure_future(s.get_json(URL))
+    await waiting.wait()
+    assert s._probing
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not s._probing
+    assert (s._streak, s._skip_s) == (BACKOFF_AFTER, 5.0)
+
+
+@respx.mock
+async def test_backing_off_has_no_side_effects(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c)
+    await trip(s)
+    c.t += 6.0
+    before = (s._streak, s._skip_until, s._skip_s, s._down_since, s._probing)
+    for _ in range(3):
+        assert not s.backing_off()
+        assert s.retry_in() == 0.0
+        s.backing_off_detail()
+    assert (s._streak, s._skip_until, s._skip_s, s._down_since, s._probing) == before
+
+
+@respx.mock
+async def test_backoff_logging(http_client, caplog) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(503)] * 13 + [httpx.Response(200, json=1)])
+    c = Clock()
+    s = quiet(http_client, c)
+    with caplog.at_level(logging.DEBUG, logger="arm_backend.external_http"):
+        await trip(s)
+        c.t += 2.0
+        with pytest.raises(LookupBackingOff):
+            await s.get_json(URL)
+        refused = [r for r in caplog.records if "refused" in r.getMessage()]
+        c.t += 3.0
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+        c.t += 10.0
+        assert await s.get_json(URL) == 1
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        "provider=svc backing off streak=3 next_probe_in=5",
+        "provider=svc backing off streak=4 next_probe_in=10",
+    ]
+    assert [r.levelno for r in refused] == [logging.DEBUG]
+    infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO and "recovered" in r.getMessage()]
+    assert len(infos) == 1 and infos[0].startswith("provider=svc recovered after ")
+    assert "recovered after 15 s" in infos[0]
+
+
+def test_next_skip_doubles_to_the_ceiling() -> None:
+    assert next_skip(None) == BACKOFF_FIRST_S
+    assert next_skip(5.0) == 10.0
+    assert next_skip(40.0) == BACKOFF_MAX_S
+    assert next_skip(BACKOFF_MAX_S) == BACKOFF_MAX_S
+
+
+@pytest.mark.parametrize(
+    ("skip_until", "probing", "now", "verdict"),
+    [
+        (None, False, 10.0, "send"),
+        (20.0, False, 10.0, "refuse"),
+        (20.0, False, 20.0, "probe"),
+        (20.0, True, 25.0, "refuse"),
+    ],
+)
+def test_admission(skip_until, probing, now, verdict) -> None:
+    assert admission(skip_until, probing, now) == verdict
