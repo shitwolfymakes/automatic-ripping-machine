@@ -1050,3 +1050,46 @@ def test_search_without_year_keeps_provider_order(signing_key: bytes) -> None:
             "/api/metadata/search", params={"title": "x", "type": "tv", "provider": "tvmaze"}, headers=_auth(token)
         )
     assert [c["title"] for c in r.json()["candidates"]] == ["B", "A"]
+
+
+class _NoSearch:
+    id = "tmdb"
+    media_types = frozenset({"movie", "tv"})
+    requires_key = None
+
+    def configured(self, cfg: Config) -> None:
+        return None
+
+
+def test_search_source_that_cannot_search_titles_returns_400(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http, sources={"tmdb": _NoSearch()})
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/search", params={"title": "x", "provider": "tmdb"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "tmdb cannot search titles"
+
+
+def test_music_search_without_a_music_source_returns_400(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http, sources={})
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "no music source configured"
+
+
+def test_lookup_source_answering_nothing_reports_no_match(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
+    app, token = _make_app(signing_key, db)
+    with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", return_value=None):
+        with TestClient(app) as c:
+            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["candidates"] == []
+    assert r.json()["detail"] == "no match"
