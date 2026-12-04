@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { isVideoDisc, railRipProgress, ripProgressFromTracks, showsRipRow } from '../rip-progress';
+import type { LiveSample } from '$lib/live/feeds';
+import { currentRipSample, isVideoDisc, railRipProgress, ripProgressFromTracks, showsRipRow } from '../rip-progress';
 
 describe('ripProgressFromTracks', () => {
 	it('counts done, failed and total and finds the current track', () => {
@@ -85,5 +86,46 @@ describe('showsRipRow', () => {
 	it('before any report, only a video disc shows its in-progress title', () => {
 		expect(showsRipRow(bluray, active, null)).toBe(true);
 		expect(showsRipRow(cd, active, null)).toBe(false);
+	});
+});
+
+function ripSample(attempts: number | null | undefined): LiveSample {
+	return {
+		pct: 40,
+		etaSeconds: null,
+		fps: null,
+		avgFps: null,
+		pass: null,
+		bytesDone: null,
+		bytesTotal: null,
+		rateBps: null,
+		phase: null,
+		trackId: 't1',
+		attempts
+	};
+}
+
+describe('currentRipSample', () => {
+	it('is null with no report', () => {
+		expect(currentRipSample(null, 1)).toBeNull();
+	});
+
+	it('is null for a report naming no attempt', () => {
+		expect(currentRipSample(ripSample(null), 1)).toBeNull();
+		expect(currentRipSample(ripSample(undefined), 1)).toBeNull();
+	});
+
+	it('is null for a report from an earlier attempt', () => {
+		expect(currentRipSample(ripSample(1), 2)).toBeNull();
+	});
+
+	it('takes a report from the current attempt', () => {
+		const live = ripSample(2);
+		expect(currentRipSample(live, 2)).toEqual({ live, attempts: 2 });
+	});
+
+	it('takes a report from a later attempt, keyed by the attempt it names', () => {
+		const live = ripSample(3);
+		expect(currentRipSample(live, 2)).toEqual({ live, attempts: 3 });
 	});
 });
