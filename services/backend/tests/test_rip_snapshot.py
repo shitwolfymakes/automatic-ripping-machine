@@ -225,6 +225,16 @@ async def test_a_job_without_a_method_or_with_a_non_video_track_chooses_nothing(
 
 
 @pytest.mark.asyncio
+async def test_a_job_without_a_stored_scan_chooses_nothing_and_skips_nothing() -> None:
+    unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
+    job = _job(RipMethod.PER_TITLE)
+    await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
+    assert job.rip_invocation is None
+    assert unticked.status == TrackStatus.QUEUED
+    assert ticked.status == TrackStatus.QUEUED
+
+
+@pytest.mark.asyncio
 async def test_the_floor_is_the_scans_recorded_minimum_else_the_config() -> None:
     scan_without_min = ScanResult(disc_type=DiscType.BLURAY, titles=[ScanTitle(index=0, duration_seconds=100)])
     job = _job(RipMethod.AUTO)
