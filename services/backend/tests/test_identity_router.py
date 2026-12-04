@@ -25,7 +25,7 @@ from arm_common import User
 
 from arm_backend.identity import episode_stage
 from arm_backend.identity.episodes.model import Episode
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import LookupError, LookupMiss
 from arm_backend.identity.proposals import claims_of
 
 from tests._fakes import FakeSession
@@ -50,6 +50,9 @@ class FakeHttp:
 
     def backing_off(self) -> bool:
         return self._backing_off
+
+    def backing_off_detail(self) -> str:
+        return "svc backing off, next try in 5 s"
 
 
 class FakeProvider:
@@ -94,7 +97,7 @@ class FakeProvider:
         if self.error is not None:
             raise self.error
         if number not in self._seasons:
-            raise SourceMiss(f"no season {number}")
+            raise LookupMiss(f"no season {number}")
         return self._seasons[number]
 
 
@@ -894,12 +897,12 @@ def test_episodes_browse_uses_cached_id_skips_resolve_show_id(signing_key: bytes
 
 
 def test_episodes_browse_resolve_show_id_miss_404(signing_key: bytes) -> None:
-    """`resolve_show_id` raising `SourceMiss` (not just returning `None`)
+    """`resolve_show_id` raising `LookupMiss` (not just returning `None`)
     is also a 404, not a 502 -- it's a definitive "no such show", not a
     transient failure."""
     job = _job()
     db = _db(job)
-    provider = FakeProvider(resolve_error=SourceMiss("no such show"))
+    provider = FakeProvider(resolve_error=LookupMiss("no such show"))
     runner = _FakeStageRunner([provider])
     app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
     with TestClient(app) as client:
@@ -916,7 +919,7 @@ def test_episodes_browse_resolve_show_id_source_error_502(signing_key: bytes) ->
     502 naming the provider, not a misleading 404."""
     job = _job()
     db = _db(job)
-    provider = FakeProvider(resolve_error=SourceError("timeout"))
+    provider = FakeProvider(resolve_error=LookupError("timeout"))
     runner = _FakeStageRunner([provider])
     app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
     with TestClient(app) as client:
@@ -958,12 +961,13 @@ def test_episodes_browse_backing_off_503(signing_key: bytes) -> None:
             headers=_auth(admin_token),
         )
     assert r.status_code == 503
+    assert r.json()["detail"] == "svc backing off, next try in 5 s"
 
 
 def test_episodes_browse_season_miss_404(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
-    provider = FakeProvider(seasons={})  # season 1 not present -> SourceMiss
+    provider = FakeProvider(seasons={})  # season 1 not present -> LookupMiss
     runner = _FakeStageRunner([provider])
     app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
     with TestClient(app) as client:
@@ -978,7 +982,7 @@ def test_episodes_browse_season_miss_404(signing_key: bytes) -> None:
 def test_episodes_browse_source_error_502(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=SourceError("timeout"))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=LookupError("timeout"))
     runner = _FakeStageRunner([provider])
     app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
     with TestClient(app) as client:
@@ -1068,7 +1072,7 @@ def test_seasons_browse_without_stage_runner_503(signing_key: bytes) -> None:
 def test_seasons_browse_source_error_502(signing_key: bytes) -> None:
     class _Failing(FakeProvider):
         async def seasons(self, show_id: str) -> list[int]:
-            raise SourceError("timeout")
+            raise LookupError("timeout")
 
     runner = _FakeStageRunner([_Failing()])
     app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=runner)
@@ -1081,7 +1085,7 @@ def test_seasons_browse_source_error_502(signing_key: bytes) -> None:
 def test_seasons_browse_show_miss_404(signing_key: bytes) -> None:
     class _Gone(FakeProvider):
         async def seasons(self, show_id: str) -> list[int]:
-            raise SourceMiss("no such show")
+            raise LookupMiss("no such show")
 
     runner = _FakeStageRunner([_Gone()])
     app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=runner)

@@ -12,9 +12,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
-import httpx
 from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT, Config
 
+from arm_backend.external_http import ExternalHttp
 from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
@@ -64,17 +64,17 @@ def capability(source: object, name: str) -> Callable[..., Any] | None:
 
 
 class _Adapter:
-    """Shared adapter plumbing: the app's httpx client plus the one place a
-    source names the key it needs. `requires_key` is that declaration and
-    `configured` is read off it, so the two can never disagree and a keyless
-    source states nothing at all."""
+    """Shared adapter plumbing: this source's shared `ExternalHttp` handler and the
+    one place a source names the key it needs. `requires_key` is that
+    declaration and `configured` is read off it, so the two can never disagree
+    and a keyless source states nothing at all."""
 
     id: str
     media_types: frozenset[str] = frozenset()
     requires_key: str | None = None
 
-    def __init__(self, http: httpx.AsyncClient) -> None:
-        self._http = http
+    def __init__(self, services: dict[str, ExternalHttp]) -> None:
+        self._service = services[self.id]
 
     def _key(self, cfg: Config | None) -> str:
         if self.requires_key is None:
@@ -94,7 +94,7 @@ class TmdbSource(_Adapter):
     requires_key: str | None = "tmdb_api_key"
 
     def _client(self, cfg: Config) -> TMDBClient:
-        return TMDBClient(self._key(cfg), self._http)
+        return TMDBClient(self._key(cfg), self._service)
 
     async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         client = self._client(cfg)
@@ -119,7 +119,7 @@ class OmdbSource(_Adapter):
     requires_key: str | None = "omdb_api_key"
 
     def _client(self, cfg: Config) -> OMDBClient:
-        return OMDBClient(self._key(cfg), self._http)
+        return OMDBClient(self._key(cfg), self._service)
 
     async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         return await self._client(cfg).lookup_by_title(title, year, kind=kind)
@@ -143,20 +143,20 @@ class TvmazeSource(_Adapter):
     async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
         if kind != "tv":
             return None
-        return await TVMazeClient(self._http).search_show(title)
+        return await TVMazeClient(self._service).search_show(title)
 
     async def search_candidates(
         self, cfg: Config | None, kind: Kind, title: str, limit: int = 10
     ) -> list[MetadataResult]:
         if kind != "tv":
             return []
-        return await TVMazeClient(self._http).search_candidates(title, limit=limit)
+        return await TVMazeClient(self._service).search_candidates(title, limit=limit)
 
     async def lookup_imdb(self, cfg: Config | None, imdb_id: str) -> MetadataResult | None:
-        return await TVMazeClient(self._http).lookup_by_imdb_id(imdb_id)
+        return await TVMazeClient(self._service).lookup_by_imdb_id(imdb_id)
 
     async def details(self, cfg: Config | None, kind: Kind, provider_id: str) -> MetadataResult:
-        return await TVMazeClient(self._http).show_details(provider_id)
+        return await TVMazeClient(self._service).show_details(provider_id)
 
 
 class TvdbSource(_Adapter):
@@ -166,8 +166,8 @@ class TvdbSource(_Adapter):
     media_types = frozenset({"tv"})
     requires_key: str | None = "tvdb_api_key"
 
-    def __init__(self, http: httpx.AsyncClient) -> None:
-        super().__init__(http)
+    def __init__(self, services: dict[str, ExternalHttp]) -> None:
+        super().__init__(services)
         self._cached: TVDBClient | None = None
         self._cached_key: str | None = None
 
@@ -179,7 +179,7 @@ class TvdbSource(_Adapter):
         saved after boot replaces the cached client on the next call."""
         key = self._key(cfg)
         if self._cached is None or self._cached_key != key:
-            self._cached = TVDBClient(key, self._http)
+            self._cached = TVDBClient(key, self._service)
             self._cached_key = key
         return self._cached
 
@@ -207,7 +207,7 @@ class MusicBrainzSource(_Adapter):
     media_types = frozenset({"music"})
 
     def _client(self) -> MusicBrainzClient:
-        return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._http)
+        return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._service)
 
     async def lookup_disc_id(self, cfg: Config | None, disc_id: str, toc: str | None = None) -> MetadataResult | None:
         return await self._client().lookup_disc_id(disc_id, toc)
@@ -244,17 +244,17 @@ class ArmServerSource(_Adapter):
     async def lookup_fingerprint(self, cfg: Config | None, algo: str, value: str) -> MetadataResult | None:
         if algo != "crc64" or not value:
             return None
-        return await ArmServerClient(self._http).lookup_by_crc64(value)
+        return await ArmServerClient(self._service).lookup_by_crc64(value)
 
 
-def build_online_sources(http: httpx.AsyncClient) -> dict[str, OnlineSource]:
-    """Every online source, keyed by id, sharing the app's httpx client."""
+def build_online_sources(services: dict[str, ExternalHttp]) -> dict[str, OnlineSource]:
+    """Every online source, keyed by id, over the per-service handlers."""
     sources: list[OnlineSource] = [
-        TmdbSource(http),
-        OmdbSource(http),
-        TvmazeSource(http),
-        TvdbSource(http),
-        MusicBrainzSource(http),
-        ArmServerSource(http),
+        TmdbSource(services),
+        OmdbSource(services),
+        TvmazeSource(services),
+        TvdbSource(services),
+        MusicBrainzSource(services),
+        ArmServerSource(services),
     ]
     return {s.id: s for s in sources}

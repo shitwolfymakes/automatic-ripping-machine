@@ -750,3 +750,18 @@ async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
     await services._disk_refresher_task
 
     assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]
+
+
+async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES
+
+    app = SimpleNamespace(state=SimpleNamespace())
+    main_mod._BackendServices(app)._attach_request_services()  # type: ignore[arg-type]
+    try:
+        services = app.state.external_http
+        assert set(services) == set(SERVICE_POLICIES)
+        assert app.state.episode_stage._services is services
+        assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
+        assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+    finally:
+        await app.state.http.aclose()

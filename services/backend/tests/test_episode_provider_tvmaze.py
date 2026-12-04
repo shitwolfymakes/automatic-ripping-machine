@@ -8,7 +8,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.episodes.providers.tvmaze import TvmazeEpisodes
-from arm_backend.identity.http import SourceError, SourceHttp, SourceMiss, SourcePolicy
+from arm_backend.external_http import LookupError, ExternalHttp, LookupMiss, ServicePolicy
 
 BASE = "https://api.tvmaze.com"
 
@@ -25,7 +25,7 @@ async def http_client():
 
 @pytest.fixture
 def source_http(http_client):
-    return SourceHttp(http_client, SourcePolicy(min_interval_s=0), sleep=_noop_sleep)
+    return ExternalHttp(http_client, ServicePolicy(name="svc", min_interval_s=0), sleep=_noop_sleep)
 
 
 @pytest.fixture
@@ -104,26 +104,26 @@ async def test_resolve_show_id_with_no_ids_returns_none(provider):
 @respx.mock
 async def test_lookup_result_without_id_raises_source_error(provider):
     """A lookup hit missing the "id" key is malformed, not a miss — KeyError
-    must be wrapped as SourceError, never leak past the provider."""
+    must be wrapped as LookupError, never leak past the provider."""
     respx.get(f"{BASE}/lookup/shows").mock(return_value=httpx.Response(200, json={"name": "No Id"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.resolve_show_id(ExternalIds(imdb="tt0000009"))
 
 
 @respx.mock
 async def test_lookup_requests_follow_redirects(provider, monkeypatch):
-    """The lookup call must ask `SourceHttp` to follow redirects (TVmaze's
+    """The lookup call must ask `ExternalHttp` to follow redirects (TVmaze's
     `/lookup/shows` may redirect to the show document) — assert the flag
     actually reaches `get_json`, not just that the request happened."""
     respx.get(f"{BASE}/lookup/shows").mock(return_value=httpx.Response(200, json={"id": 169}))
     captured: dict[str, object] = {}
-    original = SourceHttp.get_json
+    original = ExternalHttp.get_json
 
     async def _spy(self, url, **kwargs):
         captured.update(kwargs)
         return await original(self, url, **kwargs)
 
-    monkeypatch.setattr(SourceHttp, "get_json", _spy)
+    monkeypatch.setattr(ExternalHttp, "get_json", _spy)
     await provider.resolve_show_id(ExternalIds(imdb="tt0944947"))
     assert captured["follow_redirects"] is True
 
@@ -177,9 +177,9 @@ async def test_season_maps_runtime_minutes_to_seconds_and_sorts(provider):
 @respx.mock
 async def test_season_excludes_specials_with_null_number(provider):
     """Season 0's only entry has a null `number` (a special) — no usable
-    entries for season 0 means SourceMiss, not an empty/degenerate list."""
+    entries for season 0 means LookupMiss, not an empty/degenerate list."""
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json=EPISODES_BODY))
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await provider.season("169", 0)
 
 
@@ -270,28 +270,28 @@ async def test_seasons_entry_with_bool_season_is_skipped(provider):
 @respx.mock
 async def test_unknown_season_raises_source_miss(provider):
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json=EPISODES_BODY))
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await provider.season("169", 99)
 
 
 @respx.mock
 async def test_episodes_non_list_body_raises_source_error(provider):
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json={"episodes": "nope"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("169")
 
 
 @respx.mock
 async def test_season_non_list_body_raises_source_error(provider):
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json={"episodes": "nope"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("169", 1)
 
 
 @respx.mock
 async def test_episodes_503_raises_source_error(provider):
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(503))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("169")
 
 
@@ -301,14 +301,14 @@ async def test_seasons_empty_episodes_raises_source_error(provider):
     degenerate/transient response, not a definitive miss — must not
     read as "this show has no seasons"."""
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json=[]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("169")
 
 
 @respx.mock
 async def test_season_empty_episodes_raises_source_error(provider):
     respx.get(f"{BASE}/shows/169/episodes").mock(return_value=httpx.Response(200, json=[]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("169", 1)
 
 

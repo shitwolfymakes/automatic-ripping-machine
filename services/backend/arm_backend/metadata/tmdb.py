@@ -1,15 +1,11 @@
 import asyncio
-import logging
 from typing import Any, Literal
 from urllib.parse import quote
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.metadata.base import LookupError, LookupTimeout, MetadataResult, json_object
+from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
+from arm_backend.metadata.base import MetadataResult, object_body
 from arm_backend.metadata.years import year_from
-
-logger = logging.getLogger("arm_backend.metadata.tmdb")
 
 
 def _base_url() -> str:
@@ -23,37 +19,19 @@ class TMDBClient:
     out of query strings (and httpx DEBUG request logs).
     """
 
-    def __init__(self, api_key: str, http: httpx.AsyncClient) -> None:
+    def __init__(self, api_key: str, service: ExternalHttp) -> None:
         self._api_key = api_key
-        self._http = http
+        self._service = service
 
     @property
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._api_key}", "Accept": "application/json"}
 
     async def _get_results(self, endpoint: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-        """GET /search/{endpoint} and return the raw `results` list.
-
-        Centralizes the transport + HTTP-status handling shared by the top-hit
-        and multi-candidate search paths: TimeoutException -> LookupTimeout,
-        other transport errors and 401/5xx/non-200 -> LookupError.
-        """
-        try:
-            r = await self._http.get(f"{_base_url()}/search/{endpoint}", params=params, headers=self._headers)
-        except httpx.TimeoutException as e:
-            raise LookupTimeout(f"tmdb {endpoint} timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tmdb {endpoint} transport error: {e}") from e
-
-        if r.status_code == 401:
-            logger.warning("tmdb auth_failed status=401")
-            raise LookupError("tmdb auth failed")
-        if r.status_code >= 500:
-            raise LookupError(f"tmdb {endpoint} 5xx status={r.status_code}")
-        if r.status_code != 200:
-            raise LookupError(f"tmdb {endpoint} status={r.status_code}")
-
-        results: list[dict[str, Any]] = json_object(r, f"tmdb {endpoint}").get("results") or []
+        """GET /search/{endpoint} through the shared handler and return the raw
+        `results` list (shared by the top-hit and multi-candidate paths)."""
+        body = await self._service.get_json(f"{_base_url()}/search/{endpoint}", params=params, headers=self._headers)
+        results: list[dict[str, Any]] = object_body(body, "tmdb").get("results") or []
         return results
 
     @staticmethod
@@ -140,21 +118,12 @@ class TMDBClient:
         """`/{kind}/{id}` with external ids and credits appended in one call. A show's credits cover every season unless
         `all_seasons` is false. Raises LookupError/LookupTimeout."""
         credits = "aggregate_credits" if kind == "tv" and all_seasons else "credits"
-        try:
-            r = await self._http.get(
-                f"{_base_url()}/{kind}/{tmdb_id}",
-                params={"append_to_response": f"external_ids,{credits}"},
-                headers=self._headers,
-            )
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("tmdb timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tmdb transport error: {e}") from e
-        if r.status_code == 404:
-            raise LookupError("tmdb miss")
-        if r.status_code != 200:
-            raise LookupError(f"tmdb status={r.status_code}")
-        return json_object(r, "tmdb")
+        body = await self._service.get_json(
+            f"{_base_url()}/{kind}/{tmdb_id}",
+            params={"append_to_response": f"external_ids,{credits}"},
+            headers=self._headers,
+        )
+        return object_body(body, "tmdb")
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any]) -> None:
@@ -184,13 +153,8 @@ class TMDBClient:
         Empty on any failure; NEVER raises (it runs per candidate in the search
         fan-out and per identify hit, and one failure must fail neither)."""
         try:
-            r = await self._http.get(f"{_base_url()}/{kind}/{tmdb_id}/external_ids", headers=self._headers)
-        except httpx.HTTPError:
-            return {}
-        if r.status_code != 200:
-            return {}
-        try:
-            return self._id_map(json_object(r, "tmdb external_ids"))
+            body = await self._service.get_json(f"{_base_url()}/{kind}/{tmdb_id}/external_ids", headers=self._headers)
+            return self._id_map(object_body(body, "tmdb"))
         except LookupError:
             return {}
 
@@ -208,21 +172,12 @@ class TMDBClient:
     async def find_by_imdb_id(self, imdb_id: str) -> MetadataResult:
         """Resolve an imdb_id to a TMDB record via /find. Used by the
         provider-driven detail lookup when TMDb is the movie search provider."""
-        try:
-            r = await self._http.get(
-                f"{_base_url()}/find/{quote(imdb_id, safe='')}",
-                params={"external_source": "imdb_id"},
-                headers=self._headers,
-            )
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("tmdb find timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"tmdb find transport error: {e}") from e
-        if r.status_code == 401:
-            raise LookupError("tmdb auth failed")
-        if r.status_code != 200:
-            raise LookupError(f"tmdb find status={r.status_code}")
-        data = json_object(r, "tmdb find")
+        body = await self._service.get_json(
+            f"{_base_url()}/find/{quote(imdb_id, safe='')}",
+            params={"external_source": "imdb_id"},
+            headers=self._headers,
+        )
+        data = object_body(body, "tmdb")
         if data.get("movie_results"):
             parsed = self._parse_one(data["movie_results"][0], "movie")
             if parsed is None:
@@ -233,7 +188,7 @@ class TMDBClient:
             if parsed is None:
                 raise LookupError("tmdb find result missing title")
             return self._with_imdb_id(parsed, imdb_id)
-        raise LookupError(f"tmdb find no results for {imdb_id}")
+        raise LookupMiss(f"tmdb find no results for {imdb_id}")
 
     async def _search(
         self,
@@ -244,7 +199,7 @@ class TMDBClient:
     ) -> MetadataResult:
         results = await self._get_results(endpoint, params)
         if not results:
-            raise LookupError(f"tmdb {endpoint} no results")
+            raise LookupMiss(f"tmdb {endpoint} no results")
         parsed = self._parse_one(results[0], kind)
         if parsed is None:
             raise LookupError(f"tmdb {endpoint} top result missing title")

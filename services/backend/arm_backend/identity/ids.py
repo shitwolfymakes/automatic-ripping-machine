@@ -17,7 +17,7 @@ from arm_common import Job
 from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import LookupError, LookupMiss
 
 logger = logging.getLogger(__name__)
 
@@ -49,11 +49,11 @@ def _scrub_movie_tmdb(stored: ExternalIds) -> ExternalIds:
 
 async def _ask_provider(provider: EpisodeListProvider, ids: ExternalIds, job: Job, *, raise_errors: bool) -> str | None:
     """The provider's show id for `ids`, or None when it has none or fails;
-    a `SourceError` is re-raised when `raise_errors` is set."""
+    a `LookupError` other than a miss is re-raised when `raise_errors` is set."""
     try:
         return await provider.resolve_show_id(ids)
-    except (SourceError, SourceMiss) as e:
-        if raise_errors and isinstance(e, SourceError):
+    except LookupError as e:
+        if raise_errors and not isinstance(e, LookupMiss):
             raise
         logger.warning("resolve_show_id failed source=%s job_id=%s: %s", provider.source_id, job.id, e)
         return None
@@ -92,7 +92,7 @@ async def resolve_show_ids(
     Providers are tried in the given order. Each is asked at most once, and
     only when its `id_field` is still empty in the ids known so far; ids
     resolved by an earlier provider are visible to later ones. A provider
-    raising `SourceError` or `SourceMiss` is logged and its field stays
+    raising `LookupError` or `LookupMiss` is logged and its field stays
     empty; a provider returning `None` likewise leaves its field empty.
 
     Newly found ids are merged into `metadata_json["identity"]["external_ids"]`

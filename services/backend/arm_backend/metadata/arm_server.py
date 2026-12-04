@@ -15,10 +15,9 @@ traffic and shape rate limits.
 import logging
 from typing import Any, Literal
 
-import httpx
-
 from arm_backend.config import settings
-from arm_backend.metadata.base import LookupError, LookupTimeout, MetadataResult, json_object
+from arm_backend.external_http import ExternalHttp, LookupError
+from arm_backend.metadata.base import MetadataResult, object_body
 from arm_backend.metadata.years import year_from_any
 
 logger = logging.getLogger("arm_backend.metadata.arm_server")
@@ -62,8 +61,8 @@ def _with_poster(top: dict[str, Any]) -> dict[str, Any]:
 class ArmServerClient:
     """Look up a DVD title by its pydvdid CRC64."""
 
-    def __init__(self, http: httpx.AsyncClient) -> None:
-        self._http = http
+    def __init__(self, service: ExternalHttp) -> None:
+        self._service = service
 
     async def lookup_by_crc64(self, crc64: str) -> MetadataResult:
         # 1337server is keyed on the plain 16-hex CRC64 (`format(crc, "016x")`,
@@ -85,27 +84,18 @@ class ArmServerClient:
         return MetadataResult(title=title_val, year=year_val, kind=_kind_of(top), payload=_with_poster(top))
 
     async def _fetch_envelope(self, crc64: str) -> dict[str, Any]:
-        """GET the 1337server envelope for `crc64`.
+        """GET the 1337server envelope for `crc64` through the shared handler.
 
         Raises LookupTimeout on a timeout, and LookupError on a transport or status failure or a miss.
         """
-        try:
-            r = await self._http.get(
+        body = object_body(
+            await self._service.get_json(
                 _base_url(),
                 params={"mode": "s", "crc64": crc64},
                 headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
-            )
-        except httpx.TimeoutException as e:
-            raise LookupTimeout("arm_server timeout") from e
-        except httpx.HTTPError as e:
-            raise LookupError(f"arm_server transport error: {e}") from e
-
-        if r.status_code >= 500:
-            raise LookupError(f"arm_server 5xx status={r.status_code}")
-        if r.status_code != 200:
-            raise LookupError(f"arm_server status={r.status_code}")
-
-        body = json_object(r, "arm_server")
+            ),
+            "arm_server",
+        )
         if not body.get("success"):
             raise LookupError(f"arm_server miss: {body.get('error', 'no match')}")
         return body

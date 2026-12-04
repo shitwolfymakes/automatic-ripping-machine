@@ -5,7 +5,6 @@ import logging
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Literal
 
-import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import status as http_status
 from pydantic import TypeAdapter, ValidationError
@@ -15,8 +14,9 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt
 from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import search_provider_setting
-from arm_backend.metadata.base import LookupError as MetaLookupError
-from arm_backend.metadata.base import LookupTimeout, MetadataResult
+from arm_backend.external_http import LookupError as MetaLookupError
+from arm_backend.external_http import LookupMiss, LookupTimeout
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.details_cache import TtlCache
 from arm_backend.metadata.facts import facts_for
 from arm_backend.metadata.identity_payload import external_ids_of
@@ -158,9 +158,6 @@ async def _first_hit(
         except (MetaLookupError, LookupTimeout) as exc:
             detail = str(exc)
             continue
-        except httpx.HTTPError as exc:
-            detail = f"{source.id} unavailable: {exc}"
-            continue
         if result is not None:
             result.provider = source.id
             return result, detail
@@ -199,8 +196,6 @@ async def search_metadata(
         results = await search(cfg, type, title)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{source.id} unavailable: {exc}")
     for r in results:
         r.provider = source.id
     candidates = [_to_candidate(r) for r in results]
@@ -236,8 +231,6 @@ async def match_details(
         result = await fetch(cfg, type, provider_id)
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=f"{provider}: {exc}")
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{provider} unavailable: {exc}")
     result.provider = source.id
     response = MetadataSearchResponse(candidates=[_to_candidate(result)])
     _details_cache.put(key, response)
@@ -309,8 +302,6 @@ async def search_music(
         )
     except (MetaLookupError, LookupTimeout) as exc:
         return MetadataSearchResponse(candidates=[], detail=str(exc))
-    except httpx.HTTPError as exc:
-        return MetadataSearchResponse(candidates=[], detail=f"{source.id} unavailable: {exc}")
     return MetadataSearchResponse(candidates=[_to_candidate(r) for r in results])
 
 
@@ -320,17 +311,13 @@ async def music_release_detail(
     request: Request,
     _: User = Depends(require_jwt),
 ) -> MetadataReleaseDetail:
-    http: httpx.AsyncClient = request.app.state.http
+    service = request.app.state.external_http["musicbrainz"]
     try:
-        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, http).get_release(release_id)
+        result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, service).get_release(release_id)
     except MetaLookupError as exc:
-        # _get collapses every failure mode into a MetaLookupError subclass:
-        # a real 404 (unknown MBID), transport failures (wrapped LookupError),
-        # and timeouts (LookupTimeout, a LookupError subclass). We discriminate
-        # on the message: the not-found path carries the `not_found_detail`
-        # string ("...release not found") → 404; anything else (transport /
-        # timeout / 5xx / bad status) is an upstream outage → 502.
-        if "not found" in str(exc):
+        # An unknown MBID is a LookupMiss → 404; any other failure (timeout,
+        # transport error, bad status, backing off) is an upstream outage → 502.
+        if isinstance(exc, LookupMiss):
             raise HTTPException(status_code=http_status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
         raise HTTPException(
             status_code=http_status.HTTP_502_BAD_GATEWAY, detail=f"musicbrainz unavailable: {exc}"

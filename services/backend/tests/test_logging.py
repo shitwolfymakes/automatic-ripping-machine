@@ -24,6 +24,8 @@ from arm_backend.metadata.omdb import OMDBClient
 from arm_common import configure_service_logging, with_log_context
 from arm_common.logging import QUIET_LOGGERS, JsonFormatter, log_event, redact_secrets
 
+from tests._services import svc
+
 REQUIRED_KEYS = {
     "ts",
     "level",
@@ -308,7 +310,7 @@ async def test_omdb_key_never_reaches_debug_logs(tmp_path: Path) -> None:
     configure_service_logging("test-svc", log_dir=str(tmp_path), level="debug")
     transport = httpx.MockTransport(lambda request: httpx.Response(200, json={"Response": "False"}))
     async with httpx.AsyncClient(transport=transport) as http:
-        await OMDBClient(secret, http).search_candidates("matrix")
+        await OMDBClient(secret, svc("omdb", http)).search_candidates("matrix")
     # httpcore's http11 logger prints the same URL on real sockets (MockTransport skips httpcore).
     logging.getLogger("httpcore.http11").debug("send_request_headers url=https://x/?apikey=%s&s=matrix", secret)
 
