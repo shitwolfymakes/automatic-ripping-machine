@@ -4,7 +4,7 @@
 	import SystemHealth from '$lib/components/shared/SystemHealth.svelte';
 	import FeedbackAlert from '$lib/components/shared/FeedbackAlert.svelte';
 	import EnvironmentSection from '$lib/components/settings/EnvironmentSection.svelte';
-	import TableGroup from './TableGroup.svelte';
+	import TableGroup from '$lib/components/settings/TableGroup.svelte';
 	import ContainersSection from '$lib/components/settings/ContainersSection.svelte';
 	import CopyReportButton from '$lib/components/settings/CopyReportButton.svelte';
 	import { fetchSystemDiagnostics, fetchSystemEnvironment } from '$lib/api/system';
