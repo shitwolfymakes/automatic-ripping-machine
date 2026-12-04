@@ -279,6 +279,17 @@ describe('cdEditBody', () => {
 		expect(body.music?.album).toBe('New');
 	});
 
+	it("keeps the stored block's other keys, so an edit does not drop album tags", () => {
+		const tagged = { ...stored, genres: ['Electronic'], label: 'Morr' };
+		for (const [edit, raw] of [
+			[{ field: 'artist' }, 'Lali Puna'],
+			[{ field: 'album' }, 'New'],
+			[{ field: 'track', index: 1 }, 'Birds']
+		] as const) {
+			expect(cdEditBody(cdJob(tagged), edit, raw, 0).music).toMatchObject({ genres: ['Electronic'], label: 'Morr' });
+		}
+	});
+
 	it('a blank album throws before anything is sent', () => {
 		expect(() => cdEditBody(cdJob(stored), { field: 'album' }, '  ', 0)).toThrow('An album is required');
 	});

@@ -3,7 +3,14 @@
 // and whether a fact edit re-runs the episode match. Pure, so each rule is
 // tested without the page.
 import type { MatchProvider, resolveJob } from '$lib/api/jobs';
-import type { ExternalIds, JobView, MetadataCandidate, MetadataReleaseTrack, MusicTrackMeta } from '$lib/types/api.gen';
+import type {
+	ExternalIds,
+	JobView,
+	MetadataCandidate,
+	MetadataReleaseTrack,
+	MusicMeta,
+	MusicTrackMeta
+} from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
 
 export type ResolveBody = Parameters<typeof resolveJob>[1];
@@ -37,7 +44,7 @@ export type CdEdit = { field: 'artist' } | { field: 'album' } | { field: 'track'
 
 const asText = (v: unknown) => (typeof v === 'string' ? v : '');
 
-function storedMusic(job: JobView): { artist: string; album: string; tracks: MusicTrackMeta[] } {
+function storedMusic(job: JobView): MusicMeta & { artist: string; album: string; tracks: MusicTrackMeta[] } {
 	const raw = (job.metadata_json as { music?: unknown } | null | undefined)?.music;
 	const music = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
 	const tracks = Array.isArray(music.tracks)
@@ -46,15 +53,15 @@ function storedMusic(job: JobView): { artist: string; album: string; tracks: Mus
 				return { ...entry, title: asText(entry.title) } as MusicTrackMeta;
 			})
 		: [];
-	return { artist: asText(music.artist), album: asText(music.album), tracks };
+	return { ...music, artist: asText(music.artist), album: asText(music.album), tracks };
 }
 
 /**
  * The resolve body for one CD field edited in place. The backend replaces the
- * whole `music` block, so this restates the stored artist, album and every
- * track (each keeping its other keys) with the one trimmed change, padding the
- * track list with blank titles up to the scan's track count and the edited
- * track. The album is the title; until one is stored the job's title stays,
+ * whole `music` block, so this restates the stored block (its other keys, such
+ * as album tags, kept) and every track (each keeping its other keys) with the
+ * one trimmed change, padding the track list with blank titles up to the
+ * scan's track count and the edited track. The album is the title; until one is stored the job's title stays,
  * so a CD's identity can be entered a field at a time, in any order (each
  * save identifies it with what is known). A blank album edit throws before
  * anything is sent.
@@ -75,7 +82,7 @@ export function cdEditBody(job: JobView, edit: CdEdit, raw: string, trackCount: 
 	return {
 		title: music.album || (job.title ?? ''),
 		year: job.year ?? null,
-		music: { artist: music.artist, album: music.album, tracks }
+		music: { ...music, tracks }
 	};
 }
 
