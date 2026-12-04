@@ -2,7 +2,7 @@
 	import type { JobView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { isIdentifyMiss, missReason } from '$lib/jobs/review';
+	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
 	import {
 		discFactsLine,
 		episodeMatchingDetail,
@@ -51,12 +51,23 @@
 	}: Props = $props();
 
 	let missLine = $derived(missReason(job));
+	let failedLines = $derived(failedAttemptLines(job));
 	// A missed identify's title is the disc's own, so it is not a match yet.
 	let isMiss = $derived(isIdentifyMiss(job));
 	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 </script>
+
+{#snippet failedAttempts()}
+	{#if failedLines.length}
+		<div data-testid="identify-failed-attempts">
+			{#each failedLines as line (line)}
+				<div class="disc-review-widget-muted">{line}</div>
+			{/each}
+		</div>
+	{/if}
+{/snippet}
 
 <dl class="disc-review-widget-rows">
 	{#if isVideo}
@@ -86,6 +97,7 @@
 						data-testid={missLine ? 'identify-miss-reason' : undefined}
 						>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
 					>
+					{@render failedAttempts()}
 				{/if}
 			</dd>
 		</div>
@@ -137,6 +149,7 @@
 			<dd>
 				<span class="disc-review-widget-needs">No match</span>
 				<span class="disc-review-widget-muted" data-testid="identify-miss-reason">, {missLine}</span>
+				{@render failedAttempts()}
 			</dd>
 		</div>
 	{/if}

@@ -1,5 +1,6 @@
 // What a review card says about a held or missed identify.
-import type { IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import type { IdentifyAttempt, IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import { providerLabel } from '$lib/settings/provider-labels';
 
 type BadgeJob = Pick<JobView, 'status' | 'title' | 'transcode_progress'> & {
 	metadata_json?: JobView['metadata_json'];
@@ -27,8 +28,6 @@ export function identitySuggestionOf(
 	return job?.metadata_json?.identity_suggestion ?? null;
 }
 
-type MissAttempt = { source?: unknown; step?: unknown; outcome?: unknown; detail?: unknown };
-
 /**
  * True when identify's automatic match missed and no one has resolved the
  * title since: awaiting_user_id, or `flags.unidentified` (resolve clears it).
@@ -52,7 +51,7 @@ export function missReason(
 ): string | null {
 	const meta = job.metadata_json;
 	if (!isIdentifyMiss(job)) return null;
-	const attempts = (meta?.identify_attempts ?? []) as MissAttempt[];
+	const attempts: IdentifyAttempt[] = meta?.identify_attempts ?? [];
 	if (attempts.length === 0) return null;
 	const outcomes = attempts.map((a) => a.outcome);
 	if (outcomes.includes('no_sources')) return 'No online source is switched on for this kind of disc.';
@@ -67,6 +66,26 @@ export function missReason(
 	// The CD card's search is MusicSearch: there is no source to switch.
 	if (job.disc_type === 'cd') return `No source found a close match for "${title}".`;
 	return `No source found a close match for "${title}". Try another source in the search below.`;
+}
+
+const MAX_FAILED_ATTEMPT_LINES = 5;
+
+/**
+ * Why each source that failed (timed out or errored) on a missed identify
+ * did so, one `<Provider>: <reason>` line per distinct failure, at most five.
+ * A source's reason falls back to the attempt's detail, then its outcome. A
+ * job that is not a miss, or has no failed attempt, gives an empty list.
+ */
+export function failedAttemptLines(
+	job: Pick<JobView, 'status'> & { metadata_json?: JobView['metadata_json'] }
+): string[] {
+	if (!isIdentifyMiss(job)) return [];
+	const lines = new Set<string>();
+	for (const a of job.metadata_json?.identify_attempts ?? []) {
+		if (a.source && (a.outcome === 'timeout' || a.outcome === 'error'))
+			lines.add(`${providerLabel(a.source)}: ${a.reason || a.detail || a.outcome}`);
+	}
+	return [...lines].slice(0, MAX_FAILED_ATTEMPT_LINES);
 }
 
 const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id', 'ripped_awaiting_identify']);
