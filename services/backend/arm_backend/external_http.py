@@ -46,6 +46,11 @@ class LookupTimeout(LookupError):
     """The service exceeded its per-call timeout budget."""
 
 
+class _BudgetSpent(LookupTimeout):
+    """The caller's deadline ran out before or during a send. Raised as a
+    `LookupTimeout`, but it records no outcome: the provider is not at fault."""
+
+
 class LookupMiss(LookupError):
     """Definitive miss: 404, or another "no such record" response."""
 
@@ -168,6 +173,9 @@ class ExternalHttp:
         except LookupMiss:
             self._record_success()
             raise
+        except _BudgetSpent:
+            # The caller's deadline ran out, not the provider's fault: no outcome.
+            raise
         except LookupError:
             self._record_error()
             raise
@@ -195,15 +203,20 @@ class ExternalHttp:
         left = time_left(self._clock)
         return self._clock() + (self._policy.timeout_s if left is None else left)
 
+    def _time_left_or_raise(self, deadline: float) -> float:
+        left = deadline - self._clock()
+        if left <= 0:
+            raise _BudgetSpent(f"{self._policy.name} no time left")
+        return left
+
     async def _send_with_retries(self, method: str, url: str, **kwargs: Any) -> Any:
         deadline = self._call_deadline()
         attempt = 0
         while True:
             attempt += 1
+            self._time_left_or_raise(deadline)
             await self._wait_for_rate_limit()
-            left = deadline - self._clock()
-            if left <= 0:
-                raise LookupTimeout(f"{self._policy.name} no time left")
+            left = self._time_left_or_raise(deadline)
             response, failure = await self._send_once(method, url, timeout=min(self._policy.timeout_s, left), **kwargs)
             if failure is None:
                 return self._parse_response(response)
@@ -248,9 +261,15 @@ class ExternalHttp:
                 timeout=timeout,
             )
         except httpx.TimeoutException as e:
+            if timeout < self._policy.timeout_s:
+                raise _BudgetSpent(f"{name} timeout") from e
             raise LookupTimeout(f"{name} timeout") from e
-        except httpx.HTTPError as e:
+        except httpx.TransportError as e:
             return None, LookupError(f"{name} transport error: {e}")
+        except httpx.HTTPError as e:
+            # A bad body, too many redirects, an unsupported protocol: a retry
+            # would get the same answer.
+            raise LookupError(f"{name} transport error: {e}") from e
         self._last_request_at = self._clock()
         if response.status_code in RETRY_STATUSES:
             status = response.status_code

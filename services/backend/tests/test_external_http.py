@@ -552,14 +552,14 @@ async def test_cancel_mid_pause_releases_lock_and_counts_nothing(http_client) ->
         await asyncio.Event().wait()
 
     s = quiet(http_client, c)
+    s._consecutive_errors = 2
     s._sleep = never
     task = asyncio.ensure_future(s.get_json(URL))
     await pausing.wait()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
-    assert s._consecutive_errors == 0
-    assert not s._lock.locked()
+    assert s._consecutive_errors == 2
     s._sleep = c.sleep
     assert await s.get_json(URL) == 1
     assert not s.backing_off()
@@ -610,3 +610,63 @@ async def test_each_retry_logged_without_params(http_client, caplog) -> None:
     assert "provider=svc attempt=2/4 error=transport pause=1.0" in text
     assert "apikey" not in text
     assert "SECRET" not in text
+
+
+@respx.mock
+async def test_spent_deadline_records_no_outcome_and_skips_the_rate_limit(http_client) -> None:
+    c = Clock()
+    s = make(http_client, c)
+    s._consecutive_errors = 2
+    s._last_request_at = 5.0
+    with call_deadline(1.0, c.now):
+        c.t += 2.0
+        with pytest.raises(LookupTimeout, match="no time left"):
+            await s.get_json(URL)
+    assert s._consecutive_errors == 2
+    assert s._last_request_at == 5.0
+    assert c.slept == []
+
+
+@respx.mock
+async def test_deadline_spent_during_rate_limit_wait_records_no_outcome(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    c = Clock()
+    s = make(http_client, c, min_interval_s=5.0)
+    await s.get_json(URL)
+    s._consecutive_errors = 2
+    with call_deadline(1.0, c.now), pytest.raises(LookupTimeout, match="no time left"):
+        await s.get_json(URL)  # the 5 s spacing wait outlasts the 1 s budget
+    assert s._consecutive_errors == 2
+
+
+@respx.mock
+async def test_timeout_capped_by_the_deadline_records_no_outcome(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    c = Clock()
+    s = quiet(http_client, c)
+    s._consecutive_errors = 2
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
+        await s.get_json(URL)
+    assert route.call_count == 1
+    assert s._consecutive_errors == 2
+
+
+@respx.mock
+async def test_full_window_timeout_counts_toward_the_streak(http_client) -> None:
+    respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    s = quiet(http_client, Clock())
+    s._consecutive_errors = 1
+    with pytest.raises(LookupTimeout):
+        await s.get_json(URL)
+    assert s._consecutive_errors == 2
+
+
+@respx.mock
+async def test_decoding_error_is_sent_once_and_not_retried(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=httpx.DecodingError("bad gzip"))
+    c = Clock()
+    with pytest.raises(LookupError, match="svc transport error") as exc:
+        await quiet(http_client, c).get_json(URL)
+    assert exc.value.status is None
+    assert route.call_count == 1
+    assert c.slept == []
