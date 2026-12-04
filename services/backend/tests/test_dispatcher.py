@@ -1198,7 +1198,8 @@ async def test_fill_external_ids_adds_the_tmdb_id_to_a_tvmaze_hit():
 
 
 async def test_fill_external_ids_ignores_a_kind_mismatch_and_failures():
-    from arm_backend.metadata.base import LookupError, MetadataResult
+    from arm_backend.external_http import LookupError
+    from arm_backend.metadata.base import MetadataResult
 
     class Tmdb:
         id = "tmdb"
@@ -1232,7 +1233,7 @@ def _attempt_source(sid, behaviour, media_types=frozenset({"movie", "tv"}), *, c
     "timeout" (raises TimeoutError) or "error" (raises LookupError)."""
     import asyncio
 
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.base import MetadataResult
 
     async def _act(kind, title):
@@ -1391,7 +1392,7 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
 
 async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
-    from arm_backend.metadata.base import LookupError
+    from arm_backend.external_http import LookupError
 
     class Mb:
         id = "musicbrainz"

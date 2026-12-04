@@ -10,7 +10,8 @@ from typing import Any
 import httpx
 
 from arm_backend.config import settings
-from arm_backend.metadata.base import LookupError, LookupTimeout, MetadataResult
+from arm_backend.external_http import LookupError, LookupTimeout
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.years import year_from
 
 logger = logging.getLogger("arm_backend.metadata.tvmaze")

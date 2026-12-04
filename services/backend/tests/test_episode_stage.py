@@ -18,7 +18,7 @@ from arm_backend.identity.episode_stage import (
 )
 from arm_backend.identity.episodes.continuity import SiblingDisc
 from arm_backend.identity.episodes.model import Episode, TitleIn
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import LookupError, LookupMiss
 from arm_backend.identity.proposals import claims_of, forget_episode_show_ids, set_pin
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
@@ -92,7 +92,7 @@ class FakeProvider:
         if self.error is not None:
             raise self.error
         if number not in self._seasons:
-            raise SourceMiss(f"no season {number}")
+            raise LookupMiss(f"no season {number}")
         return self._seasons[number]
 
     def network_calls(self) -> list[str]:
@@ -366,13 +366,13 @@ async def test_pin_rule_keeps_prior_entry_applied_across_a_same_inputs_error() -
     await run_episode_stage(db, job, [provider], cfg, StageOptions())  # type: ignore[arg-type]
     assert claims_of(job).sources["episodes_tmdb"].status == "ok"
 
-    provider.error = SourceError("timeout")  # same inputs: season/show_id/tolerance unchanged
+    provider.error = LookupError("timeout")  # same inputs: season/show_id/tolerance unchanged
     await run_episode_stage(db, job, [provider], cfg, StageOptions())  # type: ignore[arg-type]
 
     stored = claims_of(job).sources["episodes_tmdb"]
     assert stored.status == "ok"  # kept the prior good entry, not "error"
     assert stored.suggestion is True  # the computed value, unchanged
-    assert stored.extra["last_error"]["detail"] == "SourceError: timeout"
+    assert stored.extra["last_error"]["detail"] == "LookupError: timeout"
     assert all(t.episode_number is not None for t in _tracks(db, job).values())  # stays applied under the pin
 
 
@@ -587,16 +587,16 @@ async def test_provider_error_after_good_run_keeps_last_claims() -> None:
     await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
     good_inputs = claims_of(job).sources["episodes_tmdb"].inputs
 
-    provider.error = SourceError("timeout")
+    provider.error = LookupError("timeout")
     [outcome], _ = await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
     assert outcome.claims.status == "error"
-    assert outcome.claims.detail == "SourceError: timeout"
+    assert outcome.claims.detail == "LookupError: timeout"
     assert outcome.claims.inputs == good_inputs
     stored = claims_of(job).sources["episodes_tmdb"]
     assert stored.status == "ok"
     assert stored.tracks["0"].episode == 3
-    assert stored.extra["last_error"]["detail"] == "SourceError: timeout"
+    assert stored.extra["last_error"]["detail"] == "LookupError: timeout"
     assert [_tracks(db, job)[r].episode_number for r in "0123"] == [3, 4, 5, 6]
 
 
@@ -624,7 +624,7 @@ async def test_backoff_after_good_run_keeps_applied_episodes() -> None:
 
 
 async def test_show_id_source_error_after_good_run_keeps_last_claims() -> None:
-    """A SourceError while resolving the show id is an error, not a miss,
+    """A LookupError while resolving the show id is an error, not a miss,
     so a good run's claims survive when the request is otherwise unchanged.
     No `identity` section on the job, so the show id is resolved every run."""
     job = _job()
@@ -634,15 +634,15 @@ async def test_show_id_source_error_after_good_run_keeps_last_claims() -> None:
     await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
     good_inputs = claims_of(job).sources["episodes_tmdb"].inputs
 
-    provider.resolve_error = SourceError("HTTP 503")
+    provider.resolve_error = LookupError("HTTP 503")
     [outcome], _ = await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
     assert outcome.claims.status == "error"
-    assert outcome.claims.detail == "SourceError: HTTP 503"
+    assert outcome.claims.detail == "LookupError: HTTP 503"
     assert outcome.claims.inputs == good_inputs
     stored = claims_of(job).sources["episodes_tmdb"]
     assert stored.status == "ok"
-    assert stored.extra["last_error"]["detail"] == "SourceError: HTTP 503"
+    assert stored.extra["last_error"]["detail"] == "LookupError: HTTP 503"
     assert [_tracks(db, job)[r].episode_number for r in "0123"] == [3, 4, 5, 6]
 
 
@@ -650,7 +650,7 @@ async def test_show_id_source_error_without_previous_claims() -> None:
     job = _job()
     db = _db(job, DISC)
     provider = FakeProvider(show_id=None)
-    provider.resolve_error = SourceError("HTTP 503")
+    provider.resolve_error = LookupError("HTTP 503")
 
     [outcome] = await compute_episode_claims(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
@@ -691,7 +691,7 @@ async def test_forgotten_show_id_keeps_nothing(failure: str) -> None:
     if failure == "backoff":
         provider.http = FakeHttp(backing_off=True)
     else:
-        provider.resolve_error = SourceError("HTTP 503")
+        provider.resolve_error = LookupError("HTTP 503")
     [outcome], _ = await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
     assert outcome.claims.inputs == {}
@@ -703,7 +703,7 @@ async def test_show_id_miss_is_still_a_miss() -> None:
     job = _job()
     db = _db(job, DISC)
     provider = FakeProvider()
-    provider.resolve_error = SourceMiss("no such show")
+    provider.resolve_error = LookupMiss("no such show")
 
     [outcome] = await compute_episode_claims(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
@@ -713,7 +713,7 @@ async def test_show_id_miss_is_still_a_miss() -> None:
 async def test_provider_error_without_previous_claims() -> None:
     job = _job()
     db = _db(job, DISC)
-    provider = FakeProvider(error=SourceError("HTTP 503"))
+    provider = FakeProvider(error=LookupError("HTTP 503"))
 
     [outcome] = await compute_episode_claims(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
@@ -858,7 +858,7 @@ async def test_unknown_season_scans_and_proposes_the_best() -> None:
     assert claims.tracks["0"].season == 2
     assert claims.alternatives == [{"season": 3, "coverage": 0.5, "matches": 2}]
     assert claims.extra["near_tie"] is False
-    assert ("season", 4) in provider.calls  # SourceMiss skipped that season
+    assert ("season", 4) in provider.calls  # LookupMiss skipped that season
     assert job.season == 2
     assert _tracks(db, job)["0"].episode_number == 3
 
@@ -1080,14 +1080,14 @@ async def test_scan_picked_season_survives_an_error_rerun() -> None:
     await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
     await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
-    provider.error = SourceError("timeout")
+    provider.error = LookupError("timeout")
     [outcome], _ = await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 
     assert outcome.claims.status == "error"
     stored = claims_of(job).sources["episodes_tmdb"]
     assert stored.status == "ok"
     assert stored.job.season == 2
-    assert stored.extra["last_error"]["detail"] == "SourceError: timeout"
+    assert stored.extra["last_error"]["detail"] == "LookupError: timeout"
     assert job.season == 2
     assert [_tracks(db, job)[r].episode_number for r in "0123"] == [3, 4, 5, 6]
 
@@ -1171,7 +1171,7 @@ async def test_seasons_miss_is_show_not_found() -> None:
     provider = FakeProvider()
 
     async def gone(show_id: str) -> list[int]:
-        raise SourceMiss("show 100 not found")
+        raise LookupMiss("show 100 not found")
 
     provider.seasons = gone  # type: ignore[method-assign]
 
@@ -1579,7 +1579,7 @@ async def test_run_episode_stage_with_a_failing_source_logs_in_the_jobs_context(
 ) -> None:
     job = _job()
     db = _db(job, DISC)
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=SourceError("boom"))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=LookupError("boom"))
 
     await run_episode_stage(db, job, [provider], CFG, StageOptions())  # type: ignore[arg-type]
 

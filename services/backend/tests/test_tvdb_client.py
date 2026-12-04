@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 
-from arm_backend.metadata.base import LookupError, LookupTimeout
+from arm_backend.external_http import LookupError, LookupTimeout
 from arm_backend.metadata.tvdb import TVDBClient
 
 _LOGIN_URL = "https://api4.thetvdb.com/v4/login"

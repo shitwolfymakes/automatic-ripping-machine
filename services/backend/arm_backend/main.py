@@ -250,7 +250,7 @@ class _BackendServices:
         self._app.state.ws_hub = WSHub()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
-        # startup sweep below. One SourceHttp per source id lives on the runner
+        # startup sweep below. One ExternalHttp per source id lives on the runner
         # for its whole lifetime (rate limit / cache / backoff state, and TVDB's
         # login token on the provider built from it).
         self._app.state.episode_stage = EpisodeStageRunner(SessionLocal, http, self._app.state.ws_hub)

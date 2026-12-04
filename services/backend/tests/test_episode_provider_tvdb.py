@@ -10,7 +10,7 @@ from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.episodes.providers.tvdb import TvdbEpisodes
-from arm_backend.identity.http import SourceError, SourceHttp, SourceMiss, SourcePolicy
+from arm_backend.external_http import LookupError, ExternalHttp, LookupMiss, ServicePolicy
 
 BASE = "https://api4.thetvdb.com/v4"
 
@@ -40,7 +40,7 @@ def clock():
 
 @pytest.fixture
 def source_http(http_client, clock):
-    return SourceHttp(http_client, SourcePolicy(min_interval_s=0), clock=clock.now, sleep=_noop_sleep)
+    return ExternalHttp(http_client, ServicePolicy(name="svc", min_interval_s=0), clock=clock.now, sleep=_noop_sleep)
 
 
 @pytest.fixture
@@ -131,7 +131,7 @@ async def test_concurrent_calls_after_token_expiry_all_use_fresh_token(provider,
         side_effect=lambda request: httpx.Response(200, json={"data": {"token": next(login_tokens)}})
     )
     # Show "0" primes the token; shows "1"/"2" are fresh URLs never requested
-    # before, so their GETs cannot be served from SourceHttp's cache — each
+    # before, so their GETs cannot be served from ExternalHttp's cache — each
     # must make a real request and therefore carry whatever token was
     # current at that moment, isolating the thing under test (token
     # freshness) from the unrelated 24h response cache.
@@ -168,7 +168,7 @@ async def test_401_triggers_relogin_and_retry_succeeds(provider):
 async def test_double_401_raises_source_error(provider):
     login = _login_route()
     route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(401))
-    with pytest.raises(SourceError, match="auth"):
+    with pytest.raises(LookupError, match="auth"):
         await provider.seasons("1")
     assert login.call_count == 2
     assert route.call_count == 2
@@ -177,14 +177,14 @@ async def test_double_401_raises_source_error(provider):
 @respx.mock
 async def test_login_malformed_response_raises_source_error(provider):
     respx.post(f"{BASE}/login").mock(return_value=httpx.Response(200, json={"data": {"nope": "x"}}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1")
 
 
 @respx.mock
 async def test_login_non_string_token_raises_source_error(provider):
     respx.post(f"{BASE}/login").mock(return_value=httpx.Response(200, json={"data": {"token": ""}}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1")
 
 
@@ -194,7 +194,7 @@ async def test_first_call_non_401_error_propagates_without_relogin(provider):
     — no re-login, no retry."""
     login = _login_route()
     route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(503))
-    with pytest.raises(SourceError, match="status=503"):
+    with pytest.raises(LookupError, match="status=503"):
         await provider.seasons("1")
     assert login.call_count == 1
     assert route.call_count == 1
@@ -206,7 +206,7 @@ async def test_retry_after_relogin_non_401_error_propagates(provider):
     different error (not another 401) — that error must surface as-is."""
     login = _login_route()
     route = respx.get(f"{BASE}/series/1/extended").mock(side_effect=[httpx.Response(401), httpx.Response(503)])
-    with pytest.raises(SourceError, match="status=503"):
+    with pytest.raises(LookupError, match="status=503"):
         await provider.seasons("1")
     assert login.call_count == 2
     assert route.call_count == 2
@@ -230,7 +230,7 @@ async def test_login_failure_propagates_without_looping(provider):
     """A bad api key: the login call itself 401s. Must surface immediately,
     not retry login forever."""
     respx.post(f"{BASE}/login").mock(return_value=httpx.Response(401))
-    with pytest.raises(SourceError, match="auth"):
+    with pytest.raises(LookupError, match="auth"):
         await provider.seasons("1")
 
 
@@ -314,7 +314,7 @@ async def test_resolve_show_id_miss_returns_none(provider):
 async def test_resolve_show_id_404_returns_none(provider):
     """A 404 from /search/remoteid (TVDB has never heard of this imdb id)
     must satisfy the protocol's "None if it cannot [resolve]" contract, not
-    leak SourceMiss up to the stage as if the provider itself had failed."""
+    leak LookupMiss up to the stage as if the provider itself had failed."""
     _login_route()
     respx.get(f"{BASE}/search/remoteid/tt0000404").mock(return_value=httpx.Response(404))
     assert await provider.resolve_show_id(ExternalIds(imdb="tt0000404")) is None
@@ -335,7 +335,7 @@ async def test_resolve_show_id_series_without_id_raises_source_error(provider):
     respx.get(f"{BASE}/search/remoteid/tt0000009").mock(
         return_value=httpx.Response(200, json={"data": [{"series": {"name": "No Id"}}]})
     )
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.resolve_show_id(ExternalIds(imdb="tt0000009"))
 
 
@@ -343,7 +343,7 @@ async def test_resolve_show_id_series_without_id_raises_source_error(provider):
 async def test_resolve_show_id_non_list_data_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/search/remoteid/tt0000009").mock(return_value=httpx.Response(200, json={"data": "nope"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.resolve_show_id(ExternalIds(imdb="tt0000009"))
 
 
@@ -351,7 +351,7 @@ async def test_resolve_show_id_non_list_data_raises_source_error(provider):
 async def test_resolve_show_id_top_level_list_body_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/search/remoteid/tt0000009").mock(return_value=httpx.Response(200, json=["unexpected"]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.resolve_show_id(ExternalIds(imdb="tt0000009"))
 
 
@@ -418,7 +418,7 @@ async def test_seasons_entry_with_bool_number_is_skipped(provider):
 async def test_seasons_non_list_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": {"seasons": "nope"}}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1")
 
 
@@ -426,7 +426,7 @@ async def test_seasons_non_list_raises_source_error(provider):
 async def test_seasons_top_level_list_body_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json=["unexpected"]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1")
 
 
@@ -434,7 +434,7 @@ async def test_seasons_top_level_list_body_raises_source_error(provider):
 async def test_seasons_non_dict_data_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(200, json={"data": "nope"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.seasons("1")
 
 
@@ -477,7 +477,7 @@ async def test_empty_dvd_and_default_raises_source_miss(provider):
     respx.get(f"{BASE}/series/1/episodes/default").mock(
         return_value=httpx.Response(200, json={"data": {"episodes": []}})
     )
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await provider.season("1", 1)
 
 
@@ -555,7 +555,7 @@ async def test_season_non_list_episodes_raises_source_error(provider):
     respx.get(f"{BASE}/series/1/episodes/dvd").mock(
         return_value=httpx.Response(200, json={"data": {"episodes": "nope"}})
     )
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1", 1)
 
 
@@ -563,7 +563,7 @@ async def test_season_non_list_episodes_raises_source_error(provider):
 async def test_season_top_level_list_body_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/series/1/episodes/dvd").mock(return_value=httpx.Response(200, json=["unexpected"]))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1", 1)
 
 
@@ -571,7 +571,7 @@ async def test_season_top_level_list_body_raises_source_error(provider):
 async def test_season_non_dict_data_raises_source_error(provider):
     _login_route()
     respx.get(f"{BASE}/series/1/episodes/dvd").mock(return_value=httpx.Response(200, json={"data": "nope"}))
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await provider.season("1", 1)
 
 

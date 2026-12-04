@@ -1,10 +1,17 @@
-"""SourceHttp: rate limit, TTL cache, 429 retry, error mapping, backoff."""
+"""ExternalHttp: rate limit, TTL cache, 429 retry, error mapping, backoff."""
 
 import httpx
 import pytest
 import respx
 
-from arm_backend.identity.http import SourceError, SourceHttp, SourceMiss, SourcePolicy
+from arm_backend.external_http import (
+    ExternalHttp,
+    LookupBackingOff,
+    LookupError,
+    LookupMiss,
+    LookupTimeout,
+    ServicePolicy,
+)
 
 URL = "https://example.test/x"
 
@@ -28,8 +35,10 @@ async def http_client():
         yield client
 
 
-def make(http_client, clock, **kw) -> SourceHttp:
-    return SourceHttp(http_client, SourcePolicy(min_interval_s=0.5, **kw), clock=clock.now, sleep=clock.sleep)
+def make(http_client, clock, **kw) -> ExternalHttp:
+    return ExternalHttp(
+        http_client, ServicePolicy(name="svc", min_interval_s=0.5, **kw), clock=clock.now, sleep=clock.sleep
+    )
 
 
 @respx.mock
@@ -37,8 +46,8 @@ async def test_second_call_is_cached(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(200, json={"a": 1}))
     c = Clock()
     s = make(http_client, c)
-    assert await s.get_json(URL) == {"a": 1}
-    assert await s.get_json(URL) == {"a": 1}
+    assert await s.get_json(URL, cache=True) == {"a": 1}
+    assert await s.get_json(URL, cache=True) == {"a": 1}
     assert route.call_count == 1
 
 
@@ -51,16 +60,16 @@ async def test_cached_value_is_not_corrupted_by_caller_mutation(http_client) -> 
     c = Clock()
     s = make(http_client, c)
 
-    first = await s.get_json(URL)
+    first = await s.get_json(URL, cache=True)
     first["a"].append(999)  # mutate the freshly fetched value in place
     first["b"] = "poison"
 
-    second = await s.get_json(URL)  # cache hit
+    second = await s.get_json(URL, cache=True)  # cache hit
     assert second == {"a": [1, 2, 3]}
     assert first is not second
 
     second["a"].append(-1)  # mutate a cache-hit value in place too
-    third = await s.get_json(URL)  # another cache hit
+    third = await s.get_json(URL, cache=True)  # another cache hit
     assert third == {"a": [1, 2, 3]}
     assert second is not third
 
@@ -70,9 +79,9 @@ async def test_cache_expires(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(200, json={"a": 1}))
     c = Clock()
     s = make(http_client, c, cache_ttl_s=10)
-    await s.get_json(URL)
+    await s.get_json(URL, cache=True)
     c.t += 11
-    await s.get_json(URL)
+    await s.get_json(URL, cache=True)
     assert route.call_count == 2
 
 
@@ -92,9 +101,9 @@ async def test_404_is_miss_and_5xx_is_error(http_client) -> None:
     respx.get(URL + "/missing").mock(return_value=httpx.Response(404))
     respx.get(URL + "/broken").mock(return_value=httpx.Response(503))
     s = make(http_client, Clock())
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await s.get_json(URL + "/missing")
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/broken")
 
 
@@ -111,16 +120,35 @@ async def test_429_retries_once_after_retry_after(http_client) -> None:
 async def test_backoff_after_three_errors(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(500))
     c = Clock()
-    s = make(http_client, c, backoff_after=3, backoff_s=600)
+    s = make(http_client, c)
     for _ in range(3):
-        with pytest.raises(SourceError):
+        with pytest.raises(LookupError):
             await s.get_json(URL)
     assert s.backing_off()
-    with pytest.raises(SourceError, match="backing off"):
+    with pytest.raises(LookupBackingOff, match="svc backing off, next try in 600 s") as exc:
         await s.get_json(URL)
+    assert exc.value.retry_in == 600
     assert route.call_count == 3
     c.t += 601
+    # Reading the state is side-effect free and reports the pause as over.
     assert not s.backing_off()
+    assert s.retry_in() == 0.0
+    assert s._backing_off_since is not None
+
+
+@respx.mock
+async def test_request_after_pause_starts_a_clean_streak(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(500))
+    c = Clock()
+    s = make(http_client, c)
+    for _ in range(3):
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+    c.t += 601
+    with pytest.raises(LookupError, match="status=500"):
+        await s.get_json(URL)  # clears the expired pause, then fails once
+    assert not s.backing_off()
+    assert route.call_count == 4
 
 
 @respx.mock
@@ -128,9 +156,9 @@ async def test_timeout_and_bad_json_are_errors(http_client) -> None:
     respx.get(URL + "/slow").mock(side_effect=httpx.ReadTimeout("slow"))
     respx.get(URL + "/html").mock(return_value=httpx.Response(200, text="<html>"))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/slow")
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/html")
 
 
@@ -146,9 +174,9 @@ async def test_post_json_error_mapping(http_client) -> None:
     respx.post(URL + "/missing").mock(return_value=httpx.Response(404))
     respx.post(URL + "/broken").mock(return_value=httpx.Response(503))
     s = make(http_client, Clock())
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await s.post_json(URL + "/missing", json={})
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.post_json(URL + "/broken", json={})
 
 
@@ -156,7 +184,7 @@ async def test_post_json_error_mapping(http_client) -> None:
 async def test_401_is_auth_error(http_client) -> None:
     respx.get(URL).mock(return_value=httpx.Response(401))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError, match="auth"):
+    with pytest.raises(LookupError, match="auth"):
         await s.get_json(URL)
 
 
@@ -164,7 +192,7 @@ async def test_401_is_auth_error(http_client) -> None:
 async def test_403_is_auth_error(http_client) -> None:
     respx.get(URL).mock(return_value=httpx.Response(403))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError, match="auth"):
+    with pytest.raises(LookupError, match="auth"):
         await s.get_json(URL)
 
 
@@ -175,7 +203,7 @@ async def test_401_error_carries_status(http_client) -> None:
     can't tell them apart."""
     respx.get(URL).mock(return_value=httpx.Response(401))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError) as exc_info:
+    with pytest.raises(LookupError) as exc_info:
         await s.get_json(URL)
     assert exc_info.value.status == 401
 
@@ -184,7 +212,7 @@ async def test_401_error_carries_status(http_client) -> None:
 async def test_5xx_error_carries_status(http_client) -> None:
     respx.get(URL).mock(return_value=httpx.Response(503))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError) as exc_info:
+    with pytest.raises(LookupError) as exc_info:
         await s.get_json(URL)
     assert exc_info.value.status == 503
 
@@ -195,7 +223,7 @@ async def test_timeout_error_status_is_none(http_client) -> None:
     not e.g. 0 or a made-up value."""
     respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError) as exc_info:
+    with pytest.raises(LookupError) as exc_info:
         await s.get_json(URL)
     assert exc_info.value.status is None
 
@@ -210,13 +238,13 @@ async def test_second_429_error_status_is_none(http_client) -> None:
     )
     c = Clock()
     s = make(http_client, c)
-    with pytest.raises(SourceError) as exc_info:
+    with pytest.raises(LookupError) as exc_info:
         await s.get_json(URL)
     assert exc_info.value.status is None
 
 
 @respx.mock
-async def test_second_429_raises_source_error(http_client) -> None:
+async def test_second_429_raises_lookup_error(http_client) -> None:
     respx.get(URL).mock(
         side_effect=[
             httpx.Response(429, headers={"Retry-After": "1"}),
@@ -225,7 +253,7 @@ async def test_second_429_raises_source_error(http_client) -> None:
     )
     c = Clock()
     s = make(http_client, c)
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL)
 
 
@@ -236,39 +264,39 @@ async def test_cache_evicts_oldest_beyond_cache_max(http_client) -> None:
     respx.get(URL + "/3").mock(return_value=httpx.Response(200, json=3))
     c = Clock()
     s = make(http_client, c, cache_max=2)
-    await s.get_json(URL + "/1")
-    await s.get_json(URL + "/2")
-    await s.get_json(URL + "/3")  # evicts URL + "/1"
+    await s.get_json(URL + "/1", cache=True)
+    await s.get_json(URL + "/2", cache=True)
+    await s.get_json(URL + "/3", cache=True)  # evicts URL + "/1"
     route1 = respx.get(URL + "/1").mock(return_value=httpx.Response(200, json="again"))
     # /1 was evicted, so this must be a fresh request (a still-cached value
     # would still be `1`, not the newly mocked "again").
-    assert await s.get_json(URL + "/1") == "again"
+    assert await s.get_json(URL + "/1", cache=True) == "again"
     assert route1.call_count == 2
 
 
 @respx.mock
-async def test_transport_error_is_source_error(http_client) -> None:
+async def test_transport_error_is_lookup_error(http_client) -> None:
     respx.get(URL).mock(side_effect=httpx.ConnectError("refused"))
     s = make(http_client, Clock())
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL)
 
 
 @respx.mock
-async def test_transport_error_during_429_retry_is_source_error(http_client) -> None:
+async def test_transport_error_during_429_retry_is_lookup_error(http_client) -> None:
     respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "1"}), httpx.ConnectError("refused")])
     c = Clock()
     s = make(http_client, c)
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL)
 
 
 @respx.mock
-async def test_timeout_during_429_retry_is_source_error(http_client) -> None:
+async def test_timeout_during_429_retry_is_lookup_error(http_client) -> None:
     respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "1"}), httpx.ReadTimeout("slow")])
     c = Clock()
     s = make(http_client, c)
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL)
 
 
@@ -303,32 +331,80 @@ async def test_429_negative_retry_after_clamps_to_zero(http_client) -> None:
 async def test_post_json_while_backing_off_raises_without_request(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(500))
     c = Clock()
-    s = make(http_client, c, backoff_after=3, backoff_s=600)
+    s = make(http_client, c)
     for _ in range(3):
-        with pytest.raises(SourceError):
+        with pytest.raises(LookupError):
             await s.get_json(URL)
     assert s.backing_off()
-    with pytest.raises(SourceError, match="backing off"):
+    with pytest.raises(LookupBackingOff, match="backing off"):
         await s.post_json(URL, json={})
     assert route.call_count == 3
 
 
 @respx.mock
-async def test_source_miss_resets_error_counter(http_client) -> None:
+async def test_lookup_miss_resets_error_counter(http_client) -> None:
     respx.get(URL + "/err").mock(return_value=httpx.Response(500))
     respx.get(URL + "/miss").mock(return_value=httpx.Response(404))
     c = Clock()
-    s = make(http_client, c, backoff_after=3, backoff_s=600)
-    with pytest.raises(SourceError):
+    s = make(http_client, c)
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/err")
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/err")
-    with pytest.raises(SourceMiss):
+    with pytest.raises(LookupMiss):
         await s.get_json(URL + "/miss")
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/err")
-    with pytest.raises(SourceError):
+    with pytest.raises(LookupError):
         await s.get_json(URL + "/err")
     # Only 4 consecutive errors total but a miss reset the streak after the
     # first 2, so backing_off should still be False (need 3 in a row).
     assert not s.backing_off()
+
+
+@respx.mock
+async def test_get_json_does_not_cache_unless_asked(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=[httpx.Response(200, json={"n": 1}), httpx.Response(200, json={"n": 2})])
+    s = make(http_client, Clock())
+    assert await s.get_json(URL) == {"n": 1}
+    assert await s.get_json(URL) == {"n": 2}
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_get_json_caches_when_asked(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(200, json={"n": 1}))
+    s = make(http_client, Clock())
+    await s.get_json(URL, cache=True)
+    assert await s.get_json(URL, cache=True) == {"n": 1}
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_miss_is_a_lookup_error_with_status_404(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(404))
+    s = make(http_client, Clock())
+    with pytest.raises(LookupMiss, match="svc not found") as exc:
+        await s.get_json(URL)
+    assert isinstance(exc.value, LookupError)
+    assert exc.value.status == 404
+
+
+@respx.mock
+async def test_timeout_is_a_lookup_timeout(http_client) -> None:
+    respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    s = make(http_client, Clock())
+    with pytest.raises(LookupTimeout, match="svc timeout"):
+        await s.get_json(URL)
+
+
+@respx.mock
+async def test_error_messages_are_prefixed_with_the_service_name(http_client) -> None:
+    respx.get(URL + "/auth").mock(return_value=httpx.Response(401))
+    respx.get(URL + "/html").mock(return_value=httpx.Response(200, text="<html>"))
+    s = make(http_client, Clock())
+    with pytest.raises(LookupError, match="svc auth failed") as auth:
+        await s.get_json(URL + "/auth")
+    assert auth.value.status == 401
+    with pytest.raises(LookupError, match="svc returned a non-JSON response"):
+        await s.get_json(URL + "/html")

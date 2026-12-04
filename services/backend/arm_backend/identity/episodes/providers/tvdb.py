@@ -5,9 +5,9 @@ returns a bearer token (see `arm_backend.metadata.tvdb.TVDBClient`, which does
 the same handshake for key validation only). This provider caches the token
 for 23h (an injected clock, not TVDB's own expiry, drives the refresh) and,
 on a 401 from any authenticated call, logs in again once and retries that
-call once; a second 401 in a row raises `SourceError` rather than looping.
+call once; a second 401 in a row raises `LookupError` rather than looping.
 
-401 vs. 403 is told apart via `SourceError.status` (not the exception
+401 vs. 403 is told apart via `LookupError.status` (not the exception
 message, which is the literal string "auth" for both) — see `identity/http.py`.
 """
 
@@ -24,7 +24,7 @@ from arm_common.schemas import ExternalIds
 from arm_backend.config import settings
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.providers.base import episode_name, is_int, runtime_s
-from arm_backend.identity.http import SourceError, SourceHttp, SourceMiss
+from arm_backend.external_http import LookupError, ExternalHttp, LookupMiss
 
 _TOKEN_TTL_S = 23 * 3600
 _MAX_PAGES = 10
@@ -34,7 +34,7 @@ class TvdbEpisodes:
     source_id = "episodes_tvdb"
     id_field = "tvdb"
 
-    def __init__(self, http: SourceHttp, api_key: str | None, *, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, http: ExternalHttp, api_key: str | None, *, clock: Callable[[], float] = time.monotonic) -> None:
         self.http = http
         self._api_key = api_key
         self._clock = clock
@@ -57,9 +57,9 @@ class TvdbEpisodes:
         try:
             token = body["data"]["token"]
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            raise SourceError("tvdb malformed response") from e
+            raise LookupError("tvdb malformed response") from e
         if not isinstance(token, str) or not token:
-            raise SourceError("tvdb malformed response")
+            raise LookupError("tvdb malformed response")
         self._token = token
         self._token_at = self._clock()
         return token
@@ -72,16 +72,20 @@ class TvdbEpisodes:
     async def _get_authed(self, url: str, *, params: dict[str, Any] | None = None) -> Any:
         token = await self._ensure_token()
         try:
-            return await self.http.get_json(url, params=params, headers={"Authorization": f"Bearer {token}"})
-        except SourceError as e:
+            return await self.http.get_json(
+                url, params=params, headers={"Authorization": f"Bearer {token}"}, cache=True
+            )
+        except LookupError as e:
             if e.status != 401:
                 raise
             token = await self._login()
             try:
-                return await self.http.get_json(url, params=params, headers={"Authorization": f"Bearer {token}"})
-            except SourceError as e2:
+                return await self.http.get_json(
+                    url, params=params, headers={"Authorization": f"Bearer {token}"}, cache=True
+                )
+            except LookupError as e2:
                 if e2.status == 401:
-                    raise SourceError("tvdb auth failed after re-login") from e2
+                    raise LookupError("tvdb auth failed after re-login") from e2
                 raise
 
     # -- EpisodeListProvider ---------------------------------------------
@@ -93,18 +97,18 @@ class TvdbEpisodes:
             return None
         try:
             body = await self._get_authed(f"{settings.ARM_TVDB_BASE_URL}/search/remoteid/{quote(ids.imdb, safe='')}")
-        except SourceMiss:
+        except LookupMiss:
             return None
         try:
             results = body["data"]
             if not isinstance(results, list):
-                raise SourceError("tvdb malformed response")
+                raise LookupError("tvdb malformed response")
             for entry in results:
                 if isinstance(entry, dict) and isinstance(entry.get("series"), dict):
                     return str(entry["series"]["id"])
             return None
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            raise SourceError("tvdb malformed response") from e
+            raise LookupError("tvdb malformed response") from e
 
     async def seasons(self, show_id: str) -> list[int]:
         body = await self._get_authed(
@@ -113,10 +117,10 @@ class TvdbEpisodes:
         try:
             data = body["data"]
             if not isinstance(data, dict):
-                raise SourceError("tvdb malformed response")
+                raise LookupError("tvdb malformed response")
             raw_seasons = data["seasons"]
             if not isinstance(raw_seasons, list):
-                raise SourceError("tvdb malformed response")
+                raise LookupError("tvdb malformed response")
             numbers = {
                 s["number"]
                 for s in raw_seasons
@@ -127,7 +131,7 @@ class TvdbEpisodes:
                 and s["number"] > 0
             }
         except (KeyError, TypeError, ValueError, AttributeError) as e:
-            raise SourceError("tvdb malformed response") from e
+            raise LookupError("tvdb malformed response") from e
         return sorted(numbers)
 
     async def season(self, show_id: str, number: int) -> list[Episode]:
@@ -135,7 +139,7 @@ class TvdbEpisodes:
         if not episodes:
             episodes = self._map_episodes(await self._collect_pages(show_id, number, "default"), number)
         if not episodes:
-            raise SourceMiss(f"tvdb season {number} for show {show_id} not found")
+            raise LookupMiss(f"tvdb season {number} for show {show_id} not found")
         episodes.sort(key=lambda ep: ep.number)
         return episodes
 
@@ -148,20 +152,20 @@ class TvdbEpisodes:
                     f"{settings.ARM_TVDB_BASE_URL}/series/{quote(show_id, safe='')}/episodes/{order}",
                     params={"season": season_number, "page": page},
                 )
-            except SourceMiss:
+            except LookupMiss:
                 break
             try:
                 data = body["data"]
                 if not isinstance(data, dict):
-                    raise SourceError("tvdb malformed response")
+                    raise LookupError("tvdb malformed response")
                 page_episodes = data["episodes"]
                 if not isinstance(page_episodes, list):
-                    raise SourceError("tvdb malformed response")
+                    raise LookupError("tvdb malformed response")
                 episodes.extend(page_episodes)
                 links = body.get("links")
                 has_next = bool(isinstance(links, dict) and links.get("next"))
             except (KeyError, TypeError, ValueError, AttributeError) as e:
-                raise SourceError("tvdb malformed response") from e
+                raise LookupError("tvdb malformed response") from e
             if not has_next:
                 break
             page += 1

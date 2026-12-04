@@ -1,9 +1,11 @@
-"""Result and error types every metadata provider client shares."""
+"""Result type and JSON helper every metadata provider client shares."""
 
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import httpx
+
+from arm_backend.external_http import LookupError
 
 
 @dataclass(slots=True)
@@ -15,14 +17,6 @@ class MetadataResult:
     # Stamped by the dispatcher's _call wrapper (the one place that knows
     # which client produced the hit); None for results built outside it.
     provider: str | None = None
-
-
-class LookupError(Exception):
-    """Provider returned no usable result, or auth/transport failed."""
-
-
-class LookupTimeout(LookupError):
-    """Provider exceeded its per-call timeout budget."""
 
 
 def json_object(r: httpx.Response, provider: str) -> dict[str, Any]:

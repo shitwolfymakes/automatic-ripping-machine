@@ -16,7 +16,7 @@ from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
-from arm_backend.metadata.base import LookupError as MetaLookupError
+from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.metadata.dispatcher import MetadataDispatcher
 from arm_backend.metadata.sources import build_online_sources
 from arm_backend.routers import metadata as metadata_router

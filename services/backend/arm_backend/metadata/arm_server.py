@@ -18,7 +18,8 @@ from typing import Any, Literal
 import httpx
 
 from arm_backend.config import settings
-from arm_backend.metadata.base import LookupError, LookupTimeout, MetadataResult, json_object
+from arm_backend.external_http import LookupError, LookupTimeout
+from arm_backend.metadata.base import MetadataResult, json_object
 from arm_backend.metadata.years import year_from_any
 
 logger = logging.getLogger("arm_backend.metadata.arm_server")

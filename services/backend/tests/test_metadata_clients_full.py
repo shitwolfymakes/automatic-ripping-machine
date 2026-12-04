@@ -15,11 +15,8 @@ import respx
 
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.metadata.base import (
-    LookupError,
-    LookupTimeout,
-    MetadataResult,
-)
+from arm_backend.external_http import LookupError, LookupTimeout
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.poster import extract_poster_url

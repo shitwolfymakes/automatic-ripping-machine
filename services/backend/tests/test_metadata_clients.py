@@ -2,7 +2,7 @@ import httpx
 import pytest
 import respx
 
-from arm_backend.metadata.base import LookupError, LookupTimeout
+from arm_backend.external_http import LookupError, LookupTimeout
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
@@ -1196,7 +1196,7 @@ async def test_tmdb_find_by_imdb_id_tv(http_client) -> None:
 @respx.mock
 async def test_tmdb_find_by_imdb_id_no_match_raises(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000000").mock(
@@ -1209,7 +1209,7 @@ async def test_tmdb_find_by_imdb_id_no_match_raises(http_client) -> None:
 @respx.mock
 async def test_tmdb_find_by_imdb_id_non_json_raises(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     # a 200 with a non-JSON body must raise the module LookupError (which the
@@ -1224,7 +1224,7 @@ async def test_tmdb_find_by_imdb_id_non_json_raises(http_client) -> None:
 @respx.mock
 async def test_tmdb_find_by_imdb_id_auth_401_raises(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000002").mock(return_value=httpx.Response(401))
@@ -1235,7 +1235,7 @@ async def test_tmdb_find_by_imdb_id_auth_401_raises(http_client) -> None:
 @respx.mock
 async def test_tmdb_find_by_imdb_id_non_200_raises(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000003").mock(return_value=httpx.Response(503))
@@ -1246,7 +1246,7 @@ async def test_tmdb_find_by_imdb_id_non_200_raises(http_client) -> None:
 @respx.mock
 async def test_tmdb_find_by_imdb_id_timeout_raises_lookuptimeout(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupTimeout
+    from arm_backend.external_http import LookupTimeout
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000004").mock(side_effect=httpx.TimeoutException("slow"))
@@ -1257,7 +1257,7 @@ async def test_tmdb_find_by_imdb_id_timeout_raises_lookuptimeout(http_client) ->
 @respx.mock
 async def test_tmdb_find_by_imdb_id_transport_error_raises(http_client) -> None:
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000005").mock(side_effect=httpx.ConnectError("down"))
@@ -1270,7 +1270,7 @@ async def test_tmdb_find_by_imdb_id_movie_missing_title_raises(http_client) -> N
     """A movie_results hit whose record has no title → _parse_one returns None
     → LookupError (not a candidate with an empty title)."""
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000006").mock(
@@ -1288,7 +1288,7 @@ async def test_tmdb_find_by_imdb_id_tv_missing_title_raises(http_client) -> None
     """A tv_results hit whose record has no name → _parse_one returns None
     → LookupError."""
     import pytest as _pytest
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt0000007").mock(

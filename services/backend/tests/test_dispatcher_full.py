@@ -160,7 +160,7 @@ async def test_call_asyncio_timeout_branch(monkeypatch: object) -> None:
 
 
 async def test_call_lookup_error_branch() -> None:
-    from arm_backend.metadata.base import LookupError as MetaLookupError
+    from arm_backend.external_http import LookupError as MetaLookupError
 
     async def _boom() -> None:
         raise MetaLookupError("nope")

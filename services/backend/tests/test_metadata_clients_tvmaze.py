@@ -9,7 +9,7 @@ import httpx  # noqa: E402
 import pytest  # noqa: E402
 import respx  # noqa: E402
 
-from arm_backend.metadata.base import LookupError, LookupTimeout  # noqa: E402
+from arm_backend.external_http import LookupError, LookupTimeout  # noqa: E402
 from arm_backend.metadata.tvmaze import TVMazeClient, show_to_result, title_is_close  # noqa: E402
 
 _BASE = "https://api.tvmaze.com"

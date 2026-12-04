@@ -33,7 +33,7 @@ from arm_backend.identity.episode_stage import (
 from arm_backend.identity.episodes.model import Episode
 from arm_backend.identity.episodes.providers.base import EpisodeListProvider
 from arm_backend.identity.events import apply_outcomes_and_emit, emit_identity_resolved
-from arm_backend.identity.http import SourceError, SourceMiss
+from arm_backend.external_http import LookupError, LookupMiss
 from arm_backend.identity.ids import current_ids, merge_new_ids
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import claims_of, clear_pin, forget_episode_sources, record_manual_job, set_pin
@@ -350,7 +350,7 @@ async def _browse_show_id(provider: EpisodeListProvider, cfg: Config, job: Job, 
     why there is none."""
     # Distinguish "not usable at all" (409 / 503) from "no show id" (404)
     # from a transient provider failure resolving that id (502) -- the
-    # multi-provider `resolve_show_ids` wrapper swallows SourceError/SourceMiss
+    # multi-provider `resolve_show_ids` wrapper swallows LookupError/LookupMiss
     # around `resolve_show_id` for its own (best-effort, try-the-next-provider)
     # purposes, which would otherwise flatten all three into the same 404.
     reason = provider.configured(cfg)
@@ -366,9 +366,9 @@ async def _browse_show_id(provider: EpisodeListProvider, cfg: Config, job: Job, 
     if show_id is None:
         try:
             show_id = await provider.resolve_show_id(ids)
-        except SourceMiss:
+        except LookupMiss:
             show_id = None
-        except SourceError as e:
+        except LookupError as e:
             raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"{source}: {e}") from e
     if not show_id:
         raise HTTPException(
@@ -386,12 +386,12 @@ async def _browse_season(
     show_id = await _browse_show_id(provider, cfg, job, source)
     try:
         episodes = await provider.season(show_id, season)
-    except SourceMiss as e:
+    except LookupMiss as e:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"{source}: season {season} not found",
         ) from e
-    except SourceError as e:
+    except LookupError as e:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"{source}: {e}",
@@ -466,10 +466,10 @@ async def browse_seasons(
         seasons = await provider.seasons(show_id)
     except HTTPException:
         raise
-    except SourceMiss as e:
+    except LookupMiss as e:
         # A stale cached show id: the provider no longer knows the show.
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{source}: show not found") from e
-    except SourceError as e:
+    except LookupError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=f"{source}: {e}") from e
     except Exception as e:
         logger.exception("seasons browse: source %s raised job_id=%s", source_id, job_id)
