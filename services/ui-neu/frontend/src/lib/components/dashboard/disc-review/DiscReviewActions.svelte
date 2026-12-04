@@ -4,6 +4,7 @@
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
+	import { isRipped } from '$lib/jobs/status-groups';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -18,7 +19,7 @@
 		isMusic: boolean;
 		/** Whether the disc already ripped and awaits a transcode session. */
 		isPostRip: boolean;
-		/** Whether the rip can be started from the card. */
+		/** Whether the rip can be started from the card; on a ripped disc this saves the identity. */
 		canStart: boolean;
 		/** The episode matching state, or null when the card has no episodes. */
 		episodeRow: EpisodeStatus | null;
@@ -30,7 +31,7 @@
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
 		oncancel: () => void;
-		/** Called when Start rip is pressed. */
+		/** Called when Start rip, Rip again or Start (an already ripped disc) is pressed. */
 		onstartrip: () => void;
 	}
 
@@ -49,6 +50,19 @@
 		oncancel,
 		onstartrip
 	}: Props = $props();
+
+	// The disc already ripped: Start saves the identity and the ripped files go
+	// on to their session (the after-rip pass); no rip starts.
+	let alreadyRipped = $derived(isRipped(job.status));
+	let startLabel = $derived.by(() => {
+		if (actions.starting) return 'Starting...';
+		if (alreadyRipped) return 'Start';
+		return previouslyRipped ? 'Rip again' : 'Start rip';
+	});
+	let startTitle = $derived.by(() => {
+		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
+		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
+	});
 </script>
 
 <div class="flex flex-wrap items-center gap-1.5 disc-review-widget-actions">
@@ -120,9 +134,9 @@
 			onclick={onstartrip}
 			disabled={actions.starting}
 			class="btn disc-review-widget-success-btn"
-			title={previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc'}
+			title={startTitle}
 		>
-			{actions.starting ? 'Starting...' : previouslyRipped ? 'Rip again' : 'Start rip'}
+			{startLabel}
 		</button>
 	{/if}
 </div>

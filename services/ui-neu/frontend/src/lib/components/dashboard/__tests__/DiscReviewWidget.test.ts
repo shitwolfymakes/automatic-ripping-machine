@@ -286,6 +286,103 @@ describe('DiscReviewWidget', () => {
 		});
 	});
 
+	describe('ripped, awaiting identity', () => {
+		const ripped = createJob({ status: 'ripped_awaiting_identify', title: 'Iron Man', year: 2008 });
+
+		async function renderRipped() {
+			const { fetchJob } = await import('$lib/api/jobs');
+			const original = vi.mocked(fetchJob).getMockImplementation();
+			vi.mocked(fetchJob).mockResolvedValue({ ...createJobDetail(), job: ripped });
+			const ondismiss = vi.fn();
+			renderComponent(DiscReviewWidget, { props: { job: ripped, paused: false, ondismiss } });
+			return { ondismiss, restore: () => vi.mocked(fetchJob).mockImplementation(original!) };
+		}
+
+		it('offers Start, not Start rip, and says the disc is ripped', async () => {
+			const { restore } = await renderRipped();
+			try {
+				const save = await screen.findByRole('button', { name: 'Start' });
+				expect(save).toHaveAttribute('title', 'Save the identity and send the ripped files on to their session');
+				expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+				expect(screen.getByText('Ripped: Needs Identity')).toBeInTheDocument();
+				expect(screen.queryByText('Awaiting Review')).toBeNull();
+			} finally {
+				restore();
+			}
+		});
+
+		it('Start resolves the job without starting a rip', async () => {
+			const { resolveJob, startWaitingJob } = await import('$lib/api/jobs');
+			const { ondismiss, restore } = await renderRipped();
+			try {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+				await waitFor(() =>
+					expect(resolveJob).toHaveBeenCalledWith('job_1', {
+						title: 'Iron Man',
+						year: 2008,
+						disc_number: null,
+						disc_total: null
+					})
+				);
+				await waitFor(() => expect(ondismiss).toHaveBeenCalled());
+				expect(startWaitingJob).not.toHaveBeenCalled();
+			} finally {
+				restore();
+			}
+		});
+	});
+
+	describe('partial rip, still unidentified', () => {
+		const partial = createJob({
+			status: 'ripped_partial',
+			title: 'MY_DISC',
+			metadata_json: { flags: { unidentified: true } }
+		});
+
+		async function renderPartial() {
+			const { fetchJob } = await import('$lib/api/jobs');
+			const original = vi.mocked(fetchJob).getMockImplementation();
+			vi.mocked(fetchJob).mockResolvedValue({ ...createJobDetail(), job: partial });
+			const ondismiss = vi.fn();
+			renderComponent(DiscReviewWidget, { props: { job: partial, paused: false, ondismiss } });
+			return { ondismiss, restore: () => vi.mocked(fetchJob).mockImplementation(original!) };
+		}
+
+		it('asks for the identity, not a session', async () => {
+			const { restore } = await renderPartial();
+			try {
+				await screen.findByRole('button', { name: 'Start' });
+				expect(screen.getByText('Ripped: Needs Identity')).toBeInTheDocument();
+				expect(screen.getByText('IDENTIFY')).toBeInTheDocument();
+				expect(screen.queryByText('RIPPED | NEEDS SESSION')).toBeNull();
+				expect(screen.queryByText('Ripped: Apply Session')).toBeNull();
+				expect(screen.queryByRole('button', { name: 'Apply session & transcode' })).toBeNull();
+			} finally {
+				restore();
+			}
+		});
+
+		it('Start resolves the job without starting a rip', async () => {
+			const { resolveJob, startWaitingJob } = await import('$lib/api/jobs');
+			const { ondismiss, restore } = await renderPartial();
+			try {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+				await waitFor(() =>
+					expect(resolveJob).toHaveBeenCalledWith('job_1', {
+						title: 'MY_DISC',
+						year: 2024,
+						disc_number: null,
+						disc_total: null
+					})
+				);
+				await waitFor(() => expect(ondismiss).toHaveBeenCalled());
+				expect(startWaitingJob).not.toHaveBeenCalled();
+			} finally {
+				restore();
+			}
+		});
+	});
+
 	describe('held identity suggestion', () => {
 		const suggestionMeta = {
 			identity_suggestion: {

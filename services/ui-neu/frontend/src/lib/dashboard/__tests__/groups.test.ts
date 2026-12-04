@@ -104,4 +104,18 @@ describe('groupActiveJobs', () => {
 		expect(ids(g.waiting)).toEqual([]);
 		expect(ids(g.finishing)).toEqual([]);
 	});
+	describe('a ripped job still flagged unidentified', () => {
+		const unidentified = (id: string, status: string) =>
+			({ ...idJob(id, status), metadata_json: { flags: { unidentified: true } } }) as any;
+		it('shows on the review card and not in finishing', () => {
+			const g = groupActiveJobs([unidentified('a', 'ripped_partial'), unidentified('b', 'ripped')], none);
+			expect(ids(g.waiting)).toEqual(['a', 'b']);
+			expect(ids(g.finishing)).toEqual([]);
+		});
+		it('stays out of finishing once dismissed, like a ripped placeholder', () => {
+			const g = groupActiveJobs([unidentified('a', 'ripped_partial')], new Set(['a']));
+			expect(ids(g.waiting)).toEqual([]);
+			expect(ids(g.finishing)).toEqual([]);
+		});
+	});
 });
