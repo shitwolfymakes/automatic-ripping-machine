@@ -51,12 +51,12 @@
 	<td colspan="99" class="table-cell" data-label="">
 		{#if isStageActive(stage)}
 			<div class="stack-tight">
-				<span class="track-stage-label">{stageWords(stage)}</span>
+				<strong>{stageWords(stage)}</strong>
 				<LiveProgressLine {sample} waitingText="Waiting for the stager" />
 			</div>
 		{:else}
 			<div class="alert alert-danger" role="alert">
-				<span class="track-stage-label">{stageWords(stage)}:</span>
+				<strong>{stageWords(stage)}:</strong>
 				{stage.last_error ?? 'unknown error'}
 				{#if $isAdmin}
 					<button type="button" class="btn btn-sm" disabled={retrying} onclick={retry}>Retry</button>
@@ -66,9 +66,3 @@
 		{/if}
 	</td>
 </tr>
-
-<style>
-	.track-stage-label {
-		font-weight: 600;
-	}
-</style>
