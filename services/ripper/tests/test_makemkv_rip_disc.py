@@ -935,8 +935,8 @@ def _as_process(proc: _FakeProc) -> Any:
     return proc
 
 
-async def test_wait_for_exit_without_stop_returns_false_when_the_proc_exits():
-    assert await makemkv_process._wait_for_exit(_as_process(_FakeProc([])), None) is False
+async def test_wait_for_exit_without_stop_reports_the_exit_when_the_proc_exits():
+    assert await makemkv_process._wait_for_exit(_as_process(_FakeProc([])), None) is makemkv_process._Ending.EXITED
 
 
 async def test_wait_for_exit_without_stop_times_out_when_the_proc_never_exits(monkeypatch):
@@ -945,14 +945,17 @@ async def test_wait_for_exit_without_stop_times_out_when_the_proc_never_exits(mo
         await makemkv_process._wait_for_exit(_as_process(_HangingProc()), None)
 
 
-async def test_wait_for_exit_with_stop_returns_false_when_the_proc_exits_first():
-    assert await makemkv_process._wait_for_exit(_as_process(_FakeProc([])), asyncio.Event()) is False
+async def test_wait_for_exit_with_stop_reports_the_exit_when_the_proc_exits_first():
+    assert (
+        await makemkv_process._wait_for_exit(_as_process(_FakeProc([])), asyncio.Event())
+        is makemkv_process._Ending.EXITED
+    )
 
 
-async def test_wait_for_exit_returns_true_when_stop_is_set_first():
+async def test_wait_for_exit_reports_stop_when_stop_is_set_first():
     stop = asyncio.Event()
     stop.set()
-    assert await makemkv_process._wait_for_exit(_as_process(_HangingProc()), stop) is True
+    assert await makemkv_process._wait_for_exit(_as_process(_HangingProc()), stop) is makemkv_process._Ending.STOPPED
 
 
 async def test_wait_for_exit_with_stop_times_out_when_neither_happens(monkeypatch):
@@ -1065,14 +1068,15 @@ def test_mkv_all_command_has_all_exactly_once_right_before_the_output_dir(tmp_pa
     assert cmd[-2:] == ["all", str(tmp_path)]
 
 
-def test_mkv_title_command_names_the_title_and_passes_no_minlength(tmp_path):
-    """MakeMKV numbers titles after its minimum-length filter; the scan's `info` runs without `--minlength`, so the
-    per-title command must not pass one either, or the id would name another title."""
-    assert makemkv_rip._mkv_title_command("/dev/sr0", tmp_path, 2) == [
+def test_mkv_title_command_names_the_title_with_the_scans_minlength(tmp_path):
+    """MakeMKV numbers titles after its minimum-length filter, so the per-title command passes the minimum the scan's
+    `info` listed titles with, or the id would name another title."""
+    assert makemkv_rip._mkv_title_command("/dev/sr0", tmp_path, 2, 45) == [
         "makemkvcon",
         "mkv",
         "--robot",
         "--progress=-stdout",
+        "--minlength=45",
         "dev:/dev/sr0",
         "2",
         str(tmp_path),
@@ -1080,7 +1084,7 @@ def test_mkv_title_command_names_the_title_and_passes_no_minlength(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_rip_disc_for_one_title_leaves_out_minlength(monkeypatch, tmp_path):
+async def test_rip_disc_for_one_title_passes_its_minlength(monkeypatch, tmp_path):
     captured: dict[str, Any] = {}
     fake = _FakeProc([b'MSG:5036,0,2,"done","%1 %2","0","titles"\n'])
 
@@ -1092,7 +1096,7 @@ async def test_rip_disc_for_one_title_leaves_out_minlength(monkeypatch, tmp_path
 
     await rip_disc(device_path="/dev/sr0", output_dir=tmp_path, minlength_seconds=60, title=2)
 
-    assert not any(arg.startswith("--minlength") for arg in captured["argv"])
+    assert [arg for arg in captured["argv"] if arg.startswith("--minlength")] == ["--minlength=60"]
     assert list(captured["argv"][-3:]) == ["dev:/dev/sr0", "2", str(tmp_path)]
 
 

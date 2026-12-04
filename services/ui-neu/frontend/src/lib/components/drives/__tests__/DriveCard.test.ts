@@ -31,6 +31,7 @@ function createDrive(overrides: Partial<Drive> = {}): Drive {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: false,
+		rip_end_on_completion_message: null,
 		prescan_timeout: null,
 		created_at: null,
 		updated_at: null,
