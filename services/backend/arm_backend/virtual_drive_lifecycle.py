@@ -25,9 +25,8 @@ from typing import TYPE_CHECKING, Any
 from sqlmodel import col, select
 
 from arm_backend import iso_prepare
-from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.config import settings
-from arm_backend.rip_outcome import rip_outcome_counts
+from arm_backend.job_failure import mark_job_failed
 from arm_backend.ripper_manager import RipperManager, RipperManagerError
 from arm_common import (
     Drive,
@@ -35,8 +34,6 @@ from arm_common import (
     DriveLifecycle,
     DriveStatus,
     Job,
-    JobStatus,
-    Track,
 )
 from arm_common.enums import PRE_RIP_JOB_STATUSES, TERMINAL_JOB_STATUSES
 
@@ -142,35 +139,6 @@ async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
     return max(jobs, key=lambda j: j.created_at or _EPOCH, default=None)
 
 
-async def _fail_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
-    """Mark an unfinished job failed and emit the usual `rip.failed`, with the
-    payload `rip_complete` sends plus the reason. Job has no reason column;
-    the reason lives in the persisted event's payload."""
-    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
-    done, failed, total = rip_outcome_counts(tracks)
-    job.status = JobStatus.FAILED
-    job.ripped_at = datetime.now(UTC)
-    db.add(job)
-    # The drain that would fill a parked application never runs now.
-    await cancel_parked_applications(db, job)
-    await hub.emit(
-        topic="ripper.events",
-        event_type="rip.failed",
-        payload={
-            "job_id": job.id,
-            "drive_id": job.drive_id,
-            "status": job.status.value,
-            "tracks_done": done,
-            "tracks_failed": failed,
-            "tracks_total": total,
-            "reason": STOPPED_UNEXPECTEDLY,
-        },
-        job_id=job.id,
-        session=db,
-    )
-    logger.warning("iso job_id=%s drive_id=%s failed: %s", job.id, job.drive_id, STOPPED_UNEXPECTEDLY)
-
-
 def _within_spawn_grace(drive: Drive) -> bool:
     """True while `drive.created_at` is less than `SPAWN_GRACE_SECONDS` old.
     A drive with no `created_at` (never expected outside a hand-built test
@@ -244,7 +212,7 @@ async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, liste
         await db.commit()  # release the lock; the drive stays enrolled
         return False
     if job is not None and job.status not in TERMINAL_JOB_STATUSES:
-        await _fail_job(db, hub, job)
+        await mark_job_failed(db, hub, job, STOPPED_UNEXPECTEDLY)
     await retire_virtual_drive(db, manager, drive)
     logger.info("iso drive_id=%s retired (container %s)", drive.id, state)
     return True
