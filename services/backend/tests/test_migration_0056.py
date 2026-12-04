@@ -1,4 +1,4 @@
-"""0056_rip_method: `config.rip_method` (NOT NULL, default auto), `drives.rip_method` and `jobs.rip_method` (nullable),
+"""0056_rip_method: `config.rip_method` (NOT NULL, default mkv_all), `drives.rip_method` and `jobs.rip_method` (nullable),
 `jobs.rip_invocation` (nullable) with a one-off backfill of the invocation started jobs ran and the method of jobs not
 yet started. Rendered offline like test_migration_chain."""
 
@@ -11,9 +11,9 @@ _PARENT = "0055_rip_end_on_completion"
 _REV = "0056_rip_method"
 
 
-def test_0056_adds_the_config_default_not_null_auto() -> None:
+def test_0056_adds_the_config_default_not_null_mkv_all() -> None:
     sql = _render_sql(_PARENT, _REV)
-    assert "ALTER TABLE config ADD COLUMN rip_method VARCHAR DEFAULT 'auto' NOT NULL" in sql
+    assert "ALTER TABLE config ADD COLUMN rip_method VARCHAR DEFAULT 'mkv_all' NOT NULL" in sql
 
 
 def test_0056_adds_nullable_drive_and_job_columns() -> None:
@@ -41,7 +41,7 @@ def test_0056_backfills_the_invocation_of_started_video_jobs_both_ways() -> None
 
 def test_0056_gives_video_jobs_before_start_the_default_method() -> None:
     sql = _render_sql(_PARENT, _REV)
-    assert "UPDATE jobs SET rip_method = 'auto'" in sql
+    assert "UPDATE jobs SET rip_method = 'mkv_all'" in sql
     for status in ("created", "awaiting_user_id", "identified", "awaiting_review"):
         assert f"'{status}'" in sql
 

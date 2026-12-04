@@ -202,10 +202,12 @@ describe('DrivesSettings', () => {
 		expect(screen.getByRole('combobox', { name: 'Rip mode' })).toHaveTextContent('Default (Manual)');
 	});
 
-	it('names the global rip method in the drive panel, Auto when it is absent', async () => {
+	it('names the global rip method in the drive panel, Always full disc when it is absent', async () => {
 		render({ drives: [mainDrive()], settings: settingsData({ config: {} as never }) });
 		await fireEvent.click(screen.getByTitle('Drive settings'));
-		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent('Default (Auto)');
+		expect(screen.getByTestId('drive-rip-method').querySelector('option')).toHaveTextContent(
+			'Default (Always full disc)'
+		);
 	});
 
 	it('names a per-title global rip method in the drive panel', async () => {

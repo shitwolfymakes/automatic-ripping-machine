@@ -57,6 +57,6 @@ def test_the_rip_method_follows_the_drive_override_else_the_global(
     assert resolve_rip_method(cfg, drive) is expected
 
 
-def test_the_rip_method_without_a_drive_or_config_reads_as_the_shipped_default_auto() -> None:
+def test_the_rip_method_without_a_drive_or_config_reads_as_the_shipped_default_mkv_all() -> None:
     assert resolve_rip_method(Config(id=1, rip_method=RipMethod.MKV_ALL), None) is RipMethod.MKV_ALL
-    assert resolve_rip_method(None, None) is RipMethod.AUTO
+    assert resolve_rip_method(None, None) is RipMethod.MKV_ALL
