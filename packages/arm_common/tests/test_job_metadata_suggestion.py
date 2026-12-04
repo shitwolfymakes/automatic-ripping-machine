@@ -4,6 +4,7 @@ from arm_common.schemas.job_metadata import (
     ExternalIds,
     IdentitySuggestion,
     JobMetadata,
+    TocCandidate,
     identity_suggestion_of,
     without_identity_suggestion,
 )
@@ -59,3 +60,16 @@ def test_identity_suggestion_external_ids_default_empty():
     )
     assert s.external_ids == ExternalIds()
     assert s.year is None and s.poster_url is None and s.overview is None
+
+
+def test_identity_suggestion_toc_candidates_default_empty_and_keep_extras():
+    s = IdentitySuggestion.model_validate(_suggestion())
+    assert s.toc_candidates == []
+    held = IdentitySuggestion.model_validate(
+        {**_suggestion(), "toc_candidates": [{"id": "a", "title": "Album", "label": "X"}]}
+    )
+    assert held.toc_candidates == [TocCandidate(id="a", title="Album", label="X")]
+    assert held.toc_candidates[0].date is None and held.toc_candidates[0].artist is None
+    assert held.model_dump(mode="json", exclude_none=True)["toc_candidates"] == [
+        {"id": "a", "title": "Album", "label": "X"}
+    ]

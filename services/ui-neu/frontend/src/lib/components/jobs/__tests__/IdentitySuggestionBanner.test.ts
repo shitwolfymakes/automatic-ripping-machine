@@ -8,7 +8,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testi
 import IdentitySuggestionBanner from '../IdentitySuggestionBanner.svelte';
 import { createJob } from '../../../__fixtures__/job';
 import { ApiError, NETWORK_ERROR_MESSAGE } from '$lib/api/client';
-import type { JobView } from '$lib/types/api.gen';
+import type { JobView, TocCandidate } from '$lib/types/api.gen';
 import { posterSrc } from '$lib/match/poster';
 
 vi.mock('$lib/api/jobs', () => ({
@@ -27,6 +27,7 @@ const SUGGESTION = {
 	external_ids: {},
 	overview: null,
 	payload: {},
+	toc_candidates: [] as TocCandidate[],
 	suggested_at: '2026-10-15T10:00:00Z'
 };
 
@@ -58,7 +59,7 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('says when several releases fit the disc track layout', () => {
 		const toc_candidates = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', payload: { toc_candidates } }));
+		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', toc_candidates }));
 		expect(
 			screen.getByText("One of 3 releases that fit this disc's track layout. Use Search instead to pick another.")
 		).toBeInTheDocument();
@@ -66,17 +67,28 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('points at Match CD for several fits when the banner has no search of its own', () => {
 		const toc_candidates = [{ id: 'a' }, { id: 'b' }];
-		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', payload: { toc_candidates } }), true, false);
+		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', toc_candidates }), true, false);
 		expect(
 			screen.getByText("One of 2 releases that fit this disc's track layout. Use Match CD to pick another.")
 		).toBeInTheDocument();
 	});
 
 	it('says nothing about the track layout for a single fit', () => {
-		renderBanner(heldJob({ payload: { toc_candidates: [{ id: 'a' }] } }));
+		renderBanner(heldJob({ toc_candidates: [{ id: 'a' }] }));
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 		cleanup();
 		renderBanner(heldJob());
+		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
+	});
+
+	it('ignores toc_candidates left in payload by an old suggestion', () => {
+		renderBanner(heldJob({ payload: { toc_candidates: [{ id: 'a' }, { id: 'b' }] } }));
+		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
+	});
+
+	it('shows the match with no track-layout line when the suggestion has no candidate list', () => {
+		renderBanner(heldJob({ toc_candidates: undefined }));
+		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 	});
 

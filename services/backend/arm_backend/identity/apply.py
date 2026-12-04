@@ -57,6 +57,7 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         external_ids=external_ids_of(result),
         overview=first_str(payload.get("overview"), payload.get("Plot")),
         payload=dict(payload),
+        toc_candidates=result.toc_candidates,
         suggested_at=now,
     )
     md = with_flags(metadata_json, unidentified=True)
@@ -72,4 +73,5 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         kind=suggestion.kind,
         payload=dict(suggestion.payload),
         provider=suggestion.provider,
+        toc_candidates=suggestion.toc_candidates,
     )

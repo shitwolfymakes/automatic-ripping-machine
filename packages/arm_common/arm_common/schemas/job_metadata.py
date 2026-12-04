@@ -158,6 +158,17 @@ class PreviouslyRipped(BaseModel):
     job_id: str
 
 
+class TocCandidate(BaseModel):
+    """One release that fits a CD's track layout, shown when several do."""
+
+    model_config = ConfigDict(extra="allow")
+
+    id: str | None = None
+    title: str | None = None
+    date: str | None = None
+    artist: str | None = None
+
+
 class IdentitySuggestion(BaseModel):
     """A confident online match identify did not apply because the media
     type's "Apply confident matches" switch is off. The job keeps its miss title and the `unidentified` flag and
@@ -177,6 +188,7 @@ class IdentitySuggestion(BaseModel):
     # The provider's raw hit, so accepting re-applies exactly what identify
     # would have applied (provider_raw, music section, disc number).
     payload: dict[str, Any] = Field(default_factory=dict)
+    toc_candidates: list[TocCandidate] = Field(default_factory=list)
     suggested_at: datetime
 
 

@@ -2492,6 +2492,10 @@ export type IdentitySuggestion = {
         [key: string]: unknown;
     };
     /**
+     * Toc Candidates
+     */
+    toc_candidates?: Array<TocCandidate>;
+    /**
      * Suggested At
      */
     suggested_at: string;
@@ -5845,6 +5849,31 @@ export type TemplatePreviewResponse = {
      * Expansion Without Optional
      */
     expansion_without_optional?: string | null;
+};
+
+/**
+ * TocCandidate
+ *
+ * One release that fits a CD's track layout, shown when several do.
+ */
+export type TocCandidate = {
+    /**
+     * Id
+     */
+    id?: string | null;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Date
+     */
+    date?: string | null;
+    /**
+     * Artist
+     */
+    artist?: string | null;
+    [key: string]: unknown;
 };
 
 /**

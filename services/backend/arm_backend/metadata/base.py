@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
+from arm_common.schemas.job_metadata import TocCandidate
 
 
 class MatchKind(StrEnum):
@@ -29,6 +30,7 @@ class MetadataResult:
     # which client produced the hit); None for results built outside it.
     provider: str | None = None
     match: MatchKind = MatchKind.EXACT
+    toc_candidates: list[TocCandidate] = field(default_factory=list)
 
 
 def object_body(body: Any, provider: ExternalService) -> dict[str, Any]:

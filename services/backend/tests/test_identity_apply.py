@@ -4,6 +4,7 @@ from arm_backend.identity.apply import apply_identity_result, suggest_identity, 
 from arm_backend.metadata.base import MetadataResult
 from arm_common import Job
 from arm_common.enums import DiscType, JobStatus, MediaType
+from arm_common.schemas import TocCandidate
 from arm_common.schemas.job_metadata import flag_is_set, identity_suggestion_of
 
 _NOW = datetime(2026, 10, 15, 10, tzinfo=timezone.utc)
@@ -69,3 +70,12 @@ def test_suggestion_round_trips_to_a_result() -> None:
     back = suggestion_to_result(s)
     assert (back.title, back.year, back.kind, back.provider) == ("Lost", 2004, "tv", "tvmaze")
     assert back.payload == {"id": 123, "name": "Lost"}
+
+
+def test_suggestion_carries_toc_candidates_both_ways() -> None:
+    cands = [TocCandidate(id="a", title="Album", date="1999", artist="X"), TocCandidate(id="b")]
+    result = MetadataResult(title="Album", year=1999, kind="music", provider="musicbrainz", toc_candidates=cands)
+    s = identity_suggestion_of(suggest_identity({}, result, now=_NOW))
+    assert s is not None
+    assert s.toc_candidates == cands
+    assert suggestion_to_result(s).toc_candidates == cands
