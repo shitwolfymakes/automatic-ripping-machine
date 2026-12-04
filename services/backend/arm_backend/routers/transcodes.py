@@ -23,7 +23,7 @@ from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
-from arm_backend.transcode_container_spec import transcoder_hostname
+from arm_backend.transcode_container_spec import task_container_name
 from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
@@ -35,7 +35,7 @@ router = APIRouter(prefix="/api/transcodes", tags=["transcodes"])
 def _transcode_log_path(task_id: str) -> Path:
     # Each task's container logs under its ARM_SERVICE_NAME. LOG_DIR is read
     # at call time so tests can monkeypatch it.
-    return LOG_DIR / f"{transcoder_hostname(task_id)}.log"
+    return LOG_DIR / f"{task_container_name(task_id)}.log"
 
 
 def _zip_transcode_log(path: Path) -> bytes | None:
@@ -194,7 +194,7 @@ async def download_transcode_log_zip(
         content=body,
         media_type="application/zip",
         headers={
-            "Content-Disposition": f'attachment; filename="{transcoder_hostname(task_id)}.zip"',
+            "Content-Disposition": f'attachment; filename="{task_container_name(task_id)}.zip"',
             "Content-Length": str(len(body)),
         },
     )

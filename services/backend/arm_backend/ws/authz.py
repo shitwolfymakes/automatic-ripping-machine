@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.transcode_container_spec import transcoder_hostname
+from arm_backend.transcode_container_spec import task_container_name
 from arm_backend.ws.principal import Principal, PrincipalKind, ServicePrincipal
 from arm_common import Drive, Job, TranscodeTask, TranscodeTaskStatus
 
@@ -67,7 +67,7 @@ async def _transcoder_may_subscribe(
     # alone would hand any service-token holder the task's commands. Once
     # claimed, only the claiming host may subscribe, mirroring can_publish.
     if task.status == TranscodeTaskStatus.QUEUED:
-        return principal.hostname == transcoder_hostname(task.id)
+        return principal.hostname == task_container_name(task.id)
     return task.status == TranscodeTaskStatus.IN_PROGRESS and task.claimed_by == principal.hostname
 
 
