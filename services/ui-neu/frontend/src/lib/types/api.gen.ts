@@ -2211,6 +2211,50 @@ export type HeldJobView = {
 export type IdentificationMode = 'required' | 'skip' | 'deferred_placeholder';
 
 /**
+ * IdentifyAttempt
+ *
+ * One source the dispatcher tried (or skipped) during an identify call:
+ * why the automatic match missed, shown on the job's review card. A
+ * TypedDict, so the backend builds plain dicts that store as JSON as they
+ * are. `source` is a plain string (an `ExternalService` value; None for a
+ * whole-dispatch entry) so an old stored row never fails to load; `detail`
+ * and `reason` are absent on a row that has none (`reason`: why a call
+ * timed out or errored, never set on a hit or a miss).
+ */
+export type IdentifyAttempt = {
+    /**
+     * Source
+     */
+    source: string | null;
+    step: IdentifyAttemptStep;
+    kind: MediaType | null;
+    outcome: IdentifyAttemptOutcome;
+    /**
+     * Detail
+     */
+    detail?: string | null;
+    /**
+     * Reason
+     */
+    reason?: string;
+    [key: string]: unknown;
+};
+
+/**
+ * IdentifyAttemptOutcome
+ *
+ * How one identify attempt ended.
+ */
+export type IdentifyAttemptOutcome = 'hit' | 'miss' | 'timeout' | 'error' | 'not_configured' | 'no_sources';
+
+/**
+ * IdentifyAttemptStep
+ *
+ * The lookup an identify attempt belongs to.
+ */
+export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
+
+/**
  * IdentifyRequest
  */
 export type IdentifyRequest = {
@@ -2902,9 +2946,7 @@ export type JobMetadata = {
     /**
      * Identify Attempts
      */
-    identify_attempts?: Array<{
-        [key: string]: unknown;
-    }> | null;
+    identify_attempts?: Array<IdentifyAttempt> | null;
     /**
      * Provider Raw
      */

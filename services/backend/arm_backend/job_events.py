@@ -13,7 +13,7 @@ from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
 
 if TYPE_CHECKING:
-    from arm_backend.metadata.dispatcher import IdentifyAttempt
+    from arm_common.schemas import IdentifyAttempt
 
 logger = logging.getLogger("arm_backend.job_events")
 
@@ -88,7 +88,7 @@ def miss_cause(attempt: IdentifyAttempt | None) -> tuple[str | None, str]:
     """The provider and reason of the lookup attempt a miss ended on; no attempt means no source answered."""
     if attempt is None:
         return None, "no source answered"
-    detail = attempt["detail"] or attempt["outcome"]
+    detail = attempt.get("detail") or attempt["outcome"]
     if attempt["outcome"] == IdentifyAttemptOutcome.MISS and attempt["step"] in _KEYED_STEPS:
         detail = f"no match for {detail}"
     return attempt["source"], detail

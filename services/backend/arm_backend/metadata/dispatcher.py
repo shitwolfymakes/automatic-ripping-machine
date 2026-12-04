@@ -4,7 +4,6 @@ import logging
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import NotRequired, TypedDict
 
 import httpx
 
@@ -23,7 +22,7 @@ from arm_backend.metadata.sources import Kind, OnlineSource, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType, ExternalService, IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
-from arm_common.schemas import ScanResult
+from arm_common.schemas import IdentifyAttempt, ScanResult
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
 
@@ -39,17 +38,6 @@ DISPATCH_TIMEOUT_SECONDS = 25.0
 # "the office 2005"). Capped at 2029 so a title ending in a later number
 # (BLADE_RUNNER_2049) is never shortened.
 _HINT_YEAR_SUFFIX_RE = re.compile(r"\s*\(?(?:19\d{2}|20[0-2]\d)\)?$")
-
-
-# One entry per source the dispatcher tried (or skipped) during an identify
-# call: why the automatic match missed, shown on the job's review card.
-class IdentifyAttempt(TypedDict):
-    source: str | None
-    step: IdentifyAttemptStep
-    kind: MediaType | None
-    outcome: IdentifyAttemptOutcome
-    detail: str | None
-    reason: NotRequired[str]
 
 
 @dataclass

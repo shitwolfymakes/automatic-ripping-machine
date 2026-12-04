@@ -30,10 +30,11 @@ once those rows are confirmed gone. The pending session lives in the
 """
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, NotRequired, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from arm_common.enums import IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
 
@@ -148,6 +149,23 @@ class IdentitySuggestion(BaseModel):
     suggested_at: datetime
 
 
+class IdentifyAttempt(TypedDict):
+    """One source the dispatcher tried (or skipped) during an identify call:
+    why the automatic match missed, shown on the job's review card. A
+    TypedDict, so the backend builds plain dicts that store as JSON as they
+    are. `source` is a plain string (an `ExternalService` value; None for a
+    whole-dispatch entry) so an old stored row never fails to load; `detail`
+    and `reason` are absent on a row that has none (`reason`: why a call
+    timed out or errored, never set on a hit or a miss)."""
+
+    source: str | None
+    step: IdentifyAttemptStep
+    kind: MediaType | None
+    outcome: IdentifyAttemptOutcome
+    detail: NotRequired[str | None]
+    reason: NotRequired[str]
+
+
 class JobMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -168,7 +186,7 @@ class JobMetadata(BaseModel):
     identity_suggestion: IdentitySuggestion | None = None
     # Set on an automatic-match miss: what the dispatcher tried and how each
     # attempt ended (arm_backend.metadata.dispatcher.last_attempts).
-    identify_attempts: list[dict[str, Any]] | None = None
+    identify_attempts: list[IdentifyAttempt] | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 
