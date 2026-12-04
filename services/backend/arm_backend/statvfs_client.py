@@ -106,7 +106,14 @@ class StatvfsHelper:
 
     def _running(self) -> subprocess.Popen[bytes]:
         if self._proc is None or self._proc.poll() is not None:
-            self._proc = subprocess.Popen(self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+            # A spawn waits for the child's exec, which can take a minute during
+            # an NFS write. Popen's os.posix_spawn path holds the GIL for that
+            # wait, freezing the event loop although this runs in an executor;
+            # start_new_session makes Popen take the fork_exec path instead,
+            # which releases the GIL while it waits.
+            self._proc = subprocess.Popen(
+                self._argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, start_new_session=True
+            )
         return self._proc
 
     def _ask(self, proc: subprocess.Popen[bytes], path: str) -> dict[str, Any]:
