@@ -54,6 +54,7 @@
 				{suggestion.year != null ? `${suggestion.title} (${suggestion.year})` : suggestion.title}
 			</p>
 			{#if tocCandidateCount > 1}
+				<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
 				<p class="identity-suggestion-source">
 					{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use Search instead to pick another.`}
 				</p>

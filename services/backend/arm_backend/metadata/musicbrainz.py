@@ -48,6 +48,10 @@ def _lucene_query(query: str, filters: Mapping[str, str | int | None]) -> str:
     return lucene
 
 
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
 class MusicBrainzClient:
     def __init__(self, user_agent: str, service: ExternalHttp) -> None:
         if not user_agent:
@@ -152,9 +156,9 @@ class MusicBrainzClient:
         if toc is not None and len(releases) > 1:
             toc_candidates = [
                 TocCandidate(
-                    id=r.get("id"),
-                    title=r.get("title"),
-                    date=r.get("date"),
+                    id=_str_or_none(r.get("id")),
+                    title=_str_or_none(r.get("title")),
+                    date=_str_or_none(r.get("date")),
                     artist=_join_artist_credit(r.get("artist-credit") or []),
                 )
                 for r in releases[:_TOC_CANDIDATES]

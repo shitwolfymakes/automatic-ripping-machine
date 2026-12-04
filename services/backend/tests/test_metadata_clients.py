@@ -5,10 +5,10 @@ import pytest
 import respx
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout
 from arm_backend.metadata.base import LookupNoMatch, MatchKind
-from arm_common.schemas import TocCandidate
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
+from arm_common.schemas import TocCandidate
 from tests._services import svc
 
 
@@ -1455,6 +1455,17 @@ async def test_musicbrainz_toc_several_releases_capped_candidates(http_client):
     assert "toc_candidates" not in result.payload
     assert [c.id for c in cands] == ["r0", "r1", "r2", "r3", "r4"]
     assert cands[0] == TocCandidate(id="r0", title="Album 0", date="2001-05-01", artist="Band")
+
+
+@respx.mock
+async def test_musicbrainz_toc_malformed_candidate_fields_become_none(http_client):
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
+    bad = {**_fuzzy_release("r1", "x"), "id": 5, "title": {"x": 1}, "date": None}
+    respx.get("https://musicbrainz.org/ws/2/discid/-").mock(
+        return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r0", "Album 0"), bad]})
+    )
+    result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
+    assert result.toc_candidates[1] == TocCandidate(id=None, title=None, date=None, artist="Band")
 
 
 @respx.mock
