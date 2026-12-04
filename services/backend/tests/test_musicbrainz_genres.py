@@ -236,11 +236,3 @@ def test_identify_stores_each_track_genres() -> None:
         {}, _music_hit({"id": "rel-1", "tracks": tracks}), identified_at=datetime.now(timezone.utc)
     )
     assert [t["genres"] for t in md["music"]["tracks"]] == [[{"name": "Electronic", "votes": 2}], []]
-
-
-def test_identify_reads_genres_stored_as_bare_names() -> None:
-    # Genres stored before their votes were: a name with no known votes.
-    md = metadata_with_identity(
-        {}, _music_hit({"id": "rel-1", "genre_votes": ["Dub"]}), identified_at=datetime.now(timezone.utc)
-    )
-    assert md["music"]["genres"] == [{"name": "Dub"}]

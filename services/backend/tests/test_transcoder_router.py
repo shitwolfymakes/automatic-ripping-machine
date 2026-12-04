@@ -225,8 +225,10 @@ def test_register_sends_the_track_genres_up_to_the_session_genre_limit() -> None
     job.media_type = MediaType.MUSIC
     job.metadata_json = {
         "music": {
-            "genres": ["Alternative Rock"],
-            "tracks": [{"title": "Airbag", "genres": ["Electronic", "Art Rock", "Trip Hop"]}],
+            "genres": [{"name": "Alternative Rock"}],
+            "tracks": [
+                {"title": "Airbag", "genres": [{"name": "Electronic"}, {"name": "Art Rock"}, {"name": "Trip Hop"}]}
+            ],
         }
     }
     db.rows["tracks"][0].kind = TrackKind.AUDIO_TRACK

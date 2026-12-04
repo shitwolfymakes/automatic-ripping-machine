@@ -168,6 +168,10 @@ def _with_genres(release: object, track_genres: dict[int, object] | None = None)
     return metadata
 
 
+def _named(*names: str) -> list[dict[str, Any]]:
+    return [{"name": name} for name in names]
+
+
 def _genre_of(metadata: dict[str, Any], index: int) -> list[str] | None:
     tags = music_tags_for(_cd_job(metadata), _audio_track(index))
     assert tags is not None
@@ -175,14 +179,16 @@ def _genre_of(metadata: dict[str, Any], index: int) -> list[str] | None:
 
 
 def test_each_track_gets_its_own_genres() -> None:
-    metadata = _with_genres(["Alternative Rock"], {1: ["Art Rock", "Electronic"], 2: ["Progressive Rock"]})
+    metadata = _with_genres(
+        _named("Alternative Rock"), {1: _named("Art Rock", "Electronic"), 2: _named("Progressive Rock")}
+    )
 
     assert _genre_of(metadata, 1) == ["Art Rock", "Electronic"]
     assert _genre_of(metadata, 2) == ["Progressive Rock"]
 
 
 def test_a_track_entry_without_genres_gets_the_release_genres() -> None:
-    metadata = _with_genres(["Alternative Rock", "Art Rock"], {1: ["Electronic"], 2: []})
+    metadata = _with_genres(_named("Alternative Rock", "Art Rock"), {1: _named("Electronic"), 2: []})
 
     assert _genre_of(metadata, 2) == ["Alternative Rock", "Art Rock"]
     assert _genre_of(metadata, 3) == ["Alternative Rock", "Art Rock"]  # an entry stored without genres
@@ -193,12 +199,13 @@ def test_no_genres_anywhere_is_no_genre_tag() -> None:
 
 
 def test_a_track_past_the_listing_gets_the_release_genres() -> None:
-    assert _genre_of(_with_genres(["Trip Hop"]), 9) == ["Trip Hop"]
+    assert _genre_of(_with_genres(_named("Trip Hop")), 9) == ["Trip Hop"]
 
 
 def test_odd_genre_entries_are_skipped() -> None:
-    assert _genre_of(_with_genres(["Trip Hop", "", None, 3], {1: [None, "", 4]}), 1) == ["Trip Hop"]
-    assert _genre_of(_with_genres([], {1: ["Dub", None]}), 1) == ["Dub"]
+    odd: list[object] = [{"name": ""}, None, 3, "Dub", {"votes": 2}]
+    assert _genre_of(_with_genres([*_named("Trip Hop"), *odd], {1: odd}), 1) == ["Trip Hop"]
+    assert _genre_of(_with_genres([], {1: [*_named("Dub"), None]}), 1) == ["Dub"]
 
 
 def test_a_genres_value_that_is_not_a_list_is_no_genre_tag() -> None:

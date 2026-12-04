@@ -31,7 +31,7 @@ once those rows are confirmed gone. The pending session lives in the
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.ripper import ScanResult
@@ -87,16 +87,10 @@ class JobIdentity(BaseModel):
 
 
 class GenreVote(BaseModel):
-    """A genre and the MusicBrainz votes it has. A bare name (as genres were
-    stored before their votes were) reads as a genre with no known votes."""
+    """A genre and the MusicBrainz votes it has."""
 
     name: str
     votes: int | None = None
-
-    @model_validator(mode="before")
-    @classmethod
-    def _from_bare_name(cls, value: Any) -> Any:
-        return {"name": value} if isinstance(value, str) else value
 
 
 class MusicTrackMeta(BaseModel):

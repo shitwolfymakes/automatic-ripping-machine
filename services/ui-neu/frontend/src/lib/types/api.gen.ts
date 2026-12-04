@@ -1908,8 +1908,7 @@ export type FixPermsResponse = {
 /**
  * GenreVote
  *
- * A genre and the MusicBrainz votes it has. A bare name (as genres were
- * stored before their votes were) reads as a genre with no known votes.
+ * A genre and the MusicBrainz votes it has.
  */
 export type GenreVote = {
     /**

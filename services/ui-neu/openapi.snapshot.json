@@ -11616,7 +11616,7 @@
           "name"
         ],
         "title": "GenreVote",
-        "description": "A genre and the MusicBrainz votes it has. A bare name (as genres were\nstored before their votes were) reads as a genre with no known votes."
+        "description": "A genre and the MusicBrainz votes it has."
       },
       "GpuProbeAllScheduled": {
         "properties": {
