@@ -14,6 +14,7 @@ from arm_common.enums import (
     DriveMode,
     DriveSourceKind,
     DriveStatus,
+    RipMethod,
 )
 from arm_common.ulid import new_id
 
@@ -97,6 +98,8 @@ class Drive(SQLModel, table=True):
     rip_speed: int | None = Field(default=None)
     drive_mode: DriveMode | None = Field(sa_column=enum_column(DriveMode, "drive_mode", nullable=True))
     uhd_capable: bool | None = Field(default=None)
+    # NULL follows Config.rip_method.
+    rip_method: RipMethod | None = Field(default=None, sa_column=enum_column(RipMethod, "rip_method", nullable=True))
     # NULL follows Config.rip_end_on_completion_message.
     rip_end_on_completion_message: bool | None = Field(default=None)
     prescan_timeout: int | None = Field(default=None)
