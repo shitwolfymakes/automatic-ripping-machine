@@ -48,10 +48,36 @@ MAKEMKV_DIR="${HOME:-/home/arm}/.MakeMKV"
 mkdir -p "$MAKEMKV_DIR"
 SETTINGS_FILE="$MAKEMKV_DIR/settings.conf"
 
-if [[ ! -f "$SETTINGS_FILE" ]] || ! grep -q "app_Key" "$SETTINGS_FILE"; then
-    echo "app_Key = \"$KEY\"" >> "$SETTINGS_FILE"
-else
-    sed -i "s|app_Key = \"T-.*\"|app_Key = \"$KEY\"|" "$SETTINGS_FILE"
+# A scraped beta key only replaces a beta (T-) key: a registered key put into
+# settings.conf by hand or with `makemkvcon reg` persists in the shared volume
+# and stays. A key from MAKEMKV_KEY replaces any stored form.
+if [[ -z "$SUPPLIED_KEY" && -f "$SETTINGS_FILE" ]]; then
+    rc=0
+    grep -q '^app_Key[[:space:]]*=[[:space:]]*"[^T]' "$SETTINGS_FILE" || rc=$?
+    if [[ $rc -eq 0 ]]; then
+        echo "update_key: settings.conf holds a registered key; leaving it untouched"
+        exit 0
+    elif [[ $rc -gt 1 ]]; then
+        echo "update_key: cannot read $SETTINGS_FILE; leaving it untouched" >&2
+        exit 1
+    fi
 fi
+
+# One atomic rewrite (tmp in the same dir + mv) so several rippers sharing the
+# persisted ~/.MakeMKV volume never see a half-written file. grep -v exits 1
+# when nothing is left to keep (new or empty file), which is fine; a read
+# error (exit 2) aborts so the other settings are never dropped.
+tmp="$(mktemp "$SETTINGS_FILE.XXXXXX")"
+trap 'rm -f "$tmp"' EXIT
+if [[ -f "$SETTINGS_FILE" ]]; then
+    rc=0
+    grep -v '^app_Key' "$SETTINGS_FILE" > "$tmp" || rc=$?
+    if [[ $rc -gt 1 ]]; then
+        echo "update_key: cannot read $SETTINGS_FILE; leaving it untouched" >&2
+        exit 1
+    fi
+fi
+echo "app_Key = \"$KEY\"" >> "$tmp"
+mv "$tmp" "$SETTINGS_FILE"
 
 echo "update_key: settings.conf written at $SETTINGS_FILE"
