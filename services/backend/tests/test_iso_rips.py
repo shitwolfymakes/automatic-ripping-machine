@@ -479,6 +479,7 @@ async def test_sweep_fails_unfinished_job_and_retires() -> None:
     manager, hub = _Manager(), _Hub()  # no container at all -> "missing"
     assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 1  # type: ignore[arg-type]
     assert job.status is JobStatus.FAILED
+    assert job.failure_reason == "ISO ripper stopped unexpectedly"  # shown on the job page
     assert job.ripped_at is not None  # same as every other rip_complete outcome
     assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
     assert len(hub.events) == 1

@@ -8,9 +8,9 @@ from typing import Any
 import pytest
 
 from arm_backend import identify_flow
-from arm_backend.job_failure import fail_job
-from arm_common import Drive, DriveStatus, Job, JobStatus, SessionApplication
-from arm_common.enums import DiscType, ScanFailureReason, SessionApplicationStatus
+from arm_backend.job_failure import fail_job, mark_job_failed
+from arm_common import Drive, DriveStatus, Job, JobStatus, SessionApplication, Track
+from arm_common.enums import DiscType, ScanFailureReason, SessionApplicationStatus, TrackKind, TrackStatus
 from arm_common.schemas import IdentifyRequest, ScanFailure, ScanResult
 
 from tests._fakes import FakeSession
@@ -56,6 +56,26 @@ async def test_fail_job_fails_the_job_with_the_reason() -> None:
         "tracks_total": 0,
         "reason": "why it failed",
     }
+
+
+async def test_mark_job_failed_counts_the_kept_tracks_and_leaves_the_commit_to_the_caller() -> None:
+    db, hub, job = FakeSession(), _Hub(), _job(JobStatus.RIPPING)
+    db.rows["tracks"] = [
+        Track(job_id=_JOB_ID, kind=TrackKind.VIDEO_TITLE, index=0, source_ref="0", status=TrackStatus.DONE),
+        Track(job_id=_JOB_ID, kind=TrackKind.VIDEO_TITLE, index=1, source_ref="1", status=TrackStatus.FAILED),
+        Track(job_id=_JOB_ID, kind=TrackKind.VIDEO_TITLE, index=2, source_ref="2", status=TrackStatus.QUEUED),
+    ]
+
+    await mark_job_failed(db, hub, job, "stopped")  # type: ignore[arg-type]
+
+    assert (job.status, job.failure_reason) == (JobStatus.FAILED, "stopped")
+    assert db.committed == 0
+    [event] = hub.events
+    assert (event["payload"]["tracks_done"], event["payload"]["tracks_failed"], event["payload"]["tracks_total"]) == (
+        1,
+        1,
+        3,
+    )
 
 
 @pytest.mark.parametrize("reason", list(ScanFailureReason))

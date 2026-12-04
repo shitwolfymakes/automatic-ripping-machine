@@ -44,8 +44,8 @@ OPERATION_COMPLETED_PREFIX = "MSG:5011,"
 VOLUME_KEY_UNKNOWN_PREFIX = "MSG:3303,"
 DISC_OPEN_FAILED_TEXT = "failed to open disc"
 # Read errors from the drive: MSG:2003 "Error '%1' occurred while reading '%2' at offset '%3'", whose %1 is the
-# drive's own text (e.g. "Scsi error - MEDIUM ERROR"). The code is makemkv_robot.FAILURE_CAUSE_CODES' read
-# error; the text match also catches the drive's wording when it comes under another code.
+# drive's own text (e.g. "Scsi error - MEDIUM ERROR"). The text match also catches the drive's wording when it
+# comes under another code.
 READ_ERROR_PREFIX = "MSG:2003,"
 READ_ERROR_TEXT = "medium error"
 
