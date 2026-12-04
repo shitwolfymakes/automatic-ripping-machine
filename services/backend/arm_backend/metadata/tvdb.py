@@ -1,3 +1,4 @@
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 
@@ -78,7 +79,7 @@ class TVDBClient:
 
     async def _login(self) -> str:
         body = await self._service.post_json(f"{_base_url()}/login", json={"apikey": self._api_key})
-        data = object_body(body, "tvdb").get("data")
+        data = object_body(body, self._service.name).get("data")
         token = data.get("token") if isinstance(data, dict) else None
         if not isinstance(token, str) or not token:
             raise LookupError("tvdb login returned no token")
@@ -90,14 +91,14 @@ class TVDBClient:
         try:
             return await self._get(path, params, token)
         except LookupError as e:
-            if e.status != 401:
+            if e.status != HTTPStatus.UNAUTHORIZED:
                 raise
         token = await self._login()  # expired token: one re-login
         try:
             return await self._get(path, params, token)
         except LookupError as e:
-            if e.status == 401:
-                raise LookupError("tvdb auth failed after re-login", status=401) from e
+            if e.status == HTTPStatus.UNAUTHORIZED:
+                raise LookupError("tvdb auth failed after re-login", status=HTTPStatus.UNAUTHORIZED) from e
             raise
 
     async def _get(self, path: str, params: dict[str, Any] | None, token: str) -> Any:

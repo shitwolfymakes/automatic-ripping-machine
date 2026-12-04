@@ -2,6 +2,7 @@
 provider caching, event emission, exception swallowing, and the startup
 sweep."""
 
+from arm_common import ExternalService
 import asyncio
 import logging
 from typing import Any
@@ -868,7 +869,10 @@ def test_build_providers_wires_services_and_api_keys() -> None:
     from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp
 
     http = httpx.AsyncClient()
-    http_map = {sid: ExternalHttp(http, SERVICE_POLICIES[sid]) for sid in ("tmdb", "tvmaze", "tvdb")}
+    http_map = {
+        sid: ExternalHttp(http, sid, SERVICE_POLICIES[sid])
+        for sid in (ExternalService.TMDB, ExternalService.TVMAZE, ExternalService.TVDB)
+    }
     cfg = Config(id=1, tmdb_api_key="tmdb-key", tvdb_api_key="tvdb-key")
 
     providers = build_providers(http_map, cfg)

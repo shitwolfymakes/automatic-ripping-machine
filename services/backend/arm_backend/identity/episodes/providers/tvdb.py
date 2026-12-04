@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
+from http import HTTPStatus
 from typing import Any
 from urllib.parse import quote
 
@@ -76,7 +77,7 @@ class TvdbEpisodes:
                 url, params=params, headers={"Authorization": f"Bearer {token}"}, cache=True
             )
         except LookupError as e:
-            if e.status != 401:
+            if e.status != HTTPStatus.UNAUTHORIZED:
                 raise
             token = await self._login()
             try:
@@ -84,8 +85,8 @@ class TvdbEpisodes:
                     url, params=params, headers={"Authorization": f"Bearer {token}"}, cache=True
                 )
             except LookupError as e2:
-                if e2.status == 401:
-                    raise LookupError("tvdb auth failed after re-login") from e2
+                if e2.status == HTTPStatus.UNAUTHORIZED:
+                    raise LookupError("tvdb auth failed after re-login", status=HTTPStatus.UNAUTHORIZED) from e2
                 raise
 
     # -- EpisodeListProvider ---------------------------------------------

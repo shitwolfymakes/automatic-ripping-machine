@@ -8,6 +8,8 @@ and extract_poster_url's provider precedence.
 
 from __future__ import annotations
 
+from arm_common import ExternalService
+
 import httpx
 import pytest
 import respx
@@ -22,7 +24,7 @@ from arm_backend.external_http import (
 )
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import LookupNoMatch, MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.poster import extract_poster_url
@@ -272,7 +274,12 @@ class _Clock:
 def _mb_service(http_client, clock: _Clock) -> ExternalHttp:  # type: ignore[no-untyped-def]
     """The real MusicBrainz policy (1 req/s spacing) on the fake clock."""
     return ExternalHttp(
-        http_client, SERVICE_POLICIES["musicbrainz"], clock=clock.now, sleep=clock.sleep, rand=lambda: 0.5
+        http_client,
+        ExternalService.MUSICBRAINZ,
+        SERVICE_POLICIES[ExternalService.MUSICBRAINZ],
+        clock=clock.now,
+        sleep=clock.sleep,
+        rand=lambda: 0.5,
     )
 
 
@@ -317,7 +324,7 @@ async def test_disc_not_found_message_kept(http_client) -> None:  # type: ignore
     respx.get(_MB_DISC).mock(return_value=httpx.Response(404))
     with pytest.raises(LookupMiss) as exc:
         await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
-    assert str(exc.value) == mb_mod._DISC_NOT_FOUND
+    assert str(exc.value) == "musicbrainz disc_id not found"
     assert exc.value.status == 404
 
 
@@ -325,9 +332,10 @@ async def test_disc_not_found_message_kept(http_client) -> None:  # type: ignore
 async def test_toc_not_found_message_kept(http_client) -> None:  # type: ignore[no-untyped-def]
     respx.get(_MB_DISC).mock(return_value=httpx.Response(404))
     respx.get(_MB_TOC).mock(return_value=httpx.Response(404))
-    with pytest.raises(LookupMiss) as exc:
+    with pytest.raises(LookupNoMatch) as exc:
         await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1", "1 2 150 200")
-    assert str(exc.value) == mb_mod.TOC_NOT_FOUND
+    assert str(exc.value) == "no release fits the track layout"
+    assert exc.value.status == 404
 
 
 @respx.mock

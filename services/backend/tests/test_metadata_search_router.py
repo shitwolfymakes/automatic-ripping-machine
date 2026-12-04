@@ -21,7 +21,7 @@ from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.metadata.dispatcher import MetadataDispatcher
 from arm_backend.metadata.sources import build_online_sources
 from arm_backend.routers import metadata as metadata_router
-from arm_common import Config, User
+from arm_common import Config, ExternalService, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -537,6 +537,8 @@ def test_music_release_route_uses_shared_handler(signing_key: bytes) -> None:
     seen: list[tuple[str, dict[str, str]]] = []
 
     class _Handler:
+        name = ExternalService.MUSICBRAINZ
+
         async def get_json(self, url: str, *, params=None, headers=None, **_: object) -> dict:  # type: ignore[no-untyped-def]
             seen.append((url, dict(headers or {})))
             return {
@@ -550,7 +552,7 @@ def test_music_release_route_uses_shared_handler(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
-    app.state.external_http["musicbrainz"] = _Handler()
+    app.state.external_http[ExternalService.MUSICBRAINZ] = _Handler()
     with TestClient(app) as c:
         r = c.get("/api/metadata/music/c0ffee00-0b1c-4c2a-9a63-2d8e1f0c7b11", headers=_auth(token))
     assert r.status_code == 200, r.text

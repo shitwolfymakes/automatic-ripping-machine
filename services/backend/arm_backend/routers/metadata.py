@@ -31,7 +31,7 @@ from arm_backend.metadata.source_selection import (
 )
 from arm_backend.metadata.sources import MUSICBRAINZ_USER_AGENT, OnlineSource, capability
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_common import Config, User
+from arm_common import Config, ExternalService, User
 from arm_common.schemas import (
     ImdbId,
     MetadataCandidate,
@@ -311,7 +311,7 @@ async def music_release_detail(
     request: Request,
     _: User = Depends(require_jwt),
 ) -> MetadataReleaseDetail:
-    service = request.app.state.external_http["musicbrainz"]
+    service = request.app.state.external_http[ExternalService.MUSICBRAINZ]
     try:
         result = await MusicBrainzClient(MUSICBRAINZ_USER_AGENT, service).get_release(release_id)
     except MetaLookupError as exc:

@@ -22,7 +22,7 @@ from fastapi.testclient import TestClient
 import pytest
 
 from arm_backend.db import get_session
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MatchKind, MetadataResult
 from arm_backend import identify_flow, rip_preset_resolution
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
@@ -4871,7 +4871,8 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
         title="Album",
         year=1999,
         kind="music",
-        payload={"toc_match": "fuzzy", "toc_candidates": cands},
+        payload={"toc_candidates": cands},
+        match=MatchKind.TRACK_LAYOUT,
         provider="musicbrainz",
     )
     with caplog.at_level(logging.INFO, logger="arm_backend.job_events"):
@@ -4887,7 +4888,7 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
 def test_identify_single_fuzzy_cd_hit_is_applied_with_music_auto_apply_on() -> None:
     db = _suggestion_db(music_auto_apply=True)
     result = MetadataResult(
-        title="Album", year=1999, kind="music", payload={"toc_match": "fuzzy"}, provider="musicbrainz"
+        title="Album", year=1999, kind="music", match=MatchKind.TRACK_LAYOUT, provider="musicbrainz"
     )
     out = _identify_with(db, result, _scan_dict("cd")).json()
     assert out["status"] == "identified" and out["title"] == "Album"

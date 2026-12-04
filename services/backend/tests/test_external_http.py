@@ -1,5 +1,6 @@
 """ExternalHttp: rate limit, TTL cache, deadline-bounded retries, error mapping, backoff."""
 
+from arm_common import ExternalService
 import asyncio
 import logging
 import math
@@ -21,6 +22,7 @@ from arm_backend.external_http import (
     MIN_ATTEMPT_S,
     RETRY_PAUSES_S,
     ServicePolicy,
+    Admission,
     admission,
     call_deadline,
     capped_by_caller,
@@ -71,7 +73,9 @@ async def http_client():
 
 def make(http_client, clock, rand=lambda: 0.5, **kw) -> ExternalHttp:
     kw.setdefault("min_interval_s", 0.5)
-    return ExternalHttp(http_client, ServicePolicy(name="svc", **kw), clock=clock.now, sleep=clock.sleep, rand=rand)
+    return ExternalHttp(
+        http_client, ExternalService.TMDB, ServicePolicy(**kw), clock=clock.now, sleep=clock.sleep, rand=rand
+    )
 
 
 @respx.mock
@@ -299,7 +303,7 @@ async def test_get_json_caches_when_asked(http_client) -> None:
 async def test_miss_is_a_lookup_error_with_status_404(http_client) -> None:
     respx.get(URL).mock(return_value=httpx.Response(404))
     s = make(http_client, Clock())
-    with pytest.raises(LookupMiss, match="svc not found") as exc:
+    with pytest.raises(LookupMiss, match="tmdb not found") as exc:
         await s.get_json(URL)
     assert isinstance(exc.value, LookupError)
     assert exc.value.status == 404
@@ -309,7 +313,7 @@ async def test_miss_is_a_lookup_error_with_status_404(http_client) -> None:
 async def test_timeout_is_a_lookup_timeout(http_client) -> None:
     respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
     s = make(http_client, Clock())
-    with pytest.raises(LookupTimeout, match="svc timeout"):
+    with pytest.raises(LookupTimeout, match="tmdb timeout"):
         await s.get_json(URL)
 
 
@@ -318,10 +322,10 @@ async def test_error_messages_are_prefixed_with_the_service_name(http_client) ->
     respx.get(URL + "/auth").mock(return_value=httpx.Response(401))
     respx.get(URL + "/html").mock(return_value=httpx.Response(200, text="<html>"))
     s = make(http_client, Clock())
-    with pytest.raises(LookupError, match="svc auth failed") as auth:
+    with pytest.raises(LookupError, match="tmdb auth failed") as auth:
         await s.get_json(URL + "/auth")
     assert auth.value.status == 401
-    with pytest.raises(LookupError, match="svc returned a non-JSON response"):
+    with pytest.raises(LookupError, match="tmdb returned a non-JSON response"):
         await s.get_json(URL + "/html")
 
 
@@ -382,7 +386,7 @@ async def test_client_errors_are_not_retried(http_client, status) -> None:
 async def test_four_sends_max_then_last_real_error(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(503))
     c = Clock()
-    with pytest.raises(LookupError, match="svc status=503") as exc:
+    with pytest.raises(LookupError, match="tmdb status=503") as exc:
         await quiet(http_client, c).get_json(URL)
     assert exc.value.status == 503
     assert route.call_count == 4
@@ -392,10 +396,10 @@ async def test_four_sends_max_then_last_real_error(http_client) -> None:
 @respx.mock
 async def test_transport_error_exhausts_retries_with_no_status(http_client) -> None:
     route = respx.get(URL).mock(side_effect=httpx.ConnectError("refused"))
-    with pytest.raises(LookupError, match="svc transport error") as exc:
+    with pytest.raises(LookupError, match="tmdb transport error") as exc:
         await quiet(http_client, Clock()).get_json(URL)
     # The class name only: httpx exception text can carry the URL, and with it an API key.
-    assert str(exc.value) == "svc transport error: ConnectError"
+    assert str(exc.value) == "tmdb transport error: ConnectError"
     assert exc.value.status is None
     assert route.call_count == 4
 
@@ -419,7 +423,7 @@ async def test_retry_that_does_not_fit_deadline_fails_with_real_status(http_clie
         return httpx.Response(503)
 
     route = respx.get(URL).mock(side_effect=slow_503)
-    with call_deadline(1.0, c.now), pytest.raises(LookupError, match="svc status=503") as exc:
+    with call_deadline(1.0, c.now), pytest.raises(LookupError, match="tmdb status=503") as exc:
         await quiet(http_client, c).get_json(URL)
     assert exc.value.status == 503
     assert route.call_count == 1
@@ -494,7 +498,7 @@ async def test_deadline_already_spent_sends_nothing(http_client) -> None:
     c = Clock()
     with call_deadline(1.0, c.now):
         c.t += 2.0
-        with pytest.raises(LookupTimeout, match="svc no time left"):
+        with pytest.raises(LookupTimeout, match="tmdb no time left"):
             await quiet(http_client, c).get_json(URL)
     assert route.call_count == 0
 
@@ -598,8 +602,8 @@ async def test_each_retry_logged_without_params(http_client, caplog) -> None:
     with caplog.at_level(logging.INFO, logger="arm_backend.external_http"):
         await quiet(http_client, Clock()).get_json(URL, params={"apikey": "SECRET"})
     text = caplog.text
-    assert "provider=svc attempt=1/4 status=503 pause=0.5" in text
-    assert "provider=svc attempt=2/4 error=transport pause=1.0" in text
+    assert "provider=tmdb attempt=1/4 status=503 pause=0.5" in text
+    assert "provider=tmdb attempt=2/4 error=transport pause=1.0" in text
     assert "apikey" not in text
     assert "SECRET" not in text
 
@@ -638,7 +642,7 @@ async def test_timeout_capped_by_the_deadline_records_no_outcome(http_client) ->
     route.mock(side_effect=hang(c))
     s = quiet(http_client, c)
     s._streak = 2
-    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="tmdb timeout"):
         await s.get_json(URL)
     assert route.call_count == 1
     assert s._streak == 2
@@ -653,7 +657,7 @@ async def test_full_window_timeout_counts_toward_the_streak(http_client) -> None
     route.mock(side_effect=hang(c))
     s = quiet(http_client, c)
     s._streak = 1
-    with pytest.raises(LookupTimeout, match="svc timeout"):
+    with pytest.raises(LookupTimeout, match="tmdb timeout"):
         await s.get_json(URL)
     assert route.calls.last.request.extensions["timeout"]["read"] < 8.0
     assert s._streak == 2
@@ -666,7 +670,7 @@ async def test_full_window_timeout_inside_a_generous_deadline_counts(http_client
     route.mock(side_effect=hang(c))
     s = quiet(http_client, c)
     s._streak = 1
-    with call_deadline(25.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
+    with call_deadline(25.0, c.now), pytest.raises(LookupTimeout, match="tmdb timeout"):
         await s.get_json(URL)
     assert s._streak == 2
 
@@ -694,7 +698,7 @@ async def test_timeout_after_a_provider_fault_counts_even_when_capped(http_clien
     route.mock(side_effect=[httpx.Response(503), timed_out])
     s = quiet(http_client, c)
     s._streak = 1
-    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="tmdb timeout"):
         await s.get_json(URL)
     assert route.call_count == 2
     assert s._streak == 2
@@ -730,9 +734,9 @@ def test_capped_by_caller(enclosing_left, capped) -> None:
 async def test_decoding_error_is_sent_once_and_not_retried(http_client) -> None:
     route = respx.get(URL).mock(side_effect=httpx.DecodingError("bad gzip"))
     c = Clock()
-    with pytest.raises(LookupError, match="svc transport error") as exc:
+    with pytest.raises(LookupError, match="tmdb transport error") as exc:
         await quiet(http_client, c).get_json(URL)
-    assert str(exc.value) == "svc transport error: DecodingError"
+    assert str(exc.value) == "tmdb transport error: DecodingError"
     assert exc.value.status is None
     assert route.call_count == 1
     assert c.slept == []
@@ -810,13 +814,13 @@ async def test_skipped_call_raises_backing_off_without_sending(http_client) -> N
     await trip(s)
     sent = route.call_count
     c.t += 1.5
-    with pytest.raises(LookupBackingOff, match="svc backing off, next try in 4 s") as exc:
+    with pytest.raises(LookupBackingOff, match="tmdb backing off, next try in 4 s") as exc:
         await s.get_json(URL)
     assert exc.value.retry_in == 3.5
     with pytest.raises(LookupBackingOff, match="backing off"):
         await s.post_json(URL, json={})
     assert route.call_count == sent
-    assert s.backing_off_detail() == "svc backing off, next try in 4 s"
+    assert s.backing_off_detail() == "tmdb backing off, next try in 4 s"
 
 
 @respx.mock
@@ -991,12 +995,12 @@ async def test_backoff_logging(http_client, caplog) -> None:
         assert await s.get_json(URL) == 1
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert warnings == [
-        "provider=svc backing off streak=3 next_probe_in=5",
-        "provider=svc backing off streak=4 next_probe_in=10",
+        "provider=tmdb backing off streak=3 next_probe_in=5",
+        "provider=tmdb backing off streak=4 next_probe_in=10",
     ]
     assert [r.levelno for r in refused] == [logging.DEBUG]
     infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO and "recovered" in r.getMessage()]
-    assert len(infos) == 1 and infos[0].startswith("provider=svc recovered after ")
+    assert len(infos) == 1 and infos[0].startswith("provider=tmdb recovered after ")
     assert "recovered after 15 s" in infos[0]
 
 
@@ -1024,14 +1028,14 @@ def test_next_skip_doubles_to_the_ceiling() -> None:
 @pytest.mark.parametrize(
     ("skip_until", "probing", "now", "verdict"),
     [
-        (None, False, 10.0, "send"),
-        (20.0, False, 10.0, "refuse"),
-        (20.0, False, 20.0, "probe"),
-        (20.0, True, 25.0, "refuse"),
+        (None, False, 10.0, Admission.SEND),
+        (20.0, False, 10.0, Admission.REFUSE),
+        (20.0, False, 20.0, Admission.PROBE),
+        (20.0, True, 25.0, Admission.REFUSE),
     ],
 )
 def test_admission(skip_until, probing, now, verdict) -> None:
-    assert admission(skip_until, probing, now) == verdict
+    assert admission(skip_until, probing, now) is verdict
 
 
 def test_build_service_http_one_handler_per_service() -> None:

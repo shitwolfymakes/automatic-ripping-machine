@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, object_body
 from arm_backend.metadata.years import year_from
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
@@ -16,10 +16,8 @@ def _base_url() -> str:
     return settings.ARM_MUSICBRAINZ_BASE_URL
 
 
-_DISC_NOT_FOUND = "musicbrainz disc_id not found"
-_DISC_NO_RELEASES = "musicbrainz disc_id has no releases"
-TOC_NOT_FOUND = "musicbrainz toc not found"
 _TOC_CANDIDATES = 5
+_NO_TRACK_LAYOUT_MATCH = "no release fits the track layout"
 
 
 # The release-search filters, in the order search_releases ANDs them onto the
@@ -73,7 +71,7 @@ class MusicBrainzClient:
             if not_found_detail is None:
                 raise
             raise LookupMiss(not_found_detail, status=e.status) from e
-        return object_body(body, "musicbrainz")
+        return object_body(body, self._service.name)
 
     async def lookup_disc_id(self, disc_id: str, toc: str | None = None) -> MetadataResult:
         """Exact disc-ID lookup. When that disc isn't listed (404 or no
@@ -86,28 +84,30 @@ class MusicBrainzClient:
                 # release-groups: so extract_poster_url can carry the album's
                 # release-group cover as the fallback when this release has none.
                 params={"inc": inc, "fmt": "json"},
-                not_found_detail=_DISC_NOT_FOUND,
+                not_found_detail="musicbrainz disc_id not found",
             )
             releases = body.get("releases") or []
             if not releases:
-                raise LookupError(_DISC_NO_RELEASES)
-        except LookupError as e:
-            if not toc or str(e) not in (_DISC_NOT_FOUND, _DISC_NO_RELEASES):
+                raise LookupMiss("musicbrainz disc_id has no releases")
+        except LookupMiss:
+            if not toc:
                 raise
             return await self._lookup_toc(toc, inc)
         return self._project_disc(releases, disc_id, None)
 
     async def _lookup_toc(self, toc: str, inc: str) -> MetadataResult:
-        body = await self._get(
-            "/discid/-",
-            # Space-separated: httpx encodes a space as the "+" MusicBrainz documents
-            # (toc=1+12+...); a pre-joined "+" would go out as a literal %2B.
-            params={"toc": " ".join(toc.split()), "cdstubs": "no", "inc": inc, "fmt": "json"},
-            not_found_detail=TOC_NOT_FOUND,
-        )
+        try:
+            body = await self._get(
+                "/discid/-",
+                # Space-separated: httpx encodes a space as the "+" MusicBrainz documents
+                # (toc=1+12+...); a pre-joined "+" would go out as a literal %2B.
+                params={"toc": " ".join(toc.split()), "cdstubs": "no", "inc": inc, "fmt": "json"},
+            )
+        except LookupMiss as e:
+            raise LookupNoMatch(_NO_TRACK_LAYOUT_MATCH, status=e.status) from e
         releases = body.get("releases") or []
         if not releases:
-            raise LookupError(TOC_NOT_FOUND)
+            raise LookupNoMatch(_NO_TRACK_LAYOUT_MATCH)
         # Closest fit first (best medium per release); a stable sort keeps
         # MusicBrainz's order among equal fits.
         lengths = _toc_track_lengths(toc)
@@ -148,7 +148,6 @@ class MusicBrainzClient:
             payload["disc"] = medium["position"]
 
         if toc is not None:
-            payload["toc_match"] = "fuzzy"
             if len(releases) > 1:
                 payload["toc_candidates"] = [
                     {
@@ -160,7 +159,8 @@ class MusicBrainzClient:
                     for r in releases[:_TOC_CANDIDATES]
                 ]
 
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
+        match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
+        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload, match=match)
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.

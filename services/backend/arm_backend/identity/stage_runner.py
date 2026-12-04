@@ -63,7 +63,7 @@ from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.rip_outcome import kept_tracks
 from arm_backend.ws import WSHub
-from arm_common import Config, Job, JobStatus, Track
+from arm_common import Config, ExternalService, Job, JobStatus, Track
 from arm_common.logging import with_log_context
 from arm_common.schemas import ExternalIds
 
@@ -86,13 +86,13 @@ _SWEEP_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
-def build_providers(services: dict[str, ExternalHttp], cfg: Config) -> list[EpisodeListProvider]:
+def build_providers(services: dict[ExternalService, ExternalHttp], cfg: Config) -> list[EpisodeListProvider]:
     """One provider per episode service, wired to that service's shared
     `ExternalHttp` (`services`, built once at startup) and this Config's API keys."""
     return [
-        TmdbEpisodes(services["tmdb"], cfg.tmdb_api_key),
-        TvmazeEpisodes(services["tvmaze"]),
-        TvdbEpisodes(services["tvdb"], cfg.tvdb_api_key),
+        TmdbEpisodes(services[ExternalService.TMDB], cfg.tmdb_api_key),
+        TvmazeEpisodes(services[ExternalService.TVMAZE]),
+        TvdbEpisodes(services[ExternalService.TVDB], cfg.tvdb_api_key),
     ]
 
 
@@ -112,10 +112,12 @@ class EpisodeStageRunner:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        services: dict[str, ExternalHttp],
+        services: dict[ExternalService, ExternalHttp],
         hub: WSHub,
         *,
-        providers_factory: Callable[[dict[str, ExternalHttp], Config], list[EpisodeListProvider]] = build_providers,
+        providers_factory: Callable[
+            [dict[ExternalService, ExternalHttp], Config], list[EpisodeListProvider]
+        ] = build_providers,
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub

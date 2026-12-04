@@ -1,5 +1,6 @@
 """Dispatcher routing rules — uses respx to mock all three providers."""
 
+import json
 import re
 from datetime import date
 
@@ -7,8 +8,9 @@ import httpx
 import pytest
 import respx
 
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.external_http import LookupTimeout, _BudgetSpent, build_service_http
+from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent, build_service_http
 from arm_backend.metadata.volume_label import normalize_volume_label, release_year_pattern
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
@@ -1344,6 +1346,10 @@ async def test_attempts_record_hit_and_miss_with_the_searched_title():
         {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"},
         {"source": "omdb", "step": "title", "kind": "movie", "outcome": "hit", "detail": "HEAT"},
     ]
+    # The enums store as the same plain strings the JSON column always held.
+    assert json.dumps(dispatcher.last_attempts[1]) == (
+        '{"source": "omdb", "step": "title", "kind": "movie", "outcome": "hit", "detail": "HEAT"}'
+    )
 
 
 async def test_attempts_record_timeout_and_error():
@@ -1444,7 +1450,7 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
         async def lookup_disc_id(self, cfg, disc_id, toc=None):
             seen.append(toc)
-            return MetadataResult(title="Album", year=None, kind="music", payload={"toc_match": "fuzzy"})
+            return MetadataResult(title="Album", year=None, kind="music", match=MatchKind.TRACK_LAYOUT)
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
@@ -1463,8 +1469,6 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
 
 async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
-    from arm_backend.external_http import LookupError
-
     class Mb:
         id = "musicbrainz"
         media_types = frozenset({"music"})
@@ -1474,7 +1478,7 @@ async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
             return None
 
         async def lookup_disc_id(self, cfg, disc_id, toc=None):
-            raise LookupError("musicbrainz toc not found")
+            raise LookupNoMatch("no release fits the track layout")
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
@@ -1653,12 +1657,27 @@ async def test_provider_timeout_records_a_timeout_with_reason(error_cls, message
     ]
 
 
-async def test_toc_not_found_still_a_miss_without_reason():
-    from arm_backend.external_http import LookupError as MetaLookupError
-    from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
-
+async def test_plain_lookup_miss_is_an_error_attempt():
     async def act():
-        raise MetaLookupError(TOC_NOT_FOUND)
+        raise LookupMiss("musicbrainz disc_id not found")
+
+    d = _dispatcher({})
+    await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")
+    assert d.last_attempts == [
+        {
+            "source": "musicbrainz",
+            "step": "disc_id",
+            "kind": "music",
+            "outcome": "error",
+            "detail": "abc",
+            "reason": "musicbrainz disc_id not found",
+        }
+    ]
+
+
+async def test_toc_not_found_still_a_miss_without_reason():
+    async def act():
+        raise LookupNoMatch("no release fits the track layout")
 
     d = _dispatcher({})
     await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")
@@ -1688,3 +1707,39 @@ async def test_hit_and_miss_have_no_reason_key():
     await d._call("tmdb", miss(), step="title", kind="movie", detail="a")
     assert [a["outcome"] for a in d.last_attempts] == ["hit", "miss"]
     assert all("reason" not in a for a in d.last_attempts)
+
+
+class _NoCapabilities:
+    """A configured source that implements no lookup at all."""
+
+    requires_key = None
+
+    def __init__(self, sid, media_types=frozenset({"movie", "tv", "music"})):
+        self.id = sid
+        self.media_types = media_types
+
+    def configured(self, cfg):
+        return None
+
+
+async def test_sources_without_the_capability_are_skipped_in_every_walk():
+    """Each walk passes over a source that lacks its capability method."""
+    reg = {sid: _NoCapabilities(sid) for sid in ("tmdb", "omdb", "arm_server", "musicbrainz")}
+    cd = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc")
+    dvd = ScanResult(disc_type=DiscType.DVD, volume_label="HEAT", fingerprints=[{"algo": "crc64", "value": "abc"}])
+    cfg = _config(movie_sources=["tmdb", "omdb"], episode_sources=[])
+    async with httpx.AsyncClient() as client:
+        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        assert await dispatcher.identify(cd, cfg) is None
+        assert await dispatcher.identify(dvd, cfg) is None
+        assert await dispatcher.identify_from_imdb("tt0113277", cfg) is None
+    assert dispatcher.last_attempts == []
+
+
+async def test_fill_external_ids_without_a_tmdb_lookup_leaves_the_hit_alone():
+    reg = {"tmdb": _NoCapabilities("tmdb")}
+    hit = MetadataResult(title="X", year=None, kind="movie", payload={"imdb_id": "tt1"}, provider="omdb")
+    async with httpx.AsyncClient() as client:
+        dispatcher = MetadataDispatcher(client, build_service_http(client), sources=reg)
+        assert await dispatcher.fill_external_ids(hit, _config()) is hit
+    assert "tmdb_id" not in hit.payload

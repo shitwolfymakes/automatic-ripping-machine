@@ -16,7 +16,7 @@ import logging
 from typing import Any, Literal
 
 from arm_backend.config import settings
-from arm_backend.external_http import ExternalHttp, LookupError
+from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
 from arm_backend.metadata.base import MetadataResult, object_body
 from arm_backend.metadata.years import year_from_any
 
@@ -94,8 +94,8 @@ class ArmServerClient:
                 params={"mode": "s", "crc64": crc64},
                 headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
             ),
-            "arm_server",
+            self._service.name,
         )
         if not body.get("success"):
-            raise LookupError(f"arm_server miss: {body.get('error', 'no match')}")
+            raise LookupMiss(f"{self._service.name} miss: {body.get('error', 'no match')}")
         return body
