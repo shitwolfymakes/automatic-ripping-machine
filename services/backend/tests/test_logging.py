@@ -341,3 +341,45 @@ def test_redacted_line_stays_valid_json_when_the_url_is_quoted() -> None:
     row = _format(_record('fetching "https://x/?apikey=SECRET" now', url="https://x/?token=T0K"))
     assert row["msg"] == 'fetching "https://x/?apikey=***" now'
     assert row["fields"] == {"url": "https://x/?token=***"}
+
+
+@pytest.mark.parametrize("name", ["auth_token", "refresh_token", "id_token", "X_API_TOKEN"])
+def test_redact_secrets_masks_any_token_spelling(name: str) -> None:
+    assert redact_secrets(f"https://x/?{name}=SECRET&s=1") == f"https://x/?{name}=***&s=1"
+
+
+@pytest.mark.parametrize("value", ["SEKétail", "SEK\\tail", "SEK\u0001tail"])
+def test_redaction_masks_a_value_whose_tail_is_json_escaped(value: str) -> None:
+    """json.dumps escapes non-ASCII, backslashes and control characters; the tail after the escape must not leak."""
+    row = _format(_record(f"GET https://x/?apikey={value}&s=matrix"))
+    assert row["msg"] == "GET https://x/?apikey=***&s=matrix"
+
+
+def test_redaction_still_ends_a_value_at_an_escaped_whitespace() -> None:
+    row = _format(_record("url=https://x/?apikey=SEK\tnext"))
+    assert row["msg"] == "url=https://x/?apikey=***\tnext"
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            "?redirect=https%3A%2F%2Fx%2F%3Fapikey%3DSEKRET%26s%3D1&page=2",
+            "?redirect=https%3A%2F%2Fx%2F%3Fapikey%3D***%26s%3D1&page=2",
+        ),
+        ("?next=%2Fcb%3Fkey%3DSEKRET", "?next=%2Fcb%3Fkey%3D***"),
+        ("?next=%2Fcb%3Fs%3D1%26TOKEN%3DSEKRET%23frag", "?next=%2Fcb%3Fs%3D1%26TOKEN%3D***%23frag"),
+    ],
+)
+def test_redact_secrets_masks_a_percent_encoded_nested_url(raw: str, expected: str) -> None:
+    assert redact_secrets(raw) == expected
+
+
+@pytest.mark.parametrize("raw", ["sort key=title", "primary key=tt0111161", "cache_key=omdb:tt1"])
+def test_bare_key_outside_a_query_string_is_left_alone(raw: str) -> None:
+    assert redact_secrets(raw) == raw
+
+
+@pytest.mark.parametrize(("raw", "expected"), [("?key=S", "?key=***"), ("?s=1&key=S", "?s=1&key=***")])
+def test_key_inside_a_query_string_is_masked(raw: str, expected: str) -> None:
+    assert redact_secrets(raw) == expected
