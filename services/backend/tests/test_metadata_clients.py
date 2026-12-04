@@ -4,6 +4,7 @@ import httpx
 import pytest
 import respx
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout
+from arm_backend.metadata.base import LookupNoMatch, MatchKind
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
@@ -1401,7 +1402,7 @@ async def test_musicbrainz_toc_exact_hit_makes_no_fuzzy_call(http_client):
     fuzzy = respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(404))
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Exact"
-    assert "toc_match" not in result.payload
+    assert result.match is MatchKind.EXACT
     assert exact.called and not fuzzy.called
 
 
@@ -1413,7 +1414,8 @@ async def test_musicbrainz_toc_404_falls_back_to_fuzzy_single_release(http_clien
     )
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Other Pressing"
-    assert result.payload["toc_match"] == "fuzzy"
+    assert result.match is MatchKind.TRACK_LAYOUT
+    assert "toc_match" not in result.payload
     assert "toc_candidates" not in result.payload
     params = dict(fuzzy.calls.last.request.url.params)
     assert params["toc"] == "1 2 200000 150 100000"
@@ -1431,7 +1433,8 @@ async def test_musicbrainz_toc_no_releases_falls_back_to_fuzzy(http_client):
         return_value=httpx.Response(200, json={"releases": [_fuzzy_release("r1", "Fuzzy")]})
     )
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
-    assert result.payload["toc_match"] == "fuzzy"
+    assert result.match is MatchKind.TRACK_LAYOUT
+    assert "toc_match" not in result.payload
 
 
 @respx.mock
@@ -1443,7 +1446,8 @@ async def test_musicbrainz_toc_several_releases_capped_candidates(http_client):
     )
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Album 0"
-    assert result.payload["toc_match"] == "fuzzy"
+    assert result.match is MatchKind.TRACK_LAYOUT
+    assert "toc_match" not in result.payload
     cands = result.payload["toc_candidates"]
     assert [c["id"] for c in cands] == ["r0", "r1", "r2", "r3", "r4"]
     assert cands[0] == {"id": "r0", "title": "Album 0", "date": "2001-05-01", "artist": "Band"}
@@ -1453,7 +1457,7 @@ async def test_musicbrainz_toc_several_releases_capped_candidates(http_client):
 async def test_musicbrainz_toc_fuzzy_zero_releases_raises(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(200, json={"releases": []}))
-    with pytest.raises(LookupError, match="musicbrainz toc not found"):
+    with pytest.raises(LookupNoMatch, match="no release fits the track layout"):
         await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
 
 
@@ -1461,7 +1465,7 @@ async def test_musicbrainz_toc_fuzzy_zero_releases_raises(http_client):
 async def test_musicbrainz_toc_fuzzy_404_raises_toc_not_found(http_client):
     respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(return_value=httpx.Response(404))
     respx.get("https://musicbrainz.org/ws/2/discid/-").mock(return_value=httpx.Response(404))
-    with pytest.raises(LookupError, match="musicbrainz toc not found"):
+    with pytest.raises(LookupNoMatch, match="no release fits the track layout"):
         await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
 
 

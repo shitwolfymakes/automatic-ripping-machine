@@ -405,8 +405,9 @@ class IdentifyFlow:
         self.attempts = []
 
         try:
-            # The deadline must enclose wait_for: it copies the context when
-            # it creates its task.
+            # The deadline encloses wait_for because the handler reads it from
+            # the context when a call runs. The wait_for timeout is only a
+            # safety net.
             with call_deadline(DISPATCH_TIMEOUT_SECONDS):
                 self.result = await asyncio.wait_for(
                     self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS

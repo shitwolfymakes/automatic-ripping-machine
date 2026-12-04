@@ -10,8 +10,7 @@ import httpx
 
 from arm_backend.identity.sources.registry import hint_sources_setting
 from arm_backend.external_http import DEFAULT_TIMEOUT_S, ExternalHttp, LookupError, LookupTimeout, call_deadline
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
 from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
 from arm_backend.metadata.tmdb import TMDBClient
@@ -411,8 +410,9 @@ class MetadataDispatcher:
         reason: str | None = None
         result: MetadataResult | None = None
         try:
-            # The deadline must enclose wait_for: it copies the context when it
-            # creates its task. The wait_for timeout is only a safety net.
+            # The deadline encloses wait_for because the handler reads it from
+            # the context when the call runs. The wait_for timeout is only a
+            # safety net for a provider that ignores its deadline.
             with call_deadline(PROVIDER_TIMEOUT_SECONDS):
                 result = await asyncio.wait_for(coro, timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S)
         except asyncio.TimeoutError:
@@ -425,30 +425,29 @@ class MetadataDispatcher:
             if result is not None:
                 # The source id keys provider_raw and identity.provider.
                 result.provider = source_id
-            outcome, detail = _answer_outcome(result, step, detail)
+            outcome, detail = _answer_outcome(result, detail)
         if step is not None:
             self._record(source_id, step, kind, outcome, detail, reason)
         return result
 
 
-def _answer_outcome(
-    result: MetadataResult | None, step: IdentifyAttemptStep | None, detail: str | None
-) -> tuple[IdentifyAttemptOutcome, str | None]:
+def _answer_outcome(result: MetadataResult | None, detail: str | None) -> tuple[IdentifyAttemptOutcome, str | None]:
     """(outcome, detail) for a provider call that answered."""
     if result is None:
         return IdentifyAttemptOutcome.MISS, detail
-    if step == IdentifyAttemptStep.DISC_ID and (result.payload or {}).get("toc_match") == "fuzzy":
+    if result.match is MatchKind.TRACK_LAYOUT:
         return IdentifyAttemptOutcome.HIT, "matched by track layout"
     return IdentifyAttemptOutcome.HIT, detail
 
 
 def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[IdentifyAttemptOutcome, str | None, str | None]:
-    """(outcome, detail, reason) for a provider's LookupError. The fuzzy TOC
-    fallback finding nothing is a miss (an answer, not a fault); a timeout
+    """(outcome, detail, reason) for a provider's LookupError. A provider that
+    searched and found nothing that fits (`LookupNoMatch`) is a miss (an
+    answer, not a fault, and its message is the detail); a timeout
     (including running out of call budget) is a timeout; anything else is an
     error. Both carry the message as the reason."""
-    if str(e) == TOC_NOT_FOUND:
-        return IdentifyAttemptOutcome.MISS, "no release fits the track layout", None
+    if isinstance(e, LookupNoMatch):
+        return IdentifyAttemptOutcome.MISS, str(e), None
     if isinstance(e, LookupTimeout):
         return IdentifyAttemptOutcome.TIMEOUT, detail, str(e)
     return IdentifyAttemptOutcome.ERROR, detail, str(e)

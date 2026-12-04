@@ -6,8 +6,9 @@ import httpx
 import pytest
 import respx
 
+from arm_backend.metadata.base import LookupNoMatch, MatchKind
 from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.external_http import LookupTimeout, _BudgetSpent, build_service_http
+from arm_backend.external_http import LookupMiss, LookupTimeout, _BudgetSpent, build_service_http
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
@@ -1382,7 +1383,7 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
         async def lookup_disc_id(self, cfg, disc_id, toc=None):
             seen.append(toc)
-            return MetadataResult(title="Album", year=None, kind="music", payload={"toc_match": "fuzzy"})
+            return MetadataResult(title="Album", year=None, kind="music", match=MatchKind.TRACK_LAYOUT)
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
@@ -1401,8 +1402,6 @@ async def test_cd_passes_toc_and_records_a_fuzzy_match():
 
 
 async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
-    from arm_backend.external_http import LookupError
-
     class Mb:
         id = "musicbrainz"
         media_types = frozenset({"music"})
@@ -1412,7 +1411,7 @@ async def test_cd_fuzzy_toc_miss_records_a_miss_with_a_reason():
             return None
 
         async def lookup_disc_id(self, cfg, disc_id, toc=None):
-            raise LookupError("musicbrainz toc not found")
+            raise LookupNoMatch("no release fits the track layout")
 
     scan = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc", cd_toc="1 2 3 4 5")
     async with httpx.AsyncClient() as client:
@@ -1591,12 +1590,27 @@ async def test_provider_timeout_records_a_timeout_with_reason(error_cls, message
     ]
 
 
-async def test_toc_not_found_still_a_miss_without_reason():
-    from arm_backend.external_http import LookupError as MetaLookupError
-    from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
-
+async def test_plain_lookup_miss_is_an_error_attempt():
     async def act():
-        raise MetaLookupError(TOC_NOT_FOUND)
+        raise LookupMiss("musicbrainz disc_id not found")
+
+    d = _dispatcher({})
+    await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")
+    assert d.last_attempts == [
+        {
+            "source": "musicbrainz",
+            "step": "disc_id",
+            "kind": "music",
+            "outcome": "error",
+            "detail": "abc",
+            "reason": "musicbrainz disc_id not found",
+        }
+    ]
+
+
+async def test_toc_not_found_still_a_miss_without_reason():
+    async def act():
+        raise LookupNoMatch("no release fits the track layout")
 
     d = _dispatcher({})
     await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")

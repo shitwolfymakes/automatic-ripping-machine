@@ -1,10 +1,22 @@
 """Result type and JSON helper every metadata provider client shares."""
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, Literal
 
-from arm_backend.external_http import LookupError
+from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
+
+
+class MatchKind(StrEnum):
+    """How a result was matched to the disc."""
+
+    EXACT = "exact"
+    TRACK_LAYOUT = "track_layout"  # a fuzzy match on the disc's track count and lengths
+
+
+class LookupNoMatch(LookupMiss):
+    """The provider searched and nothing fits: an answer, recorded as a miss."""
 
 
 @dataclass(slots=True)
@@ -16,6 +28,7 @@ class MetadataResult:
     # Stamped by the dispatcher's _call wrapper (the one place that knows
     # which client produced the hit); None for results built outside it.
     provider: str | None = None
+    match: MatchKind = MatchKind.EXACT
 
 
 def object_body(body: Any, provider: ExternalService) -> dict[str, Any]:
