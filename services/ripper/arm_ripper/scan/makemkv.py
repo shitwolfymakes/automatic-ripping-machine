@@ -25,7 +25,8 @@ SCAN_IDLE_TIMEOUT_SECONDS = float(DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS)
 SCAN_MAX_SECONDS = float(DEFAULT_SCAN_TIMEOUT_SECONDS)
 # makemkvcon keeps printing the disc's CINFO (after `TCOUNT:0`) or title blocks
 # (after a successful end of output) and can then linger for minutes before it
-# exits; wait this long for the output to go quiet, then kill instead of waiting.
+# exits; once every title TCOUNT counted has been named, wait this long for the
+# output to go quiet, then kill instead of waiting.
 SCAN_TERMINAL_GRACE_SECONDS = 5.0
 # Non-progress lines kept (stdout and stderr, in arrival order) for a failure report.
 SCAN_TAIL_LINES = 60
@@ -38,6 +39,7 @@ _PIPE_COUNT = 2  # stdout and stderr
 MAKEMKV_EXPIRED_PREFIX = b"MSG:5021,"
 TCOUNT_ZERO_LINE = "TCOUNT:0"
 TCOUNT_PREFIX = "TCOUNT:"
+TITLE_INFO_PREFIX = "TINFO:"
 # "Operation successfully completed": makemkvcon has finished enumerating the disc.
 OPERATION_COMPLETED_PREFIX = "MSG:5011,"
 # Disc-open failure messages. The code and text come from the issue report.
@@ -112,6 +114,7 @@ class _EventKind(StrEnum):
     EXPIRED = "expired"
     TCOUNT_ZERO = "tcount_zero"
     TCOUNT_TITLES = "tcount_titles"
+    TITLE_INFO = "title_info"
     COMPLETED = "completed"
     REASON = "reason"
     PROGRESS = "progress"
@@ -122,9 +125,17 @@ class _EventKind(StrEnum):
 class _LineEvent:
     kind: _EventKind
     reason: ScanFailureReason | None = None
+    # TCOUNT's title count, or the title a TINFO line describes; None when the line names no number.
+    number: int | None = None
 
 
 _PROGRESS_PREFIXES = ("PRGV:", "PRGT:", "PRGC:")
+
+
+def _leading_number(text: str) -> int | None:
+    """Pure: the integer before the first comma of `text`, or None when there is none."""
+    head = text.split(",", 1)[0].strip()
+    return int(head) if head.isdigit() else None
 
 
 def _classify_line(line: str) -> _LineEvent:
@@ -134,7 +145,9 @@ def _classify_line(line: str) -> _LineEvent:
     if line.strip() == TCOUNT_ZERO_LINE:
         return _LineEvent(_EventKind.TCOUNT_ZERO)
     if line.startswith(TCOUNT_PREFIX):
-        return _LineEvent(_EventKind.TCOUNT_TITLES)
+        return _LineEvent(_EventKind.TCOUNT_TITLES, number=_leading_number(line.removeprefix(TCOUNT_PREFIX)))
+    if line.startswith(TITLE_INFO_PREFIX):
+        return _LineEvent(_EventKind.TITLE_INFO, number=_leading_number(line.removeprefix(TITLE_INFO_PREFIX)))
     if line.startswith(OPERATION_COMPLETED_PREFIX):
         return _LineEvent(_EventKind.COMPLETED)
     if line.startswith(VOLUME_KEY_UNKNOWN_PREFIX):
@@ -156,8 +169,14 @@ def _on_tcount_zero(watch: "_ScanWatch", _event: _LineEvent) -> None:
     watch.tcount_zero = True
 
 
-def _on_tcount_titles(watch: "_ScanWatch", _event: _LineEvent) -> None:
+def _on_tcount_titles(watch: "_ScanWatch", event: _LineEvent) -> None:
     watch.titles_seen = True
+    watch.title_count = event.number or 0
+
+
+def _on_title_info(watch: "_ScanWatch", event: _LineEvent) -> None:
+    if event.number is not None:
+        watch.titles_listed.add(event.number)
 
 
 def _on_completed(watch: "_ScanWatch", _event: _LineEvent) -> None:
@@ -176,6 +195,7 @@ _EVENT_HANDLERS: dict[_EventKind, Callable[["_ScanWatch", _LineEvent], None]] = 
     _EventKind.EXPIRED: _on_expired,
     _EventKind.TCOUNT_ZERO: _on_tcount_zero,
     _EventKind.TCOUNT_TITLES: _on_tcount_titles,
+    _EventKind.TITLE_INFO: _on_title_info,
     _EventKind.COMPLETED: _on_completed,
     _EventKind.REASON: _on_reason,
     _EventKind.PROGRESS: _on_other,
@@ -199,6 +219,9 @@ class _ScanWatch:
     expired: bool = False
     tcount_zero: bool = False
     titles_seen: bool = False
+    # How many titles TCOUNT announced, and the titles a TINFO line has named so far.
+    title_count: int = 0
+    titles_listed: set[int] = field(default_factory=set)
     completed: bool = False
     timed_out: bool = False
 
@@ -219,9 +242,15 @@ class _ScanWatch:
         """Pure: the scan's output is over, whether or not makemkvcon has exited yet."""
         return self.tcount_zero or self.scan_complete
 
+    @property
+    def listing_done(self) -> bool:
+        """Pure: nothing the scan needs is still to come: TCOUNT:0, or a finished scan whose every counted title
+        has been named. Until then a pause in the dump waits the idle window, so it cannot cut the title list short."""
+        return self.tcount_zero or (self.scan_complete and len(self.titles_listed) >= self.title_count)
+
     def deadline(self) -> float:
         """Pure: the monotonic time at which to stop waiting (idle window or the hard ceiling)."""
-        window = SCAN_TERMINAL_GRACE_SECONDS if self.finished else self.idle_seconds
+        window = SCAN_TERMINAL_GRACE_SECONDS if self.listing_done else self.idle_seconds
         return min(self.last_line_at + window, self.started_at + self.max_seconds)
 
     def expire(self) -> None:
