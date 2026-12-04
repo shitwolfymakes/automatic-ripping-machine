@@ -712,7 +712,7 @@ async def test_tmdb_search_non_object_json_body_raises(http_client):
 @respx.mock
 async def test_tmdb_search_candidate_without_id_skips_enrichment(http_client):
     """A search result lacking an `id` can't be enriched; it must still be
-    returned (with imdb_id=None), not raise KeyError past the gather guard.
+    returned (with no imdb id), not raise KeyError past the gather guard.
     The candidate that HAS an id is enriched normally."""
     respx.get("https://api.themoviedb.org/3/search/movie").mock(
         return_value=httpx.Response(
@@ -731,8 +731,8 @@ async def test_tmdb_search_candidate_without_id_skips_enrichment(http_client):
     client = TMDBClient("k", svc("tmdb", http_client))
     results = await client.search_movie_candidates("x")
     assert [r.title for r in results] == ["No Id Movie", "Has Id Movie"]
-    assert results[0].payload["imdb_id"] is None  # skipped, degraded to None
-    assert results[1].payload["imdb_id"] == "tt0000042"  # enriched
+    assert results[0].external_ids.imdb is None  # skipped, degraded to None
+    assert results[1].external_ids.imdb == "tt0000042"  # enriched
 
 
 @respx.mock
@@ -1357,7 +1357,7 @@ async def test_tmdb_tv_candidates_carry_tvdb_id(http_client) -> None:
         return_value=httpx.Response(200, json={"id": 5084, "external_ids": {"imdb_id": "tt0071003", "tvdb_id": 77170}})
     )
     [hit] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("kolchak")
-    assert (hit.payload["imdb_id"], hit.payload["tvdb_id"]) == ("tt0071003", "77170")
+    assert (hit.external_ids.imdb, hit.external_ids.tvdb) == ("tt0071003", "77170")
 
 
 @respx.mock
@@ -1596,11 +1596,12 @@ async def test_tmdb_find_by_imdb_id_keeps_the_queried_imdb_id(http_client) -> No
         )
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt0371746")
-    assert r.payload["imdb_id"] == "tt0371746"
+    assert r.external_ids.imdb == "tt0371746"
+    assert "imdb_id" not in r.payload  # the payload stays as TMDb sent it
 
 
 @respx.mock
-async def test_tmdb_find_by_imdb_id_does_not_clobber_existing_imdb_id(http_client) -> None:
+async def test_tmdb_find_by_imdb_id_leaves_the_raw_imdb_id_key_alone(http_client) -> None:
     from arm_backend.metadata.tmdb import TMDBClient
 
     respx.get("https://api.themoviedb.org/3/find/tt1").mock(
@@ -1609,7 +1610,8 @@ async def test_tmdb_find_by_imdb_id_does_not_clobber_existing_imdb_id(http_clien
         )
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt1")
-    assert r.payload["imdb_id"] == "tt2"
+    assert r.payload["imdb_id"] == "tt2"  # TMDb's own key is untouched
+    assert r.external_ids.imdb == "tt1"  # the typed id is the one looked up
 
 
 # --- the shared handler: retries and key hygiene --------------------------------

@@ -4,6 +4,7 @@ from arm_backend.identity.apply import apply_identity_result, suggest_identity, 
 from arm_backend.metadata.base import MetadataResult
 from arm_common import Job
 from arm_common.enums import DiscType, JobStatus, MediaType
+from arm_common.schemas import ExternalIds
 from arm_common.schemas.job_metadata import flag_is_set, identity_suggestion_of
 
 _NOW = datetime(2026, 10, 15, 10, tzinfo=timezone.utc)
@@ -22,6 +23,7 @@ def _iron_man() -> MetadataResult:
         kind="movie",
         payload={"id": 1726, "poster_path": "/abc.jpg", "overview": "Tony."},
         provider="tmdb",
+        external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie"),
     )
 
 
@@ -63,9 +65,13 @@ def test_suggest_identity_stores_the_hit_and_flags_unidentified() -> None:
 
 
 def test_suggestion_round_trips_to_a_result() -> None:
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 123, "name": "Lost"}, provider="tvmaze")
+    ids = ExternalIds(tvmaze="123", imdb="tt0411008", tvdb="73739")
+    result = MetadataResult(
+        title="Lost", year=2004, kind="tv", payload={"id": 123, "name": "Lost"}, provider="tvmaze", external_ids=ids
+    )
     s = identity_suggestion_of(suggest_identity(None, result, now=_NOW))
     assert s is not None
     back = suggestion_to_result(s)
     assert (back.title, back.year, back.kind, back.provider) == ("Lost", 2004, "tv", "tvmaze")
     assert back.payload == {"id": 123, "name": "Lost"}
+    assert back.external_ids == ids

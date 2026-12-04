@@ -109,8 +109,8 @@ _SUGGESTION = {
     "poster_url": "https://image.tmdb.org/t/p/w500/abc.jpg",
     "external_ids": {"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
     "overview": "Tony Stark.",
-    # A real hit carries its ids in the payload; accept re-derives them from it.
-    "payload": {"id": 1726, "imdb_id": "tt0371746", "poster_path": "/abc.jpg"},
+    # The raw provider body; accept takes the ids from `external_ids`, not from it.
+    "payload": {"id": 1726, "poster_path": "/abc.jpg"},
     "suggested_at": "2026-10-15T10:00:00Z",
 }
 
@@ -2351,6 +2351,7 @@ def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off
     assert body["poster_url"] == "https://image.tmdb.org/t/p/w500/abc.jpg"
     assert body["metadata_json"]["identity"]["provider"] == "tmdb"
     assert body["metadata_json"]["identity"]["external_ids"]["imdb"] == "tt0371746"
+    assert body["metadata_json"]["identity"]["external_ids"]["tmdb_kind"] == "movie"
     assert body["metadata_json"]["provider_raw"]["tmdb"]["id"] == 1726
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False

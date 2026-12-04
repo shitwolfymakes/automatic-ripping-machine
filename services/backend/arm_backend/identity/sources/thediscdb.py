@@ -221,7 +221,7 @@ def release_result(match: DiscMatch, imdb_id: str) -> MetadataResult | None:
         title=title,
         year=year,
         kind=release_kind(match),
-        payload={"imdb_id": imdb_id, "thediscdb_release": match.release_slug},
+        payload={"thediscdb_release": match.release_slug},
         provider="thediscdb",
         external_ids=ExternalIds(imdb=imdb_id),
     )

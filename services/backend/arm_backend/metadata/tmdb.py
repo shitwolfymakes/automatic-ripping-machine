@@ -148,13 +148,8 @@ class TMDBClient:
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
-        external = detail.get("external_ids")
-        ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
         result.payload.update(detail)
-        result.payload.pop("external_ids", None)
-        result.external_ids = TMDBClient._typed_fields(result.payload, kind, external)
-        result.payload["imdb_id"] = ids.get("imdb_id")
-        result.payload["tvdb_id"] = ids.get("tvdb_id")
+        result.external_ids = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""
@@ -162,12 +157,6 @@ class TMDBClient:
         result = self._parse_one(body, kind)
         if result is None:
             raise LookupError("tmdb detail missing title")
-        # The parsed payload is `body` itself: its nested external_ids is read
-        # by _parse_one, then flattened here.
-        external = body.pop("external_ids", None)
-        ids = self._id_map(external) if isinstance(external, dict) else {}
-        result.payload["imdb_id"] = ids.get("imdb_id")
-        result.payload["tvdb_id"] = ids.get("tvdb_id")
         return result
 
     async def get_external_id_map(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> dict[str, str]:
@@ -188,8 +177,6 @@ class TMDBClient:
     @staticmethod
     def _with_imdb_id(parsed: MetadataResult, imdb_id: str) -> MetadataResult:
         """/find payloads carry no imdb_id; keep the one that was looked up."""
-        if not parsed.payload.get("imdb_id"):
-            parsed.payload["imdb_id"] = imdb_id
         if parsed.external_ids.imdb is None:
             parsed.external_ids.imdb = imdb_id
         return parsed

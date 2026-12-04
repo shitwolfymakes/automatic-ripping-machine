@@ -49,11 +49,7 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     year = year_from(str(raw_year)) if raw_year is not None else None
     payload: dict[str, Any] = dict(entry)
     tvdb_id = _tvdb_id_of(entry)
-    if tvdb_id is not None:
-        payload["tvdb_id"] = tvdb_id
     imdb_id = _imdb_from_remote_ids(entry.get("remote_ids"))
-    if imdb_id is not None:
-        payload["imdb_id"] = imdb_id
     poster = _poster_of(entry)
     if poster is not None:
         payload["poster_url"] = poster
@@ -105,7 +101,6 @@ class TVDBClient:
             series = entry.get("series") if isinstance(entry, dict) else None
             result = series_to_result(series)
             if result is not None:
-                result.payload.setdefault("imdb_id", imdb_id)
                 if result.external_ids.imdb is None:
                     result.external_ids.imdb = imdb_id
                 return result
@@ -121,6 +116,5 @@ class TVDBClient:
             raise LookupError("tvdb malformed response")
         imdb = _imdb_from_remote_ids(data.get("remoteIds"))
         if imdb is not None:
-            result.payload["imdb_id"] = imdb
             result.external_ids.imdb = imdb
         return result

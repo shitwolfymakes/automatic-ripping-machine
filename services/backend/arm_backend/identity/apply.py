@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from arm_backend.metadata.base import MetadataResult, first_str
-from arm_backend.metadata.identity_payload import external_ids_of, metadata_with_identity
+from arm_backend.metadata.identity_payload import metadata_with_identity
 from arm_backend.metadata.poster import extract_poster_url
 from arm_common import Job
 from arm_common.enums import MediaType
@@ -53,7 +53,7 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         year=result.year,
         kind=result.kind,
         poster_url=extract_poster_url(result),
-        external_ids=external_ids_of(result),
+        external_ids=result.external_ids,
         overview=first_str(payload.get("overview"), payload.get("Plot")),
         payload=dict(payload),
         suggested_at=now,
@@ -71,4 +71,5 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         kind=suggestion.kind,
         payload=dict(suggestion.payload),
         provider=suggestion.provider,
+        external_ids=suggestion.external_ids,
     )

@@ -633,10 +633,12 @@ async def test_tmdb_search_candidates_fetch_detail_with_latest_season_credits(ht
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("kolchak")
     assert detail.calls.last.request.url.params["append_to_response"] == "external_ids,credits"
     assert not external.called
-    assert r.payload["imdb_id"] == "tt0071003" and r.payload["tvdb_id"] == "77170"
+    assert (r.external_ids.imdb, r.external_ids.tvdb) == ("tt0071003", "77170")
     assert r.payload["number_of_episodes"] == 20
     assert r.payload["credits"]["cast"][0]["name"] == "Darren McGavin"
-    assert "external_ids" not in r.payload
+    # Raw means raw: the detail body stays as TMDb sent it.
+    assert r.payload["external_ids"] == {"imdb_id": "tt0071003", "tvdb_id": 77170}
+    assert "imdb_id" not in r.payload and "tvdb_id" not in r.payload
 
 
 @respx.mock
@@ -658,7 +660,7 @@ async def test_tmdb_search_keeps_a_candidate_whose_detail_fails(http_client):
     )
     respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(500))
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("a")
-    assert r.payload["imdb_id"] is None and r.payload["overview"] == "Plot."
+    assert r.external_ids.imdb is None and r.payload["overview"] == "Plot."
 
 
 @respx.mock
@@ -673,8 +675,8 @@ async def test_tmdb_detail_result_raises_on_miss_and_maps_ids(http_client):
         )
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
-    assert (r.title, r.year, r.kind, r.payload["imdb_id"], r.payload["tvdb_id"]) == ("K", 1974, "tv", "tt1", None)
-    assert "external_ids" not in r.payload
+    assert (r.title, r.year, r.kind, r.external_ids.imdb, r.external_ids.tvdb) == ("K", 1974, "tv", "tt1", None)
+    assert r.payload["external_ids"] == {"imdb_id": "tt1"}
     assert respx.calls.last.request.url.params["append_to_response"] == "external_ids,aggregate_credits"
 
 
@@ -710,7 +712,7 @@ async def test_tmdb_detail_result_tolerates_non_dict_external_ids(http_client):
         return_value=httpx.Response(200, json={"id": 8, "title": "T", "external_ids": None})
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(8, "movie")
-    assert r.payload["imdb_id"] is None
+    assert r.external_ids == ExternalIds(tmdb="8", tmdb_kind="movie")
 
 
 # --- a 200 whose body is not a JSON object ---------------------------------------

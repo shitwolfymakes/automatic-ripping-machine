@@ -57,6 +57,7 @@ from arm_common.enums import (
     TrackSelection,
 )
 from arm_common.models import Track
+from arm_common.schemas import ExternalIds
 from arm_common.schemas.job_metadata import flag_is_set
 
 from tests._fakes import FakeSession
@@ -3306,8 +3307,9 @@ def test_identify_writes_identity_and_provider_raw_not_top_level() -> None:
         title="Iron Man",
         year=2008,
         kind="movie",
-        payload={"id": 1726, "overview": "Tony Stark.", "poster_path": "/a.jpg", "imdb_id": "tt0371746"},
+        payload={"id": 1726, "overview": "Tony Stark.", "poster_path": "/a.jpg"},
         provider="tmdb",
+        external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie", imdb="tt0371746"),
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
@@ -3340,6 +3342,7 @@ def test_identify_music_fills_music_section_and_disc_number() -> None:
             "disc": 2,
         },
         provider="musicbrainz",
+        external_ids=ExternalIds(musicbrainz_release="mbid-123"),
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict("cd")}

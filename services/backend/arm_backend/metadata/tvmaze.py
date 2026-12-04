@@ -8,7 +8,7 @@ from typing import Any
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MetadataResult, first_str
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
 
@@ -59,8 +59,8 @@ def _poster_of(raw_image: Any) -> str | None:
 
 def show_to_result(show: Any) -> MetadataResult | None:
     """One TVmaze show object → MetadataResult, or None without a name.
-    Ids and the poster are normalised into the keys `external_ids_of` and
-    `extract_poster_url` read; the raw object is kept alongside."""
+    The ids go to `external_ids` and the poster into the key
+    `extract_poster_url` reads; the raw object is kept alongside."""
     if not isinstance(show, dict):
         return None
     name = show.get("name")
@@ -69,14 +69,8 @@ def show_to_result(show: Any) -> MetadataResult | None:
     premiered = show.get("premiered") or ""
     year = year_from(premiered) if isinstance(premiered, str) else None
     payload: dict[str, Any] = dict(show)
-    if show.get("id") is not None:
-        payload["tvmaze_id"] = str(show["id"])
     external_ids = _externals_to_ids(show.get("externals"))
-    external_ids.tvmaze = payload.get("tvmaze_id")
-    if external_ids.imdb is not None:
-        payload["imdb_id"] = external_ids.imdb
-    if external_ids.tvdb is not None:
-        payload["tvdb_id"] = external_ids.tvdb
+    external_ids.tvmaze = first_str(show.get("id"))
     poster = _poster_of(show.get("image"))
     if poster is not None:
         payload["poster_url"] = poster
