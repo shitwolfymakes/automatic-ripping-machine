@@ -60,13 +60,12 @@
 </script>
 
 {#snippet failedAttempts()}
-	{#if failedLines.length}
-		<div data-testid="identify-failed-attempts">
-			{#each failedLines as line (line)}
-				<div class="disc-review-widget-muted">{line}</div>
-			{/each}
+	{#each failedLines as line, i (line)}
+		<div class="disc-review-widget-row" data-testid="identify-failed-attempts">
+			<dt>{i === 0 ? 'Sources' : ''}</dt>
+			<dd><span class="disc-review-widget-muted" title={line}>{line}</span></dd>
 		</div>
-	{/if}
+	{/each}
 {/snippet}
 
 <dl class="disc-review-widget-rows">
@@ -97,10 +96,10 @@
 						data-testid={missLine ? 'identify-miss-reason' : undefined}
 						>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
 					>
-					{@render failedAttempts()}
 				{/if}
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if isTv && (jobMeta.season || !isPostRip)}
 		<div class="disc-review-widget-row" data-testid="season-row">
@@ -149,9 +148,9 @@
 			<dd>
 				<span class="disc-review-widget-needs">No match</span>
 				<span class="disc-review-widget-muted" data-testid="identify-miss-reason">, {missLine}</span>
-				{@render failedAttempts()}
 			</dd>
 		</div>
+		{@render failedAttempts()}
 	{/if}
 	{#if jobMeta.artist}
 		<div class="disc-review-widget-row">

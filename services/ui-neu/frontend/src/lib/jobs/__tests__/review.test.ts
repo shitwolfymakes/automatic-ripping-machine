@@ -220,6 +220,11 @@ describe('failedAttemptLines', () => {
 		expect(failedAttemptLines(job)).toEqual(['TMDb: no answer within 8 s', 'MusicBrainz: status=503']);
 	});
 
+	it('prefers the reason over the detail', () => {
+		const job = missed([a('error', { reason: 'status=503', detail: 'tt0133093' })]);
+		expect(failedAttemptLines(job)).toEqual(['TMDb: status=503']);
+	});
+
 	it('falls back to the detail, then the outcome, and to the raw id for an unknown provider', () => {
 		const job = missed([
 			a('error', { detail: 'tt0133093' }),

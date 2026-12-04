@@ -59,9 +59,7 @@ export function missReason(
 	if (outcomes.includes('timeout') && !outcomes.includes('miss')) return 'The lookup timed out. Try the search below.';
 	// The searched title: the last title search that names one. The
 	// whole-dispatch timeout entry (no source) carries a message, not a title.
-	const searched = attempts.findLast(
-		(a) => a.step === 'title' && a.source != null && typeof a.detail === 'string' && a.detail
-	)?.detail as string | undefined;
+	const searched = attempts.findLast((a) => a.step === 'title' && a.source != null && a.detail)?.detail;
 	const title = searched || job.title?.trim() || 'this disc';
 	// The CD card's search is MusicSearch: there is no source to switch.
 	if (job.disc_type === 'cd') return `No source found a close match for "${title}".`;

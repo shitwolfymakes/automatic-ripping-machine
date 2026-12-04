@@ -182,14 +182,16 @@ describe('DiscReviewFacts', () => {
 
 		it('lists each failed source under the miss line', () => {
 			renderFacts(createJob(failed));
-			const lines = within(screen.getByTestId('match-row')).getByTestId('identify-failed-attempts');
-			expect(lines).toHaveTextContent('TMDb: no answer within 8 s');
-			expect(lines).toHaveTextContent('OMDb: status=503');
+			const lines = screen.getAllByTestId('identify-failed-attempts');
+			expect(lines.map((l) => l.textContent?.trim())).toEqual([
+				'Sources TMDb: no answer within 8 s',
+				'OMDb: status=503'
+			]);
 		});
 
 		it('lists them on a music disc too', () => {
 			renderFacts(createJob({ ...failed, disc_type: 'cd' }), { isVideo: false, isMusic: true });
-			expect(within(row('Match')).getByTestId('identify-failed-attempts')).toHaveTextContent('OMDb: status=503');
+			expect(screen.getAllByTestId('identify-failed-attempts')).toHaveLength(2);
 		});
 
 		it('shows nothing when no source failed', () => {
