@@ -44,7 +44,7 @@
 		open = $bindable(false),
 		sessions,
 		globalDefaults = {},
-		globalRip = { rip_method: 'auto', rip_end_on_completion_message: false },
+		globalRip = { rip_method: 'mkv_all', rip_end_on_completion_message: false },
 		onupdate
 	}: Props = $props();
 

@@ -129,7 +129,7 @@ def test_rip_end_on_completion_message_rejects_a_non_bool(signing_key: bytes) ->
     assert r.status_code == 422
 
 
-def test_rip_method_defaults_to_auto_and_round_trips(signing_key: bytes) -> None:
+def test_rip_method_defaults_to_mkv_all_and_round_trips(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
@@ -137,7 +137,7 @@ def test_rip_method_defaults_to_auto_and_round_trips(signing_key: bytes) -> None
         before = c.get("/api/config", headers=_auth(token))
         patched = c.patch("/api/config", json={"rip_method": "per_title"}, headers=_auth(token))
         got = c.get("/api/config", headers=_auth(token))
-    assert before.json()["rip_method"] == "auto"
+    assert before.json()["rip_method"] == "mkv_all"
     assert patched.status_code == 200, patched.text
     assert db.rows["config"][0].rip_method == "per_title"
     assert got.json()["rip_method"] == "per_title"
@@ -151,4 +151,4 @@ def test_rip_method_rejects_an_unknown_value_and_null(signing_key: bytes, value:
     with TestClient(app) as c:
         r = c.patch("/api/config", json={"rip_method": value}, headers=_auth(token))
     assert r.status_code in (400, 422)
-    assert db.rows["config"][0].rip_method == "auto"
+    assert db.rows["config"][0].rip_method == "mkv_all"

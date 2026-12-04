@@ -282,9 +282,10 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Rip method",
-        help="Auto rips only the ticked titles when you untick one, and the whole disc in one pass when every title "
-        "is ticked. Always full disc reads every title in one pass; unticked titles are still ripped. Always per "
-        "title reads each ticked title in its own pass.",
+        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
+        "the ticked ones are transcoded. Auto reads only the ticked titles when any title is unticked, by you or "
+        "the preset, and the whole disc in one pass when every title is ticked. Always per title reads each "
+        "ticked title in its own pass.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],

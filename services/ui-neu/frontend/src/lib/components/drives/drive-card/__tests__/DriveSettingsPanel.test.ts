@@ -505,9 +505,9 @@ describe('DriveSettingsPanel rip method', () => {
 		expect(methodSelect().value).toBe('');
 	});
 
-	it('names Auto as the default when the panel is given no global of its own', () => {
+	it('names Always full disc as the default when the panel is given no global of its own', () => {
 		renderPanel();
-		expect(methodSelect().options[0].textContent).toBe('Default (Auto)');
+		expect(methodSelect().options[0].textContent).toBe('Default (Always full disc)');
 	});
 
 	it('shows the drive override', () => {

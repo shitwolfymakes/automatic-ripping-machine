@@ -47,7 +47,7 @@
 							transcodePresets={options.transcodePresets}
 							globalAutoRip={settings?.config?.auto_rip_on_insert !== false}
 							globalRip={{
-								rip_method: settings?.config?.rip_method ?? 'auto',
+								rip_method: settings?.config?.rip_method ?? 'mkv_all',
 								rip_end_on_completion_message: settings?.config?.rip_end_on_completion_message === true
 							}}
 							onupdate={() => onrefresh()}
