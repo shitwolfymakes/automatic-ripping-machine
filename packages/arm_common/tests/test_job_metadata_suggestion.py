@@ -59,3 +59,16 @@ def test_identity_suggestion_external_ids_default_empty():
     )
     assert s.external_ids == ExternalIds()
     assert s.year is None and s.poster_url is None and s.overview is None
+
+
+def test_suggestion_round_trips_the_music_section_and_disc_number():
+    raw = {**_suggestion(), "music": {"artist": "A", "tracks": [{"title": "T", "position": 1}]}, "disc_number": 2}
+    s = IdentitySuggestion.model_validate(raw)
+    assert s.music is not None and s.music.artist == "A" and s.music.tracks[0].title == "T"
+    assert s.disc_number == 2
+    assert IdentitySuggestion.model_validate(s.model_dump(mode="json", exclude_none=True)) == s
+
+
+def test_suggestion_without_music_or_disc_number_still_parses():
+    s = IdentitySuggestion.model_validate(_suggestion())
+    assert s.music is None and s.disc_number is None

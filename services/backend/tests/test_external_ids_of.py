@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import external_ids_of, metadata_with_identity
 from arm_backend.metadata.poster import extract_poster_url
+from arm_common.schemas import MusicMeta, MusicTrackMeta
 
 
 def test_tmdb_tv_hit_records_all_ids_and_kind() -> None:
@@ -69,3 +70,12 @@ def test_extract_poster_url_accepts_a_generic_poster_url() -> None:
     )
     poster = extract_poster_url(both)
     assert poster is not None and poster.endswith("/a.jpg")
+
+
+def test_metadata_with_identity_files_the_typed_music_section() -> None:
+    music = MusicMeta(artist="A", album="B", tracks=[MusicTrackMeta(title="T", position=1)])
+    hit = MetadataResult(title="B", year=1999, kind="music", payload={"id": "mb"}, provider="musicbrainz", music=music)
+    md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
+    assert md["music"] == music.model_dump(mode="json", exclude_none=True)
+    movie = MetadataResult(title="X", year=2000, kind="movie", payload={"id": 1}, provider="tmdb")
+    assert "music" not in metadata_with_identity({}, movie, identified_at=datetime.now(timezone.utc))
