@@ -27,6 +27,7 @@ from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
     TemplateValidationError,
+    check_inside_media_root,
     expand_template,
     optional_tokens,
     referenced_tokens,
@@ -340,7 +341,11 @@ def _render_with_empty_episode_path(template: str, ctx: dict[str, str], referenc
         )
     if "track" not in referenced:
         segments[-1] = _with_track_suffix(segments[-1], ctx["track"])
-    return "/".join(segments)
+    path = "/".join(segments)
+    # Each segment was checked before tidying, and tidying can still leave a `..`
+    # segment (`..-{episode}` with no episode): check the joined path too.
+    check_inside_media_root(path)
+    return path
 
 
 def _apply_custom_filename(path: str, custom_filename: str) -> str:

@@ -121,7 +121,7 @@ def expand_template(template: str, ctx: dict[str, str], *, allow_empty: bool = F
     collapse only happens when an optional token was dropped; otherwise the
     output is left byte-identical. A result that is empty after that raises,
     unless `allow_empty` (a caller expanding one segment at a time). A result
-    that could leave MEDIA_ROOT raises too (`_check_inside_media_root`).
+    that could leave MEDIA_ROOT raises too (`check_inside_media_root`).
     """
     if template.startswith("/"):
         raise TemplateValidationError(_OUTSIDE_ROOT + ": remove the leading '/'")
@@ -146,14 +146,14 @@ def expand_template(template: str, ctx: dict[str, str], *, allow_empty: bool = F
         out = "/".join(seg for seg in (s.strip() for s in out.split("/")) if seg)
         if not out and not allow_empty:
             raise TemplateValidationError("output path is empty once optional tokens with no value are dropped")
-    _check_inside_media_root(out)
+    check_inside_media_root(out)
     return out
 
 
 _OUTSIDE_ROOT = "output path must stay inside the media root"
 
 
-def _check_inside_media_root(path: str) -> None:
+def check_inside_media_root(path: str) -> None:
     """Raise unless `path` is relative with no `..` segment and no NUL byte."""
     if "\x00" in path:
         raise TemplateValidationError(_OUTSIDE_ROOT + ": it contains a NUL byte")

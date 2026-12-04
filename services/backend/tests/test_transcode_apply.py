@@ -763,3 +763,12 @@ def test_compute_outputs_keeps_hostile_titles_inside_the_media_root(title: str) 
     assert not task.output_path.startswith("/")
     assert ".." not in parts
     assert "\x00" not in task.output_path
+
+
+def test_bonus_title_tidied_into_a_parent_segment_raises() -> None:
+    """Tidying runs after the per-segment check, so `..-{episode}` becomes `..` for a bonus
+    title; the joined path is checked again and refused."""
+    template = "..-{episode}/{show} - S{season}E{episode}.{ext}"
+    sess = _tv_session(template)
+    with pytest.raises(TemplateValidationError, match="media root"):
+        compute_outputs(_tv_job(title="Show"), [_tv_track(2, role=TrackRole.EXTRA)], sess, _tv_preset())
