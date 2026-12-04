@@ -11,6 +11,7 @@ import pytest
 
 import arm_backend.statvfs_client as sc
 
+_REAL_POPEN = subprocess.Popen  # the spawned fixture replaces subprocess.Popen
 _HANG = [sys.executable, "-c", "import time; time.sleep(60)"]
 _EXIT = [sys.executable, "-c", "pass"]
 _GARBLED_REPLY = [sys.executable, "-c", "import sys; sys.stdin.readline(); print('not json', flush=True)"]
@@ -87,6 +88,30 @@ def test_the_helper_is_started_with_the_probe_timeout(spawned: list[subprocess.P
     helper = sc.StatvfsHelper(timeout=0.5)
     helper.start()
     assert spawned[0].args == [*sc.HELPER_ARGV, "0.5"]
+    helper.stop()
+
+
+def test_spawns_never_take_the_posix_spawn_path_that_holds_the_gil(
+    monkeypatch: pytest.MonkeyPatch, spawned: list[subprocess.Popen[bytes]]
+) -> None:
+    """os.posix_spawn keeps the GIL until the child has exec'd, so a spawn stalled behind an NFS flush would freeze
+    the event loop from its executor thread. Popen takes that path on glibc builds with POSIX_SPAWN_CLOSEFROM (the
+    backend image); force the same choice here and check neither the first spawn nor a respawn takes it."""
+    posix_spawns: list[object] = []
+
+    def _posix_spawn(self: subprocess.Popen[bytes], args: object, *rest: object) -> None:
+        posix_spawns.append(args)
+        raise AssertionError("helper spawned through os.posix_spawn")
+
+    monkeypatch.setattr(sc.subprocess, "_USE_POSIX_SPAWN", True)
+    monkeypatch.setattr(sc.subprocess, "_HAVE_POSIX_SPAWN_CLOSEFROM", True)
+    monkeypatch.setattr(_REAL_POPEN, "_posix_spawn", _posix_spawn)
+    helper = sc.StatvfsHelper(timeout=5, argv=_EXIT)
+    helper.start()
+    spawned[0].wait(timeout=5)
+    helper.ensure_running()
+    assert posix_spawns == []
+    assert len(spawned) == 2
     helper.stop()
 
 
