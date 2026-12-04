@@ -374,6 +374,8 @@ def test_release_identity_prefers_metadata_then_slug() -> None:
         1986,
     )
     assert release_identity(_release_match(metadata={}, title_slug="round-midnight-1986")) == ("Round Midnight", 1986)
+    # A later number is part of the title, bounded as the volume label's release year is.
+    assert release_identity(_release_match(metadata={}, title_slug="blade-runner-2049"))[1] is None
     assert release_identity(_release_match(metadata={}, title_slug="lost")) == ("Lost", None)
     assert release_identity(_release_match(metadata={}, title_slug="")) == (None, None)
 
