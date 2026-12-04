@@ -309,6 +309,26 @@ async def test_run_mode_source_mode_runs_the_one_shot_pipeline(monkeypatch, capl
     ]
 
 
+async def test_run_mode_source_mode_shutdown_cancel_does_not_log_complete(monkeypatch, caplog) -> None:
+    async def run_source(*args):
+        await source_mode.run_source_mode(_BlockedController(), None)  # type: ignore[arg-type]
+
+    async def discard() -> None:
+        return None
+
+    monkeypatch.setattr(main, "run_source_mode", run_source)
+    monkeypatch.setattr(source_mode.iso_extract, "discard_all", discard)
+    with caplog.at_level(logging.INFO, logger="arm_ripper"):
+        runner = asyncio.create_task(
+            main._run_mode(object(), DriveHandle.fixed("/data/x.iso"), client=object(), drive_id="d", source_mode=True)  # type: ignore[arg-type]
+        )
+        await _spin()
+        runner.cancel()
+        await asyncio.wait([runner], timeout=0.1)
+    assert runner.cancelled()
+    assert "source pipeline complete; exiting" not in caplog.messages
+
+
 async def test_run_mode_drive_mode_polls_the_drive(monkeypatch, caplog) -> None:
     calls = _record_modes(monkeypatch)
     controller, client, handle = object(), object(), DriveHandle("/dev/sr0")
@@ -601,7 +621,7 @@ async def _spin() -> None:
         await asyncio.sleep(0)
 
 
-async def test_cancelling_outer_while_inner_blocked_cancels_inner_and_returns(monkeypatch) -> None:
+async def test_cancelling_outer_while_inner_blocked_cancels_inner_and_propagates(monkeypatch) -> None:
     discarded: list[bool] = []
 
     async def discard() -> None:
@@ -613,9 +633,26 @@ async def test_cancelling_outer_while_inner_blocked_cancels_inner_and_returns(mo
     await _spin()
     outer.cancel()
     await asyncio.wait([outer], timeout=0.1)
-    # Quirk: awaiting the inner task propagates the cancel into it, so the inner
-    # ends up cancelled and run_source_mode swallows the error and returns normally.
+    # Awaiting the inner task propagates the cancel into it; the shutdown cancel still reaches the caller.
     assert ctl.inner is not None and ctl.inner.cancelled()
+    assert outer.cancelled()
+    assert discarded == [True]
+
+
+async def test_cancel_originating_in_inner_is_swallowed(monkeypatch) -> None:
+    discarded: list[bool] = []
+
+    async def discard() -> None:
+        discarded.append(True)
+
+    monkeypatch.setattr(source_mode.iso_extract, "discard_all", discard)
+    ctl = _BlockedController()
+    outer = asyncio.create_task(source_mode.run_source_mode(ctl, None))  # type: ignore[arg-type]
+    await _spin()
+    assert ctl.inner is not None
+    ctl.inner.cancel()  # the pipeline abandoned on its own, outer was never cancelled
+    await asyncio.wait([outer], timeout=0.1)
+    assert ctl.inner.cancelled()
     assert outer.done() and not outer.cancelled() and outer.exception() is None
     assert discarded == [True]
 
