@@ -465,3 +465,38 @@ async def test_a_settle_check_that_raises_does_not_end_the_run():
     assert not wait.done()
     proc.finish(0)
     assert await asyncio.wait_for(wait, timeout=5) is makemkv_process._Ending.EXITED
+
+
+async def test_a_settle_check_that_raises_alongside_the_exit_reports_the_exit():
+    # The exit and the broken settle check land in the same wait: the wait ends on the exit instead of going round.
+    proc = _LingeringProc([])
+    proc.finish(0)
+    settled: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    settled.set_exception(RuntimeError("settle check broke"))
+
+    ending = await asyncio.wait_for(makemkv_process._wait_for_exit(proc, None, settled), timeout=5)  # type: ignore[arg-type]
+
+    assert ending is makemkv_process._Ending.EXITED
+
+
+@pytest.mark.parametrize(
+    ("exited", "stopped", "expected"),
+    [
+        (True, True, makemkv_process._Ending.EXITED),
+        (True, False, makemkv_process._Ending.EXITED),
+        (False, True, makemkv_process._Ending.STOPPED),
+    ],
+)
+async def test_an_exit_beats_stop_and_stop_beats_settled_when_they_land_together(exited, stopped, expected):
+    proc = _LingeringProc([])
+    if exited:
+        proc.finish(0)
+    stop = asyncio.Event()
+    if stopped:
+        stop.set()
+    settled: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+    settled.set_result(None)
+
+    ending = await asyncio.wait_for(makemkv_process._wait_for_exit(proc, stop, settled), timeout=5)  # type: ignore[arg-type]
+
+    assert ending is expected
