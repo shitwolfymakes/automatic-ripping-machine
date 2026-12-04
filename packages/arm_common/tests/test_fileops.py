@@ -593,6 +593,18 @@ def test_truncate_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert seen[0] == 8 and sum(seen) == 20
 
 
+def test_resume_drops_a_temp_tail_past_the_source_end(tmp_path: Path) -> None:
+    # The source shrank since the temp was written (no `expect` stamp): the temp's stale tail
+    # past the new source end must not survive into the placed file.
+    src = _src(tmp_path)
+    dst = tmp_path / "media" / "o.mkv"
+    dst.parent.mkdir()
+    inprogress_path(dst).write_bytes(src.read_bytes()[:8] + b"STALE-TAIL" * 3)
+    result = copy_file_resumable(src, dst, resume_from=8)
+    assert dst.read_bytes() == src.read_bytes()
+    assert result.size == 20
+
+
 def test_resume_hashes_prefix_from_source_not_temp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     src = _src(tmp_path)
     dst = tmp_path / "media" / "o.mkv"
