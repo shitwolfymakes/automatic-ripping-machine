@@ -167,9 +167,14 @@ async def test_a_task_whose_track_cannot_be_staged_stays_held(caplog: pytest.Log
     db.rows["tracks"] = [Track(id="trk_1", job_id="job_x", kind=TrackKind.VIDEO_TITLE, output_path=None)]
     disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
 
-    assert await disp.spawn_pending(db) == 0
+    with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
+        assert await disp.spawn_pending(db) == 0
+        assert await disp.spawn_pending(db) == 0
+
     assert db.rows["track_stages"] == []
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+    # Held on every pass, logged on the first only.
+    assert caplog.text.count("task_id=txt_1 has no stage row and its track can't be staged; held") == 1
 
 
 async def test_a_held_task_with_a_stage_row_is_not_logged_as_unstaged(caplog: pytest.LogCaptureFixture) -> None:
