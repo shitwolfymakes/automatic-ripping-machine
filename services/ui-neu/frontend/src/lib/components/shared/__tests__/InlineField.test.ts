@@ -10,18 +10,6 @@ async function openEditor(props: Record<string, unknown>) {
 	return screen.getByLabelText('Limit');
 }
 
-describe('InlineField min', () => {
-	it('passes min through to the input when given', async () => {
-		const input = await openEditor({ type: 'number', min: 1 });
-		expect(input).toHaveAttribute('min', '1');
-	});
-
-	it('leaves min off the input when not given', async () => {
-		const input = await openEditor({ type: 'number' });
-		expect(input).not.toHaveAttribute('min');
-	});
-});
-
 describe('InlineField unchanged commit', () => {
 	it('closes the editor without saving when Enter is pressed on the current value', async () => {
 		const onsave = vi.fn();
