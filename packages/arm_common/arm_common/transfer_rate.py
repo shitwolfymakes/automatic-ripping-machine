@@ -1,4 +1,4 @@
-"""Windowed transfer rate and ETA, shared by the stager and the ripper's per-track progress."""
+"""Windowed transfer rate and ETA for the ripper's per-track progress."""
 
 from __future__ import annotations
 
