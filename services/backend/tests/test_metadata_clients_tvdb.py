@@ -300,3 +300,29 @@ async def test_get_authed_non_json_200_is_malformed(http_client):
     with pytest.raises(LookupError) as exc:
         await TVDBClient("k", http_client).search_series("lost")
     assert str(exc.value) == "tvdb malformed response"
+
+
+@respx.mock
+@pytest.mark.parametrize("token", ["", None, 123])
+async def test_login_without_a_usable_token_is_a_lookup_error(http_client, token):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json={"data": {"token": token}}))
+    with pytest.raises(LookupError, match="returned no token"):
+        await TVDBClient("key", http_client).search_series("lost")
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [{"data": {"name": "Lost"}}, ["not", "a", "dict"]])
+async def test_search_candidates_non_list_data_is_malformed(http_client, body):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/search").mock(return_value=httpx.Response(200, json=body))
+    with pytest.raises(LookupError, match="malformed response"):
+        await TVDBClient("key", http_client).search_candidates("lost")
+
+
+@respx.mock
+@pytest.mark.parametrize("body", [{"data": {"series": {"name": "Lost"}}}, "not a dict"])
+async def test_lookup_by_imdb_id_non_list_data_is_malformed(http_client, body):
+    respx.post(f"{_BASE}/login").mock(return_value=httpx.Response(200, json=_LOGIN))
+    respx.get(f"{_BASE}/search/remoteid/tt1").mock(return_value=httpx.Response(200, json=body))
+    with pytest.raises(LookupError, match="malformed response"):
+        await TVDBClient("key", http_client).lookup_by_imdb_id("tt1")

@@ -119,10 +119,11 @@ jobs:
       # pytest-xdist runs the suite on every runner core (-n auto), and
       # pytest-cov measures each worker and combines the data into .coverage
       # (--cov takes its source and branch settings from pyproject.toml).
-      # Measure coverage but do not gate yet (no fail_under in pyproject) —
-      # the threshold is ratcheted up as the e2e suite fills the gaps.
+      # The report prints the full figure (branches included); the gate
+      # fails on any missed statement only, as the pre-push hook does.
       - run: uv run pytest -v -n auto --cov --cov-report=
       - run: uv run coverage report
+      - run: devtools/check-statement-coverage.sh
 
   check-ui-neu:
     name: lint (ui-neu — svelte-check)

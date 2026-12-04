@@ -166,3 +166,17 @@ async def test_show_details_missing_name_is_a_lookup_error(http_client):
     respx.get(f"{_BASE}/shows/9").mock(return_value=httpx.Response(200, json={"id": 9}))
     with pytest.raises(LookupError):
         await TVMazeClient(http_client).show_details("9")
+
+
+@respx.mock
+async def test_search_show_nameless_hit_is_a_lookup_error(http_client):
+    respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, json={"id": 9}))
+    with pytest.raises(LookupError, match="hit missing name"):
+        await TVMazeClient(http_client).search_show("lost")
+
+
+@respx.mock
+async def test_lookup_by_imdb_id_nameless_show_is_a_lookup_error(http_client):
+    respx.get(f"{_BASE}/lookup/shows").mock(return_value=httpx.Response(200, json={"id": 9}))
+    with pytest.raises(LookupError, match="lookup missing name"):
+        await TVMazeClient(http_client).lookup_by_imdb_id("tt1")
