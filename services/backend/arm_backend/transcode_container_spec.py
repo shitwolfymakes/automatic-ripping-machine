@@ -18,6 +18,12 @@ from arm_common.enums import GpuVendor
 logger = logging.getLogger(__name__)
 
 
+def task_container_name(task_id: str) -> str:
+    """The container name (and hostname) of `task_id`'s transcoder: the last 12
+    chars of the ULID, short enough for `docker ps` and unique per task."""
+    return f"arm-transcode-{task_id[-12:]}"
+
+
 def container_identity_env(settings: Settings, gpu_vendor: GpuVendor | None) -> dict[str, str]:
     env: dict[str, str] = {}
     # The transcoder writes the same raw/logs/media dirs as every other
@@ -120,7 +126,7 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
         "ARM_LOG_LEVEL": settings.ARM_LOG_LEVEL,
         # Per-task log filename so parallel transcoders don't
         # clobber a shared `/logs/arm-transcode.log` rotation.
-        "ARM_SERVICE_NAME": f"arm-transcode-{task.id[-12:]}",
+        "ARM_SERVICE_NAME": task_container_name(task.id),
     }
 
 
