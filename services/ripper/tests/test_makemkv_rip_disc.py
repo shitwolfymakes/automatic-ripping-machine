@@ -293,6 +293,29 @@ async def test_rip_disc_falls_back_to_disc_progress_when_no_per_title_prgt(monke
 
 
 @pytest.mark.asyncio
+async def test_rip_disc_reports_each_prgv_title_fraction_before_its_disc_fraction(monkeypatch, tmp_path):
+    """`on_title_progress` gets PRGV's `current/max` and `on_disc_progress` its `total/max`, title first."""
+    _stub_subprocess(monkeypatch, ['PRGT:5024,0,"Saving all titles to MKV files"', "PRGV:2500,5000,10000"])
+    (tmp_path / "Disc_t00.mkv").write_bytes(b"x" * 64)
+    seen: list[tuple[str, float]] = []
+
+    def on_title_progress(_title_idx: int | None, frac: float) -> None:
+        seen.append(("title", frac))
+
+    async def on_disc_progress(frac: float) -> None:
+        seen.append(("disc", frac))
+
+    await rip_disc(
+        device_path="/dev/sr0",
+        output_dir=tmp_path,
+        eligible_source_indexes=[0],
+        on_title_progress=on_title_progress,
+        on_disc_progress=on_disc_progress,
+    )
+    assert seen == [("title", 0.25), ("disc", 0.5)]
+
+
+@pytest.mark.asyncio
 async def test_rip_disc_pre_save_phase_prgv_is_silently_dropped(monkeypatch, tmp_path):
     """Pre-rip PRGV lines (analyse / decrypt / BD+ phases) have a
     `total/max` channel that climbs to 70-80% within those phases,
