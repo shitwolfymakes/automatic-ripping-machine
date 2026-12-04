@@ -5234,8 +5234,8 @@
               "anyOf": [
                 {
                   "type": "string",
-                  "description": "IMDb title id: 'tt' followed by 7 or 8 digits, e.g. tt0111161",
-                  "pattern": "^tt\\d{7,8}$"
+                  "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161",
+                  "pattern": "^tt\\d{7,}$"
                 },
                 {
                   "type": "null"
@@ -11444,8 +11444,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^tt\\d{7,8}$",
-                "description": "IMDb title id: 'tt' followed by 7 or 8 digits, e.g. tt0111161"
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
               },
               {
                 "type": "null"
@@ -18472,8 +18472,8 @@
             "anyOf": [
               {
                 "type": "string",
-                "pattern": "^tt\\d{7,8}$",
-                "description": "IMDb title id: 'tt' followed by 7 or 8 digits, e.g. tt0111161"
+                "pattern": "^tt\\d{7,}$",
+                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
               },
               {
                 "type": "null"

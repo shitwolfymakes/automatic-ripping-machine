@@ -16,11 +16,11 @@ from typing import Annotated
 
 from pydantic import AfterValidator, BeforeValidator, Field
 
-_IMDB = re.compile(r"tt\d{7,8}")
+_IMDB = re.compile(r"tt\d{7,}")
 _NUMERIC = re.compile(r"[1-9]\d{0,9}")
 _MBID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
-IMDB_FORMAT = "'tt' followed by 7 or 8 digits, e.g. tt0111161"
+IMDB_FORMAT = "'tt' followed by 7 or more digits, e.g. tt0111161"
 NUMERIC_FORMAT = "a positive whole number, e.g. 1399"
 MBID_FORMAT = "a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11"
 
@@ -46,7 +46,7 @@ ImdbId = Annotated[
     str,
     BeforeValidator(_lower),
     AfterValidator(_matching(_IMDB, IMDB_FORMAT)),
-    Field(description=f"IMDb title id: {IMDB_FORMAT}", json_schema_extra={"pattern": "^tt\\d{7,8}$"}),
+    Field(description=f"IMDb title id: {IMDB_FORMAT}", json_schema_extra={"pattern": "^tt\\d{7,}$"}),
 ]
 
 # TMDb, TVDB, TVmaze and AniDB all number their titles with positive integers.

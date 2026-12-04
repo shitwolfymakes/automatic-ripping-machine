@@ -14,8 +14,9 @@ def test_input_ids_are_trimmed_and_lowercased_where_case_does_not_matter() -> No
     assert ids.musicbrainz_release == _MBID
 
 
-def test_eight_digit_imdb_ids_and_missing_ids_pass() -> None:
+def test_longer_imdb_ids_and_missing_ids_pass() -> None:
     assert ExternalIdsInput(imdb="tt10872600").imdb == "tt10872600"
+    assert ExternalIdsInput(imdb="tt123456789").imdb == "tt123456789"
     assert ExternalIdsInput() == ExternalIdsInput(imdb=None, tmdb=None)
 
 
@@ -23,7 +24,7 @@ def test_eight_digit_imdb_ids_and_missing_ids_pass() -> None:
     ("field", "bad"),
     [
         ("imdb", "tt012345"),
-        ("imdb", "tt012345678"),
+        ("imdb", "tt0123456a"),
         ("imdb", "nm0000123"),
         ("tmdb", "01"),
         ("tmdb", "12345678901"),
@@ -48,3 +49,12 @@ def test_a_non_string_id_is_a_type_error(field: str) -> None:
 
 def test_stored_and_provider_ids_are_not_format_checked() -> None:
     assert ExternalIds(imdb="legacy", tmdb="x").imdb == "legacy"
+
+
+def test_well_formed_leaves_out_only_the_malformed_ids() -> None:
+    stored = ExternalIds(imdb="legacy", tmdb="1726", tvdb=None, tmdb_kind="movie")
+    ids, dropped = ExternalIdsInput.well_formed(stored)
+    assert dropped == ["imdb"]
+    assert (ids.imdb, ids.tmdb, ids.tvdb, ids.tmdb_kind) == (None, "1726", None, "movie")
+    # An explicit null stays explicit (it clears); a dropped id is simply unsent.
+    assert ids.model_fields_set == {"tmdb", "tvdb", "tmdb_kind"}

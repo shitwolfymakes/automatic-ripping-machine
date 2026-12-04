@@ -6,6 +6,7 @@ collision paths are covered by test_jobs_delete.py / test_apply_session.py.
 
 from __future__ import annotations
 
+import logging
 import secrets
 from datetime import datetime, timezone
 from typing import Any
@@ -2368,6 +2369,33 @@ def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False
     assert any(e["event_type"] == "identify.resolved" for e in hub.events)
+
+
+def test_accept_leaves_out_a_malformed_suggestion_id_and_still_resolves(
+    signing_key: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    db = FakeSession()
+    job = _suggested_job()
+    suggestion = job.metadata_json["identity_suggestion"]
+    suggestion["payload"] = {**suggestion["payload"], "imdb_id": "imdb-0371746"}
+    db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
+    runner = _StageRunner()
+    app, token = _make_app(signing_key, db)
+    app.state.episode_stage = runner
+    with caplog.at_level(logging.WARNING, logger="arm_backend.routers.jobs"), TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()["job"]
+    # The rest of the request is built and validated as usual.
+    assert (body["title"], body["year"], body["media_type"], body["status"]) == (
+        "Iron Man",
+        2008,
+        "movie",
+        "identified",
+    )
+    assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "1726"
+    assert f"accept job_id={job.id}: malformed suggestion ids left out: imdb" in caplog.text
 
 
 def test_accept_with_the_review_gate_on_keeps_the_hold_and_starts_the_countdown(signing_key: bytes) -> None:

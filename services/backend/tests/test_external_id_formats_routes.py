@@ -45,9 +45,9 @@ def _resolve(signing_key: bytes, ids: dict[str, str | None]) -> tuple[httpx.Resp
 @pytest.mark.parametrize(
     ("field", "bad", "expected"),
     [
-        ("imdb", "0071003", "'tt' followed by 7 or 8 digits"),
-        ("imdb", "tt123", "'tt' followed by 7 or 8 digits"),
-        ("imdb", "tt0071003/", "'tt' followed by 7 or 8 digits"),
+        ("imdb", "0071003", "'tt' followed by 7 or more digits"),
+        ("imdb", "tt123", "'tt' followed by 7 or more digits"),
+        ("imdb", "tt0071003/", "'tt' followed by 7 or more digits"),
         ("tmdb", "abc", "a positive whole number"),
         ("tmdb", "0", "a positive whole number"),
         ("tvdb", "-5", "a positive whole number"),
@@ -93,7 +93,7 @@ def test_track_edit_rejects_a_malformed_imdb_id(signing_key: bytes) -> None:
     assert r.status_code == 422, r.text
     loc, msg = _error(r)
     assert loc == ["body", "tracks", 0, "imdb_id"]
-    assert "'tt' followed by 7 or 8 digits" in msg
+    assert "'tt' followed by 7 or more digits" in msg
 
 
 # --- GET /api/metadata/lookup ------------------------------------------------
@@ -110,7 +110,7 @@ def test_lookup_rejects_a_malformed_imdb_id_without_calling_omdb(signing_key: by
     assert r.status_code == 422, r.text
     loc, msg = _error(r)
     assert loc == ["query", "imdb_id"]
-    assert "'tt' followed by 7 or 8 digits" in msg
+    assert "'tt' followed by 7 or more digits" in msg
     assert route.call_count == 0
 
 
@@ -156,7 +156,7 @@ def test_music_release_rejects_a_malformed_mbid_without_calling_musicbrainz(sign
         ("tmdb", "movie", "tt0133093", "a positive whole number"),
         ("tvmaze", "tv", "007", "a positive whole number"),
         ("tvdb", "tv", "series-81189", "a positive whole number"),
-        ("omdb", "movie", "603", "'tt' followed by 7 or 8 digits"),
+        ("omdb", "movie", "603", "'tt' followed by 7 or more digits"),
     ],
 )
 def test_details_rejects_an_id_in_the_wrong_format_for_its_provider(

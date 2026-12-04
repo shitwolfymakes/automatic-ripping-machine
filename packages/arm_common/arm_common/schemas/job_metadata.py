@@ -65,6 +65,23 @@ class ExternalIdsInput(ExternalIds):
     anidb: NumericId | None = None
     musicbrainz_release: MusicBrainzId | None = None
 
+    @classmethod
+    def well_formed(cls, ids: ExternalIds) -> tuple["ExternalIdsInput", list[str]]:
+        """`ids` without the ids that fail their format, and the names of the
+        fields left out. For ids a provider returned, which must not fail a
+        request built from them over one odd value. Fields `ids` set, nulls
+        included, stay set."""
+        kept: dict[str, Any] = {}
+        dropped: list[str] = []
+        for name, value in ids.model_dump(exclude_unset=True).items():
+            try:
+                cls.model_validate({name: value})
+            except ValidationError:
+                dropped.append(name)
+            else:
+                kept[name] = value
+        return cls.model_validate(kept), dropped
+
 
 class IdentityFacts(BaseModel):
     """What a person uses to tell titles apart: run, plot, rating, people.
