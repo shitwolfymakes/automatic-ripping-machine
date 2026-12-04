@@ -713,6 +713,25 @@ def test_place_by_link_move_removes_source(tmp_path: Path) -> None:
     assert not src.exists() and dst.read_bytes() == b"0123456789abcdefghij"
 
 
+def test_place_by_link_move_keeps_the_placed_file_when_the_source_unlink_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    src = _src(tmp_path)
+    dst = tmp_path / "media" / "o.mkv"
+    real_unlink = Path.unlink
+
+    def _unlink(self: Path, *args: object, **kwargs: object) -> None:
+        if self == src:
+            raise PermissionError(13, "Permission denied")
+        real_unlink(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "unlink", _unlink)
+    with caplog.at_level("WARNING", logger="arm_common.fileops"):
+        result = place_by_link(src, dst, keep_source=False)
+    assert result.linked and dst.read_bytes() == b"0123456789abcdefghij" and src.exists()
+    assert "source unlink failed after placing" in caplog.text and "will leave source in /raw" in caplog.text
+
+
 def test_place_by_link_replaces_a_stale_temp(tmp_path: Path) -> None:
     src = _src(tmp_path)
     dst = tmp_path / "media" / "o.mkv"
@@ -928,7 +947,7 @@ def test_transcode_none_post_copy_unlink_failure_keeps_source(
     with caplog.at_level("WARNING", logger="arm_common.fileops"):
         result = transcode_none(src, dst)
     assert result.size == 20 and dst.read_bytes() == src.read_bytes()
-    assert "post-copy unlink failed" in caplog.text and "will leave source in /raw" in caplog.text
+    assert "source unlink failed after placing" in caplog.text and "will leave source in /raw" in caplog.text
 
 
 def test_transcode_none_copy_fsyncs_before_rename(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -938,7 +957,7 @@ def test_transcode_none_copy_fsyncs_before_rename(tmp_path: Path, monkeypatch: p
     ops = _record_durability_ops(monkeypatch)
     transcode_none(src, dst)
     inprogress = "title.iso" + INPROGRESS_SUFFIX
-    assert ops == [("fsync", inprogress), ("replace", inprogress), ("fsync", "media")]
+    assert ops == [("fsync", inprogress), ("replace", inprogress), ("fsync", "media"), ("fsync", "raw")]
 
 
 def test_same_device_hint_is_silent_when_a_path_cannot_be_statted(
