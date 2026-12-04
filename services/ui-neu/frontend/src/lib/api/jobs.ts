@@ -327,13 +327,13 @@ export function fetchNamingVariables(): Promise<NamingVariablesResponse> {
 	return apiFetch<NamingVariablesResponse>('/api/naming/variables');
 }
 
-// on_previously_ripped: rip a ripped job's disc again. Starts a held copy of
-// the disc if one is waiting, otherwise lets the next insert through once.
 // Re-queue a failed staging copy with a fresh attempt budget.
 export function retryTrackStage(jobId: string, trackId: string): Promise<TrackStageView> {
 	return post<TrackStageView>(`/api/jobs/${jobId}/tracks/${trackId}/stage/retry`);
 }
 
+// on_previously_ripped: rip a ripped job's disc again. Starts a held copy of
+// the disc if one is waiting, otherwise lets the next insert through once.
 export function ripAgain(id: string): Promise<RipAgainResponse> {
 	return apiFetch<RipAgainResponse>(`/api/jobs/${id}/rip-again`, { method: 'POST' });
 }
