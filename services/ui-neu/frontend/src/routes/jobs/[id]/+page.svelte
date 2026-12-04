@@ -299,6 +299,7 @@
 					previewByTrack={jobDetail.previewByTrack}
 					onexcludedchange={jobDetail.setExcluded}
 					excludeError={jobDetail.excludeError}
+					unrouted={jobDetail.previewUnrouted}
 					ontitleapplied={() => jobDetail.load()}
 					musicTracks={jobDetail.musicTracks}
 					canEditSongs={$isAdmin && jobDetail.canResolve}

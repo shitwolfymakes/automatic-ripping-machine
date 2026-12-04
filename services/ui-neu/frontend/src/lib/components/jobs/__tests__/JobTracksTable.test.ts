@@ -37,6 +37,7 @@ interface Overrides {
 	tracksAreSeries?: boolean;
 	previews?: NamingPreviewItem[];
 	excludeError?: { trackId: string; message: string } | null;
+	unrouted?: boolean;
 }
 
 function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
@@ -47,6 +48,7 @@ function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 		previewByTrack: new Map((overrides.previews ?? []).map((p) => [p.track_id, p])),
 		onexcludedchange,
 		excludeError: overrides.excludeError,
+		unrouted: overrides.unrouted,
 		ontitleapplied,
 		onstageretried
 	});
@@ -76,6 +78,18 @@ describe('JobTracksTable', () => {
 	it('titles the table with the track count', () => {
 		renderTable(series());
 		expect(screen.getByText('Tracks (3)')).toBeInTheDocument();
+	});
+
+	it('notes, as information and not an error, that no session is routed', () => {
+		renderTable(series(), { unrouted: true });
+		const note = screen.getByText('No session is routed to this job yet, so its tracks have no file names.');
+		expect(note).toHaveClass('alert', 'alert-info');
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it('shows no routing note by default', () => {
+		renderTable(series());
+		expect(screen.queryByText(/No session is routed/)).not.toBeInTheDocument();
 	});
 
 	it('has the Episode column only for a series', () => {

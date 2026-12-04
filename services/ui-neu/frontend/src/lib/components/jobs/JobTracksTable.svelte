@@ -11,6 +11,8 @@
 		onexcludedchange: (trackId: string, excluded: boolean) => void | Promise<void>;
 		/** The last include toggle that failed, shown on its track's row. */
 		excludeError?: { trackId: string; message: string } | null;
+		/** No session is routed to the job yet, so no track has a file name. */
+		unrouted?: boolean;
 		ontitleapplied: () => void;
 		musicTracks?: MusicTrackRow[];
 		canEditSongs?: boolean;
@@ -25,6 +27,7 @@
 		previewByTrack,
 		onexcludedchange,
 		excludeError = null,
+		unrouted = false,
 		ontitleapplied,
 		musicTracks = [],
 		canEditSongs = false,
@@ -46,6 +49,9 @@
 			Tracks ({tracks.length})
 		</h2>
 	</div>
+	{#if unrouted}
+		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
+	{/if}
 	<div class="overflow-x-auto job-detail-table-scroll">
 		<table class="table responsive-table">
 			<thead>

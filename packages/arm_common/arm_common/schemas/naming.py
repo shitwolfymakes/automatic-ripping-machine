@@ -22,6 +22,8 @@ class NamingPreviewItem(BaseModel):
 
 
 class JobNamingPreviewResponse(BaseModel):
+    # False when no session is routed to the job yet: then there are no paths.
+    routed: bool
     job_output_dir: str
     job_output_name: str
     items: list[NamingPreviewItem]
