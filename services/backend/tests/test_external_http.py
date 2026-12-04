@@ -23,8 +23,10 @@ from arm_backend.external_http import (
     ServicePolicy,
     admission,
     call_deadline,
+    capped_by_caller,
     next_skip,
     time_left,
+    wait_estimate,
 )
 
 URL = "https://example.test/x"
@@ -41,6 +43,24 @@ class Clock:
     async def sleep(self, s: float) -> None:
         self.slept.append(s)
         self.t += s
+
+
+class TickingClock(Clock):
+    """Like a real monotonic clock: every read is a little later than the last."""
+
+    def now(self) -> float:
+        self.t += 0.001
+        return self.t
+
+
+def hang(c: Clock):
+    """A send that hangs for its whole timeout window, then times out."""
+
+    def side_effect(request):
+        c.t += request.extensions["timeout"]["read"]
+        raise httpx.ReadTimeout("slow")
+
+    return side_effect
 
 
 @pytest.fixture
@@ -613,8 +633,9 @@ async def test_deadline_spent_during_rate_limit_wait_records_no_outcome(http_cli
 
 @respx.mock
 async def test_timeout_capped_by_the_deadline_records_no_outcome(http_client) -> None:
-    route = respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
-    c = Clock()
+    route = respx.get(URL)
+    c = TickingClock()
+    route.mock(side_effect=hang(c))
     s = quiet(http_client, c)
     s._streak = 2
     with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
@@ -625,12 +646,84 @@ async def test_timeout_capped_by_the_deadline_records_no_outcome(http_client) ->
 
 @respx.mock
 async def test_full_window_timeout_counts_toward_the_streak(http_client) -> None:
-    respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
-    s = quiet(http_client, Clock())
+    # The clock moves between working out the deadline and the send, so the
+    # send's window is a hair under timeout_s: still the provider's timeout.
+    route = respx.get(URL)
+    c = TickingClock()
+    route.mock(side_effect=hang(c))
+    s = quiet(http_client, c)
     s._streak = 1
-    with pytest.raises(LookupTimeout):
+    with pytest.raises(LookupTimeout, match="svc timeout"):
+        await s.get_json(URL)
+    assert route.calls.last.request.extensions["timeout"]["read"] < 8.0
+    assert s._streak == 2
+
+
+@respx.mock
+async def test_full_window_timeout_inside_a_generous_deadline_counts(http_client) -> None:
+    route = respx.get(URL)
+    c = TickingClock()
+    route.mock(side_effect=hang(c))
+    s = quiet(http_client, c)
+    s._streak = 1
+    with call_deadline(25.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
         await s.get_json(URL)
     assert s._streak == 2
+
+
+@respx.mock
+async def test_three_hung_calls_start_a_skip(http_client) -> None:
+    route = respx.get(URL)
+    c = TickingClock()
+    route.mock(side_effect=hang(c))
+    s = quiet(http_client, c)
+    for _ in range(BACKOFF_AFTER):
+        with pytest.raises(LookupTimeout):
+            await s.get_json(URL)
+    assert s.backing_off()
+    with pytest.raises(LookupBackingOff):
+        await s.get_json(URL)
+    assert route.call_count == BACKOFF_AFTER
+
+
+@respx.mock
+async def test_timeout_after_a_provider_fault_counts_even_when_capped(http_client) -> None:
+    route = respx.get(URL)
+    c = TickingClock()
+    timed_out = hang(c)
+    route.mock(side_effect=[httpx.Response(503), timed_out])
+    s = quiet(http_client, c)
+    s._streak = 1
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="svc timeout"):
+        await s.get_json(URL)
+    assert route.call_count == 2
+    assert s._streak == 2
+
+
+@respx.mock
+async def test_budget_spent_after_a_transport_error_counts(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=[httpx.ConnectError("refused"), httpx.Response(200, json=1)])
+    c = Clock()
+    s = make(http_client, c, min_interval_s=5.0)
+    s._streak = 1
+    with call_deadline(3.0, c.now), pytest.raises(LookupTimeout, match="no time left"):
+        await s.get_json(URL)  # the 0.5 s pause fits; the 5 s spacing wait then spends the budget
+    assert route.call_count == 1
+    assert s._streak == 2
+
+
+@pytest.mark.parametrize(
+    ("enclosing_left", "capped"),
+    [
+        (None, False),
+        (25.0, False),
+        (8.0 - MIN_ATTEMPT_S, False),
+        (8.0 - MIN_ATTEMPT_S - 0.001, True),
+        (3.0, True),
+    ],
+)
+def test_capped_by_caller(enclosing_left, capped) -> None:
+    assert capped_by_caller(enclosing_left, 8.0) is capped
 
 
 @respx.mock
@@ -800,7 +893,9 @@ async def test_only_one_probe_when_several_callers_arrive(http_client) -> None:
     for _ in range(2):
         with pytest.raises(LookupBackingOff) as exc:
             await s.get_json(URL)
-        assert exc.value.retry_in == 5.0  # outcome unknown: the skip a failed probe would start from
+        assert exc.value.retry_in == 5.0  # outcome unknown: the current skip
+        assert s.backing_off()
+        assert s.retry_in() == 5.0
     release.set()
     with pytest.raises(LookupError, match="status=503"):
         await probe
@@ -903,6 +998,20 @@ async def test_backoff_logging(http_client, caplog) -> None:
     infos = [r.getMessage() for r in caplog.records if r.levelno == logging.INFO and "recovered" in r.getMessage()]
     assert len(infos) == 1 and infos[0].startswith("provider=svc recovered after ")
     assert "recovered after 15 s" in infos[0]
+
+
+@pytest.mark.parametrize(
+    ("skip_until", "skip_s", "probing", "now", "wait"),
+    [
+        (None, 0.0, False, 10.0, 0.0),
+        (20.0, 5.0, False, 12.0, 8.0),
+        (20.0, 5.0, True, 12.0, 8.0),
+        (20.0, 5.0, False, 20.0, 0.0),
+        (20.0, 5.0, True, 25.0, 5.0),
+    ],
+)
+def test_wait_estimate(skip_until, skip_s, probing, now, wait) -> None:
+    assert wait_estimate(skip_until, skip_s, probing, now) == wait
 
 
 def test_next_skip_doubles_to_the_ceiling() -> None:

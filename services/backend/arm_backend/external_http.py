@@ -48,7 +48,11 @@ class LookupTimeout(LookupError):
 
 class _BudgetSpent(LookupTimeout):
     """The caller's deadline ran out before or during a send. Raised as a
-    `LookupTimeout`, but it records no outcome: the provider is not at fault."""
+    `LookupTimeout`. It records no outcome (the provider is not at fault)
+    unless an earlier send of the same call hit a provider fault
+    (`after_fault`)."""
+
+    after_fault = False
 
 
 class LookupMiss(LookupError):
@@ -98,6 +102,25 @@ def next_skip(current_skip_s: float | None) -> float:
     return min(current_skip_s * 2, BACKOFF_MAX_S)
 
 
+def capped_by_caller(enclosing_left: float | None, timeout_s: float) -> bool:
+    """Whether a send timeout was the caller's doing: an enclosing
+    `call_deadline` left less than a full attempt window at the send. A timeout
+    with the full window (or outside any `call_deadline`) is the provider's."""
+    return enclosing_left is not None and enclosing_left < timeout_s - MIN_ATTEMPT_S
+
+
+def wait_estimate(skip_until: float | None, skip_s: float, probing: bool, now: float) -> float:
+    """Seconds a caller should wait before trying again; 0.0 when a call would
+    go out now. While the probe is out its outcome is unknown, so the estimate
+    is the current skip."""
+    if skip_until is None:
+        return 0.0
+    left = skip_until - now
+    if left > 0:
+        return left
+    return skip_s if probing else 0.0
+
+
 def admission(skip_until: float | None, probing: bool, now: float) -> str:
     """Whether a call may go out: "send" (healthy), "probe" (the skip is over,
     this call is the single probe) or "refuse" (still skipping, or the probe
@@ -141,12 +164,12 @@ class ExternalHttp:
         self._probing = False
 
     def retry_in(self) -> float:
-        """Seconds until the next probe; 0.0 when not backing off. No side effects."""
-        if self._skip_until is None:
-            return 0.0
-        return max(0.0, self._skip_until - self._clock())
+        """Seconds until a call would go out again; 0.0 when one would go out
+        now. No side effects."""
+        return wait_estimate(self._skip_until, self._skip_s, self._probing, self._clock())
 
     def backing_off(self) -> bool:
+        """True whenever a call would be refused: skipping, or the probe is out."""
         return self.retry_in() > 0
 
     def backing_off_detail(self) -> str:
@@ -192,8 +215,11 @@ class ExternalHttp:
         except LookupMiss:
             self._record_healthy()
             raise
-        except _BudgetSpent:
-            # The caller's deadline ran out, not the provider's fault: no outcome.
+        except _BudgetSpent as e:
+            # The caller's deadline ran out: no outcome, unless the provider
+            # had already failed a send of this call.
+            if e.after_fault:
+                self._record_failure(probe)
             raise
         except LookupError:
             self._record_failure(probe)
@@ -209,8 +235,7 @@ class ExternalHttp:
         """Raise `LookupBackingOff` for a refused call; True when this call is the probe."""
         verdict = admission(self._skip_until, self._probing, self._clock())
         if verdict == "refuse":
-            # While the probe is out its outcome is unknown: hint the next skip.
-            wait = self.retry_in() or self._skip_s
+            wait = self.retry_in()
             logger.debug("provider=%s call refused next_probe_in=%.1f", self._policy.name, wait)
             raise LookupBackingOff(_backing_off_message(self._policy.name, wait), retry_in=wait)
         if verdict == "probe":
@@ -241,10 +266,12 @@ class ExternalHttp:
         attempt = 0
         while True:
             attempt += 1
-            self._time_left_or_raise(deadline)
-            await self._wait_for_rate_limit()
-            left = self._time_left_or_raise(deadline)
-            response, failure = await self._send_once(method, url, timeout=min(self._policy.timeout_s, left), **kwargs)
+            try:
+                response, failure = await self._attempt(method, url, deadline, **kwargs)
+            except _BudgetSpent as e:
+                # Only a retryable provider fault leads to a second attempt.
+                e.after_fault = attempt > 1
+                raise
             if failure is None:
                 return self._parse_response(response)
             if attempt == max_sends:
@@ -262,12 +289,22 @@ class ExternalHttp:
             )
             await self._sleep(pause)
 
+    async def _attempt(
+        self, method: str, url: str, deadline: float, **kwargs: Any
+    ) -> tuple[httpx.Response | None, LookupError | None]:
+        self._time_left_or_raise(deadline)
+        await self._wait_for_rate_limit()
+        left = self._time_left_or_raise(deadline)
+        capped = capped_by_caller(time_left(self._clock), self._policy.timeout_s)
+        return await self._send_once(method, url, timeout=min(self._policy.timeout_s, left), capped=capped, **kwargs)
+
     async def _send_once(
         self,
         method: str,
         url: str,
         *,
         timeout: float,
+        capped: bool,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
@@ -275,7 +312,8 @@ class ExternalHttp:
     ) -> tuple[httpx.Response | None, LookupError | None]:
         """One send. Returns (response, None) when the response is final,
         (response or None, failure) when the failure is retryable; a timeout
-        raises (never retried)."""
+        raises (never retried). `capped`: the caller's deadline cut this
+        send's window short, so a timeout is not the provider's fault."""
         name = self._policy.name
         try:
             response = await self._http.request(
@@ -288,7 +326,7 @@ class ExternalHttp:
                 timeout=timeout,
             )
         except httpx.TimeoutException as e:
-            if timeout < self._policy.timeout_s:
+            if capped:
                 raise _BudgetSpent(f"{name} timeout") from e
             raise LookupTimeout(f"{name} timeout") from e
         except httpx.TransportError as e:
