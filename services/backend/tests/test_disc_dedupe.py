@@ -6,7 +6,12 @@ import pytest
 from arm_common.enums import JobStatus
 from arm_common.models.disc_fingerprint import DiscFingerprint
 from arm_common.models.job import Job
-from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
+from arm_backend.disc_dedupe import (
+    find_previous_rips,
+    find_reusable_job_for_disc,
+    stored_musicbrainz_disc_id,
+    waiting_job_with_disc_id,
+)
 
 from tests._fakes import FakeSession
 
@@ -179,3 +184,82 @@ async def test_same_source_still_matches_fingerprints_when_the_scan_has_them():
     miss = await find_reusable_job_for_disc(db, drive_id="drv_iso", fingerprints=[("crc64", "zzz")], same_source=True)
     assert hit is not None and hit.job.id == "job_a"
     assert miss is None  # a fingerprint that does not match is a different disc
+
+
+_DISC_ID = "Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-"
+
+
+def _cd_job(job_id: str, *, drive_id: str = "drv_1", status: JobStatus, disc_id: str = _DISC_ID) -> Job:
+    job = _job(job_id, drive_id=drive_id, status=status)
+    job.metadata_json = {"scan_result": {"disc_type": "cd", "musicbrainz_disc_id": disc_id}}
+    return job
+
+
+@pytest.mark.parametrize(
+    ("meta", "expected"),
+    [
+        ({"scan_result": {"musicbrainz_disc_id": _DISC_ID}}, _DISC_ID),
+        ({"scan_result": {"musicbrainz_disc_id": None}}, ""),
+        ({"scan_result": None}, ""),
+        ({}, ""),
+        (None, ""),
+    ],
+)
+def test_stored_musicbrainz_disc_id_reads_the_stored_scan(meta, expected):
+    job = _job("job_a", drive_id="drv_1", status=JobStatus.AWAITING_REVIEW)
+    job.metadata_json = meta
+    assert stored_musicbrainz_disc_id(job) == expected
+
+
+def test_waiting_job_with_disc_id_picks_the_pre_rip_job_holding_that_disc():
+    ripping = _cd_job("job_ripping", status=JobStatus.RIPPING)
+    other = _cd_job("job_other", status=JobStatus.AWAITING_REVIEW, disc_id="another-disc")
+    held = _cd_job("job_held", status=JobStatus.AWAITING_USER_ID)
+    assert waiting_job_with_disc_id([ripping, other, held], _DISC_ID) is held
+    assert waiting_job_with_disc_id([ripping, other], _DISC_ID) is None
+
+
+def test_waiting_job_with_disc_id_matches_nothing_for_an_empty_id():
+    no_id = _cd_job("job_held", status=JobStatus.AWAITING_REVIEW, disc_id="")
+    assert waiting_job_with_disc_id([no_id], "") is None
+
+
+@pytest.mark.asyncio
+async def test_a_scan_without_fingerprints_reuses_the_waiting_job_with_its_disc_id():
+    db = FakeSession()
+    db.rows["jobs"] = [
+        _cd_job("job_elsewhere", drive_id="drv_2", status=JobStatus.AWAITING_REVIEW),
+        _cd_job("job_held", status=JobStatus.AWAITING_REVIEW),
+    ]
+    decision = await find_reusable_job_for_disc(db, drive_id="drv_1", fingerprints=[], musicbrainz_disc_id=_DISC_ID)
+    assert decision is not None
+    assert decision.action == "reuse"
+    assert decision.job.id == "job_held"
+
+
+@pytest.mark.asyncio
+async def test_a_disc_id_matches_no_ripping_job_and_no_other_disc():
+    db = FakeSession()
+    db.rows["jobs"] = [
+        _cd_job("job_ripping", status=JobStatus.RIPPING),
+        _cd_job("job_other", status=JobStatus.AWAITING_REVIEW, disc_id="another-disc"),
+    ]
+    assert await find_reusable_job_for_disc(db, drive_id="drv_1", fingerprints=[], musicbrainz_disc_id=_DISC_ID) is None
+
+
+@pytest.mark.asyncio
+async def test_a_disc_id_on_an_empty_drive_matches_nothing():
+    db = FakeSession()
+    db.rows["jobs"] = [_cd_job("job_elsewhere", drive_id="drv_2", status=JobStatus.AWAITING_REVIEW)]
+    assert await find_reusable_job_for_disc(db, drive_id="drv_1", fingerprints=[], musicbrainz_disc_id=_DISC_ID) is None
+
+
+@pytest.mark.asyncio
+async def test_a_scan_with_fingerprints_ignores_the_disc_id():
+    db = FakeSession()
+    db.rows["jobs"] = [_cd_job("job_held", status=JobStatus.AWAITING_REVIEW)]
+    db.rows["disc_fingerprints"] = [_fp("job_held", "crc64", "abc")]
+    decision = await find_reusable_job_for_disc(
+        db, drive_id="drv_1", fingerprints=[("crc64", "xyz")], musicbrainz_disc_id=_DISC_ID
+    )
+    assert decision is None
