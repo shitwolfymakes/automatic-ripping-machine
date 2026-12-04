@@ -920,3 +920,11 @@ def test_next_skip_doubles_to_the_ceiling() -> None:
 )
 def test_admission(skip_until, probing, now, verdict) -> None:
     assert admission(skip_until, probing, now) == verdict
+
+
+def test_build_service_http_one_handler_per_service() -> None:
+    from arm_backend.external_http import SERVICE_POLICIES, build_service_http
+
+    services = build_service_http(httpx.AsyncClient())
+    assert set(services) == set(SERVICE_POLICIES)
+    assert len({id(h) for h in services.values()}) == len(SERVICE_POLICIES)

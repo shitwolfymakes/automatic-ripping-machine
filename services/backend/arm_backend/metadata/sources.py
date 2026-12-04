@@ -15,6 +15,7 @@ from typing import Any, Literal, Protocol
 import httpx
 from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT, Config
 
+from arm_backend.external_http import ExternalHttp
 from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
@@ -64,17 +65,19 @@ def capability(source: object, name: str) -> Callable[..., Any] | None:
 
 
 class _Adapter:
-    """Shared adapter plumbing: the app's httpx client plus the one place a
-    source names the key it needs. `requires_key` is that declaration and
-    `configured` is read off it, so the two can never disagree and a keyless
-    source states nothing at all."""
+    """Shared adapter plumbing: the app's httpx client, this source's shared
+    `ExternalHttp` handler (stored for the clients that move onto it) and the
+    one place a source names the key it needs. `requires_key` is that
+    declaration and `configured` is read off it, so the two can never disagree
+    and a keyless source states nothing at all."""
 
     id: str
     media_types: frozenset[str] = frozenset()
     requires_key: str | None = None
 
-    def __init__(self, http: httpx.AsyncClient) -> None:
+    def __init__(self, http: httpx.AsyncClient, services: dict[str, ExternalHttp]) -> None:
         self._http = http
+        self._service = services[self.id]
 
     def _key(self, cfg: Config | None) -> str:
         if self.requires_key is None:
@@ -166,8 +169,8 @@ class TvdbSource(_Adapter):
     media_types = frozenset({"tv"})
     requires_key: str | None = "tvdb_api_key"
 
-    def __init__(self, http: httpx.AsyncClient) -> None:
-        super().__init__(http)
+    def __init__(self, http: httpx.AsyncClient, services: dict[str, ExternalHttp]) -> None:
+        super().__init__(http, services)
         self._cached: TVDBClient | None = None
         self._cached_key: str | None = None
 
@@ -247,14 +250,15 @@ class ArmServerSource(_Adapter):
         return await ArmServerClient(self._http).lookup_by_crc64(value)
 
 
-def build_online_sources(http: httpx.AsyncClient) -> dict[str, OnlineSource]:
-    """Every online source, keyed by id, sharing the app's httpx client."""
+def build_online_sources(http: httpx.AsyncClient, services: dict[str, ExternalHttp]) -> dict[str, OnlineSource]:
+    """Every online source, keyed by id, sharing the app's httpx client and
+    the per-service handlers."""
     sources: list[OnlineSource] = [
-        TmdbSource(http),
-        OmdbSource(http),
-        TvmazeSource(http),
-        TvdbSource(http),
-        MusicBrainzSource(http),
-        ArmServerSource(http),
+        TmdbSource(http, services),
+        OmdbSource(http, services),
+        TvmazeSource(http, services),
+        TvdbSource(http, services),
+        MusicBrainzSource(http, services),
+        ArmServerSource(http, services),
     ]
     return {s.id: s for s in sources}

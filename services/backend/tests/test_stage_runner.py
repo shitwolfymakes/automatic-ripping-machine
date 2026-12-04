@@ -15,7 +15,7 @@ from arm_common.enums import MediaType
 from arm_common.schemas import ExternalIds
 
 from arm_backend.identity.episodes.model import Episode
-from arm_backend.external_http import LookupError
+from arm_backend.external_http import LookupError, build_service_http
 from arm_backend.identity.proposals import claims_of, record_manual_job
 from arm_backend.identity import stage_runner as stage_runner_module
 from arm_backend.identity.stage_runner import (
@@ -244,7 +244,7 @@ def _db(*jobs: Job, tracks: list[Track] | None = None, cfg: Config = CFG) -> Fak
 def _runner(db: FakeSession, hub: _Hub, providers: list[Any]) -> EpisodeStageRunner:
     return EpisodeStageRunner(
         lambda: db,
-        httpx.AsyncClient(),
+        build_service_http(httpx.AsyncClient()),
         hub,
         providers_factory=lambda http_map, cfg: providers,
     )
@@ -548,7 +548,7 @@ async def test_compute_phase_mutation_never_reaches_a_flush() -> None:
     hub = _Hub()
     runner = EpisodeStageRunner(
         factory,  # type: ignore[arg-type]
-        httpx.AsyncClient(),
+        build_service_http(httpx.AsyncClient()),
         hub,
         providers_factory=lambda http_map, cfg: [provider],
     )
@@ -796,7 +796,9 @@ async def test_run_swallows_an_unexpected_exception(caplog: pytest.LogCaptureFix
         raise RuntimeError("db unavailable")
 
     hub = _Hub()
-    runner = EpisodeStageRunner(_boom, httpx.AsyncClient(), hub, providers_factory=lambda hm, cfg: [])
+    runner = EpisodeStageRunner(
+        _boom, build_service_http(httpx.AsyncClient()), hub, providers_factory=lambda hm, cfg: []
+    )
 
     with caplog.at_level(logging.ERROR, logger="arm_backend.identity.stage_runner"):
         runner.schedule("job_1")
@@ -844,7 +846,7 @@ async def test_providers_are_cached_and_rebuilt_only_on_cfg_change() -> None:
         build_calls.append(cfg)
         return [provider]
 
-    runner = EpisodeStageRunner(lambda: db, httpx.AsyncClient(), hub, providers_factory=factory)
+    runner = EpisodeStageRunner(lambda: db, build_service_http(httpx.AsyncClient()), hub, providers_factory=factory)
 
     runner.schedule(job1.id)
     await runner.drain()
@@ -862,7 +864,7 @@ async def test_providers_are_cached_and_rebuilt_only_on_cfg_change() -> None:
     assert len(build_calls) == 2
 
 
-def test_build_providers_wires_http_map_and_api_keys() -> None:
+def test_build_providers_wires_services_and_api_keys() -> None:
     from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp
 
     http = httpx.AsyncClient()
@@ -894,7 +896,7 @@ def test_public_providers_method_returns_the_cached_list() -> None:
         build_calls.append(cfg)
         return [provider]
 
-    runner = EpisodeStageRunner(lambda: db, httpx.AsyncClient(), hub, providers_factory=factory)
+    runner = EpisodeStageRunner(lambda: db, build_service_http(httpx.AsyncClient()), hub, providers_factory=factory)
 
     result = runner.providers(CFG)
 
@@ -1142,3 +1144,9 @@ async def test_a_failed_background_run_logs_in_the_jobs_context(job_log: LineCap
 
     [failure] = job_log.lines(level="error")
     assert failure["job_id"] == job.id
+
+
+def test_runner_keeps_the_shared_services_it_was_given() -> None:
+    services = build_service_http(httpx.AsyncClient())
+    runner = EpisodeStageRunner(lambda: None, services, _Hub(), providers_factory=lambda svc, cfg: [])  # type: ignore[arg-type]
+    assert runner._services is services

@@ -12,6 +12,7 @@ import httpx
 import respx
 
 from arm_backend.metadata.dispatcher import MetadataDispatcher
+from arm_backend.external_http import build_service_http
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
@@ -50,7 +51,7 @@ async def test_crc64_arm_server_hit_wins() -> None:
         )
         async with httpx.AsyncClient(timeout=5.0) as http:
             scan = _scan(volume_label="ANYTHING", fingerprints=[{"algo": "crc64", "value": "abc"}])
-            result = await MetadataDispatcher(http).identify(scan, _config())
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(scan, _config())
     assert result is not None
     assert result.title == "Iron Man"
 
@@ -63,7 +64,7 @@ async def test_crc64_miss_then_tmdb_fallback() -> None:
         )
         async with httpx.AsyncClient(timeout=5.0) as http:
             scan = _scan(volume_label="FOUND_2010", fingerprints=[{"algo": "crc64", "value": "x"}])
-            result = await MetadataDispatcher(http).identify(scan, _config())
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(scan, _config())
     assert result is not None and result.title == "Found"
 
 
@@ -72,14 +73,16 @@ async def test_no_volume_label_after_crc64_miss_returns_none() -> None:
         respx.get(_ARM).mock(return_value=httpx.Response(200, json={"success": False}))
         async with httpx.AsyncClient(timeout=5.0) as http:
             scan = _scan(volume_label=None, fingerprints=[{"algo": "crc64", "value": "x"}])
-            result = await MetadataDispatcher(http).identify(scan, _config())
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(scan, _config())
     assert result is None
 
 
 async def test_empty_title_after_normalize_returns_none() -> None:
     """A volume label that is purely a year normalizes to an empty title."""
     async with httpx.AsyncClient(timeout=5.0) as http:
-        result = await MetadataDispatcher(http).identify(_scan(volume_label="1999"), _config())
+        result = await MetadataDispatcher(http, build_service_http(http)).identify(
+            _scan(volume_label="1999"), _config()
+        )
     assert result is None
 
 
@@ -96,7 +99,9 @@ async def test_tmdb_movie_miss_tv_hit() -> None:
             return_value=httpx.Response(200, json={"results": [{"name": "Show", "first_air_date": "2015"}]})
         )
         async with httpx.AsyncClient(timeout=5.0) as http:
-            result = await MetadataDispatcher(http).identify(_scan(volume_label="SHOW"), _config())
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(
+                _scan(volume_label="SHOW"), _config()
+            )
     assert result is not None and result.kind == "tv"
 
 
@@ -106,7 +111,9 @@ async def test_omdb_used_when_no_tmdb_key() -> None:
             return_value=httpx.Response(200, json={"Response": "True", "Title": "OmdbOnly", "Year": "2001"})
         )
         async with httpx.AsyncClient(timeout=5.0) as http:
-            result = await MetadataDispatcher(http).identify(_scan(volume_label="OMDBONLY"), _config(tmdb_api_key=None))
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(
+                _scan(volume_label="OMDBONLY"), _config(tmdb_api_key=None)
+            )
     assert result is not None and result.title == "OmdbOnly"
 
 
@@ -116,7 +123,7 @@ async def test_call_swallows_lookup_error() -> None:
     with respx.mock:
         respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(503))
         async with httpx.AsyncClient(timeout=5.0) as http:
-            result = await MetadataDispatcher(http).identify(
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(
                 _scan(volume_label="BOOM"), _config(tmdb_api_key=None, episode_sources=["tmdb"])
             )
     assert result is None
@@ -126,7 +133,7 @@ async def test_call_swallows_timeout() -> None:
     with respx.mock:
         respx.get("https://www.omdbapi.com/").mock(side_effect=httpx.TimeoutException("t"))
         async with httpx.AsyncClient(timeout=5.0) as http:
-            result = await MetadataDispatcher(http).identify(
+            result = await MetadataDispatcher(http, build_service_http(http)).identify(
                 _scan(volume_label="SLOW"), _config(tmdb_api_key=None, episode_sources=["tmdb"])
             )
     assert result is None
@@ -136,7 +143,7 @@ async def test_no_providers_configured_returns_none() -> None:
     """No crc64, no TMDB key, no OMDB key → fall through to return None
     (the `if omdb_key:` false branch, 96->102)."""
     async with httpx.AsyncClient(timeout=5.0) as http:
-        result = await MetadataDispatcher(http).identify(
+        result = await MetadataDispatcher(http, build_service_http(http)).identify(
             _scan(volume_label="TITLE"), _config(tmdb_api_key=None, omdb_api_key=None, episode_sources=["tmdb"])
         )
     assert result is None
@@ -155,7 +162,7 @@ async def test_call_asyncio_timeout_branch(monkeypatch: object) -> None:
         await asyncio.sleep(1.0)
 
     async with httpx.AsyncClient() as http:
-        d = MetadataDispatcher(http)
+        d = MetadataDispatcher(http, build_service_http(http))
         assert await d._call("slow", _slow()) is None
 
 
@@ -166,11 +173,11 @@ async def test_call_lookup_error_branch() -> None:
         raise MetaLookupError("nope")
 
     async with httpx.AsyncClient() as http:
-        d = MetadataDispatcher(http)
+        d = MetadataDispatcher(http, build_service_http(http))
         assert await d._call("boom", _boom()) is None
 
 
 async def test_aclose_closes_http() -> None:
     http = httpx.AsyncClient()
-    await MetadataDispatcher(http).aclose()
+    await MetadataDispatcher(http, build_service_http(http)).aclose()
     assert http.is_closed

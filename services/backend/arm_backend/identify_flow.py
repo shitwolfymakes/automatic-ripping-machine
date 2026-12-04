@@ -14,6 +14,7 @@ from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_di
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
+from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_backend.rip_preset_resolution import (
@@ -402,7 +403,12 @@ class IdentifyFlow:
         self.attempts = []
 
         try:
-            self.result = await asyncio.wait_for(self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS)
+            # The deadline must enclose wait_for: it copies the context when
+            # it creates its task.
+            with call_deadline(DISPATCH_TIMEOUT_SECONDS):
+                self.result = await asyncio.wait_for(
+                    self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS
+                )
             self.timed_out = False
         except asyncio.TimeoutError:
             logger.info("identify dispatch_timeout")

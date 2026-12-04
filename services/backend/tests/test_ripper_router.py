@@ -1218,6 +1218,26 @@ def test_identify_real_dispatch_timeout_keeps_the_partial_attempts(monkeypatch: 
     assert len(stored) == 2
 
 
+def test_identify_walk_runs_inside_the_dispatch_deadline() -> None:
+    """The walk's external calls see the dispatch budget, so a provider call
+    never outlives the 25 s dispatch."""
+    from arm_backend.external_http import time_left
+
+    seen: list[float | None] = []
+
+    class _Probe(_Dispatcher):
+        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+            seen.append(time_left())
+            return None
+
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    _identify(_make_app(db, dispatcher=_Probe()))
+    assert seen
+    assert all(left is not None and 0 < left <= identify_flow.DISPATCH_TIMEOUT_SECONDS for left in seen)
+
+
 def test_identify_hit_stores_no_attempts() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]

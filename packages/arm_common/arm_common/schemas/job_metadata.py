@@ -16,7 +16,8 @@ The bag holds four kinds of content, and this module gives each a home:
 - `identity_suggestion` — a confident match held for the operator to confirm (auto-apply
   off; no countdown runs while it is set).
 - `identify_attempts` — on an automatic-match miss, each source the dispatcher
-  tried and its outcome (`{source, step, kind, outcome, detail}`, at most 20);
+  tried and its outcome (`{source, step, kind, outcome, detail}` plus `reason`,
+  why the call failed, on an error or a safety-net timeout; at most 20);
   the review card says why the match missed. Dropped on a hit or a resolve.
 - `provider_raw` — everything a provider returned, keyed by provider name.
   Data for the raw viewer and future backfills, never read for behaviour.

@@ -27,10 +27,10 @@ job vanished, or another `schedule()` for it arrived while phase 1 was in
 flight, phase 2 writes, commits and emits nothing and lets the queued
 rerun-once apply fresh outcomes instead.
 
-One `ExternalHttp` per episode source id is built once, at construction, and
-kept for the runner's whole lifetime (`_http_map`): that is where rate
-limits, TTL caches and backoff state live, and TVDB's login token lives on
-the *provider* instance built from it — rebuilding providers on every run
+The per-service `ExternalHttp` handlers are built once at startup and shared
+with the metadata dispatcher (`_services`): that is where rate limits, TTL
+caches and backoff state live, and TVDB's login token lives on the
+*provider* instance built from them — rebuilding providers on every run
 would re-login every time. Providers are rebuilt only when the Config
 values they were built from (the TMDb / TVDB API keys) change.
 """
@@ -42,7 +42,6 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlmodel import col, select
 
@@ -57,7 +56,7 @@ from arm_backend.identity.episodes.providers.tmdb import TmdbEpisodes
 from arm_backend.identity.episodes.providers.tvdb import TvdbEpisodes
 from arm_backend.identity.episodes.providers.tvmaze import TvmazeEpisodes
 from arm_backend.identity.events import apply_outcomes_and_emit
-from arm_backend.external_http import SERVICE_POLICIES, ExternalHttp
+from arm_backend.external_http import ExternalHttp
 from arm_backend.identity.ids import current_ids, merge_new_ids
 from arm_backend.identity.proposals import claims_of
 from arm_backend.identity.sources.registry import EPISODE_SOURCE_IDS
@@ -87,17 +86,13 @@ _SWEEP_STATUSES: frozenset[JobStatus] = frozenset(
 )
 
 
-# The services the episode providers talk to, keyed as in SERVICE_POLICIES.
-_EPISODE_SERVICES = ("tmdb", "tvmaze", "tvdb")
-
-
-def build_providers(http_map: dict[str, ExternalHttp], cfg: Config) -> list[EpisodeListProvider]:
-    """One provider per episode service, wired to its own `ExternalHttp`
-    (`http_map`, built once by the runner) and this Config's API keys."""
+def build_providers(services: dict[str, ExternalHttp], cfg: Config) -> list[EpisodeListProvider]:
+    """One provider per episode service, wired to that service's shared
+    `ExternalHttp` (`services`, built once at startup) and this Config's API keys."""
     return [
-        TmdbEpisodes(http_map["tmdb"], cfg.tmdb_api_key),
-        TvmazeEpisodes(http_map["tvmaze"]),
-        TvdbEpisodes(http_map["tvdb"], cfg.tvdb_api_key),
+        TmdbEpisodes(services["tmdb"], cfg.tmdb_api_key),
+        TvmazeEpisodes(services["tvmaze"]),
+        TvdbEpisodes(services["tvdb"], cfg.tvdb_api_key),
     ]
 
 
@@ -117,7 +112,7 @@ class EpisodeStageRunner:
     def __init__(
         self,
         session_factory: async_sessionmaker[AsyncSession],
-        http: httpx.AsyncClient,
+        services: dict[str, ExternalHttp],
         hub: WSHub,
         *,
         providers_factory: Callable[[dict[str, ExternalHttp], Config], list[EpisodeListProvider]] = build_providers,
@@ -125,11 +120,9 @@ class EpisodeStageRunner:
         self._session_factory = session_factory
         self._hub = hub
         self._providers_factory = providers_factory
-        # Built once, kept for the runner's lifetime: state (rate limit,
-        # cache, backoff) is per-instance and must survive across runs.
-        self._http_map: dict[str, ExternalHttp] = {
-            service: ExternalHttp(http, SERVICE_POLICIES[service]) for service in _EPISODE_SERVICES
-        }
+        # Shared with the dispatcher and kept for the runner's lifetime: state
+        # (rate limit, cache, backoff) is per-instance and must survive runs.
+        self._services = services
         self._providers: list[EpisodeListProvider] | None = None
         self._providers_key: tuple[str | None, str | None] | None = None
         self._pending: dict[str, asyncio.Task[None]] = {}
@@ -153,7 +146,7 @@ class EpisodeStageRunner:
     def _providers_for(self, cfg: Config) -> list[EpisodeListProvider]:
         key = (cfg.tmdb_api_key, cfg.tvdb_api_key)
         if self._providers is None or self._providers_key != key:
-            self._providers = self._providers_factory(self._http_map, cfg)
+            self._providers = self._providers_factory(self._services, cfg)
             self._providers_key = key
         return self._providers
 

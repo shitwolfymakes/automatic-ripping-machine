@@ -16,6 +16,7 @@ from arm_backend.auth import declare_guest_reads
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
 from arm_backend.db import SessionLocal
+from arm_backend.external_http import build_service_http
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
@@ -246,14 +247,17 @@ class _BackendServices:
         http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0))
         self._app.state.http = http
         self._app.state.started_at = datetime.now(UTC)
-        self._app.state.dispatcher = MetadataDispatcher(http)
+        # One handler per external service, shared by the dispatcher and the
+        # episode runner: rate limit, cache and backoff state live in it.
+        services = build_service_http(http)
+        self._app.state.external_http = services
+        self._app.state.dispatcher = MetadataDispatcher(http, services)
         self._app.state.ws_hub = WSHub()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
-        # startup sweep below. One ExternalHttp per source id lives on the runner
-        # for its whole lifetime (rate limit / cache / backoff state, and TVDB's
-        # login token on the provider built from it).
-        self._app.state.episode_stage = EpisodeStageRunner(SessionLocal, http, self._app.state.ws_hub)
+        # startup sweep below. TVDB's login token lives on the provider the runner
+        # builds from the shared handlers.
+        self._app.state.episode_stage = EpisodeStageRunner(SessionLocal, services, self._app.state.ws_hub)
 
     def _start_thediscdb(self) -> None:
         """Open the TheDiscDB snapshot and start its daily refresh loop."""

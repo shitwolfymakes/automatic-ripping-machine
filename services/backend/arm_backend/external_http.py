@@ -381,6 +381,12 @@ class ExternalHttp:
             del self._cache[next(iter(self._cache))]
 
 
+def build_service_http(http: httpx.AsyncClient) -> dict[str, ExternalHttp]:
+    """One handler per service, all sharing `http`. Built once at startup: the
+    rate limit, cache and backoff state of a service must be one object."""
+    return {name: ExternalHttp(http, policy) for name, policy in SERVICE_POLICIES.items()}
+
+
 class _Missing:
     """Sentinel distinct from a cached `None`/falsy JSON value."""
 

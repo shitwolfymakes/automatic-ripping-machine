@@ -13,6 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
+from arm_backend.external_http import build_service_http
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
@@ -42,7 +43,7 @@ def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     app.state.http = httpx.AsyncClient(timeout=5.0)
     # The routes read the registry off the dispatcher, so one wiring line
     # serves both and they cannot disagree about order or enablement.
-    app.state.dispatcher = MetadataDispatcher(app.state.http)
+    app.state.dispatcher = MetadataDispatcher(app.state.http, build_service_http(app.state.http))
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -717,7 +718,7 @@ def test_search_provider_literal_matches_registry() -> None:
 
     from arm_backend.metadata.source_selection import known_source_ids
 
-    reg = build_online_sources(httpx.AsyncClient())
+    reg = build_online_sources(_c := httpx.AsyncClient(), build_service_http(_c))
     assert set(get_args(metadata_router.SearchProvider)) == set(known_source_ids("movie", reg)) | set(
         known_source_ids("tv", reg)
     )
@@ -729,7 +730,7 @@ def test_key_check_map_matches_registry_requires_key() -> None:
     Keys tab checks the same key the source reads."""
     from arm_backend.routers.config import _KEY_ATTR
 
-    reg = build_online_sources(httpx.AsyncClient())
+    reg = build_online_sources(_c := httpx.AsyncClient(), build_service_http(_c))
     for sid, source in reg.items():
         if source.requires_key is not None:
             assert _KEY_ATTR[sid] == source.requires_key, sid

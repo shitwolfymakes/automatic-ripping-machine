@@ -9,7 +9,7 @@ from typing import Any, Literal
 import httpx
 
 from arm_backend.identity.sources.registry import hint_sources_setting
-from arm_backend.external_http import LookupError
+from arm_backend.external_http import ExternalHttp, LookupError, call_deadline
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
@@ -21,7 +21,11 @@ from arm_common.schemas import ScanResult
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
 
+# A call's own deadline is PROVIDER_TIMEOUT_SECONDS; the safety net around it
+# only fires for a provider that ignores its deadline.
 PROVIDER_TIMEOUT_SECONDS = 8.0
+
+SAFETY_SLACK_S = 1.0
 
 DISPATCH_TIMEOUT_SECONDS = 25.0
 
@@ -110,11 +114,14 @@ class MetadataDispatcher:
     def __init__(
         self,
         http: httpx.AsyncClient,
+        services: dict[str, ExternalHttp],
         *,
         sources: Mapping[str, OnlineSource] | None = None,
     ) -> None:
         self._http = http
-        self._sources: dict[str, OnlineSource] = dict(sources) if sources is not None else build_online_sources(http)
+        self._sources: dict[str, OnlineSource] = (
+            dict(sources) if sources is not None else build_online_sources(http, services)
+        )
 
     @property
     def last_attempts(self) -> list[dict[str, Any]]:
@@ -299,10 +306,11 @@ class MetadataDispatcher:
         if tmdb_id is None:
             return hit
         try:
-            found = await asyncio.wait_for(
-                TMDBClient(cfg.tmdb_api_key, self._http).get_external_id_map(tmdb_id, kind),
-                timeout=PROVIDER_TIMEOUT_SECONDS,
-            )
+            with call_deadline(PROVIDER_TIMEOUT_SECONDS):
+                found = await asyncio.wait_for(
+                    TMDBClient(cfg.tmdb_api_key, self._http).get_external_id_map(tmdb_id, kind),
+                    timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S,
+                )
         except TimeoutError:
             logger.info("metadata.tmdb_external_ids timeout id=%s", tmdb_id)
             return hit
@@ -327,10 +335,13 @@ class MetadataDispatcher:
         kind: AttemptKind | None,
         outcome: AttemptOutcome,
         detail: str | None,
+        reason: str | None = None,
     ) -> None:
-        self._log().attempts.append(
-            {"source": source, "step": step, "kind": kind, "outcome": outcome, "detail": detail}
-        )
+        """Append one attempt; `reason` (why a call failed) only when there is one."""
+        attempt: dict[str, Any] = {"source": source, "step": step, "kind": kind, "outcome": outcome, "detail": detail}
+        if reason is not None:
+            attempt["reason"] = reason
+        self._log().attempts.append(attempt)
 
     def _walk(self, cfg: Config, kind: AttemptKind, step: AttemptStep, detail: str | None) -> tuple[OnlineSource, ...]:
         """`sources_for(cfg, kind)`, recording the listed sources skipped for a
@@ -370,23 +381,44 @@ class MetadataDispatcher:
         """Await one provider call. With a `step`, the outcome is recorded in
         `last_attempts` (id enrichment passes none: it is not a match)."""
         outcome: AttemptOutcome
+        reason: str | None = None
+        result: MetadataResult | None = None
         try:
-            result: MetadataResult | None = await asyncio.wait_for(coro, timeout=PROVIDER_TIMEOUT_SECONDS)
+            # The deadline must enclose wait_for: it copies the context when it
+            # creates its task. The wait_for timeout is only a safety net.
+            with call_deadline(PROVIDER_TIMEOUT_SECONDS):
+                result = await asyncio.wait_for(coro, timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S)
+        except asyncio.TimeoutError:
+            logger.info("metadata.%s timeout", source_id)
+            outcome, reason = "timeout", f"no answer within {PROVIDER_TIMEOUT_SECONDS:g} s"
+        except LookupError as e:
+            logger.info("metadata.%s miss: %s", source_id, e)
+            outcome, detail, reason = _lookup_error_outcome(e, detail)
+        else:
             if result is not None:
                 # The source id keys provider_raw and identity.provider.
                 result.provider = source_id
-            outcome = "miss" if result is None else "hit"
-            if step == "disc_id" and result is not None and (result.payload or {}).get("toc_match") == "fuzzy":
-                detail = "matched by track layout"
-        except asyncio.TimeoutError:
-            logger.info("metadata.%s timeout", source_id)
-            result, outcome = None, "timeout"
-        except LookupError as e:
-            logger.info("metadata.%s miss: %s", source_id, e)
-            result, outcome = None, "error"
-            if str(e) == TOC_NOT_FOUND:
-                # The fuzzy TOC fallback ran and nothing fit: an answer, not a fault.
-                outcome, detail = "miss", "no release fits the track layout"
+            outcome, detail = _answer_outcome(result, step, detail)
         if step is not None:
-            self._record(source_id, step, kind, outcome, detail)
+            self._record(source_id, step, kind, outcome, detail, reason)
         return result
+
+
+def _answer_outcome(
+    result: MetadataResult | None, step: AttemptStep | None, detail: str | None
+) -> tuple[AttemptOutcome, str | None]:
+    """(outcome, detail) for a provider call that answered."""
+    if result is None:
+        return "miss", detail
+    if step == "disc_id" and (result.payload or {}).get("toc_match") == "fuzzy":
+        return "hit", "matched by track layout"
+    return "hit", detail
+
+
+def _lookup_error_outcome(e: LookupError, detail: str | None) -> tuple[AttemptOutcome, str | None, str | None]:
+    """(outcome, detail, reason) for a provider's LookupError. The fuzzy TOC
+    fallback finding nothing is a miss (an answer, not a fault); anything else
+    is an error whose message is the reason."""
+    if str(e) == TOC_NOT_FOUND:
+        return "miss", "no release fits the track layout", None
+    return "error", detail, str(e)
