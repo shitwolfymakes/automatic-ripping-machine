@@ -56,9 +56,15 @@ from arm_common import (
     Session,
 )
 from arm_common.logging import with_log_context
-from arm_common.enums import VIDEO_DISC_TYPES, DiscType, DriveKind, MissTitlesKept, PreviouslyRippedAction
+from arm_common.enums import (
+    VIDEO_DISC_TYPES,
+    DiscType,
+    DriveKind,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    ScanFailureReason,
+)
 from arm_common.models import Track
-from arm_common.enums import ScanFailureReason
 from arm_common.schemas import (
     ScanFailure,
     flag_is_set,
