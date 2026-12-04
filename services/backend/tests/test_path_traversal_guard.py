@@ -195,3 +195,28 @@ def test_delete_job_files_refuses_a_media_output_outside_media_root(tmp_path: Pa
     assert outside.exists()
     assert not inside.exists()
     assert counts["media_files_removed"] == 1
+
+
+def test_delete_job_files_refuses_an_output_whose_name_is_a_parent_segment(tmp_path: Path) -> None:
+    """`Film/..` is the media root itself: its disc-backup folders must not be removed."""
+    media_root = tmp_path / "media"
+    (media_root / "BDMV").mkdir(parents=True)
+    (media_root / "Film").mkdir()
+    counts = job_files.delete_job_files(
+        VALID_JOB_ID, [media_root / "Film" / ".."], raw_root=tmp_path / "raw", media_root=media_root
+    )
+    assert (media_root / "BDMV").is_dir()
+    assert counts["media_files_removed"] == 0
+
+
+def test_delete_job_files_unlinks_a_symlink_inside_media_root_without_following_it(tmp_path: Path) -> None:
+    media_root = tmp_path / "media"
+    media_root.mkdir()
+    target = tmp_path / "outside.mkv"
+    target.write_text("keep me")
+    link = media_root / "film.mkv"
+    link.symlink_to(target)
+    counts = job_files.delete_job_files(VALID_JOB_ID, [link], raw_root=tmp_path / "raw", media_root=media_root)
+    assert not link.is_symlink()
+    assert target.read_text() == "keep me"
+    assert counts["media_files_removed"] == 1
