@@ -1,13 +1,25 @@
 <script lang="ts">
 	import NotificationsTab from '$lib/components/notifications/NotificationsTab.svelte';
+	import SchemaConfigForm from '$lib/components/settings/SchemaConfigForm.svelte';
+	import type { SettingsGroup } from '$lib/types/api.gen';
 	import AutoSaveToggle from './AutoSaveToggle.svelte';
 
 	interface Props {
 		enabled: boolean;
 		ontoggle: (next: boolean) => void;
+		/** The Notifications schema group; absent until the schema loads. */
+		group?: SettingsGroup;
+		config?: Record<string, unknown>;
+		onsaved?: (payload: Record<string, unknown>) => void;
 	}
 
-	let { enabled, ontoggle }: Props = $props();
+	let { enabled, ontoggle, group, config = {}, onsaved }: Props = $props();
+
+	// Event retention applies whether or not notifications are on, so it sits
+	// outside the channels area; the master switch above is its own control.
+	const historyGroup = $derived(
+		group && { ...group, fields: group.fields.filter((f) => f.key === 'event_retention_days') }
+	);
 </script>
 
 <div class="stack" data-page-section>
@@ -22,6 +34,12 @@
 		<p class="panel-section settings-page-notifications-off">
 			Notifications are disabled. Enable the toggle above to manage channels.
 		</p>
+	{/if}
+	{#if historyGroup && historyGroup.fields.length > 0}
+		<section class="panel stack" data-testid="event-history">
+			<h3 class="settings-page-subsection-title">Event history</h3>
+			<SchemaConfigForm bare group={historyGroup} {config} {onsaved} />
+		</section>
 	{/if}
 </div>
 
@@ -39,6 +57,11 @@
 		font-size: 0.875rem;
 		line-height: 1.25rem;
 		color: var(--color-text-muted);
+	}
+	.settings-page-subsection-title {
+		font-size: 1rem;
+		font-weight: 600;
+		color: var(--color-text);
 	}
 	.settings-page-notifications-off {
 		text-align: center;

@@ -693,6 +693,10 @@ export type ConfigUpdateRequest = {
      */
     notifications_enabled?: boolean | null;
     /**
+     * Event Retention Days
+     */
+    event_retention_days?: number | null;
+    /**
      * Movie Sources
      */
     movie_sources?: Array<string> | null;
@@ -852,6 +856,10 @@ export type ConfigView = {
      * Notifications Enabled
      */
     notifications_enabled: boolean;
+    /**
+     * Event Retention Days
+     */
+    event_retention_days: number;
     /**
      * Movie Sources
      */

@@ -429,6 +429,18 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         type="bool",
         editable=True,
     ),
+    ConfigFieldMeta(
+        key="event_retention_days",
+        group="Notifications",
+        tier="operator",
+        label="Keep event history (days)",
+        help=(
+            "Rip, transcode and system events older than this are deleted once no notification still needs "
+            "them. Inbox entries are kept. 0 keeps every event forever."
+        ),
+        type="int",
+        editable=True,
+    ),
     # NOTE: notification_apprise_urls (legacy flat list) is hidden — dispatch is
     # driven by NotificationChannel rows (/api/notifications), not this field. It
     # still round-trips in ConfigView for back-compat.
