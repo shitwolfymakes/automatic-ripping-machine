@@ -904,15 +904,6 @@ def test_build_providers_without_a_tvdb_key_binds_no_session() -> None:
     assert tvdb.configured(cfg) == "no TVDB key"
 
 
-def test_default_provider_factory_shares_the_given_tvdb_sessions() -> None:
-    services = build_service_http(httpx.AsyncClient())
-    sessions = TvdbSessions(services[ExternalService.TVDB])
-    runner = EpisodeStageRunner(lambda: None, services, _Hub(), tvdb_sessions=sessions)  # type: ignore[arg-type]
-    cfg = Config(id=1, tvdb_api_key="tvdb-key")
-    tvdb = next(p for p in runner._providers_for(cfg) if p.source_id == "episodes_tvdb")
-    assert tvdb._session is sessions.for_key("tvdb-key")
-
-
 def test_public_providers_method_returns_the_cached_list() -> None:
     """`providers()` (controller ruling 1) is the identity router's only way
     to reach this runner's providers -- it must be the same cached list

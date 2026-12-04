@@ -12,8 +12,7 @@ from arm_backend.identity.sources.registry import hint_sources_setting
 from arm_backend.external_http import DEFAULT_TIMEOUT_S, ExternalHttp, LookupError, LookupTimeout, call_deadline
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
-from arm_backend.metadata.tvdb_session import TvdbSessions
-from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
+from arm_backend.metadata.sources import Kind, OnlineSource, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType, ExternalService, IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
@@ -120,18 +119,11 @@ class MetadataDispatcher:
         self,
         http: httpx.AsyncClient,
         services: dict[ExternalService, ExternalHttp],
-        *,
-        sources: Mapping[str, OnlineSource] | None = None,
-        tvdb_sessions: TvdbSessions | None = None,
+        sources: Mapping[str, OnlineSource],
     ) -> None:
         self._http = http
         self._services = services
-        if sources is not None:
-            self._sources: dict[str, OnlineSource] = dict(sources)
-        else:
-            # Production passes the one holder the episode runner shares.
-            sessions = tvdb_sessions or TvdbSessions(services[ExternalService.TVDB])
-            self._sources = build_online_sources(services, sessions)
+        self._sources: dict[str, OnlineSource] = dict(sources)
 
     @property
     def last_attempts(self) -> list[IdentifyAttempt]:

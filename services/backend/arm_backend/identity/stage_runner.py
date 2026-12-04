@@ -29,17 +29,17 @@ rerun-once apply fresh outcomes instead.
 
 The per-service `ExternalHttp` handlers are built once at startup and shared
 with the metadata dispatcher (`_services`): that is where rate limits, TTL
-caches and backoff state live, and TVDB's login token lives on the
-*provider* instance built from them — rebuilding providers on every run
-would re-login every time. Providers are rebuilt only when the Config
-values they were built from (the TMDb / TVDB API keys) change.
+caches and backoff state live. TVDB's login token lives in the `TvdbSession`
+that `build_providers` takes from the one `TvdbSessions` built at startup
+(shared with the dispatcher's TVDB source), so rebuilding providers does not
+re-login. Providers are rebuilt only when the Config values they were built
+from (the TMDb / TVDB API keys) change.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from functools import partial
 from collections.abc import Callable
 from typing import Any
 
@@ -99,7 +99,7 @@ def build_providers(
         TvmazeEpisodes(services[ExternalService.TVMAZE]),
         TvdbEpisodes(
             services[ExternalService.TVDB],
-            tvdb_sessions.for_key(cfg.tvdb_api_key) if cfg.tvdb_api_key else None,
+            tvdb_sessions.for_optional_key(cfg.tvdb_api_key),
         ),
     ]
 
@@ -123,16 +123,11 @@ class EpisodeStageRunner:
         services: dict[ExternalService, ExternalHttp],
         hub: WSHub,
         *,
-        tvdb_sessions: TvdbSessions | None = None,
-        providers_factory: Callable[[dict[ExternalService, ExternalHttp], Config], list[EpisodeListProvider]]
-        | None = None,
+        providers_factory: Callable[[dict[ExternalService, ExternalHttp], Config], list[EpisodeListProvider]],
     ) -> None:
         self._session_factory = session_factory
         self._hub = hub
-        # The holder the metadata dispatcher also uses (main passes the one
-        # instance to both), so the TVDB login is shared.
-        sessions = tvdb_sessions or TvdbSessions(services[ExternalService.TVDB])
-        self._providers_factory = providers_factory or partial(build_providers, tvdb_sessions=sessions)
+        self._providers_factory = providers_factory
         # Shared with the dispatcher and kept for the runner's lifetime: state
         # (rate limit, cache, backoff) is per-instance and must survive runs.
         self._services = services

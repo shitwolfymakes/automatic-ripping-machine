@@ -18,13 +18,12 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
 from arm_backend.external_http import LookupError as MetaLookupError
-from arm_backend.metadata.dispatcher import MetadataDispatcher
 from arm_backend.routers import metadata as metadata_router
 from arm_common import Config, ExternalService, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
-from tests._services import online_sources
+from tests._services import make_dispatcher, online_sources
 
 
 @pytest.fixture
@@ -44,7 +43,7 @@ def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     # The routes read the registry off the dispatcher, so one wiring line
     # serves both and they cannot disagree about order or enablement.
     app.state.external_http = build_service_http(app.state.http)
-    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http)
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http)
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -1067,7 +1066,9 @@ def test_search_source_that_cannot_search_titles_returns_400(signing_key: bytes)
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
-    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http, sources={"tmdb": _NoSearch()})
+    app.state.dispatcher = make_dispatcher(
+        app.state.http, services=app.state.external_http, sources={"tmdb": _NoSearch()}
+    )
     with TestClient(app) as c:
         r = c.get("/api/metadata/search", params={"title": "x", "provider": "tmdb"}, headers=_auth(token))
     assert r.status_code == 400
@@ -1078,7 +1079,7 @@ def test_music_search_without_a_music_source_returns_400(signing_key: bytes) -> 
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
-    app.state.dispatcher = MetadataDispatcher(app.state.http, app.state.external_http, sources={})
+    app.state.dispatcher = make_dispatcher(app.state.http, services=app.state.external_http, sources={})
     with TestClient(app) as c:
         r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
     assert r.status_code == 400

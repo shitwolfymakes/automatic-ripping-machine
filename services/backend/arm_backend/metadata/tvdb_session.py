@@ -91,7 +91,15 @@ class TvdbSessions:
         self._api_key: str | None = None
 
     def for_key(self, api_key: str) -> TvdbSession:
+        """The session for `api_key`, surrounding whitespace ignored."""
+        api_key = api_key.strip()
         if self._session is None or self._api_key != api_key:
             self._session = TvdbSession(self._service, api_key, clock=self._clock)
             self._api_key = api_key
         return self._session
+
+    def for_optional_key(self, api_key: str | None) -> TvdbSession | None:
+        """`for_key`, or None when no key is configured (None or blank)."""
+        if not api_key or not api_key.strip():
+            return None
+        return self.for_key(api_key)

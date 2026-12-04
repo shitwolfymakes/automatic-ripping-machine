@@ -217,6 +217,21 @@ def test_for_key_returns_the_same_session_while_the_key_is_unchanged(service):
     assert sessions.for_key("k1") is first
 
 
+def test_for_key_ignores_surrounding_whitespace(service):
+    sessions = TvdbSessions(service)
+    assert sessions.for_key(" k ") is sessions.for_key("k")
+
+
+@pytest.mark.parametrize("blank", [None, "", "  "])
+def test_for_optional_key_is_none_without_a_key(service, blank):
+    assert TvdbSessions(service).for_optional_key(blank) is None
+
+
+def test_for_optional_key_shares_the_session_with_for_key(service):
+    sessions = TvdbSessions(service)
+    assert sessions.for_optional_key(" k ") is sessions.for_key("k")
+
+
 def test_for_key_builds_a_new_session_when_the_key_changes(service):
     sessions = TvdbSessions(service)
     first = sessions.for_key("k1")

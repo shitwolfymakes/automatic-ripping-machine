@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import logging
 import subprocess
+from functools import partial
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,12 +18,13 @@ from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
 from arm_backend.db import SessionLocal
 from arm_backend.external_http import build_service_http
+from arm_backend.metadata.sources import build_online_sources
 from arm_backend.metadata.tvdb_session import TvdbSessions
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore
-from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.identity.stage_runner import EpisodeStageRunner, build_providers
 from arm_backend import image_cache
 from arm_backend.disk_refresh import DiskRefresher
 from arm_backend.docker_factory import build_docker_client
@@ -256,13 +258,16 @@ class _BackendServices:
         # episode provider.
         tvdb_sessions = TvdbSessions(services[ExternalService.TVDB])
         self._app.state.tvdb_sessions = tvdb_sessions
-        self._app.state.dispatcher = MetadataDispatcher(http, services, tvdb_sessions=tvdb_sessions)
+        self._app.state.dispatcher = MetadataDispatcher(http, services, build_online_sources(services, tvdb_sessions))
         self._app.state.ws_hub = WSHub()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
         # startup sweep below.
         self._app.state.episode_stage = EpisodeStageRunner(
-            SessionLocal, services, self._app.state.ws_hub, tvdb_sessions=tvdb_sessions
+            SessionLocal,
+            services,
+            self._app.state.ws_hub,
+            providers_factory=partial(build_providers, tvdb_sessions=tvdb_sessions),
         )
 
     def _start_thediscdb(self) -> None:
