@@ -906,7 +906,10 @@ def _ids_job() -> Any:
         title="X",
         year=2000,
         meta={
-            "identity": {"provider": "tmdb", "external_ids": {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}}
+            "identity": {
+                "provider": "tmdb",
+                "external_ids": {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"},
+            }
         },
     )
 
@@ -923,12 +926,12 @@ def test_resolve_changed_imdb_clears_derived_ids_and_reschedules(signing_key: by
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt2", "tvdb": "80"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000002", "tvdb": "80"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt2", "tvdb": "80"}
+    assert ids == {"imdb": "tt0000002", "tvdb": "80"}
     assert stage_runner.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
@@ -971,7 +974,7 @@ def test_resolve_changed_imdb_forgets_stored_episode_show_ids(signing_key: bytes
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt2"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000002"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
@@ -997,12 +1000,12 @@ def test_resolve_filling_a_blank_imdb_keeps_tmdb_and_tvdb(signing_key: bytes) ->
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt1"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000001"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
+    assert ids == {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
 
 
 def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) -> None:
@@ -1014,12 +1017,12 @@ def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) ->
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt1", "tmdb": "7"}},
+            json={"title": "X", "year": 2000, "external_ids": {"imdb": "tt0000001", "tmdb": "7"}},
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
+    assert ids == {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
     assert stage_runner.scheduled == []
 
 
@@ -1032,12 +1035,22 @@ def test_resolve_musicbrainz_id_leaves_show_ids_alone(signing_key: bytes) -> Non
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2000, "external_ids": {"musicbrainz_release": "mb-1"}},
+            json={
+                "title": "X",
+                "year": 2000,
+                "external_ids": {"musicbrainz_release": "f5093c06-23e3-404f-aeaa-40f72885ee3a"},
+            },
             headers=_auth(token),
         )
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
-    assert ids == {"imdb": "tt1", "tmdb": "7", "tvdb": "8", "tvmaze": "9", "musicbrainz_release": "mb-1"}
+    assert ids == {
+        "imdb": "tt0000001",
+        "tmdb": "7",
+        "tvdb": "8",
+        "tvmaze": "9",
+        "musicbrainz_release": "f5093c06-23e3-404f-aeaa-40f72885ee3a",
+    }
 
 
 def test_resolve_without_a_stage_runner_configured_skips_scheduling(signing_key: bytes) -> None:
@@ -2296,17 +2309,17 @@ def test_resolve_show_change_clears_the_old_kind(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     job = _kind_job()
-    job.metadata_json["identity"]["external_ids"]["imdb"] = "tt1"
+    job.metadata_json["identity"]["external_ids"]["imdb"] = "tt0000001"
     db.rows["jobs"] = [job]
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{job.id}/resolve",
-            json={"title": "X", "external_ids": {"imdb": "tt9"}},
+            json={"title": "X", "external_ids": {"imdb": "tt0000009"}},
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
     ids = r.json()["job"]["metadata_json"]["identity"]["external_ids"]
-    assert ids.get("imdb") == "tt9" and ids.get("tmdb") is None and ids.get("tmdb_kind") is None
+    assert ids.get("imdb") == "tt0000009" and ids.get("tmdb") is None and ids.get("tmdb_kind") is None
 
 
 def test_patch_switches_media_type_and_reschedules_matching(signing_key: bytes) -> None:

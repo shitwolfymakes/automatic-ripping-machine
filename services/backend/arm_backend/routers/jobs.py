@@ -802,7 +802,9 @@ async def accept_identity_suggestion(
             job.wait_start_time = None
         else:
             job.status = JobStatus.IDENTIFIED
-    req = ResolveRequest(
+    # Constructed without validation: these ids come from the provider's hit,
+    # and only operator-sent ids are format-checked (ExternalIdsInput).
+    req = ResolveRequest.model_construct(
         title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=external_ids_of(result)
     )
     logger.info("accept job_id=%s: %s suggestion %r applied -> %s", job.id, result.kind, result.title, job.status.value)
