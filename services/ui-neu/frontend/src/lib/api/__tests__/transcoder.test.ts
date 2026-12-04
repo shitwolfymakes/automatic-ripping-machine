@@ -19,6 +19,7 @@ import {
 	fetchTranscoderWorkers,
 	fetchTranscoderJobs,
 	retryTranscoderJob,
+	stopTranscoderJob,
 	deleteTranscoderJob
 } from '../transcoder';
 
@@ -70,6 +71,13 @@ describe('retryTranscoderJob', () => {
 	it('POSTs to retry with a string id', async () => {
 		await retryTranscoderJob('t-3');
 		expect(mockPost).toHaveBeenCalledWith('/api/transcodes/t-3/retry');
+	});
+});
+
+describe('stopTranscoderJob', () => {
+	it('POSTs to stop with a string id', async () => {
+		await stopTranscoderJob('t-3');
+		expect(mockPost).toHaveBeenCalledWith('/api/transcodes/t-3/stop');
 	});
 });
 
