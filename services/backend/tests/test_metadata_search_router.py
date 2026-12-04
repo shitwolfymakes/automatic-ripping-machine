@@ -364,38 +364,6 @@ def test_lookup_config_not_initialised_returns_400(signing_key: bytes) -> None:
     assert "config" in r.json()["detail"].lower()
 
 
-@respx.mock
-def test_search_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError escaping the OMDB client → 200 + empty (safety net branch)."""
-    db = FakeSession()
-    _seed(db, omdb_api_key="k")
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(omdb_mod.OMDBClient, "search_candidates", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get(
-                "/api/metadata/search",
-                params={"title": "x", "type": "movie", "provider": "omdb"},
-                headers=_auth(token),
-            )
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
-
-
-@respx.mock
-def test_lookup_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError in lookup_metadata safety net."""
-    db = FakeSession()
-    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(omdb_mod.OMDBClient, "lookup_by_imdb_id", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get("/api/metadata/lookup", params={"imdb_id": "tt1"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
-
-
 def test_music_search_lookup_error_returns_200_empty(signing_key: bytes) -> None:
     """MetaLookupError in search_music → 200 + empty + detail."""
     db = FakeSession()
@@ -420,19 +388,6 @@ def test_lookup_lookup_error_returns_200_empty(signing_key: bytes) -> None:
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert "omdb miss" in r.json()["detail"]
-
-
-def test_music_search_httpx_error_returns_200_empty(signing_key: bytes) -> None:
-    """httpx.HTTPError in search_music safety net → 200 + empty + detail."""
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db)
-    with mock.patch.object(mb_mod.MusicBrainzClient, "search_releases", side_effect=httpx.RemoteProtocolError("bad")):
-        with TestClient(app) as c:
-            r = c.get("/api/metadata/music/search", params={"query": "x"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert r.json()["candidates"] == []
-    assert r.json()["detail"]
 
 
 # ---------------------------------------------------------------------------

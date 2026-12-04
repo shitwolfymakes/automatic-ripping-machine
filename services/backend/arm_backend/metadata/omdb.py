@@ -20,8 +20,8 @@ class OMDBClient:
     """OMDB title search. Movie-only fallback for the v3.0 dispatcher.
 
     OMDB requires the api key as a query parameter. This is a public service
-    with no bearer-token alternative, so we accept the leak risk and rely on
-    log scrubbing (the URL never lands in metadata_json).
+    with no bearer-token alternative, so we accept the leak risk: the shared
+    handler never logs URLs or params, and the URL never lands in metadata_json.
     """
 
     def __init__(self, api_key: str, service: ExternalHttp) -> None:

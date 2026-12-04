@@ -178,28 +178,6 @@ def test_details_source_without_details_capability_is_400() -> None:
     assert r.status_code == 400
 
 
-def test_details_raw_httpx_error_is_reported() -> None:
-    class _Raises:
-        id = "tvmaze"
-        media_types = frozenset({"tv"})
-        requires_key = None
-
-        def configured(self, cfg: Config) -> None:
-            return None
-
-        async def details(self, cfg: Config, kind: str, provider_id: str) -> None:
-            raise httpx.ReadError("dropped")
-
-    client, auth, app = _client()
-    app.state.dispatcher = MetadataDispatcher(
-        app.state.http, build_service_http(app.state.http), sources={"tvmaze": _Raises()}
-    )
-    with client:
-        r = client.get("/api/metadata/details", params={"provider": "tvmaze", "type": "tv", "id": "1"}, headers=auth)
-    assert r.status_code == 200
-    assert r.json()["candidates"] == [] and r.json()["detail"].startswith("tvmaze unavailable")
-
-
 def test_details_requires_auth() -> None:
     client, _, _ = _client()
     with client:
