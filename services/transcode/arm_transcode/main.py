@@ -7,7 +7,7 @@ Run order:
 4. Pick the encoder by `transcode_preset.tool`:
    - HANDBRAKE → `handbrake.transcode_handbrake`
    - ABCDE → `ffmpeg_audio.transcode_audio`
-   - NONE → `arm_common.fileops.transcode_none` (no atomic-rename needed)
+   Passthrough (NONE) never gets here: the Backend runs it in-process.
 5. Wrap the output write in `arm_common.fileops.atomic_output` so partial
    files land as `*.arm-inprogress` and only get renamed on success.
 6. PATCH /complete with size + duration metadata.
@@ -30,7 +30,6 @@ import os
 import ssl
 import sys
 import tempfile
-import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -46,7 +45,7 @@ from arm_common.schemas import (
     WSEnvelope,
 )
 from arm_common.enums import GpuVendor, TranscodeTool
-from arm_common.fileops import CopyCancelled, atomic_output, transcode_none
+from arm_common.fileops import atomic_output
 
 from arm_transcode.api_client import BackendClient
 from arm_transcode.config import TranscoderConfig
@@ -269,23 +268,6 @@ async def _encode_audio(
         return await encode(cover_path=None)
 
 
-async def _passthrough(raw_input: Path, final_output: Path, stop: asyncio.Event) -> int:
-    """Move or copy the raw file into place off the event loop; a stop aborts a copy in progress."""
-    cancel = threading.Event()
-
-    async def _relay_stop() -> None:
-        await stop.wait()
-        cancel.set()
-
-    relay = asyncio.create_task(_relay_stop())
-    try:
-        return await asyncio.to_thread(transcode_none, raw_input, final_output, cancel=cancel)
-    except CopyCancelled as exc:
-        raise EncodeStopped("passthrough copy stopped on request") from exc
-    finally:
-        relay.cancel()
-
-
 def _lacks_base(tool: TranscodeTool, preset: TranscodePresetView) -> bool:
     """True when the preset has no `preset_ref` and needs one: every preset except HandBrake with settings."""
     settings_run = tool == TranscodeTool.HANDBRAKE and settings_of(preset) is not None
@@ -306,9 +288,6 @@ async def _encode(
 ) -> int:
     """Run the engine `tool` selects and return the size it wrote; only the
     audio engine writes `music_tags` and the cover."""
-    if tool == TranscodeTool.NONE:
-        return await _passthrough(raw_input, final_output, stop)
-
     spec = selected_encoder()
     if tool == TranscodeTool.HANDBRAKE and spec is not None and spec.engine == "ffmpeg_vaapi":
         # `tool` only equals HANDBRAKE when `preset` produced it (see `run()`

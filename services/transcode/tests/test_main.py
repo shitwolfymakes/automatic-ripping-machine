@@ -3,13 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import threading
 
 import pytest
 
 from arm_common import ContainerFormat, MediaType, TranscodeTool
 from arm_common.schemas import MusicTags, TranscodePresetView
-from arm_common.fileops import CopyCancelled
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_transcode.heartbeat import ProgressState
 from arm_transcode.main import _MAX_ERROR_CHARS, _clip_error
@@ -248,45 +246,13 @@ async def _call_run_encoder(tmp_path, *, tool, preset, state=None, stop=None, du
 
 
 @pytest.mark.asyncio
-async def test_run_encoder_none_copies_without_consulting_encoder(monkeypatch, tmp_path) -> None:
-    import arm_transcode.main as m
-
-    calls: list[tuple] = []
-
-    def fake_transcode_none(*args, **kwargs):
-        calls.append((args, kwargs))
-        return 1234
-
-    def must_not_call():
-        raise AssertionError("selected_encoder must not be consulted for tool=NONE")
-
-    monkeypatch.setattr(m, "transcode_none", fake_transcode_none)
-    monkeypatch.setattr(m, "selected_encoder", must_not_call)
-    state = ProgressState()
-    size = await _call_run_encoder(tmp_path, tool=TranscodeTool.NONE, preset=None, state=state)
-    assert size == 1234
-    ((args, kwargs),) = calls
-    assert args == (tmp_path / "in.mkv", tmp_path / "out.mkv")
-    assert isinstance(kwargs["cancel"], threading.Event)
-    assert not kwargs["cancel"].is_set()
-    assert state.pct == 100
-
-
-@pytest.mark.asyncio
-async def test_run_encoder_none_stops_the_copy_on_request(monkeypatch, tmp_path) -> None:
-    import arm_transcode.main as m
-
-    def slow_copy(src, dst, *, cancel):
-        if not cancel.wait(timeout=1.0):
-            raise AssertionError("the copy was never told to stop")
-        raise CopyCancelled(str(src))
-
-    monkeypatch.setattr(m, "transcode_none", slow_copy)
-    stop = asyncio.Event()
-    asyncio.get_running_loop().call_later(0.01, stop.set)
-
-    with pytest.raises(EncodeStopped):
-        await _call_run_encoder(tmp_path, tool=TranscodeTool.NONE, preset=None, stop=stop)
+async def test_run_encoder_refuses_a_passthrough_task(monkeypatch, tmp_path) -> None:
+    """Passthrough runs in the Backend; a transcoder handed one fails it instead of copying."""
+    _clear_encoder_env(monkeypatch)
+    (tmp_path / "in.mkv").write_bytes(b"raw")
+    with pytest.raises(RuntimeError, match="tool=none"):
+        await _call_run_encoder(tmp_path, tool=TranscodeTool.NONE, preset=None)
+    assert not (tmp_path / "out.mkv").exists()
 
 
 @pytest.mark.asyncio
