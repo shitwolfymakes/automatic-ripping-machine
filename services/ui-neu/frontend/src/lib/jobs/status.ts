@@ -27,6 +27,9 @@ export function effectiveJobStatus(job: JobLike): string {
 			case 'done_partial':
 			case 'failed':
 				return 'transcode_failed';
+			// Every task was stopped by a user: intentional, so not a failure.
+			case 'cancelled':
+				return 'transcode_cancelled';
 		}
 	}
 	return s;
@@ -76,6 +79,8 @@ export function transcodeColumnStatus(
 		case 'done_partial':
 		case 'failed':
 			return { label: 'Transcode failed', badgeStatus: 'transcode_failed' };
+		case 'cancelled':
+			return { label: 'Transcode cancelled', badgeStatus: 'transcode_cancelled' };
 		case 'transcoding':
 			return tasks_failed > 0
 				? { label: `Failed, retrying ${tasks_done}/${tasks_total}`, badgeStatus: 'transcode_failed' }

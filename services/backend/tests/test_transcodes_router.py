@@ -19,12 +19,15 @@ from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import transcodes as tx_router
+from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.transcode_queue import live_slots
 from arm_common import (
+    Config,
     Gpu,
-    GpuStatus,
     GpuVendor,
     SessionApplication,
     SessionApplicationStatus,
+    TranscodePool,
     TranscodeTaskStatus,
     User,
 )
@@ -60,9 +63,13 @@ class _CapturingHub:
 class _Dispatcher:
     def __init__(self) -> None:
         self.cancelled: list[str] = []
+        self.stopped: list[str] = []
 
-    async def cancel_running(self, task_id: str) -> None:
+    def cancel_in_background(self, task_id: str) -> None:
         self.cancelled.append(task_id)
+
+    def stop_in_background(self, task_id: str) -> None:
+        self.stopped.append(task_id)
 
 
 def _make_app(
@@ -116,6 +123,8 @@ def _task(
     status: TranscodeTaskStatus = TranscodeTaskStatus.QUEUED,
     session_application_id: str = "sap_1",
     source_track_id: str = "trk_1",
+    pool: TranscodePool | None = None,
+    gpu_id: str | None = None,
 ) -> TranscodeTask:
     return TranscodeTask(
         id=task_id,
@@ -124,20 +133,23 @@ def _task(
         status=status,
         progress_pct=0,
         attempts=0,
+        pool=pool,
+        gpu_id=gpu_id,
     )
 
 
-def _gpu(
-    gpu_id: str = "gpu_1", *, status: GpuStatus = GpuStatus.AVAILABLE, claimed_by_task_id: str | None = None
-) -> Gpu:
+def _on_gpu(task_id: str, gpu_id: str, status: TranscodeTaskStatus = TranscodeTaskStatus.IN_PROGRESS) -> TranscodeTask:
+    return _task(task_id, status=status, pool=TranscodePool.GPU, gpu_id=gpu_id)
+
+
+def _gpu(gpu_id: str = "gpu_1", *, max_concurrent_tasks: int = 1) -> Gpu:
     return Gpu(
         id=gpu_id,
         vendor=GpuVendor.VAAPI,
         device_path="/dev/dri/renderD128",
         encoder_kinds=["h264"],
         probed_at=datetime.now(UTC),
-        status=status,
-        claimed_by_task_id=claimed_by_task_id,
+        max_concurrent_tasks=max_concurrent_tasks,
     )
 
 
@@ -226,17 +238,18 @@ def test_delete_terminal_no_application_no_hub(signing_key: bytes) -> None:
     assert r.status_code == 204
 
 
-def test_delete_queued_task_releases_its_spawn_time_gpu_claim(signing_key: bytes) -> None:
-    """The GPU is claimed at spawn, while the task is still QUEUED."""
+async def test_delete_queued_task_frees_its_spawn_time_slot(signing_key: bytes) -> None:
+    """The slot and device are claimed at spawn, while the task is still QUEUED;
+    they live on the task row, so the delete frees them."""
     db = FakeSession()
     app, token = _make_app(signing_key, db)
-    db.rows["transcode_tasks"] = [_task("txt_q", status=TranscodeTaskStatus.QUEUED)]
-    db.rows["gpus"] = [_gpu(status=GpuStatus.BUSY, claimed_by_task_id="txt_q")]
+    db.rows["transcode_tasks"] = [_on_gpu("txt_q", "gpu_1", TranscodeTaskStatus.QUEUED)]
+    db.rows["gpus"] = [_gpu()]
     with TestClient(app) as client:
         r = client.delete("/api/transcodes/txt_q", headers=_auth(token))
     assert r.status_code == 204
-    gpu = db.rows["gpus"][0]
-    assert gpu.status == GpuStatus.AVAILABLE and gpu.claimed_by_task_id is None
+    assert db.rows["transcode_tasks"] == []
+    assert await live_slots(db) == []  # type: ignore[arg-type]
 
 
 def test_stats_counts_tasks_and_gpus(signing_key: bytes) -> None:
@@ -244,14 +257,11 @@ def test_stats_counts_tasks_and_gpus(signing_key: bytes) -> None:
     db.rows["transcode_tasks"] = [
         _task("txt_1", status=TranscodeTaskStatus.QUEUED),
         _task("txt_2", status=TranscodeTaskStatus.QUEUED),
-        _task("txt_3", status=TranscodeTaskStatus.IN_PROGRESS),
+        _on_gpu("txt_3", "gpu_2"),
         _task("txt_4", status=TranscodeTaskStatus.DONE),
         _task("txt_5", status=TranscodeTaskStatus.FAILED),
     ]
-    db.rows["gpus"] = [
-        _gpu("gpu_1", status=GpuStatus.AVAILABLE),
-        _gpu("gpu_2", status=GpuStatus.BUSY, claimed_by_task_id="txt_3"),
-    ]
+    db.rows["gpus"] = [_gpu("gpu_1"), _gpu("gpu_2")]
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/transcodes/stats", headers=_auth(token))
@@ -297,9 +307,9 @@ async def test_queued_encode_count_does_not_query_per_task() -> None:
 
 def test_stats_disabled_gpu_is_not_available(signing_key: bytes) -> None:
     db = FakeSession()
-    disabled = _gpu("gpu_off", status=GpuStatus.AVAILABLE)
+    disabled = _gpu("gpu_off")
     disabled.enabled = False
-    db.rows["gpus"] = [_gpu("gpu_on", status=GpuStatus.AVAILABLE), disabled]
+    db.rows["gpus"] = [_gpu("gpu_on"), disabled]
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/transcodes/stats", headers=_auth(token))
@@ -327,6 +337,51 @@ def test_stats_unverified_gpu_is_not_available(signing_key: bytes) -> None:
     assert body["gpus_available"] == 1
 
 
+def test_stats_report_pool_usage(signing_key: bytes) -> None:
+    db = FakeSession()
+    db.rows["config"] = [
+        Config(
+            id=CONFIG_SINGLETON_ID,
+            max_parallel_transcodes=16,
+            max_parallel_cpu_transcodes=2,
+            max_parallel_audio_transcodes=8,
+        )
+    ]
+    db.rows["transcode_tasks"] = [
+        _on_gpu("txt_gpu", "gpu_a"),
+        _task("txt_cpu", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU),
+        _task("txt_audio_1", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.AUDIO),
+        _task("txt_audio_2", status=TranscodeTaskStatus.QUEUED, pool=TranscodePool.AUDIO),
+        _task("txt_done", status=TranscodeTaskStatus.DONE),
+    ]
+    disabled = _gpu("gpu_off", max_concurrent_tasks=4)
+    disabled.enabled = False
+    db.rows["gpus"] = [_gpu("gpu_a", max_concurrent_tasks=2), _gpu("gpu_b"), disabled]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/stats", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["gpus_total"] == 3
+    # gpu_a has 1 of 2 slots free, gpu_b 1 of 1; the disabled device is not usable.
+    assert body["gpus_available"] == 2
+    assert (body["gpu_slots_in_use"], body["gpu_slots_total"]) == (1, 3)
+    assert (body["cpu_in_use"], body["max_parallel_cpu"]) == (1, 2)
+    assert (body["audio_in_use"], body["max_parallel_audio"]) == (2, 8)
+    assert body["max_parallel"] == 16
+
+
+def test_stats_full_device_is_not_available(signing_key: bytes) -> None:
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_on_gpu("txt_a", "gpu_a"), _on_gpu("txt_b", "gpu_a")]
+    db.rows["gpus"] = [_gpu("gpu_a", max_concurrent_tasks=2)]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        body = c.get("/api/transcodes/stats", headers=_auth(token)).json()
+    assert body["gpus_available"] == 0
+    assert (body["gpu_slots_in_use"], body["gpu_slots_total"]) == (2, 2)
+
+
 def test_stats_empty_db_all_zero(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -351,12 +406,18 @@ def test_stats_requires_jwt(signing_key: bytes) -> None:
 def test_workers_lists_only_in_progress_with_gpu(signing_key: bytes) -> None:
     db = FakeSession()
     db.rows["transcode_tasks"] = [
-        _task("txt_run_gpu", status=TranscodeTaskStatus.IN_PROGRESS, source_track_id="trk_a"),
-        _task("txt_run_cpu", status=TranscodeTaskStatus.IN_PROGRESS, source_track_id="trk_b"),
+        _task(
+            "txt_run_gpu",
+            status=TranscodeTaskStatus.IN_PROGRESS,
+            source_track_id="trk_a",
+            pool=TranscodePool.GPU,
+            gpu_id="gpu_1",
+        ),
+        _task("txt_run_cpu", status=TranscodeTaskStatus.IN_PROGRESS, source_track_id="trk_b", pool=TranscodePool.CPU),
         _task("txt_queued", status=TranscodeTaskStatus.QUEUED),
         _task("txt_done", status=TranscodeTaskStatus.DONE),
     ]
-    db.rows["gpus"] = [_gpu("gpu_1", status=GpuStatus.BUSY, claimed_by_task_id="txt_run_gpu")]
+    db.rows["gpus"] = [_gpu("gpu_1")]
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/transcodes/workers", headers=_auth(token))
@@ -366,6 +427,28 @@ def test_workers_lists_only_in_progress_with_gpu(signing_key: bytes) -> None:
     assert workers["txt_run_gpu"]["gpu_id"] == "gpu_1"
     assert workers["txt_run_cpu"]["gpu_id"] is None
     assert workers["txt_run_gpu"]["source_track_id"] == "trk_a"
+
+
+def test_workers_show_gpu_and_pool_per_task(signing_key: bytes) -> None:
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [
+        _on_gpu("txt_gpu_a", "gpu_1"),
+        _on_gpu("txt_gpu_b", "gpu_1"),
+        _task("txt_cpu", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU),
+        _task("txt_audio", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.AUDIO),
+        _task("txt_move", status=TranscodeTaskStatus.IN_PROGRESS),
+    ]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/workers", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert {w["task_id"]: (w["gpu_id"], w["pool"]) for w in r.json()} == {
+        "txt_gpu_a": ("gpu_1", "gpu"),
+        "txt_gpu_b": ("gpu_1", "gpu"),
+        "txt_cpu": (None, "cpu"),
+        "txt_audio": (None, "audio"),
+        "txt_move": (None, None),
+    }
 
 
 def test_workers_empty_when_nothing_running(signing_key: bytes) -> None:

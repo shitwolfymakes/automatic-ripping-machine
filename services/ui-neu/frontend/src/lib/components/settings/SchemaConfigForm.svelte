@@ -9,7 +9,8 @@
 		sectionFields,
 		settingsTabFor,
 		KEY_CHECK_NAMES,
-		KEY_SERVICE_LABEL
+		KEY_SERVICE_LABEL,
+		type SectionFieldGroups
 	} from '$lib/settings/sections';
 	import { buildConfigPayload, mergeConfigValues, mergeSavedPayload } from '$lib/settings/config-payload';
 	import { KeyChecks, keyToTest } from '../../stores/settings-key-checks.svelte';
@@ -23,18 +24,23 @@
 		group,
 		config,
 		onsaved,
-		beforeSave,
 		beforeSections,
+		customSection,
 		deferred = false,
 		bare = false
 	}: {
 		group: SettingsGroup;
 		config: Record<string, unknown>;
 		onsaved?: (payload: Record<string, unknown>) => void;
-		/** Extra content rendered after the sections, above the Save row. */
-		beforeSave?: Snippet;
 		/** Rendered above the first section card (non-bare forms only). */
 		beforeSections?: Snippet;
+		/** Draws a custom section other than `identity` (`gpus`, `concurrency`)
+		 *  in place of its section card, given the section, the form's live
+		 *  values and the field row snippet that binds a field into them (so its
+		 *  fields save with the form). */
+		customSection?: Snippet<
+			[SectionFieldGroups, Record<string, unknown>, Snippet<[ConfigFieldMeta, string | undefined, string?]>]
+		>;
 		/** No Save row: the parent saves through `save()` (setup walkthrough's Continue). */
 		deferred?: boolean;
 		/** No title, blurb or section panels: the fields in one stack (setup steps). */
@@ -129,7 +135,7 @@
 	const keyChecks = new KeyChecks();
 </script>
 
-{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string)}
+{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string, labelId?: string)}
 	{#if field.key in KEY_CHECK_NAMES && field.widget == null}
 		{@const result = keyChecks.results[field.key]}
 		<ConfigSchemaField
@@ -139,6 +145,7 @@
 			context={config}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
+			labelledBy={labelId}
 			onclear={() => (cleared = { ...cleared, [field.key]: true })}
 		>
 			{#snippet action()}
@@ -166,6 +173,7 @@
 			{keyTab}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
+			labelledBy={labelId}
 			onclear={() => (cleared = { ...cleared, [field.key]: true })}
 		/>
 	{/if}
@@ -198,13 +206,17 @@
 
 		<section class="stack stack-lg">
 			{#if beforeSections}{@render beforeSections()}{/if}
-			{#each sections as section (section.title)}
-				<SchemaFormSection {section} {fieldRow} {identityCard} />
+			<!-- Keyed by position: the fallback section for unmapped fields takes
+			     the group's name, which a mapped section can share. -->
+			{#each sections as section, i (i)}
+				{#if section.custom && section.custom !== 'identity' && customSection}
+					{@render customSection(section, values, fieldRow)}
+				{:else}
+					<SchemaFormSection {section} {fieldRow} custom={section.custom === 'identity' ? identityCard : undefined} />
+				{/if}
 			{/each}
 		</section>
 	{/if}
-
-	{#if beforeSave}{@render beforeSave()}{/if}
 
 	{#if editable.length > 0 && !deferred}
 		<div class="flex items-center gap-3">

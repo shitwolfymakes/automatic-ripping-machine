@@ -24,8 +24,8 @@ from arm_backend import gpu_probe_runner as runner_mod
 from arm_backend.config import Settings
 from arm_backend.gpu_probe_runner import PROBE_TIMEOUT_S, GpuProbeRunner
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
-from arm_common import Gpu
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common import Gpu, TranscodePool, TranscodeTask, TranscodeTaskStatus
+from arm_common.enums import GpuVendor
 
 from tests._fakes import FakeSession
 
@@ -141,7 +141,7 @@ class _Hub:
     def __init__(self) -> None:
         self.events: list[tuple[str, str, dict[str, Any]]] = []
 
-    async def emit(self, *, topic: str, event_type: str, payload: dict[str, Any], session: object) -> None:
+    async def emit(self, topic: str, event_type: str, payload: dict[str, Any], **_kw: Any) -> None:
         self.events.append((topic, event_type, payload))
 
 
@@ -151,7 +151,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: Any) ->
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": [],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": None,
     }
@@ -547,19 +546,54 @@ async def test_unknown_row_is_a_no_op() -> None:
 
 
 async def test_busy_row_is_never_probed() -> None:
-    runner, db, docker, hub, _d = _build([_gpu(status=GpuStatus.BUSY, claimed_by_task_id="tt_1")])
+    runner, db, docker, hub, _d = _build([_gpu()])
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_1",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.IN_PROGRESS,
+            output_path="tt_1.mkv",
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
+        )
+    ]
     await runner.probe_gpu("gpu_1")
     assert docker is not None and docker.containers.calls == []
     assert db.rows["gpus"][0].probed_at is None
     assert hub.events == []
 
 
+async def test_probe_skips_a_device_with_any_live_claim() -> None:
+    # One spawned task on a device at 2 leaves a free slot, but a probe
+    # would still share the device with that encode: any live claim blocks it.
+    runner, db, docker, hub, _d = _build([_gpu(max_concurrent_tasks=2)])
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="tt_spawned",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="tt_spawned.mkv",
+            gpu_id="gpu_1",
+            pool=TranscodePool.GPU,
+        )
+    ]
+    gpu = db.rows["gpus"][0]
+    assert runner.gpu_in_use(gpu, {"gpu_1": 1}) is True
+    assert runner.gpu_in_use(gpu, {"gpu_2": 1}) is False
+    await runner.probe_gpu("gpu_1")
+    assert docker is not None and docker.containers.calls == []
+    assert gpu.probed_at is None
+    assert hub.events == []
+
+
 async def test_uncommitted_claim_is_never_probed() -> None:
-    # The claim has marked the row BUSY in its own session but not committed
-    # yet: this session still reads AVAILABLE, the in-process marker decides.
+    # The claim is written to the task in its own session but not committed
+    # yet: no other session can see it, the in-process count decides.
     runner, db, docker, hub, dispatcher = _build([_gpu()])
-    dispatcher.claimed_gpu_ids.add("gpu_1")
-    assert runner.gpu_in_use(db.rows["gpus"][0]) is True
+    dispatcher.pending_gpu_claims["gpu_1"] += 1
+    assert runner.gpu_in_use(db.rows["gpus"][0], {}) is True
     assert runner.start_probe("gpu_1") is False
     await runner.probe_gpu("gpu_1")
     assert docker is not None and docker.containers.calls == []
@@ -571,7 +605,7 @@ async def test_uncommitted_claim_is_never_probed() -> None:
 async def test_claim_landing_after_reservation_stops_the_probe() -> None:
     runner, db, docker, hub, dispatcher = _build([_gpu()])
     assert runner.start_probe("gpu_1") is True
-    dispatcher.claimed_gpu_ids.add("gpu_1")  # claimed before the task's first step
+    dispatcher.pending_gpu_claims["gpu_1"] += 1  # claimed before the task's first step
     await asyncio.gather(*runner.pending_tasks())
     assert docker is not None and docker.containers.calls == []
     assert hub.events == []
@@ -979,3 +1013,84 @@ async def test_orphan_cleanup_without_docker_is_a_no_op() -> None:
 
 def test_timeout_constant() -> None:
     assert runner_mod.PROBE_TIMEOUT_S == 120
+
+
+# --- redrain after a probe verifies something (#673) -------------------------
+
+
+async def test_a_probe_that_verifies_the_codec_redrains_a_rip_parked_for_it(
+    tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rip routed to a qsv_h265 session while the QSV device had verified
+    nothing parks; a re-probe that verifies h265 queues its tasks."""
+    from arm_backend import config as bcfg
+    from arm_backend.auto_session import apply_session_internal
+    from arm_common import SessionApplicationStatus
+    from tests.test_auto_session import _add_vendor_pinned_session
+    from tests.test_auto_session import _seed as seed_job
+
+    monkeypatch.setattr(bcfg.settings, "MEDIA_ROOT", str(tmp_path))
+    runner, db, _docker, hub, _d = _build([_gpu(probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    job = seed_job(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    await apply_session_internal(
+        db,  # type: ignore[arg-type]
+        job=job,
+        session_id="ses_vendor",
+        overwrite=False,
+        created_by_user_id=None,
+        source="auto",
+        hub=hub,  # type: ignore[arg-type]
+    )
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert db.rows["transcode_tasks"] == []
+
+    await runner.probe_gpu("gpu_1")
+
+    assert db.rows["gpus"][0].encoder_kinds == ["h265"]
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+    assert db.rows["transcode_tasks"], "the rip stayed in /raw with nothing queued"
+
+
+def _record_redrains(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    triggers: list[str] = []
+
+    async def _redrain(_db: object, _hub: object, *, trigger: str) -> int:
+        triggers.append(trigger)
+        return 0
+
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", _redrain)
+    return triggers
+
+
+async def test_a_probe_that_verifies_something_redrains(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, *_ = _build([_gpu()])
+    await runner.probe_gpu("gpu_1")
+    assert triggers == ["gpu probe"]
+
+
+async def test_a_probe_that_verifies_nothing_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, *_ = _build([_gpu()], _Container(stdout=_payload([], {"qsv_h265": "init failed"})))
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []
+
+
+async def test_a_probe_that_did_not_run_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An infra failure keeps the row's previous encoders: nothing changed, so nothing redrains."""
+    triggers = _record_redrains(monkeypatch)
+    runner, _db, docker, *_ = _build([_gpu(encoder_kinds=["h265"])])
+    assert docker is not None
+    docker.containers.run_exc = RuntimeError("ssh transport closed")
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []
+
+
+async def test_a_probe_of_a_deleted_row_does_not_redrain(monkeypatch: pytest.MonkeyPatch) -> None:
+    triggers = _record_redrains(monkeypatch)
+    runner, db, docker, *_ = _build([_gpu()])
+    assert docker is not None
+    docker.containers.on_run = lambda _kw: db.rows.__setitem__("gpus", [])
+    await runner.probe_gpu("gpu_1")
+    assert triggers == []

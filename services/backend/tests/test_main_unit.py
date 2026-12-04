@@ -217,51 +217,6 @@ async def test_refresh_gpu_inventory_respects_existing_rows(monkeypatch: pytest.
     assert hub.events == []
 
 
-async def test_refresh_gpu_inventory_releases_orphaned_claims(monkeypatch: pytest.MonkeyPatch) -> None:
-    """With seed-once inventory a BUSY row whose claim was nulled by a
-    task delete, or whose task finished, is freed at boot. A QUEUED or
-    IN_PROGRESS claimant may still be running and keeps its GPU."""
-    from arm_common import Gpu, GpuStatus, TranscodeTask, TranscodeTaskStatus
-    from arm_common.enums import GpuVendor
-
-    from tests._fakes import FakeSession
-
-    def gpu(gid: str, claim: str | None, status: GpuStatus = GpuStatus.BUSY) -> Gpu:
-        return Gpu(
-            id=gid, vendor=GpuVendor.VAAPI, device_path=f"/dev/dri/{gid}", status=status, claimed_by_task_id=claim
-        )
-
-    def task(tid: str, status: TranscodeTaskStatus) -> TranscodeTask:
-        return TranscodeTask(id=tid, session_application_id="sap_1", source_track_id="trk_1", status=status)
-
-    db = FakeSession()
-    db.rows["gpus"] = [
-        gpu("nulled", None),
-        gpu("done", "txt_done"),
-        gpu("gone", "txt_gone"),
-        gpu("queued", "txt_q"),
-        gpu("running", "txt_r"),
-        gpu("free", None, GpuStatus.AVAILABLE),
-    ]
-    db.rows["transcode_tasks"] = [
-        task("txt_done", TranscodeTaskStatus.DONE),
-        task("txt_q", TranscodeTaskStatus.QUEUED),
-        task("txt_r", TranscodeTaskStatus.IN_PROGRESS),
-    ]
-    monkeypatch.setattr(gpu_inventory, "SessionLocal", lambda: _SessionCtx(db))
-    await gpu_inventory.refresh_gpu_inventory(_Hub())
-    state = {g.id: (g.status, g.claimed_by_task_id) for g in db.rows["gpus"]}
-    assert state == {
-        "nulled": (GpuStatus.AVAILABLE, None),
-        "done": (GpuStatus.AVAILABLE, None),
-        "gone": (GpuStatus.AVAILABLE, None),
-        "queued": (GpuStatus.BUSY, "txt_q"),
-        "running": (GpuStatus.BUSY, "txt_r"),
-        "free": (GpuStatus.AVAILABLE, None),
-    }
-    assert db.committed
-
-
 async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
     """With the feature enabled and no local index, the loop refreshes once,
     stamps thediscdb_refreshed_at on the singleton Config, commits, then
@@ -629,7 +584,13 @@ def _stub_boot_except_ripper_and_crash_sweep(
 
     for name in ("_run_migrations", "ensure_roots", "default_roots"):
         monkeypatch.setattr(main_mod, name, _noop)
-    for name in ("_run_seeders", "_load_signing_key", "refresh_gpu_inventory", "_sweep_orphaned_applications"):
+    for name in (
+        "_run_seeders",
+        "_load_signing_key",
+        "refresh_gpu_inventory",
+        "_sweep_orphaned_applications",
+        "_redrain_parked_applications",
+    ):
         monkeypatch.setattr(main_mod, name, _async_zero)
     monkeypatch.setattr(main_mod.image_cache, "startup_scan", _noop)
     monkeypatch.setattr(services, "_attach_request_services", _attach)
@@ -671,3 +632,58 @@ async def test_start_reconciles_the_rippers_before_the_crash_sweep_and_hands_it_
     await services.start()
 
     assert events == ["ripper reconcile", ("crash sweep", main_mod.SessionLocal, adopted)]
+
+
+# --- boot redrain of parked applications (#673) ------------------------------
+
+
+async def test_start_redrains_parked_applications_once_after_the_gpu_probe_runner_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A rip parked for a GPU that became usable while the backend was down
+    is redrained at boot, after the probe runner has marked never-probed rows
+    as awaiting their boot probe."""
+    services = main_mod._BackendServices(SimpleNamespace(state=SimpleNamespace()))  # type: ignore[arg-type]
+    _stub_boot_except_ripper_and_crash_sweep(monkeypatch, services)
+    events: list[object] = []
+
+    async def _start_ripper_manager() -> dict[str, datetime | None]:
+        return {}
+
+    async def _crash_sweep(*_a: object) -> int:
+        return 0
+
+    runner = SimpleNamespace(shutdown=lambda *_a: None)
+
+    def _start_gpu_probe_runner() -> object:
+        events.append("gpu probe runner")
+        return runner
+
+    async def _redrain(hub: object) -> int:
+        events.append(("redrain", hub))
+        return 0
+
+    monkeypatch.setattr(services, "_start_ripper_manager", _start_ripper_manager)
+    monkeypatch.setattr(main_mod, "sweep_in_flight_jobs", _crash_sweep)
+    monkeypatch.setattr(services, "_start_gpu_probe_runner", _start_gpu_probe_runner)
+    monkeypatch.setattr(main_mod, "_redrain_parked_applications", _redrain)
+
+    await services.start()
+
+    assert events == ["gpu probe runner", ("redrain", services._app.state.ws_hub)]
+
+
+async def test_boot_redrain_runs_on_its_own_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = object()
+    hub = object()
+    calls: list[tuple[object, object, str]] = []
+
+    async def _redrain(session: object, ws_hub: object, *, trigger: str) -> int:
+        calls.append((session, ws_hub, trigger))
+        return 2
+
+    monkeypatch.setattr(main_mod, "SessionLocal", lambda: _SessionCtx(db))
+    monkeypatch.setattr(main_mod, "redrain_parked_applications", _redrain)
+
+    assert await main_mod._redrain_parked_applications(hub) == 2  # type: ignore[arg-type]
+    assert calls == [(db, hub, "backend startup")]

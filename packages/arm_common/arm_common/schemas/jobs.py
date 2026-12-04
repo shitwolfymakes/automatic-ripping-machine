@@ -180,15 +180,15 @@ class TranscodeProgressSummary(BaseModel):
     aggregating ALL of a job's `SessionApplication` rows. `state` is the
     job-level rollup (see `_summarize_transcode_progress`): `transcoding`
     while any session is in-flight, `done`/`done_partial`/`failed` once all
-    are terminal. `None` on `JobView` means no session was applied (the job
+    are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
     is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
     mean of the job's task `progress_pct`. `tasks_active` counts the tasks
-    that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
-    claimed): while it is above 0 the job cannot be deleted.
+    that `transcode_task_blocks_job_delete` (in progress, or queued and
+    spawned in any pool): while it is above 0 the job cannot be deleted.
     """
 
-    state: Literal["transcoding", "done", "done_partial", "failed"]
+    state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
     tasks_total: int
     tasks_done: int
     tasks_failed: int
@@ -212,7 +212,7 @@ class JobActions(BaseModel):
 
 def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
     """`transcode_active`: a running transcode task (in progress, or queued
-    with a GPU claimed), which a delete would pull out from under its
+    and spawned in any pool), which a delete would pull out from under its
     transcoder, so the delete is refused."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,
