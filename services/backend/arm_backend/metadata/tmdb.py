@@ -31,7 +31,7 @@ class TMDBClient:
         """GET /search/{endpoint} through the shared handler and return the raw
         `results` list (shared by the top-hit and multi-candidate paths)."""
         body = await self._service.get_json(f"{_base_url()}/search/{endpoint}", params=params, headers=self._headers)
-        results: list[dict[str, Any]] = object_body(body, "tmdb").get("results") or []
+        results: list[dict[str, Any]] = object_body(body, self._service.name).get("results") or []
         return results
 
     @staticmethod
@@ -123,7 +123,7 @@ class TMDBClient:
             params={"append_to_response": f"external_ids,{credits}"},
             headers=self._headers,
         )
-        return object_body(body, "tmdb")
+        return object_body(body, self._service.name)
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any]) -> None:
@@ -154,7 +154,7 @@ class TMDBClient:
         fan-out and per identify hit, and one failure must fail neither)."""
         try:
             body = await self._service.get_json(f"{_base_url()}/{kind}/{tmdb_id}/external_ids", headers=self._headers)
-            return self._id_map(object_body(body, "tmdb"))
+            return self._id_map(object_body(body, self._service.name))
         except LookupError:
             return {}
 
@@ -177,7 +177,7 @@ class TMDBClient:
             params={"external_source": "imdb_id"},
             headers=self._headers,
         )
-        data = object_body(body, "tmdb")
+        data = object_body(body, self._service.name)
         if data.get("movie_results"):
             parsed = self._parse_one(data["movie_results"][0], "movie")
             if parsed is None:

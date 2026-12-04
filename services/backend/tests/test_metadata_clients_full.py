@@ -8,6 +8,8 @@ and extract_poster_url's provider precedence.
 
 from __future__ import annotations
 
+from arm_common import ExternalService
+
 import httpx
 import pytest
 import respx
@@ -272,7 +274,12 @@ class _Clock:
 def _mb_service(http_client, clock: _Clock) -> ExternalHttp:  # type: ignore[no-untyped-def]
     """The real MusicBrainz policy (1 req/s spacing) on the fake clock."""
     return ExternalHttp(
-        http_client, SERVICE_POLICIES["musicbrainz"], clock=clock.now, sleep=clock.sleep, rand=lambda: 0.5
+        http_client,
+        ExternalService.MUSICBRAINZ,
+        SERVICE_POLICIES[ExternalService.MUSICBRAINZ],
+        clock=clock.now,
+        sleep=clock.sleep,
+        rand=lambda: 0.5,
     )
 
 

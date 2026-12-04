@@ -1,5 +1,6 @@
 """TvdbEpisodes provider: login/token caching, resolve_show_id, seasons, season."""
 
+from arm_common import ExternalService
 import asyncio
 
 import httpx
@@ -40,7 +41,9 @@ def clock():
 
 @pytest.fixture
 def source_http(http_client, clock):
-    return ExternalHttp(http_client, ServicePolicy(name="svc", min_interval_s=0), clock=clock.now, sleep=_noop_sleep)
+    return ExternalHttp(
+        http_client, ExternalService.TMDB, ServicePolicy(min_interval_s=0), clock=clock.now, sleep=_noop_sleep
+    )
 
 
 @pytest.fixture

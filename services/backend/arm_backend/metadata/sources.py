@@ -12,7 +12,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, Literal, Protocol
 
-from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT, Config
+from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT, Config, ExternalService
 
 from arm_backend.external_http import ExternalHttp
 from arm_backend.metadata.arm_server import ArmServerClient
@@ -33,7 +33,7 @@ MUSICBRAINZ_USER_AGENT = DEFAULT_MUSICBRAINZ_USER_AGENT
 
 
 class OnlineSource(Protocol):
-    id: str
+    id: ExternalService
     media_types: frozenset[str]
     # The Config column this source needs, or None when it needs nothing.
     # `configured()` is derived from it (see `_Adapter`), and a test pins the
@@ -69,11 +69,11 @@ class _Adapter:
     declaration and `configured` is read off it, so the two can never disagree
     and a keyless source states nothing at all."""
 
-    id: str
+    id: ExternalService
     media_types: frozenset[str] = frozenset()
     requires_key: str | None = None
 
-    def __init__(self, services: dict[str, ExternalHttp]) -> None:
+    def __init__(self, services: dict[ExternalService, ExternalHttp]) -> None:
         self._service = services[self.id]
 
     def _key(self, cfg: Config | None) -> str:
@@ -89,7 +89,7 @@ class _Adapter:
 
 
 class TmdbSource(_Adapter):
-    id = "tmdb"
+    id = ExternalService.TMDB
     media_types = frozenset({"movie", "tv"})
     requires_key: str | None = "tmdb_api_key"
 
@@ -114,7 +114,7 @@ class TmdbSource(_Adapter):
 
 
 class OmdbSource(_Adapter):
-    id = "omdb"
+    id = ExternalService.OMDB
     media_types = frozenset({"movie", "tv"})
     requires_key: str | None = "omdb_api_key"
 
@@ -137,7 +137,7 @@ class OmdbSource(_Adapter):
 class TvmazeSource(_Adapter):
     """TVmaze: keyless TV title search, candidates and IMDb lookup."""
 
-    id = "tvmaze"
+    id = ExternalService.TVMAZE
     media_types = frozenset({"tv"})
 
     async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
@@ -162,11 +162,11 @@ class TvmazeSource(_Adapter):
 class TvdbSource(_Adapter):
     """TVDB v4: keyed TV title search, candidates and IMDb lookup."""
 
-    id = "tvdb"
+    id = ExternalService.TVDB
     media_types = frozenset({"tv"})
     requires_key: str | None = "tvdb_api_key"
 
-    def __init__(self, services: dict[str, ExternalHttp]) -> None:
+    def __init__(self, services: dict[ExternalService, ExternalHttp]) -> None:
         super().__init__(services)
         self._cached: TVDBClient | None = None
         self._cached_key: str | None = None
@@ -203,7 +203,7 @@ class TvdbSource(_Adapter):
 
 
 class MusicBrainzSource(_Adapter):
-    id = "musicbrainz"
+    id = ExternalService.MUSICBRAINZ
     media_types = frozenset({"music"})
 
     def _client(self) -> MusicBrainzClient:
@@ -239,7 +239,7 @@ class ArmServerSource(_Adapter):
     """The ARM community database: DVD CRC64 → title. A fingerprint source
     only, never a title-search source."""
 
-    id = "arm_server"
+    id = ExternalService.ARM_SERVER
 
     async def lookup_fingerprint(self, cfg: Config | None, algo: str, value: str) -> MetadataResult | None:
         if algo != "crc64" or not value:
@@ -247,7 +247,7 @@ class ArmServerSource(_Adapter):
         return await ArmServerClient(self._service).lookup_by_crc64(value)
 
 
-def build_online_sources(services: dict[str, ExternalHttp]) -> dict[str, OnlineSource]:
+def build_online_sources(services: dict[ExternalService, ExternalHttp]) -> dict[str, OnlineSource]:
     """Every online source, keyed by id, over the per-service handlers."""
     sources: list[OnlineSource] = [
         TmdbSource(services),

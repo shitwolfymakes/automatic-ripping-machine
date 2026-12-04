@@ -73,7 +73,7 @@ class MusicBrainzClient:
             if not_found_detail is None:
                 raise
             raise LookupMiss(not_found_detail, status=e.status) from e
-        return object_body(body, "musicbrainz")
+        return object_body(body, self._service.name)
 
     async def lookup_disc_id(self, disc_id: str, toc: str | None = None) -> MetadataResult:
         """Exact disc-ID lookup. When that disc isn't listed (404 or no

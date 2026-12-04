@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 from arm_backend.external_http import LookupError
+from arm_common import ExternalService
 
 
 @dataclass(slots=True)
@@ -17,7 +18,7 @@ class MetadataResult:
     provider: str | None = None
 
 
-def object_body(body: Any, provider: str) -> dict[str, Any]:
+def object_body(body: Any, provider: ExternalService) -> dict[str, Any]:
     """A parsed JSON body as an object. A broken mirror can answer with a bare
     list; that raises `LookupError` (one provider's miss) instead of an
     AttributeError that would escape the dispatcher and fail identify."""

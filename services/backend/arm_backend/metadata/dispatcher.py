@@ -16,7 +16,7 @@ from arm_backend.metadata.source_selection import fingerprint_sources, online_so
 from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_backend.metadata.volume_label import normalize_volume_label
-from arm_common import Config, DiscType
+from arm_common import Config, DiscType, ExternalService
 from arm_common.schemas import ScanResult
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
@@ -114,7 +114,7 @@ class MetadataDispatcher:
     def __init__(
         self,
         http: httpx.AsyncClient,
-        services: dict[str, ExternalHttp],
+        services: dict[ExternalService, ExternalHttp],
         *,
         sources: Mapping[str, OnlineSource] | None = None,
     ) -> None:
@@ -282,18 +282,18 @@ class MetadataDispatcher:
         timeout (bounded by PROVIDER_TIMEOUT_SECONDS) changes nothing."""
         if hit is None or hit.kind not in ("movie", "tv"):
             return hit
-        if hit.provider == "tmdb":
+        if hit.provider == ExternalService.TMDB:
             return await self._fill_from_tmdb_external_ids(hit, cfg)
         imdb = hit.payload.get("imdb_id")
         if hit.payload.get("tmdb_id") or not isinstance(imdb, str) or not imdb:
             return hit
-        tmdb = self._sources.get("tmdb")
+        tmdb = self._sources.get(ExternalService.TMDB)
         if tmdb is None or tmdb.configured(cfg) is not None:
             return hit
         lookup = capability(tmdb, "lookup_imdb")
         if lookup is None:
             return hit
-        found = await self._call("tmdb", lookup(cfg, imdb))
+        found = await self._call(ExternalService.TMDB, lookup(cfg, imdb))
         if found is None or found.kind != hit.kind or found.payload.get("id") is None:
             return hit
         hit.payload["tmdb_id"] = str(found.payload["id"])
@@ -309,7 +309,9 @@ class MetadataDispatcher:
         try:
             with call_deadline(PROVIDER_TIMEOUT_SECONDS):
                 found = await asyncio.wait_for(
-                    TMDBClient(cfg.tmdb_api_key, self._services["tmdb"]).get_external_id_map(tmdb_id, kind),
+                    TMDBClient(cfg.tmdb_api_key, self._services[ExternalService.TMDB]).get_external_id_map(
+                        tmdb_id, kind
+                    ),
                     timeout=PROVIDER_TIMEOUT_SECONDS + SAFETY_SLACK_S,
                 )
         except TimeoutError:

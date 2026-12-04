@@ -46,6 +46,7 @@ from arm_common import (
     Config,
     DiscFingerprint,
     Drive,
+    ExternalService,
     Job,
     JobStatus,
     MediaType,
@@ -504,7 +505,7 @@ class IdentifyFlow:
         # music auto-apply switch says.
         return (
             result is not None
-            and result.provider == "musicbrainz"
+            and result.provider == ExternalService.MUSICBRAINZ
             and len(result.payload.get("toc_candidates") or []) > 1
         )
 

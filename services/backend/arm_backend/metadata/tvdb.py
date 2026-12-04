@@ -78,7 +78,7 @@ class TVDBClient:
 
     async def _login(self) -> str:
         body = await self._service.post_json(f"{_base_url()}/login", json={"apikey": self._api_key})
-        data = object_body(body, "tvdb").get("data")
+        data = object_body(body, self._service.name).get("data")
         token = data.get("token") if isinstance(data, dict) else None
         if not isinstance(token, str) or not token:
             raise LookupError("tvdb login returned no token")

@@ -94,8 +94,8 @@ class ArmServerClient:
                 params={"mode": "s", "crc64": crc64},
                 headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
             ),
-            "arm_server",
+            self._service.name,
         )
         if not body.get("success"):
-            raise LookupError(f"arm_server miss: {body.get('error', 'no match')}")
+            raise LookupError(f"{self._service.name} miss: {body.get('error', 'no match')}")
         return body

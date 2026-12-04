@@ -33,7 +33,7 @@ class OMDBClient:
         JSON object. `apikey` is injected here so callers only pass the
         query-specific params."""
         body = await self._service.get_json(_base_url(), params={"apikey": self._api_key, **params})
-        return object_body(body, "omdb")
+        return object_body(body, self._service.name)
 
     async def lookup_by_title(
         self,

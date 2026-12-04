@@ -201,6 +201,18 @@ class TrackRole(StrEnum):
     OTHER = "other"
 
 
+class ExternalService(StrEnum):
+    """An external service the backend calls over HTTP. The value is the id
+    config, stored provider keys and attempt records use."""
+
+    TMDB = "tmdb"
+    OMDB = "omdb"
+    TVDB = "tvdb"
+    TVMAZE = "tvmaze"
+    MUSICBRAINZ = "musicbrainz"
+    ARM_SERVER = "arm_server"
+
+
 class MediaType(StrEnum):
     MOVIE = "movie"
     TV = "tv"

@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+from arm_common import ExternalService
 
 logger = logging.getLogger("arm_backend.external_http")
 
@@ -69,20 +70,19 @@ class LookupBackingOff(LookupError):
 
 @dataclass(frozen=True)
 class ServicePolicy:
-    name: str
     min_interval_s: float
     timeout_s: float = 8.0
     cache_ttl_s: float = 86400
     cache_max: int = 512
 
 
-SERVICE_POLICIES: dict[str, ServicePolicy] = {
-    "tmdb": ServicePolicy(name="tmdb", min_interval_s=0.05),
-    "omdb": ServicePolicy(name="omdb", min_interval_s=0.1),
-    "tvdb": ServicePolicy(name="tvdb", min_interval_s=0.1),
-    "tvmaze": ServicePolicy(name="tvmaze", min_interval_s=0.5),
-    "musicbrainz": ServicePolicy(name="musicbrainz", min_interval_s=1.0),
-    "arm_server": ServicePolicy(name="arm_server", min_interval_s=0.1),
+SERVICE_POLICIES: dict[ExternalService, ServicePolicy] = {
+    ExternalService.TMDB: ServicePolicy(min_interval_s=0.05),
+    ExternalService.OMDB: ServicePolicy(min_interval_s=0.1),
+    ExternalService.TVDB: ServicePolicy(min_interval_s=0.1),
+    ExternalService.TVMAZE: ServicePolicy(min_interval_s=0.5),
+    ExternalService.MUSICBRAINZ: ServicePolicy(min_interval_s=1.0),
+    ExternalService.ARM_SERVER: ServicePolicy(min_interval_s=0.1),
 }
 
 RETRY_STATUSES = frozenset({500, 502, 503, 504, 429})
@@ -143,6 +143,7 @@ class ExternalHttp:
     def __init__(
         self,
         http: httpx.AsyncClient,
+        name: ExternalService,
         policy: ServicePolicy,
         *,
         clock: Callable[[], float] = time.monotonic,
@@ -150,6 +151,7 @@ class ExternalHttp:
         rand: Callable[[], float] = random.random,
     ) -> None:
         self._http = http
+        self.name = name
         self._policy = policy
         self._clock = clock
         self._sleep = sleep
@@ -173,7 +175,7 @@ class ExternalHttp:
         return self.retry_in() > 0
 
     def backing_off_detail(self) -> str:
-        return _backing_off_message(self._policy.name, self.retry_in())
+        return _backing_off_message(self.name, self.retry_in())
 
     async def get_json(
         self,
@@ -236,8 +238,8 @@ class ExternalHttp:
         verdict = admission(self._skip_until, self._probing, self._clock())
         if verdict == "refuse":
             wait = self.retry_in()
-            logger.debug("provider=%s call refused next_probe_in=%.1f", self._policy.name, wait)
-            raise LookupBackingOff(_backing_off_message(self._policy.name, wait), retry_in=wait)
+            logger.debug("provider=%s call refused next_probe_in=%.1f", self.name, wait)
+            raise LookupBackingOff(_backing_off_message(self.name, wait), retry_in=wait)
         if verdict == "probe":
             self._probing = True
         return verdict == "probe"
@@ -258,7 +260,7 @@ class ExternalHttp:
     def _time_left_or_raise(self, deadline: float) -> float:
         left = deadline - self._clock()
         if left <= 0:
-            raise _BudgetSpent(f"{self._policy.name} no time left")
+            raise _BudgetSpent(f"{self.name} no time left")
         return left
 
     async def _send_with_retries(self, method: str, url: str, *, max_sends: int = MAX_SENDS, **kwargs: Any) -> Any:
@@ -281,7 +283,7 @@ class ExternalHttp:
                 raise failure
             logger.info(
                 "retry provider=%s attempt=%d/%d %s pause=%.1f",
-                self._policy.name,
+                self.name,
                 attempt,
                 MAX_SENDS,
                 _failure_label(failure),
@@ -314,7 +316,7 @@ class ExternalHttp:
         (response or None, failure) when the failure is retryable; a timeout
         raises (never retried). `capped`: the caller's deadline cut this
         send's window short, so a timeout is not the provider's fault."""
-        name = self._policy.name
+        name = self.name
         try:
             response = await self._http.request(
                 method,
@@ -352,7 +354,7 @@ class ExternalHttp:
 
     def _parse_response(self, response: httpx.Response | None) -> Any:
         assert response is not None
-        name = self._policy.name
+        name = self.name
         status = response.status_code
         if status == 404:
             raise LookupMiss(f"{name} not found", status=404)
@@ -377,13 +379,11 @@ class ExternalHttp:
         self._skip_until = now + self._skip_s
         if self._down_since is None:
             self._down_since = now
-        logger.warning(
-            "provider=%s backing off streak=%d next_probe_in=%g", self._policy.name, self._streak, self._skip_s
-        )
+        logger.warning("provider=%s backing off streak=%d next_probe_in=%g", self.name, self._streak, self._skip_s)
 
     def _record_healthy(self) -> None:
         if self._down_since is not None:
-            logger.info("provider=%s recovered after %.0f s", self._policy.name, self._clock() - self._down_since)
+            logger.info("provider=%s recovered after %.0f s", self.name, self._clock() - self._down_since)
         self._streak = 0
         self._skip_until = None
         self._skip_s = 0.0
@@ -419,10 +419,10 @@ class ExternalHttp:
             del self._cache[next(iter(self._cache))]
 
 
-def build_service_http(http: httpx.AsyncClient) -> dict[str, ExternalHttp]:
+def build_service_http(http: httpx.AsyncClient) -> dict[ExternalService, ExternalHttp]:
     """One handler per service, all sharing `http`. Built once at startup: the
     rate limit, cache and backoff state of a service must be one object."""
-    return {name: ExternalHttp(http, policy) for name, policy in SERVICE_POLICIES.items()}
+    return {name: ExternalHttp(http, name, policy) for name, policy in SERVICE_POLICIES.items()}
 
 
 class _Missing:
@@ -443,7 +443,7 @@ def _retry_after(response: httpx.Response | None) -> float | None:
     return value if math.isfinite(value) and value > 0 else None
 
 
-def _backing_off_message(name: str, wait: float) -> str:
+def _backing_off_message(name: ExternalService, wait: float) -> str:
     return f"{name} backing off, next try in {math.ceil(wait)} s"
 
 

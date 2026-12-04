@@ -1,5 +1,6 @@
 """TmdbEpisodes provider: resolve_show_id, seasons, season."""
 
+from arm_common import ExternalService
 import httpx
 import pytest
 import respx
@@ -25,7 +26,7 @@ async def http_client():
 
 @pytest.fixture
 def source_http(http_client):
-    return ExternalHttp(http_client, ServicePolicy(name="svc", min_interval_s=0), sleep=_noop_sleep)
+    return ExternalHttp(http_client, ExternalService.TMDB, ServicePolicy(min_interval_s=0), sleep=_noop_sleep)
 
 
 @pytest.fixture
