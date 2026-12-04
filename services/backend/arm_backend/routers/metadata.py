@@ -51,25 +51,37 @@ SearchType = Literal["movie", "tv"]
 SearchProvider = Literal["tmdb", "omdb", "tvmaze", "tvdb"]
 
 
+def _release_fields(r: MetadataResult) -> dict[str, Any]:
+    """The MusicBrainz release fields of a candidate. Video providers reuse
+    some of these keys with other meanings (TMDb/TVDB `status` is the show's
+    state, and TVDB's is an object), so only music results are read."""
+    if r.kind != "music":
+        return {}
+    payload = r.payload or {}
+    rg = payload.get("release-group")
+    track_count = payload.get("track_count") or payload.get("track-count")
+    return {
+        "release_type": rg.get("primary-type") if isinstance(rg, dict) else None,
+        "format": payload.get("format"),
+        "country": payload.get("country"),
+        "status": payload.get("status"),
+        "track_count": track_count if isinstance(track_count, int) else None,
+    }
+
+
 def _to_candidate(r: MetadataResult) -> MetadataCandidate:
     payload = r.payload or {}
     provider_id = payload.get("imdb_id") or payload.get("imdbID") or payload.get("id")
-    rg = payload.get("release-group") or {}
-    track_count = payload.get("track_count") or payload.get("track-count")
     return MetadataCandidate(
         title=r.title,
         year=r.year,
         kind=r.kind,
         poster_url=extract_poster_url(r),
         provider_id=str(provider_id) if provider_id is not None else None,
-        release_type=(rg.get("primary-type") if isinstance(rg, dict) else None),
-        format=payload.get("format"),
-        country=payload.get("country"),
-        status=payload.get("status"),
-        track_count=int(track_count) if isinstance(track_count, int) else None,
         external_ids=external_ids_of(r),
         provider=r.provider,
         facts=facts_for(r.provider, r.kind, payload),
+        **_release_fields(r),
     )
 
 
