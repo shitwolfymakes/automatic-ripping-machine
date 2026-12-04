@@ -164,8 +164,8 @@ class MusicBrainzClient:
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.
 
-        Mirrors lookup_disc_id's projection (artist/album/tracks spread over the
-        raw release dict) but keyed on a known release MBID instead of a disc-id
+        Mirrors lookup_disc_id (typed `music` section, raw release as the
+        payload) but keyed on a known release MBID instead of a disc-id
         lookup. A 404 (unknown MBID) surfaces as the not-found LookupError.
         """
         body = await self._get(
@@ -365,7 +365,7 @@ def _pick_medium_for_toc(media: list[dict[str, Any]], toc: str | None) -> tuple[
     return None, 1
 
 
-def _music_of(artist: str, album: str, tracks: list[MusicTrackMeta]) -> MusicMeta:
+def _music_of(artist: str, album: Any, tracks: list[MusicTrackMeta]) -> MusicMeta:
     """The typed music section; an empty artist credit is no artist, and a
     non-string album is dropped rather than failing validation."""
     return MusicMeta(

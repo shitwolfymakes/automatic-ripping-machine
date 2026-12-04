@@ -165,7 +165,7 @@ async def test_musicbrainz_extracts_artist_album_tracks(http_client):
         {"title": "Breathe", "position": 2, "length_ms": None, "disc_number": 1},
         {"title": "On the Run", "position": 3, "length_ms": None, "disc_number": 1},
     ]
-    # release["id"] is preserved by spread — extract_poster_url derives
+    # release["id"] stays in the raw payload (dict(top)) — extract_poster_url derives
     # the Cover Art Archive URL from it.
     assert result.payload["id"] == "rel-uuid-1"
 
@@ -212,8 +212,8 @@ async def test_musicbrainz_multi_disc_matches_by_disc_id(http_client):
         "Twilight to Starlight 1",
         "Twilight to Starlight 2",
     ]
-    # the matched medium's position IS the disc number — it must reach the
-    # payload so the {disc} naming token resolves at apply time
+    # the matched medium's position IS the disc number — it must reach
+    # `disc_number` so the {disc} naming token resolves at apply time
     assert result.disc_number == 2
 
 
@@ -278,33 +278,6 @@ async def test_musicbrainz_multi_artist_credit_with_joinphrase(http_client):
     client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
     result = await client.lookup_disc_id("q")
     assert result.music.artist == "Daft Punk & The Weeknd"
-
-
-@respx.mock
-async def test_musicbrainz_empty_artist_credit_yields_empty_string(http_client):
-    """Edge: `artist-credit` is empty — artist resolves to empty string.
-    Downstream this trips template validation as a fan-out skip, NOT a
-    500. The identify itself still succeeds (title/year are present)."""
-    respx.get("https://musicbrainz.org/ws/2/discid/q").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "releases": [
-                    {
-                        "id": "r1",
-                        "title": "Unknown Artist Disc",
-                        "date": "2010",
-                        "artist-credit": [],
-                        "media": [{"tracks": [{"position": "1", "title": "T1"}]}],
-                    }
-                ],
-            },
-        )
-    )
-    client = MusicBrainzClient("arm-test/0.0 (test@example.com)", svc("musicbrainz", http_client))
-    result = await client.lookup_disc_id("q")
-    assert result.music.artist is None
-    assert result.music.album == "Unknown Artist Disc"
 
 
 @respx.mock
@@ -1803,6 +1776,7 @@ async def test_empty_artist_credit_gives_no_artist(http_client):
     )
     r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
     assert r.music.artist is None
+    assert r.music.album == _mb_release()["title"]
 
 
 @respx.mock

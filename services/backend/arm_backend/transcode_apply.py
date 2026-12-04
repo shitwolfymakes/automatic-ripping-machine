@@ -177,8 +177,8 @@ def _build_track_ctx(
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
-    # Music naming reads the typed `music` section; the bare
-    # top-level keys are the fallback for older rows.
+    # Music naming reads the typed `music` section; the bare top-level
+    # `artist`/`album` (and `disc`) keys are the fallback for older rows.
     music_meta = _music_meta(metadata)
 
     track_title = _music_track_title(music_meta, track.index)

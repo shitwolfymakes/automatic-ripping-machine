@@ -42,12 +42,11 @@ def metadata_with_identity(
 ) -> dict[str, Any]:
     """Fold a provider hit into the job's metadata bag.
 
-    The raw payload is
-    filed under `provider_raw[<provider>]`, the conclusions land in the
-    typed `identity` section, and a music hit's typed `music` section is
-    copied across. Nothing from a
-    provider reaches the top level, so re-identifying with a different
-    provider can no longer leave contradictory keys behind.
+    The raw payload is filed under `provider_raw[<provider>]`, the
+    conclusions land in the typed `identity` section, and a music hit's
+    typed `music` section is copied across. Nothing from a provider
+    reaches the top level, so re-identifying with a different provider can
+    no longer leave contradictory keys behind.
     """
     payload = result.payload or {}
     provider = result.provider or "unknown"

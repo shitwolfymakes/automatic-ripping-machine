@@ -74,6 +74,16 @@ def test_track_past_the_listing_has_no_title() -> None:
     assert tags.track_total == 3
 
 
+def test_top_level_tracks_without_music_section_give_no_title_or_total() -> None:
+    md = {"artist": "Björk", "album": "Homogenic", "tracks": [{"title": "Hunter"}]}
+
+    tags = music_tags_for(_cd_job(md), _audio_track(1))
+
+    assert tags is not None
+    assert tags.title is None
+    assert tags.track_total is None
+
+
 def test_disc_number_falls_back_to_the_track_listing() -> None:
     md = _identified_metadata()
     md["music"]["tracks"][0]["disc_number"] = 2
@@ -94,8 +104,8 @@ def test_job_disc_number_wins_over_the_track_listing() -> None:
     assert tags.disc_number == 3
 
 
-def test_pre_0032_top_level_keys_still_tag() -> None:
-    # The same fallback the output filename uses; the track listing reads only the music section.
+def test_pre_0032_top_level_artist_album_still_tag() -> None:
+    # Top-level artist/album still tag (the output filename's fallback); the track listing reads only the music section.
     md = {"artist": "Björk", "album": "Homogenic", "music": {"tracks": [{"title": "Hunter"}]}}
 
     tags = music_tags_for(_cd_job(md), _audio_track(1))
