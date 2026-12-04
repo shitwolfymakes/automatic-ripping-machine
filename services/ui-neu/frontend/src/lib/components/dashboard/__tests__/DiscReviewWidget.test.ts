@@ -332,6 +332,57 @@ describe('DiscReviewWidget', () => {
 		});
 	});
 
+	describe('partial rip, still unidentified', () => {
+		const partial = createJob({
+			status: 'ripped_partial',
+			title: 'MY_DISC',
+			metadata_json: { flags: { unidentified: true } }
+		});
+
+		async function renderPartial() {
+			const { fetchJob } = await import('$lib/api/jobs');
+			const original = vi.mocked(fetchJob).getMockImplementation();
+			vi.mocked(fetchJob).mockResolvedValue({ ...createJobDetail(), job: partial });
+			const ondismiss = vi.fn();
+			renderComponent(DiscReviewWidget, { props: { job: partial, paused: false, ondismiss } });
+			return { ondismiss, restore: () => vi.mocked(fetchJob).mockImplementation(original!) };
+		}
+
+		it('asks for the identity, not a session', async () => {
+			const { restore } = await renderPartial();
+			try {
+				await screen.findByRole('button', { name: 'Start' });
+				expect(screen.getByText('Ripped: Needs Identity')).toBeInTheDocument();
+				expect(screen.getByText('IDENTIFY')).toBeInTheDocument();
+				expect(screen.queryByText('RIPPED | NEEDS SESSION')).toBeNull();
+				expect(screen.queryByText('Ripped: Apply Session')).toBeNull();
+				expect(screen.queryByRole('button', { name: 'Apply session & transcode' })).toBeNull();
+			} finally {
+				restore();
+			}
+		});
+
+		it('Start resolves the job without starting a rip', async () => {
+			const { resolveJob, startWaitingJob } = await import('$lib/api/jobs');
+			const { ondismiss, restore } = await renderPartial();
+			try {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Start' }));
+				await waitFor(() =>
+					expect(resolveJob).toHaveBeenCalledWith('job_1', {
+						title: 'MY_DISC',
+						year: 2024,
+						disc_number: null,
+						disc_total: null
+					})
+				);
+				await waitFor(() => expect(ondismiss).toHaveBeenCalled());
+				expect(startWaitingJob).not.toHaveBeenCalled();
+			} finally {
+				restore();
+			}
+		});
+	});
+
 	describe('held identity suggestion', () => {
 		const suggestionMeta = {
 			identity_suggestion: {

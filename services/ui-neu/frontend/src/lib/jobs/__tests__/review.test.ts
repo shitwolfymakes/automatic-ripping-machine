@@ -1,5 +1,11 @@
 import { describe, it, expect } from 'vitest';
-import { identitySuggestionOf, isIdentifyMiss, missReason, reviewPhaseBadge } from '$lib/jobs/review';
+import {
+	identitySuggestionOf,
+	isIdentifyMiss,
+	isRippedAwaitingIdentity,
+	missReason,
+	reviewPhaseBadge
+} from '$lib/jobs/review';
 
 type TP = { state: string; tasks_total: number; tasks_done: number; percent: number } | null;
 
@@ -18,6 +24,10 @@ describe('reviewPhaseBadge', () => {
 	});
 	it('ripped_awaiting_identify -> IDENTIFY', () => {
 		expect(reviewPhaseBadge(badgeJob('ripped_awaiting_identify')).label).toBe('IDENTIFY');
+	});
+	it('ripped_partial still flagged unidentified -> IDENTIFY, not NEEDS SESSION', () => {
+		const job = { ...badgeJob('ripped_partial'), metadata_json: { flags: { unidentified: true } } };
+		expect(reviewPhaseBadge(job).label).toBe('IDENTIFY');
 	});
 	it('identified -> READY primary', () => {
 		const b = reviewPhaseBadge(badgeJob('identified'));
@@ -66,6 +76,9 @@ describe('reviewPhaseBadge with an identity suggestion', () => {
 	it('ripped_awaiting_identify + suggestion -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('ripped_awaiting_identify')).label).toBe('CONFIRM TITLE');
 	});
+	it('unidentified ripped_partial + suggestion -> CONFIRM TITLE', () => {
+		expect(reviewPhaseBadge(heldJob('ripped_partial')).label).toBe('CONFIRM TITLE');
+	});
 	it('previously ripped still wins over a suggestion', () => {
 		const b = reviewPhaseBadge(heldJob('awaiting_review', { previously_ripped: { job_id: 'job_old' } }));
 		expect(b.label).toBe('ALREADY RIPPED');
@@ -95,6 +108,22 @@ describe('isIdentifyMiss', () => {
 			true
 		);
 		expect(isIdentifyMiss({ status: 'awaiting_review', metadata_json: { flags: {} } } as any)).toBe(false);
+	});
+});
+
+describe('isRippedAwaitingIdentity', () => {
+	const flagged = (status: string) => ({ status, metadata_json: { flags: { unidentified: true } } }) as any;
+	const plain = (status: string) => ({ status, metadata_json: {} }) as any;
+	it('is a ripped placeholder, or a ripped job still flagged unidentified', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_awaiting_identify'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped_partial'))).toBe(true);
+		expect(isRippedAwaitingIdentity(flagged('ripped'))).toBe(true);
+	});
+	it('is false once identified, and before the rip', () => {
+		expect(isRippedAwaitingIdentity(plain('ripped_partial'))).toBe(false);
+		expect(isRippedAwaitingIdentity(plain('ripped'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('awaiting_user_id'))).toBe(false);
+		expect(isRippedAwaitingIdentity(flagged('identified'))).toBe(false);
 	});
 });
 

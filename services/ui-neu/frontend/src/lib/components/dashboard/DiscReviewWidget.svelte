@@ -9,8 +9,12 @@
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
-	import { isAwaitingIdentity, isRipped } from '$lib/jobs/status-groups';
-	import { identitySuggestionOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
+	import {
+		identitySuggestionOf,
+		isRippedAwaitingIdentity,
+		previouslyRippedJobId,
+		reviewPhaseBadge
+	} from '$lib/jobs/review';
 	import { appliedSessionName, reviewSourceRow, reviewStatusLabel } from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
@@ -76,19 +80,24 @@
 	let isData = $derived(job?.disc_type === 'data');
 	let isVideo = $derived(!isMusic && !isData);
 	let status = $derived(reviewData.detail?.job?.status ?? job?.status ?? '');
+	// The rip is done but identification never landed: the ripped placeholder,
+	// or a ripped (or partial) job still flagged unidentified.
+	let rippedNeedsIdentity = $derived.by(() => {
+		const current = reviewData.detail?.job ?? job;
+		return !!current && isRippedAwaitingIdentity(current);
+	});
 	// "Start rip" (save + start) stays available through the whole review phase —
 	// including after a metadata Save has identified the disc — so saving never
 	// removes the way to start the rip. On a disc that already ripped the same
 	// button only saves the identity. Cancel still abandons.
 	let canStart = $derived(
-		['awaiting_user_id', 'awaiting_review', 'ripped_awaiting_identify', 'identified'].includes(status)
+		['awaiting_user_id', 'awaiting_review', 'identified'].includes(status) || rippedNeedsIdentity
 	);
-	// The rip is done but identification never landed.
-	let rippedNeedsIdentity = $derived(isRipped(status) && isAwaitingIdentity(status));
-	// Post-rip phase: the disc already ripped and is awaiting a transcode session.
-	// The card comes back so the operator can apply a session (which starts the
-	// transcode) and fix metadata. No countdown, and "Apply session" is primary.
-	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status));
+	// Post-rip phase: the disc already ripped, has its identity, and is awaiting
+	// a transcode session. The card comes back so the operator can apply a
+	// session (which starts the transcode) and fix metadata. No countdown, and
+	// "Apply session" is primary.
+	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
 
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
 	// `job` prop, so the poster/title update immediately without a full dashboard
