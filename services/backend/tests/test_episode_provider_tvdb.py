@@ -191,13 +191,13 @@ async def test_login_non_string_token_raises_source_error(provider):
 @respx.mock
 async def test_first_call_non_401_error_propagates_without_relogin(provider):
     """A non-auth error (e.g. a 5xx) on the first attempt must surface as-is
-    — no re-login, no retry."""
+    — no re-login (the transport retries a 5xx on its own)."""
     login = _login_route()
     route = respx.get(f"{BASE}/series/1/extended").mock(return_value=httpx.Response(503))
     with pytest.raises(LookupError, match="status=503"):
         await provider.seasons("1")
     assert login.call_count == 1
-    assert route.call_count == 1
+    assert route.call_count == 4
 
 
 @respx.mock
@@ -205,11 +205,11 @@ async def test_retry_after_relogin_non_401_error_propagates(provider):
     """401, then re-login succeeds, but the retried call fails with a
     different error (not another 401) — that error must surface as-is."""
     login = _login_route()
-    route = respx.get(f"{BASE}/series/1/extended").mock(side_effect=[httpx.Response(401), httpx.Response(503)])
+    route = respx.get(f"{BASE}/series/1/extended").mock(side_effect=[httpx.Response(401), *[httpx.Response(503)] * 4])
     with pytest.raises(LookupError, match="status=503"):
         await provider.seasons("1")
     assert login.call_count == 2
-    assert route.call_count == 2
+    assert route.call_count == 5
 
 
 @respx.mock

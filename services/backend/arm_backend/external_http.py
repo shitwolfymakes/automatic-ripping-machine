@@ -13,9 +13,12 @@ Never logs headers, params or URLs with query strings: those may carry API keys.
 import asyncio
 import copy
 import logging
+import math
 import random
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -30,8 +33,7 @@ class LookupError(Exception):  # noqa: A001 - the shared error family keeps its 
 
     `status` carries the HTTP status code when this error came from a definite
     status-code response (401/403/another non-2xx/404); it stays `None` for
-    timeouts, transport errors, invalid JSON, "backing off", and a retried 429
-    where there is no single status to report. Callers that need to react to a
+    timeouts, transport errors, invalid JSON and "backing off". Callers that need to react to a
     specific status (TVDB re-logging in on a 401) check `.status` rather than
     pattern-matching the message."""
 
@@ -74,15 +76,18 @@ SERVICE_POLICIES: dict[str, ServicePolicy] = {
     "arm_server": ServicePolicy(name="arm_server", min_interval_s=0.1),
 }
 
-_DEFAULT_RETRY_AFTER = 5
-_MAX_RETRY_AFTER = 30
+RETRY_STATUSES = frozenset({500, 502, 503, 504, 429})
+RETRY_PAUSES_S = (0.5, 1.0, 2.0)
+MAX_SENDS = len(RETRY_PAUSES_S) + 1
+JITTER = 0.2
+MIN_ATTEMPT_S = 0.5
 _BACKOFF_AFTER = 3
 _BACKOFF_S = 600.0
 
 
 class ExternalHttp:
-    """Per-service async HTTP handler: rate limit, opt-in TTL cache, 429
-    retry-once, status-code error mapping, and consecutive-error backoff.
+    """Per-service async HTTP handler: rate limit, opt-in TTL cache,
+    deadline-bounded retries, status-code error mapping, and consecutive-error backoff.
 
     An `asyncio.Lock` guards the rate-limit spacing wait and cache access only;
     the request itself runs outside it.
@@ -156,8 +161,18 @@ class ExternalHttp:
                 f"{self._policy.name} backing off, next try in {int(wait)} s",
                 retry_in=wait,
             )
-        await self._wait_for_rate_limit()
-        return await self._request(method, url, **kwargs)
+        # One call-level outcome for the error streak, however many sends the
+        # retries took. A cancellation is not an outcome and counts nothing.
+        try:
+            body = await self._send_with_retries(method, url, **kwargs)
+        except LookupMiss:
+            self._record_success()
+            raise
+        except LookupError:
+            self._record_error()
+            raise
+        self._record_success()
+        return body
 
     def _clear_expired_backoff(self) -> None:
         # Once the pause has elapsed the next request starts from a clean
@@ -176,39 +191,51 @@ class ExternalHttp:
                     await self._sleep(remaining)
             self._last_request_at = self._clock()
 
-    async def _request(
+    def _call_deadline(self) -> float:
+        left = time_left(self._clock)
+        return self._clock() + (self._policy.timeout_s if left is None else left)
+
+    async def _send_with_retries(self, method: str, url: str, **kwargs: Any) -> Any:
+        deadline = self._call_deadline()
+        attempt = 0
+        while True:
+            attempt += 1
+            await self._wait_for_rate_limit()
+            left = deadline - self._clock()
+            if left <= 0:
+                raise LookupTimeout(f"{self._policy.name} no time left")
+            response, failure = await self._send_once(method, url, timeout=min(self._policy.timeout_s, left), **kwargs)
+            if failure is None:
+                return self._parse_response(response)
+            if attempt == MAX_SENDS:
+                raise failure
+            pause = self._retry_pause(response, attempt)
+            if not self._fits(pause, deadline):
+                raise failure
+            logger.info(
+                "retry provider=%s attempt=%d/%d %s pause=%.1f",
+                self._policy.name,
+                attempt,
+                MAX_SENDS,
+                _failure_label(failure),
+                pause,
+            )
+            await self._sleep(pause)
+
+    async def _send_once(
         self,
         method: str,
         url: str,
         *,
+        timeout: float,
         params: dict[str, Any] | None = None,
         json: dict[str, Any] | None = None,
         headers: dict[str, str] | None = None,
         follow_redirects: bool = False,
-    ) -> Any:
-        response = await self._send(
-            method, url, params=params, json=json, headers=headers, follow_redirects=follow_redirects
-        )
-        if response.status_code == 429:
-            await self._sleep(_parse_retry_after(response.headers.get("Retry-After")))
-            response = await self._send(
-                method, url, params=params, json=json, headers=headers, follow_redirects=follow_redirects
-            )
-            if response.status_code == 429:
-                self._record_error()
-                raise LookupError(f"{self._policy.name} rate limited (429) twice")
-        return self._handle_response(response)
-
-    async def _send(
-        self,
-        method: str,
-        url: str,
-        *,
-        params: dict[str, Any] | None,
-        json: dict[str, Any] | None,
-        headers: dict[str, str] | None,
-        follow_redirects: bool,
-    ) -> httpx.Response:
+    ) -> tuple[httpx.Response | None, LookupError | None]:
+        """One send. Returns (response, None) when the response is final,
+        (response or None, failure) when the failure is retryable; a timeout
+        raises (never retried)."""
         name = self._policy.name
         try:
             response = await self._http.request(
@@ -218,37 +245,42 @@ class ExternalHttp:
                 json=json,
                 headers=headers,
                 follow_redirects=follow_redirects,
-                timeout=self._policy.timeout_s,
+                timeout=timeout,
             )
         except httpx.TimeoutException as e:
-            self._record_error()
             raise LookupTimeout(f"{name} timeout") from e
         except httpx.HTTPError as e:
-            self._record_error()
-            raise LookupError(f"{name} transport error: {e}") from e
+            return None, LookupError(f"{name} transport error: {e}")
         self._last_request_at = self._clock()
-        return response
+        if response.status_code in RETRY_STATUSES:
+            status = response.status_code
+            return response, LookupError(f"{name} status={status}", status=status)
+        return response, None
 
-    def _handle_response(self, response: httpx.Response) -> Any:
+    def _retry_pause(self, response: httpx.Response | None, attempt: int) -> float:
+        spread = 1 + (self._rand() * 2 - 1) * JITTER
+        pause = RETRY_PAUSES_S[attempt - 1] * spread
+        advised = _retry_after(response)
+        return pause if advised is None else max(pause, advised)
+
+    def _fits(self, pause: float, deadline: float) -> bool:
+        return self._clock() + pause + MIN_ATTEMPT_S <= deadline
+
+    def _parse_response(self, response: httpx.Response | None) -> Any:
+        assert response is not None
         name = self._policy.name
         status = response.status_code
         if status == 404:
-            self._record_success()
             raise LookupMiss(f"{name} not found", status=404)
         if status in (401, 403):
             logger.warning("auth_failed service=%s status=%d", name, status)
-            self._record_error()
             raise LookupError(f"{name} auth failed", status=status)
         if status < 200 or status >= 300:
-            self._record_error()
             raise LookupError(f"{name} status={status}", status=status)
         try:
-            body = response.json()
+            return response.json()
         except ValueError as e:
-            self._record_error()
             raise LookupError(f"{name} returned a non-JSON response") from e
-        self._record_success()
-        return body
 
     def _record_error(self) -> None:
         self._consecutive_errors += 1
@@ -297,11 +329,38 @@ class _Missing:
 _MISSING = _Missing()
 
 
-def _parse_retry_after(raw: str | None) -> float:
-    if raw is None:
-        return _DEFAULT_RETRY_AFTER
+def _retry_after(response: httpx.Response | None) -> float | None:
+    """Retry-After in seconds when it is a finite, positive number; else None."""
+    if response is None:
+        return None
     try:
-        value = int(raw)
+        value = float(response.headers.get("Retry-After", ""))
     except ValueError:
-        return _DEFAULT_RETRY_AFTER
-    return max(0, min(value, _MAX_RETRY_AFTER))
+        return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
+def _failure_label(failure: LookupError) -> str:
+    return f"status={failure.status}" if failure.status is not None else "error=transport"
+
+
+_call_deadline_var: ContextVar[float | None] = ContextVar("external_http_call_deadline", default=None)
+
+
+@contextmanager
+def call_deadline(seconds: float, clock: Callable[[], float] = time.monotonic) -> Iterator[None]:
+    """Bound every external call made inside the block to `seconds` from now
+    (never later than an enclosing deadline)."""
+    deadline = clock() + seconds
+    existing = _call_deadline_var.get()
+    token = _call_deadline_var.set(deadline if existing is None else min(existing, deadline))
+    try:
+        yield
+    finally:
+        _call_deadline_var.reset(token)
+
+
+def time_left(clock: Callable[[], float] = time.monotonic) -> float | None:
+    """Seconds left on the enclosing `call_deadline`, or None outside one."""
+    deadline = _call_deadline_var.get()
+    return None if deadline is None else deadline - clock()

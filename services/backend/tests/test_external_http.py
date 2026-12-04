@@ -1,4 +1,8 @@
-"""ExternalHttp: rate limit, TTL cache, 429 retry, error mapping, backoff."""
+"""ExternalHttp: rate limit, TTL cache, deadline-bounded retries, error mapping, backoff."""
+
+import asyncio
+import logging
+import math
 
 import httpx
 import pytest
@@ -10,7 +14,12 @@ from arm_backend.external_http import (
     LookupError,
     LookupMiss,
     LookupTimeout,
+    JITTER,
+    MIN_ATTEMPT_S,
+    RETRY_PAUSES_S,
     ServicePolicy,
+    call_deadline,
+    time_left,
 )
 
 URL = "https://example.test/x"
@@ -35,10 +44,9 @@ async def http_client():
         yield client
 
 
-def make(http_client, clock, **kw) -> ExternalHttp:
-    return ExternalHttp(
-        http_client, ServicePolicy(name="svc", min_interval_s=0.5, **kw), clock=clock.now, sleep=clock.sleep
-    )
+def make(http_client, clock, rand=lambda: 0.5, **kw) -> ExternalHttp:
+    kw.setdefault("min_interval_s", 0.5)
+    return ExternalHttp(http_client, ServicePolicy(name="svc", **kw), clock=clock.now, sleep=clock.sleep, rand=rand)
 
 
 @respx.mock
@@ -108,15 +116,6 @@ async def test_404_is_miss_and_5xx_is_error(http_client) -> None:
 
 
 @respx.mock
-async def test_429_retries_once_after_retry_after(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "2"}), httpx.Response(200, json=7)])
-    c = Clock()
-    s = make(http_client, c)
-    assert await s.get_json(URL) == 7
-    assert 2 in c.slept
-
-
-@respx.mock
 async def test_backoff_after_three_errors(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(500))
     c = Clock()
@@ -128,7 +127,7 @@ async def test_backoff_after_three_errors(http_client) -> None:
     with pytest.raises(LookupBackingOff, match="svc backing off, next try in 600 s") as exc:
         await s.get_json(URL)
     assert exc.value.retry_in == 600
-    assert route.call_count == 3
+    assert route.call_count == 12
     c.t += 601
     # Reading the state is side-effect free and reports the pause as over.
     assert not s.backing_off()
@@ -148,7 +147,7 @@ async def test_request_after_pause_starts_a_clean_streak(http_client) -> None:
     with pytest.raises(LookupError, match="status=500"):
         await s.get_json(URL)  # clears the expired pause, then fails once
     assert not s.backing_off()
-    assert route.call_count == 4
+    assert route.call_count == 16
 
 
 @respx.mock
@@ -229,35 +228,6 @@ async def test_timeout_error_status_is_none(http_client) -> None:
 
 
 @respx.mock
-async def test_second_429_error_status_is_none(http_client) -> None:
-    respx.get(URL).mock(
-        side_effect=[
-            httpx.Response(429, headers={"Retry-After": "1"}),
-            httpx.Response(429, headers={"Retry-After": "1"}),
-        ]
-    )
-    c = Clock()
-    s = make(http_client, c)
-    with pytest.raises(LookupError) as exc_info:
-        await s.get_json(URL)
-    assert exc_info.value.status is None
-
-
-@respx.mock
-async def test_second_429_raises_lookup_error(http_client) -> None:
-    respx.get(URL).mock(
-        side_effect=[
-            httpx.Response(429, headers={"Retry-After": "1"}),
-            httpx.Response(429, headers={"Retry-After": "1"}),
-        ]
-    )
-    c = Clock()
-    s = make(http_client, c)
-    with pytest.raises(LookupError):
-        await s.get_json(URL)
-
-
-@respx.mock
 async def test_cache_evicts_oldest_beyond_cache_max(http_client) -> None:
     respx.get(URL + "/1").mock(return_value=httpx.Response(200, json=1))
     respx.get(URL + "/2").mock(return_value=httpx.Response(200, json=2))
@@ -283,51 +253,6 @@ async def test_transport_error_is_lookup_error(http_client) -> None:
 
 
 @respx.mock
-async def test_transport_error_during_429_retry_is_lookup_error(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "1"}), httpx.ConnectError("refused")])
-    c = Clock()
-    s = make(http_client, c)
-    with pytest.raises(LookupError):
-        await s.get_json(URL)
-
-
-@respx.mock
-async def test_timeout_during_429_retry_is_lookup_error(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "1"}), httpx.ReadTimeout("slow")])
-    c = Clock()
-    s = make(http_client, c)
-    with pytest.raises(LookupError):
-        await s.get_json(URL)
-
-
-@respx.mock
-async def test_429_missing_retry_after_uses_default(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429), httpx.Response(200, json=1)])
-    c = Clock()
-    s = make(http_client, c)
-    assert await s.get_json(URL) == 1
-    assert 5 in c.slept
-
-
-@respx.mock
-async def test_429_non_integer_retry_after_uses_default(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "soon"}), httpx.Response(200, json=1)])
-    c = Clock()
-    s = make(http_client, c)
-    assert await s.get_json(URL) == 1
-    assert 5 in c.slept
-
-
-@respx.mock
-async def test_429_negative_retry_after_clamps_to_zero(http_client) -> None:
-    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": "-5"}), httpx.Response(200, json=1)])
-    c = Clock()
-    s = make(http_client, c)
-    assert await s.get_json(URL) == 1
-    assert 0 in c.slept
-
-
-@respx.mock
 async def test_post_json_while_backing_off_raises_without_request(http_client) -> None:
     route = respx.get(URL).mock(return_value=httpx.Response(500))
     c = Clock()
@@ -338,7 +263,7 @@ async def test_post_json_while_backing_off_raises_without_request(http_client) -
     assert s.backing_off()
     with pytest.raises(LookupBackingOff, match="backing off"):
         await s.post_json(URL, json={})
-    assert route.call_count == 3
+    assert route.call_count == 12
 
 
 @respx.mock
@@ -408,3 +333,280 @@ async def test_error_messages_are_prefixed_with_the_service_name(http_client) ->
     assert auth.value.status == 401
     with pytest.raises(LookupError, match="svc returned a non-JSON response"):
         await s.get_json(URL + "/html")
+
+
+# --- deadline-bounded retries -------------------------------------------------
+# min_interval_s=0 and rand=0.5 (zero jitter) keep `slept` to the retry pauses.
+
+
+def quiet(http_client, c, **kw) -> ExternalHttp:
+    return make(http_client, c, min_interval_s=0.0, **kw)
+
+
+@respx.mock
+async def test_503_retried_with_doubling_pauses_then_succeeds(http_client) -> None:
+    route = respx.get(URL).mock(
+        side_effect=[httpx.Response(503), httpx.Response(503), httpx.Response(200, json={"ok": 1})]
+    )
+    c = Clock()
+    assert await quiet(http_client, c).get_json(URL) == {"ok": 1}
+    assert c.slept == [0.5, 1.0]
+    assert route.call_count == 3
+
+
+@pytest.mark.parametrize("status", [500, 502, 503, 504, 429])
+@respx.mock
+async def test_each_retry_status_is_retried(http_client, status) -> None:
+    route = respx.get(URL).mock(side_effect=[httpx.Response(status), httpx.Response(200, json=1)])
+    assert await quiet(http_client, Clock()).get_json(URL) == 1
+    assert route.call_count == 2
+
+
+@respx.mock
+async def test_timeout_is_not_retried(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=httpx.ReadTimeout("slow"))
+    c = Clock()
+    with pytest.raises(LookupTimeout):
+        await quiet(http_client, c).get_json(URL)
+    assert route.call_count == 1
+    assert c.slept == []
+
+
+@respx.mock
+async def test_connect_error_is_retried(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=[httpx.ConnectError("refused"), httpx.Response(200, json=2)])
+    assert await quiet(http_client, Clock()).get_json(URL) == 2
+    assert route.call_count == 2
+
+
+@pytest.mark.parametrize("status", [400, 404, 401])
+@respx.mock
+async def test_client_errors_are_not_retried(http_client, status) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(status))
+    with pytest.raises(LookupError):
+        await quiet(http_client, Clock()).get_json(URL)
+    assert route.call_count == 1
+
+
+@respx.mock
+async def test_four_sends_max_then_last_real_error(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    with pytest.raises(LookupError, match="svc status=503") as exc:
+        await quiet(http_client, c).get_json(URL)
+    assert exc.value.status == 503
+    assert route.call_count == 4
+    assert c.slept == list(RETRY_PAUSES_S)
+
+
+@respx.mock
+async def test_transport_error_exhausts_retries_with_no_status(http_client) -> None:
+    route = respx.get(URL).mock(side_effect=httpx.ConnectError("refused"))
+    with pytest.raises(LookupError, match="svc transport error") as exc:
+        await quiet(http_client, Clock()).get_json(URL)
+    assert exc.value.status is None
+    assert route.call_count == 4
+
+
+@pytest.mark.parametrize(("rand", "first"), [(1.0, 0.6), (0.0, 0.4)])
+@respx.mock
+async def test_jitter_spreads_pause(http_client, rand, first) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(503), httpx.Response(200, json=1)])
+    c = Clock()
+    await quiet(http_client, c, rand=lambda: rand).get_json(URL)
+    assert c.slept == [pytest.approx(first)]
+    assert JITTER == 0.2
+
+
+@respx.mock
+async def test_retry_that_does_not_fit_deadline_fails_with_real_status(http_client) -> None:
+    c = Clock()
+
+    def slow_503(request):
+        c.t += 0.5
+        return httpx.Response(503)
+
+    route = respx.get(URL).mock(side_effect=slow_503)
+    with call_deadline(1.0, c.now), pytest.raises(LookupError, match="svc status=503") as exc:
+        await quiet(http_client, c).get_json(URL)
+    assert exc.value.status == 503
+    assert route.call_count == 1
+    assert c.slept == []
+    assert MIN_ATTEMPT_S == 0.5
+
+
+@respx.mock
+async def test_attempt_timeout_is_capped_by_time_left(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    c = Clock()
+    with call_deadline(3.0, c.now):
+        await quiet(http_client, c).get_json(URL)
+    assert route.calls.last.request.extensions["timeout"]["read"] == 3.0
+
+
+@respx.mock
+async def test_attempt_timeout_is_policy_timeout_when_time_is_plentiful(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    with call_deadline(100.0, Clock().now):
+        await quiet(http_client, Clock(), timeout_s=4.0).get_json(URL)
+    assert route.calls.last.request.extensions["timeout"]["read"] == 4.0
+
+
+@respx.mock
+async def test_retry_after_used_when_longer_and_fits(http_client) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(503, headers={"Retry-After": "2"}), httpx.Response(200, json=1)])
+    c = Clock()
+    await quiet(http_client, c).get_json(URL)
+    assert c.slept == [2.0]
+
+
+@respx.mock
+async def test_retry_after_shorter_than_backoff_is_ignored(http_client) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(503, headers={"Retry-After": "0.1"}), httpx.Response(200, json=1)])
+    c = Clock()
+    await quiet(http_client, c).get_json(URL)
+    assert c.slept == [0.5]
+
+
+@respx.mock
+async def test_retry_after_too_long_ends_call_now(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(503, headers={"Retry-After": "30"}))
+    c = Clock()
+    with call_deadline(3.0, c.now), pytest.raises(LookupError, match="status=503"):
+        await quiet(http_client, c).get_json(URL)
+    assert route.call_count == 1
+    assert c.slept == []
+
+
+@pytest.mark.parametrize("raw", ["-5", "0", "nan", "inf", "1e309", "Wed, 21 Oct 2026 07:28:00 GMT", "", "abc"])
+@respx.mock
+async def test_garbage_retry_after_falls_back_to_backoff(http_client, raw) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(429, headers={"Retry-After": raw}), httpx.Response(200, json=1)])
+    c = Clock()
+    await quiet(http_client, c).get_json(URL)
+    assert c.slept == [0.5]
+    assert not math.isnan(c.t)
+
+
+@respx.mock
+async def test_missing_retry_after_falls_back_to_backoff(http_client) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(429), httpx.Response(200, json=1)])
+    c = Clock()
+    await quiet(http_client, c).get_json(URL)
+    assert c.slept == [0.5]
+
+
+@respx.mock
+async def test_deadline_already_spent_sends_nothing(http_client) -> None:
+    route = respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    c = Clock()
+    with call_deadline(1.0, c.now):
+        c.t += 2.0
+        with pytest.raises(LookupTimeout, match="svc no time left"):
+            await quiet(http_client, c).get_json(URL)
+    assert route.call_count == 0
+
+
+def test_nested_deadline_takes_the_earlier() -> None:
+    c = Clock()
+    assert time_left(c.now) is None
+    with call_deadline(25.0, c.now):
+        assert time_left(c.now) == 25.0
+        with call_deadline(8.0, c.now):
+            assert time_left(c.now) == 8.0
+            with call_deadline(30.0, c.now):
+                assert time_left(c.now) == 8.0
+            with call_deadline(2.0, c.now):
+                assert time_left(c.now) == 2.0
+            assert time_left(c.now) == 8.0
+        assert time_left(c.now) == 25.0
+    assert time_left(c.now) is None
+
+
+def test_call_deadline_restores_after_an_exception() -> None:
+    c = Clock()
+    with pytest.raises(RuntimeError), call_deadline(5.0, c.now):
+        raise RuntimeError
+    assert time_left(c.now) is None
+
+
+@respx.mock
+async def test_default_deadline_is_policy_timeout_outside_call_deadline(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    c = Clock()
+    s = quiet(http_client, c, timeout_s=1.2)
+    with pytest.raises(LookupError, match="status=503"):
+        await s.get_json(URL)
+    # 0.5 pause fits (0.5 + 0.5 <= 1.2); the next 1.0 pause does not.
+    assert c.slept == [0.5]
+
+
+@respx.mock
+async def test_cancel_mid_pause_releases_lock_and_counts_nothing(http_client) -> None:
+    respx.get(URL).mock(side_effect=[httpx.Response(503), httpx.Response(200, json=1)])
+    c = Clock()
+    pausing = asyncio.Event()
+
+    async def never(_s: float) -> None:
+        pausing.set()
+        await asyncio.Event().wait()
+
+    s = quiet(http_client, c)
+    s._sleep = never
+    task = asyncio.ensure_future(s.get_json(URL))
+    await pausing.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert s._consecutive_errors == 0
+    assert not s._lock.locked()
+    s._sleep = c.sleep
+    assert await s.get_json(URL) == 1
+    assert not s.backing_off()
+
+
+@respx.mock
+async def test_cancel_during_rate_limit_wait_releases_lock(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(200, json=1))
+    c = Clock()
+    waiting = asyncio.Event()
+    s = make(http_client, c)
+    await s.get_json(URL)
+
+    async def never(_s: float) -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    s._sleep = never
+    task = asyncio.ensure_future(s.get_json(URL))
+    await waiting.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert not s._lock.locked()
+    assert s._consecutive_errors == 0
+
+
+@respx.mock
+async def test_retried_call_counts_once_toward_the_error_streak(http_client) -> None:
+    respx.get(URL).mock(return_value=httpx.Response(503))
+    s = quiet(http_client, Clock())
+    for _ in range(2):
+        with pytest.raises(LookupError):
+            await s.get_json(URL)
+    assert s._consecutive_errors == 2
+    assert not s.backing_off()
+
+
+@respx.mock
+async def test_each_retry_logged_without_params(http_client, caplog) -> None:
+    respx.get(URL, params={"apikey": "SECRET"}).mock(
+        side_effect=[httpx.Response(503), httpx.ConnectError("boom"), httpx.Response(200, json=1)]
+    )
+    with caplog.at_level(logging.INFO, logger="arm_backend.external_http"):
+        await quiet(http_client, Clock()).get_json(URL, params={"apikey": "SECRET"})
+    text = caplog.text
+    assert "provider=svc attempt=1/4 status=503 pause=0.5" in text
+    assert "provider=svc attempt=2/4 error=transport pause=1.0" in text
+    assert "apikey" not in text
+    assert "SECRET" not in text
