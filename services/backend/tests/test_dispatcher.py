@@ -1588,22 +1588,27 @@ async def test_provider_timeout_records_a_timeout_with_reason(error_cls, message
     ]
 
 
-async def test_plain_lookup_miss_is_an_error_attempt():
+async def test_plain_lookup_miss_is_a_miss_attempt_with_the_call_detail():
     async def act():
         raise LookupMiss("musicbrainz disc_id not found")
 
     d = _dispatcher({})
     await d._call("musicbrainz", act(), step="disc_id", kind="music", detail="abc")
     assert d.last_attempts == [
-        {
-            "source": "musicbrainz",
-            "step": "disc_id",
-            "kind": "music",
-            "outcome": "error",
-            "detail": "abc",
-            "reason": "musicbrainz disc_id not found",
-        }
+        {"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "miss", "detail": "abc"}
     ]
+
+
+async def test_tmdb_no_results_is_a_miss_that_job_events_words_as_no_match():
+    from arm_backend import job_events
+
+    async def act():
+        raise LookupMiss("tmdb: no results")
+
+    d = _dispatcher({})
+    await d._call("tmdb", act(), step="title", kind="movie", detail="HEAT")
+    assert d.last_attempts[0]["outcome"] == "miss"
+    assert job_events.miss_cause(d.last_attempts[0]) == ("tmdb", "no match for HEAT")
 
 
 async def test_toc_not_found_still_a_miss_without_reason():
