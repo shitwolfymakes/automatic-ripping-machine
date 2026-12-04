@@ -383,8 +383,15 @@ def _commit_link(tmp: Path, dst: Path) -> None:
 
 
 def _remove_source(src: Path) -> None:
-    src.unlink()
-    _fsync_dir(src.parent)
+    """Remove the source once the destination is in place (best effort).
+
+    The placed file is already complete, so a failed unlink leaves the source in /raw with a warning
+    instead of failing the placement."""
+    try:
+        src.unlink()
+        _fsync_dir(src.parent)
+    except OSError as exc:
+        logger.warning("source unlink failed after placing: %s (will leave source in /raw)", exc)
 
 
 def _hash_linked(src: Path, tmp: Path, cancel: threading.Event | None, on_bytes: Callable[[int], None] | None) -> str:
@@ -409,7 +416,7 @@ def place_by_link(
 
     Raises `LinkUnavailable` when the link is refused (the caller falls back to a copy), and
     `SourceChanged` when the source changed meanwhile (a re-rip writes a new inode, so the link would
-    point at the old bytes). Unless `keep_source`, the source name is removed afterwards.
+    point at the old bytes). Unless `keep_source`, the source name is removed afterwards (best effort).
     """
     tmp = inprogress_path(dst)
     stamp = _check_expected(src, expect, tmp)
@@ -488,10 +495,7 @@ def _copy_then_remove(
     except BaseException:
         inprogress_path(dst).unlink(missing_ok=True)
         raise
-    try:
-        src.unlink()
-    except OSError as cleanup_exc:
-        logger.warning("post-copy unlink failed: %s (will leave source in /raw)", cleanup_exc)
+    _remove_source(src)
     return result
 
 
