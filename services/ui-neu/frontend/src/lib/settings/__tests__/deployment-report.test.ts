@@ -260,6 +260,8 @@ describe('versionLabel', () => {
 describe('shortCommit', () => {
 	it('shortens a full hash, keeps a short one as given, and is null without one', () => {
 		expect(shortCommit('43506aa25c1d5e0f9a8b7c6d5e4f3a2b1c0d9e8f')).toBe('43506aa25c1d');
+		expect(shortCommit('43506aa25c1d'.padEnd(64, 'e'))).toBe('43506aa25c1d');
+		expect(shortCommit('43506aa25c1d'.padEnd(50, 'e'))).toBe('43506aa25c1d'.padEnd(50, 'e'));
 		expect(shortCommit('43506aa25c1d-dirty')).toBe('43506aa25c1d-dirty');
 		expect(shortCommit(null)).toBeNull();
 		expect(shortCommit('')).toBeNull();
