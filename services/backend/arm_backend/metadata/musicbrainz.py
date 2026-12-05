@@ -10,6 +10,7 @@ from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, 
 from arm_backend.metadata.poster import COVERART_RELEASE_FRONT_URL_TEMPLATE
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta
+from arm_common.schemas.job_metadata import TocCandidate
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
@@ -157,17 +158,17 @@ class MusicBrainzClient:
         position = medium.get("position") if medium is not None else None
         medium_disc = position if isinstance(position, int) and not isinstance(position, bool) and position else None
 
-        if toc is not None:
-            if len(releases) > 1:
-                payload["toc_candidates"] = [
-                    {
-                        "id": r.get("id"),
-                        "title": r.get("title"),
-                        "date": r.get("date"),
-                        "artist": _join_artist_credit(r.get("artist-credit") or []),
-                    }
-                    for r in releases[:_TOC_CANDIDATES]
-                ]
+        toc_candidates: list[TocCandidate] = []
+        if toc is not None and len(releases) > 1:
+            toc_candidates = [
+                TocCandidate(
+                    id=_str_or_none(r.get("id")),
+                    title=_str_or_none(r.get("title")),
+                    date=_str_or_none(r.get("date")),
+                    artist=_join_artist_credit(r.get("artist-credit") or []),
+                )
+                for r in releases[:_TOC_CANDIDATES]
+            ]
 
         match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
         return MetadataResult(
@@ -182,6 +183,7 @@ class MusicBrainzClient:
             release=_music_release(top, track_count=None, disc_count=None, catalog_number=None),
             music=_music_of(artist, title_val, tracks),
             disc_number=medium_disc,
+            toc_candidates=toc_candidates,
         )
 
     async def get_release(self, release_id: str) -> MetadataResult:

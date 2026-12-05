@@ -55,6 +55,7 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         music=result.music,
         disc_number=result.disc_number,
         payload=dict(payload),
+        toc_candidates=result.toc_candidates,
         suggested_at=now,
     )
     md = with_flags(metadata_json, unidentified=True)
@@ -75,4 +76,5 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         overview=suggestion.overview,
         music=suggestion.music,
         disc_number=suggestion.disc_number,
+        toc_candidates=suggestion.toc_candidates,
     )

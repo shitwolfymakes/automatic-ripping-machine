@@ -57,7 +57,7 @@ from arm_common.enums import (
     TrackSelection,
 )
 from arm_common.models import Track
-from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta
+from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta, TocCandidate
 from arm_common.schemas.job_metadata import flag_is_set
 
 from tests._fakes import FakeSession
@@ -4393,12 +4393,15 @@ def test_identify_ambiguous_fuzzy_cd_hit_is_held_even_with_music_auto_apply_on(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     db = _suggestion_db(music_auto_apply=True)
-    cands = [{"id": "a", "title": "Album", "date": "1999", "artist": "X"}, {"id": "b", "title": "Album (Deluxe)"}]
+    cands = [
+        TocCandidate(id="a", title="Album", date="1999", artist="X"),
+        TocCandidate(id="b", title="Album (Deluxe)"),
+    ]
     result = MetadataResult(
         title="Album",
         year=1999,
         kind="music",
-        payload={"toc_candidates": cands},
+        toc_candidates=cands,
         match=MatchKind.TRACK_LAYOUT,
         provider="musicbrainz",
     )

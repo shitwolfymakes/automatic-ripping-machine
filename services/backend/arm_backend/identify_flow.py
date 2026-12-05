@@ -505,11 +505,7 @@ class IdentifyFlow:
         # A CD matched only by track layout where several releases fit is a
         # guess between pressings: hold it for the operator whatever the
         # music auto-apply switch says.
-        return (
-            result is not None
-            and result.provider == ExternalService.MUSICBRAINZ
-            and len(result.payload.get("toc_candidates") or []) > 1
-        )
+        return result is not None and result.provider == ExternalService.MUSICBRAINZ and len(result.toc_candidates) > 1
 
     async def _apply_hit(self, job: Job, cfg: Config, scan: ScanResult, result: MetadataResult) -> None:
         apply_identity_result(job, result, now=datetime.now(timezone.utc))

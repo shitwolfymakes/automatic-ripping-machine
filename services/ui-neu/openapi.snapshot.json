@@ -12391,6 +12391,13 @@
             "type": "object",
             "title": "Payload"
           },
+          "toc_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/TocCandidate"
+            },
+            "type": "array",
+            "title": "Toc Candidates"
+          },
           "suggested_at": {
             "type": "string",
             "format": "date-time",
@@ -18315,6 +18322,58 @@
           "expansion"
         ],
         "title": "TemplatePreviewResponse"
+      },
+      "TocCandidate": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "TocCandidate",
+        "description": "One release that fits a CD's track layout, shown when several do."
       },
       "TrackClaim": {
         "properties": {

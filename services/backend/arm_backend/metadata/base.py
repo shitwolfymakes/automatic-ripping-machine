@@ -7,7 +7,7 @@ from typing import Any, Literal
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
 from arm_common.schemas import ExternalIds, MusicMeta
-from arm_common.schemas.job_metadata import IdentityFacts
+from arm_common.schemas.job_metadata import IdentityFacts, TocCandidate
 
 
 class MatchKind(StrEnum):
@@ -57,6 +57,7 @@ class MetadataResult:
     release: MusicRelease | None = None
     music: MusicMeta | None = None
     disc_number: int | None = None
+    toc_candidates: list[TocCandidate] = field(default_factory=list)
 
     @property
     def provider_id(self) -> str | None:
