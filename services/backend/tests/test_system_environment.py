@@ -257,7 +257,7 @@ def test_empty_host_paths_keep_every_mount_and_show_unset(make_settings):
     [rip] = ripper_container_views(s, [drive])
     assert {m.container for m in rip.mounts if m.host == "(unset)"} == {"/raw", "/logs"}
     cpu = transcode_container_views(s, [], _absent)[0]
-    assert {m.container for m in cpu.mounts if m.host == "(unset)"} == {"/raw", "/media", "/logs"}
+    assert {m.container for m in cpu.mounts if m.host == "(unset)"} == {"/raw", "/media"}
 
 
 def test_spec_error_degrades_to_a_view(make_settings):

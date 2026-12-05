@@ -292,7 +292,7 @@ async def test_stale_image_or_failed_probe_says_to_rebuild(
 async def test_a_folder_the_transcoder_cannot_write_is_reported_plainly_and_keeps_verified_encoders() -> None:
     stderr = (
         b"arm: dropping to 1000:1000\n"
-        b"FATAL: /logs is not writable by arm (PUID:PGID=1000:1000); dir owner is 1001:1001.\n"
+        b"FATAL: /media is not writable by arm (PUID:PGID=1000:1000); dir owner is 1001:1001.\n"
         b"       ARM does not chown user-mounted volumes.\n"
     )
     runner, db, _docker, hub, _d = _build([_gpu(encoder_kinds=["h264"])], _Container(status=1, stderr=stderr))
@@ -302,7 +302,7 @@ async def test_a_folder_the_transcoder_cannot_write_is_reported_plainly_and_keep
     row = db.rows["gpus"][0]
     assert row.encoder_kinds == ["h264"]
     assert row.probe_error == (
-        "Transcodes will fail: the transcoder runs as user 1000:1000, but its logs folder /srv/arm/logs on this "
+        "Transcodes will fail: the transcoder runs as user 1000:1000, but its media folder /mnt/nas/media on this "
         "machine is owned by 1001:1001. Set ARM_TRANSCODE_PUID=1001 and ARM_TRANSCODE_PGID=1001 in .env, or make "
         "the folder writable by 1000:1000. Then re-probe the GPU in Settings > Transcoding, or restart ARM."
     )
@@ -644,7 +644,6 @@ async def test_spawn_kwargs_for_a_qsv_row() -> None:
     assert kw["volumes"] == {
         "/srv/arm/raw": {"bind": "/raw", "mode": "ro"},
         "/mnt/nas/media": {"bind": "/media", "mode": "rw"},
-        "/srv/arm/logs": {"bind": "/logs", "mode": "rw"},
         "/srv/arm/certs/arm-ca.crt": {"bind": "/etc/ssl/arm/arm-ca.crt", "mode": "ro"},
     }
     assert kw["network"] is None
@@ -653,9 +652,7 @@ async def test_spawn_kwargs_for_a_qsv_row() -> None:
     assert kw["labels"] == {"arm.gpu_probe": "gpu_1"}
 
 
-@pytest.mark.parametrize(
-    "unset", ["ARM_HOST_RAW_PATH", "ARM_HOST_MEDIA_PATH", "ARM_HOST_LOGS_PATH", "ARM_HOST_CERTS_PATH"]
-)
+@pytest.mark.parametrize("unset", ["ARM_HOST_RAW_PATH", "ARM_HOST_MEDIA_PATH", "ARM_HOST_CERTS_PATH"])
 async def test_the_probe_mounts_no_folders_while_a_host_path_is_unset(unset: str) -> None:
     # Without every host path the probe has no real folders to check, so it
     # verifies the device as it would without mounts instead of failing to start.
@@ -665,6 +662,22 @@ async def test_the_probe_mounts_no_folders_while_a_host_path_is_unset(unset: str
     (kw,) = docker.containers.calls
     assert "volumes" not in kw
     assert db.rows["gpus"][0].encoder_kinds == ["h265"]
+
+
+async def test_probe_does_not_mount_logs() -> None:
+    # Transcoders ship their logs over REST, so the probe, which runs under the
+    # same mounts as a real encode, has no /logs bind either.
+    runner, *_ = _build([_gpu()])
+    kw = runner._run_kwargs(_gpu(), "arm-transcode:latest")
+    assert "/logs" not in {mount["bind"] for mount in kw["volumes"].values()}
+
+
+async def test_the_probe_still_mounts_folders_without_a_logs_path() -> None:
+    # ARM_HOST_LOGS_PATH is the backend's and the rippers' setting; leaving it
+    # unset must not strip the probe of the folders it checks.
+    runner, *_ = _build([_gpu()], ARM_HOST_LOGS_PATH="")
+    kw = runner._run_kwargs(_gpu(), "arm-transcode:latest")
+    assert {mount["bind"] for mount in kw["volumes"].values()} == {"/raw", "/media", "/etc/ssl/arm/arm-ca.crt"}
 
 
 async def test_spawn_kwargs_for_an_nvenc_row() -> None:
