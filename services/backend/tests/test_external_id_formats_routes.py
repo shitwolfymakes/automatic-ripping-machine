@@ -62,7 +62,8 @@ def test_resolve_rejects_a_malformed_id(signing_key: bytes, field: str, bad: str
     loc, msg = _error(r)
     assert loc == ["body", "external_ids", field]
     assert expected in msg
-    assert db.committed == 0
+    # Only require_jwt's empty commit (it ends the user lookup's transaction); nothing written.
+    assert db.committed == 1
 
 
 def test_resolve_normalises_valid_ids(signing_key: bytes) -> None:

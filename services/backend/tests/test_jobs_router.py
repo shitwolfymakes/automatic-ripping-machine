@@ -2901,7 +2901,8 @@ def test_retry_requeues_a_failed_stage_and_wakes_the_stager(
     assert r.status_code == 200
     assert r.json()["status"] == "pending"
     assert (stage.status, stage.attempts) == (StageStatus.PENDING, 0)
-    assert db.committed == 1 and woken == [1]
+    # require_jwt's empty commit, then the retry's own.
+    assert db.committed == 2 and woken == [1]
     assert [e["event_type"] for e in hub.events] == ["stage.retried"]
 
 
@@ -2931,7 +2932,8 @@ def test_retry_409_unless_the_stage_failed(signing_key: bytes) -> None:
         r = client.post(_RETRY_URL, headers=_auth(token))
     assert r.status_code == 409
     assert "got copying" in r.json()["detail"]
-    assert stage.status == StageStatus.COPYING and db.committed == 0
+    # Only require_jwt's empty commit; the stage is left alone.
+    assert stage.status == StageStatus.COPYING and db.committed == 1
 
 
 class _SpyStager:
