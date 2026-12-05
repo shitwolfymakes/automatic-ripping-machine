@@ -9,6 +9,7 @@ batch after that is taken at its word.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import threading
 from pathlib import Path
@@ -54,12 +55,20 @@ class IngestCursor:
     """The next expected line number per (task_id, instance).
 
     `accept` only reports; `advance` moves the cursor once the lines are on
-    disk, so a failed write leaves them for the transcoder to resend.
+    disk, so a failed write leaves them for the transcoder to resend. Callers
+    hold `batch_lock` across accept → write → advance, so a resend that
+    arrives while the first send is still writing waits instead of writing
+    the same lines again.
     """
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._next: dict[tuple[str, str], int] = {}
+        self._batch_locks: dict[tuple[str, str], asyncio.Lock] = {}
+
+    def batch_lock(self, task_id: str, instance: str) -> asyncio.Lock:
+        with self._lock:
+            return self._batch_locks.setdefault((task_id, instance), asyncio.Lock())
 
     def accept(self, task_id: str, instance: str, seq_start: int, count: int) -> tuple[int, int]:
         """How many leading lines of the batch were already written, and the line number after the batch."""
@@ -75,6 +84,7 @@ class IngestCursor:
 
 
 def append_lines(path: Path, lines: list[str]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as fh:
         for line in lines:
             fh.write(line + "\n")

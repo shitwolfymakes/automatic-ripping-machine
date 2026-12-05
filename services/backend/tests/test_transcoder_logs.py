@@ -7,6 +7,7 @@ Same FakeSession + TestClient pattern as `test_transcoder_router.py`, with
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -100,6 +101,51 @@ def test_partially_overlapping_batch_writes_only_new_lines(log_dir: Path) -> Non
         r = client.post(_URL, json=_batch([_line(1), _line(2)], seq_start=1), headers=_HEADERS)
     assert r.json() == {"accepted_through": 3}
     assert _log_file(log_dir).read_text(encoding="utf-8").splitlines() == [_line(0), _line(1), _line(2)]
+
+
+def test_overlapping_identical_batches_are_written_once(log_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A resend that arrives while the first send's slow write is still running must not write the lines again."""
+    real_append = transcoder_router.append_lines
+    entered: list[threading.Event] = [threading.Event(), threading.Event()]
+    release = threading.Event()
+    calls = 0
+
+    def _slow(path: Path, lines: list[str]) -> None:
+        nonlocal calls
+        entered[min(calls, 1)].set()
+        calls += 1
+        release.wait(timeout=5)
+        real_append(path, lines)
+
+    monkeypatch.setattr(transcoder_router, "append_lines", _slow)
+    lines = [_line(0), _line(1)]
+    responses: list[Any] = []
+
+    def _send(client: TestClient) -> None:
+        responses.append(client.post(_URL, json=_batch(lines), headers=_HEADERS))
+
+    with _client() as client:
+        first = threading.Thread(target=_send, args=(client,))
+        first.start()
+        assert entered[0].wait(timeout=5)
+        second = threading.Thread(target=_send, args=(client,))
+        second.start()
+        second_entered = entered[1].wait(timeout=0.5)
+        release.set()
+        first.join(timeout=5)
+        second.join(timeout=5)
+    assert not second_entered
+    assert [r.json() for r in responses] == [{"accepted_through": 2}] * 2
+    assert _log_file(log_dir).read_text(encoding="utf-8").splitlines() == lines
+
+
+def test_creates_a_missing_log_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    missing = tmp_path / "not-yet"
+    monkeypatch.setattr(log_reader, "LOG_DIR", missing)
+    with _client() as client:
+        r = client.post(_URL, json=_batch([_line(0)]), headers=_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _log_file(missing).read_text(encoding="utf-8").splitlines() == [_line(0)]
 
 
 def test_a_failed_append_leaves_the_batch_for_a_resend(log_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:

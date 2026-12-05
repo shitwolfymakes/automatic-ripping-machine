@@ -322,12 +322,13 @@ async def ship_logs(
         validate_lines(batch.lines, f"arm-transcode-{suffix}")
     except LogIngestError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
-    skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
-    new_lines = batch.lines[skip:]
-    if new_lines:
-        path = log_reader.LOG_DIR / f"arm-transcode-{suffix}.log"
-        await asyncio.to_thread(append_lines, path, new_lines)
-    cursor.advance(task_id, batch.instance, accepted_through)
+    async with cursor.batch_lock(task_id, batch.instance):
+        skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
+        new_lines = batch.lines[skip:]
+        if new_lines:
+            path = log_reader.LOG_DIR / f"arm-transcode-{suffix}.log"
+            await asyncio.to_thread(append_lines, path, new_lines)
+        cursor.advance(task_id, batch.instance, accepted_through)
     return TranscodeLogAck(accepted_through=accepted_through)
 
 
