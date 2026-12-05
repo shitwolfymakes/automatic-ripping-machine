@@ -817,6 +817,11 @@ describe('action note', () => {
 		transcode_preset_id: null,
 		output_path_template: '{title}/{title}.mkv',
 		overrides_json: null,
+		music_tag_fields: [],
+		music_cover_size: '500',
+		music_cover_max_size: '2mb',
+		music_genre_limit: '5',
+		music_genre_min_usage: 90,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null

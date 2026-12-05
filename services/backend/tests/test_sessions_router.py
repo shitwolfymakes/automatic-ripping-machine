@@ -28,6 +28,7 @@ from arm_common import (
     TranscodeTool,
     User,
 )
+from arm_common.enums import MusicCoverMaxSize, MusicCoverSize, MusicGenreLimit
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -710,3 +711,526 @@ def test_create_session_rejects_template_escaping_the_media_root(signing_key: by
         r = client.post("/api/sessions", json=body, headers=_auth(token))
     assert r.status_code == 422
     assert "media root" in r.text
+
+
+# --- music file tags ---
+
+_ALL_TAGS = [
+    "artist",
+    "album_artist",
+    "album",
+    "title",
+    "track_number",
+    "track_total",
+    "disc_number",
+    "year",
+    "genre",
+    "musicbrainz_release_id",
+    "cover",
+]
+_MUSIC_TEMPLATE = "{artist}/{album}/{track} - {track_title}"
+
+
+def _seed_music(db: FakeSession) -> None:
+    _seed(db)
+    db.rows["rip_presets"].append(
+        RipPreset(
+            id="rpr_music",
+            name="Music: Standard CD",
+            media_type=MediaType.MUSIC,
+            is_builtin=True,
+            track_selection=TrackSelection.ALL_TRACKS,
+            output_mode=OutputMode.TRACKS,
+        )
+    )
+    db.rows["sessions"].append(
+        Session(
+            id="ses_music",
+            name="My music",
+            media_type=MediaType.MUSIC,
+            is_builtin=False,
+            rip_preset_id="rpr_music",
+            output_path_template=_MUSIC_TEMPLATE,
+            music_tag_fields=["artist", "title", "cover"],
+        )
+    )
+
+
+def _create_music(client: TestClient, token: str, **extra: Any) -> Any:
+    body = {
+        "name": "Music, tags trimmed",
+        "media_type": "music",
+        "rip_preset_id": "rpr_music",
+        "output_path_template": _MUSIC_TEMPLATE,
+        **extra,
+    }
+    return client.post("/api/sessions", json=body, headers=_auth(token))
+
+
+def test_create_music_session_writes_every_tag_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_tag_fields"] == _ALL_TAGS
+
+
+def test_create_music_session_stores_the_chosen_tags(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token, music_tag_fields=["title", "track_number"])
+    assert r.status_code == 201, r.text
+    assert r.json()["music_tag_fields"] == ["title", "track_number"]
+    row = next(s for s in db.rows["sessions"] if s.id == r.json()["id"])
+    assert row.music_tag_fields == ["title", "track_number"]
+    assert all(type(v) is str for v in row.music_tag_fields)  # plain values, not enum members
+
+
+def test_create_rejects_music_tags_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Movie",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": "{title} ({year})/{title}.{ext}",
+        "music_tag_fields": ["artist"],
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_tag_fields applies to music sessions only"
+    assert len(db.rows["sessions"]) == 1
+
+
+def test_update_music_session_tags(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_tag_fields": []}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_tag_fields"] == []
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_tag_fields == []
+
+
+def test_update_stores_the_tags_as_plain_values(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_tag_fields": ["title", "cover"]}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    row = next(s for s in db.rows["sessions"] if s.id == "ses_music")
+    assert row.music_tag_fields == ["title", "cover"]
+    assert all(type(v) is str for v in row.music_tag_fields)  # plain values, not enum members
+
+
+def test_update_leaves_music_tags_alone_when_not_sent(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"name": "Renamed"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_tag_fields"] == ["artist", "title", "cover"]
+
+
+@pytest.mark.parametrize(
+    ("value", "status", "detail"),
+    [
+        (None, 400, "music_tag_fields must not be null"),
+        (["artist", "artist"], 400, "music_tag_fields: duplicate values"),
+        (["composer"], 422, None),
+    ],
+)
+def test_update_rejects_a_bad_tag_list(signing_key: bytes, value: object, status: int, detail: str | None) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_tag_fields": value}, headers=_auth(token))
+    assert r.status_code == status
+    if detail is not None:
+        assert r.json()["detail"] == detail
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_tag_fields == ["artist", "title", "cover"]
+
+
+def test_update_rejects_music_tags_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"].append(
+        Session(
+            id="ses_movie",
+            name="Movie",
+            media_type=MediaType.MOVIE,
+            is_builtin=False,
+            rip_preset_id="rpr_movie",
+            output_path_template="{title}.{ext}",
+        )
+    )
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_movie", json={"music_tag_fields": ["artist"]}, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_tag_fields applies to music sessions only"
+
+
+def test_clone_keeps_the_music_tags(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["music_tag_fields"] == ["artist", "title", "cover"]
+    src = next(s for s in db.rows["sessions"] if s.id == "ses_music")
+    clone = next(s for s in db.rows["sessions"] if s.id == r.json()["id"])
+    assert clone.music_tag_fields is not src.music_tag_fields
+
+
+def test_update_accepts_a_rip_preset_of_the_session_media_type(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    db.rows["rip_presets"].append(
+        RipPreset(
+            id="rpr_music_fast",
+            name="Music: Fast",
+            media_type=MediaType.MUSIC,
+            is_builtin=False,
+            track_selection=TrackSelection.ALL_TRACKS,
+            output_mode=OutputMode.TRACKS,
+        )
+    )
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"rip_preset_id": "rpr_music_fast"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["rip_preset_id"] == "rpr_music_fast"
+
+
+# --- music cover size ---
+
+
+def test_create_music_session_embeds_the_500px_cover_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_size"] == "500"
+
+
+def test_create_music_session_stores_the_chosen_cover_size(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token, music_cover_size="source")
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_size"] == "source"
+    assert next(s for s in db.rows["sessions"] if s.id == r.json()["id"]).music_cover_size == "source"
+
+
+def test_create_rejects_a_cover_size_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Movie",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": "{title} ({year})/{title}.{ext}",
+        "music_cover_size": "1200",
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_cover_size applies to music sessions only"
+
+
+def test_update_music_session_cover_size(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_cover_size": "1200"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_cover_size"] == "1200"
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_size == "1200"
+
+
+@pytest.mark.parametrize(
+    ("value", "status", "detail"),
+    [(None, 400, "music_cover_size must not be null"), ("300", 422, None), ("front", 422, None)],
+)
+def test_update_rejects_a_bad_cover_size(signing_key: bytes, value: object, status: int, detail: str | None) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_cover_size": value}, headers=_auth(token))
+    assert r.status_code == status
+    if detail is not None:
+        assert r.json()["detail"] == detail
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_size == "500"
+
+
+def test_clone_keeps_the_cover_size(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_size = MusicCoverSize.PX_1200
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_size"] == "1200"
+
+
+# --- music cover file size limit ---
+
+
+def test_create_music_session_limits_the_cover_to_2mb_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_max_size"] == "2mb"
+
+
+def test_create_music_session_stores_the_chosen_cover_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token, music_cover_size="source", music_cover_max_size="unlimited")
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_max_size"] == "unlimited"
+    row = next(s for s in db.rows["sessions"] if s.id == r.json()["id"])
+    # Stored as plain values, the way an update stores them.
+    assert (row.music_cover_size, row.music_cover_max_size) == ("source", "unlimited")
+    assert type(row.music_cover_max_size) is str
+
+
+def test_create_rejects_a_cover_limit_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Movie",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": "{title} ({year})/{title}.{ext}",
+        "music_cover_max_size": "5mb",
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_cover_max_size applies to music sessions only"
+
+
+def test_update_music_session_cover_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_cover_max_size": "10mb"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_cover_max_size"] == "10mb"
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_max_size == "10mb"
+
+
+@pytest.mark.parametrize(
+    ("value", "status", "detail"),
+    [(None, 400, "music_cover_max_size must not be null"), ("3mb", 422, None), ("2097152", 422, None)],
+)
+def test_update_rejects_a_bad_cover_limit(signing_key: bytes, value: object, status: int, detail: str | None) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_cover_max_size": value}, headers=_auth(token))
+    assert r.status_code == status
+    if detail is not None:
+        assert r.json()["detail"] == detail
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_max_size == "2mb"
+
+
+def test_clone_keeps_the_cover_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    next(s for s in db.rows["sessions"] if s.id == "ses_music").music_cover_max_size = MusicCoverMaxSize.MB_5
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["music_cover_max_size"] == "5mb"
+
+
+# --- music_genre_limit ---
+
+
+def test_create_music_session_keeps_five_genres_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_limit"] == "5"
+
+
+def test_create_music_session_stores_the_chosen_genre_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token, music_genre_limit="unlimited")
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_limit"] == "unlimited"
+    row = next(s for s in db.rows["sessions"] if s.id == r.json()["id"])
+    assert row.music_genre_limit == "unlimited"
+    assert type(row.music_genre_limit) is str
+
+
+def test_create_rejects_a_genre_limit_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Movie",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": "{title} ({year})/{title}.{ext}",
+        "music_genre_limit": "3",
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_genre_limit applies to music sessions only"
+
+
+def test_update_music_session_genre_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_genre_limit": "10"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_genre_limit"] == "10"
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_genre_limit == "10"
+
+
+@pytest.mark.parametrize(
+    ("value", "status", "detail"),
+    [(None, 400, "music_genre_limit must not be null"), ("0", 422, None), ("11", 422, None), (3, 422, None)],
+)
+def test_update_rejects_a_bad_genre_limit(signing_key: bytes, value: object, status: int, detail: str | None) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_genre_limit": value}, headers=_auth(token))
+    assert r.status_code == status
+    if detail is not None:
+        assert r.json()["detail"] == detail
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_genre_limit == "5"
+
+
+def test_clone_keeps_the_genre_limit(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    next(s for s in db.rows["sessions"] if s.id == "ses_music").music_genre_limit = MusicGenreLimit.G_2
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_limit"] == "2"
+
+
+# --- music_genre_min_usage ---
+
+
+def test_create_music_session_uses_picards_minimal_genre_usage_by_default(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_min_usage"] == 90
+
+
+def test_create_music_session_stores_the_chosen_minimal_genre_usage(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _create_music(client, token, music_genre_min_usage=0)
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_min_usage"] == 0
+    assert next(s for s in db.rows["sessions"] if s.id == r.json()["id"]).music_genre_min_usage == 0
+
+
+def test_create_rejects_a_minimal_genre_usage_on_a_movie_session(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Movie",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": "{title} ({year})/{title}.{ext}",
+        "music_genre_min_usage": 50,
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 400
+    assert r.json()["detail"] == "music_genre_min_usage applies to music sessions only"
+
+
+def test_update_music_session_minimal_genre_usage(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_genre_min_usage": 73}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["music_genre_min_usage"] == 73
+
+
+@pytest.mark.parametrize(
+    ("value", "status", "detail"),
+    [(None, 400, "music_genre_min_usage must not be null"), (-1, 422, None), (101, 422, None), ("lots", 422, None)],
+)
+def test_update_rejects_a_bad_minimal_genre_usage(
+    signing_key: bytes, value: object, status: int, detail: str | None
+) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_music", json={"music_genre_min_usage": value}, headers=_auth(token))
+    assert r.status_code == status
+    if detail is not None:
+        assert r.json()["detail"] == detail
+    assert next(s for s in db.rows["sessions"] if s.id == "ses_music").music_genre_min_usage == 90
+
+
+def test_clone_keeps_the_minimal_genre_usage(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_music(db)
+    next(s for s in db.rows["sessions"] if s.id == "ses_music").music_genre_min_usage = 40
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["music_genre_min_usage"] == 40

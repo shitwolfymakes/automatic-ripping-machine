@@ -1,0 +1,161 @@
+"""Music file tags per session: the setting and the tags it keeps."""
+
+from __future__ import annotations
+
+import pytest
+
+from arm_backend.music_tag_settings import (
+    cover_max_bytes,
+    enabled_music_tags,
+    genre_limit,
+    music_tag_fields_setting,
+    session_genre_choice,
+    session_music_tags,
+)
+from arm_backend.genre_choice import GenreChoice
+from arm_common import MediaType, Session
+from arm_common.enums import MusicCoverMaxSize, MusicGenreLimit
+from arm_common.music_tags import MUSIC_TAG_CHOICES
+from arm_common.schemas import MusicTags
+
+_FULL = MusicTags(
+    artist="Radiohead",
+    album_artist="Radiohead",
+    album="OK Computer",
+    title="Airbag",
+    year=1997,
+    genre=["Alternative Rock", "Art Rock", "Electronic"],
+    disc_number=1,
+    track_number=1,
+    track_total=12,
+    musicbrainz_release_id="mb-rel-1",
+)
+
+
+def _session(**kw: object) -> Session:
+    return Session(
+        id="ses_music",
+        name="Music",
+        media_type=MediaType.MUSIC,
+        is_builtin=False,
+        rip_preset_id="rpr_music",
+        output_path_template="{artist}/{album}/{track}",
+        **kw,
+    )
+
+
+# --- music_tag_fields_setting ---
+
+
+def test_a_new_session_writes_every_tag() -> None:
+    assert music_tag_fields_setting(_session()) == MUSIC_TAG_CHOICES
+
+
+def test_setting_is_every_choice_for_a_row_with_no_value() -> None:
+    sess = _session()
+    sess.music_tag_fields = None  # type: ignore[assignment]
+    assert music_tag_fields_setting(sess) == MUSIC_TAG_CHOICES
+
+
+def test_setting_keeps_known_choices_in_their_own_order() -> None:
+    sess = _session(music_tag_fields=["cover", "bogus", "title", "artist"])
+    assert music_tag_fields_setting(sess) == ("artist", "title", "cover")
+
+
+def test_setting_may_switch_every_choice_off() -> None:
+    assert music_tag_fields_setting(_session(music_tag_fields=[])) == ()
+
+
+# --- enabled_music_tags ---
+
+
+def test_enabled_music_tags_keeps_everything_when_everything_is_on() -> None:
+    assert enabled_music_tags(_FULL, MUSIC_TAG_CHOICES) == _FULL
+
+
+def test_enabled_music_tags_clears_what_is_switched_off() -> None:
+    kept = enabled_music_tags(_FULL, ("artist", "title", "track_number", "cover"))
+    assert kept == MusicTags(artist="Radiohead", title="Airbag", track_number=1)
+    assert _FULL.album == "OK Computer"  # the input is left alone
+
+
+def test_enabled_music_tags_with_nothing_on_is_empty_not_none() -> None:
+    # Still a music track: the transcoder asks for the cover by whether tags came back.
+    assert enabled_music_tags(_FULL, ()) == MusicTags()
+
+
+# --- session_music_tags ---
+
+
+def test_session_music_tags_is_none_for_a_track_without_tags() -> None:
+    assert session_music_tags(None, _session()) is None
+
+
+def test_session_music_tags_applies_the_session_choice() -> None:
+    sess = _session(music_tag_fields=["title", "cover"])
+    assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag")
+
+
+# --- cover_max_bytes ---
+
+
+@pytest.mark.parametrize(
+    ("setting", "max_bytes"),
+    [
+        (MusicCoverMaxSize.KB_500, 500 * 1024),
+        (MusicCoverMaxSize.MB_1, 1024 * 1024),
+        (MusicCoverMaxSize.MB_2, 2 * 1024 * 1024),
+        (MusicCoverMaxSize.MB_5, 5 * 1024 * 1024),
+        (MusicCoverMaxSize.MB_10, 10 * 1024 * 1024),
+        (MusicCoverMaxSize.UNLIMITED, None),
+    ],
+)
+def test_cover_max_bytes_per_setting(setting: MusicCoverMaxSize, max_bytes: int | None) -> None:
+    assert cover_max_bytes(_session(music_cover_max_size=setting)) == max_bytes
+
+
+def test_cover_max_bytes_reads_a_plain_stored_value() -> None:
+    assert cover_max_bytes(_session(music_cover_max_size="unlimited")) is None
+
+
+def test_cover_max_bytes_is_2mb_for_a_new_session() -> None:
+    assert cover_max_bytes(_session()) == 2 * 1024 * 1024
+
+
+# --- the genre count ---
+
+
+@pytest.mark.parametrize(
+    ("setting", "limit"),
+    [*((MusicGenreLimit(str(n)), n) for n in range(1, 11)), (MusicGenreLimit.UNLIMITED, None)],
+)
+def test_genre_limit_reads_the_session_setting(setting: MusicGenreLimit, limit: int | None) -> None:
+    assert genre_limit(_session(music_genre_limit=setting)) == limit
+
+
+def test_genre_limit_reads_a_plain_string_value() -> None:
+    # A row read back from the database holds the bare VARCHAR.
+    assert genre_limit(_session(music_genre_limit="3")) == 3
+
+
+def test_a_session_keeps_five_genres_by_default() -> None:
+    assert genre_limit(_session()) == 5
+
+
+def test_session_genre_choice_reads_min_usage_and_limit() -> None:
+    sess = _session(music_genre_min_usage=60, music_genre_limit=MusicGenreLimit.G_3)
+    assert session_genre_choice(sess) == GenreChoice(min_usage=60, limit=3)
+
+
+def test_a_session_chooses_genres_as_picard_does_by_default() -> None:
+    assert session_genre_choice(_session()) == GenreChoice(min_usage=90, limit=5)
+
+
+def test_session_genre_choice_with_unlimited_genres_has_no_limit() -> None:
+    sess = _session(music_genre_min_usage=0, music_genre_limit=MusicGenreLimit.UNLIMITED)
+    assert session_genre_choice(sess) == GenreChoice(min_usage=0, limit=None)
+
+
+def test_session_music_tags_keeps_the_chosen_genres_as_given() -> None:
+    sess = _session(music_tag_fields=["title", "genre"])
+    assert session_music_tags(_FULL, sess) == MusicTags(title="Airbag", genre=_FULL.genre)

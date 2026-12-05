@@ -5,6 +5,9 @@ import {
 	sessionErrors,
 	sessionUpdate,
 	sessionCreate,
+	showsCoverSize,
+	showsGenreLimit,
+	showsMusicTags,
 	type SessionForm
 } from '../session-form';
 
@@ -14,7 +17,13 @@ const form: SessionForm = {
 	ripId: 'rip-1',
 	tcId: 'tc-1',
 	template: '{title}',
-	overrides: { a: 1 }
+	overrides: { a: 1 },
+	// Set on purpose: a movie session must not send these.
+	musicTags: ['artist'],
+	coverSize: '1200',
+	coverMaxSize: 'unlimited',
+	genreLimit: 'unlimited',
+	genreMinUsage: 40
 };
 
 describe('parseOverrides', () => {
@@ -49,6 +58,41 @@ describe('sessionUpdate', () => {
 	it('sends a null transcode preset for a blank tcId', () => {
 		expect(sessionUpdate({ ...form, tcId: '' }).transcode_preset_id).toBeNull();
 	});
+
+	it('sends the music tags for a music session', () => {
+		const music: SessionForm = { ...form, mediaType: 'music', musicTags: ['title', 'cover'] };
+		expect(sessionUpdate(music).music_tag_fields).toEqual(['title', 'cover']);
+		expect(sessionUpdate(music).music_cover_size).toBe('1200');
+		expect(sessionUpdate(music).music_cover_max_size).toBe('unlimited');
+		expect(sessionUpdate(music).music_genre_limit).toBe('unlimited');
+		expect(sessionUpdate(music).music_genre_min_usage).toBe(40);
+		expect(sessionCreate(music)).toMatchObject({
+			media_type: 'music',
+			music_tag_fields: ['title', 'cover'],
+			music_cover_size: '1200',
+			music_cover_max_size: 'unlimited',
+			music_genre_limit: 'unlimited',
+			music_genre_min_usage: 40
+		});
+	});
+
+	it('sends an empty list when a music session writes no tags', () => {
+		expect(sessionUpdate({ ...form, mediaType: 'music', musicTags: [] }).music_tag_fields).toEqual([]);
+	});
+});
+
+describe('showsMusicTags', () => {
+	it('shows for a music session that encodes', () => {
+		expect(showsMusicTags('music', 'tc-1')).toBe(true);
+	});
+
+	it('hides for a rip-only music session, which writes no tags', () => {
+		expect(showsMusicTags('music', '')).toBe(false);
+	});
+
+	it('hides for every other media type', () => {
+		for (const mt of ['movie', 'tv', 'data', 'iso'] as const) expect(showsMusicTags(mt, 'tc-1')).toBe(false);
+	});
 });
 
 describe('sessionCreate', () => {
@@ -82,5 +126,35 @@ describe('sessionErrors', () => {
 
 	it('lists the checked inputs in form order', () => {
 		expect(SESSION_FIELD_ORDER).toEqual(['sb-name', 'sb-rip', 'sb-path', 'sb-overrides']);
+	});
+});
+
+describe('showsCoverSize', () => {
+	it('shows when the music tags show and the cover is ticked', () => {
+		expect(showsCoverSize('music', 'tc-1', ['artist', 'cover'])).toBe(true);
+	});
+
+	it('hides when the cover is not ticked', () => {
+		expect(showsCoverSize('music', 'tc-1', ['artist'])).toBe(false);
+	});
+
+	it('hides when the music tags do not show', () => {
+		expect(showsCoverSize('music', '', ['cover'])).toBe(false);
+		expect(showsCoverSize('movie', 'tc-1', ['cover'])).toBe(false);
+	});
+});
+
+describe('showsGenreLimit', () => {
+	it('shows when the music tags show and the genre is ticked', () => {
+		expect(showsGenreLimit('music', 'tc-1', ['artist', 'genre'])).toBe(true);
+	});
+
+	it('hides when the genre is not ticked', () => {
+		expect(showsGenreLimit('music', 'tc-1', ['artist', 'cover'])).toBe(false);
+	});
+
+	it('hides when the music tags do not show', () => {
+		expect(showsGenreLimit('music', '', ['genre'])).toBe(false);
+		expect(showsGenreLimit('movie', 'tc-1', ['genre'])).toBe(false);
 	});
 });
