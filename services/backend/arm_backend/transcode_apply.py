@@ -125,8 +125,8 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
     entry = _music_track_entry(music_meta, track.index)
     track_total = len(_music_tracks(music_meta))
     return MusicTags(
-        artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        artist=_str_or_none(music_meta.get("artist")),
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
@@ -177,8 +177,8 @@ def _build_track_ctx(
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
-    # Music naming reads the typed `music` section; the bare top-level
-    # `artist`/`album` (and `disc`) keys are the fallback for older rows.
+    # Music naming reads only the typed `music` section; the top-level
+    # `artist`/`album`/`disc` keys are not read.
     music_meta = _music_meta(metadata)
 
     track_title = _music_track_title(music_meta, track.index)
@@ -201,17 +201,15 @@ def _build_track_ctx(
         "season": sanitize_path_component(
             f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
         ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": sanitize_path_component(track.edition or ""),
         "episode": episode,
         "episode_title": sanitize_path_component(track.episode_name or ""),
         "duration_human": _format_duration_human(track.expected_duration_seconds or track.duration_seconds),
-        "artist": sanitize_path_component(str(music_meta.get("artist") or metadata.get("artist") or "")),
-        "album": sanitize_path_component(str(music_meta.get("album") or metadata.get("album") or "")),
+        "artist": sanitize_path_component(str(music_meta.get("artist") or "")),
+        "album": sanitize_path_component(str(music_meta.get("album") or "")),
         "track_title": sanitize_path_component(track_title),
         "transcode_slug": slugify(transcode_preset.name) if transcode_preset is not None else "",
         "ext": transcode_preset.container.value if transcode_preset is not None else "",

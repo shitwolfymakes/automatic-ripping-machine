@@ -104,13 +104,12 @@ def test_job_disc_number_wins_over_the_track_listing() -> None:
     assert tags.disc_number == 3
 
 
-def test_pre_0032_top_level_artist_album_still_tag() -> None:
-    # Top-level artist/album still tag (the output filename's fallback); the track listing reads only the music section.
+def test_top_level_artist_album_are_ignored() -> None:
     md = {"artist": "Björk", "album": "Homogenic", "music": {"tracks": [{"title": "Hunter"}]}}
 
     tags = music_tags_for(_cd_job(md), _audio_track(1))
 
-    assert tags == MusicTags(artist="Björk", album="Homogenic", title="Hunter", track_number=1, track_total=1)
+    assert tags == MusicTags(artist=None, album=None, title="Hunter", track_number=1, track_total=1)
 
 
 def test_malformed_identity_section_drops_only_the_release_id() -> None:
