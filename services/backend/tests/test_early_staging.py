@@ -1,4 +1,4 @@
-"""D24: a track that finishes ripping is staged at once when the auto-apply session will encode it."""
+"""A track that finishes ripping is staged at once when the auto-apply session will encode it."""
 
 from __future__ import annotations
 
