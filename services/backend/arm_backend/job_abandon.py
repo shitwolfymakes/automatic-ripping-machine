@@ -13,6 +13,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import settings, staging_root
 from arm_backend.job_files import remove_staging_dir
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.stager import cancel_job_staging
 from arm_common import Job, JobStatus
@@ -65,8 +66,8 @@ async def _command_ripper_abandon(db: AsyncSession, hub: WSHub, job: Job, payloa
 
 
 async def abandon_job_transition(
-    db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False, command_ripper: bool = True
-) -> None:
+    db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool | None = None, command_ripper: bool = True
+) -> bool:
     """Move a non-terminal job to `abandoned` and tell the ripper to clean up.
 
     Two cases the ripper handles via the `job.abandoned` WS command:
@@ -76,13 +77,13 @@ async def abandon_job_transition(
         WS handler cancels the asyncio task, which kills the makemkvcon
         subprocess so file handles release on `/raw/<id>/`.
 
-    `delete_raw` is plumbed in the WS payload because only the ripper has
-    `/raw` mounted; doing the rmtree here would silently no-op. Even when
-    there's no active task, the ripper still runs the rmtree against any
-    orphaned partial-rip directory. The staged copies live under the
-    backend's own mount and nothing reads them once the job is abandoned, so
-    the backend stops its staging and removes `<staging>/<id>/` whatever
-    `delete_raw` says.
+    `delete_raw` is plumbed in the WS payload because the ripper must stop
+    makemkvcon before the rmtree. Left as None, the `remove_raw_on_abandon`
+    setting decides. Even when there's no active task, the ripper still runs
+    the rmtree against any orphaned partial-rip directory. The staged copies
+    live under the backend's own mount and nothing reads them once the job is
+    abandoned, so the backend stops its staging and removes `<staging>/<id>/`
+    whatever `delete_raw` says. Returns the resolved `delete_raw`.
 
     `eject` is true only when this job is the drive's current job: an idle
     ripper gives back a seated disc only on the backend's word that it
@@ -90,7 +91,9 @@ async def abandon_job_transition(
 
     `command_ripper=False` skips the `job.abandoned` command when the ripper
     itself asked for the abandon and has already stopped working on the job.
+    Nothing then removes raw files, so `delete_raw` resolves to False.
     """
+    delete_raw = await resolve_delete_raw(db, delete_raw, "remove_raw_on_abandon") if command_ripper else False
     # Before the staging folder goes, so a running copy cannot recreate files inside it.
     await cancel_job_staging(job.id)
     job.status = JobStatus.ABANDONED
@@ -116,6 +119,7 @@ async def abandon_job_transition(
         job_id=job.id,
         session=db,
     )
+    return delete_raw
 
 
 async def abandon_jobs_whose_disc_was_replaced(db: AsyncSession, hub: WSHub, drive_id: str) -> list[Job]:

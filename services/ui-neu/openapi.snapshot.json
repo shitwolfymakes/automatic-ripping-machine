@@ -1260,7 +1260,7 @@
           "jobs"
         ],
         "summary": "Delete All Jobs",
-        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw=true` runs the filesystem cleanup (raw rmtree + media file\nunlink + empty-parent prune) for each deleted job. Cleanups are\nindependent \u2014 a failure on one job is logged and the next continues.\nEach deleted job's staged copies go either way.",
+        "description": "Hard-delete terminal jobs. An optional body filters the set:\n`job_ids` (only those), `status` (only that JobStatus), or neither\n(all terminal jobs \u2014 legacy). `job_ids` wins over `status`. Non-terminal\njobs and jobs still transcoding are always skipped and reported in\n`skipped_non_terminal`.\n\n`delete_raw` (left out: the `remove_raw_on_delete` setting) rmtrees\neach deleted job's raw dir; `delete_media=true` unlinks its recorded\nmedia outputs and prunes emptied parents. Cleanups are independent \u2014 a\nfailure on one job is logged and the next continues.\nEach deleted job's staged copies go either way.",
         "operationId": "delete_all_jobs_api_jobs_delete",
         "security": [
           {
@@ -1273,9 +1273,25 @@
             "in": "query",
             "required": false,
             "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
+            }
+          },
+          {
+            "name": "delete_media",
+            "in": "query",
+            "required": false,
+            "schema": {
               "type": "boolean",
               "default": false,
-              "title": "Delete Raw"
+              "title": "Delete Media"
             }
           }
         ],
@@ -1401,7 +1417,7 @@
           "jobs"
         ],
         "summary": "Delete Job",
-        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nand spawned in any pool): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw=true` also unlinks every transcode output recorded for the\njob and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths\ndirectly, so the cleanup runs synchronously here \u2014 no WS roundtrip,\nno dependency on the ripper container being up. Per-file unlink for\nmedia (sibling re-rips share the `media/<Title>/` parent dir); empty\nparents are pruned after the unlink phase.\n\nThe job's staging is stopped and `<staging>/{job_id}/` removed either way.",
+        "description": "Hard-delete a Job. Tracks, fingerprints, session_applications,\ntranscode_tasks, and events cascade via Postgres FK ondelete=CASCADE.\n\nRefuses non-terminal jobs (CREATED / AWAITING_USER_ID / IDENTIFIED /\nRIPPING) \u2014 caller must `POST /abandon` first if they want a job in\nflight gone. This keeps the active-rip cancel logic in one place.\nLikewise refuses a job with a running transcode (in progress, or queued\nand spawned in any pool): its tasks are cancelled through\n`/api/transcodes/{id}`, which stops the container. A queued task the\ndispatcher holds does not block the delete.\n\n`delete_raw` decides whether `/raw/{job_id}/` is rmtree'd; left out,\nthe `remove_raw_on_delete` setting decides. `delete_media=true` also\nunlinks every transcode output recorded for the job; nothing else ever\nremoves library files. Backend mounts both bind paths directly, so the\ncleanup runs synchronously here \u2014 no WS roundtrip, no dependency on the\nripper container being up. Per-file unlink for media (sibling re-rips\nshare the `media/<Title>/` parent dir); empty parents are pruned after\nthe unlink phase.\n\nThe job's staging is stopped and `<staging>/{job_id}/` removed either way.",
         "operationId": "delete_job_api_jobs__job_id__delete",
         "security": [
           {
@@ -1424,9 +1440,25 @@
             "in": "query",
             "required": false,
             "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
+            }
+          },
+          {
+            "name": "delete_media",
+            "in": "query",
+            "required": false,
+            "schema": {
               "type": "boolean",
               "default": false,
-              "title": "Delete Raw"
+              "title": "Delete Media"
             }
           }
         ],
@@ -1569,7 +1601,7 @@
           "jobs"
         ],
         "summary": "Abandon Job",
-        "description": "Move a non-terminal job to `abandoned` and tell the ripper to clean up.\n\nTwo cases the ripper handles via the `job.abandoned` WS command:\n  * AWAITING_USER_ID \u2014 the ripper is parked in `_await_resolution`;\n    the waiter polls, sees the non-IDENTIFIED status, exits cleanly.\n  * RIPPING \u2014 the ripper has an active scan/identify/rip pipeline. The\n    WS handler cancels the asyncio task, which kills the makemkvcon\n    subprocess so file handles release on `/raw/<id>/`.\n\n`delete_raw` is plumbed in the WS payload because only the ripper has\n`/raw` mounted; doing the rmtree here would silently no-op. Even when there's no active task, the ripper still runs the\nrmtree against any orphaned partial-rip directory.",
+        "description": "Move a non-terminal job to `abandoned` and tell the ripper to clean up.\n\nTwo cases the ripper handles via the `job.abandoned` WS command:\n  * AWAITING_USER_ID \u2014 the ripper is parked in `_await_resolution`;\n    the waiter polls, sees the non-IDENTIFIED status, exits cleanly.\n  * RIPPING \u2014 the ripper has an active scan/identify/rip pipeline. The\n    WS handler cancels the asyncio task, which kills the makemkvcon\n    subprocess so file handles release on `/raw/<id>/`.\n\n`delete_raw` in the body decides whether `/raw/<id>/` is wiped; left\nout, the `remove_raw_on_abandon` setting decides. Even when there's no\nactive task, the ripper still runs the rmtree against any orphaned\npartial-rip directory.",
         "operationId": "abandon_job_api_jobs__job_id__abandon_post",
         "security": [
           {
@@ -8176,14 +8208,20 @@
       "AbandonJobRequest": {
         "properties": {
           "delete_raw": {
-            "type": "boolean",
-            "title": "Delete Raw",
-            "default": false
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delete Raw"
           }
         },
         "type": "object",
         "title": "AbandonJobRequest",
-        "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk. The DB row stays (status=abandoned) for audit."
+        "description": "POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes\n`/raw/{job_id}/` so the drive can be reused without leftover partial\nrips on disk; left out, the `remove_raw_on_abandon` setting decides.\nThe DB row stays (status=abandoned) for audit."
       },
       "ApplySessionRequest": {
         "properties": {
@@ -9470,6 +9508,28 @@
               }
             ]
           },
+          "remove_raw_on_abandon": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Abandon"
+          },
+          "remove_raw_on_delete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Delete"
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9777,8 +9837,13 @@
           "miss_titles_kept": {
             "$ref": "#/components/schemas/MissTitlesKept"
           },
-          "default_retention_policy": {
-            "$ref": "#/components/schemas/RetentionPolicy"
+          "remove_raw_on_abandon": {
+            "type": "boolean",
+            "title": "Remove Raw On Abandon"
+          },
+          "remove_raw_on_delete": {
+            "type": "boolean",
+            "title": "Remove Raw On Delete"
           },
           "notification_apprise_urls": {
             "items": {
@@ -9941,7 +10006,8 @@
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
-          "default_retention_policy",
+          "remove_raw_on_abandon",
+          "remove_raw_on_delete",
           "notification_apprise_urls",
           "notifications_enabled",
           "event_retention_days",
@@ -17033,15 +17099,6 @@
         ],
         "title": "ResolveResponse",
         "description": "POST /api/jobs/{id}/resolve response. The job always reflects the\njust-applied identity (status flipped to `identified`); `fan_out` lists\nthe per-application outcomes from the parked-applications promotion\npass \u2014 empty when no session was applied to the job before resolve."
-      },
-      "RetentionPolicy": {
-        "type": "string",
-        "enum": [
-          "keep_forever",
-          "prune_after_session",
-          "custom"
-        ],
-        "title": "RetentionPolicy"
       },
       "RipAgainResponse": {
         "properties": {

@@ -126,9 +126,10 @@ class ManualTriggerResponse(BaseModel):
 class AbandonJobRequest(BaseModel):
     """POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes
     `/raw/{job_id}/` so the drive can be reused without leftover partial
-    rips on disk. The DB row stays (status=abandoned) for audit."""
+    rips on disk; left out, the `remove_raw_on_abandon` setting decides.
+    The DB row stays (status=abandoned) for audit."""
 
-    delete_raw: bool = False
+    delete_raw: bool | None = None
 
 
 class BulkDeleteJobsRequest(BaseModel):

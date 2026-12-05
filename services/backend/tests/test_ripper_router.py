@@ -39,7 +39,6 @@ from arm_common import (
     Job,
     JobStatus,
     MediaType,
-    RetentionPolicy,
     RipInvocation,
     RipMethod,
     RipPreset,
@@ -180,7 +179,6 @@ def _config(
         miss_titles_kept=miss_titles_kept,
         **({"disc_hint_sources": disc_hint_sources} if disc_hint_sources is not None else {}),
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
 
 

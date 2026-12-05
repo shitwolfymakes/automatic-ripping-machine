@@ -16,7 +16,7 @@ from arm_backend.seeders import (
     _seed_session_routes,
     run_seeders,
 )
-from arm_common import Config, DiscType, MediaType, RetentionPolicy, SessionRoute, TranscodeTool, User
+from arm_common import Config, DiscType, MediaType, SessionRoute, TranscodeTool, User
 
 from tests._fakes import FakeSession
 
@@ -52,7 +52,6 @@ async def test_seed_config_backfills_missing_signing_key() -> None:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             session_signing_key=None,
         )
     ]
@@ -82,7 +81,6 @@ async def test_seed_backfills_transcode_enabled() -> None:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             session_signing_key=b"x" * 32,
             transcode_enabled=None,
         )
@@ -99,7 +97,6 @@ async def test_seed_preserves_operator_false() -> None:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             session_signing_key=b"x" * 32,
             transcode_enabled=False,
         )
@@ -193,7 +190,6 @@ async def test_upgraded_install_with_flag_false_and_empty_routes_seeds_once(
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.KEEP_FOREVER,
             session_signing_key=b"x" * 32,
             session_routes_seeded=False,
         )

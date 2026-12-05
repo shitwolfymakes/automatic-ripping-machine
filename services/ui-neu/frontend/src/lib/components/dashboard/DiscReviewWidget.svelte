@@ -382,7 +382,7 @@
 	<ConfirmDialog
 		open={actions.confirmDelete}
 		title="Delete job"
-		message="Delete this job? The raw files stay on disk. This cannot be undone."
+		message="Delete this job? Files already in your library are kept. This cannot be undone."
 		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => actions.remove(job)}

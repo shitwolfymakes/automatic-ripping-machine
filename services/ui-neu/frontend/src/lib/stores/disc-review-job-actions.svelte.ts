@@ -53,7 +53,7 @@ export class DiscReviewJobActions {
 	};
 
 	// A rip that already finished cannot be abandoned; the backend offers
-	// delete instead. Raw files stay on disk, as on the job page.
+	// delete instead. The remove_raw_on_delete setting decides the raw files.
 	remove = async (job: JobView | undefined): Promise<void> => {
 		if (!job) return;
 		this.confirmDelete = false;

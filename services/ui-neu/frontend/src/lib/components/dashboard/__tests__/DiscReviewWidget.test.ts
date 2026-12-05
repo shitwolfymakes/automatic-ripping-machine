@@ -103,7 +103,7 @@ describe('DiscReviewWidget', () => {
 				expect(screen.queryByRole('button', { name: 'Cancel' })).not.toBeInTheDocument();
 				await fireEvent.click(deleteBtn);
 				expect(
-					screen.getByText('Delete this job? The raw files stay on disk. This cannot be undone.')
+					screen.getByText('Delete this job? Files already in your library are kept. This cannot be undone.')
 				).toBeInTheDocument();
 				const buttons = screen.getAllByRole('button', { name: 'Delete' });
 				await fireEvent.click(buttons[buttons.length - 1]);

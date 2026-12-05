@@ -77,11 +77,6 @@ describe('simple job endpoints', () => {
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1', { method: 'DELETE' });
 	});
 
-	it('deleteJob passes delete_raw query', async () => {
-		await deleteJob('job_1', true);
-		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1?delete_raw=true', { method: 'DELETE' });
-	});
-
 	it('bulkDeleteJobs DELETEs /api/jobs with job_ids/status body', async () => {
 		await bulkDeleteJobs({ job_ids: ['job_1', 'job_2'], status: 'failed' });
 		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs', {

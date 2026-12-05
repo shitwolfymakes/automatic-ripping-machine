@@ -406,12 +406,6 @@ class PreviouslyRippedAction(StrEnum):
     RIP = "rip"
 
 
-class RetentionPolicy(StrEnum):
-    KEEP_FOREVER = "keep_forever"
-    PRUNE_AFTER_SESSION = "prune_after_session"
-    CUSTOM = "custom"
-
-
 class SessionApplicationStatus(StrEnum):
     WAITING_IDENTIFY = "waiting_identify"
     QUEUED = "queued"

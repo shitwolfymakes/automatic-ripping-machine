@@ -387,9 +387,25 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         type="int",
         editable=True,
     ),
-    # NOTE: default_retention_policy is intentionally NOT registered — the column
-    # + RetentionPolicy enum persist, but no consumer prunes raw rips yet, so the
-    # knob is hidden rather than shown-but-inert. Register it once a consumer exists.
+    ConfigFieldMeta(
+        key="remove_raw_on_abandon",
+        group="Ripping",
+        tier="operator",
+        label="Remove raw files when a job is abandoned",
+        help="Abandoning a job also deletes its raw rip folder. Off: the partial rip stays on disk.",
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="remove_raw_on_delete",
+        group="Ripping",
+        tier="operator",
+        label="Remove raw files when a job is deleted",
+        help="Deleting a job also deletes its raw rip folder. Files already in your library are never removed. "
+        "Off: the raw files stay on disk.",
+        type="bool",
+        editable=True,
+    ),
     # --- Transcoding ---
     ConfigFieldMeta(
         key="transcode_enabled",
