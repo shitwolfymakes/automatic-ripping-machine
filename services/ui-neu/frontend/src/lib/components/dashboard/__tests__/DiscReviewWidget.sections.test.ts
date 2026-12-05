@@ -448,7 +448,7 @@ describe('DiscReviewWidget sections', () => {
 		it('deletes nothing when the confirmation is cancelled', async () => {
 			renderCard({ status: 'ripped' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-			const question = 'Delete this job? The raw files stay on disk. This cannot be undone.';
+			const question = 'Delete this job? Files already in your library are kept. This cannot be undone.';
 			expect(screen.getByText(question)).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 			expect(screen.queryByText(question)).toBeNull();

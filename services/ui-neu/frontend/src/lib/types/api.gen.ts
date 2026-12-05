@@ -10,13 +10,14 @@ export type ClientOptions = {
  *
  * POST /api/jobs/{id}/abandon body. `delete_raw=true` also wipes
  * `/raw/{job_id}/` so the drive can be reused without leftover partial
- * rips on disk. The DB row stays (status=abandoned) for audit.
+ * rips on disk; left out, the `remove_raw_on_abandon` setting decides.
+ * The DB row stays (status=abandoned) for audit.
  */
 export type AbandonJobRequest = {
     /**
      * Delete Raw
      */
-    delete_raw?: boolean;
+    delete_raw?: boolean | null;
 };
 
 /**
@@ -689,6 +690,14 @@ export type ConfigUpdateRequest = {
     miss_media_type?: MissMediaType | null;
     miss_titles_kept?: MissTitlesKept | null;
     /**
+     * Remove Raw On Abandon
+     */
+    remove_raw_on_abandon?: boolean | null;
+    /**
+     * Remove Raw On Delete
+     */
+    remove_raw_on_delete?: boolean | null;
+    /**
      * Notifications Enabled
      */
     notifications_enabled?: boolean | null;
@@ -843,7 +852,14 @@ export type ConfigView = {
     on_previously_ripped: PreviouslyRippedAction;
     miss_media_type: MissMediaType;
     miss_titles_kept: MissTitlesKept;
-    default_retention_policy: RetentionPolicy;
+    /**
+     * Remove Raw On Abandon
+     */
+    remove_raw_on_abandon: boolean;
+    /**
+     * Remove Raw On Delete
+     */
+    remove_raw_on_delete: boolean;
     /**
      * Notification Apprise Urls
      */
@@ -4470,11 +4486,6 @@ export type ResolveResponse = {
 };
 
 /**
- * RetentionPolicy
- */
-export type RetentionPolicy = 'keep_forever' | 'prune_after_session' | 'custom';
-
-/**
  * RipAgainResponse
  *
  * POST /api/jobs/{id}/rip-again. `started_job_id` names a held copy of
@@ -7123,7 +7134,11 @@ export type DeleteAllJobsApiJobsDeleteData = {
         /**
          * Delete Raw
          */
-        delete_raw?: boolean;
+        delete_raw?: boolean | null;
+        /**
+         * Delete Media
+         */
+        delete_media?: boolean;
     };
     url: '/api/jobs';
 };
@@ -7218,7 +7233,11 @@ export type DeleteJobApiJobsJobIdDeleteData = {
         /**
          * Delete Raw
          */
-        delete_raw?: boolean;
+        delete_raw?: boolean | null;
+        /**
+         * Delete Media
+         */
+        delete_media?: boolean;
     };
     url: '/api/jobs/{job_id}';
 };
