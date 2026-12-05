@@ -7,6 +7,7 @@ from typing import Any, Literal
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
 from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 class MatchKind(StrEnum):
@@ -34,6 +35,8 @@ class MetadataResult:
     # Each client computes its own renderable poster URL; None when it has none.
     poster_url: str | None = None
     overview: str | None = None
+    # What the match picker shows; computed by the client that parsed the payload.
+    facts: IdentityFacts | None = None
 
 
 def first_str(*candidates: Any) -> str | None:

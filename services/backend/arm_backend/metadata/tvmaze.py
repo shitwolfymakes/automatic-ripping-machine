@@ -8,10 +8,11 @@ from typing import Any
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
+from arm_backend.metadata import facts
 from arm_backend.metadata.base import MetadataResult, first_str
-from arm_backend.metadata.facts import text
-from arm_backend.metadata.years import year_from
+from arm_backend.metadata.years import year_from, year_from_any
 from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 def _base_url() -> str:
@@ -58,6 +59,28 @@ def _poster_of(raw_image: Any) -> str | None:
     return None
 
 
+def tvmaze_facts(payload: dict[str, Any]) -> IdentityFacts:
+    embedded = facts.as_dict(payload.get("_embedded"))
+    rating, source = facts.rating(facts.as_dict(payload.get("rating")).get("average"), None, "tvmaze")
+    genres = (
+        [g for g in payload.get("genres") or [] if isinstance(g, str)]
+        if isinstance(payload.get("genres"), list)
+        else []
+    )
+    episodes = embedded.get("episodes")
+    return IdentityFacts(
+        end_year=year_from_any(payload.get("ended")),
+        overview=facts.text(payload.get("summary")),
+        rating=rating,
+        rating_source=source,
+        genres=genres,
+        cast=facts.names([facts.as_dict(c.get("person")) for c in facts.dicts(embedded.get("cast"))])[
+            : facts.CAST_LIMIT
+        ],
+        episode_count=len(episodes) if isinstance(episodes, list) else None,
+    )
+
+
 def show_to_result(show: Any) -> MetadataResult | None:
     """One TVmaze show object → MetadataResult, or None without a name.
     The ids go to `external_ids` and the poster to `poster_url`; the raw
@@ -79,7 +102,8 @@ def show_to_result(show: Any) -> MetadataResult | None:
         payload=payload,
         external_ids=external_ids,
         poster_url=_poster_of(show.get("image")),
-        overview=text(show.get("summary")),
+        overview=facts.text(show.get("summary")),
+        facts=tvmaze_facts(show),
     )
 
 

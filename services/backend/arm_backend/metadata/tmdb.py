@@ -4,9 +4,11 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
+from arm_backend.metadata import facts
 from arm_backend.metadata.base import MetadataResult, first_str, object_body
-from arm_backend.metadata.years import year_from
+from arm_backend.metadata.years import year_from, year_from_any
 from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 # TMDB serves posters from a CDN; `w500` (500px-wide) is the size used
@@ -27,10 +29,37 @@ def _poster_url(poster_path: Any) -> str | None:
     return None
 
 
+def tmdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
+    is_tv = kind == "tv"
+    status = str(payload.get("status") or "").lower()
+    # A show's details carry every season's credits; a search row only the latest.
+    credits = facts.as_dict(payload.get("aggregate_credits")) if is_tv else {}
+    credits = credits or facts.as_dict(payload.get("credits"))
+    cast = sorted(facts.dicts(credits.get("cast")), key=lambda c: facts.sort_key(c, "order"))
+    votes = facts.count(payload.get("vote_count"))
+    rating, source = facts.rating(payload.get("vote_average"), votes, "tmdb")
+    if is_tv:
+        creators = facts.names(payload.get("created_by"))
+    else:
+        creators = facts.names([c for c in facts.dicts(credits.get("crew")) if c.get("job") == "Director"])
+    return IdentityFacts(
+        end_year=year_from_any(payload.get("last_air_date")) if is_tv and status in facts.ENDED_STATUSES else None,
+        overview=facts.text(payload.get("overview")),
+        rating=rating,
+        rating_source=source,
+        votes=votes if rating is not None else None,
+        genres=facts.names(payload.get("genres")),
+        creators=creators,
+        cast=facts.names(cast)[: facts.CAST_LIMIT],
+        episode_count=facts.count(payload.get("number_of_episodes")) if is_tv else None,
+    )
+
+
 class _TypedFields(NamedTuple):
     external_ids: ExternalIds
     poster_url: str | None
     overview: str | None
+    facts: IdentityFacts
 
 
 class TMDBClient:
@@ -77,13 +106,14 @@ class TMDBClient:
             external_ids=typed.external_ids,
             poster_url=typed.poster_url,
             overview=typed.overview,
+            facts=typed.facts,
         )
 
     @staticmethod
     def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> _TypedFields:
         """The typed fields of a TMDb record: its ids (its own id, whether that
         names a movie or a show, plus the IMDb and TVDB ids of its `external_ids`
-        body), its poster URL and its overview. Called after every step that replaces the
+        body), its poster URL, its overview and its facts. Called after every step that replaces the
         payload's inputs to them."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
         tmdb = first_str(payload.get("id"))
@@ -93,7 +123,12 @@ class TMDBClient:
             imdb=ids.get("imdb_id"),
             tvdb=ids.get("tvdb_id"),
         )
-        return _TypedFields(external_ids, _poster_url(payload.get("poster_path")), first_str(payload.get("overview")))
+        return _TypedFields(
+            external_ids,
+            _poster_url(payload.get("poster_path")),
+            first_str(payload.get("overview")),
+            tmdb_facts(payload, kind),
+        )
 
     async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
         params: dict[str, Any] = {"query": title}
@@ -178,6 +213,7 @@ class TMDBClient:
         result.external_ids = typed.external_ids
         result.poster_url = typed.poster_url
         result.overview = typed.overview
+        result.facts = typed.facts
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""

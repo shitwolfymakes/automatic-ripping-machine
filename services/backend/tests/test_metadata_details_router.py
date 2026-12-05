@@ -87,6 +87,59 @@ def test_tvmaze_details_return_full_facts() -> None:
 
 
 @respx.mock
+def test_details_route_returns_the_client_facts_for_every_facts_provider() -> None:
+    """The candidate's facts are the client's own, byte for byte what the UI posts back."""
+    respx.get("https://api.themoviedb.org/3/tv/5").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 5,
+                "name": "Kolchak",
+                "overview": "A reporter.",
+                "genres": [{"name": "Mystery"}],
+                "aggregate_credits": {"cast": [{"name": "A", "order": 0}, {"name": "B", "order": 1}]},
+            },
+        )
+    )
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200,
+            json={"Response": "True", "Title": "T", "Year": "1974-1975", "Plot": "P.", "Genre": "Drama, Horror"},
+        )
+    )
+    respx.post("https://api4.thetvdb.com/v4/login").mock(
+        return_value=httpx.Response(200, json={"status": "success", "data": {"token": "t"}})
+    )
+    respx.get("https://api4.thetvdb.com/v4/series/9/extended").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": {
+                    "id": 9,
+                    "name": "S",
+                    "genres": [{"name": "Horror"}],
+                    "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}],
+                }
+            },
+        )
+    )
+    respx.get("https://api.tvmaze.com/shows/1").mock(return_value=httpx.Response(200, json=_TVMAZE_SHOW))
+    client, auth, _ = _client(tmdb_api_key="k", omdb_api_key="k", tvdb_api_key="k")
+    expected = {
+        ("tmdb", "5"): {"overview": "A reporter.", "genres": ["Mystery"], "cast": ["A", "B"]},
+        ("omdb", "tt1"): {"end_year": 1975, "overview": "P.", "genres": ["Drama", "Horror"]},
+        ("tvdb", "9"): {"genres": ["Horror"], "cast": ["A"]},
+        ("tvmaze", "1"): {"end_year": 1975, "overview": "A reporter.", "rating": 8.0, "episode_count": 2},
+    }
+    with client:
+        for (provider, ident), want in expected.items():
+            params = {"provider": provider, "type": "tv", "id": ident}
+            r = client.get("/api/metadata/details", params=params, headers=auth)
+            [cand] = r.json()["candidates"]
+            assert {k: cand["facts"][k] for k in want} == want, provider
+
+
+@respx.mock
 def test_details_are_cached_per_provider_type_and_id() -> None:
     route = respx.get("https://api.tvmaze.com/shows/1").mock(return_value=httpx.Response(200, json=_TVMAZE_SHOW))
     client, auth, _ = _client()

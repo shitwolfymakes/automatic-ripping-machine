@@ -1,10 +1,13 @@
+import re
 from typing import Any, Literal
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
+from arm_backend.metadata import facts
 from arm_backend.metadata.base import MetadataResult, first_str, object_body
-from arm_backend.metadata.years import year_from
+from arm_backend.metadata.years import year_from, year_from_any
 from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 # Our `kind` vocabulary ("movie"/"tv", shared with TMDb) isn't OMDb's own
@@ -22,6 +25,24 @@ def _poster_url(poster: Any) -> str | None:
     if isinstance(poster, str) and poster.startswith("http"):
         return poster
     return None
+
+
+def omdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
+    years = re.split(r"[–-]", str(payload.get("Year") or ""))
+    votes = facts.count(None if payload.get("imdbVotes") == "N/A" else payload.get("imdbVotes"))
+    rating, source = facts.rating(
+        None if payload.get("imdbRating") == "N/A" else payload.get("imdbRating"), votes, "imdb"
+    )
+    return IdentityFacts(
+        end_year=year_from_any(years[1]) if len(years) > 1 else None,
+        overview=facts.text(payload.get("Plot")),
+        rating=rating,
+        rating_source=source,
+        votes=votes if rating is not None else None,
+        genres=facts.csv_list(payload.get("Genre")),
+        creators=facts.csv_list(payload.get("Director") if kind == "movie" else payload.get("Writer")),
+        cast=facts.csv_list(payload.get("Actors"))[: facts.CAST_LIMIT],
+    )
 
 
 class OMDBClient:
@@ -71,6 +92,7 @@ class OMDBClient:
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
             overview=first_str(body.get("Plot")),
+            facts=omdb_facts(body, kind),
         )
 
     async def search_candidates(
@@ -102,6 +124,7 @@ class OMDBClient:
                     payload=item,
                     external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
                     poster_url=_poster_url(item.get("Poster")),
+                    facts=omdb_facts(item, kind),
                 )
             )
         return out
@@ -125,4 +148,5 @@ class OMDBClient:
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
             overview=first_str(body.get("Plot")),
+            facts=omdb_facts(body, kind),
         )
