@@ -21,7 +21,8 @@ Responder = Callable[[httpx.Request, dict[str, Any]], httpx.Response]
 
 
 def _ack(request: httpx.Request, body: dict[str, Any]) -> httpx.Response:
-    return httpx.Response(200, json={"accepted_through": body["seq_start"] + len(body["lines"]) - 1})
+    # Like the Backend: `accepted_through` is the next seq it expects (exclusive).
+    return httpx.Response(200, json={"accepted_through": body["seq_start"] + len(body["lines"])})
 
 
 class _Backend:
@@ -314,7 +315,7 @@ def test_splits_at_max_batch_bytes(make_harness) -> None:
 
 
 def test_partial_ack_resends_only_the_rest(make_harness) -> None:
-    h = make_harness([_accept_through(1), _ack])
+    h = make_harness([_accept_through(2), _ack])
     for i in range(5):
         h.logger.info("record %d", i)
     h.shipper.start()
@@ -327,6 +328,19 @@ def test_partial_ack_resends_only_the_rest(make_harness) -> None:
     assert [json.loads(line)["msg"] for line in second["lines"]] == ["record 2", "record 3", "record 4"]
     assert first["instance"] == second["instance"]
     assert h.sleeps == []
+
+
+def test_an_ack_of_the_batch_start_acknowledges_nothing(make_harness) -> None:
+    h = make_harness([_accept_through(0), _ack])
+    for i in range(3):
+        h.logger.info("record %d", i)
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+
+    first, second = h.backend.bodies
+    assert first == second
+    assert h.sleeps == [1]
 
 
 def test_ships_after_the_flush_interval_without_a_flush_call(make_harness) -> None:

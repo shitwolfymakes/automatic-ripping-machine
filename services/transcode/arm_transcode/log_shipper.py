@@ -10,9 +10,10 @@ over the Backend's per-line limit is cut down to fit.
 
 Every line gets a sequence number when it first goes into a batch, and a
 batch is resent unchanged (same `instance`, `seq_start` and lines) until
-the Backend acknowledges it with `accepted_through`, so a retry after a
-lost response never duplicates lines. A batch the Backend rejects as
-too large or invalid (413/422) is dropped and shipping moves on; a
+the Backend acknowledges it with `accepted_through` (the next seq it
+expects, exclusive), so a retry after a lost response never duplicates
+lines. A batch the Backend rejects as too large or invalid (413/422) is
+dropped and shipping moves on; a
 401, 403, 404 or 409 means the token is bad or the task is gone or not
 ours, so shipping stops for good and logging carries on through the
 other handlers.
@@ -279,9 +280,9 @@ class LogShipper:
         self._back_off()
 
     def _acknowledge(self, accepted_through: int) -> bool:
-        """Drop the in-flight lines up to `accepted_through`; False when that acknowledges nothing new."""
+        """Drop the in-flight lines before `accepted_through` (exclusive); False when that acknowledges nothing new."""
         with self._cond:
-            count = min(max(accepted_through - self._in_flight_seq + 1, 0), len(self._in_flight))
+            count = min(max(accepted_through - self._in_flight_seq, 0), len(self._in_flight))
             self._settled += sum(1 for _, real in self._in_flight[:count] if real)
             del self._in_flight[:count]
             self._in_flight_seq += count
