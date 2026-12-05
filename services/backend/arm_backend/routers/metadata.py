@@ -290,22 +290,16 @@ async def music_release_detail(
         raise HTTPException(
             status_code=http_status.HTTP_502_BAD_GATEWAY, detail=f"musicbrainz unavailable: {exc}"
         ) from exc
-    payload = result.payload or {}
     release = result.release or MusicRelease()
-    raw_tracks = payload.get("tracks") or []
+    music = result.music
     tracks = [
-        MetadataReleaseTrack(
-            position=t.get("position"),
-            title=t.get("title") or "",
-            length_ms=t.get("length_ms"),
-            disc_number=t.get("disc_number"),
-        )
-        for t in raw_tracks
+        MetadataReleaseTrack(position=t.position, title=t.title, length_ms=t.length_ms, disc_number=t.disc_number)
+        for t in (music.tracks if music else [])
     ]
     return MetadataReleaseDetail(
         release_id=release_id,
         title=result.title,
-        artist=payload.get("artist"),
+        artist=music.artist if music else None,
         year=result.year,
         poster_url=result.poster_url,
         catalog_number=release.catalog_number,

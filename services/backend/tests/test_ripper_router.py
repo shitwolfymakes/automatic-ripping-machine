@@ -57,7 +57,7 @@ from arm_common.enums import (
     TrackSelection,
 )
 from arm_common.models import Track
-from arm_common.schemas import ExternalIds
+from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta
 from arm_common.schemas.job_metadata import flag_is_set
 
 from tests._fakes import FakeSession
@@ -3341,15 +3341,13 @@ def test_identify_music_fills_music_section_and_disc_number() -> None:
         title="Abbey Road",
         year=1969,
         kind="music",
-        payload={
-            "id": "mbid-123",
-            "artist": "The Beatles",
-            "album": "Abbey Road",
-            "tracks": [{"title": "Come Together", "position": 1}],
-            "disc": 2,
-        },
+        payload={"id": "mbid-123"},
         provider="musicbrainz",
         external_ids=ExternalIds(musicbrainz_release="mbid-123"),
+        music=MusicMeta(
+            artist="The Beatles", album="Abbey Road", tracks=[MusicTrackMeta(title="Come Together", position=1)]
+        ),
+        disc_number=2,
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict("cd")}
@@ -4657,8 +4655,8 @@ def test_identify_music_hit_names_the_artist(job_log: LineCapture) -> None:
         title="The Essential Electric Light Orchestra",
         year=2011,
         kind="music",
-        payload={"artist": "Electric Light Orchestra"},
         provider="musicbrainz",
+        music=MusicMeta(artist="Electric Light Orchestra"),
     )
     attempts = [{"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "hit", "detail": "x"}]
     with TestClient(_make_app(db, dispatcher=_Dispatcher(result, attempts=attempts))) as client:

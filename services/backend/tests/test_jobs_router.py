@@ -2403,7 +2403,7 @@ def test_accept_music_suggestion_sets_the_disc_number(signing_key: bytes) -> Non
     db = FakeSession()
     job = _suggested_job()
     job.metadata_json["identity_suggestion"].update(
-        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "payload": {"disc": 2}}
+        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "disc_number": 2}
     )
     db.rows["jobs"] = [job]
     db.rows["config"] = [Config(id=1)]
@@ -2570,3 +2570,27 @@ def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signin
     assert one.status_code == 200, one.text
     row = next(j for j in listed.json() if j["id"] == job.id)
     assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
+
+
+def test_accept_payload_only_music_suggestion_applies_without_music_or_disc_number(signing_key: bytes) -> None:
+    """A suggestion held before music and disc number were typed carries only a
+    payload; accepting it applies the identity and leaves those two absent."""
+    db = FakeSession()
+    job = _suggested_job()
+    job.metadata_json["identity_suggestion"].update(
+        {
+            "provider": "musicbrainz",
+            "kind": "music",
+            "title": "Album",
+            "year": 1999,
+            "payload": {"id": "mbid", "artist": "A", "album": "Album", "tracks": [{"title": "T"}], "disc": 2},
+        }
+    )
+    db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1)]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["job"]["disc_number"] is None
+    assert job.title == "Album" and "music" not in job.metadata_json

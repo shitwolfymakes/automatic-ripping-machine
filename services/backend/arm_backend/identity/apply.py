@@ -31,10 +31,8 @@ def apply_identity_result(job: Job, result: MetadataResult, *, now: datetime) ->
     job.metadata_json = metadata_with_identity(job.metadata_json, result, identified_at=now)
     # A MusicBrainz medium position is this disc's number; the {disc}
     # naming token reads the column.
-    if result.kind == "music" and job.disc_number is None:
-        raw_disc = (result.payload or {}).get("disc")
-        if isinstance(raw_disc, int) and not isinstance(raw_disc, bool):
-            job.disc_number = raw_disc
+    if result.kind == "music" and job.disc_number is None and result.disc_number is not None:
+        job.disc_number = result.disc_number
 
 
 def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResult, *, now: datetime) -> dict[str, Any]:
@@ -54,6 +52,8 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         poster_url=result.poster_url,
         external_ids=result.external_ids,
         overview=result.overview,
+        music=result.music,
+        disc_number=result.disc_number,
         payload=dict(payload),
         suggested_at=now,
     )
@@ -73,4 +73,6 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         external_ids=suggestion.external_ids,
         poster_url=suggestion.poster_url,
         overview=suggestion.overview,
+        music=suggestion.music,
+        disc_number=suggestion.disc_number,
     )

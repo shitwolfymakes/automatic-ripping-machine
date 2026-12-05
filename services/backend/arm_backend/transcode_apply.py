@@ -81,15 +81,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -97,9 +97,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -122,8 +122,8 @@ def music_tags_for(job: Job, track: Track) -> MusicTags | None:
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
     return MusicTags(
         artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
         album=_str_or_none(music_meta.get("album") or metadata.get("album")),
@@ -177,11 +177,11 @@ def _build_track_ctx(
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
-    # Music naming reads the typed `music` section; the bare
-    # top-level keys are the fallback for older rows.
+    # Music naming reads the typed `music` section; the bare top-level
+    # `artist`/`album` (and `disc`) keys are the fallback for older rows.
     music_meta = _music_meta(metadata)
 
-    track_title = _music_track_title(music_meta, metadata, track.index)
+    track_title = _music_track_title(music_meta, track.index)
 
     eff_title, eff_year, eff_season = _effective_identity(job, track)
     episode = _episode_label(track)

@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from arm_backend.external_http import LookupError, LookupMiss
 from arm_common import ExternalService
-from arm_common.schemas import ExternalIds
+from arm_common.schemas import ExternalIds, MusicMeta
 from arm_common.schemas.job_metadata import IdentityFacts
 
 
@@ -55,6 +55,8 @@ class MetadataResult:
     # The provider's own id for this hit, set once by the client.
     provider_ref: str | None = None
     release: MusicRelease | None = None
+    music: MusicMeta | None = None
+    disc_number: int | None = None
 
     @property
     def provider_id(self) -> str | None:
