@@ -18,8 +18,8 @@ def _base_url() -> str:
 
 
 def _poster_url(poster: Any) -> str | None:
-    """The poster URL OMDb sent, or None when it is missing or the literal "N/A"."""
-    if isinstance(poster, str) and poster.startswith("http") and poster != "N/A":
+    """The poster URL OMDb sent, or None when it is missing or "N/A" (not an http URL)."""
+    if isinstance(poster, str) and poster.startswith("http"):
         return poster
     return None
 

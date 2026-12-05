@@ -2,8 +2,7 @@
 
 Complements test_metadata_clients.py (happy paths) with every error path:
 timeouts, transport errors, 5xx/non-200, misses, missing-title, year-parse
-edges, the ArmServer (1337server) client, the MusicBrainz rate limiter,
-
+edges, the ArmServer (1337server) client, the MusicBrainz rate limiter.
 """
 
 from __future__ import annotations
@@ -940,7 +939,7 @@ async def test_musicbrainz_cover_art_without_group(http_client) -> None:
         return_value=httpx.Response(200, json={"releases": [{"id": _MBID, "title": "Album"}]})
     )
     r = await client.lookup_disc_id("abc")
-    assert r.poster_url == _COVER and "?fallback_group" not in (r.poster_url or "")
+    assert r.poster_url == _COVER
 
 
 @pytest.mark.parametrize(
