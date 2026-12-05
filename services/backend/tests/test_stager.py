@@ -278,6 +278,15 @@ async def test_pending_becomes_staged(env: Env) -> None:
     assert env.hub.calls[-1]["payload"]["status"] == "staged"
 
 
+async def test_the_stager_creates_the_default_staging_folder_inside_raw(env: Env) -> None:
+    """Nothing else creates `<raw>/.staging`: neither the installer nor a compose mount."""
+    stage_id = await seed_stage(env)
+    assert not (env.raw / ".staging").exists()
+    await _run_one(env, stage_id)
+    assert (await load_stage(env, stage_id)).status == StageStatus.STAGED
+    assert _dest(env).read_bytes() == BYTES
+
+
 async def test_a_track_deleted_before_the_commit_still_stages(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     stage_id = await seed_stage(env)
 
@@ -393,6 +402,27 @@ async def test_a_vanished_row_ends_the_run_quietly(
     with caplog.at_level(logging.INFO, logger="arm_backend.stager"):
         assert await _stager(env)._work_once() is True
     assert "deleted mid-run" in caplog.text
+
+
+async def test_a_row_released_mid_copy_leaves_no_file_behind(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Nothing owns the placed file once its row is gone, so the run removes it."""
+    stage_id = await seed_stage(env)
+
+    def place_then_release(plan: _Plan, *_a: Any) -> PlaceResult:
+        plan.dest.parent.mkdir(parents=True, exist_ok=True)
+        plan.dest.write_bytes(BYTES)
+
+        async def go() -> None:
+            async with env.factory() as db:
+                await db.delete(await db.get(TrackStage, stage_id))
+                await db.commit()
+
+        asyncio.run(go())
+        return PlaceResult(size=len(BYTES), linked=False)
+
+    monkeypatch.setattr(stager, "place_staged", place_then_release)
+    assert await _stager(env)._work_once() is True
+    assert not _dest(env).exists()
 
 
 # --- stall ----------------------------------------------------------------------------------

@@ -108,37 +108,76 @@ async def ensure_stage_rows(
     return created
 
 
-async def _all_tasks_done(db: AsyncSession, track_id: str) -> bool:
-    """True when the track has transcode tasks and every one is DONE."""
+# Task statuses that mean the job is still transcoding.
+_LIVE_TASK_STATUSES = (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+
+
+async def _tasks_by_track(db: AsyncSession, track_ids: list[str]) -> dict[str, list[TranscodeTask]]:
+    """The transcode tasks reading each of `track_ids`; a track without tasks is absent."""
     tasks = (
-        (await db.execute(select(TranscodeTask).where(col(TranscodeTask.source_track_id) == track_id))).scalars().all()
+        (await db.execute(select(TranscodeTask).where(col(TranscodeTask.source_track_id).in_(track_ids))))
+        .scalars()
+        .all()
     )
-    return bool(tasks) and all(t.status == TranscodeTaskStatus.DONE for t in tasks)
+    by_track: dict[str, list[TranscodeTask]] = {}
+    for task in tasks:
+        by_track.setdefault(task.source_track_id, []).append(task)
+    return by_track
 
 
-def unlink_staged_copy(path: Path | None) -> None:
-    """Remove a released staged file, after the transaction that dropped its row committed.
-
-    `None` (nothing was released) is a no-op; a copy already gone or one that won't unlink is logged, not raised."""
-    if path is None:
-        return
-    try:
-        path.unlink(missing_ok=True)
-    except OSError as exc:
-        logger.warning("staged copy not removed path=%s: %s", path, exc)
+def _releasable(tasks: list[TranscodeTask], *, job_settled: bool) -> bool:
+    """Whether no task will read the staged copy again: every task is DONE, or there is none and the job
+    has stopped transcoding. A FAILED task keeps it, so a retry needs no re-copy."""
+    if not tasks:
+        return job_settled
+    return all(t.status == TranscodeTaskStatus.DONE for t in tasks)
 
 
-async def release_if_settled(db: AsyncSession, track_id: str) -> Path | None:
-    """Delete the track's stage row once every transcode task for the track is DONE; return the file to unlink.
+def unlink_staged_copies(paths: Sequence[Path]) -> None:
+    """Remove released staged files, after the transaction that dropped their rows committed.
 
-    A FAILED or live task keeps the row, so a retry needs no re-copy. Call it after a task reached DONE
-    (flushed). The row delete joins the caller's transaction; the caller commits, then passes the returned
-    path to `unlink_staged_copy`, so a failed commit never leaves a STAGED row without its file."""
-    stage = await stage_for_track(db, track_id)
-    if stage is None or not await _all_tasks_done(db, track_id):
-        return None
-    await db.delete(stage)
-    return Path(stage.dest_path)
+    A copy already gone or one that won't unlink is logged, not raised."""
+    for path in paths:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("staged copy not removed path=%s: %s", path, exc)
+
+
+async def release_if_settled(db: AsyncSession, track_id: str) -> list[Path]:
+    """Delete the stage rows of the track's job that no transcode task will read again; return the files.
+
+    A track's row goes once every task for it is DONE; a FAILED or live task keeps it. Once none of the
+    job's tasks is queued or in progress, the rows of tracks with no task at all go too (a track staged as
+    it finished ripping that no session encodes). Call it after a task reached DONE or FAILED (flushed).
+    The deletes join the caller's transaction; the caller commits, then passes the files to
+    `unlink_staged_copies`, so a failed commit never leaves a STAGED row without its file."""
+    track = (await db.execute(select(Track).where(col(Track.id) == track_id))).scalar_one_or_none()
+    if track is None:
+        return []
+    stages = (await db.execute(select(TrackStage).where(col(TrackStage.job_id) == track.job_id))).scalars().all()
+    if not stages:
+        return []
+    job_tracks = (await db.execute(select(Track).where(col(Track.job_id) == track.job_id))).scalars().all()
+    tasks = await _tasks_by_track(db, [t.id for t in job_tracks])
+    job_settled = not any(t.status in _LIVE_TASK_STATUSES for ts in tasks.values() for t in ts)
+    released = [s for s in stages if _releasable(tasks.get(s.track_id, []), job_settled=job_settled)]
+    for stage in released:
+        await db.delete(stage)
+    return [Path(s.dest_path) for s in released]
+
+
+async def drop_stages(db: AsyncSession, track_ids: Sequence[str]) -> list[Path]:
+    """Delete the stage rows of tracks that left DONE (re-queued to rip again); return their files.
+
+    A staged copy holds the bytes of the rip being redone, so it must not be encoded. The deletes join the
+    caller's transaction; the caller commits, then passes the files to `unlink_staged_copies`."""
+    if not track_ids:
+        return []
+    stages = (await db.execute(select(TrackStage).where(col(TrackStage.track_id).in_(list(track_ids))))).scalars().all()
+    for stage in stages:
+        await db.delete(stage)
+    return [Path(s.dest_path) for s in stages]
 
 
 class StageNotRetryable(Exception):

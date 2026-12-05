@@ -14,7 +14,7 @@ from arm_backend.staging import (
     release_if_settled,
     stage_for_track,
     stage_payload,
-    unlink_staged_copy,
+    unlink_staged_copies,
 )
 from arm_common import StageStatus, TrackKind, TrackStage, TranscodeTask, TranscodeTaskStatus
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
@@ -140,11 +140,14 @@ async def test_payload_shape_and_a_raw_status_string(env: Env) -> None:
     assert stage_payload(stage)["status"] == "from_a_newer_build"
 
 
-async def _seed_staged_with_tasks(env: Env, statuses: list[TranscodeTaskStatus]) -> Path:
+async def _seed_staged_with_tasks(
+    env: Env, statuses: list[TranscodeTaskStatus], track_id: str = "trk_a", *, with_job: bool = True
+) -> Path:
     """A STAGED row with a real staged file and one task per status; returns the staged file."""
     async with env.factory() as db:
-        await add_job(db)
-        track = await add_track(env, db)
+        if with_job:
+            await add_job(db)
+        track = await add_track(env, db, track_id)
         stage = await add_stage(env, db, track, status=StageStatus.STAGED)
         staged = Path(stage.dest_path)
         staged.parent.mkdir(parents=True, exist_ok=True)
@@ -152,20 +155,20 @@ async def _seed_staged_with_tasks(env: Env, statuses: list[TranscodeTaskStatus])
         for n, status in enumerate(statuses):
             db.add(
                 TranscodeTask(
-                    id=f"txt_{n}",
+                    id=f"txt_{track_id}_{n}",
                     session_application_id="sap_x",
                     source_track_id=track.id,
                     status=status,
-                    output_path=f"out_{n}.mkv",
+                    output_path=f"out_{track_id}_{n}.mkv",
                 )
             )
         await db.commit()
     return staged
 
 
-async def _release(env: Env) -> Path | None:
+async def _release(env: Env, track_id: str = "trk_a") -> list[Path]:
     async with env.factory() as db:
-        released = await release_if_settled(db, "trk_a")
+        released = await release_if_settled(db, track_id)
         await db.commit()
     return released
 
@@ -177,7 +180,7 @@ async def _stage_rows(env: Env) -> list[TrackStage]:
 
 async def test_release_drops_the_row_and_returns_the_copy_to_unlink_once_every_task_is_done(env: Env) -> None:
     staged = await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE, TranscodeTaskStatus.DONE])
-    assert await _release(env) == staged
+    assert await _release(env) == [staged]
     assert staged.exists()  # unlinking is the caller's job, after its commit
     assert await _stage_rows(env) == []
 
@@ -187,40 +190,60 @@ async def test_release_drops_the_row_and_returns_the_copy_to_unlink_once_every_t
 )
 async def test_release_keeps_the_row_while_any_task_is_not_done(env: Env, other: TranscodeTaskStatus) -> None:
     staged = await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE, other])
-    assert await _release(env) is None
+    assert await _release(env) == []
     assert staged.exists()
     assert len(await _stage_rows(env)) == 1
 
 
-async def test_release_keeps_the_row_of_a_track_with_no_tasks(env: Env) -> None:
-    await _seed_staged_with_tasks(env, [])
-    assert await _release(env) is None
-    assert len(await _stage_rows(env)) == 1
+@pytest.mark.parametrize("settled_as", [TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED])
+async def test_once_the_job_settles_a_staged_track_no_task_reads_is_released(
+    env: Env, settled_as: TranscodeTaskStatus
+) -> None:
+    """A track staged as it finished ripping that no session encodes would otherwise keep its copy for good."""
+    taskless = await _seed_staged_with_tasks(env, [], "trk_a")
+    encoded = await _seed_staged_with_tasks(env, [settled_as], "trk_b", with_job=False)
+    released = await _release(env, "trk_b")
+    assert taskless in released
+    assert (encoded in released) is (settled_as == TranscodeTaskStatus.DONE)
+    assert [s.track_id for s in await _stage_rows(env)] == ([] if settled_as == TranscodeTaskStatus.DONE else ["trk_b"])
+
+
+@pytest.mark.parametrize("live", [TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS])
+async def test_a_staged_track_no_task_reads_is_kept_while_the_job_still_transcodes(
+    env: Env, live: TranscodeTaskStatus
+) -> None:
+    await _seed_staged_with_tasks(env, [], "trk_a")
+    await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE], "trk_b", with_job=False)
+    await _seed_staged_with_tasks(env, [live], "trk_c", with_job=False)
+    released = await _release(env, "trk_b")
+    assert [p.name for p in released] == ["trk_b.mkv"]
+    assert sorted(s.track_id for s in await _stage_rows(env)) == ["trk_a", "trk_c"]
 
 
 async def test_release_without_a_stage_row_does_nothing(env: Env) -> None:
     async with env.factory() as db:
-        assert await release_if_settled(db, "trk_none") is None
+        assert await release_if_settled(db, "trk_none") == []
 
 
 async def test_a_rolled_back_release_keeps_the_row(env: Env) -> None:
     await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE])
     async with env.factory() as db:
-        assert await release_if_settled(db, "trk_a") is not None
+        assert await release_if_settled(db, "trk_a") != []
         await db.rollback()
     assert len(await _stage_rows(env)) == 1
 
 
-def test_unlink_removes_the_file(tmp_path: Path) -> None:
-    staged = tmp_path / "t.mkv"
-    staged.write_bytes(b"x")
-    unlink_staged_copy(staged)
-    assert not staged.exists()
+def test_unlink_removes_the_files(tmp_path: Path) -> None:
+    staged = [tmp_path / "a.mkv", tmp_path / "b.mkv"]
+    for path in staged:
+        path.write_bytes(b"x")
+    unlink_staged_copies(staged)
+    assert not any(path.exists() for path in staged)
 
 
 def test_unlink_of_nothing_or_a_missing_file_is_a_no_op(tmp_path: Path) -> None:
-    unlink_staged_copy(None)
-    unlink_staged_copy(tmp_path / "gone.mkv")
+    unlink_staged_copies([])
+    unlink_staged_copies([tmp_path / "gone.mkv"])
 
 
 def test_unlink_logs_a_file_that_will_not_go(
@@ -231,5 +254,5 @@ def test_unlink_logs_a_file_that_will_not_go(
 
     monkeypatch.setattr(Path, "unlink", _boom)
     with caplog.at_level(logging.WARNING, logger="arm_backend.staging"):
-        unlink_staged_copy(tmp_path / "t.mkv")
+        unlink_staged_copies([tmp_path / "t.mkv"])
     assert "staged copy not removed" in caplog.text

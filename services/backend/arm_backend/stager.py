@@ -383,7 +383,12 @@ class _StageRun:
             outcome = exc
         finally:
             await self._stop_publisher(publisher, stop)
-        await self._settle(outcome)
+        try:
+            await self._settle(outcome)
+        except _StageGone:
+            # The row was released or dropped while the copy ran: nothing owns the placed file.
+            await asyncio.to_thread(_remove_staged_files, self.plan.dest)
+            raise
 
     async def _stop_publisher(self, publisher: asyncio.Future[None], stop: asyncio.Event) -> None:
         """Stop the publisher and wait for it, so nothing else writes the row while it is settled."""
@@ -602,6 +607,17 @@ async def cancel_job_staging(job_id: str) -> None:
     """Stop and forget the running stager's work for a job that is being deleted or abandoned."""
     if _active_stager is not None:
         await _active_stager.cancel_job(job_id)
+
+
+def ensure_staging_root(settings: Settings) -> None:
+    """Create the staging folder before a transcoder or GPU probe binds it.
+
+    Docker creates a missing bind source as root, and the stager could not write into that folder."""
+    root = staging_root(settings)
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("staging folder not created path=%s: %s", root, exc)
 
 
 def wake_active_stager() -> None:

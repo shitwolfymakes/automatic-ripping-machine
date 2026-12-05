@@ -41,7 +41,7 @@ from arm_backend.config import Settings, staging_root
 from arm_backend.routers._deps import get_hub, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
-from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copy
+from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -365,7 +365,7 @@ async def complete(
     outcome = await settle_session_application(db, hub, application)
     released = await release_if_settled(db, task.source_track_id)
     await db.commit()
-    unlink_staged_copy(released)
+    unlink_staged_copies(released)
     await db.refresh(task)
     logger.debug("transcode complete task_id=%s output=%s", task.id, task.output_path)
     await log_safely(
@@ -414,7 +414,9 @@ async def fail(
     )
 
     outcome = await settle_session_application(db, hub, application)
+    released = await release_if_settled(db, task.source_track_id)
     await db.commit()
+    unlink_staged_copies(released)
     await db.refresh(task)
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
