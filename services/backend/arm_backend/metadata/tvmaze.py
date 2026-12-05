@@ -74,7 +74,14 @@ def show_to_result(show: Any) -> MetadataResult | None:
     poster = _poster_of(show.get("image"))
     if poster is not None:
         payload["poster_url"] = poster
-    return MetadataResult(title=name, year=year, kind="tv", payload=payload, external_ids=external_ids)
+    return MetadataResult(
+        title=name,
+        year=year,
+        kind="tv",
+        payload=payload,
+        external_ids=external_ids,
+        provider_ref=external_ids.tvmaze,
+    )
 
 
 class TVMazeClient:

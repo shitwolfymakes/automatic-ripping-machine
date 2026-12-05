@@ -434,3 +434,8 @@ async def test_tvdb_series_details_imdb_overrides_the_entrys_own(http_client):
     )
     result = await _client(http_client, "k").series_details("3")
     assert result.external_ids == ExternalIds(tvdb="3", imdb="tt2")
+
+
+def test_series_to_result_provider_ref_is_the_raw_id():
+    r = series_to_result({"name": "Show", "id": "series-81189", "tvdb_id": "81189"})
+    assert r is not None and r.provider_ref == "series-81189"

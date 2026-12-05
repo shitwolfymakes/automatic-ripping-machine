@@ -20,6 +20,21 @@ class LookupNoMatch(LookupMiss):
     """The provider searched and nothing fits: an answer, recorded as a miss."""
 
 
+@dataclass(slots=True, frozen=True)
+class MusicRelease:
+    """The MusicBrainz release facts a candidate shows, each None when the
+    provider did not send a value of the right type."""
+
+    release_type: str | None = None
+    format: str | None = None
+    country: str | None = None
+    status: str | None = None
+    track_count: int | None = None
+    disc_count: int | None = None
+    catalog_number: str | None = None
+    barcode: str | None = None
+
+
 @dataclass(slots=True)
 class MetadataResult:
     title: str
@@ -31,6 +46,14 @@ class MetadataResult:
     provider: str | None = None
     match: MatchKind = MatchKind.EXACT
     external_ids: ExternalIds = field(default_factory=ExternalIds)
+    # The provider's own id for this hit, set once by the client.
+    provider_ref: str | None = None
+    release: MusicRelease | None = None
+
+    @property
+    def provider_id(self) -> str | None:
+        """The id a candidate is looked up by: IMDb first, else the provider's own."""
+        return self.external_ids.imdb or self.provider_ref
 
 
 def first_str(*candidates: Any) -> str | None:

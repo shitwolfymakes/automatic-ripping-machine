@@ -48,22 +48,20 @@ class TMDBClient:
         if not title_val:
             return None
         year_val = year_from(release)
-        return MetadataResult(
-            title=title_val,
-            year=year_val,
-            kind=kind,
-            payload=top,
-            external_ids=TMDBClient._typed_fields(top, kind, top.get("external_ids")),
-        )
+        result = MetadataResult(title=title_val, year=year_val, kind=kind, payload=top)
+        TMDBClient._typed_fields(result, kind, top.get("external_ids"))
+        return result
 
     @staticmethod
-    def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> ExternalIds:
-        """The typed ids of a TMDb record: its own id (and whether that names a
-        movie or a show) plus the IMDb and TVDB ids of its `external_ids` body.
-        Called after every step that replaces the payload's id inputs."""
+    def _typed_fields(result: MetadataResult, kind: Literal["movie", "tv"], external: Any) -> None:
+        """Set a TMDb record's typed ids: its own id (and whether that names a
+        movie or a show) plus the IMDb and TVDB ids of its `external_ids` body,
+        and `provider_ref`. Called after every step that replaces the payload's
+        id inputs."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
-        tmdb = first_str(payload.get("id"))
-        return ExternalIds(
+        tmdb = first_str(result.payload.get("id"))
+        result.provider_ref = tmdb
+        result.external_ids = ExternalIds(
             tmdb=tmdb,
             tmdb_kind=kind if tmdb else None,
             imdb=ids.get("imdb_id"),
@@ -149,7 +147,7 @@ class TMDBClient:
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
         result.payload.update(detail)
-        result.external_ids = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
+        TMDBClient._typed_fields(result, kind, detail.get("external_ids"))
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""

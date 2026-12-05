@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, first_str, object_body
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, MusicRelease, first_str, object_body
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
 
@@ -168,6 +168,8 @@ class MusicBrainzClient:
             payload=payload,
             match=match,
             external_ids=ExternalIds(musicbrainz_release=first_str(top.get("id"))),
+            provider_ref=first_str(top.get("id")),
+            release=_music_release(top, track_count=None, disc_count=None, catalog_number=None),
         )
 
     async def get_release(self, release_id: str) -> MetadataResult:
@@ -197,23 +199,15 @@ class MusicBrainzClient:
         catalog_number = None
         if label_info and isinstance(label_info[0], dict):
             catalog_number = label_info[0].get("catalog-number")
-        fmt = _first_medium_format(media)
-        payload: dict[str, Any] = {
-            "artist": artist,
-            "album": title_val,
-            "tracks": tracks,
-            "catalog_number": catalog_number,
-            "format": fmt,
-            "disc_count": len(media),
-            "track_count": len(tracks),
-            **body,
-        }
+        payload: dict[str, Any] = {"artist": artist, "album": title_val, "tracks": tracks, **body}
         return MetadataResult(
             title=title_val,
             year=year_val,
             kind="music",
             payload=payload,
             external_ids=ExternalIds(musicbrainz_release=first_str(body.get("id"))),
+            provider_ref=first_str(body.get("id")),
+            release=_music_release(body, track_count=len(tracks), disc_count=len(media), catalog_number=catalog_number),
         )
 
     async def search_releases(
@@ -253,9 +247,37 @@ class MusicBrainzClient:
         return results
 
 
-def _first_medium_format(media: list[Any]) -> Any:
-    """The first medium's `format` (e.g. "CD"), or None without a dict medium."""
-    return media[0].get("format") if media and isinstance(media[0], dict) else None
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _first_medium_format(media: Any) -> str | None:
+    """The first medium's `format` (e.g. "CD"), or None without a dict medium or a str format."""
+    if isinstance(media, list) and media and isinstance(media[0], dict):
+        return _str_or_none(media[0].get("format"))
+    return None
+
+
+def _music_release(
+    release: dict[str, Any], *, track_count: int | None, disc_count: int | None, catalog_number: Any
+) -> MusicRelease:
+    """The typed release facts of a MusicBrainz release dict. A value of the
+    wrong type (a dict `status`, a string count) becomes None, never an error."""
+    group = release.get("release-group")
+    return MusicRelease(
+        release_type=_str_or_none(group.get("primary-type")) if isinstance(group, dict) else None,
+        format=_first_medium_format(release.get("media")),
+        country=_str_or_none(release.get("country")),
+        status=_str_or_none(release.get("status")),
+        track_count=_int_or_none(track_count),
+        disc_count=_int_or_none(disc_count),
+        catalog_number=_str_or_none(catalog_number),
+        barcode=_str_or_none(release.get("barcode")),
+    )
 
 
 def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
@@ -265,15 +287,17 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
         return None
     year = year_from(rel.get("date") or "")
     artist_name = _join_artist_credit(rel.get("artist-credit") or [])
-    media = rel.get("media") or []
-    fmt = _first_medium_format(media)
-    payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
+    payload: dict[str, Any] = {"artist": artist_name, "album": title, **rel}
     return MetadataResult(
         title=title,
         year=year,
         kind="music",
         payload=payload,
         external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
+        provider_ref=first_str(rel.get("id")),
+        release=_music_release(
+            rel, track_count=_int_or_none(rel.get("track-count")), disc_count=None, catalog_number=None
+        ),
     )
 
 

@@ -62,6 +62,7 @@ class OMDBClient:
             kind=kind,
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            provider_ref=first_str(body.get("imdbID")),
         )
 
     async def search_candidates(
@@ -92,6 +93,7 @@ class OMDBClient:
                     kind=kind,
                     payload=item,
                     external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
+                    provider_ref=first_str(item.get("imdbID")),
                 )
             )
         return out
@@ -113,4 +115,5 @@ class OMDBClient:
             kind=kind,
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            provider_ref=first_str(body.get("imdbID")),
         )

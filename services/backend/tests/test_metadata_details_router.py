@@ -182,3 +182,23 @@ def test_details_requires_auth() -> None:
             client.get("/api/metadata/details", params={"provider": "tvmaze", "type": "tv", "id": "1"}).status_code
             == 401
         )
+
+
+@respx.mock
+def test_tvdb_details_candidate_with_object_status_is_200() -> None:
+    respx.post("https://api4.thetvdb.com/v4/login").mock(
+        return_value=httpx.Response(200, json={"data": {"token": "t"}})
+    )
+    respx.get("https://api4.thetvdb.com/v4/series/9/extended").mock(
+        return_value=httpx.Response(
+            200,
+            json={"data": {"id": 9, "name": "Show", "year": "2001", "status": {"id": 1, "name": "Ended"}}},
+        )
+    )
+    client, auth, _ = _client(tvdb_api_key="k")
+    with client:
+        r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "9"}, headers=auth)
+    assert r.status_code == 200, r.text
+    [cand] = r.json()["candidates"]
+    assert cand["provider_id"] == "9"
+    assert (cand["status"], cand["format"], cand["country"], cand["release_type"], cand["track_count"]) == (None,) * 5

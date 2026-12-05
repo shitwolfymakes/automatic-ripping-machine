@@ -1096,3 +1096,31 @@ def test_lookup_source_answering_nothing_reports_no_match(signing_key: bytes) ->
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert r.json()["detail"] == "no match"
+
+
+@respx.mock
+def test_music_release_detail_carries_typed_release_fields(signing_key: bytes) -> None:
+    respx.get("https://musicbrainz.org/ws/2/release/mbid-9").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "mbid-9",
+                "title": "Abbey Road",
+                "country": "GB",
+                "status": "Official",
+                "barcode": "0094638246619",
+                "label-info": [{"catalog-number": "PCS 7088"}],
+                "media": [
+                    {"format": "CD", "tracks": [{"position": "1", "title": "A"}]},
+                    {"format": "CD", "tracks": [{"position": "1", "title": "B"}]},
+                ],
+            },
+        )
+    )
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        body = c.get("/api/metadata/music/mbid-9", headers=_auth(token)).json()
+    assert (body["catalog_number"], body["barcode"], body["country"]) == ("PCS 7088", "0094638246619", "GB")
+    assert (body["format"], body["status"], body["disc_count"], body["track_count"]) == ("CD", "Official", 2, 2)
