@@ -60,6 +60,8 @@ class Harness:
         self.size = 4242
         self.encoder_exc: BaseException | None = None
         self.register_exc: BaseException | None = None
+        self.claim_exc: BaseException | None = None
+        self.shipped: list[logging.LogRecord] = []
         self.cover: tuple[bytes, str] | None = None
         self.cover_exc: BaseException | None = None
         self.cover_seen: bytes | None = None
@@ -93,12 +95,16 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
     root = logging.getLogger()
     monkeypatch.setattr(root, "handlers", list(root.handlers))
 
+    class ShippedRecords(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            hs.shipped.append(record)
+
     class FakeShipper:
         def __init__(self, **_kwargs: Any) -> None:
-            self.handler = logging.NullHandler()
+            self.handler = ShippedRecords()
 
         def start(self) -> None:
-            return None
+            hs.calls.append(("shipper.start", None))
 
         def flush(self, timeout: float) -> bool:
             return True
@@ -126,6 +132,8 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         async def claim(self, *args: Any) -> None:
             hs.claim_inside = hs.inside
             hs.calls.append(("claim", args))
+            if hs.claim_exc is not None:
+                raise hs.claim_exc
 
         async def fail(self, *args: Any, **kwargs: Any) -> None:
             hs.calls.append(("fail", (args, kwargs)))
@@ -193,6 +201,35 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
     return hs
 
 
+async def test_shipper_starts_after_claim_and_keeps_earlier_records(h: Harness, monkeypatch) -> None:
+    # The Backend answers 403 to a log batch from a host that has not claimed
+    # the task yet, so the sender may only start once the claim succeeded;
+    # a record logged before then is still buffered and shipped.
+    real_register = m.BackendClient.register
+
+    async def register_and_log(self: Any, **kwargs: Any) -> Any:
+        logging.getLogger("arm_transcode.test").warning("before claim")
+        return await real_register(self, **kwargs)
+
+    monkeypatch.setattr(m.BackendClient, "register", register_and_log)
+
+    assert await m.run() == 0
+
+    names = h.names()
+    assert names.index("claim") < names.index("shipper.start") < names.index("encode")
+    assert "before claim" in [r.getMessage() for r in h.shipped]
+
+
+async def test_a_failed_claim_never_starts_the_shipper(h: Harness) -> None:
+    h.claim_exc = RuntimeError("claim refused")
+
+    with pytest.raises(RuntimeError, match="claim refused"):
+        await m.run()
+
+    assert "claim" in h.names()
+    assert "shipper.start" not in h.names()
+
+
 async def test_success(h: Harness) -> None:
     assert await m.run() == 0
 
@@ -207,6 +244,7 @@ async def test_success(h: Harness) -> None:
         "wait_until_connected",
         "register",
         "claim",
+        "shipper.start",
         "encode",
         "complete",
         "close",

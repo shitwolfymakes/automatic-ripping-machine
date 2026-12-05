@@ -764,10 +764,11 @@ def run_env(monkeypatch):
             if "api_close_exc" in seen:
                 raise seen["api_close_exc"]  # type: ignore[misc]
 
-    async def fake_run_task(*, cfg, api, ssl_ctx, flush_logs) -> int:
+    async def fake_run_task(*, cfg, api, ssl_ctx, start_log_shipping, flush_logs) -> int:
         seen["flush_logs"] = flush_logs
         seen["handlers"] = list(logging.getLogger().handlers)
         calls.append("run_task")
+        start_log_shipping()  # the real _run_task does this once the claim succeeded
         return 0
 
     _FakeShipper.instances.clear()

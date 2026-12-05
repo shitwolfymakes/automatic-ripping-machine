@@ -1,10 +1,12 @@
 """Transcoder entry point — single-task, ephemeral.
 
 Run order:
-1. Load env (`TranscoderConfig`); log to stdout and ship every record to
-   the Backend (`LogShipper`), which appends it to the task's log file.
+1. Load env (`TranscoderConfig`); log to stdout and buffer every record
+   for the Backend (`LogShipper`), which appends it to the task's log file.
 2. Open the WS connection (subscribe `transcoder.commands.{task_id}` for cancel).
 3. POST /register, POST /claim. Refuse if claim returns anything other than IN_PROGRESS.
+   Log shipping starts once the claim succeeds (the Backend only takes
+   log batches from the claiming host).
 4. Pick the encoder by `transcode_preset.tool`:
    - HANDBRAKE → `handbrake.transcode_handbrake`
    - ABCDE → `ffmpeg_audio.transcode_audio`
@@ -493,9 +495,16 @@ async def _run_task(
     cfg: TranscoderConfig,
     api: BackendClient,
     ssl_ctx: ssl.SSLContext,
+    start_log_shipping: Callable[[], None],
     flush_logs: Callable[[], Awaitable[None]],
 ) -> int:
-    """Open the WS session, register and claim the task, then encode it under its log context; return the exit code."""
+    """Open the WS session, register and claim the task, then encode it under its log context; return the exit code.
+
+    `start_log_shipping` runs right after the claim succeeds: the Backend
+    refuses a log batch from a host that has not claimed the task (403),
+    and that refusal stops shipping for good. Records logged before then
+    wait in the shipper's buffer.
+    """
     cancel_event = asyncio.Event()
     async with WSClient(
         url=cfg.ws_url,
@@ -517,6 +526,7 @@ async def _run_task(
             session_application_id=registered.task.session_application_id,
         ):
             await api.claim(cfg.task_id)
+            start_log_shipping()
 
             return await _encode_and_report(
                 api=api,
@@ -548,8 +558,8 @@ def _install_crash_hooks() -> None:
     threading.excepthook = _thread_hook
 
 
-def _start_log_shipper(cfg: TranscoderConfig) -> LogShipper:
-    """Ship every root-logger record to the Backend for the task's log file."""
+def _install_log_shipper(cfg: TranscoderConfig) -> LogShipper:
+    """Buffer every root-logger record for the Backend's task log file; the sender starts once the task is claimed."""
     shipper = LogShipper(
         base_url=cfg.backend_url,
         service_token=cfg.service_token,
@@ -558,7 +568,6 @@ def _start_log_shipper(cfg: TranscoderConfig) -> LogShipper:
         service_name=cfg.service_name,
     )
     logging.getLogger().addHandler(shipper.handler)
-    shipper.start()
     return shipper
 
 
@@ -567,7 +576,7 @@ async def run() -> int:
     # No /logs mount in a transcode container: stdout for `docker logs`,
     # and the shipper carries every record to the Backend's log file.
     configure_service_logging(cfg.service_name, log_dir=None, level=cfg.log_level)
-    shipper = _start_log_shipper(cfg)
+    shipper = _install_log_shipper(cfg)
     _install_crash_hooks()
     logger.debug("transcoder starting task_id=%s host=%s", cfg.task_id, cfg.hostname)
 
@@ -583,7 +592,9 @@ async def run() -> int:
         await asyncio.to_thread(shipper.flush, _REPORT_FLUSH_TIMEOUT_SECONDS)
 
     try:
-        return await _run_task(cfg=cfg, api=api, ssl_ctx=ssl_ctx, flush_logs=flush_logs)
+        return await _run_task(
+            cfg=cfg, api=api, ssl_ctx=ssl_ctx, start_log_shipping=shipper.start, flush_logs=flush_logs
+        )
     except BaseException:
         # Logged here, while the shipper is still open, so the traceback
         # reaches the Backend; sys.excepthook only runs after the close.
