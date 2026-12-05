@@ -696,13 +696,26 @@ async def test_logs_are_flushed_before_a_cancel_is_reported(monkeypatch) -> None
     assert calls == ["flush_logs", "fail"]
 
 
+class _ShippedRecords(logging.Handler):
+    """The fake shipper's handler: records each line in the shipper's call log as ("log:<msg>", None)."""
+
+    def __init__(self, calls: list[tuple[str, float | None]]) -> None:
+        super().__init__()
+        self._calls = calls
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+        self._calls.append((f"log:{record.getMessage()}", None))
+
+
 class _FakeShipper:
     instances: list[_FakeShipper] = []
 
     def __init__(self, **kwargs) -> None:
         self.kwargs = kwargs
-        self.handler = logging.NullHandler()
         self.calls: list[tuple[str, float | None]] = []
+        self.handler = _ShippedRecords(self.calls)
         _FakeShipper.instances.append(self)
 
     def start(self) -> None:
@@ -724,8 +737,13 @@ def run_env(monkeypatch):
 
     from arm_transcode import main as m
 
+    from arm_common.logging import QUIET_LOGGERS
+
     root = logging.getLogger()
     saved_handlers, saved_level = list(root.handlers), root.level
+    # The real configure_service_logging runs and re-levels these; put them back afterwards.
+    for name in QUIET_LOGGERS:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.getLogger(name).level)
     monkeypatch.setattr(sys, "excepthook", lambda *_a: None)
     monkeypatch.setattr(threading, "excepthook", lambda _args: None)
     monkeypatch.setenv("ARM_TRANSCODE_TASK_ID", "t1")
@@ -743,6 +761,8 @@ def run_env(monkeypatch):
 
         async def close(self) -> None:
             calls.append("api.close")
+            if "api_close_exc" in seen:
+                raise seen["api_close_exc"]  # type: ignore[misc]
 
     async def fake_run_task(*, cfg, api, ssl_ctx, flush_logs) -> int:
         seen["flush_logs"] = flush_logs
@@ -816,6 +836,37 @@ async def test_shipper_closes_after_the_api_when_the_task_raises(run_env, monkey
     assert shipper.calls[-1] == ("close", 5.0)
 
 
+async def test_a_crash_is_shipped_before_the_shipper_closes(run_env, monkeypatch) -> None:
+    from arm_common.logging import JsonFormatter
+    from arm_transcode import main as m
+
+    async def boom(**_kwargs) -> int:
+        raise RuntimeError("register failed")
+
+    monkeypatch.setattr(m, "_run_task", boom)
+    with pytest.raises(RuntimeError, match="register failed"):
+        await m.run()
+
+    (shipper,) = _FakeShipper.instances
+    assert shipper.calls[-2:] == [("log:transcoder crashed", None), ("close", 5.0)]
+    (record,) = [r for r in shipper.handler.records if r.levelno == logging.CRITICAL]
+    assert "RuntimeError: register failed" in JsonFormatter("svc").format(record)
+
+
+async def test_shipper_closes_even_when_the_api_close_raises(run_env) -> None:
+    from arm_transcode import main as m
+
+    calls, seen = run_env
+    seen["api_close_exc"] = OSError("socket gone")
+
+    with pytest.raises(OSError, match="socket gone"):
+        await m.run()
+
+    (shipper,) = _FakeShipper.instances
+    assert calls == ["run_task", "api.close"]
+    assert shipper.calls[-1] == ("close", 5.0)
+
+
 async def test_uncaught_exception_is_logged(run_env) -> None:
     import sys
     import threading
@@ -849,3 +900,31 @@ async def test_uncaught_exception_is_logged(run_env) -> None:
         assert '"exc": null' not in formatter.format(record)
         assert "ValueError: boom" in formatter.format(record)
     assert previous == ["sys", "thread"]
+
+
+async def test_systemexit_in_a_thread_is_not_logged(run_env) -> None:
+    import sys
+    import threading
+
+    from arm_transcode import main as m
+
+    previous: list[str] = []
+    threading.excepthook = lambda _args: previous.append("thread")
+    assert await m.run() == 0
+
+    records: list[logging.LogRecord] = []
+
+    class Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logging.getLogger().addHandler(Capture())
+    try:
+        raise SystemExit(0)
+    except SystemExit:
+        exc_type, exc_value, exc_tb = sys.exc_info()
+    thread = threading.Thread(target=lambda: None, name="worker")
+    threading.excepthook(threading.ExceptHookArgs([exc_type, exc_value, exc_tb, thread]))
+
+    assert records == []
+    assert previous == ["thread"]

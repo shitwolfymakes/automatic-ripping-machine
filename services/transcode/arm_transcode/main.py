@@ -538,8 +538,10 @@ def _install_crash_hooks() -> None:
         previous_sys_hook(exc_type, exc_value, exc_tb)
 
     def _thread_hook(args: threading.ExceptHookArgs) -> None:
-        name = args.thread.name if args.thread is not None else None
-        logger.critical("uncaught exception in thread %s", name, exc_info=args.exc_value)
+        # The default hook ignores SystemExit in a thread; so does this one.
+        if not issubclass(args.exc_type, SystemExit):
+            name = args.thread.name if args.thread is not None else None
+            logger.critical("uncaught exception in thread %s", name, exc_info=args.exc_value)
         previous_thread_hook(args)
 
     sys.excepthook = _sys_hook
@@ -582,9 +584,16 @@ async def run() -> int:
 
     try:
         return await _run_task(cfg=cfg, api=api, ssl_ctx=ssl_ctx, flush_logs=flush_logs)
+    except BaseException:
+        # Logged here, while the shipper is still open, so the traceback
+        # reaches the Backend; sys.excepthook only runs after the close.
+        logger.critical("transcoder crashed", exc_info=True)
+        raise
     finally:
-        await api.close()
-        shipper.close(_SHIPPER_CLOSE_TIMEOUT_SECONDS)
+        try:
+            await api.close()
+        finally:
+            await asyncio.to_thread(shipper.close, _SHIPPER_CLOSE_TIMEOUT_SECONDS)
 
 
 def main() -> int:
