@@ -16,7 +16,7 @@ from sqlmodel import col, select
 from arm_backend.auth import declare_guest_reads
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
-from arm_backend.db import SessionLocal
+from arm_backend.db import SessionLocal, StagerSessionLocal
 from arm_backend.external_http import build_service_http
 from arm_backend.metadata.sources import build_online_sources
 from arm_backend.metadata.tvdb_session import TvdbSessions
@@ -372,7 +372,7 @@ class _BackendServices:
             logger.info("staging host paths not set; the track stager is not started")
             return
         ensure_staging_root(settings)
-        stager = TrackStager(settings, self._app.state.ws_hub, SessionLocal)
+        stager = TrackStager(settings, self._app.state.ws_hub, StagerSessionLocal)
         self._stager = stager
         self._stager_task = asyncio.create_task(stager.run())
         self._app.state.stager = stager
