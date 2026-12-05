@@ -15,7 +15,7 @@ from sqlmodel import col, select
 from arm_backend.auth import declare_guest_reads
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
-from arm_backend.db import SessionLocal
+from arm_backend.db import SessionLocal, StagerSessionLocal
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
@@ -337,7 +337,7 @@ class _BackendServices:
         if not self._transcode_dispatcher.host_paths_set():
             logger.info("staging host paths not set; the track stager is not started")
             return
-        stager = TrackStager(settings, self._app.state.ws_hub, SessionLocal)
+        stager = TrackStager(settings, self._app.state.ws_hub, StagerSessionLocal)
         self._stager = stager
         self._stager_task = asyncio.create_task(stager.run())
         self._app.state.stager = stager
