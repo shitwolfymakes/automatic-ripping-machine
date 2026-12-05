@@ -189,6 +189,10 @@ def test_text_strips_tags_in_linear_time_on_a_run_of_open_brackets() -> None:
     assert text("<" * 200_000 + "plain <b>bold</b> text") == "<" * 200_000 + "plain bold text"
 
 
+def test_text_strips_tags_in_linear_time_on_open_brackets_with_no_close() -> None:
+    assert text("<" * 200_000) == "<" * 200_000
+
+
 def test_malformed_shapes_do_not_crash() -> None:
     weird = {
         "genres": "Horror",

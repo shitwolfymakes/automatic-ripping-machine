@@ -135,6 +135,7 @@ def test_details_route_returns_the_client_facts_for_every_facts_provider() -> No
         for (provider, ident), want in expected.items():
             params = {"provider": provider, "type": "tv", "id": ident}
             r = client.get("/api/metadata/details", params=params, headers=auth)
+            assert r.status_code == 200, provider
             [cand] = r.json()["candidates"]
             assert {k: cand["facts"][k] for k in want} == want, provider
 

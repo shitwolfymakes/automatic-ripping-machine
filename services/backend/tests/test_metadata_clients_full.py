@@ -1084,7 +1084,7 @@ async def test_musicbrainz_and_arm_server_have_no_facts(http_client):
     assert mb.facts is None and arm.facts is None
 
 
-def test_tvdb_series_result_facts_see_the_extended_record():
+def test_tvdb_series_to_result_facts_equal_tvdb_facts_of_the_entry():
     entry = {"name": "S", "tvdb_id": "9", "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}]}
     result = series_to_result(entry)
     assert result is not None and result.facts == tvdb_facts(entry) and result.facts.cast == ["A"]

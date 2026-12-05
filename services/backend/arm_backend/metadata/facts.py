@@ -19,8 +19,8 @@ CAST_LIMIT = 3
 def text(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
-    text = " ".join(unescape(_TAG.sub(" ", value)).split())
-    return text if text and text != "N/A" else None
+    cleaned = " ".join(unescape(_TAG.sub(" ", value)).split())
+    return cleaned if cleaned and cleaned != "N/A" else None
 
 
 def number(value: Any) -> float | None:
@@ -71,7 +71,7 @@ def as_dict(value: Any) -> dict[str, Any]:
 
 
 def rating(value: Any, votes: int | None, source: RatingSource) -> tuple[float | None, RatingSource | None]:
-    rating = number(value)
-    if rating is None or rating <= 0 or votes == 0:
+    score = number(value)
+    if score is None or score <= 0 or votes == 0:
         return None, None
-    return rating, source
+    return score, source

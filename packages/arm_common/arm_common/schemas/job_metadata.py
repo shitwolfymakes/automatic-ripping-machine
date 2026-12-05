@@ -56,8 +56,9 @@ class ExternalIds(BaseModel):
 
 class IdentityFacts(BaseModel):
     """What a person uses to tell titles apart: run, plot, rating, people.
-    Filled from a provider payload by `arm_backend.metadata.facts`; shown in
-    the match picker and snapshotted on the job when a match is used."""
+    Each provider client fills it from its own payload (shared parsers live in
+    `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
+    the job when a match is used."""
 
     model_config = ConfigDict(extra="ignore")
 
