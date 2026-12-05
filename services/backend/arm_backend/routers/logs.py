@@ -2,10 +2,11 @@
 
 Two read-only endpoints scoped to a single `job_id`:
 
-- `GET /api/logs/{job_id}` — NDJSON stream of every line tagged with
+- `GET /api/logs/{job_id}` — NDJSON body of every line tagged with
   the requested `job_id`. Sourced only from `/logs/jobs/{job_id}.log`
   (written by `LogTailer`); empty when that file is absent. `?limit=N`
-  caps the line count.
+  caps the line count. 503 when the read runs past
+  `LOG_READ_TIMEOUT_SECONDS`.
 
 - `GET /api/logs/{job_id}.zip` — in-memory zip. Single entry sourced
   from the per-job file; no entry when it is absent. Per-entry caps:
@@ -21,11 +22,17 @@ diagnostics surface.
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Query, Response
-from fastapi.responses import StreamingResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from arm_backend.auth import require_jwt
-from arm_backend.log_reader import effective_cap, job_log_files, job_log_lines, job_log_slices, zip_entries
+from arm_backend.log_reader import (
+    LogReadTimeout,
+    effective_cap,
+    job_log_files,
+    job_log_slices,
+    read_job_log,
+    zip_entries,
+)
 from arm_backend.routers._params import JobIdParam
 from arm_common import User
 from arm_common.schemas import JobLogFileView
@@ -79,12 +86,17 @@ async def stream_job_logs(
     job_id: JobIdParam,
     limit: int | None = Query(default=None, ge=0),
     _: User = Depends(require_jwt),
-) -> StreamingResponse:
-    """NDJSON stream of every line tagged with `job_id`.
+) -> Response:
+    """NDJSON body of every line tagged with `job_id`.
 
     Reads `/logs/jobs/{job_id}.log`, the per-job file written by
-    `LogTailer`, in append order; the stream is empty when that file is
+    `LogTailer`, in append order; the body is empty when that file is
     absent. `limit` caps the line count (server default when omitted,
-    clamped to the hard cap).
+    clamped to the hard cap). The read runs in a worker thread and answers
+    503 when it runs past `LOG_READ_TIMEOUT_SECONDS`.
     """
-    return StreamingResponse(job_log_lines(job_id, effective_cap(limit)), media_type="application/x-ndjson")
+    try:
+        body = await read_job_log(job_id, effective_cap(limit))
+    except LogReadTimeout as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    return Response(content=body, media_type="application/x-ndjson")

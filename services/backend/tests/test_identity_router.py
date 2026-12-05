@@ -282,10 +282,11 @@ def test_match_preview_writes_nothing(signing_key: bytes) -> None:
     assert len(outcome["matches"]) == len(DISC)
     assert outcome["score"] is not None
     # Nothing WRITTEN: no emit, metadata_json byte-identical, no stored
-    # claims. A harmless commit (nothing dirty) ends the read
-    # transaction before the provider round-trip -- `committed` ticks up by
-    # one, but that alone writes no data.
-    assert db.committed == 1
+    # claims. Two harmless commits (nothing dirty) end read transactions:
+    # require_jwt's after the user lookup, and this route's before the
+    # provider round-trip -- `committed` ticks up by two, but that alone
+    # writes no data.
+    assert db.committed == 2
     assert db.expire_all_calls == 0  # only matters on the apply path
     assert hub.events == []
     assert job.metadata_json == before

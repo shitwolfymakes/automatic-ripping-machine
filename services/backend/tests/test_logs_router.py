@@ -410,3 +410,28 @@ def test_index_does_not_shadow_job_routes(tmp_path: Path, signing_key: bytes, mo
     assert one.headers["content-type"].startswith("application/x-ndjson")
     assert zipped.status_code == 200
     assert zipped.headers["content-type"] == "application/zip"
+
+
+def test_stream_answers_503_when_the_log_read_does_not_finish(
+    tmp_path: Path, signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A log read stuck on slow storage answers at once instead of holding the request open."""
+    import threading
+
+    release = threading.Event()
+
+    def _stuck(_job_id: str, _cap: int):  # type: ignore[no-untyped-def]
+        release.wait(5)
+        yield b""
+
+    monkeypatch.setattr(log_reader, "LOG_DIR", tmp_path)
+    monkeypatch.setattr(log_reader, "LOG_READ_TIMEOUT_SECONDS", 0.2)
+    monkeypatch.setattr(log_reader, "job_log_lines", _stuck)
+    app, token = _make_app(signing_key)
+    try:
+        with TestClient(app) as client:
+            r = client.get("/api/logs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    finally:
+        release.set()
+    assert r.status_code == 503
+    assert "log storage" in r.json()["detail"]

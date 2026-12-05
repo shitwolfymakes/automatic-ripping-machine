@@ -13,7 +13,6 @@ import asyncio
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -22,7 +21,7 @@ from arm_backend.gpu_claim import release_gpu_for_task
 from arm_backend.transcode_apply import reopen_session_application
 from arm_backend.transcode_queue import count_queued_encode_tasks, max_parallel_transcodes
 from arm_backend.db import get_session
-from arm_backend.log_reader import LOG_DIR, effective_cap, file_log_lines, file_log_slice, zip_entries
+from arm_backend.log_reader import LOG_DIR, LogReadTimeout, effective_cap, file_log_slice, read_file_log, zip_entries
 from arm_common import Gpu, GpuStatus, SessionApplication, TranscodeTaskStatus, User
 from arm_common.encoders import gpu_is_usable
 from arm_common.models import TranscodeTask
@@ -207,12 +206,19 @@ async def stream_transcode_log(
     limit: int | None = Query(default=None, ge=0),
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
-) -> StreamingResponse:
+) -> Response:
+    """NDJSON body of the transcoder's log for the task. The read runs in a worker thread and answers 503 when it
+    runs past `LOG_READ_TIMEOUT_SECONDS`."""
     await _require_task(db, task_id)
-    path = _transcode_log_path(task_id)
-    if not path.is_file():
+    # Give the connection back before the read, which can be slow on a network share (see auth._end_lookup).
+    await db.commit()
+    try:
+        body = await read_file_log(_transcode_log_path(task_id), effective_cap(limit))
+    except LogReadTimeout as exc:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
+    if body is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"no transcoder log for task {task_id}")
-    return StreamingResponse(file_log_lines(path, effective_cap(limit)), media_type="application/x-ndjson")
+    return Response(content=body, media_type="application/x-ndjson")
 
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
