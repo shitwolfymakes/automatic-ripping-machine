@@ -71,6 +71,7 @@ from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
+from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
 from arm_backend.ws.router import router as ws_router
@@ -248,6 +249,7 @@ class _BackendServices:
         self._app.state.started_at = datetime.now(UTC)
         self._app.state.dispatcher = MetadataDispatcher(http)
         self._app.state.ws_hub = WSHub()
+        self._app.state.transcode_log_cursor = IngestCursor()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
         # startup sweep below. One SourceHttp per source id lives on the runner

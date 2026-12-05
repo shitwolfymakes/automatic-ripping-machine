@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 
 import pytest
 
@@ -611,3 +612,320 @@ def test_dump_schema_mode_needs_no_backend_env(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(m, "run", lambda: pytest.fail("must not start the task"))
     assert m.main() == 0
     assert calls == ["dump"]
+
+
+# --- log shipping wiring -----------------------------------------------------
+
+
+class _RecordingApi:
+    """A `BackendClient` stand-in that appends each report call to a shared log."""
+
+    def __init__(self, calls: list[str]) -> None:
+        self._calls = calls
+
+    async def complete(self, *_args, **_kwargs) -> None:
+        self._calls.append("complete")
+
+    async def fail(self, *_args, **_kwargs) -> None:
+        self._calls.append("fail")
+
+
+class _NoPump:
+    def __init__(self, **_kwargs) -> None:
+        pass
+
+    async def __aenter__(self) -> _NoPump:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+
+def _registered():
+    from types import SimpleNamespace
+
+    return SimpleNamespace(
+        task=SimpleNamespace(output_path="Movies/film.mkv", source_track_id="trk1", session_application_id="sa1"),
+        source_track=SimpleNamespace(job_id="job1", duration_seconds=10),
+        transcode_preset=None,
+        raw_input_path="/raw/in.mkv",
+        media_root="/media",
+        music_tags=None,
+    )
+
+
+async def _encode_and_report_with_flush(monkeypatch, *, encoder_exc: BaseException | None) -> list[str]:
+    from arm_transcode import main as m
+
+    calls: list[str] = []
+
+    async def fake_run_encoder(**_kwargs) -> int:
+        if encoder_exc is not None:
+            raise encoder_exc
+        return 1
+
+    async def flush_logs() -> None:
+        calls.append("flush_logs")
+
+    monkeypatch.setattr(m, "HeartbeatPump", _NoPump)
+    monkeypatch.setattr(m, "_run_encoder", fake_run_encoder)
+    await m._encode_and_report(
+        api=_RecordingApi(calls),  # type: ignore[arg-type]
+        ws=object(),  # type: ignore[arg-type]
+        task_id="t1",
+        registered=_registered(),  # type: ignore[arg-type]
+        cancel_event=asyncio.Event(),
+        flush_logs=flush_logs,
+    )
+    return calls
+
+
+async def test_logs_are_flushed_before_complete(monkeypatch) -> None:
+    assert await _encode_and_report_with_flush(monkeypatch, encoder_exc=None) == ["flush_logs", "complete"]
+
+
+async def test_logs_are_flushed_before_fail(monkeypatch) -> None:
+    calls = await _encode_and_report_with_flush(monkeypatch, encoder_exc=RuntimeError("boom"))
+    assert calls == ["flush_logs", "fail"]
+
+
+async def test_logs_are_flushed_before_a_cancel_is_reported(monkeypatch) -> None:
+    from arm_transcode import main as m
+
+    calls = await _encode_and_report_with_flush(monkeypatch, encoder_exc=m.CancelRequested())
+    assert calls == ["flush_logs", "fail"]
+
+
+class _ShippedRecords(logging.Handler):
+    """The fake shipper's handler: records each line in the shipper's call log as ("log:<msg>", None)."""
+
+    def __init__(self, calls: list[tuple[str, float | None]]) -> None:
+        super().__init__()
+        self._calls = calls
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+        self._calls.append((f"log:{record.getMessage()}", None))
+
+
+class _FakeShipper:
+    instances: list[_FakeShipper] = []
+
+    def __init__(self, **kwargs) -> None:
+        self.kwargs = kwargs
+        self.calls: list[tuple[str, float | None]] = []
+        self.handler = _ShippedRecords(self.calls)
+        _FakeShipper.instances.append(self)
+
+    def start(self) -> None:
+        self.calls.append(("start", None))
+
+    def flush(self, timeout: float) -> bool:
+        self.calls.append(("flush", timeout))
+        return True
+
+    def close(self, timeout: float) -> None:
+        self.calls.append(("close", timeout))
+
+
+@pytest.fixture
+def run_env(monkeypatch):
+    """Patch `run()`'s collaborators; restore the root logger and the crash hooks afterwards."""
+    import sys
+    import threading
+
+    from arm_transcode import main as m
+
+    from arm_common.logging import QUIET_LOGGERS
+
+    root = logging.getLogger()
+    saved_handlers, saved_level = list(root.handlers), root.level
+    # The real configure_service_logging runs and re-levels these; put them back afterwards.
+    for name in QUIET_LOGGERS:
+        monkeypatch.setattr(logging.getLogger(name), "level", logging.getLogger(name).level)
+    monkeypatch.setattr(sys, "excepthook", lambda *_a: None)
+    monkeypatch.setattr(threading, "excepthook", lambda _args: None)
+    monkeypatch.setenv("ARM_TRANSCODE_TASK_ID", "t1")
+    monkeypatch.setenv("ARM_BACKEND_URL", "https://backend:8443")
+    monkeypatch.setenv("ARM_SERVICE_TOKEN", "tok")
+    monkeypatch.setenv("HOSTNAME", "host1")
+    monkeypatch.delenv("ARM_SERVICE_NAME", raising=False)
+
+    calls: list[str] = []
+    seen: dict[str, object] = {}
+
+    class FakeApi:
+        def __init__(self, **_kwargs) -> None:
+            pass
+
+        async def close(self) -> None:
+            calls.append("api.close")
+            if "api_close_exc" in seen:
+                raise seen["api_close_exc"]  # type: ignore[misc]
+
+    async def fake_run_task(*, cfg, api, ssl_ctx, start_log_shipping, flush_logs) -> int:
+        seen["flush_logs"] = flush_logs
+        seen["handlers"] = list(logging.getLogger().handlers)
+        calls.append("run_task")
+        start_log_shipping()  # the real _run_task does this once the claim succeeded
+        return 0
+
+    _FakeShipper.instances.clear()
+    monkeypatch.setattr(m, "BackendClient", FakeApi)
+    monkeypatch.setattr(m, "LogShipper", _FakeShipper)
+    monkeypatch.setattr(m, "_run_task", fake_run_task)
+    yield calls, seen
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+    for handler in saved_handlers:
+        root.addHandler(handler)
+    root.setLevel(saved_level)
+
+
+async def test_run_flushes_with_the_report_timeout(run_env) -> None:
+    from arm_transcode import main as m
+
+    _calls, seen = run_env
+    assert await m.run() == 0
+    (shipper,) = _FakeShipper.instances
+    shipper.calls.clear()
+
+    await seen["flush_logs"]()
+
+    assert shipper.calls == [("flush", 10.0)]
+
+
+async def test_run_installs_the_shipper_and_no_file_handler(run_env) -> None:
+    import logging.handlers
+
+    from arm_transcode import main as m
+
+    calls, seen = run_env
+    assert await m.run() == 0
+
+    (shipper,) = _FakeShipper.instances
+    assert shipper.kwargs == {
+        "base_url": "https://backend:8443",
+        "service_token": "tok",
+        "hostname": "host1",
+        "task_id": "t1",
+        "service_name": "arm-transcode",
+    }
+    handlers = seen["handlers"]
+    assert shipper.handler in handlers
+    assert [h for h in handlers if h is not shipper.handler and type(h) is logging.StreamHandler]
+    assert not [h for h in handlers if isinstance(h, logging.handlers.RotatingFileHandler)]
+    assert shipper.calls[0] == ("start", None)
+    assert shipper.calls[-1] == ("close", 5.0)
+    assert calls == ["run_task", "api.close"]
+
+
+async def test_shipper_closes_after_the_api_when_the_task_raises(run_env, monkeypatch) -> None:
+    from arm_transcode import main as m
+
+    calls, _seen = run_env
+
+    async def boom(**_kwargs) -> int:
+        raise RuntimeError("register failed")
+
+    monkeypatch.setattr(m, "_run_task", boom)
+    with pytest.raises(RuntimeError, match="register failed"):
+        await m.run()
+    (shipper,) = _FakeShipper.instances
+    assert calls == ["api.close"]
+    assert shipper.calls[-1] == ("close", 5.0)
+
+
+async def test_a_crash_is_shipped_before_the_shipper_closes(run_env, monkeypatch) -> None:
+    from arm_common.logging import JsonFormatter
+    from arm_transcode import main as m
+
+    async def boom(**_kwargs) -> int:
+        raise RuntimeError("register failed")
+
+    monkeypatch.setattr(m, "_run_task", boom)
+    with pytest.raises(RuntimeError, match="register failed"):
+        await m.run()
+
+    (shipper,) = _FakeShipper.instances
+    assert shipper.calls[-2:] == [("log:transcoder crashed", None), ("close", 5.0)]
+    (record,) = [r for r in shipper.handler.records if r.levelno == logging.CRITICAL]
+    assert "RuntimeError: register failed" in JsonFormatter("svc").format(record)
+
+
+async def test_shipper_closes_even_when_the_api_close_raises(run_env) -> None:
+    from arm_transcode import main as m
+
+    calls, seen = run_env
+    seen["api_close_exc"] = OSError("socket gone")
+
+    with pytest.raises(OSError, match="socket gone"):
+        await m.run()
+
+    (shipper,) = _FakeShipper.instances
+    assert calls == ["run_task", "api.close"]
+    assert shipper.calls[-1] == ("close", 5.0)
+
+
+async def test_uncaught_exception_is_logged(run_env) -> None:
+    import sys
+    import threading
+
+    from arm_common.logging import JsonFormatter
+    from arm_transcode import main as m
+
+    previous: list[str] = []
+    sys.excepthook = lambda *_a: previous.append("sys")
+    threading.excepthook = lambda _args: previous.append("thread")
+    assert await m.run() == 0
+
+    records: list[logging.LogRecord] = []
+
+    class Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logging.getLogger().addHandler(Capture())
+    try:
+        raise ValueError("boom")
+    except ValueError:
+        exc_info = sys.exc_info()
+    sys.excepthook(*exc_info)
+    thread = threading.Thread(target=lambda: None, name="worker")
+    threading.excepthook(threading.ExceptHookArgs([exc_info[0], exc_info[1], exc_info[2], thread]))
+
+    assert [r.levelno for r in records] == [logging.CRITICAL, logging.CRITICAL]
+    formatter = JsonFormatter("svc")
+    for record in records:
+        assert '"exc": null' not in formatter.format(record)
+        assert "ValueError: boom" in formatter.format(record)
+    assert previous == ["sys", "thread"]
+
+
+async def test_systemexit_in_a_thread_is_not_logged(run_env) -> None:
+    import sys
+    import threading
+
+    from arm_transcode import main as m
+
+    previous: list[str] = []
+    threading.excepthook = lambda _args: previous.append("thread")
+    assert await m.run() == 0
+
+    records: list[logging.LogRecord] = []
+
+    class Capture(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            records.append(record)
+
+    logging.getLogger().addHandler(Capture())
+    try:
+        raise SystemExit(0)
+    except SystemExit:
+        exc_type, exc_value, exc_tb = sys.exc_info()
+    thread = threading.Thread(target=lambda: None, name="worker")
+    threading.excepthook(threading.ExceptHookArgs([exc_type, exc_value, exc_tb, thread]))
+
+    assert records == []
+    assert previous == ["thread"]

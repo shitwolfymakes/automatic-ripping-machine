@@ -879,7 +879,6 @@ class TranscodeDispatcher:
         return bool(
             self._settings.ARM_HOST_RAW_PATH
             and self._settings.ARM_HOST_MEDIA_PATH
-            and self._settings.ARM_HOST_LOGS_PATH
             and self._settings.ARM_HOST_CERTS_PATH
         )
 

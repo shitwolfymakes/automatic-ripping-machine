@@ -16,10 +16,14 @@ The endpoints per `03-protocol.md § Transcode container ↔ Backend`:
   The transcoder also publishes `transcode.progress.{task_id}` over WS at
   ~1 Hz; the REST heartbeat is the durable surface the stale-claim sweep
   reads.
+- `POST /tasks/{task_id}/logs` — a batch of the task's log lines, appended
+  to `LOG_DIR/arm-transcode-<task_id[-12:]>.log`; lines already written by
+  an earlier send of the same instance are skipped.
 - `PATCH /tasks/{task_id}/complete` — `done`. Aggregator runs.
 - `PATCH /tasks/{task_id}/fail` — `failed` + `last_error`. Aggregator runs.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
 
@@ -27,7 +31,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import transcode_task_events
+from arm_backend import log_reader, transcode_task_events
 from arm_backend.auth import require_service_token
 from arm_backend.db import get_session
 from arm_backend.gpu_claim import release_gpu_for_task
@@ -36,9 +40,10 @@ from arm_backend.metadata.poster import cover_art_urls
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import preset_view
-from arm_backend.routers._deps import get_hub, get_schema_runner
+from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.transcode_log_ingest import IngestCursor, LogIngestError, append_lines, validate_lines
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -61,6 +66,8 @@ from arm_common.schemas import (
     RegisterTranscoderResponse,
     SessionView,
     TrackView,
+    TranscodeLogAck,
+    TranscodeLogBatch,
     TranscodeTaskView,
 )
 
@@ -296,6 +303,33 @@ async def heartbeat(
         "transcode.progress", transcode_task_events.announce_progress(db, task, previous_pct, req.progress_pct)
     )
     return task
+
+
+@router.post("/tasks/{task_id}/logs", response_model=TranscodeLogAck)
+async def ship_logs(
+    task_id: str,
+    batch: TranscodeLogBatch,
+    db: AsyncSession = Depends(get_session),
+    cursor: IngestCursor = Depends(get_log_cursor),
+    x_arm_hostname: str | None = Header(default=None),
+) -> TranscodeLogAck:
+    task = await _load_task(db, task_id)
+    _require_owner(task, x_arm_hostname)
+    # Nothing to write to the database; end the lookup's transaction before the file I/O.
+    await db.commit()
+    suffix = task_id[-12:]
+    try:
+        validate_lines(batch.lines, f"arm-transcode-{suffix}")
+    except LogIngestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    async with cursor.batch_lock(task_id, batch.instance):
+        skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
+        new_lines = batch.lines[skip:]
+        if new_lines:
+            path = log_reader.LOG_DIR / f"arm-transcode-{suffix}.log"
+            await asyncio.to_thread(append_lines, path, new_lines)
+        cursor.advance(task_id, batch.instance, accepted_through)
+    return TranscodeLogAck(accepted_through=accepted_through)
 
 
 @router.patch("/tasks/{task_id}/complete", response_model=TranscodeTaskView)

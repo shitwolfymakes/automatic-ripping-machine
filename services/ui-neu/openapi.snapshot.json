@@ -4035,6 +4035,79 @@
         }
       }
     },
+    "/api/transcoder/tasks/{task_id}/logs": {
+      "post": {
+        "tags": [
+          "transcoder"
+        ],
+        "summary": "Ship Logs",
+        "operationId": "ship_logs_api_transcoder_tasks__task_id__logs_post",
+        "security": [
+          {
+            "ServiceToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          },
+          {
+            "name": "x-arm-hostname",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "X-Arm-Hostname"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TranscodeLogBatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscodeLogAck"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/transcoder/tasks/{task_id}/complete": {
       "patch": {
         "tags": [
@@ -19012,6 +19085,50 @@
           "last_error"
         ],
         "title": "TrackView"
+      },
+      "TranscodeLogAck": {
+        "properties": {
+          "accepted_through": {
+            "type": "integer",
+            "title": "Accepted Through"
+          }
+        },
+        "type": "object",
+        "required": [
+          "accepted_through"
+        ],
+        "title": "TranscodeLogAck",
+        "description": "The next line number the backend expects from this instance."
+      },
+      "TranscodeLogBatch": {
+        "properties": {
+          "instance": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 8,
+            "title": "Instance"
+          },
+          "seq_start": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Seq Start"
+          },
+          "lines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Lines"
+          }
+        },
+        "type": "object",
+        "required": [
+          "instance",
+          "seq_start",
+          "lines"
+        ],
+        "title": "TranscodeLogBatch",
+        "description": "A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`."
       },
       "TranscodePresetCreateRequest": {
         "properties": {
