@@ -24,6 +24,7 @@ from arm_backend.stager import (
     _RunCancel,
     _StageProgress,
     cancel_job_staging,
+    cancel_track_staging,
     claim_next_stage,
     eta_seconds,
     error_text,
@@ -31,6 +32,7 @@ from arm_backend.stager import (
     place_staged,
     refund_attempt,
     set_active_stager,
+    stager_running,
     sweep_track_stages,
     status_after_failure,
     transfer_rate,
@@ -163,6 +165,19 @@ async def test_claim_skips_tracks_still_ripping_and_other_statuses(env: Env) -> 
         await db.commit()
     async with env.factory() as db:
         assert await claim_next_stage(db, env.hub) is None  # type: ignore[arg-type]
+    assert env.hub.calls == []
+
+
+async def test_a_pending_stage_of_an_excluded_track_is_never_claimed(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        stage = await add_stage(env, db, track)
+        await db.commit()
+    async with env.factory() as db:
+        assert await claim_next_stage(db, env.hub) is None  # type: ignore[arg-type]
+    assert (await load_stage(env, stage.id)).status == StageStatus.PENDING
     assert env.hub.calls == []
 
 
@@ -486,10 +501,12 @@ async def test_an_oserror_retries_until_attempts_are_spent_then_fails(
     assert env.hub.types()[-1] == "stage.failed"
 
 
-async def test_a_changed_source_resets_without_spending_an_attempt(
+async def test_a_changed_source_restarts_under_a_new_attempt(
     env: Env,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """A re-rip replaced the source: the copy starts over from 0, a real restart, so the attempt the claim
+    spent stays spent and the UI, which keys its never-lower percent on `attempts`, may show 0 again."""
     stage_id = await seed_stage(env, bytes_durable=5, attempts=1)
     _dest(env).parent.mkdir(parents=True)
     _dest(env).write_bytes(b"old inode")
@@ -502,7 +519,7 @@ async def test_a_changed_source_resets_without_spending_an_attempt(
     await _stager(env)._work_once()
     stage = await load_stage(env, stage_id)
     assert stage.status == StageStatus.PENDING
-    assert (stage.attempts, stage.bytes_durable) == (1, 0)  # claim made it 2, the reset refunds it
+    assert (stage.attempts, stage.bytes_durable) == (2, 0)  # the claim made it 2; the reset keeps it
     assert stage.source_size is None and stage.source_mtime_ns is None and stage.linked is None
     assert not _dest(env).exists() and not fileops.inprogress_path(_dest(env)).exists()
     assert env.hub.types() == ["stage.started", "stage.restarted"]
@@ -826,6 +843,15 @@ async def test_the_active_stager_hook_wakes_it_and_tolerates_none(env: Env) -> N
         set_active_stager(None)
 
 
+def test_the_stager_runs_while_one_is_published(env: Env) -> None:
+    assert stager_running() is False
+    set_active_stager(_stager(env))
+    try:
+        assert stager_running() is True
+    finally:
+        set_active_stager(None)
+
+
 def test_a_stamp_helper_reads_unreadable_paths_as_none(tmp_path: Path) -> None:
     assert stager._current_stamp(tmp_path / "gone") is None
     assert stager._file_size(tmp_path / "gone") is None
@@ -949,6 +975,23 @@ async def test_the_active_stager_hook_cancels_a_job_and_tolerates_none(env: Env)
         set_active_stager(None)
     async with env.factory() as db:
         assert await db.get(TrackStage, stage_id) is None
+
+
+async def test_the_active_stager_hook_cancels_a_track_and_tolerates_none(env: Env) -> None:
+    cancel_track_staging("trk_a")  # none published: a no-op
+    worker = _stager(env)
+    run = stager._StageRun("stg_x", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    run.track_id = "trk_a"
+    other = stager._StageRun("stg_y", env.settings, env.hub, env.factory, threading.Event(), lambda: 0.0)  # type: ignore[arg-type]
+    other.track_id = "trk_b"
+    worker._runs = {"stg_x": run, "stg_y": other}
+    set_active_stager(worker)
+    try:
+        cancel_track_staging("trk_a")
+    finally:
+        set_active_stager(None)
+    assert (run.discarded, run.cancel.is_set()) == (True, True)
+    assert (other.discarded, other.cancel.is_set()) == (False, False)
 
 
 # --- a copy that never returns, and errors outside the copy ---------------------------------------

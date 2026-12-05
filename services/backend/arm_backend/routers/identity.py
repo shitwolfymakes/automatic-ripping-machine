@@ -309,7 +309,7 @@ async def clear_episode_match(
         job = await _get_job(db, job_id, for_update=True)
         forget_episode_sources(job)
         db.add(job)
-        resolved = await resolve_job(db, job)
+        resolved = await resolve_job(db, job, hub=hub)
         await db.commit()
         await emit_identity_resolved(db, hub, job, resolved, sources={})
         await db.commit()
@@ -332,7 +332,7 @@ async def clear_identity_pin(
     job = await _get_job(db, job_id, for_update=True)
     clear_pin(job, _EPISODE_PIN)
     db.add(job)
-    resolved = await resolve_job(db, job)
+    resolved = await resolve_job(db, job, hub=hub)
     await db.commit()
     # `job.identity_updated` must fire whenever the resolver
     # changes anything, not only when `/identity/match` supplied fresh

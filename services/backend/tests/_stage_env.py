@@ -7,7 +7,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
@@ -15,6 +15,7 @@ from sqlmodel import SQLModel
 
 import arm_common.models  # noqa: F401  (populate SQLModel.metadata)
 from arm_backend.config import Settings, settings as base_settings
+from arm_common.fileops import CancelFlag
 from arm_common import DiscType, Job, JobStatus, StageStatus, Track, TrackKind, TrackStage, TrackStatus
 from tests.e2e.test_dispatcher_real_session import _restore_column_types, _retype_pg_columns_to_json
 
@@ -160,11 +161,7 @@ async def load_stage(env: Env, stage_id: str) -> TrackStage:
         return stage
 
 
-class _Flag(Protocol):
-    def is_set(self) -> bool: ...
-
-
-def wait_cancelled(cancel: _Flag, timeout: float = 5.0) -> bool:
+def wait_cancelled(cancel: CancelFlag, timeout: float = 5.0) -> bool:
     """Block a fake copy thread until `cancel` reads set (polled, as the copier checks it); False on timeout."""
     deadline = time.monotonic() + timeout
     while not cancel.is_set():

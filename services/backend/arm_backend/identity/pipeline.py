@@ -14,10 +14,12 @@ from arm_common import Config, Job, JobStatus, Track
 from arm_common.schemas import ScanResult
 from arm_common.schemas.identity import SourceClaims
 
+from arm_backend.early_staging import stage_selection_change
 from arm_backend.identity.proposals import claims_of, put_source, set_unsure
 from arm_backend.identity.resolver import apply_resolution, resolve
 from arm_backend.identity.sources.base import JobContext, Source
 from arm_backend.identity.sources.registry import SOURCE_TIERS, HINT_SOURCES, disabled_source_ids, source_ranks
+from arm_backend.ws import WSHub
 
 logger = logging.getLogger(__name__)
 
@@ -36,12 +38,17 @@ def _restart_held_countdown(job: Job) -> None:
         job.wait_start_time = datetime.now(timezone.utc)
 
 
-async def resolve_job(session: AsyncSession, job: Job) -> ResolveOutcome:
+async def resolve_job(session: AsyncSession, job: Job, *, hub: WSHub | None = None) -> ResolveOutcome:
     """Apply every stored proposal to the job and its tracks, ranked and
     filtered by the operator's source settings. Idempotent; returns the
-    number of attributes changed and which tracks changed."""
+    number of attributes changed and which tracks changed.
+
+    A track whose `excluded` flipped has its stage released or queued through
+    `stage_selection_change` (`hub` announces a queued row); that work joins
+    the caller's transaction and finishes when the caller commits."""
     cfg = (await session.execute(select(Config).limit(1))).scalars().first()
     tracks = list((await session.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
+    excluded_before = {t.id: t.excluded for t in tracks}
     changed_ids: set[str] = set()
     resolution = resolve(claims_of(job), tiers=SOURCE_TIERS, ranks=source_ranks(cfg), disabled=disabled_source_ids(cfg))
     changed = apply_resolution(job, tracks, resolution, changed_track_ids=changed_ids)
@@ -55,6 +62,7 @@ async def resolve_job(session: AsyncSession, job: Job) -> ResolveOutcome:
         session.add(track)
     session.add(job)
     await session.flush()
+    await stage_selection_change(session, [t for t in tracks if t.excluded != excluded_before[t.id]], hub=hub)
     if changed:
         logger.info("identity: resolved job_id=%s changed=%d", job.id, changed)
     return ResolveOutcome(changed=changed, track_ids=frozenset(changed_ids))
