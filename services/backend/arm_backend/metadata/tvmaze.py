@@ -104,6 +104,7 @@ def show_to_result(show: Any) -> MetadataResult | None:
         poster_url=_poster_of(show.get("image")),
         overview=facts.text(show.get("summary")),
         facts=tvmaze_facts(show),
+        provider_ref=external_ids.tvmaze,
     )
 
 

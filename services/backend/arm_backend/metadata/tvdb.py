@@ -90,6 +90,7 @@ def series_to_result(entry: Any) -> MetadataResult | None:
         poster_url=_poster_of(entry),
         overview=first_str(entry.get("overview")),
         facts=tvdb_facts(entry),
+        provider_ref=first_str(entry.get("id")),
     )
 
 

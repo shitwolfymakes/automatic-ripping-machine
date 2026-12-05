@@ -212,3 +212,10 @@ def test_tvmaze_overview_strips_summary_html():
 def test_tvmaze_tag_only_or_na_summary_has_no_overview(summary):
     r = show_to_result({"id": 1, "name": "S", "summary": summary})
     assert r is not None and r.overview is None
+
+
+def test_tvmaze_provider_ref_when_externals_lack_imdb():
+    r = show_to_result({"id": 5, "name": "Show", "externals": {}})
+    assert r is not None
+    assert (r.provider_ref, r.provider_id) == ("5", "5")
+    assert show_to_result({"id": 5, "name": "Show", "externals": {"imdb": "tt1"}}).provider_id == "tt1"  # type: ignore[union-attr]

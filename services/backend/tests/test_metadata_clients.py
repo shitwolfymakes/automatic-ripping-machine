@@ -4,7 +4,7 @@ import httpx
 import pytest
 import respx
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout
-from arm_backend.metadata.base import LookupNoMatch, MatchKind
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MusicRelease
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.tmdb import TMDBClient
@@ -1045,10 +1045,17 @@ async def test_get_release_extracts_length_and_release_fields(http_client):
     assert p["country"] == "GB"
     assert p["barcode"] == "0094638246619"
     assert p["status"] == "Official"
-    assert p["catalog_number"] == "PCS 7088"
-    assert p["format"] == "CD"
-    assert p["disc_count"] == 1
-    assert p["track_count"] == 2
+    assert not {"catalog_number", "format", "disc_count", "track_count"} & p.keys()
+    assert result.release == MusicRelease(
+        format="CD",
+        country="GB",
+        status="Official",
+        barcode="0094638246619",
+        catalog_number="PCS 7088",
+        disc_count=1,
+        track_count=2,
+    )
+    assert result.provider_ref == "mbid-2"
 
 
 @respx.mock
@@ -1068,8 +1075,10 @@ async def test_get_release_multi_disc_tags_disc_number(http_client):
             },
         )
     )
-    p = (await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-3")).payload
-    assert p["disc_count"] == 2
+    result = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-3")
+    p = result.payload
+    assert result.release is not None and result.release.disc_count == 2
+    assert result.release.track_count == 2
     assert [t["disc_number"] for t in p["tracks"]] == [1, 2]
     assert [t["title"] for t in p["tracks"]] == ["In the Flesh?", "Hey You"]
 
@@ -1729,3 +1738,87 @@ async def test_omdb_ids(http_client):
     found, no_id = await client.search_candidates("matrix")
     assert found.external_ids == ExternalIds(imdb="tt1")
     assert no_id.external_ids == ExternalIds()
+
+
+@respx.mock
+async def test_search_row_release_fields(http_client):
+    respx.get("https://musicbrainz.org/ws/2/release").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "releases": [
+                    {
+                        "id": "rel-1",
+                        "title": "Greatest Hits",
+                        "country": "GB",
+                        "status": "Official",
+                        "track-count": 12,
+                        "release-group": {"primary-type": "Album"},
+                        "media": [{"format": "CD"}],
+                    }
+                ]
+            },
+        )
+    )
+    (r,) = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).search_releases("hits")
+    assert r.release == MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=12)
+    assert r.provider_ref == "rel-1"
+    assert "format" not in r.payload
+
+
+@respx.mock
+async def test_malformed_release_values_are_dropped(http_client):
+    respx.get("https://musicbrainz.org/ws/2/release").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "releases": [
+                    {
+                        "id": "rel-2",
+                        "title": "Odd",
+                        "country": 5,
+                        "status": {"id": 1},
+                        "track-count": "12",
+                        "release-group": "nope",
+                        "media": [{"format": ["CD"]}],
+                    },
+                    {"id": "rel-3", "title": "Odder", "track-count": True, "media": "x"},
+                ]
+            },
+        )
+    )
+    odd, odder = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).search_releases("odd")
+    assert odd.release == MusicRelease()
+    assert odder.release == MusicRelease()
+
+
+@respx.mock
+async def test_disc_lookup_sets_provider_ref_and_release(http_client):
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "releases": [
+                    {
+                        "id": "rel-9",
+                        "title": "T",
+                        "country": "US",
+                        "media": [{"format": "CD", "discs": [{"id": "abc"}]}],
+                    }
+                ]
+            },
+        )
+    )
+    result = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).lookup_disc_id("abc")
+    assert result.provider_ref == "rel-9"
+    assert result.release == MusicRelease(format="CD", country="US")
+
+
+def test_provider_id_is_imdb_first_then_provider_ref():
+    from arm_backend.metadata.base import MetadataResult
+
+    r = MetadataResult(title="T", year=None, kind="tv", provider_ref="5")
+    assert r.provider_id == "5"
+    r.external_ids.imdb = "tt1"
+    assert r.provider_id == "tt1"
+    assert MetadataResult(title="T", year=None, kind="tv").provider_id is None

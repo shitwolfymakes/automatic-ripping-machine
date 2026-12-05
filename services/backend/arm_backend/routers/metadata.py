@@ -15,7 +15,7 @@ from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import search_provider_setting
 from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.external_http import LookupMiss, LookupTimeout
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MetadataResult, MusicRelease
 from arm_backend.metadata.details_cache import TtlCache
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.source_selection import (
@@ -49,21 +49,18 @@ SearchProvider = Literal["tmdb", "omdb", "tvmaze", "tvdb"]
 
 
 def _to_candidate(r: MetadataResult) -> MetadataCandidate:
-    payload = r.payload or {}
-    provider_id = r.external_ids.imdb or payload.get("id")
-    rg = payload.get("release-group") or {}
-    track_count = payload.get("track_count") or payload.get("track-count")
+    release = r.release or MusicRelease()
     return MetadataCandidate(
         title=r.title,
         year=r.year,
         kind=r.kind,
         poster_url=r.poster_url,
-        provider_id=str(provider_id) if provider_id is not None else None,
-        release_type=(rg.get("primary-type") if isinstance(rg, dict) else None),
-        format=payload.get("format"),
-        country=payload.get("country"),
-        status=payload.get("status"),
-        track_count=int(track_count) if isinstance(track_count, int) else None,
+        provider_id=r.provider_id,
+        release_type=release.release_type,
+        format=release.format,
+        country=release.country,
+        status=release.status,
+        track_count=release.track_count,
         external_ids=r.external_ids,
         provider=r.provider,
         facts=r.facts,
@@ -294,6 +291,7 @@ async def music_release_detail(
             status_code=http_status.HTTP_502_BAD_GATEWAY, detail=f"musicbrainz unavailable: {exc}"
         ) from exc
     payload = result.payload or {}
+    release = result.release or MusicRelease()
     raw_tracks = payload.get("tracks") or []
     tracks = [
         MetadataReleaseTrack(
@@ -310,12 +308,12 @@ async def music_release_detail(
         artist=payload.get("artist"),
         year=result.year,
         poster_url=result.poster_url,
-        catalog_number=payload.get("catalog_number"),
-        barcode=payload.get("barcode"),
-        country=payload.get("country"),
-        format=payload.get("format"),
-        status=payload.get("status"),
-        disc_count=payload.get("disc_count"),
-        track_count=payload.get("track_count"),
+        catalog_number=release.catalog_number,
+        barcode=release.barcode,
+        country=release.country,
+        format=release.format,
+        status=release.status,
+        disc_count=release.disc_count,
+        track_count=release.track_count,
         tracks=tracks,
     )

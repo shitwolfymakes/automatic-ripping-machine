@@ -443,3 +443,8 @@ def test_series_to_result_overview():
     base = {"name": "S", "tvdb_id": "1"}
     assert series_to_result({**base, "overview": "About."}).overview == "About."
     assert series_to_result({**base, "overview": "N/A"}).overview is None
+
+
+def test_series_to_result_provider_ref_is_the_raw_id():
+    r = series_to_result({"name": "Show", "id": "series-81189", "tvdb_id": "81189"})
+    assert r is not None and r.provider_ref == "series-81189"

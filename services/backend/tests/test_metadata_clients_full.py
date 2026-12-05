@@ -23,7 +23,7 @@ from arm_backend.external_http import (
 )
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.metadata.base import LookupNoMatch, MetadataResult
+from arm_backend.metadata.base import LookupNoMatch, MetadataResult, MusicRelease
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient, omdb_facts
 from arm_backend.metadata.tmdb import TMDBClient, tmdb_facts
@@ -529,21 +529,39 @@ def test_to_candidate_populates_music_facets() -> None:
         title="Greatest Hits",
         year=2025,
         kind="music",
-        payload={
-            "id": "rel-1",
-            "release-group": {"id": "grp-1", "primary-type": "Album"},
-            "format": "CD",
-            "country": "GB",
-            "status": "Official",
-            "track-count": 17,
-        },
+        payload={"id": "rel-1"},
+        provider_ref="rel-1",
+        release=MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=17),
     )
     c = _to_candidate(r)
+    assert c.provider_id == "rel-1"
     assert c.release_type == "Album"
     assert c.format == "CD"
     assert c.country == "GB"
     assert c.status == "Official"
     assert c.track_count == 17
+
+
+def test_candidate_release_fields_only_for_music() -> None:
+    from arm_backend.routers.metadata import _to_candidate
+
+    r = MetadataResult(
+        title="K",
+        year=1974,
+        kind="tv",
+        payload={
+            "id": 1,
+            "status": "Ended",
+            "format": "CD",
+            "country": "US",
+            "track_count": 3,
+            "release-group": {"primary-type": "Album"},
+        },
+        provider_ref="1",
+    )
+    c = _to_candidate(r)
+    assert (c.status, c.format, c.country, c.release_type, c.track_count) == (None,) * 5
+    assert c.provider_id == "1"
 
 
 # --- TMDb detail call in search ---------------------------------------------
@@ -1088,3 +1106,48 @@ def test_tvdb_series_to_result_facts_equal_tvdb_facts_of_the_entry():
     entry = {"name": "S", "tvdb_id": "9", "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}]}
     result = series_to_result(entry)
     assert result is not None and result.facts == tvdb_facts(entry) and result.facts.cast == ["A"]
+
+
+@respx.mock
+async def test_tmdb_provider_ref_after_detail_merge(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 5084, "name": "K"}]})
+    )
+    respx.get(f"{_TMDB}/tv/5084").mock(
+        return_value=httpx.Response(200, json={"id": 6000, "name": "K", "external_ids": {"imdb_id": "tt7"}})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("k")
+    assert (r.provider_ref, r.external_ids.tmdb, r.provider_id) == ("6000", "6000", "tt7")
+
+
+@respx.mock
+async def test_tmdb_provider_id_is_imdb_first_after_detail_merge(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 1, "name": "A"}, {"id": 42, "name": "B"}]})
+    )
+    respx.get(f"{_TMDB}/tv/1").mock(
+        return_value=httpx.Response(200, json={"id": 1, "external_ids": {"imdb_id": "tt1"}})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "external_ids": {"imdb_id": None}})
+    )
+    with_imdb, without_imdb = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("x")
+    assert with_imdb.provider_id == "tt1" and without_imdb.provider_id == "42"
+
+
+@respx.mock
+async def test_arm_server_and_omdb_provider_ref(http_client) -> None:  # type: ignore[no-untyped-def]
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "results": {"0": {"title": "Iron Man", "year": 2008, "id": 77}}}
+        )
+    )
+    arm = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert arm.provider_ref == "77" and arm.provider_id == "77"
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200, json={"Response": "True", "Search": [{"Title": "T", "Year": "1999", "imdbID": "tt5"}]}
+        )
+    )
+    [hit] = await OMDBClient("k", svc("omdb", http_client)).search_candidates("T")
+    assert hit.provider_ref == "tt5" and hit.provider_id == "tt5"
