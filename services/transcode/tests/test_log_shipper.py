@@ -12,7 +12,7 @@ from typing import Any
 import httpx
 import pytest
 
-from arm_transcode.log_shipper import BUFFER_MAX_LINES, LogShipper
+from arm_transcode.log_shipper import BUFFER_MAX_LINES, MAX_BATCH_BYTES, MAX_LINE_BYTES, LogShipper
 
 TASK_ID = "txt_1"
 LOGS_PATH = f"/api/transcoder/tasks/{TASK_ID}/logs"
@@ -56,10 +56,30 @@ def _connect_error(request: httpx.Request, body: dict[str, Any]) -> httpx.Respon
     raise httpx.ConnectError("backend unreachable", request=request)
 
 
+def _accept_through(n: int) -> Responder:
+    def respond(request: httpx.Request, body: dict[str, Any]) -> httpx.Response:
+        return httpx.Response(200, json={"accepted_through": n})
+
+    return respond
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 class _Harness:
-    def __init__(self, backend: _Backend) -> None:
+    def __init__(self, backend: _Backend, *, clock: Callable[[], float] | None, real_sleep: bool) -> None:
         self.backend = backend
         self.sleeps: list[float] = []
+        extra: dict[str, Any] = {}
+        if clock is not None:
+            extra["clock"] = clock
+        if not real_sleep:
+            extra["sleep"] = self.sleeps.append
         self.shipper = LogShipper(
             base_url="https://backend:8443",
             service_token="tok",
@@ -67,7 +87,7 @@ class _Harness:
             task_id=TASK_ID,
             service_name="arm-transcode",
             client=httpx.Client(base_url="https://backend:8443", transport=httpx.MockTransport(backend)),
-            sleep=self.sleeps.append,
+            **extra,
         )
         self.logger = logging.getLogger(f"test_log_shipper.{id(self)}")
         self.logger.propagate = False
@@ -83,8 +103,13 @@ class _Harness:
 def make_harness():
     made: list[_Harness] = []
 
-    def make(script: list[Responder] | None = None) -> _Harness:
-        harness = _Harness(_Backend(script))
+    def make(
+        script: list[Responder] | None = None,
+        *,
+        clock: Callable[[], float] | None = None,
+        real_sleep: bool = False,
+    ) -> _Harness:
+        harness = _Harness(_Backend(script), clock=clock, real_sleep=real_sleep)
         made.append(harness)
         return harness
 
@@ -201,3 +226,163 @@ def test_close_flushes_remaining_records(make_harness) -> None:
     h.shipper.close(1)
 
     assert [line["msg"] for line in h.backend.shipped_lines()] == ["last words"]
+
+
+def _wait_for(condition: Callable[[], bool], timeout: float = 2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.01)
+    return condition()
+
+
+@pytest.mark.parametrize("status", [413, 422])
+def test_rejected_batch_is_dropped_and_later_lines_still_ship(make_harness, capsys, status: int) -> None:
+    h = make_harness([_status(status)])
+    h.logger.info("rejected")
+    h.shipper.start()
+    assert h.shipper.flush(1) is True
+
+    h.logger.info("after")
+    assert h.shipper.flush(1) is True
+
+    assert h.shipper.stopped is False
+    assert [line["msg"] for line in h.backend.shipped_lines()] == ["rejected", "after"]
+    assert h.backend.bodies[1]["seq_start"] == 1
+    assert h.sleeps == []
+    warnings = [line for line in capsys.readouterr().out.splitlines() if str(status) in line]
+    assert len(warnings) == 1
+    assert "1 log line" in json.loads(warnings[0])["msg"]
+    assert all(str(status) not in line["msg"] for line in h.backend.shipped_lines())
+
+
+@pytest.mark.parametrize("status", [401, 403, 404])
+def test_stops_shipping_on_auth_or_missing_task(make_harness, capsys, status: int) -> None:
+    h = make_harness([_status(status)])
+    h.logger.info("first")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is False
+    assert h.shipper.stopped is True
+    h.logger.info("after stop")
+    assert h.shipper.flush(0.1) is False
+
+    assert len(h.backend.bodies) == 1
+    stdout = capsys.readouterr().out
+    assert stdout.count("log shipping stopped") == 1
+
+
+def test_429_retry_after_is_honoured(make_harness) -> None:
+    h = make_harness([_status(429, {"Retry-After": "5"}), _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [5]
+
+
+def test_retry_after_is_capped_at_30_seconds(make_harness) -> None:
+    h = make_harness([_status(503, {"Retry-After": "3600"}), _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [30]
+
+
+def test_unparseable_retry_after_falls_back_to_backoff(make_harness) -> None:
+    h = make_harness([_status(503, {"Retry-After": "soon"}), _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [1]
+
+
+def test_splits_at_max_batch_bytes(make_harness) -> None:
+    h = make_harness()
+    for i in range(5):
+        h.logger.info("%d %s", i, "x" * 60_000)
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+
+    assert [len(b["lines"]) for b in h.backend.bodies] == [4, 1]
+    assert [b["seq_start"] for b in h.backend.bodies] == [0, 4]
+    assert all(sum(len(line.encode()) for line in b["lines"]) <= MAX_BATCH_BYTES for b in h.backend.bodies)
+
+
+def test_partial_ack_resends_only_the_rest(make_harness) -> None:
+    h = make_harness([_accept_through(1), _ack])
+    for i in range(5):
+        h.logger.info("record %d", i)
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+
+    first, second = h.backend.bodies
+    assert first["seq_start"] == 0 and len(first["lines"]) == 5
+    assert second["seq_start"] == 2
+    assert [json.loads(line)["msg"] for line in second["lines"]] == ["record 2", "record 3", "record 4"]
+    assert first["instance"] == second["instance"]
+    assert h.sleeps == []
+
+
+def test_ships_after_the_flush_interval_without_a_flush_call(make_harness) -> None:
+    clock = _Clock()
+    h = make_harness(clock=clock)
+    h.shipper.start()
+    h.logger.info("a")
+    time.sleep(0.05)
+    assert h.backend.bodies == []
+
+    clock.now = 1.0
+    h.logger.info("b")
+
+    assert _wait_for(lambda: len(h.backend.bodies) == 1)
+    assert [line["msg"] for line in h.backend.shipped_lines()] == ["a", "b"]
+
+
+def test_frozen_clock_cannot_hang_flush(make_harness) -> None:
+    h = make_harness([_connect_error] * 50, clock=_Clock(), real_sleep=True)
+    h.logger.info("never delivered")
+    h.shipper.start()
+
+    started = time.monotonic()
+    assert h.shipper.flush(0.2) is False
+    assert time.monotonic() - started < 1
+
+
+def test_close_during_a_backoff_returns_within_its_timeout(make_harness) -> None:
+    h = make_harness([_connect_error] * 50, real_sleep=True)
+    h.logger.info("never delivered")
+    h.shipper.start()
+    assert _wait_for(lambda: len(h.backend.bodies) >= 1)
+
+    started = time.monotonic()
+    h.shipper.close(0.3)
+
+    assert time.monotonic() - started < 1
+    assert h.shipper._thread is not None
+    assert _wait_for(lambda: not h.shipper._thread.is_alive(), timeout=0.5)
+
+
+def test_oversized_line_is_truncated_to_valid_json(make_harness) -> None:
+    h = make_harness()
+    try:
+        raise ValueError("y" * 100_000)
+    except ValueError:
+        h.logger.exception("z" * 100_000)
+    h.logger.info("small")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+
+    raw = h.backend.bodies[0]["lines"][0]
+    assert len(raw.encode("utf-8")) <= MAX_LINE_BYTES
+    line = json.loads(raw)
+    assert line["fields"]["truncated"] is True
+    assert line["msg"].startswith("zzz")
+    assert set(line) == set(h.backend.shipped_lines()[1])
+    assert "truncated" not in h.backend.shipped_lines()[1]["fields"]
