@@ -373,9 +373,9 @@ def test_custom_filename_different_ext_stripped_and_resolved_ext_appended() -> N
 
 
 def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
-    """{season}/{disc} read jobs.season / jobs.disc_number (zero-padded)
-    and only fall back to the legacy metadata keys; the two can no longer
-    disagree silently once resolve lifts the keys."""
+    """{season}/{disc} read jobs.season / jobs.disc_number (zero-padded);
+    only season falls back to the metadata key, so a stale value there
+    cannot override the job column."""
     job = Job(
         id="job_tv2",
         drive_id="drv_x",
@@ -419,7 +419,7 @@ def test_disc_token_ignores_a_top_level_disc_key() -> None:
     assert _build_track_ctx(job, track, _tv_preset())["disc"] == ""
 
 
-def test_artist_and_album_tokens_ignore_top_level_keys() -> None:
+def test_artist_and_album_tokens_ignore_top_level_artist_album() -> None:
     job = _tv_job()
     job.metadata_json = {"artist": "Bjork", "album": "Homogenic"}
     ctx = _build_track_ctx(job, _tv_track(1), _tv_preset())

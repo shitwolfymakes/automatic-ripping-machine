@@ -21,7 +21,6 @@ def metadata_with_identity(
     reaches the top level, so re-identifying with a different provider can
     no longer leave contradictory keys behind.
     """
-    payload = result.raw or {}
     provider = result.provider or "unknown"
     identity = JobIdentity(
         provider=provider,
@@ -31,7 +30,7 @@ def metadata_with_identity(
     )
     md = dict(metadata_json or {})
     md["identity"] = identity.model_dump(mode="json", exclude_none=True)
-    md["provider_raw"] = {**(md.get("provider_raw") or {}), provider: payload}
+    md["provider_raw"] = {**(md.get("provider_raw") or {}), provider: result.raw}
     if result.music is not None:
         md["music"] = result.music.model_dump(mode="json", exclude_none=True)
     return md
