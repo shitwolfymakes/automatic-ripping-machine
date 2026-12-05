@@ -309,14 +309,16 @@ async def test_a_folder_the_transcoder_cannot_write_is_reported_plainly_and_keep
     assert hub.events[0][1] == "gpu.probed"
 
 
-async def test_a_raw_folder_the_transcoder_cannot_read_uses_the_read_wording() -> None:
-    stderr = b"FATAL: /raw is not readable by arm (read-only mount) (PUID:PGID=1000:1000); dir owner is 1001:1001.\n"
+async def test_a_staging_folder_the_transcoder_cannot_read_uses_the_read_wording() -> None:
+    stderr = (
+        b"FATAL: /staging is not readable by arm (read-only mount) (PUID:PGID=1000:1000); dir owner is 1001:1001.\n"
+    )
     runner, db, *_ = _build([_gpu(encoder_kinds=["h264"])], _Container(status=1, stderr=stderr))
     await runner.probe_gpu("gpu_1")
     row = db.rows["gpus"][0]
     assert row.encoder_kinds == ["h264"]
     assert row.probe_error is not None
-    assert "cannot read its raw rips folder /srv/arm/raw on this machine" in row.probe_error
+    assert "cannot read its staging folder /srv/arm/raw/.staging on this machine" in row.probe_error
 
 
 async def test_exit_3_reports_the_test_clip_failure_with_stderr() -> None:
@@ -642,7 +644,7 @@ async def test_spawn_kwargs_for_a_qsv_row() -> None:
     # The task's own folders, by their host paths, so the entrypoint checks
     # them under the transcoder's identity before the probe runs.
     assert kw["volumes"] == {
-        "/srv/arm/raw": {"bind": "/raw", "mode": "ro"},
+        "/srv/arm/raw/.staging": {"bind": "/staging", "mode": "ro"},
         "/mnt/nas/media": {"bind": "/media", "mode": "rw"},
         "/srv/arm/logs": {"bind": "/logs", "mode": "rw"},
         "/srv/arm/certs/arm-ca.crt": {"bind": "/etc/ssl/arm/arm-ca.crt", "mode": "ro"},
