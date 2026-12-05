@@ -12,7 +12,7 @@ from arm_common.schemas import MusicTags, TranscodePresetView
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_transcode.heartbeat import ProgressState
 from arm_transcode.main import _MAX_ERROR_CHARS, _clip_error
-from arm_transcode.stop import EncodeStopped
+from arm_transcode.stop import EncodeStopped, StopRequest
 
 
 def test_clip_error_passes_short_messages_through() -> None:
@@ -602,20 +602,26 @@ class _NoPump:
         return None
 
 
-def _registered():
+def _registered(preset: TranscodePresetView | None):
     from types import SimpleNamespace
 
     return SimpleNamespace(
         task=SimpleNamespace(output_path="Movies/film.mkv", source_track_id="trk1", session_application_id="sa1"),
         source_track=SimpleNamespace(job_id="job1", duration_seconds=10),
-        transcode_preset=None,
-        raw_input_path="/raw/in.mkv",
+        transcode_preset=preset,
+        source_path="/staging/in.mkv",
         media_root="/media",
         music_tags=None,
     )
 
 
-async def _encode_and_report_with_flush(monkeypatch, *, encoder_exc: BaseException | None) -> list[str]:
+async def _encode_and_report_with_flush(
+    monkeypatch,
+    *,
+    encoder_exc: BaseException | None,
+    preset: TranscodePresetView | None = None,
+    stop: StopRequest | None = None,
+) -> list[str]:
     from arm_transcode import main as m
 
     calls: list[str] = []
@@ -634,8 +640,8 @@ async def _encode_and_report_with_flush(monkeypatch, *, encoder_exc: BaseExcepti
         api=_RecordingApi(calls),  # type: ignore[arg-type]
         ws=object(),  # type: ignore[arg-type]
         task_id="t1",
-        registered=_registered(),  # type: ignore[arg-type]
-        cancel_event=asyncio.Event(),
+        registered=_registered(preset or _handbrake_preset(preset_ref="Fast 1080p30")),  # type: ignore[arg-type]
+        stop=stop or StopRequest(),
         flush_logs=flush_logs,
     )
     return calls
@@ -651,10 +657,23 @@ async def test_logs_are_flushed_before_fail(monkeypatch) -> None:
 
 
 async def test_logs_are_flushed_before_a_cancel_is_reported(monkeypatch) -> None:
-    from arm_transcode import main as m
-
-    calls = await _encode_and_report_with_flush(monkeypatch, encoder_exc=m.CancelRequested())
+    calls = await _encode_and_report_with_flush(monkeypatch, encoder_exc=EncodeStopped("encode stopped on request"))
     assert calls == ["flush_logs", "fail"]
+
+
+async def test_logs_are_flushed_before_a_passthrough_task_is_refused(monkeypatch) -> None:
+    passthrough = _handbrake_preset(preset_ref=None).model_copy(update={"tool": TranscodeTool.NONE})
+    calls = await _encode_and_report_with_flush(monkeypatch, encoder_exc=None, preset=passthrough)
+    assert calls == ["flush_logs", "fail"]
+
+
+async def test_a_lost_claim_reports_nothing_and_needs_no_flush(monkeypatch) -> None:
+    stop = StopRequest()
+    stop.lose_claim()
+    calls = await _encode_and_report_with_flush(
+        monkeypatch, encoder_exc=EncodeStopped("encode stopped on request"), stop=stop
+    )
+    assert calls == []
 
 
 class _ShippedRecords(logging.Handler):

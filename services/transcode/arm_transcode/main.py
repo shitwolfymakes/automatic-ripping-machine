@@ -469,6 +469,7 @@ async def _encode_and_report(
         return 1
     preset = registered.transcode_preset
     if preset is None or preset.tool == TranscodeTool.NONE:
+        await flush_logs()
         await api.fail(task_id, last_error=_PASSTHROUGH_IN_BACKEND)
         return 1
     tool = preset.tool
