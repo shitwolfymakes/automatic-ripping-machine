@@ -81,8 +81,8 @@ def test_render_gid_is_dropped_for_other_vendors(vendor: GpuVendor | None) -> No
 
 @pytest.mark.parametrize(("puid", "pgid"), [("1000", "1000"), ("1001", "1001"), ("1001", "100")])
 def test_transcoder_and_ripper_drop_to_the_same_identity(puid: str, pgid: str) -> None:
-    # Contract: every container the backend spawns on the local daemon writes
-    # the shared raw/media dirs, so all of them run as one uid:gid unless
+    # Contract: every container the backend spawns on the local daemon shares
+    # the raw/media dirs, so all of them run as one uid:gid unless
     # ARM_TRANSCODE_PUID/PGID deliberately say otherwise.
     settings = _settings(PUID=puid, PGID=pgid, ARM_RIPPER_IMAGE="arm-ripper:test")
     ripper_env = ripper_container_spec(settings, _drive())["environment"]
