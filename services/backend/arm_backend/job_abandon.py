@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.session_drain import cancel_parked_applications
 from arm_common import Job, JobStatus
 
@@ -17,7 +18,7 @@ if TYPE_CHECKING:
     from arm_backend.ws import WSHub
 
 
-async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False) -> None:
+async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool | None = None) -> bool:
     """Move a non-terminal job to `abandoned` and tell the ripper to clean up.
 
     Two cases the ripper handles via the `job.abandoned` WS command:
@@ -27,11 +28,13 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
         WS handler cancels the asyncio task, which kills the makemkvcon
         subprocess so file handles release on `/raw/<id>/`.
 
-    `delete_raw` is plumbed in the WS payload because only the ripper has
-    `/raw` mounted; doing the rmtree here would silently no-op. Even when
-    there's no active task, the ripper still runs the rmtree against any
-    orphaned partial-rip directory.
+    `delete_raw` is plumbed in the WS payload because the ripper must stop
+    makemkvcon before the rmtree. Left as None, the `remove_raw_on_abandon`
+    setting decides. Even when there's no active task, the ripper still runs
+    the rmtree against any orphaned partial-rip directory. Returns the
+    resolved `delete_raw`.
     """
+    delete_raw = await resolve_delete_raw(db, delete_raw, "remove_raw_on_abandon")
     job.status = JobStatus.ABANDONED
     db.add(job)
     # A parked application would otherwise promise "applies when the rip
@@ -63,3 +66,4 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
         job_id=job.id,
         session=db,
     )
+    return delete_raw

@@ -11,7 +11,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, UserRole
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, UserRole
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
 
 
@@ -83,7 +83,8 @@ class ConfigView(BaseModel):
     on_previously_ripped: PreviouslyRippedAction
     miss_media_type: MissMediaType
     miss_titles_kept: MissTitlesKept
-    default_retention_policy: RetentionPolicy
+    remove_raw_on_abandon: bool
+    remove_raw_on_delete: bool
     notification_apprise_urls: list[str]
     notifications_enabled: bool
     movie_sources: list[str]
@@ -132,6 +133,8 @@ class ConfigUpdateRequest(BaseModel):
     on_previously_ripped: PreviouslyRippedAction | None = None
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None
+    remove_raw_on_abandon: bool | None = None
+    remove_raw_on_delete: bool | None = None
     notifications_enabled: bool | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None

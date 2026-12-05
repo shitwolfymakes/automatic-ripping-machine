@@ -86,9 +86,9 @@ export function abandonJob(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
 }
 
-export function deleteJob(id: string, deleteRaw = false): Promise<void> {
-	const qs = deleteRaw ? '?delete_raw=true' : '';
-	return apiFetch<void>(`/api/jobs/${id}${qs}`, { method: 'DELETE' });
+// Raw files follow the remove_raw_on_delete setting; library files are never removed.
+export function deleteJob(id: string): Promise<void> {
+	return apiFetch<void>(`/api/jobs/${id}`, { method: 'DELETE' });
 }
 
 export function bulkDeleteJobs(params: { job_ids?: string[]; status?: string }): Promise<BulkDeleteJobsResponse> {

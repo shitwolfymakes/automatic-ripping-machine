@@ -110,7 +110,12 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 			blurb: 'Key material MakeMKV needs for protected discs, refreshed in the background.',
 			keys: ['community_keydb_enabled', 'makemkv_sdf_enabled']
 		},
-		{ title: 'ISO Ripping', keys: ['max_parallel_iso_rips'] }
+		{ title: 'ISO Ripping', keys: ['max_parallel_iso_rips'] },
+		{
+			title: 'Raw files',
+			blurb: 'The files MakeMKV writes before they are transcoded or moved into your library.',
+			keys: ['remove_raw_on_abandon', 'remove_raw_on_delete']
+		}
 	],
 	Transcoding: [
 		{ title: 'Transcoding', keys: ['transcode_enabled', 'transcode_capable'], hidden: ['transcode_capable'] },

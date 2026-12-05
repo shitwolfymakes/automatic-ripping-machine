@@ -1,11 +1,10 @@
-"""Settings audit: default_retention_policy + notification_apprise_urls
-are hidden from the editable surface (registry + ConfigUpdateRequest) but stay
-readable in ConfigView for back-compat."""
+"""Settings audit: notification_apprise_urls is hidden from the editable
+surface (registry + ConfigUpdateRequest) but stays readable in ConfigView."""
 
 from arm_common.config_metadata import CONFIG_FIELD_META
 from arm_common.schemas import ConfigUpdateRequest, ConfigView
 
-_HIDDEN = {"default_retention_policy", "notification_apprise_urls"}
+_HIDDEN = {"notification_apprise_urls"}
 
 
 def test_hidden_fields_absent_from_registry():
