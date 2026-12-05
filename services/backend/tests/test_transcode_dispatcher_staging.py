@@ -344,11 +344,12 @@ async def test_a_failed_passthrough_keeps_the_staged_copy(tmp_path: Path, monkey
         ({"ARM_HOST_RAW_PATH": "", "ARM_HOST_STAGING_PATH": "/host/stage"}, True),
         ({"ARM_HOST_RAW_PATH": ""}, False),
         ({"ARM_HOST_MEDIA_PATH": ""}, False),
-        ({"ARM_HOST_LOGS_PATH": ""}, False),
+        # Transcoders ship their logs over REST, so the logs path is not needed.
+        ({"ARM_HOST_LOGS_PATH": ""}, True),
         ({"ARM_HOST_CERTS_PATH": ""}, False),
     ],
 )
-def test_host_paths_need_media_logs_certs_and_raw_or_staging(overrides: dict[str, str], expected: bool) -> None:
+def test_host_paths_need_media_certs_and_raw_or_staging(overrides: dict[str, str], expected: bool) -> None:
     disp = TranscodeDispatcher(_settings(**overrides), MagicMock(), MagicMock(), WSHub())
     assert disp.host_paths_set() is expected
 

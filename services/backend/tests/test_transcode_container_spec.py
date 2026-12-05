@@ -106,7 +106,7 @@ def test_task_volumes_do_not_mount_logs(remote: dict[str, str]) -> None:
     pairs = task_volume_pairs(_settings(**remote))
     assert "/logs" not in {bind for _host, bind, _mode in pairs}
     assert pairs == [
-        ("/host/raw", "/raw", "ro"),
+        ("/host/raw/.staging", "/staging", "ro"),
         ("/host/media", "/media", "rw"),
         ("/host/certs/arm-ca.crt", "/etc/ssl/arm/arm-ca.crt", "ro"),
     ]

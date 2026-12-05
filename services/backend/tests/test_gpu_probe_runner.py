@@ -713,7 +713,7 @@ async def test_the_probe_still_mounts_folders_without_a_logs_path() -> None:
     # unset must not strip the probe of the folders it checks.
     runner, *_ = _build([_gpu()], ARM_HOST_LOGS_PATH="")
     kw = runner._run_kwargs(_gpu(), "arm-transcode:latest")
-    assert {mount["bind"] for mount in kw["volumes"].values()} == {"/raw", "/media", "/etc/ssl/arm/arm-ca.crt"}
+    assert {mount["bind"] for mount in kw["volumes"].values()} == {"/staging", "/media", "/etc/ssl/arm/arm-ca.crt"}
 
 
 async def test_spawn_kwargs_for_an_nvenc_row() -> None:
