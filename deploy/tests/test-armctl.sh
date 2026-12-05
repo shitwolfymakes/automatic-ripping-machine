@@ -1258,7 +1258,7 @@ access_case() {  # access_case <answer> <rc> -> verify_offload_access's result
     ( fake_remote() { printf '%s' "$1" > "${TMPROOT}/access.cmd"; printf '%s\n' "$ACCESS_ANSWER"; return "$ACCESS_RC"; }
       REMOTE_RUN=(fake_remote); ACCESS_ANSWER="$1"; ACCESS_RC="$2"
       verify_offload_access "arm-transcode:v3.9.9" "1001:1000" \
-          "/nfs/My Passport/staging" "/nfs/media" "/nfs/logs" )
+          "/nfs/My Passport/staging" "/nfs/media" )
 }
 check "offload access: a probe that can read and write passes" "PASS" "$(access_case PASS 0)"
 cmd="$(cat "${TMPROOT}/access.cmd")"
@@ -1266,7 +1266,7 @@ has "offload access: runs as the transcoder's uid:gid" "--user 1001:1000" "$cmd"
 has "offload access: no network for the probe" "--network none" "$cmd"
 has "offload access: staging is mounted read-only, quoted for the remote shell" '/nfs/My\ Passport/staging:/staging:ro' "$cmd"
 has "offload access: media is mounted read-write" "/nfs/media:/media " "$cmd"
-has "offload access: logs is mounted read-write" "/nfs/logs:/logs " "$cmd"
+lacks "offload access: logs is not mounted (transcoders ship logs over REST)" ":/logs" "$cmd"
 has "offload access: uses the transcode image" "arm-transcode:v3.9.9" "$cmd"
 check "offload access: names what the uid:gid cannot do" "FAIL read:staging write:media" "$(access_case 'FAIL read:staging write:media' 0)"
 check "offload access: a probe that cannot run is FAIL_RUN" "FAIL_RUN" "$(access_case 'Unable to find image' 125)"

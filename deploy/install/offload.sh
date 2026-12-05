@@ -161,28 +161,29 @@ verify_paths() {  # <p...> — report every missing path
     (( ${#missing[@]} == 0 )) && printf 'PASS' || printf 'FAIL %s' "${missing[*]}"
 }
 
-# verify_offload_paths <staging> <media> <logs>: the remote reads staging and
-# writes media and logs; it never sees raw. An empty staging path is an error.
+# verify_offload_paths <staging> <media>: the remote reads staging and writes
+# media; it never sees raw or logs (transcoders ship their logs over REST). An
+# empty staging path is an error.
 verify_offload_paths() {
     if [[ -z "$1" ]]; then printf 'FAIL_UNSET'; return 0; fi
     verify_paths "$@"
 }
 
-# verify_offload_access <image> <uid:gid> <staging> <media> <logs>: runs a
-# throwaway container from the transcode image on the remote daemon as the
-# transcoder's uid:gid, with staging read-only and media and logs read-write
-# as a real transcoder mounts them. It lists staging and creates and removes a
-# probe file in media and logs. PASS, or FAIL and what that uid:gid cannot do.
+# verify_offload_access <image> <uid:gid> <staging> <media>: runs a throwaway
+# container from the transcode image on the remote daemon as the transcoder's
+# uid:gid, with staging read-only and media read-write as a real transcoder
+# mounts them. It lists staging and creates and removes a probe file in media.
+# PASS, or FAIL and what that uid:gid cannot do.
 verify_offload_access() {
-    local image="$1" ugid="$2" staging="$3" media="$4" logs="$5"
+    local image="$1" ugid="$2" staging="$3" media="$4"
     # The probe runs inside the container, so its $ and quotes stay literal here.
     # It is one line: printf %q writes a newline as bash-only $'\n', which a
     # remote login shell such as dash cannot parse.
     # shellcheck disable=SC2016
-    local probe='f=""; p=".arm-access-probe.$$"; ls /staging >/dev/null 2>&1 || f="$f read:staging"; for d in media logs; do { touch "/$d/$p" && rm -f "/$d/$p"; } 2>/dev/null || f="$f write:$d"; done; if [ -z "$f" ]; then echo PASS; else echo "FAIL$f"; fi'
+    local probe='f=""; p=".arm-access-probe.$$"; ls /staging >/dev/null 2>&1 || f="$f read:staging"; for d in media; do { touch "/$d/$p" && rm -f "/$d/$p"; } 2>/dev/null || f="$f write:$d"; done; if [ -z "$f" ]; then echo PASS; else echo "FAIL$f"; fi'
     local cmd
     cmd="$(printf '%q ' docker run --rm --network none --user "$ugid" --entrypoint sh \
-        -v "${staging}:/staging:ro" -v "${media}:/media" -v "${logs}:/logs" \
+        -v "${staging}:/staging:ro" -v "${media}:/media" \
         "$image" -c "$probe")"
     local out
     out="$("${REMOTE_RUN[@]}" "$cmd" 2>/dev/null | tail -n1)" || true
@@ -237,9 +238,9 @@ offload_completion_report() {
     local envf="${OFFLOAD_ENV_FILE:-${ENV_FILE}}"
     local caf="${OFFLOAD_CA_FILE:-${ARM_CERTS_DIR}/arm-ca.crt}"
     eget() { sed -nE "s/^$1=(.+)\$/\\1/p" "$envf" | head -n1; }
-    local endpoint url staging_p media_p logs_p certs_p image_ref gpus_raw
+    local endpoint url staging_p media_p certs_p image_ref gpus_raw
     endpoint="$(eget ARM_TRANSCODE_DOCKER_HOST)"; url="$(eget ARM_TRANSCODE_BACKEND_URL)"
-    staging_p="$(eget ARM_HOST_STAGING_PATH)"; media_p="$(eget ARM_HOST_MEDIA_PATH)"; logs_p="$(eget ARM_HOST_LOGS_PATH)"
+    staging_p="$(eget ARM_HOST_STAGING_PATH)"; media_p="$(eget ARM_HOST_MEDIA_PATH)"
     certs_p="$(eget ARM_HOST_CERTS_PATH)"
     gpus_raw="$(eget ARM_GPUS)"
     image_ref="${OFFLOAD_IMAGE_REF:-$(offload_image_ref "$envf")}"
@@ -268,17 +269,17 @@ offload_completion_report() {
             PASS) _report_row "transcode image" "PASS  (${image_ref})"; image_ok=1 ;;
             *) _report_row "transcode image" "FAIL — not on remote daemon"; failed_steps+=(image) ;; esac
     fi
-    v="$(verify_offload_paths "$staging_p" "$media_p" "$logs_p")"
-    case "$v" in PASS) _report_row "data paths" "PASS  (staging, media, logs)"; paths_ok=1 ;;
+    v="$(verify_offload_paths "$staging_p" "$media_p")"
+    case "$v" in PASS) _report_row "data paths" "PASS  (staging, media)"; paths_ok=1 ;;
                  FAIL_UNSET) _report_row "data paths" "FAIL — ARM_HOST_STAGING_PATH is not set" ;;
                  *) _report_row "data paths" "FAIL — missing: ${v#FAIL }" ;; esac
     # Folder access as the transcoder's uid:gid needs the image and the folders.
     local ugid
     ugid="$(eget ARM_TRANSCODE_PUID):$(eget ARM_TRANSCODE_PGID)"
     if (( image_ok && paths_ok )) && [[ "$ugid" != *::* && "$ugid" != :* && "$ugid" != *: ]]; then
-        v="$(verify_offload_access "$image_ref" "$ugid" "$staging_p" "$media_p" "$logs_p")"
+        v="$(verify_offload_access "$image_ref" "$ugid" "$staging_p" "$media_p")"
         case "$v" in
-            PASS) _report_row "data path access" "PASS  (${ugid} reads staging, writes media and logs)" ;;
+            PASS) _report_row "data path access" "PASS  (${ugid} reads staging, writes media)" ;;
             FAIL_RUN) _report_row "data path access" "FAIL — could not run a probe container on the remote" ;;
             *) _report_row "data path access" "FAIL — ${ugid} cannot ${v#FAIL }" ;; esac
     else
