@@ -1,4 +1,4 @@
-"""Shared FastAPI dependencies that hand a router the app's WS hub and stage runner."""
+"""Shared FastAPI dependencies that hand a router the app's WS hub, stage runner and other app-state services."""
 
 from __future__ import annotations
 
@@ -7,12 +7,18 @@ from fastapi import HTTPException, Request, status
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.ripper_manager import RipperManager
+from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.ws import WSHub
 
 
 def get_hub(request: Request) -> WSHub:
     hub: WSHub = request.app.state.ws_hub
     return hub
+
+
+def get_log_cursor(request: Request) -> IngestCursor:
+    cursor: IngestCursor = request.app.state.transcode_log_cursor
+    return cursor
 
 
 def get_stage_runner(request: Request) -> EpisodeStageRunner | None:
