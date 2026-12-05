@@ -262,11 +262,11 @@ def _first_medium_format(media: Any) -> str | None:
     return None
 
 
-def _music_release(
-    release: dict[str, Any], *, track_count: int | None, disc_count: int | None, catalog_number: Any
-) -> MusicRelease:
+def _music_release(release: dict[str, Any], *, track_count: Any, disc_count: Any, catalog_number: Any) -> MusicRelease:
     """The typed release facts of a MusicBrainz release dict. A value of the
-    wrong type (a dict `status`, a string count) becomes None, never an error."""
+    wrong type (a dict `status`, a string count) becomes None, never an error.
+    Callers pass the raw provider values for `track_count`, `disc_count` and
+    `catalog_number`; each is type-checked here."""
     group = release.get("release-group")
     return MusicRelease(
         release_type=_str_or_none(group.get("primary-type")) if isinstance(group, dict) else None,
@@ -295,9 +295,7 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
         payload=payload,
         external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
         provider_ref=first_str(rel.get("id")),
-        release=_music_release(
-            rel, track_count=_int_or_none(rel.get("track-count")), disc_count=None, catalog_number=None
-        ),
+        release=_music_release(rel, track_count=rel.get("track-count"), disc_count=None, catalog_number=None),
     )
 
 

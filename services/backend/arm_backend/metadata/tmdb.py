@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 from urllib.parse import quote
 
 from arm_backend.config import settings
@@ -11,6 +11,11 @@ from arm_common.schemas import ExternalIds
 
 def _base_url() -> str:
     return settings.ARM_TMDB_BASE_URL
+
+
+class _TypedFields(NamedTuple):
+    external_ids: ExternalIds
+    provider_ref: str | None
 
 
 class TMDBClient:
@@ -48,24 +53,27 @@ class TMDBClient:
         if not title_val:
             return None
         year_val = year_from(release)
-        result = MetadataResult(title=title_val, year=year_val, kind=kind, payload=top)
-        TMDBClient._typed_fields(result, kind, top.get("external_ids"))
-        return result
+        typed = TMDBClient._typed_fields(top, kind, top.get("external_ids"))
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            payload=top,
+            external_ids=typed.external_ids,
+            provider_ref=typed.provider_ref,
+        )
 
     @staticmethod
-    def _typed_fields(result: MetadataResult, kind: Literal["movie", "tv"], external: Any) -> None:
-        """Set a TMDb record's typed ids: its own id (and whether that names a
+    def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> _TypedFields:
+        """The typed ids of a TMDb record: its own id (and whether that names a
         movie or a show) plus the IMDb and TVDB ids of its `external_ids` body,
         and `provider_ref`. Called after every step that replaces the payload's
         id inputs."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
-        tmdb = first_str(result.payload.get("id"))
-        result.provider_ref = tmdb
-        result.external_ids = ExternalIds(
-            tmdb=tmdb,
-            tmdb_kind=kind if tmdb else None,
-            imdb=ids.get("imdb_id"),
-            tvdb=ids.get("tvdb_id"),
+        tmdb = first_str(payload.get("id"))
+        return _TypedFields(
+            ExternalIds(tmdb=tmdb, tmdb_kind=kind if tmdb else None, imdb=ids.get("imdb_id"), tvdb=ids.get("tvdb_id")),
+            tmdb,
         )
 
     async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
@@ -147,7 +155,9 @@ class TMDBClient:
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
         result.payload.update(detail)
-        TMDBClient._typed_fields(result, kind, detail.get("external_ids"))
+        typed = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
+        result.external_ids = typed.external_ids
+        result.provider_ref = typed.provider_ref
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""
