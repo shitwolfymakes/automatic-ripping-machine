@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import ssl
+import sys
+import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -85,6 +87,24 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
     monkeypatch.setenv("HOSTNAME", "host1")
 
     monkeypatch.setattr(m, "configure_service_logging", lambda *a, **k: None)
+    # run() wraps both crash hooks and adds the shipper's handler to the root logger; undo both after the test.
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+
+    class FakeShipper:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.handler = logging.NullHandler()
+
+        def start(self) -> None:
+            return None
+
+        def flush(self, timeout: float) -> bool:
+            return True
+
+        def close(self, timeout: float) -> None:
+            return None
 
     class FakeApi:
         def __init__(self, **kwargs: Any) -> None:
@@ -165,6 +185,7 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         return hs.size
 
     monkeypatch.setattr(m, "BackendClient", FakeApi)
+    monkeypatch.setattr(m, "LogShipper", FakeShipper)
     monkeypatch.setattr(m, "WSClient", FakeWS)
     monkeypatch.setattr(m, "HeartbeatPump", FakePump)
     monkeypatch.setattr(m, "with_log_context", fake_log_context)

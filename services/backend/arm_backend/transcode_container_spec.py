@@ -118,8 +118,9 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
         "ARM_BACKEND_URL": backend_url,
         "ARM_SERVICE_TOKEN": settings.ARM_SERVICE_TOKEN,
         "ARM_LOG_LEVEL": settings.ARM_LOG_LEVEL,
-        # Per-task log filename so parallel transcoders don't
-        # clobber a shared `/logs/arm-transcode.log` rotation.
+        # Per-task service name: the transcoder ships its records to the
+        # backend, which appends them to `arm-transcode-<id[-12:]>.log`
+        # under its LOG_DIR.
         "ARM_SERVICE_NAME": f"arm-transcode-{task.id[-12:]}",
     }
 
