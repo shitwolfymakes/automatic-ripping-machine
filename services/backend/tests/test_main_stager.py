@@ -57,7 +57,8 @@ async def test_the_stager_starts_when_the_host_paths_are_set(monkeypatch: pytest
         assert services._app.state.stager is services._stager
         assert stager._active_stager is services._stager
         assert services._stager.args[0] is main_mod.settings
-        assert services._stager.args[2] is main_mod.SessionLocal
+        # Its own pool, not the request pool, so a drained request pool can't block its commits.
+        assert services._stager.args[2] is main_mod.StagerSessionLocal
     finally:
         services._stager_task.cancel()
 
