@@ -80,6 +80,40 @@ describe('fetchJobLog', () => {
 		expect(mockFetch).toHaveBeenCalledWith('/api/logs/job_x?limit=500', expect.any(Object));
 	});
 
+	it('shares a request still in flight for the same job and limit instead of sending another', async () => {
+		let resolve!: (r: ReturnType<typeof textResponse>) => void;
+		mockFetch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+		const first = fetchJobLog('job_x', 200);
+		const second = fetchJobLog('job_x', 200);
+		expect(mockFetch).toHaveBeenCalledTimes(1);
+		resolve(textResponse(line({ msg: 'shared' })));
+		expect(await first).toEqual([full({ msg: 'shared' })]);
+		expect(await second).toEqual([full({ msg: 'shared' })]);
+	});
+
+	it('sends a fresh request once the previous one has settled', async () => {
+		mockFetch.mockResolvedValue(textResponse(''));
+		await fetchJobLog('job_x', 200);
+		await fetchJobLog('job_x', 200);
+		expect(mockFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('sends a fresh request after a failed one', async () => {
+		mockFetch.mockResolvedValueOnce(textResponse('', false, 503));
+		await expect(fetchJobLog('job_x', 200)).rejects.toThrow('503');
+		mockFetch.mockResolvedValueOnce(textResponse(''));
+		await fetchJobLog('job_x', 200);
+		expect(mockFetch).toHaveBeenCalledTimes(2);
+	});
+
+	it('does not share a request across different limits', async () => {
+		mockFetch.mockReturnValue(new Promise(() => {}));
+		// Never settles: a job id of its own keeps it out of the other tests.
+		void fetchJobLog('job_limits', 200);
+		void fetchJobLog('job_limits', 500);
+		expect(mockFetch).toHaveBeenCalledTimes(2);
+	});
+
 	it('skips blank and unparseable lines (defensive)', async () => {
 		const ndjson = `${line({ msg: 'ok' })}\n\n{not json\n   \n`;
 		mockFetch.mockResolvedValue(textResponse(ndjson));
