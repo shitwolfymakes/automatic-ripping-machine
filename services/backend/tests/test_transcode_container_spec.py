@@ -8,7 +8,7 @@ import pytest
 
 from arm_backend.config import Settings
 from arm_backend.ripper_container_spec import container_spec as ripper_container_spec
-from arm_backend.transcode_container_spec import container_identity_env
+from arm_backend.transcode_container_spec import container_identity_env, task_volume_pairs
 from arm_common import Drive, DriveKind, DriveLifecycle, DriveStatus
 from arm_common.enums import GpuVendor
 
@@ -81,10 +81,32 @@ def test_render_gid_is_dropped_for_other_vendors(vendor: GpuVendor | None) -> No
 
 @pytest.mark.parametrize(("puid", "pgid"), [("1000", "1000"), ("1001", "1001"), ("1001", "100")])
 def test_transcoder_and_ripper_drop_to_the_same_identity(puid: str, pgid: str) -> None:
-    # Contract: every container the backend spawns on the local daemon writes
-    # the shared raw/logs/media dirs, so all of them run as one uid:gid unless
+    # Contract: every container the backend spawns on the local daemon shares
+    # the raw/media dirs, so all of them run as one uid:gid unless
     # ARM_TRANSCODE_PUID/PGID deliberately say otherwise.
     settings = _settings(PUID=puid, PGID=pgid, ARM_RIPPER_IMAGE="arm-ripper:test")
     ripper_env = ripper_container_spec(settings, _drive())["environment"]
     transcode_env = container_identity_env(settings, None)
     assert (transcode_env["PUID"], transcode_env["PGID"]) == (ripper_env["PUID"], ripper_env["PGID"])
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        pytest.param({"ARM_TRANSCODE_DOCKER_HOST": ""}, id="local"),
+        pytest.param(
+            {"ARM_TRANSCODE_DOCKER_HOST": "ssh://u@h", "ARM_TRANSCODE_BACKEND_URL": "https://arm.lan:8443"},
+            id="remote",
+        ),
+    ],
+)
+def test_task_volumes_do_not_mount_logs(remote: dict[str, str]) -> None:
+    # A transcode task ships its log to the backend over REST, so neither a
+    # local nor a remote transcoder mounts /logs.
+    pairs = task_volume_pairs(_settings(**remote))
+    assert "/logs" not in {bind for _host, bind, _mode in pairs}
+    assert pairs == [
+        ("/host/raw", "/raw", "ro"),
+        ("/host/media", "/media", "rw"),
+        ("/host/certs/arm-ca.crt", "/etc/ssl/arm/arm-ca.crt", "ro"),
+    ]

@@ -1,9 +1,12 @@
 """Transcoder entry point — single-task, ephemeral.
 
 Run order:
-1. Load env (`TranscoderConfig`).
+1. Load env (`TranscoderConfig`); log to stdout and buffer every record
+   for the Backend (`LogShipper`), which appends it to the task's log file.
 2. Open the WS connection (subscribe `transcoder.commands.{task_id}` for cancel).
 3. POST /register, POST /claim. Refuse if claim returns anything other than IN_PROGRESS.
+   Log shipping starts once the claim succeeds (the Backend only takes
+   log batches from the claiming host).
 4. Pick the encoder by `transcode_preset.tool`:
    - HANDBRAKE → `handbrake.transcode_handbrake`
    - ABCDE → `ffmpeg_audio.transcode_audio`
@@ -14,6 +17,7 @@ Run order:
 6. PATCH /complete with size + duration metadata.
 7. On exception or cancel: PATCH /fail with the error string. A cancel
    ends the encoder process at once and leaves the partial output.
+   Buffered log records are flushed before either report.
 8. When a heartbeat says the claim is gone: stop the same way, reporting
    nothing (the Backend has already moved the task on and would refuse
    either report).
@@ -31,9 +35,11 @@ import os
 import ssl
 import sys
 import tempfile
-from collections.abc import AsyncIterator
+import threading
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import TracebackType
 
 from arm_common import configure_service_logging, with_log_context
 from arm_common.encoders import EncoderSpec
@@ -59,12 +65,18 @@ from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import materialise_for_encode, settings_of, write_preset_file
 from arm_transcode.heartbeat import HeartbeatPump, ProgressState
+from arm_transcode.log_shipper import LogShipper
 from arm_transcode.schema_file import dump_schema
 from arm_transcode.stop import EncodeStopped, StopRequest
 from arm_transcode.ws_client import EnvelopeHandler, WSClient
 
 
 logger = logging.getLogger("arm_transcode.main")
+
+# How long the outcome report waits for buffered log records to reach the
+# Backend, and how long the final close may take to deliver the rest.
+_REPORT_FLUSH_TIMEOUT_SECONDS = 10.0
+_SHIPPER_CLOSE_TIMEOUT_SECONDS = 5.0
 
 # Upper bound on the error string we PATCH to `transcode_tasks.last_error`.
 # `last_error` is an unbounded TEXT column, but a pathological multi-MB stderr
@@ -441,13 +453,18 @@ async def _encode_and_report(
     task_id: str,
     registered: RegisterTranscoderResponse,
     stop: StopRequest,
+    flush_logs: Callable[[], Awaitable[None]],
 ) -> int:
-    """Encode the registered task under a heartbeat, report the outcome to the Backend, and return the exit code."""
+    """Encode the registered task under a heartbeat, report the outcome to the Backend, and return the exit code.
+
+    `flush_logs` runs right before each report, so the task's log reaches
+    the Backend before the task turns terminal."""
     raw_input = Path(registered.source_path)
     try:
         final_output = safe_join(Path(registered.media_root), registered.task.output_path or "", allow_root=True)
     except ValueError as exc:
         logger.error("refusing output path: %s", exc)
+        await flush_logs()
         await api.fail(task_id, last_error=_clip_error(str(exc)))
         return 1
     preset = registered.transcode_preset
@@ -477,17 +494,20 @@ async def _encode_and_report(
     except EncodeStopped:
         if stop.claim_lost:
             return 0
-        await api.fail(task_id, last_error="cancelled by user")
         logger.info("task cancelled cleanly")
+        await flush_logs()
+        await api.fail(task_id, last_error="cancelled by user")
         return 0
     except Exception as exc:
         logger.exception("encoder failed: %s", exc)
+        await flush_logs()
         await api.fail(task_id, last_error=_clip_error(str(exc)))
         return 1
     else:
         if stop.claim_lost:
             # Lost as the encode finished: the output is in place, but the Backend refuses /complete.
             return 0
+        await flush_logs()
         await _report_complete(
             api=api,
             task_id=task_id,
@@ -499,8 +519,21 @@ async def _encode_and_report(
         return 0
 
 
-async def _run_task(*, cfg: TranscoderConfig, api: BackendClient, ssl_ctx: ssl.SSLContext) -> int:
-    """Open the WS session, register and claim the task, then encode it under its log context; return the exit code."""
+async def _run_task(
+    *,
+    cfg: TranscoderConfig,
+    api: BackendClient,
+    ssl_ctx: ssl.SSLContext,
+    start_log_shipping: Callable[[], None],
+    flush_logs: Callable[[], Awaitable[None]],
+) -> int:
+    """Open the WS session, register and claim the task, then encode it under its log context; return the exit code.
+
+    `start_log_shipping` runs right after the claim succeeds: the Backend
+    refuses a log batch from a host that has not claimed the task (403),
+    and that refusal stops shipping for good. Records logged before then
+    wait in the shipper's buffer.
+    """
     stop = StopRequest()
     async with WSClient(
         url=cfg.ws_url,
@@ -522,13 +555,53 @@ async def _run_task(*, cfg: TranscoderConfig, api: BackendClient, ssl_ctx: ssl.S
             session_application_id=registered.task.session_application_id,
         ):
             await api.claim(cfg.task_id)
+            start_log_shipping()
 
-            return await _encode_and_report(api=api, ws=ws, task_id=cfg.task_id, registered=registered, stop=stop)
+            return await _encode_and_report(
+                api=api, ws=ws, task_id=cfg.task_id, registered=registered, stop=stop, flush_logs=flush_logs
+            )
+
+
+def _install_crash_hooks() -> None:
+    """Log uncaught exceptions, in the main thread and in any other, at critical before the previous hook runs."""
+    previous_sys_hook = sys.excepthook
+    previous_thread_hook = threading.excepthook
+
+    def _sys_hook(exc_type: type[BaseException], exc_value: BaseException, exc_tb: TracebackType | None) -> None:
+        logger.critical("uncaught exception", exc_info=(exc_type, exc_value, exc_tb))
+        previous_sys_hook(exc_type, exc_value, exc_tb)
+
+    def _thread_hook(args: threading.ExceptHookArgs) -> None:
+        # The default hook ignores SystemExit in a thread; so does this one.
+        if not issubclass(args.exc_type, SystemExit):
+            name = args.thread.name if args.thread is not None else None
+            logger.critical("uncaught exception in thread %s", name, exc_info=args.exc_value)
+        previous_thread_hook(args)
+
+    sys.excepthook = _sys_hook
+    threading.excepthook = _thread_hook
+
+
+def _install_log_shipper(cfg: TranscoderConfig) -> LogShipper:
+    """Buffer every root-logger record for the Backend's task log file; the sender starts once the task is claimed."""
+    shipper = LogShipper(
+        base_url=cfg.backend_url,
+        service_token=cfg.service_token,
+        hostname=cfg.hostname,
+        task_id=cfg.task_id,
+        service_name=cfg.service_name,
+    )
+    logging.getLogger().addHandler(shipper.handler)
+    return shipper
 
 
 async def run() -> int:
     cfg = TranscoderConfig()
-    configure_service_logging(cfg.service_name, level=cfg.log_level)
+    # No /logs mount in a transcode container: stdout for `docker logs`,
+    # and the shipper carries every record to the Backend's log file.
+    configure_service_logging(cfg.service_name, log_dir=None, level=cfg.log_level)
+    shipper = _install_log_shipper(cfg)
+    _install_crash_hooks()
     logger.debug("transcoder starting task_id=%s host=%s", cfg.task_id, cfg.hostname)
 
     api = BackendClient(
@@ -539,10 +612,23 @@ async def run() -> int:
 
     ssl_ctx = _backend_ssl_context()
 
+    async def flush_logs() -> None:
+        await asyncio.to_thread(shipper.flush, _REPORT_FLUSH_TIMEOUT_SECONDS)
+
     try:
-        return await _run_task(cfg=cfg, api=api, ssl_ctx=ssl_ctx)
+        return await _run_task(
+            cfg=cfg, api=api, ssl_ctx=ssl_ctx, start_log_shipping=shipper.start, flush_logs=flush_logs
+        )
+    except BaseException:
+        # Logged here, while the shipper is still open, so the traceback
+        # reaches the Backend; sys.excepthook only runs after the close.
+        logger.critical("transcoder crashed", exc_info=True)
+        raise
     finally:
-        await api.close()
+        try:
+            await api.close()
+        finally:
+            await asyncio.to_thread(shipper.close, _SHIPPER_CLOSE_TIMEOUT_SECONDS)
 
 
 def main() -> int:

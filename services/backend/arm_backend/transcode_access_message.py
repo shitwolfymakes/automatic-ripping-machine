@@ -24,7 +24,7 @@ _FATAL = re.compile(
     r"\(PUID:PGID=(?P<run_as>\d+:\d+)\); dir owner is (?P<owner>\d+:\d+)"
 )
 
-_FOLDER_NAMES = {"/staging": "staging folder", "/media": "media folder", "/logs": "logs folder"}
+_FOLDER_NAMES = {"/staging": "staging folder", "/media": "media folder"}
 
 
 @dataclass(frozen=True)

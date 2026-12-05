@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 import ssl
+import sys
+import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -60,6 +62,8 @@ class Harness:
         self.lose_claim_during_encode = False
         self.cancel_during_encode = False
         self.register_exc: BaseException | None = None
+        self.claim_exc: BaseException | None = None
+        self.shipped: list[logging.LogRecord] = []
         self.cover: tuple[bytes, str] | None = None
         self.cover_exc: BaseException | None = None
         self.cover_seen: bytes | None = None
@@ -87,6 +91,28 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
     monkeypatch.setenv("HOSTNAME", "host1")
 
     monkeypatch.setattr(m, "configure_service_logging", lambda *a, **k: None)
+    # run() wraps both crash hooks and adds the shipper's handler to the root logger; undo both after the test.
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)
+    monkeypatch.setattr(threading, "excepthook", threading.excepthook)
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", list(root.handlers))
+
+    class ShippedRecords(logging.Handler):
+        def emit(self, record: logging.LogRecord) -> None:
+            hs.shipped.append(record)
+
+    class FakeShipper:
+        def __init__(self, **_kwargs: Any) -> None:
+            self.handler = ShippedRecords()
+
+        def start(self) -> None:
+            hs.calls.append(("shipper.start", None))
+
+        def flush(self, timeout: float) -> bool:
+            return True
+
+        def close(self, timeout: float) -> None:
+            return None
 
     class FakeApi:
         def __init__(self, **kwargs: Any) -> None:
@@ -108,6 +134,8 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         async def claim(self, *args: Any) -> None:
             hs.claim_inside = hs.inside
             hs.calls.append(("claim", args))
+            if hs.claim_exc is not None:
+                raise hs.claim_exc
 
         async def fail(self, *args: Any, **kwargs: Any) -> None:
             hs.calls.append(("fail", (args, kwargs)))
@@ -171,11 +199,41 @@ def h(monkeypatch: pytest.MonkeyPatch) -> Harness:
         return hs.size
 
     monkeypatch.setattr(m, "BackendClient", FakeApi)
+    monkeypatch.setattr(m, "LogShipper", FakeShipper)
     monkeypatch.setattr(m, "WSClient", FakeWS)
     monkeypatch.setattr(m, "HeartbeatPump", FakePump)
     monkeypatch.setattr(m, "with_log_context", fake_log_context)
     monkeypatch.setattr(m, "_run_encoder", fake_run_encoder)
     return hs
+
+
+async def test_shipper_starts_after_claim_and_keeps_earlier_records(h: Harness, monkeypatch) -> None:
+    # The Backend answers 403 to a log batch from a host that has not claimed
+    # the task yet, so the sender may only start once the claim succeeded;
+    # a record logged before then is still buffered and shipped.
+    real_register = m.BackendClient.register
+
+    async def register_and_log(self: Any, **kwargs: Any) -> Any:
+        logging.getLogger("arm_transcode.test").warning("before claim")
+        return await real_register(self, **kwargs)
+
+    monkeypatch.setattr(m.BackendClient, "register", register_and_log)
+
+    assert await m.run() == 0
+
+    names = h.names()
+    assert names.index("claim") < names.index("shipper.start") < names.index("encode")
+    assert "before claim" in [r.getMessage() for r in h.shipped]
+
+
+async def test_a_failed_claim_never_starts_the_shipper(h: Harness) -> None:
+    h.claim_exc = RuntimeError("claim refused")
+
+    with pytest.raises(RuntimeError, match="claim refused"):
+        await m.run()
+
+    assert "claim" in h.names()
+    assert "shipper.start" not in h.names()
 
 
 async def test_success(h: Harness) -> None:
@@ -192,6 +250,7 @@ async def test_success(h: Harness) -> None:
         "wait_until_connected",
         "register",
         "claim",
+        "shipper.start",
         "encode",
         "complete",
         "close",

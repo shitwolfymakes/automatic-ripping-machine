@@ -187,6 +187,8 @@ from arm_common.schemas.transcoder import (
     MusicTags,
     RegisterTranscoderRequest,
     RegisterTranscoderResponse,
+    TranscodeLogAck,
+    TranscodeLogBatch,
     TranscodeStatsView,
     TranscodeWorkerView,
 )
@@ -476,6 +478,8 @@ __all__ = [
     "MatchRequest",
     "SourceSummary",
     "TrackIdentityView",
+    "TranscodeLogAck",
+    "TranscodeLogBatch",
     "TranscodeStatsView",
     "TranscodeTaskView",
     "TranscodeWorkerView",

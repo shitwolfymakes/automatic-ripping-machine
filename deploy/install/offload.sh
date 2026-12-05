@@ -543,12 +543,11 @@ setup_remote_offload() {
     # first run; read the .env when present, else skip with a note — the
     # completion battery re-checks with final values).
     echo; log "Step 4 of 5 — shared data paths on the remote"
-    local staging_p media_p logs_p
+    local staging_p media_p
     staging_p="${STAGING_PATH:-$(env_file_value ARM_HOST_STAGING_PATH)}"
     media_p="${MEDIA_PATH:-$(env_file_value ARM_HOST_MEDIA_PATH)}"
-    logs_p="${ARM_DIR}/logs"
-    if [[ -n "$staging_p" && -n "$media_p" && -n "$logs_p" ]]; then
-        local v; v="$(verify_paths "$staging_p" "$media_p" "$logs_p")"
+    if [[ -n "$staging_p" && -n "$media_p" ]]; then
+        local v; v="$(verify_paths "$staging_p" "$media_p")"
         case "$v" in
             PASS) okline "data paths exist on the remote" ;;
             *) warnline "missing on the remote: ${v#FAIL } — mount the shared export there" ;;

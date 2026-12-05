@@ -89,6 +89,20 @@ class HeartbeatRequest(BaseModel):
     avg_fps: float | None = Field(default=None, ge=0)
 
 
+class TranscodeLogBatch(BaseModel):
+    """A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`."""
+
+    instance: str = Field(min_length=8, max_length=64)
+    seq_start: int = Field(ge=0)
+    lines: list[str]
+
+
+class TranscodeLogAck(BaseModel):
+    """The next line number the backend expects from this instance."""
+
+    accepted_through: int
+
+
 class CompleteTaskRequest(BaseModel):
     output_path: str
     size_bytes: int | None = Field(default=None, ge=0)

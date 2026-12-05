@@ -46,7 +46,7 @@ def stop_task_containers(docker: Any, task_id: str) -> list[str]:
 
 def container_identity_env(settings: Settings, gpu_vendor: GpuVendor | None) -> dict[str, str]:
     env: dict[str, str] = {}
-    # The transcoder writes the same raw/logs/media dirs as every other
+    # The transcoder uses the same raw/media dirs as every other
     # service, so it drops to the stack's PUID/PGID. ARM_TRANSCODE_PUID/PGID
     # override that, e.g. for a remote media export owned by a NAS user.
     # Nothing set at all leaves the entrypoint's default in place.
@@ -144,8 +144,9 @@ def task_env(settings: Settings, task: TranscodeTask, backend_url: str) -> dict[
         "ARM_BACKEND_URL": backend_url,
         "ARM_SERVICE_TOKEN": settings.ARM_SERVICE_TOKEN,
         "ARM_LOG_LEVEL": settings.ARM_LOG_LEVEL,
-        # Per-task log filename so parallel transcoders don't
-        # clobber a shared `/logs/arm-transcode.log` rotation.
+        # Per-task service name: the transcoder ships its records to the
+        # backend, which appends them to `arm-transcode-<id[-12:]>.log`
+        # under its LOG_DIR.
         "ARM_SERVICE_NAME": task_container_name(task.id),
     }
 
@@ -157,7 +158,6 @@ def task_volume_pairs(settings: Settings) -> list[tuple[str, str, str]]:
     return [
         (effective_staging_host_path(settings), "/staging", "ro"),
         (settings.ARM_HOST_MEDIA_PATH, "/media", "rw"),
-        (settings.ARM_HOST_LOGS_PATH, "/logs", "rw"),
         (str(certs_root / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro"),
     ]
 

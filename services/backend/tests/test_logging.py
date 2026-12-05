@@ -279,6 +279,16 @@ def test_unusable_log_dir_falls_back_to_stdout_only(tmp_path: Path) -> None:
     assert not (blocker / "logs").exists()
 
 
+def test_no_log_dir_installs_only_the_stdout_handler(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.chdir(tmp_path)
+    configure_service_logging("svc", log_dir=None)
+
+    handlers = logging.getLogger().handlers
+    assert len(handlers) == 1
+    assert type(handlers[0]) is logging.StreamHandler
+    assert list(tmp_path.iterdir()) == []
+
+
 def test_fields_may_share_a_name_with_log_events_own_parameters(caplog: pytest.LogCaptureFixture) -> None:
     lg = logging.getLogger("arm_common.tests.positional")
     with caplog.at_level(logging.INFO, logger=lg.name):

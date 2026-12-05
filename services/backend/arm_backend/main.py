@@ -78,6 +78,7 @@ from arm_backend.system_diagnostics import system_roots
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
 from arm_backend.stager import TrackStager, ensure_staging_root, set_active_stager, sweep_track_stages
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
+from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
 from arm_backend.ws.router import router as ws_router
@@ -302,6 +303,7 @@ class _BackendServices:
         self._app.state.tvdb_sessions = tvdb_sessions
         self._app.state.dispatcher = MetadataDispatcher(http, services, build_online_sources(services, tvdb_sessions))
         self._app.state.ws_hub = WSHub()
+        self._app.state.transcode_log_cursor = IngestCursor()
         # Background episode stage runs off the
         # request path, triggered by identify/resolve/PATCH (routers) and the
         # startup sweep below.

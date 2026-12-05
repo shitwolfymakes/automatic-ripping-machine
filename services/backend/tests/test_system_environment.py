@@ -258,7 +258,7 @@ def test_empty_host_paths_keep_every_mount_and_show_unset(make_settings):
     assert {m.container for m in rip.mounts if m.host == "(unset)"} == {"/raw", "/logs"}
     cpu = transcode_container_views(s, [], _absent)[0]
     # The transcoder mounts staging, not raw; with raw unset staging reads `.staging` (no host raw path to join).
-    assert {m.container for m in cpu.mounts if m.host == "(unset)"} == {"/media", "/logs"}
+    assert {m.container for m in cpu.mounts if m.host == "(unset)"} == {"/media"}
     assert "/staging" in {m.container for m in cpu.mounts} and "/raw" not in {m.container for m in cpu.mounts}
 
 
