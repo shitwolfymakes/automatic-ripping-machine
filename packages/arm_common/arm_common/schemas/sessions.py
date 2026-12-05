@@ -142,6 +142,7 @@ class SessionView(BaseModel):
     music_genre_limit: MusicGenreLimit
     # Music sessions: the percent of the top genre's votes a genre needs to be written.
     music_genre_min_usage: int
+    remove_raw_on_complete: bool
     created_by_user_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -164,6 +165,7 @@ class SessionCreateRequest(BaseModel):
     music_genre_limit: MusicGenreLimit | None = None
     # Music sessions only; 90 (Picard's default) when left out.
     music_genre_min_usage: int | None = Field(default=None, ge=0, le=100)
+    remove_raw_on_complete: bool = True
 
 
 class SessionUpdateRequest(BaseModel):
@@ -178,6 +180,7 @@ class SessionUpdateRequest(BaseModel):
     music_cover_max_size: MusicCoverMaxSize | None = None
     music_genre_limit: MusicGenreLimit | None = None
     music_genre_min_usage: int | None = Field(default=None, ge=0, le=100)
+    remove_raw_on_complete: bool | None = None
 
 
 class SessionCloneRequest(BaseModel):

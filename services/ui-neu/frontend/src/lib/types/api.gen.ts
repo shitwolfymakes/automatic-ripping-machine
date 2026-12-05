@@ -5248,6 +5248,10 @@ export type SessionCreateRequest = {
      * Music Genre Min Usage
      */
     music_genre_min_usage?: number | null;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete?: boolean;
 };
 
 /**
@@ -5323,6 +5327,10 @@ export type SessionUpdateRequest = {
      * Music Genre Min Usage
      */
     music_genre_min_usage?: number | null;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete?: boolean | null;
 };
 
 /**
@@ -5371,6 +5379,10 @@ export type SessionView = {
      * Music Genre Min Usage
      */
     music_genre_min_usage: number;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete: boolean;
     /**
      * Created By User Id
      */

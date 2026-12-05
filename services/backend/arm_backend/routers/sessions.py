@@ -149,6 +149,7 @@ async def create_session(
         transcode_preset_id=req.transcode_preset_id,
         output_path_template=req.output_path_template,
         overrides_json=req.overrides_json,
+        remove_raw_on_complete=req.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     _apply_music_fields(row, req)
@@ -285,6 +286,7 @@ async def clone_session(
         music_cover_max_size=src.music_cover_max_size,
         music_genre_limit=src.music_genre_limit,
         music_genre_min_usage=src.music_genre_min_usage,
+        remove_raw_on_complete=src.remove_raw_on_complete,
         created_by_user_id=user.id,
     )
     db.add(clone)

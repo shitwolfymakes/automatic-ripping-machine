@@ -384,6 +384,9 @@
     "form.session.overrides": {
       "none": "Advanced field with no docs page yet; the placeholder shows the JSON shape it takes."
     },
+    "form.session.remove_raw_on_complete": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
+    },
     "form.session.rip_preset": {
       "type": "internal",
       "page": "guide/configuring-arm",

@@ -16,6 +16,10 @@ import { NAME_REQUIRED, type FieldErrors } from '$lib/ui/form-validation';
 export const SESSION_FIELDS = { name: 'sb-name', rip: 'sb-rip', path: 'sb-path', overrides: 'sb-overrides' } as const;
 export const SESSION_FIELD_ORDER: string[] = Object.values(SESSION_FIELDS);
 
+/** The remove-raw checkbox and its help line. */
+export const REMOVE_RAW_ID = 'sb-remove-raw';
+export const REMOVE_RAW_HELP_ID = 'sb-remove-raw-help';
+
 /** The builder's fields in the field docs registry. */
 export const FIELD_IDS = {
 	name: 'form.session.name',
@@ -24,6 +28,7 @@ export const FIELD_IDS = {
 	transcode_preset: 'form.session.transcode_preset',
 	output_path: 'form.session.output_path',
 	overrides: 'form.session.overrides',
+	remove_raw: 'form.session.remove_raw_on_complete',
 	music_tags: 'form.session.music_tags',
 	cover_size: 'form.session.cover_size',
 	cover_max_size: 'form.session.cover_max_size',
@@ -87,6 +92,8 @@ export interface SessionForm {
 	genreLimit: MusicGenreLimit;
 	/** The percent of the top genre's votes a genre needs to be written; ignored for any other media type. */
 	genreMinUsage: number;
+	/** Remove the job's raw files once this session finishes it. */
+	removeRaw: boolean;
 }
 
 /** Whether the builder offers the music file tags: a music session that
@@ -140,6 +147,7 @@ export function sessionUpdate(form: SessionForm) {
 		transcode_preset_id: form.tcId || null,
 		output_path_template: form.template,
 		overrides_json: form.overrides,
+		remove_raw_on_complete: form.removeRaw,
 		...(form.mediaType === 'music' ? musicFields(form) : {})
 	} satisfies SessionUpdateRequest;
 }

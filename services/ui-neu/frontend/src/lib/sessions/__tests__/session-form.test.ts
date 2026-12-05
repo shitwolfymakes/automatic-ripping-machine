@@ -23,7 +23,8 @@ const form: SessionForm = {
 	coverSize: '1200',
 	coverMaxSize: 'unlimited',
 	genreLimit: 'unlimited',
-	genreMinUsage: 40
+	genreMinUsage: 40,
+	removeRaw: false
 };
 
 describe('parseOverrides', () => {
@@ -45,13 +46,14 @@ describe('parseOverrides', () => {
 });
 
 describe('sessionUpdate', () => {
-	it('gives the five fields and no media_type', () => {
+	it('gives the six fields and no media_type', () => {
 		expect(sessionUpdate(form)).toEqual({
 			name: 'Movies',
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
-			overrides_json: { a: 1 }
+			overrides_json: { a: 1 },
+			remove_raw_on_complete: false
 		});
 	});
 
@@ -96,14 +98,15 @@ describe('showsMusicTags', () => {
 });
 
 describe('sessionCreate', () => {
-	it('gives the five fields plus media_type', () => {
+	it('gives the six fields plus media_type', () => {
 		expect(sessionCreate(form)).toEqual({
 			name: 'Movies',
 			media_type: 'movie',
 			rip_preset_id: 'rip-1',
 			transcode_preset_id: 'tc-1',
 			output_path_template: '{title}',
-			overrides_json: { a: 1 }
+			overrides_json: { a: 1 },
+			remove_raw_on_complete: false
 		});
 	});
 });

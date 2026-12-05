@@ -54,6 +54,7 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		music_cover_max_size: '2mb',
 		music_genre_limit: '5',
 		music_genre_min_usage: 90,
+		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
 		updated_at: null,

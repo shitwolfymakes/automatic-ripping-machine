@@ -18056,6 +18056,11 @@
               }
             ],
             "title": "Music Genre Min Usage"
+          },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete",
+            "default": true
           }
         },
         "type": "object",
@@ -18269,6 +18274,17 @@
               }
             ],
             "title": "Music Genre Min Usage"
+          },
+          "remove_raw_on_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Complete"
           }
         },
         "type": "object",
@@ -18342,6 +18358,10 @@
             "type": "integer",
             "title": "Music Genre Min Usage"
           },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete"
+          },
           "created_by_user_id": {
             "anyOf": [
               {
@@ -18393,6 +18413,7 @@
           "music_cover_max_size",
           "music_genre_limit",
           "music_genre_min_usage",
+          "remove_raw_on_complete",
           "created_by_user_id",
           "created_at",
           "updated_at"
