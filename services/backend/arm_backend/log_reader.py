@@ -5,13 +5,14 @@ download.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import os
 import zipfile
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TextIO
+from typing import TextIO, TypeVar
 
 from arm_backend.config import settings
 from arm_common.schemas import JobLogFileView
@@ -21,6 +22,11 @@ from arm_common.ulid import is_valid_id
 # `per_job_log_path` reads `LOG_DIR` at call time so a `monkeypatch.setattr`
 # in a test flows through cleanly.
 LOG_DIR = Path("/logs")
+# How long a polled log read may take before the request answers 503. The logs
+# often sit on a network share that a running copy can saturate; a read stuck
+# there must not hold the request (and the UI's next poll) open until the proxy
+# gives up.
+LOG_READ_TIMEOUT_SECONDS = 10.0
 
 
 def per_job_log_path(job_id: str) -> Path:
@@ -41,6 +47,41 @@ def per_job_log_path(job_id: str) -> Path:
 # Defaults / caps for the streaming grep + zip endpoints are env-tunable via
 # the `ARM_LOG_*` settings (see config.py); resolved at call time so a
 # `monkeypatch.setattr(settings, ...)` or env override flows through.
+
+
+class LogReadTimeout(Exception):
+    """A log read did not finish within `LOG_READ_TIMEOUT_SECONDS`."""
+
+
+_T = TypeVar("_T")
+
+
+async def _timed_read(read: Callable[[], _T]) -> _T:
+    """Run `read` in a worker thread, or raise `LogReadTimeout` once it runs past the limit.
+
+    The thread can't be interrupted inside a blocking read, so a timed-out one finishes on its own; the request
+    answers without it."""
+    try:
+        return await asyncio.wait_for(asyncio.to_thread(read), LOG_READ_TIMEOUT_SECONDS)
+    except TimeoutError as exc:
+        raise LogReadTimeout(f"log storage did not answer within {LOG_READ_TIMEOUT_SECONDS:g} s; try again") from exc
+
+
+async def read_job_log(job_id: str, cap: int) -> bytes:
+    """The job's per-job log lines, up to `cap`, as one NDJSON body (see `job_log_lines`)."""
+    return await _timed_read(lambda: b"".join(job_log_lines(job_id, cap)))
+
+
+async def read_file_log(path: Path, cap: int) -> bytes | None:
+    """The lines of the log file at `path`, up to `cap`, as one NDJSON body, or None when there is no such file
+    (see `file_log_lines`)."""
+
+    def read() -> bytes | None:
+        if not path.is_file():
+            return None
+        return b"".join(file_log_lines(path, cap))
+
+    return await _timed_read(read)
 
 
 def effective_cap(limit: int | None) -> int:

@@ -81,7 +81,21 @@ function parseNdjson(body: string): LogEntry[] {
  * The endpoint is JWT-gated and returns text/NDJSON (not JSON), so this uses a
  * raw fetch with a manual bearer header rather than apiFetch (which assumes JSON).
  */
-export async function fetchJobLog(jobId: string, limit?: number): Promise<LogEntry[]> {
+// One request per job log at a time: a view that re-mounts while the previous
+// read is still waiting (slow log storage) shares it instead of stacking
+// another request on a backend that is already slow to answer.
+const inFlight = new Map<string, Promise<LogEntry[]>>();
+
+export function fetchJobLog(jobId: string, limit?: number): Promise<LogEntry[]> {
+	const key = `${jobId}?${limit ?? ''}`;
+	const pending = inFlight.get(key);
+	if (pending) return pending;
+	const request = requestJobLog(jobId, limit).finally(() => inFlight.delete(key));
+	inFlight.set(key, request);
+	return request;
+}
+
+async function requestJobLog(jobId: string, limit?: number): Promise<LogEntry[]> {
 	const qs = limit != null ? `?limit=${limit}` : '';
 	const headers: Record<string, string> = {};
 	const token = getToken();
