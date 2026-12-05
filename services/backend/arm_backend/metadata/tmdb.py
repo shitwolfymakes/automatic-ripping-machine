@@ -9,8 +9,22 @@ from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
 
 
+# TMDB serves posters from a CDN; `w500` (500px-wide) is the size used
+# here and renders fine for thumbnail and detail-card use. Full hashed path is
+# `{base}{poster_path}` where poster_path is the leading-slash fragment
+# returned in the API payload.
+TMDB_POSTER_BASE_URL = "https://image.tmdb.org/t/p/w500"
+
+
 def _base_url() -> str:
     return settings.ARM_TMDB_BASE_URL
+
+
+def _poster_url(poster_path: Any) -> str | None:
+    """The poster URL for a TMDb `poster_path`, or None when it is not a leading-slash fragment."""
+    if isinstance(poster_path, str) and poster_path.startswith("/"):
+        return f"{TMDB_POSTER_BASE_URL}{poster_path}"
+    return None
 
 
 class TMDBClient:
@@ -48,27 +62,33 @@ class TMDBClient:
         if not title_val:
             return None
         year_val = year_from(release)
+        external_ids, poster_url = TMDBClient._typed_fields(top, kind, top.get("external_ids"))
         return MetadataResult(
             title=title_val,
             year=year_val,
             kind=kind,
             payload=top,
-            external_ids=TMDBClient._typed_fields(top, kind, top.get("external_ids")),
+            external_ids=external_ids,
+            poster_url=poster_url,
         )
 
     @staticmethod
-    def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> ExternalIds:
-        """The typed ids of a TMDb record: its own id (and whether that names a
-        movie or a show) plus the IMDb and TVDB ids of its `external_ids` body.
-        Called after every step that replaces the payload's id inputs."""
+    def _typed_fields(
+        payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any
+    ) -> tuple[ExternalIds, str | None]:
+        """The typed fields of a TMDb record: its ids (its own id, whether that
+        names a movie or a show, plus the IMDb and TVDB ids of its `external_ids`
+        body) and its poster URL. Called after every step that replaces the
+        payload's inputs to them."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
         tmdb = first_str(payload.get("id"))
-        return ExternalIds(
+        external_ids = ExternalIds(
             tmdb=tmdb,
             tmdb_kind=kind if tmdb else None,
             imdb=ids.get("imdb_id"),
             tvdb=ids.get("tvdb_id"),
         )
+        return external_ids, _poster_url(payload.get("poster_path"))
 
     async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
         params: dict[str, Any] = {"query": title}
@@ -149,7 +169,9 @@ class TMDBClient:
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
         result.payload.update(detail)
-        result.external_ids = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
+        result.external_ids, result.poster_url = TMDBClient._typed_fields(
+            result.payload, kind, detail.get("external_ids")
+        )
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""

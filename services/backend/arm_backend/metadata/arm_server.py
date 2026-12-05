@@ -48,15 +48,11 @@ def _kind_of(top: dict[str, Any]) -> Literal["movie", "tv", "music"]:
     return "tv" if str(top.get("video_type", "")).lower() == "tv" else "movie"
 
 
-def _with_poster(top: dict[str, Any]) -> dict[str, Any]:
-    """Copy the result into a payload, adding a synthetic OMDB-shaped Poster URL."""
-    # Inject a synthetic OMDB-shaped Poster URL so the existing
-    # `extract_poster_url` helper picks it up without special-casing.
-    poster = top.get("poster_img")
-    payload: dict[str, Any] = dict(top)
+def _poster_url(poster: Any) -> str | None:
+    """The result's `poster_img`, or None when it is not an http URL."""
     if isinstance(poster, str) and poster.startswith("http"):
-        payload.setdefault("Poster", poster)
-    return payload
+        return poster
+    return None
 
 
 class ArmServerClient:
@@ -86,8 +82,9 @@ class ArmServerClient:
             title=title_val,
             year=year_val,
             kind=_kind_of(top),
-            payload=_with_poster(top),
+            payload=top,
             external_ids=ExternalIds(imdb=first_str(top.get("imdb_id"))),
+            poster_url=_poster_url(top.get("poster_img")),
         )
 
     async def _fetch_envelope(self, crc64: str) -> dict[str, Any]:

@@ -59,8 +59,8 @@ def _poster_of(raw_image: Any) -> str | None:
 
 def show_to_result(show: Any) -> MetadataResult | None:
     """One TVmaze show object → MetadataResult, or None without a name.
-    The ids go to `external_ids` and the poster into the key
-    `extract_poster_url` reads; the raw object is kept alongside."""
+    The ids go to `external_ids` and the poster to `poster_url`; the raw
+    object is kept as the payload."""
     if not isinstance(show, dict):
         return None
     name = show.get("name")
@@ -71,10 +71,14 @@ def show_to_result(show: Any) -> MetadataResult | None:
     payload: dict[str, Any] = dict(show)
     external_ids = _externals_to_ids(show.get("externals"))
     external_ids.tvmaze = first_str(show.get("id"))
-    poster = _poster_of(show.get("image"))
-    if poster is not None:
-        payload["poster_url"] = poster
-    return MetadataResult(title=name, year=year, kind="tv", payload=payload, external_ids=external_ids)
+    return MetadataResult(
+        title=name,
+        year=year,
+        kind="tv",
+        payload=payload,
+        external_ids=external_ids,
+        poster_url=_poster_of(show.get("image")),
+    )
 
 
 class TVMazeClient:

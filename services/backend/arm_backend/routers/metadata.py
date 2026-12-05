@@ -19,7 +19,6 @@ from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.details_cache import TtlCache
 from arm_backend.metadata.facts import facts_for
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
-from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.source_selection import (
     fingerprint_sources,
     known_source_ids,
@@ -59,7 +58,7 @@ def _to_candidate(r: MetadataResult) -> MetadataCandidate:
         title=r.title,
         year=r.year,
         kind=r.kind,
-        poster_url=extract_poster_url(r),
+        poster_url=r.poster_url,
         provider_id=str(provider_id) if provider_id is not None else None,
         release_type=(rg.get("primary-type") if isinstance(rg, dict) else None),
         format=payload.get("format"),
@@ -311,7 +310,7 @@ async def music_release_detail(
         title=result.title,
         artist=payload.get("artist"),
         year=result.year,
-        poster_url=extract_poster_url(result),
+        poster_url=result.poster_url,
         catalog_number=payload.get("catalog_number"),
         barcode=payload.get("barcode"),
         country=payload.get("country"),

@@ -31,6 +31,8 @@ class MetadataResult:
     provider: str | None = None
     match: MatchKind = MatchKind.EXACT
     external_ids: ExternalIds = field(default_factory=ExternalIds)
+    # Each client computes its own renderable poster URL; None when it has none.
+    poster_url: str | None = None
 
 
 def first_str(*candidates: Any) -> str | None:

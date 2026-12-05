@@ -50,11 +50,13 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     payload: dict[str, Any] = dict(entry)
     tvdb_id = _tvdb_id_of(entry)
     imdb_id = _imdb_from_remote_ids(entry.get("remote_ids"))
-    poster = _poster_of(entry)
-    if poster is not None:
-        payload["poster_url"] = poster
     return MetadataResult(
-        title=name, year=year, kind="tv", payload=payload, external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id)
+        title=name,
+        year=year,
+        kind="tv",
+        payload=payload,
+        external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id),
+        poster_url=_poster_of(entry),
     )
 
 
