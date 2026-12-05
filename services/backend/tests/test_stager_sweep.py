@@ -10,7 +10,14 @@ from pathlib import Path
 import pytest
 
 from arm_backend import stager
-from arm_backend.stager import DiskFacts, SweepAction, classify_stage, observe_stage, sweep_track_stages
+from arm_backend.stager import (
+    DiskFacts,
+    SweepAction,
+    classify_stage,
+    observe_stage,
+    orphan_job_dirs,
+    sweep_track_stages,
+)
 from arm_common import StageStatus
 from arm_common.fileops import SourceStamp, inprogress_path
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage
@@ -157,7 +164,6 @@ async def test_the_sweep_touches_only_the_folders_of_existing_jobs(env: Env) -> 
     staging = env.raw / ".staging"
     foreign = [
         staging / "Movies" / "Iron Man (2008).mkv.arm-inprogress",
-        staging / "job_01JZXR7K3M5Q8N4VWA0000000Z" / "x.mkv.arm-inprogress",
         staging / "loose.mkv.arm-inprogress",
     ]
     for path in foreign:
@@ -186,6 +192,67 @@ async def test_an_orphan_that_cannot_be_deleted_is_logged_and_skipped(
     with caplog.at_level(logging.WARNING, logger="arm_backend.stager"):
         assert await _sweep(env) == 0
     assert "failed to delete staging orphan" in caplog.text
+
+
+GONE_JOB = "job_01JZXR7K3M5Q8N4VWA0000000Z"
+
+
+async def test_a_staged_folder_of_a_deleted_job_is_removed(env: Env, caplog: pytest.LogCaptureFixture) -> None:
+    gone = env.raw / ".staging" / GONE_JOB
+    (gone / "sub").mkdir(parents=True)
+    (gone / "sub" / "t.mkv").write_bytes(b"staged")
+    with caplog.at_level(logging.INFO, logger="arm_backend.stager"):
+        assert await _sweep(env) == 1
+    assert not gone.exists()
+    assert "swept staging folder of a deleted job" in caplog.text
+
+
+async def test_folders_that_are_not_job_ids_are_left_alone(env: Env) -> None:
+    """Staging may share storage with media or other tools: only `job_<ULID>` folders are ours."""
+    staging = env.raw / ".staging"
+    foreign = [
+        staging / "Movies",
+        staging / "job_not_a_ulid",
+        staging / "JOB_01JZXR7K3M5Q8N4VWA0000000Z",
+        staging / f"{GONE_JOB}.bak",
+    ]
+    for path in foreign:
+        path.mkdir(parents=True)
+        (path / "x.mkv").write_bytes(b"not ours")
+    (staging / GONE_JOB).write_bytes(b"a file, not a folder")
+    assert await _sweep(env) == 0
+    assert all(path.exists() for path in foreign)
+    assert (staging / GONE_JOB).is_file()
+
+
+async def test_a_live_jobs_folder_is_kept(env: Env) -> None:
+    _, src, dest = await _seed(env, status=StageStatus.STAGED)
+    _put_dest(src, dest, link=True)
+    assert await _sweep(env) == 0
+    assert dest.exists()
+
+
+def test_orphan_job_dirs_lists_only_job_id_folders_of_jobs_not_live(tmp_path: Path) -> None:
+    for name in (JOB, GONE_JOB, "other"):
+        (tmp_path / name).mkdir()
+    assert orphan_job_dirs(tmp_path, {JOB}) == [tmp_path / GONE_JOB]
+
+
+def test_orphan_job_dirs_skips_a_symlinked_job_folder(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere"
+    target.mkdir()
+    (tmp_path / GONE_JOB).symlink_to(target)
+    assert orphan_job_dirs(tmp_path, set()) == []
+
+
+def test_orphan_job_dirs_of_a_missing_root_is_empty(tmp_path: Path) -> None:
+    assert orphan_job_dirs(tmp_path / "nope", set()) == []
+
+
+async def test_a_deleted_jobs_folder_that_will_not_go_is_not_counted(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    (env.raw / ".staging" / GONE_JOB).mkdir(parents=True)
+    monkeypatch.setattr(stager, "remove_staging_dir", lambda _job_id, _root: 0)
+    assert await _sweep(env) == 0
 
 
 async def test_a_missing_staging_root_has_nothing_to_sweep(env: Env) -> None:
@@ -229,3 +296,28 @@ async def test_observe_reads_the_disk(env: Env) -> None:
 
 def test_every_action_but_keep_has_a_handler() -> None:
     assert set(stager._SWEEP_HANDLERS) == set(SweepAction) - {SweepAction.KEEP}
+
+
+@pytest.mark.parametrize("status", [StageStatus.STAGED, StageStatus.COPYING, StageStatus.FAILED])
+async def test_a_row_under_an_old_staging_root_is_moved_to_the_current_one_and_restaged(
+    env: Env, tmp_path: Path, status: StageStatus
+) -> None:
+    old_dest = tmp_path / "old-staging" / JOB / "trk_a.mkv"
+    stage_id, src, _ = await _seed(env, status=status, dest_path=str(old_dest), bytes_durable=12, linked=True)
+    _put_dest(src, old_dest)
+    assert await _sweep(env) == 1
+    stage = await load_stage(env, stage_id)
+    assert Path(stage.dest_path) == env.raw / ".staging" / JOB / "trk_a.mkv"
+    assert (stage.status, stage.bytes_durable, stage.linked, stage.staged_at) == (StageStatus.PENDING, 0, None, None)
+    assert old_dest.exists()  # the old share is left alone
+
+
+async def test_a_row_under_an_old_root_whose_source_is_outside_raw_fails(env: Env, tmp_path: Path) -> None:
+    stray = tmp_path / "elsewhere.mkv"
+    stray.write_bytes(BYTES)
+    stage_id, _, _ = await _seed(
+        env, status=StageStatus.STAGED, stamped=False, dest_path=str(tmp_path / "old" / "x.mkv"), source_path=str(stray)
+    )
+    assert await _sweep(env) == 1
+    stage = await load_stage(env, stage_id)
+    assert stage.status == StageStatus.FAILED and stage.last_error == "raw source outside the job's raw folder"
