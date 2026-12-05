@@ -103,7 +103,7 @@ class TMDBClient:
             title=title_val,
             year=year_val,
             kind=kind,
-            payload=top,
+            raw=top,
             external_ids=typed.external_ids,
             poster_url=typed.poster_url,
             overview=typed.overview,
@@ -174,9 +174,9 @@ class TMDBClient:
         # The details endpoint fetches the full set. A failed call keeps the
         # search row with None ids; gather(return_exceptions=True) keeps one
         # failure from failing the batch.
-        enrichable = [r for r in out if r.payload.get("id") is not None]
+        enrichable = [r for r in out if r.raw.get("id") is not None]
         details = await asyncio.gather(
-            *(self.fetch_detail(r.payload["id"], kind, all_seasons=False) for r in enrichable),
+            *(self.fetch_detail(r.raw["id"], kind, all_seasons=False) for r in enrichable),
             return_exceptions=True,
         )
         resolved = {id(r): d for r, d in zip(enrichable, details) if isinstance(d, dict)}
@@ -211,8 +211,8 @@ class TMDBClient:
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
-        result.payload.update(detail)
-        typed = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
+        result.raw.update(detail)
+        typed = TMDBClient._typed_fields(result.raw, kind, detail.get("external_ids"))
         result.external_ids = typed.external_ids
         result.poster_url = typed.poster_url
         result.overview = typed.overview

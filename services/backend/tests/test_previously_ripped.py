@@ -163,7 +163,7 @@ def _identify(db: FakeSession, hub: _Hub, *, miss: bool = False) -> Any:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
     app.state.dispatcher = _Dispatcher(
-        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", payload={})
+        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", raw={})
     )
     app.state.ws_hub = hub
     app.include_router(ripper_router.router)

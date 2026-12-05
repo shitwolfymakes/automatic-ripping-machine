@@ -1132,7 +1132,7 @@ def test_music_release_detail_reads_artist_and_tracks_from_the_typed_music(signi
     music = MusicMeta(
         artist="Pink Floyd", tracks=[MusicTrackMeta(title="Speak to Me", position=1, length_ms=90000, disc_number=1)]
     )
-    result = MetadataResult(title="Album", year=1973, kind="music", payload={"artist": "RAW"}, music=music)
+    result = MetadataResult(title="Album", year=1973, kind="music", raw={"artist": "RAW"}, music=music)
 
     class _Client:
         def __init__(self, *_: object) -> None: ...

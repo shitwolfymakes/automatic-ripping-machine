@@ -2572,9 +2572,10 @@ def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signin
     assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
 
 
-def test_accept_payload_only_music_suggestion_applies_without_music_or_disc_number(signing_key: bytes) -> None:
-    """A suggestion held before music and disc number were typed carries only a
-    payload; accepting it applies the identity and leaves those two absent."""
+def test_accept_payload_only_suggestion_applies_without_extras(signing_key: bytes) -> None:
+    """A suggestion held before music, disc number and TOC candidates were typed
+    carries only a payload; accepting it applies the identity from the typed
+    fields it has and leaves the extras absent."""
     db = FakeSession()
     job = _suggested_job()
     job.metadata_json["identity_suggestion"].update(
@@ -2583,7 +2584,10 @@ def test_accept_payload_only_music_suggestion_applies_without_music_or_disc_numb
             "kind": "music",
             "title": "Album",
             "year": 1999,
-            "payload": {"id": "mbid", "artist": "A", "album": "Album", "tracks": [{"title": "T"}], "disc": 2},
+            "poster_url": "https://coverartarchive.org/release/mbid/front",
+            "external_ids": {"musicbrainz_release": "mbid"},
+            "overview": "An album.",
+            "payload": {"disc": 2, "artist": "A", "toc_candidates": [{"mbid": "m", "disc_number": 2}]},
         }
     )
     db.rows["jobs"] = [job]
@@ -2592,5 +2596,12 @@ def test_accept_payload_only_music_suggestion_applies_without_music_or_disc_numb
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
     assert r.status_code == 200, r.text
-    assert r.json()["job"]["disc_number"] is None
-    assert job.title == "Album" and "music" not in job.metadata_json
+    body = r.json()["job"]
+    assert body["title"] == "Album" and body["year"] == 1999
+    assert body["disc_number"] is None
+    assert body["poster_url"] == "https://coverartarchive.org/release/mbid/front"
+    md = body["metadata_json"]
+    assert md["identity"]["external_ids"]["musicbrainz_release"] == "mbid"
+    assert md["identity"]["overview"] == "An album."
+    assert "music" not in job.metadata_json
+    assert job.metadata_json["provider_raw"]["musicbrainz"]["disc"] == 2

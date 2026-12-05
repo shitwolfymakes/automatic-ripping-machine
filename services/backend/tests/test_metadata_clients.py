@@ -31,7 +31,7 @@ async def test_tmdb_movie_hit(http_client):
     assert result.title == "The Matrix"
     assert result.year == 1999
     assert result.kind == "movie"
-    assert result.payload["id"] == 603
+    assert result.raw["id"] == 603
 
     request = respx.calls.last.request
     assert request.headers["Authorization"] == "Bearer v4-bearer-key"
@@ -166,7 +166,7 @@ async def test_musicbrainz_extracts_artist_album_tracks(http_client):
         {"title": "On the Run", "position": 3, "length_ms": None, "disc_number": 1},
     ]
     # release["id"] stays in the raw payload (dict(top)); the cover art URL derives from it.
-    assert result.payload["id"] == "rel-uuid-1"
+    assert result.raw["id"] == "rel-uuid-1"
     assert result.poster_url == "https://coverartarchive.org/release/rel-uuid-1/front-250"
 
 
@@ -390,7 +390,7 @@ async def test_omdb_search_candidates(http_client):
     results = await client.search_candidates("matrix", kind="movie")
     assert [r.title for r in results] == ["The Matrix", "The Matrix Reloaded"]
     assert results[0].year == 1999
-    assert results[0].payload["imdbID"] == "tt0133093"
+    assert results[0].raw["imdbID"] == "tt0133093"
     # search uses the OMDB `s=` param (not `t=`); guard against a future typo.
     assert "s=matrix" in str(respx.calls.last.request.url)
 
@@ -598,7 +598,7 @@ async def test_tmdb_search_movie_candidates(http_client):
     results = await client.search_movie_candidates("matrix")
     assert [r.title for r in results] == ["The Matrix", "The Matrix Reloaded"]
     assert results[0].year == 1999
-    assert results[0].payload["poster_path"] == "/a.jpg"
+    assert results[0].raw["poster_path"] == "/a.jpg"
 
 
 @respx.mock
@@ -1017,7 +1017,7 @@ async def test_get_release_extracts_length_and_release_fields(http_client):
         )
     )
     result = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).get_release("mbid-2")
-    p = result.payload
+    p = result.raw
     assert result.music.tracks[0].model_dump() == {
         "title": "Come Together",
         "position": 1,
@@ -1407,9 +1407,9 @@ async def test_musicbrainz_toc_404_falls_back_to_fuzzy_single_release(http_clien
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Other Pressing"
     assert result.match is MatchKind.TRACK_LAYOUT
-    assert "toc_match" not in result.payload
+    assert "toc_match" not in result.raw
     assert result.toc_candidates == []
-    assert "toc_candidates" not in result.payload
+    assert "toc_candidates" not in result.raw
     params = dict(fuzzy.calls.last.request.url.params)
     assert params["toc"] == "1 2 200000 150 100000"
     assert "toc=1+2+200000+150+100000" in str(fuzzy.calls.last.request.url)
@@ -1427,7 +1427,7 @@ async def test_musicbrainz_toc_no_releases_falls_back_to_fuzzy(http_client):
     )
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.match is MatchKind.TRACK_LAYOUT
-    assert "toc_match" not in result.payload
+    assert "toc_match" not in result.raw
 
 
 @respx.mock
@@ -1440,9 +1440,9 @@ async def test_musicbrainz_toc_several_releases_capped_candidates(http_client):
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("abc", _TOC)
     assert result.title == "Album 0"
     assert result.match is MatchKind.TRACK_LAYOUT
-    assert "toc_match" not in result.payload
+    assert "toc_match" not in result.raw
     cands = result.toc_candidates
-    assert "toc_candidates" not in result.payload
+    assert "toc_candidates" not in result.raw
     assert [c.id for c in cands] == ["r0", "r1", "r2", "r3", "r4"]
     assert cands[0] == TocCandidate(id="r0", title="Album 0", date="2001-05-01", artist="Band")
 
@@ -1601,7 +1601,7 @@ async def test_tmdb_find_by_imdb_id_keeps_the_queried_imdb_id(http_client) -> No
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt0371746")
     assert r.external_ids.imdb == "tt0371746"
-    assert "imdb_id" not in r.payload  # the payload stays as TMDb sent it
+    assert "imdb_id" not in r.raw  # the payload stays as TMDb sent it
 
 
 @respx.mock
@@ -1614,7 +1614,7 @@ async def test_tmdb_find_by_imdb_id_leaves_the_raw_imdb_id_key_alone(http_client
         )
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt1")
-    assert r.payload["imdb_id"] == "tt2"  # TMDb's own key is untouched
+    assert r.raw["imdb_id"] == "tt2"  # TMDb's own key is untouched
     assert r.external_ids.imdb == "tt1"  # the typed id is the one looked up
 
 
@@ -1758,7 +1758,7 @@ async def test_search_row_release_fields(http_client):
     (r,) = await MusicBrainzClient("armv3", svc("musicbrainz", http_client)).search_releases("hits")
     assert r.release == MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=12)
     assert r.provider_ref == "rel-1"
-    assert "format" not in r.payload
+    assert "format" not in r.raw
 
 
 @respx.mock
@@ -1843,7 +1843,7 @@ async def test_disc_lookup_sets_music_and_disc_number(http_client):
         artist="Artist", album="Album", tracks=[MusicTrackMeta(title="One", position=1, length_ms=1000, disc_number=1)]
     )
     assert r.disc_number == 2
-    assert r.payload["artist"] == "RAW"  # raw means raw: the provider's own key, untouched
+    assert r.raw["artist"] == "RAW"  # raw means raw: the provider's own key, untouched
 
 
 @respx.mock
@@ -1852,7 +1852,7 @@ async def test_disc_lookup_payload_carries_no_arm_derived_keys(http_client):
         return_value=httpx.Response(200, json={"releases": [_mb_release()]})
     )
     r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
-    assert not {"artist", "album", "tracks", "disc"} & r.payload.keys()
+    assert not {"artist", "album", "tracks", "disc"} & r.raw.keys()
 
 
 @respx.mock

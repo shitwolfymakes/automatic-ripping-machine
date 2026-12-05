@@ -410,7 +410,7 @@ def test_release_result_builds_the_thediscdb_identity() -> None:
     result = release_result(_release_match(kind="series", metadata={"Title": "Round Midnight", "Year": 1986}), "tt1")
     assert result is not None
     assert (result.title, result.year, result.kind, result.provider) == ("Round Midnight", 1986, "tv", "thediscdb")
-    assert result.payload == {"thediscdb_release": "r"}
+    assert result.raw == {"thediscdb_release": "r"}
     assert result.external_ids == ExternalIds(imdb="tt1")
     assert release_result(_release_match(title_slug=""), "tt1") is None
 

@@ -41,7 +41,7 @@ class MetadataResult:
     title: str
     year: int | None
     kind: Literal["movie", "tv", "music"]
-    payload: dict[str, Any] = field(default_factory=dict)
+    raw: dict[str, Any] = field(default_factory=dict)
     # Stamped by the dispatcher's _call wrapper (the one place that knows
     # which client produced the hit); None for results built outside it.
     provider: str | None = None

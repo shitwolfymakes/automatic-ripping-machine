@@ -43,7 +43,7 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
     the `identity` section. The caller may still take the hit's kind into
     `job.media_type` — that is the routing key, not an identity claim (see the
     identify route's auto-apply-off branch)."""
-    payload = result.payload or {}
+    payload = result.raw or {}
     suggestion = IdentitySuggestion(
         provider=result.provider or "unknown",
         title=result.title,
@@ -69,7 +69,7 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         title=suggestion.title,
         year=suggestion.year,
         kind=suggestion.kind,
-        payload=dict(suggestion.payload),
+        raw=dict(suggestion.payload),
         provider=suggestion.provider,
         external_ids=suggestion.external_ids,
         poster_url=suggestion.poster_url,

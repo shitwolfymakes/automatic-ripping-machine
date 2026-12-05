@@ -21,7 +21,7 @@ def metadata_with_identity(
     reaches the top level, so re-identifying with a different provider can
     no longer leave contradictory keys behind.
     """
-    payload = result.payload or {}
+    payload = result.raw or {}
     provider = result.provider or "unknown"
     identity = JobIdentity(
         provider=provider,

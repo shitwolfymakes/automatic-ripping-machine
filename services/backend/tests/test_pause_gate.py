@@ -175,7 +175,7 @@ def test_identify_not_paused_succeeds() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive_row()]
     db.rows["config"] = [_config(ripping_paused=False)]
-    result = MetadataResult(title="Dune", year=2021, kind="movie", payload={})
+    result = MetadataResult(title="Dune", year=2021, kind="movie", raw={})
     app = _make_ripper_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
     with TestClient(app) as client:
