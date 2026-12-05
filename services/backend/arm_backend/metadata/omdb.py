@@ -70,6 +70,7 @@ class OMDBClient:
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
+            overview=first_str(body.get("Plot")),
         )
 
     async def search_candidates(
@@ -123,4 +124,5 @@ class OMDBClient:
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
+            overview=first_str(body.get("Plot")),
         )

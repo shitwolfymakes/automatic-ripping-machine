@@ -956,3 +956,43 @@ async def test_musicbrainz_cover_art_without_group(http_client) -> None:
 )
 def test_musicbrainz_cover_art_url_rules(release, expected) -> None:
     assert mb_mod._cover_art_url(release) == expected
+
+
+@respx.mock
+async def test_tmdb_overview_after_detail_merge(http_client):
+    """Review Focus 1: the detail overview replaces the search row's, and the typed overview follows it."""
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show", "overview": "row"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "name": "Show", "overview": "detail"})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.overview == "detail"
+
+
+@respx.mock
+async def test_tmdb_search_row_overview_and_blank_overview(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(
+            200,
+            json={"results": [{"id": 1, "name": "A", "overview": "row"}, {"id": 2, "name": "B", "overview": ""}]},
+        )
+    )
+    respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(404))
+    respx.get(f"{_TMDB}/tv/2").mock(return_value=httpx.Response(404))
+    a, b = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("x")
+    assert (a.overview, b.overview) == ("row", None)
+
+
+@respx.mock
+async def test_omdb_plot_is_the_overview_and_na_plot_has_none(http_client):
+    respx.get("https://www.omdbapi.com/").mock(
+        side_effect=[
+            httpx.Response(200, json={"Response": "True", "Title": "T", "Year": "2000", "Plot": "A plot."}),
+            httpx.Response(200, json={"Response": "True", "Title": "T", "Year": "2000", "Plot": "N/A"}),
+        ]
+    )
+    client = OMDBClient("k", svc("omdb", http_client))
+    assert (await client.lookup_by_title("T")).overview == "A plot."
+    assert (await client.lookup_by_title("T")).overview is None

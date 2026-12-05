@@ -33,6 +33,7 @@ class MetadataResult:
     external_ids: ExternalIds = field(default_factory=ExternalIds)
     # Each client computes its own renderable poster URL; None when it has none.
     poster_url: str | None = None
+    overview: str | None = None
 
 
 def first_str(*candidates: Any) -> str | None:

@@ -26,7 +26,7 @@ def metadata_with_identity(
     identity = JobIdentity(
         provider=provider,
         external_ids=result.external_ids,
-        overview=first_str(payload.get("overview"), payload.get("Plot")),
+        overview=result.overview,
         identified_at=identified_at,
     )
     md = dict(metadata_json or {})

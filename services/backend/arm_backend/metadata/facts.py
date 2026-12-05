@@ -21,7 +21,7 @@ _ENDED = {"ended", "canceled", "cancelled"}
 _CAST_LIMIT = 3
 
 
-def _text(value: Any) -> str | None:
+def text(value: Any) -> str | None:
     if not isinstance(value, str):
         return None
     text = " ".join(unescape(_TAG.sub(" ", value)).split())
@@ -67,8 +67,8 @@ def _sort_key(item: dict[str, Any], key: str) -> int:
 
 
 def _csv(value: Any) -> list[str]:
-    text = _text(value)
-    return [part.strip() for part in text.split(",") if part.strip()] if text else []
+    joined = text(value)
+    return [part.strip() for part in joined.split(",") if part.strip()] if joined else []
 
 
 def _dict(value: Any) -> dict[str, Any]:
@@ -97,7 +97,7 @@ def tmdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
         creators = _names([c for c in _dicts(credits.get("crew")) if c.get("job") == "Director"])
     return IdentityFacts(
         end_year=year_from_any(payload.get("last_air_date")) if is_tv and status in _ENDED else None,
-        overview=_text(payload.get("overview")),
+        overview=text(payload.get("overview")),
         rating=rating,
         rating_source=source,
         votes=votes if rating is not None else None,
@@ -114,7 +114,7 @@ def omdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
     rating, source = _rating(None if payload.get("imdbRating") == "N/A" else payload.get("imdbRating"), votes, "imdb")
     return IdentityFacts(
         end_year=year_from_any(years[1]) if len(years) > 1 else None,
-        overview=_text(payload.get("Plot")),
+        overview=text(payload.get("Plot")),
         rating=rating,
         rating_source=source,
         votes=votes if rating is not None else None,
@@ -135,7 +135,7 @@ def tvmaze_facts(payload: dict[str, Any]) -> IdentityFacts:
     episodes = embedded.get("episodes")
     return IdentityFacts(
         end_year=year_from_any(payload.get("ended")),
-        overview=_text(payload.get("summary")),
+        overview=text(payload.get("summary")),
         rating=rating,
         rating_source=source,
         genres=genres,
@@ -166,7 +166,7 @@ def tvdb_facts(payload: dict[str, Any]) -> IdentityFacts:
     people = sorted(_dicts(payload.get("characters")), key=lambda c: _sort_key(c, "sort"))
     return IdentityFacts(
         end_year=year_from_any(payload.get("lastAired")) if status in _ENDED else None,
-        overview=_text(english) or _text(payload.get("overview")),
+        overview=text(english) or text(payload.get("overview")),
         genres=_tvdb_genres(payload.get("genres")),
         creators=_names([p for p in people if p.get("peopleType") == "Creator"], key="personName"),
         cast=_names([p for p in people if p.get("peopleType") == "Actor"], key="personName")[:_CAST_LIMIT],

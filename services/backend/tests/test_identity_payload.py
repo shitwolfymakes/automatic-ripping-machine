@@ -21,3 +21,17 @@ def test_metadata_with_identity_ignores_id_keys_in_the_payload() -> None:
     hit = MetadataResult(title="X", year=2000, kind="tv", payload={"id": 1, "imdb_id": "tt1"}, provider="tmdb")
     md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
     assert md["identity"]["external_ids"] == {}
+
+
+def test_metadata_with_identity_stores_result_overview() -> None:
+    hit = MetadataResult(
+        title="X", year=2000, kind="tv", payload={"overview": "raw"}, provider="tvmaze", overview="typed"
+    )
+    md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
+    assert md["identity"]["overview"] == "typed"
+
+
+def test_metadata_with_identity_ignores_overview_keys_in_the_payload() -> None:
+    hit = MetadataResult(title="X", year=2000, kind="movie", payload={"overview": "o", "Plot": "p"}, provider="tmdb")
+    md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
+    assert "overview" not in md["identity"]

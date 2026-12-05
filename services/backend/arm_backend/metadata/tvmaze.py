@@ -9,6 +9,7 @@ from typing import Any
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError
 from arm_backend.metadata.base import MetadataResult, first_str
+from arm_backend.metadata.facts import text
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
 
@@ -78,6 +79,7 @@ def show_to_result(show: Any) -> MetadataResult | None:
         payload=payload,
         external_ids=external_ids,
         poster_url=_poster_of(show.get("image")),
+        overview=text(show.get("summary")),
     )
 
 
