@@ -36,6 +36,7 @@ from arm_backend.identity.ids import current_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
+from arm_backend.session_raw_cleanup import remove_raw_after_sessions
 from arm_common import (
     Config,
     Gpu,
@@ -687,10 +688,12 @@ async def settle_session_application(
 
 
 async def log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
-    """Log `session.completed` for a committed terminal transition; nothing when the
-    application did not settle. A failure in the logging is logged, never raised."""
+    """Log `session.completed` for a committed terminal transition, then remove the
+    job's raw folder if its sessions call for it; nothing when the application did
+    not settle. A failure in either is logged, never raised."""
     if outcome.event_type is not None:
         await log_safely("session.completed", _log_session_settled(db, application, outcome))
+        await remove_raw_after_sessions(db, application.job_id)
 
 
 async def _log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
