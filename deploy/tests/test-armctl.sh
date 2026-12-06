@@ -141,7 +141,7 @@ has "a missing image during an upgrade: the hint names the live .env" "ARM_IMAGE
 lacks "a missing image during an upgrade: the hint does not name .env.next" ".env.next" "$out"
 
 # --- up and down ordering -----------------------------------------------------
-STEPS=(select_up_services pull_images verify_images_present guard_running_spawned refresh_arm_gpus refresh_ui_leaf backup_db remove_spawned_containers remove_retired_services restart_ui_for_new_leaf respawn_rippers_if_needed wait_for_backend)
+STEPS=(select_up_services pull_images verify_images_present guard_running_spawned refresh_arm_gpus refresh_ui_leaf backup_db apply_selinux_labels remove_spawned_containers remove_retired_services restart_ui_for_new_leaf respawn_rippers_if_needed wait_for_backend)
 # run_cmd <install name> <FAIL_AT step or ''> <command> [args...]: run an
 # armctl command with every step replaced by a recorder; print the order.
 run_cmd() {
@@ -166,7 +166,7 @@ run_cmd() {
     )
 }
 check "up: pull and verify come before anything changes" \
-    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;FORCE=0 NO_BACKUP=0;" \
+    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;apply_selinux_labels;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;FORCE=0 NO_BACKUP=0;" \
     "$(run_cmd up-ok '' cmd_up)"
 check "up: a missing image stops before the guard, backup and removal" \
     "select_up_services;pull_images;verify_images_present;FORCE=0 NO_BACKUP=0;" \
@@ -1088,7 +1088,7 @@ apply_case() {
 }
 out="$(apply_case apply-ok '')"
 has "apply: pull, verify, guard and backup all come before the switch" \
-    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;rc=0;" "$out"
+    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;apply_selinux_labels;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;rc=0;" "$out"
 has "apply: .env is on the new release" "TAG=v3.2.0;RIPPER=reg/arm-ripper:v3.2.0;" "$out"
 has "apply: current points at the new release" "CURRENT=releases/v3.2.0;" "$out"
 has "apply: the previous release is kept, older ones pruned" "RELEASES=v3.1.0 v3.2.0;" "$out"
@@ -1180,5 +1180,415 @@ rc=0; (ARM_DIR="${TMPROOT}/settings/arm"; current_uid() { echo 1000; }; armctl_m
 check "an unknown command exits 2" "2" "$rc"
 has "help lists the commands" "upgrade" "$(armctl_main help)"
 has "help lists --no-pull" "--no-pull" "$(armctl_main help)"
+
+# --- SELinux overlay (lib/selinux.sh) -----------------------------------------
+# A `docker compose config` document in compose's own long form, as the
+# overlay writer reads it. Paths are filled in per case.
+se_config() {  # se_config <arm dir> <outside dir> <device dir>
+    cat <<EOF
+name: armv3
+services:
+  arm-backend:
+    command:
+      - sh
+      - -c
+      - |
+        source: not-a-mount
+    volumes:
+      - type: bind
+        source: $1/logs
+        target: /logs
+        bind:
+          create_host_path: true
+      - type: bind
+        source: "$1/my certs/ca.crt"
+        target: /etc/ssl/arm/arm-ca.crt
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $1/raw
+        target: /raw
+        bind:
+          create_host_path: true
+          propagation: rslave
+      - type: bind
+        source: $2
+        target: /ingress
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $1-other
+        target: /sibling
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $3
+        target: /host-disk
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: volume
+        source: arm-data
+        target: /data
+        volume: {}
+  arm-db:
+    volumes:
+      - type: bind
+        source: $1/db
+        target: /var/lib/postgresql
+        bind: {}
+      - type: bind
+        source: $2
+        target: /ingress-again
+        bind: {}
+      - type: bind
+        source: "$1/we\"ird\\\\dir"
+        target: /weird
+        bind: {}
+      - type: bind
+        source: '$1/it''s'
+        target: /quoted
+        bind: {}
+  arm-ui:
+    image: reg/arm-ui:v3.1.0
+volumes:
+  arm-data:
+    name: armv3_arm-data
+EOF
+}
+# se_overlay <case> <stub code>: the overlay for se_config, then a ---- line,
+# then what the run printed to stderr. Sockets, labels and filesystems are
+# stubs: the device folder is devtmpfs labelled device_t, everything else a
+# Linux filesystem labelled user_home_t.
+se_overlay() {
+    (
+        new_install "$1"
+        dev="${TMPROOT}/$1/fakedev/disk"
+        mkdir -p "${ARM_DIR}/logs" "${ARM_DIR}/raw" "${ARM_DIR}/db" "${ARM_DIR}/my certs" \
+            "${ARM_DIR}/we\"ird\\dir" "${ARM_DIR}/it's" "${ARM_DIR}-other" "${TMPROOT}/$1/outside" "${dev}"
+        touch "${ARM_DIR}/my certs/ca.crt"
+        selinux_is_socket() { [[ "$1" == /var/run/docker.sock ]]; }
+        selinux_label_type() { case "$1" in */fakedev/*) echo device_t ;; *) echo user_home_t ;; esac; }
+        se_fs() { echo ext2/ext3; }
+        selinux_fs_type() { case "$1" in */fakedev/*) echo devtmpfs ;; *) se_fs ;; esac; }
+        selinux_bool_on() { return 1; }
+        eval "$2"
+        se_config "${ARM_DIR}" "${TMPROOT}/$1/outside" "${dev}" \
+            | selinux_overlay_from_config armctl 2> "${TMPROOT}/$1.err"
+        echo ----
+        cat "${TMPROOT}/$1.err"
+    )
+}
+out="$(se_overlay se-base '')"
+ov="${out%%----*}"
+notes="${out#*----}"
+A="${TMPROOT}/se-base/arm"
+has "selinux: the backend runs unlabelled for the docker socket" $'  arm-backend:\n    security_opt:\n      - label=disable\n    volumes:' "$ov"
+has "selinux: a folder under the arm dir is labelled, create_host_path kept" \
+    $'        target: "/logs"\n        bind:\n          create_host_path: true\n          selinux: z' "$ov"
+has "selinux: a read-only file keeps read_only, a spaced path is quoted" \
+    "        source: \"${A}/my certs/ca.crt\""$'\n        target: "/etc/ssl/arm/arm-ca.crt"\n        read_only: true' "$ov"
+has "selinux: a mount without create_host_path does not gain it" \
+    $'        target: "/var/lib/postgresql"\n        bind:\n          selinux: z' "$ov"
+has "selinux: a mount's propagation is carried over" \
+    $'        target: "/raw"\n        bind:\n          create_host_path: true\n          propagation: rslave\n          selinux: z' "$ov"
+has "selinux: a double-quoted source is unescaped, then quoted again" \
+    "        source: \"${A}/we\\\"ird\\\\dir\""$'\n        target: "/weird"' "$ov"
+has "selinux: a single-quoted source is unescaped" "        source: \"${A}/it's\"" "$ov"
+lacks "selinux: a mount without propagation does not gain it" $'target: "/logs"\n        bind:\n          create_host_path: true\n          propagation' "$ov"
+lacks "selinux: the socket itself is not relabelled" "/var/run/docker.sock" "$ov"
+lacks "selinux: a device folder is not relabelled" "/host-disk" "$ov"
+lacks "selinux: a folder outside the arm dir is not relabelled" "/ingress" "$ov"
+lacks "selinux: a sibling of the arm dir (arm-other) is outside it" "/sibling" "$ov"
+lacks "selinux: a service with no bind mounts is left out" "arm-ui" "$ov"
+lacks "selinux: a block scalar is not read as a mount" "not-a-mount" "$ov"
+lacks "selinux: a device folder (devtmpfs) gets no chcon hint" "fakedev" "$notes"
+lacks "selinux: device_t is never reported" "device_t" "$notes"
+has "selinux: the outside folder's wrong label is reported" "${TMPROOT}/se-base/outside is labelled user_home_t" "$notes"
+check "selinux: a folder mounted twice is reported once" "1" "$(grep -c "se-base/outside is labelled" <<<"$notes")"
+has "selinux: the sibling arm-other is reported as outside" "${A}-other is labelled user_home_t" "$notes"
+has "selinux: the report names the fix" "sudo chcon -R -t container_file_t '${TMPROOT}/se-base/outside'" "$notes"
+has "selinux: the run says what it labelled" "labelling 6 bind-mounted path(s)" "$notes"
+has "selinux: the run names the unlabelled service" "arm-backend mounts the Docker socket" "$notes"
+
+out="$(se_overlay se-ok 'selinux_label_type() { echo container_file_t; }')"
+lacks "selinux: an outside folder already labelled for containers is not reported" "is labelled" "${out#*----}"
+
+out="$(se_overlay se-nfs 'se_fs() { echo nfs; }')"
+lacks "selinux: nothing on NFS is relabelled (Docker would fail to)" "selinux: z" "${out%%----*}"
+has "selinux: NFS gets the boolean hint" "sudo setsebool -P virt_use_nfs 1" "${out#*----}"
+# Eight paths can take a hint (six inside, the sibling, the outside folder,
+# which is mounted twice); the device folder takes none.
+check "selinux: the NFS hint is given once per path" "8" "$(grep -c 'setsebool' <<<"${out#*----}")"
+# shellcheck disable=SC2016 # the stub body is evaluated later, single quotes are intended
+out="$(se_overlay se-nfs-on 'se_fs() { echo nfs; }; selinux_bool_on() { [[ "$1" == virt_use_nfs ]]; }')"
+lacks "selinux: no NFS hint once virt_use_nfs is on" "setsebool" "${out#*----}"
+out="$(se_overlay se-cifs 'se_fs() { echo cifs; }')"
+has "selinux: CIFS gets the samba boolean" "sudo setsebool -P virt_use_samba 1" "${out#*----}"
+out="$(se_overlay se-fuse 'se_fs() { echo fuse.sshfs; }')"
+has "selinux: FUSE gets the fusefs boolean" "sudo setsebool -P virt_use_fusefs 1" "${out#*----}"
+out="$(se_overlay se-vfat 'se_fs() { echo vfat; }')"
+has "selinux: a filesystem with no boolean gets the context= advice" 'Mount it with context="system_u:object_r:container_file_t:s0"' "${out#*----}"
+lacks "selinux: a filesystem with no boolean gets no setsebool" "setsebool" "${out#*----}"
+
+out="$(new_install se-none; printf 'services:\n  arm-db:\n    image: postgres:18\n' | selinux_overlay_from_config armctl 2>/dev/null)"
+has "selinux: nothing to label gives an empty overlay" $'\nservices: {}' "$out"
+out="$(new_install se-missing; printf 'services:\n  arm-db:\n    volumes:\n      - type: bind\n        source: %s/gone\n        target: /gone\n' "${ARM_DIR}" | selinux_plan)"
+check "selinux: a source that does not exist needs no plan line" "" "$out"
+
+# --- reading compose's YAML (selinux_bind_mounts) ------------------------------
+# se_mounts <lines>: what the reader prints for one service whose volumes: list
+# is <lines>, indented as compose writes them; tabs are shown as |.
+se_mounts() {
+    printf 'services:\n  svc:\n    volumes:\n%s\n' "$1" | selinux_bind_mounts | tr '\t' '|'
+}
+# se_src <lines>: the same for one bind mount at /t whose source is <lines>
+# (the first line is what follows "source:").
+se_src() {
+    se_mounts "      - type: bind
+        source: $1
+        target: /t"
+}
+# Compose folds a long value at a space onto lines indented two deeper.
+check "yaml: a folded plain value is joined with one space" "svc|/t|0|0|-|/srv/arm/raw/A long folder name/rips" \
+    "$(se_src $'/srv/arm/raw/A long folder\n          name/rips')"
+check "yaml: a value folded over three lines" "svc|/t|0|0|-|/a b c d" "$(se_src $'/a b\n          c\n          d')"
+check "yaml: a value that starts on the line after its key" "svc|/t|0|0|-|/srv/a b" "$(se_src $'\n          /srv/a b')"
+check "yaml: a folded target is joined too" "svc|/a long target name|0|0|-|/s" \
+    "$(se_mounts $'      - type: bind\n        source: /s\n        target: /a long\n          target name')"
+check "yaml: the keys under bind: are still read after a folded value" "svc|/t|1|1|rslave|/a long name" \
+    "$(se_mounts $'      - type: bind\n        source: /a long\n          name\n        target: /t\n        read_only: true\n        bind:\n          create_host_path: true\n          propagation: rslave')"
+check "yaml: a folded single-quoted value; two quotes are one" "svc|/t|0|0|-|/it's a b: c" \
+    "$(se_src $'\'/it\'\'s a\n          b: c\'')"
+check "yaml: blanks after a closing quote are not text" "svc|/t|0|0|-|/a" "$(se_src "'/a'  ")"
+# Double quotes: every escape is decoded in one pass from the left.
+check "yaml: an escaped backslash, an escaped quote and a trailing escaped backslash" "svc|/t|0|0|-|/a\\\"b\\" \
+    "$(se_src '"/a\\\"b\\"')"
+check "yaml: hex and unicode escapes decode to UTF-8" $'svc|/t|0|0|-|/xA\xc3\xa9\xf0\x9f\x8e\xac/\xc2\xa0y' \
+    "$(se_src '"/x\x41é\U0001F3AC\/\_y"')"
+check "yaml: an escaped space that starts a folded line is kept" "svc|/t|0|0|-|/a b  c" "$(se_src $'"/a b\n          \\ c"')"
+check "yaml: a backslash that ends a line joins it to the next with nothing" "svc|/t|0|0|-|/ab" \
+    "$(se_src $'"/a\\\n          b"')"
+check "yaml: an escaped space just before a break is kept" "svc|/t|0|0|-|/a  b" "$(se_src $'"/a\\ \n          b"')"
+check "yaml: UTF-8 and a no-break space in a plain value pass through" $'svc|/t|0|0|-|/\xc3\xa9\xc2\xa0x' \
+    "$(se_src $'/\xc3\xa9\xc2\xa0x')"
+# A source or target that cannot be read, or that the plan and the overlay
+# cannot carry, is reported instead of guessed at.
+UNSAFE="a control character or line break in the path"
+se_bad() {  # se_bad <label> <why> <source lines>
+    check "yaml: $1" "!|svc|the source for /t|$2" "$(se_src "$3")"
+}
+se_bad "no closing double quote" "no closing quote" '"/a'
+se_bad "a lone backslash before the end" "no closing quote" "\"/a\\"
+se_bad "no closing single quote" "no closing quote" "'/a"
+se_bad "two single quotes at the end are one quote, not the close" "no closing quote" "'/a''"
+se_bad "text after a closing double quote" "text after the closing quote" '"/a" x'
+se_bad "text after a closing single quote" "text after the closing quote" "'/a' x"
+se_bad "an unknown escape" 'an escape it cannot use (\q)' '"/a\q"'
+se_bad "a \\x escape with bad digits" 'an escape it cannot use (\x)' '"/a\xZZ"'
+se_bad "a \\x escape cut short" 'an escape it cannot use (\x)' '"/a\x4"'
+se_bad "a \\x00 escape (NUL)" 'an escape it cannot use (\x)' '"/a\x00"'
+se_bad "a \\0 escape (NUL)" 'an escape it cannot use (\0)' '"/a\0"'
+se_bad "a surrogate code point" 'an escape it cannot use (\u)' '"/a\uD800"'
+se_bad "a code point past U+10FFFF" 'an escape it cannot use (\U)' '"/a\U00110000"'
+se_bad "a block scalar" "a YAML form it cannot read" $'|-\n          /a/b'
+se_bad "an alias" "a YAML form it cannot read" '*x'
+se_bad "a blank line inside the value" "${UNSAFE}" $'/a\n\n          b'
+se_bad "an escaped tab" "${UNSAFE}" '"/a\tb"'
+se_bad "a raw tab" "${UNSAFE}" $'/a\tb'
+se_bad "an escaped newline" "${UNSAFE}" '"/a\nb"'
+se_bad "a raw DEL" "${UNSAFE}" $'/a\x7fb'
+se_bad "a next-line character (U+0085)" "${UNSAFE}" '"/a\Nb"'
+se_bad "a raw C1 control" "${UNSAFE}" $'/a\xc2\x9bb'
+se_bad "a line separator (U+2028)" "${UNSAFE}" '"/a\Lb"'
+se_bad "a byte order mark" "${UNSAFE}" '"/a﻿b"'
+se_bad "a noncharacter (U+FFFF)" "${UNSAFE}" '"/a￿b"'
+check "yaml: an unreadable target is reported" "!|svc|a bind mount target|no closing quote" \
+    "$(se_mounts $'      - type: bind\n        source: /s\n        target: "/t')"
+check "yaml: a named volume is never reported" "" \
+    "$(se_mounts $'      - type: volume\n        source: "bad\n        target: /t')"
+
+# The plan carries an unreadable mount to the report, which says which one and
+# why; the overlay leaves it out.
+out="$( (new_install se-unread
+         printf 'services:\n  arm-db:\n    volumes:\n      - type: bind\n        source: "/a\\tb"\n        target: /t\n' \
+             | selinux_overlay_from_config armctl 2>&1) )"
+has "selinux: an unreadable mount is named in a warning" \
+    "arm-db: could not read the source for /t from the compose config (${UNSAFE}), so that mount is not labelled." "$out"
+has "selinux: the warning says how to label it by hand" "sudo chcon -R -t container_file_t '<path>'" "$out"
+has "selinux: an unreadable mount is left out of the overlay" $'\nservices: {}' "$out"
+
+# The reader on real `docker compose config` output (compose 5.7.1), made with
+#   docker compose -f deploy/tests/fixtures/selinux-compose.yml config \
+#       > deploy/tests/fixtures/selinux-compose-config.yml
+# Compose folds its long paths in all three styles. /ARMROOT is the test folder.
+SE_REAL="${HERE}/fixtures/selinux-compose-config.yml"
+SE_MOVIES=$'Movies \xf0\x9f\x8e\xac with a long name and a backslash at the end\\'
+out="$(sed 's|/ARMROOT|/R|g' "${SE_REAL}" | selinux_bind_mounts | tr '\t' '|')"
+has "real config: a folded plain source is read whole" \
+    "arm-backend|/raw|0|0|-|/R/arm/raw/A folder name long enough that compose folds it/onto another line" "$out"
+has "real config: a folded single-quoted source and a folded plain target are read whole" \
+    "arm-backend|/media/a target folder with a name long enough that compose folds it|1|0|rslave|/R/arm/media/Films: a name with a colon and a space, so it is quoted" "$out"
+has "real config: a folded double-quoted source with an escape and a trailing escaped backslash" \
+    "arm-backend|/movies|0|0|-|/R/arm/media/${SE_MOVIES}" "$out"
+has "real config: a path with a tab is reported, not read" "!|arm-backend|the source for /tab|${UNSAFE}" "$out"
+lacks "real config: a folded command is not read as a mount" "not-a-mount" "$out"
+check "real config: one line per bind mount" "7" "$(wc -l <<<"$out")"
+out="$(
+    new_install se-real
+    mkdir -p "${ARM_DIR}/logs" "${ARM_DIR}/db" "${ARM_DIR}/raw/A folder name long enough that compose folds it/onto another line" \
+        "${ARM_DIR}/media/Films: a name with a colon and a space, so it is quoted" "${ARM_DIR}/media/${SE_MOVIES}" \
+        "${ARM_DIR}/raw/a folder with a tab"$'\t'"here"
+    selinux_is_socket() { [[ "$1" == /var/run/docker.sock ]]; }
+    selinux_label_type() { echo user_home_t; }
+    selinux_fs_type() { echo ext2/ext3; }
+    sed "s|/ARMROOT|${TMPROOT}/se-real|g" "${SE_REAL}" | selinux_overlay_from_config armctl 2>&1
+)"
+A="${TMPROOT}/se-real/arm"
+has "real config: the folded raw folder is labelled under its full path" \
+    "        source: \"${A}/raw/A folder name long enough that compose folds it/onto another line\""$'\n        target: "/raw"\n        bind:\n          selinux: z' "$out"
+has "real config: the folded quoted source and target are written back whole" \
+    "        source: \"${A}/media/Films: a name with a colon and a space, so it is quoted\""$'\n        target: "/media/a target folder with a name long enough that compose folds it"\n        read_only: true\n        bind:\n          propagation: rslave\n          selinux: z' "$out"
+has "real config: the escaped source is written back with its backslash escaped" \
+    "        source: \"${A}/media/${SE_MOVIES}\\\""$'\n        target: "/movies"' "$out"
+has "real config: the tab path is reported" "arm-backend: could not read the source for /tab" "$out"
+has "real config: five folders are labelled" "labelling 5 bind-mounted path(s)" "$out"
+has "real config: the backend still runs unlabelled for the socket" $'  arm-backend:\n    security_opt:\n      - label=disable' "$out"
+
+# The per-mount decision and the device rule, case by case.
+check "selinux: action, inside on a Linux fs" "label" "$(selinux_mount_action 1 xfs user_home_t)"
+check "selinux: action, inside on NFS" "hint" "$(selinux_mount_action 1 nfs nfs_t)"
+check "selinux: action, inside on NFS mounted with context=" "skip" "$(selinux_mount_action 1 nfs container_file_t)"
+check "selinux: action, outside and already usable" "skip" "$(selinux_mount_action 0 xfs container_file_t)"
+check "selinux: action, a host without labels" "skip" "$(selinux_mount_action 0 xfs '')"
+check "selinux: action, outside with another label" "hint" "$(selinux_mount_action 0 xfs user_home_t)"
+se_never() { if selinux_never_label "$1" "$2"; then echo never; else echo maybe; fi; }
+check "selinux: /dev/disk is never labelled" "never" "$(se_never /dev/disk ext4)"
+check "selinux: /run trees are never labelled" "never" "$(se_never /run/udev tmpfs)"
+check "selinux: anything on devtmpfs is never labelled" "never" "$(se_never /srv/x devtmpfs)"
+check "selinux: /device-library is not /dev" "maybe" "$(se_never /device-library ext4)"
+
+# The real probes, on this host. On a host without SELinux the label is empty;
+# on one with it, a type.
+check "selinux: the fs probe names the filesystem" "yes" "$( [[ -n "$(selinux_fs_type "${TMPROOT}")" ]] && echo yes || echo no )"
+check "selinux: the label probe gives a type or nothing" "yes" \
+    "$( [[ "$(selinux_label_type "${TMPROOT}")" =~ ^([a-z0-9_]+_t)?$ ]] && echo yes || echo no )"
+check "selinux: a missing path has no label" "" "$(selinux_label_type "${TMPROOT}/no-such-path")"
+: > "${TMPROOT}/plain-file"
+check "selinux: a plain file is not a socket" "no" "$(selinux_is_socket "${TMPROOT}/plain-file" && echo yes || echo no)"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "${TMPROOT}/real.sock"
+    check "selinux: a real socket is a socket" "yes" "$(selinux_is_socket "${TMPROOT}/real.sock" && echo yes || echo no)"
+fi
+check "selinux: an unknown boolean is off" "no" "$(selinux_bool_on arm_no_such_boolean && echo yes || echo no)"
+
+# The mode switch and detection.
+se_mode() {  # se_mode <case> <.env line> <docker info stdout, or FAIL>
+    (
+        new_install "$1"
+        printf '%s\n' "$2" > "${ENV_FILE}"
+        info="$3"
+        docker() { [[ "${info}" == FAIL ]] && return 1; printf '%s\n' "${info}"; }
+        if selinux_labels_needed 2>/dev/null; then echo yes; else echo no; fi
+    )
+}
+check "selinux: auto follows docker info (selinux)" "yes" "$(se_mode sm1 '' '["name=seccomp,profile=builtin","name=selinux"]')"
+check "selinux: auto follows docker info (no selinux)" "no" "$(se_mode sm2 'ARM_SELINUX_LABELS=auto' '["name=seccomp,profile=builtin"]')"
+check "selinux: auto follows docker info (Ubuntu, AppArmor)" "no" "$(se_mode sm2a '' '["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"]')"
+check "selinux: auto with docker unreachable is no" "no" "$(se_mode sm3 '' FAIL)"
+check "selinux: off wins over docker" "no" "$(se_mode sm4 'ARM_SELINUX_LABELS=off' '["name=selinux"]')"
+check "selinux: on wins over docker" "yes" "$(se_mode sm5 'ARM_SELINUX_LABELS=on' FAIL)"
+# Docker reports SELinux here, so "yes" shows the unknown value fell back to
+# auto (off would give "no").
+check "selinux: an unknown value falls back to auto" "yes" "$(se_mode sm6 'ARM_SELINUX_LABELS=yes' '["name=selinux"]')"
+out="$( (new_install sm7; printf 'ARM_SELINUX_LABELS=yes\n' > "${ENV_FILE}"; selinux_labels_mode) 2>&1 )"
+has "selinux: an unknown value is named in a warning" "ignoring ARM_SELINUX_LABELS='yes' (use auto, on or off)" "$out"
+
+# armctl: the overlay is on the compose command line only once it exists, and
+# goes after the host overlay.
+out="$( (new_install se-cmd; printf '%s\n' "${ARM_COMPOSE_CMD[*]}") )"
+lacks "selinux: no overlay file, no -f for it" "selinux-overlay.yml" "$out"
+out="$( (new_install se-cmd2; ensure_selinux_overlay_file "${SELINUX_OVERLAY}"
+         use_env_file "${ENV_FILE}"; printf '%s\n' "${ARM_COMPOSE_CMD[*]}") )"
+has "selinux: the overlay comes last, after the host overlay" "host-overlay.yml -f ${TMPROOT}/se-cmd2/arm/.armctl/selinux-overlay.yml" "$out"
+
+# apply_selinux_labels: a host that never needed it gets no file; one that does
+# gets the file, written from an emptied overlay, on the command line.
+out="$( (new_install se-apply-no; selinux_labels_needed() { return 1; }; apply_selinux_labels
+         [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo nofile) )"
+check "selinux: not needed and never written: no file" "nofile" "$out"
+out="$( (new_install se-apply-yes; mkdir -p "${ARM_DIR}/logs"; : > "${ENV_FILE}"
+         selinux_labels_needed() { return 0; }
+         selinux_label_type() { echo user_home_t; }
+         printf 'stale\n' > "${SELINUX_OVERLAY}"
+         compose() { [[ "$(cat "${SELINUX_OVERLAY}")" == "services: {}" ]] || echo "STALE INPUT" >&2
+                     printf 'services:\n  arm-backend:\n    volumes:\n      - type: bind\n        source: %s/logs\n        target: /logs\n' "${ARM_DIR}"; }
+         apply_selinux_labels 2>&1
+         printf '%s\n' "${ARM_COMPOSE_CMD[*]}"
+         echo "TMP=$( [[ -e "${SELINUX_OVERLAY}.tmp" ]] && echo left || echo none )"
+         echo "OVERLAY:"; cat "${SELINUX_OVERLAY}") )"
+lacks "selinux: the config is read with the overlay emptied" "STALE INPUT" "$out"
+has "selinux: needed: the overlay is on the command line" "-f ${TMPROOT}/se-apply-yes/arm/.armctl/selinux-overlay.yml" "$out"
+has "selinux: needed: the overlay labels the logs folder" $'target: "/logs"\n        bind:\n          selinux: z' "$out"
+has "selinux: needed: the overlay file is replaced with the new one" \
+    $'OVERLAY:\n# Generated by armctl (deploy/lib/selinux.sh). Do not edit: it is rewritten on every run.\nservices:' "$out"
+lacks "selinux: needed: the old overlay is gone" "stale" "$out"
+has "selinux: needed: no temporary file is left" "TMP=none" "$out"
+out="$( (new_install se-apply-fail; : > "${ENV_FILE}"; printf 'stale\n' > "${SELINUX_OVERLAY}"
+         selinux_labels_needed() { return 0; }
+         compose() { return 1; }
+         rc=0; apply_selinux_labels 2>&1 || rc=$?
+         echo "rc=${rc}"
+         echo "TMP=$( [[ -e "${SELINUX_OVERLAY}.tmp" ]] && echo left || echo none )"
+         echo "OVERLAY=$(cat "${SELINUX_OVERLAY}")") )"
+has "selinux: an unreadable config fails the step" "rc=1" "$out"
+has "selinux: an unreadable config is reported" "could not read the compose config" "$out"
+has "selinux: an unreadable config leaves the overlay empty" "OVERLAY=services: {}" "$out"
+has "selinux: an unreadable config leaves no temporary file" "TMP=none" "$out"
+out="$( (new_install se-apply-off; printf 'old\n' > "${SELINUX_OVERLAY}"; selinux_labels_needed() { return 1; }
+         apply_selinux_labels; cat "${SELINUX_OVERLAY}") )"
+check "selinux: no longer needed: the overlay is emptied, not removed" "services: {}" "$out"
+out="$( (new_install se-clear; printf 'old\n' > "${SELINUX_OVERLAY}"; selinux_clear_overlay "${SELINUX_OVERLAY}"
+         cat "${SELINUX_OVERLAY}") )"
+check "selinux: clearing an overlay empties it" "services: {}" "$out"
+out="$( (new_install se-clear-none; selinux_clear_overlay "${SELINUX_OVERLAY}"
+         [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo nofile) )"
+check "selinux: clearing where there is no overlay creates none" "nofile" "$out"
+
+# An upgrade runs go_live in a subshell. When go_live creates the overlay,
+# finish_up must still see it on the compose command line.
+# shellcheck disable=SC2016 # evaluated inside apply_case
+out="$(apply_case apply-selinux '' 'apply_selinux_labels() { echo apply_selinux_labels >> "${log_file}"; selinux_empty_overlay "${SELINUX_OVERLAY}"; use_env_file "${ENV_FILE}"; }; published_url() { echo "FINISH ${ARM_COMPOSE_CMD[*]}" >> "${log_file}"; }')"
+has "selinux: after an upgrade creates the overlay, finish_up uses it" "/.armctl/selinux-overlay.yml;" "$out"
+
+# The overlay names the services of the release that wrote it. An upgrade, or a
+# move back to an older release, reads it with the other release's compose
+# files, where a service that release lacks makes every compose command fail.
+# So it is emptied before the first one (select_up_services).
+# shellcheck disable=SC2016 # evaluated inside apply_case
+se_stale='printf "services:\n  arm-retired:\n    security_opt:\n      - label=disable\n" > "${SELINUX_OVERLAY}"
+          select_up_services() { echo "SELECT_OVERLAY=$(tr "\n" " " < "${SELINUX_OVERLAY}")" >> "${log_file}"; }'
+out="$(apply_case apply-se-stale '' "${se_stale}")"
+has "selinux: an upgrade empties the old release's overlay before the first compose command" "SELECT_OVERLAY=services: {} ;" "$out"
+has "selinux: the upgrade then completes" "rc=0;" "$out"
+out="$(apply_case apply-se-back '' "${se_stale}" --to v3.0.0)"
+has "selinux: a move back to an older release empties it the same way" "SELECT_OVERLAY=services: {} ;" "$out"
+has "selinux: the move back completes" "rc=0;" "$out"
+has "selinux: the move back reaches the older release" "CURRENT=releases/v3.0.0;" "$out"
+# shellcheck disable=SC2016 # evaluated inside apply_case
+out="$(apply_case apply-se-none '' 'select_up_services() { echo "SELECT_OVERLAY=$( [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo none )" >> "${log_file}"; }')"
+has "selinux: an upgrade on a host with no overlay creates none" "SELECT_OVERLAY=none;" "$out"
+out="$(apply_case apply-se-fail '' 'selinux_clear_overlay() { return 1; }')"
+has "selinux: an overlay that cannot be emptied stops the upgrade" "rc=1;" "$out"
+lacks "selinux: the stopped upgrade runs no compose step" "select_up_services" "$out"
+has "selinux: the stopped upgrade says why" "could not empty ${TMPROOT}/apply-se-fail/arm/.armctl/selinux-overlay.yml" "$out"
+has "selinux: the stopped upgrade leaves .env on the old release" "TAG=v3.1.0;" "$out"
 
 exit "$fail"

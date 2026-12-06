@@ -31,7 +31,7 @@ Usage: armctl <command> [options]
 USAGE
 }
 
-for _lib in common detect certs udev lifecycle; do
+for _lib in common detect certs udev lifecycle selinux; do
     # shellcheck source=/dev/null
     source "${ARMCTL_RELEASE_DIR}/lib/${_lib}.sh"
 done
@@ -74,6 +74,11 @@ use_env_file() {
         -f "${ARMCTL_RELEASE_DIR}/docker-compose.yml.example"
         -f "${ARMCTL_RELEASE_DIR}/docker-compose.release.yml"
         -f "${HOST_OVERLAY}")
+    # Last, so its labels also cover the host overlay's raw and media mounts.
+    # It exists only on a host that has needed it (apply_selinux_labels).
+    if [[ -f "${SELINUX_OVERLAY:-}" ]]; then
+        ARM_COMPOSE_CMD+=(-f "${SELINUX_OVERLAY}")
+    fi
 }
 
 # The compose template writes its paths as ./arm/..., so compose runs from the
@@ -90,6 +95,7 @@ armctl_settings() {
     ARM_PARENT_DIR="$(dirname "${ARM_DIR}")"
     ARM_STATE_DIR="${ARM_DIR}/.armctl"
     HOST_OVERLAY="${ARM_STATE_DIR}/host-overlay.yml"
+    SELINUX_OVERLAY="${ARM_STATE_DIR}/selinux-overlay.yml"
     ARM_CERTS_DIR="${ARM_DIR}/certs"
     ARM_COMPOSE_CWD="${ARM_PARENT_DIR}"
     DB_SERVICE="arm-db"
@@ -204,10 +210,21 @@ verify_images_present() {
     exit 1
 }
 
+# SELinux (lib/selinux.sh): on a host whose Docker labels containers, write the
+# overlay that labels the mounts under ${ARM_DIR} and runs the backend (it
+# mounts the Docker socket) with label=disable, and put it on the compose
+# command line (use_env_file adds it once the file exists).
+apply_selinux_labels() {
+    selinux_apply "${SELINUX_OVERLAY}" armctl use_env_file "${ENV_FILE}"
+}
+
 # Remove what the backend spawned, start from the pulled images, and bring the
 # rippers back. Everything before this point leaves the running stack alone.
+# The SELinux overlay is written here, against the release and .env that are
+# about to start (after an upgrade's switch, not before it).
 go_live() {
     local started_before
+    apply_selinux_labels
     started_before="$(backend_started_at)"
     remove_spawned_containers
     remove_retired_services
@@ -499,8 +516,10 @@ cmd_upgrade() {
     run_new_release "${new_dir}/armctl.sh" apply-upgrade --from "${from}" --to "${target}" "${pass[@]+"${pass[@]}"}"
 }
 
-# Runs in the NEW release. Everything up to "The switch" works on a candidate
-# .env and leaves the running install exactly as it was.
+# Runs in the NEW release, for an upgrade and for a move back to an older
+# release alike. Everything up to "The switch" works on a candidate .env and
+# leaves the running containers exactly as they were. It does empty the
+# SELinux overlay first (see below).
 cmd_apply_upgrade() {
     local from="" to="" live_env env_next rc
     while [[ $# -gt 0 ]]; do
@@ -521,6 +540,13 @@ cmd_apply_upgrade() {
     load_profile
     ARM_HINT_FORCE_CMD="${ARMCTL_CMD} upgrade --force"
     ARM_HINT_IMAGES_READY="The new images are pulled"
+
+    # The SELinux overlay names the services of the release that wrote it. Read
+    # with this release's compose files, a service this one does not have would
+    # make every compose command fail, so it is emptied before the first one.
+    # go_live writes it again for this release after the switch; until then the
+    # running containers keep their labels, and so do the folders on disk.
+    selinux_clear_overlay "${SELINUX_OVERLAY}" || { arm_err "could not empty ${SELINUX_OVERLAY}"; exit 1; }
 
     # The candidate .env: the live one, plus any settings this release adds,
     # with every image pinned to the new release.
@@ -553,6 +579,9 @@ cmd_apply_upgrade() {
     set +e
     ( set -e; go_live )
     rc=$?
+    # go_live ran in a subshell: if it created the SELinux overlay, put it on
+    # this shell's compose command line too, so finish_up sees the same stack.
+    use_env_file "${live_env}"
     if [[ "${rc}" -eq 0 ]]; then
         ( set -e; finish_up )
         rc=$?
