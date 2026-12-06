@@ -5,6 +5,7 @@ from enum import IntEnum, StrEnum
 
 # <linux/cdrom.h>
 CDROM_DRIVE_STATUS = 0x5326
+CDROM_DISC_STATUS = 0x5327
 
 CDS_NO_INFO = 0
 CDS_NO_DISC = 1
@@ -23,6 +24,23 @@ class DriveState(IntEnum):
     # it (drive unplugged, or not yet enumerated). Neutral for InsertDetector,
     # like NO_INFO; the poll loop resets the detector explicitly on reattach.
     ABSENT = -1
+
+
+class DiscContent(IntEnum):
+    """What the kernel reads from the loaded disc's table of contents (CDROM_DISC_STATUS). DVDs and Blu-rays
+    report DATA_1."""
+
+    NO_INFO = 0
+    NO_DISC = 1
+    AUDIO = 100
+    DATA_1 = 101
+    DATA_2 = 102
+    XA_2_1 = 103
+    XA_2_2 = 104
+    MIXED = 105  # audio tracks plus a data track (enhanced CD)
+
+
+AUDIO_CONTENT = frozenset({DiscContent.AUDIO, DiscContent.MIXED})
 
 
 class DriveErrorKind(StrEnum):
@@ -47,16 +65,29 @@ def classify_drive_error(exc: OSError) -> DriveErrorKind:
     return DriveErrorKind.OTHER
 
 
-def read_drive_status(device_path: str) -> DriveState:
+def _query_drive(device_path: str, request: int) -> int:
+    """One argument-less ioctl on the drive node, opened non-blocking so it answers without waiting for the medium."""
     fd = os.open(device_path, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        raw = fcntl.ioctl(fd, CDROM_DRIVE_STATUS)
+        return fcntl.ioctl(fd, request)
     finally:
         os.close(fd)
+
+
+def read_drive_status(device_path: str) -> DriveState:
+    raw = _query_drive(device_path, CDROM_DRIVE_STATUS)
     try:
         return DriveState(raw)
     except ValueError:
         return DriveState.NO_INFO
+
+
+def read_disc_content(device_path: str) -> DiscContent:
+    raw = _query_drive(device_path, CDROM_DISC_STATUS)
+    try:
+        return DiscContent(raw)
+    except ValueError:
+        return DiscContent.NO_INFO
 
 
 # A real drive only reports TRAY_OPEN for a ~2s flash when the tray opens,
