@@ -4,10 +4,11 @@ from arm_common import DiscType, IsoPreparePhase
 from arm_common.schemas import ScanResult
 
 from arm_ripper import iso_extract, prepare
+from arm_ripper.drive_poll import AUDIO_CONTENT, read_disc_content
 from arm_ripper.scan.data import scan_data
 from arm_ripper.scan.makemkv import SCAN_TIMEOUT_SECONDS, ScanError, scan_disc as scan_makemkv
 from arm_ripper.scan.musicbrainz_disc import scan_cd
-from arm_ripper.source import is_iso_source
+from arm_ripper.source import is_file_source, is_iso_source
 
 logger = logging.getLogger("arm_ripper.scan")
 
@@ -50,8 +51,8 @@ async def _scan_extracted(device_path: str, min_title_length_seconds: int, timeo
 async def scan(
     device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
 ) -> ScanResult:
-    """Heuristic disc scan: MakeMKV first (listing titles down to `min_title_length_seconds`), fall back to
-    MusicBrainz disc-id, then data.
+    """Heuristic disc scan: a disc the kernel reports as audio is read as a CD straight away; otherwise MakeMKV
+    first (listing titles down to `min_title_length_seconds`), fall back to MusicBrainz disc-id, then data.
 
     An ISO ripper reports this as its "preparing" phase (`prepare`, a no-op
     for a physical drive) until the scan is done and identify takes over."""
@@ -62,7 +63,43 @@ async def scan(
         await prepare.finish()
 
 
+def _reports_audio(device_path: str) -> bool:
+    """Whether the kernel reads audio tracks in the loaded disc's table of contents. False for an image file or a
+    disc folder, which have no drive to ask, and when the drive cannot answer."""
+    if is_file_source(device_path):
+        return False
+    try:
+        return read_disc_content(device_path) in AUDIO_CONTENT
+    except OSError as e:
+        logger.info("disc status unreadable device=%s err=%s", device_path, e)
+        return False
+
+
+def _log_cd_scan(device_path: str, cd: ScanResult) -> None:
+    logger.info(
+        "scan complete device=%s disc_type=cd disc_id=%s tracks=%s",
+        device_path,
+        cd.musicbrainz_disc_id,
+        cd.raw.get("track_count"),
+    )
+
+
+async def _scan_audio_cd(device_path: str) -> ScanResult | None:
+    """The CD scan of a disc the kernel reports as audio, before MakeMKV is asked about it. None for any other
+    disc, or when libdiscid reads no tracks."""
+    if not _reports_audio(device_path):
+        return None
+    cd = await scan_cd(device_path)
+    if cd is not None:
+        _log_cd_scan(device_path, cd)
+    return cd
+
+
 async def _scan(device_path: str, min_title_length_seconds: int, timeout_seconds: float) -> ScanResult:
+    audio_cd = await _scan_audio_cd(device_path)
+    if audio_cd is not None:
+        return audio_cd
+
     try:
         result = await scan_makemkv(device_path, min_title_length_seconds, timeout_seconds=timeout_seconds)
     except ScanError as e:
@@ -86,12 +123,7 @@ async def _scan(device_path: str, min_title_length_seconds: int, timeout_seconds
 
     cd = await scan_cd(device_path)
     if cd is not None:
-        logger.info(
-            "scan complete device=%s disc_type=cd disc_id=%s tracks=%s",
-            device_path,
-            cd.musicbrainz_disc_id,
-            cd.raw.get("track_count"),
-        )
+        _log_cd_scan(device_path, cd)
         return cd
 
     if result is not None:
