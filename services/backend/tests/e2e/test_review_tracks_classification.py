@@ -21,7 +21,6 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import jobs as jobs_router
 from arm_common import (
     DiscType,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -51,7 +50,6 @@ async def test_review_tracks_carry_the_scan_fields_and_verdicts(
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
