@@ -1447,6 +1447,11 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
         return None
 
     monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
+
+    async def _no_playlists(_p):
+        return []
+
+    monkeypatch.setattr(makemkv_module, "scan_playlists", _no_playlists)
     runs = {"n": 0}
     output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
 

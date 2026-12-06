@@ -50,6 +50,17 @@ def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(mk, "probe_layout", _none)
 
 
+@pytest.fixture(autouse=True)
+def _no_playlist_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A scan reads the Blu-ray playlists in a 7-Zip child process before makemkvcon; these tests fake the spawn, so
+    the read finds no playlists."""
+
+    async def _none(_device: str) -> list:
+        return []
+
+    monkeypatch.setattr(mk, "scan_playlists", _none)
+
+
 class _FakeClock:
     """A monotonic clock the test moves by hand."""
 
