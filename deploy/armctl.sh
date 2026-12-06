@@ -516,8 +516,10 @@ cmd_upgrade() {
     run_new_release "${new_dir}/armctl.sh" apply-upgrade --from "${from}" --to "${target}" "${pass[@]+"${pass[@]}"}"
 }
 
-# Runs in the NEW release. Everything up to "The switch" works on a candidate
-# .env and leaves the running install exactly as it was.
+# Runs in the NEW release, for an upgrade and for a move back to an older
+# release alike. Everything up to "The switch" works on a candidate .env and
+# leaves the running containers exactly as they were. It does empty the
+# SELinux overlay first (see below).
 cmd_apply_upgrade() {
     local from="" to="" live_env env_next rc
     while [[ $# -gt 0 ]]; do
@@ -538,6 +540,13 @@ cmd_apply_upgrade() {
     load_profile
     ARM_HINT_FORCE_CMD="${ARMCTL_CMD} upgrade --force"
     ARM_HINT_IMAGES_READY="The new images are pulled"
+
+    # The SELinux overlay names the services of the release that wrote it. Read
+    # with this release's compose files, a service this one does not have would
+    # make every compose command fail, so it is emptied before the first one.
+    # go_live writes it again for this release after the switch; until then the
+    # running containers keep their labels, and so do the folders on disk.
+    selinux_clear_overlay "${SELINUX_OVERLAY}" || { arm_err "could not empty ${SELINUX_OVERLAY}"; exit 1; }
 
     # The candidate .env: the live one, plus any settings this release adds,
     # with every image pinned to the new release.

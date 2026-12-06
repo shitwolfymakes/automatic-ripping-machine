@@ -1340,6 +1340,127 @@ lacks "selinux: a filesystem with no boolean gets no setsebool" "setsebool" "${o
 
 out="$(new_install se-none; printf 'services:\n  arm-db:\n    image: postgres:18\n' | selinux_overlay_from_config armctl 2>/dev/null)"
 has "selinux: nothing to label gives an empty overlay" $'\nservices: {}' "$out"
+out="$(new_install se-missing; printf 'services:\n  arm-db:\n    volumes:\n      - type: bind\n        source: %s/gone\n        target: /gone\n' "${ARM_DIR}" | selinux_plan)"
+check "selinux: a source that does not exist needs no plan line" "" "$out"
+
+# --- reading compose's YAML (selinux_bind_mounts) ------------------------------
+# se_mounts <lines>: what the reader prints for one service whose volumes: list
+# is <lines>, indented as compose writes them; tabs are shown as |.
+se_mounts() {
+    printf 'services:\n  svc:\n    volumes:\n%s\n' "$1" | selinux_bind_mounts | tr '\t' '|'
+}
+# se_src <lines>: the same for one bind mount at /t whose source is <lines>
+# (the first line is what follows "source:").
+se_src() {
+    se_mounts "      - type: bind
+        source: $1
+        target: /t"
+}
+# Compose folds a long value at a space onto lines indented two deeper.
+check "yaml: a folded plain value is joined with one space" "svc|/t|0|0|-|/srv/arm/raw/A long folder name/rips" \
+    "$(se_src $'/srv/arm/raw/A long folder\n          name/rips')"
+check "yaml: a value folded over three lines" "svc|/t|0|0|-|/a b c d" "$(se_src $'/a b\n          c\n          d')"
+check "yaml: a value that starts on the line after its key" "svc|/t|0|0|-|/srv/a b" "$(se_src $'\n          /srv/a b')"
+check "yaml: a folded target is joined too" "svc|/a long target name|0|0|-|/s" \
+    "$(se_mounts $'      - type: bind\n        source: /s\n        target: /a long\n          target name')"
+check "yaml: the keys under bind: are still read after a folded value" "svc|/t|1|1|rslave|/a long name" \
+    "$(se_mounts $'      - type: bind\n        source: /a long\n          name\n        target: /t\n        read_only: true\n        bind:\n          create_host_path: true\n          propagation: rslave')"
+check "yaml: a folded single-quoted value; two quotes are one" "svc|/t|0|0|-|/it's a b: c" \
+    "$(se_src $'\'/it\'\'s a\n          b: c\'')"
+check "yaml: blanks after a closing quote are not text" "svc|/t|0|0|-|/a" "$(se_src "'/a'  ")"
+# Double quotes: every escape is decoded in one pass from the left.
+check "yaml: an escaped backslash, an escaped quote and a trailing escaped backslash" "svc|/t|0|0|-|/a\\\"b\\" \
+    "$(se_src '"/a\\\"b\\"')"
+check "yaml: hex and unicode escapes decode to UTF-8" $'svc|/t|0|0|-|/xA\xc3\xa9\xf0\x9f\x8e\xac/\xc2\xa0y' \
+    "$(se_src '"/x\x41é\U0001F3AC\/\_y"')"
+check "yaml: an escaped space that starts a folded line is kept" "svc|/t|0|0|-|/a b  c" "$(se_src $'"/a b\n          \\ c"')"
+check "yaml: a backslash that ends a line joins it to the next with nothing" "svc|/t|0|0|-|/ab" \
+    "$(se_src $'"/a\\\n          b"')"
+check "yaml: an escaped space just before a break is kept" "svc|/t|0|0|-|/a  b" "$(se_src $'"/a\\ \n          b"')"
+check "yaml: UTF-8 and a no-break space in a plain value pass through" $'svc|/t|0|0|-|/\xc3\xa9\xc2\xa0x' \
+    "$(se_src $'/\xc3\xa9\xc2\xa0x')"
+# A source or target that cannot be read, or that the plan and the overlay
+# cannot carry, is reported instead of guessed at.
+UNSAFE="a control character or line break in the path"
+se_bad() {  # se_bad <label> <why> <source lines>
+    check "yaml: $1" "!|svc|the source for /t|$2" "$(se_src "$3")"
+}
+se_bad "no closing double quote" "no closing quote" '"/a'
+se_bad "a lone backslash before the end" "no closing quote" "\"/a\\"
+se_bad "no closing single quote" "no closing quote" "'/a"
+se_bad "two single quotes at the end are one quote, not the close" "no closing quote" "'/a''"
+se_bad "text after a closing double quote" "text after the closing quote" '"/a" x'
+se_bad "text after a closing single quote" "text after the closing quote" "'/a' x"
+se_bad "an unknown escape" 'an escape it cannot use (\q)' '"/a\q"'
+se_bad "a \\x escape with bad digits" 'an escape it cannot use (\x)' '"/a\xZZ"'
+se_bad "a \\x escape cut short" 'an escape it cannot use (\x)' '"/a\x4"'
+se_bad "a \\x00 escape (NUL)" 'an escape it cannot use (\x)' '"/a\x00"'
+se_bad "a \\0 escape (NUL)" 'an escape it cannot use (\0)' '"/a\0"'
+se_bad "a surrogate code point" 'an escape it cannot use (\u)' '"/a\uD800"'
+se_bad "a code point past U+10FFFF" 'an escape it cannot use (\U)' '"/a\U00110000"'
+se_bad "a block scalar" "a YAML form it cannot read" $'|-\n          /a/b'
+se_bad "an alias" "a YAML form it cannot read" '*x'
+se_bad "a blank line inside the value" "${UNSAFE}" $'/a\n\n          b'
+se_bad "an escaped tab" "${UNSAFE}" '"/a\tb"'
+se_bad "a raw tab" "${UNSAFE}" $'/a\tb'
+se_bad "an escaped newline" "${UNSAFE}" '"/a\nb"'
+se_bad "a raw DEL" "${UNSAFE}" $'/a\x7fb'
+se_bad "a next-line character (U+0085)" "${UNSAFE}" '"/a\Nb"'
+se_bad "a raw C1 control" "${UNSAFE}" $'/a\xc2\x9bb'
+se_bad "a line separator (U+2028)" "${UNSAFE}" '"/a\Lb"'
+se_bad "a byte order mark" "${UNSAFE}" '"/a﻿b"'
+se_bad "a noncharacter (U+FFFF)" "${UNSAFE}" '"/a￿b"'
+check "yaml: an unreadable target is reported" "!|svc|a bind mount target|no closing quote" \
+    "$(se_mounts $'      - type: bind\n        source: /s\n        target: "/t')"
+check "yaml: a named volume is never reported" "" \
+    "$(se_mounts $'      - type: volume\n        source: "bad\n        target: /t')"
+
+# The plan carries an unreadable mount to the report, which says which one and
+# why; the overlay leaves it out.
+out="$( (new_install se-unread
+         printf 'services:\n  arm-db:\n    volumes:\n      - type: bind\n        source: "/a\\tb"\n        target: /t\n' \
+             | selinux_overlay_from_config armctl 2>&1) )"
+has "selinux: an unreadable mount is named in a warning" \
+    "arm-db: could not read the source for /t from the compose config (${UNSAFE}), so that mount is not labelled." "$out"
+has "selinux: the warning says how to label it by hand" "sudo chcon -R -t container_file_t '<path>'" "$out"
+has "selinux: an unreadable mount is left out of the overlay" $'\nservices: {}' "$out"
+
+# The reader on real `docker compose config` output (compose 5.7.1), made with
+#   docker compose -f deploy/tests/fixtures/selinux-compose.yml config \
+#       > deploy/tests/fixtures/selinux-compose-config.yml
+# Compose folds its long paths in all three styles. /ARMROOT is the test folder.
+SE_REAL="${HERE}/fixtures/selinux-compose-config.yml"
+SE_MOVIES=$'Movies \xf0\x9f\x8e\xac with a long name and a backslash at the end\\'
+out="$(sed 's|/ARMROOT|/R|g' "${SE_REAL}" | selinux_bind_mounts | tr '\t' '|')"
+has "real config: a folded plain source is read whole" \
+    "arm-backend|/raw|0|0|-|/R/arm/raw/A folder name long enough that compose folds it/onto another line" "$out"
+has "real config: a folded single-quoted source and a folded plain target are read whole" \
+    "arm-backend|/media/a target folder with a name long enough that compose folds it|1|0|rslave|/R/arm/media/Films: a name with a colon and a space, so it is quoted" "$out"
+has "real config: a folded double-quoted source with an escape and a trailing escaped backslash" \
+    "arm-backend|/movies|0|0|-|/R/arm/media/${SE_MOVIES}" "$out"
+has "real config: a path with a tab is reported, not read" "!|arm-backend|the source for /tab|${UNSAFE}" "$out"
+lacks "real config: a folded command is not read as a mount" "not-a-mount" "$out"
+check "real config: one line per bind mount" "7" "$(wc -l <<<"$out")"
+out="$(
+    new_install se-real
+    mkdir -p "${ARM_DIR}/logs" "${ARM_DIR}/db" "${ARM_DIR}/raw/A folder name long enough that compose folds it/onto another line" \
+        "${ARM_DIR}/media/Films: a name with a colon and a space, so it is quoted" "${ARM_DIR}/media/${SE_MOVIES}" \
+        "${ARM_DIR}/raw/a folder with a tab"$'\t'"here"
+    selinux_is_socket() { [[ "$1" == /var/run/docker.sock ]]; }
+    selinux_label_type() { echo user_home_t; }
+    selinux_fs_type() { echo ext2/ext3; }
+    sed "s|/ARMROOT|${TMPROOT}/se-real|g" "${SE_REAL}" | selinux_overlay_from_config armctl 2>&1
+)"
+A="${TMPROOT}/se-real/arm"
+has "real config: the folded raw folder is labelled under its full path" \
+    "        source: \"${A}/raw/A folder name long enough that compose folds it/onto another line\""$'\n        target: "/raw"\n        bind:\n          selinux: z' "$out"
+has "real config: the folded quoted source and target are written back whole" \
+    "        source: \"${A}/media/Films: a name with a colon and a space, so it is quoted\""$'\n        target: "/media/a target folder with a name long enough that compose folds it"\n        read_only: true\n        bind:\n          propagation: rslave\n          selinux: z' "$out"
+has "real config: the escaped source is written back with its backslash escaped" \
+    "        source: \"${A}/media/${SE_MOVIES}\\\""$'\n        target: "/movies"' "$out"
+has "real config: the tab path is reported" "arm-backend: could not read the source for /tab" "$out"
+has "real config: five folders are labelled" "labelling 5 bind-mounted path(s)" "$out"
+has "real config: the backend still runs unlabelled for the socket" $'  arm-backend:\n    security_opt:\n      - label=disable' "$out"
 
 # The per-mount decision and the device rule, case by case.
 check "selinux: action, inside on a Linux fs" "label" "$(selinux_mount_action 1 xfs user_home_t)"
@@ -1434,11 +1555,40 @@ has "selinux: an unreadable config leaves no temporary file" "TMP=none" "$out"
 out="$( (new_install se-apply-off; printf 'old\n' > "${SELINUX_OVERLAY}"; selinux_labels_needed() { return 1; }
          apply_selinux_labels; cat "${SELINUX_OVERLAY}") )"
 check "selinux: no longer needed: the overlay is emptied, not removed" "services: {}" "$out"
+out="$( (new_install se-clear; printf 'old\n' > "${SELINUX_OVERLAY}"; selinux_clear_overlay "${SELINUX_OVERLAY}"
+         cat "${SELINUX_OVERLAY}") )"
+check "selinux: clearing an overlay empties it" "services: {}" "$out"
+out="$( (new_install se-clear-none; selinux_clear_overlay "${SELINUX_OVERLAY}"
+         [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo nofile) )"
+check "selinux: clearing where there is no overlay creates none" "nofile" "$out"
 
 # An upgrade runs go_live in a subshell. When go_live creates the overlay,
 # finish_up must still see it on the compose command line.
 # shellcheck disable=SC2016 # evaluated inside apply_case
 out="$(apply_case apply-selinux '' 'apply_selinux_labels() { echo apply_selinux_labels >> "${log_file}"; selinux_empty_overlay "${SELINUX_OVERLAY}"; use_env_file "${ENV_FILE}"; }; published_url() { echo "FINISH ${ARM_COMPOSE_CMD[*]}" >> "${log_file}"; }')"
 has "selinux: after an upgrade creates the overlay, finish_up uses it" "/.armctl/selinux-overlay.yml;" "$out"
+
+# The overlay names the services of the release that wrote it. An upgrade, or a
+# move back to an older release, reads it with the other release's compose
+# files, where a service that release lacks makes every compose command fail.
+# So it is emptied before the first one (select_up_services).
+# shellcheck disable=SC2016 # evaluated inside apply_case
+se_stale='printf "services:\n  arm-retired:\n    security_opt:\n      - label=disable\n" > "${SELINUX_OVERLAY}"
+          select_up_services() { echo "SELECT_OVERLAY=$(tr "\n" " " < "${SELINUX_OVERLAY}")" >> "${log_file}"; }'
+out="$(apply_case apply-se-stale '' "${se_stale}")"
+has "selinux: an upgrade empties the old release's overlay before the first compose command" "SELECT_OVERLAY=services: {} ;" "$out"
+has "selinux: the upgrade then completes" "rc=0;" "$out"
+out="$(apply_case apply-se-back '' "${se_stale}" --to v3.0.0)"
+has "selinux: a move back to an older release empties it the same way" "SELECT_OVERLAY=services: {} ;" "$out"
+has "selinux: the move back completes" "rc=0;" "$out"
+has "selinux: the move back reaches the older release" "CURRENT=releases/v3.0.0;" "$out"
+# shellcheck disable=SC2016 # evaluated inside apply_case
+out="$(apply_case apply-se-none '' 'select_up_services() { echo "SELECT_OVERLAY=$( [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo none )" >> "${log_file}"; }')"
+has "selinux: an upgrade on a host with no overlay creates none" "SELECT_OVERLAY=none;" "$out"
+out="$(apply_case apply-se-fail '' 'selinux_clear_overlay() { return 1; }')"
+has "selinux: an overlay that cannot be emptied stops the upgrade" "rc=1;" "$out"
+lacks "selinux: the stopped upgrade runs no compose step" "select_up_services" "$out"
+has "selinux: the stopped upgrade says why" "could not empty ${TMPROOT}/apply-se-fail/arm/.armctl/selinux-overlay.yml" "$out"
+has "selinux: the stopped upgrade leaves .env on the old release" "TAG=v3.1.0;" "$out"
 
 exit "$fail"

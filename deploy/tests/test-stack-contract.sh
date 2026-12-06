@@ -110,4 +110,49 @@ check "no host path escapes the arm folder" "" "${stray}"
 env_raw="$(awk '/^  arm-backend:$/ {f=1} f && /ARM_HOST_RAW_PATH:/ {sub(/^ *ARM_HOST_RAW_PATH: /, ""); print; exit}' <<<"${cfg}")"
 check "backend is told the raw folder for spawned containers" "${RAW_PATH}" "${env_raw}"
 
+# --- the SELinux overlay, written from and layered on this config -----------------
+# A raw folder inside the arm folder with a long, spaced name, which compose
+# folds onto a second line. The overlay must layer cleanly, leave every bind
+# mount's source as it was, and label the raw folder under its full path.
+# JSON output is read here, so the check does not share the overlay's YAML reader.
+RAW_PATH="${ARM_DIR}/raw/A folder name long enough that compose config folds it/onto a second line"
+mkdir -p "${RAW_PATH}"
+write_host_overlay
+cfg="$(compose config)"
+if [[ "$(grep -A 1 '^        source: .*/A folder name long' <<<"${cfg}" | tail -n 1)" == "          "[!\ ]* ]]; then
+    echo "ok   - compose folds the long raw path (the case under test)"
+else
+    echo "note - this compose does not fold long lines; test-armctl.sh's fixture covers the folded form"
+fi
+compose config --format json > "${TMP}/before.json"
+rc=0; write_selinux_overlay "${SELINUX_OVERLAY}" test-stack-contract 2>"${TMP}/selinux.err" || rc=$?
+check "the SELinux overlay is written from the real config" "0" "$rc"
+use_env_file "${ENV_FILE}"
+rc=0; compose config --format json > "${TMP}/after.json" 2>"${TMP}/config.err" || rc=$?
+check "the SELinux overlay layers cleanly on the stack" "0" "$rc"
+if [[ "$rc" -ne 0 ]]; then cat "${TMP}/config.err" >&2; fi
+if command -v python3 >/dev/null 2>&1; then
+    result="$(python3 - "${TMP}/before.json" "${TMP}/after.json" <<'PY'
+import json, sys
+
+def binds(path):
+    with open(path, encoding="utf-8") as f:
+        services = json.load(f)["services"]
+    return {(name, v["target"]): v for name, svc in services.items()
+            for v in svc.get("volumes", []) if v["type"] == "bind"}
+
+before, after = binds(sys.argv[1]), binds(sys.argv[2])
+moved = sorted(k for k in before.keys() | after.keys()
+               if before.get(k, {}).get("source") != after.get(k, {}).get("source"))
+print("moved: " + (repr(moved) if moved else "none"))
+raw = after.get(("arm-backend", "/raw"), {})
+print("raw: " + raw.get("source", "") + " selinux=" + raw.get("bind", {}).get("selinux", ""))
+PY
+)"
+    check "every bind mount keeps its source under the overlay" "moved: none" "$(sed -n 1p <<<"${result}")"
+    check "the folded raw folder is labelled under its full path" "raw: ${RAW_PATH} selinux=z" "$(sed -n 2p <<<"${result}")"
+else
+    echo "skip - python3 not available; overlay sources not compared"
+fi
+
 exit "$fail"

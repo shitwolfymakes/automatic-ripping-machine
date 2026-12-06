@@ -1,0 +1,51 @@
+name: armv3
+services:
+  arm-backend:
+    image: busybox
+    networks:
+      default: null
+    volumes:
+      - type: bind
+        source: /ARMROOT/arm/logs
+        target: /logs
+        bind: {}
+      - type: bind
+        source: /ARMROOT/arm/raw/A folder name long enough that compose folds it/onto
+          another line
+        target: /raw
+        bind: {}
+      - type: bind
+        source: '/ARMROOT/arm/media/Films: a name with a colon and a space, so it
+          is quoted'
+        target: /media/a target folder with a name long enough that compose folds
+          it
+        read_only: true
+        bind:
+          propagation: rslave
+      - type: bind
+        source: "/ARMROOT/arm/media/Movies \U0001F3AC with a long name and a backslash
+          at the end\\"
+        target: /movies
+      - type: bind
+        source: "/ARMROOT/arm/raw/a folder with a tab\there"
+        target: /tab
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind: {}
+  arm-db:
+    command:
+      - sh
+      - -c
+      - 'echo source: /ARMROOT/arm/not-a-mount long enough to fold onto a second line'
+    image: busybox
+    networks:
+      default: null
+    volumes:
+      - type: bind
+        source: /ARMROOT/arm/db
+        target: /var/lib/postgresql
+        bind: {}
+networks:
+  default:
+    name: armv3_default

@@ -58,6 +58,13 @@ ensure_selinux_overlay_file() {
     [[ -f "$1" ]] || selinux_empty_overlay "$1"
 }
 
+# selinux_clear_overlay <path>: empty an overlay an earlier run wrote. It is
+# never removed, so a file list naming it stays valid, and a host that never
+# needed one gets no file.
+selinux_clear_overlay() {
+    [[ ! -f "$1" ]] || selinux_empty_overlay "$1"
+}
+
 # Filesystems that keep no per-file SELinux label: Docker cannot relabel a path
 # on them, and asking it to (`:z`) makes container creation fail.
 selinux_unlabelled_fs() {
@@ -210,35 +217,196 @@ selinux_dev_prepare() {
 # The bind mounts of a `docker compose config` document on stdin, one per line:
 # service <TAB> target <TAB> read_only (0|1) <TAB> create_host_path (0|1) <TAB>
 # propagation (- for none) <TAB> source. Compose prints every mount in the long
-# form, fields at fixed indents; a quoted value is unquoted.
+# form, keys at fixed indents. Values are read as YAML reads them: compose
+# folds a long one at a space onto more-indented lines, which are joined back
+# with one space each, and a quoted one is unquoted with every escape decoded
+# in a single pass from the left.
+#
+# A bind mount whose source or target cannot be read, or holds what the plan
+# (tab-separated lines) and the overlay cannot carry (a control character or a
+# line break), is printed as: ! <TAB> service <TAB> what <TAB> why.
+# awk runs with LC_ALL=C, so a path is bytes and passes through unchanged.
 selinux_bind_mounts() {
-    awk '
-        function unq(v) {
-            if (v ~ /^".*"$/) { v = substr(v, 2, length(v) - 2); gsub(/\\"/, "\"", v); gsub(/\\\\/, "\\", v) }
-            else if (v ~ /^\047.*\047$/) { v = substr(v, 2, length(v) - 2); gsub(/\047\047/, "\047", v) }
+    LC_ALL=C awk -v sq="'" '
+        function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
+        function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
+        # The UTF-8 bytes of a code point.
+        function utf8(cp) {
+            if (cp < 128) return sprintf("%c", cp)
+            if (cp < 2048) return sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+            if (cp < 65536) return sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int(cp / 64) % 64, 128 + cp % 64)
+            return sprintf("%c%c%c%c", 240 + int(cp / 262144), 128 + int(cp / 4096) % 64, 128 + int(cp / 64) % 64, 128 + cp % 64)
+        }
+        # The value of the n hex digits in s, or -1.
+        function hexval(s, n,    i, d, v) {
+            if (length(s) != n) return -1
+            for (i = 1; i <= n; i++) {
+                d = index("0123456789abcdef", tolower(substr(s, i, 1))) - 1
+                if (d < 0) return -1
+                v = v * 16 + d
+            }
             return v
         }
-        function flush() {
-            if (type == "bind" && src != "" && tgt != "") printf "%s\t%s\t%d\t%d\t%s\t%s\n", svc, tgt, ro, chp, prop, src
-            type = ""; src = ""; tgt = ""; ro = 0; chp = 0; prop = "-"
+        # True when s ends in an odd run of backslashes: its last one escapes
+        # whatever follows it.
+        function escapes_end(s,    n) {
+            n = length(s)
+            while (n > 0 && substr(s, n, 1) == "\\") n--
+            return (length(s) - n) % 2
         }
-        BEGIN { prop = "-" }
+        # Join two lines of a double-quoted value. The break is one space; a
+        # break escaped by a backslash at the end of the line is nothing; an
+        # escaped space just before the break is kept.
+        function dq_join(a, b,    t) {
+            t = rtrim(a)
+            if (!escapes_end(t)) return t " " b
+            if (t == a) return substr(t, 1, length(t) - 1) b
+            return t substr(a, length(t) + 1, 1) " " b
+        }
+        # Join the lines of a value: each break between two lines is one
+        # space. A blank line would be a line break inside the value.
+        function fold(text, dq,    lines, n, i, out, line) {
+            n = split(text, lines, "\n")
+            out = lines[1]
+            for (i = 2; i <= n; i++) {
+                line = ltrim(lines[i])
+                if (line == "") { err = unsafe_why; return "" }
+                out = dq ? dq_join(out, line) : rtrim(out) " " line
+            }
+            return out
+        }
+        # What follows the closing quote at s[i] must be blank.
+        function closed(s, i, out) {
+            if (rtrim(substr(s, i + 1)) != "") err = "text after the closing quote"
+            return out
+        }
+        # The escape at s[i] of a double-quoted value; sets adv to its length.
+        function dq_escape(s, i,    e, h, cp) {
+            e = substr(s, i + 1, 1)
+            adv = 2
+            if (e in esc) return esc[e]
+            h = (e in hexlen) ? hexlen[e] : 0
+            cp = h ? hexval(substr(s, i + 2, h), h) : -1
+            if (cp < 1 || cp > 1114111 || (cp >= 55296 && cp < 57344)) {
+                err = "an escape it cannot use (\\" e ")"
+                return ""
+            }
+            adv += h
+            return utf8(cp)
+        }
+        function dq_decode(s,    n, i, c, out) {
+            n = length(s)
+            for (i = 2; i <= n && err == ""; i += adv) {
+                c = substr(s, i, 1)
+                adv = 1
+                if (c == "\"") return closed(s, i, out)
+                if (c != "\\") out = out c
+                else if (i < n) out = out dq_escape(s, i)
+                else break
+            }
+            if (err == "") err = "no closing quote"
+            return ""
+        }
+        # A single-quoted value: two quotes in a row are one quote.
+        function sq_decode(s,    n, i, c, out) {
+            n = length(s)
+            for (i = 2; i <= n; i++) {
+                c = substr(s, i, 1)
+                if (c != sq) { out = out c; continue }
+                if (substr(s, i + 1, 1) != sq) return closed(s, i, out)
+                out = out sq
+                i++
+            }
+            err = "no closing quote"
+            return ""
+        }
+        # The value of a scalar from its lines (newline-separated, the first
+        # one being what follows "key:"). Sets err when it cannot be read.
+        function scalar(text,    c, s) {
+            err = ""
+            sub(/^\n[ \t]*/, "", text)
+            c = substr(text, 1, 1)
+            s = fold(text, c == "\"")
+            if (err != "") return ""
+            if (c == "\"") return dq_decode(s)
+            if (c == sq) return sq_decode(s)
+            if (c != "" && index("|>&*!{[%@`", c)) err = "a YAML form it cannot read"
+            return rtrim(s)
+        }
+        # The value being read is complete: store it.
+        function finish(    v) {
+            if (pkey == "") return
+            v = scalar(praw)
+            if (err == "" && v ~ unsafe) err = unsafe_why
+            if (pkey == "source") { src = v; srcbad = err }
+            else if (pkey == "target") { tgt = v; tgtbad = err }
+            else if (pkey == "type") type = v
+            else if (pkey == "read_only") ro = (v == "true")
+            pkey = ""
+        }
+        function emit() {
+            if (tgtbad != "") printf "!\t%s\ta bind mount target\t%s\n", svc, tgtbad
+            else if (srcbad != "") printf "!\t%s\tthe source for %s\t%s\n", svc, tgt, srcbad
+            else if (src != "" && tgt != "") printf "%s\t%s\t%d\t%d\t%s\t%s\n", svc, tgt, ro, chp, prop, src
+        }
+        # The end of one mount: print it if it is a bind mount.
+        function flush() {
+            finish()
+            if (type == "bind") emit()
+            type = ""; src = ""; tgt = ""; srcbad = ""; tgtbad = ""
+            ro = 0; chp = 0; prop = "-"; inbind = 0
+        }
+        # "key: value" at the indent of a mount: start reading its value.
+        # source and target may also start on the next line.
+        function key_line(line,    c) {
+            finish()
+            inbind = 0
+            c = index(line, ":")
+            if (c == 0) return
+            pkey = substr(line, 1, c - 1)
+            praw = ltrim(substr(line, c + 1))
+            if (praw != "") return
+            if (pkey == "bind") inbind = 1
+            if (pkey != "source" && pkey != "target") pkey = ""
+        }
+        function bind_line() {
+            if ($0 ~ /^          create_host_path: true$/) chp = 1
+            else if ($0 ~ /^          propagation: [a-z]+$/) prop = $2
+        }
+        # A line of a volumes: list. After "key: value", any deeper line
+        # continues that value.
+        function volume_line(    ind) {
+            match($0, /^ */)
+            ind = RLENGTH
+            if (pkey != "" && (ind > 8 || $0 == "")) praw = praw "\n" $0
+            else if (ind == 8) key_line(substr($0, 9))
+            else if (ind == 10 && inbind) bind_line()
+        }
+        BEGIN {
+            prop = "-"
+            esc["a"] = sprintf("%c", 7); esc["b"] = sprintf("%c", 8); esc["e"] = sprintf("%c", 27)
+            esc["t"] = sprintf("%c", 9); esc[sprintf("%c", 9)] = sprintf("%c", 9); esc["n"] = sprintf("%c", 10)
+            esc["v"] = sprintf("%c", 11); esc["f"] = sprintf("%c", 12); esc["r"] = sprintf("%c", 13)
+            esc[" "] = " "; esc["\""] = "\""; esc["/"] = "/"; esc["\\"] = "\\"
+            esc["N"] = utf8(133); esc["_"] = utf8(160); esc["L"] = utf8(8232); esc["P"] = utf8(8233)
+            hexlen["x"] = 2; hexlen["u"] = 4; hexlen["U"] = 8
+            # Never written back: C0 controls and DEL, C1 controls (U+0080 to
+            # U+009F), U+2028, U+2029, U+FEFF, U+FFFE and U+FFFF. YAML reads
+            # them as line breaks or refuses them.
+            for (i = 1; i < 32; i++) c0 = c0 sprintf("%c", i)
+            for (i = 128; i < 160; i++) c1 = c1 sprintf("%c", i)
+            unsafe = "[" c0 sprintf("%c", 127) "]|" sprintf("%c", 194) "[" c1 "]|" \
+                sprintf("%c%c[%c%c]", 226, 128, 168, 169) "|" sprintf("%c%c%c", 239, 187, 191) "|" \
+                sprintf("%c%c[%c%c]", 239, 191, 190, 191)
+            unsafe_why = "a control character or line break in the path"
+        }
         /^[^ ]/            { flush(); insvc = ($0 == "services:"); invol = 0; next }
         !insvc             { next }
-        /^  [^ ]/          { flush(); svc = $0; sub(/^  /, "", svc); sub(/:$/, "", svc); invol = 0; next }
+        /^  [^ ]/          { flush(); svc = substr($0, 3); sub(/:$/, "", svc); invol = 0; next }
         /^    [^ ]/        { flush(); invol = ($0 == "    volumes:"); next }
         !invol             { next }
-        /^      - /        { flush(); line = $0; sub(/^      - /, "        ", line); $0 = line }
-        /^        [a-z_]+:/ {
-            key = $0; sub(/^        /, "", key); val = key
-            sub(/:.*$/, "", key); sub(/^[a-z_]+: */, "", val)
-            if (key == "type") type = val
-            else if (key == "source") src = unq(val)
-            else if (key == "target") tgt = unq(val)
-            else if (key == "read_only") ro = (val == "true")
-        }
-        /^          create_host_path: true$/ { chp = 1 }
-        /^          propagation: [a-z]+$/ { prop = $2 }
+        /^      - /        { flush(); $0 = "        " substr($0, 9) }
+                           { volume_line() }
         END { flush() }
     '
 }
@@ -260,30 +428,40 @@ selinux_mount_action() {
     fi
 }
 
+# selinux_plan_mount <ARM_DIR real path> <svc> <target> <ro> <chp>
+# <propagation> <source>: the plan line for one bind mount, if it needs one.
+selinux_plan_mount() {
+    local root="$1" svc="$2" target="$3" ro="$4" chp="$5" prop="$6" src="$7" real fs label inside=0
+    if selinux_is_socket "${src}"; then
+        printf 'socket\t%s\n' "${svc}"
+        return 0
+    fi
+    [[ -f "${src}" || -d "${src}" ]] || return 0
+    real="$(selinux_real_path "${src}")"
+    fs="$(selinux_fs_type "${real}")"
+    selinux_never_label "${real}" "${fs}" && return 0
+    label="$(selinux_label_type "${real}")"
+    [[ "${real}" == "${root}/"* ]] && inside=1
+    case "$(selinux_mount_action "${inside}" "${fs}" "${label}")" in
+        label) printf 'label\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${target}" "${ro}" "${chp}" "${prop}" "${src}" "${real}" ;;
+        hint)  printf 'hint\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${src}" "${fs:--}" "${label}" "${real}" ;;
+    esac
+}
+
 # selinux_plan: read a `docker compose config` document on stdin, print one
 # line per mount that matters, tab-separated:
 #   socket <svc>
 #   label  <svc> <target> <ro> <chp> <propagation> <source> <real path>
 #   hint   <svc> <source> <fs type> <label type> <real path>
+#   unread <svc> <what> <why>   (selinux_bind_mounts could not read it)
 selinux_plan() {
-    local root svc target ro chp prop src real fs label inside
+    local root svc target ro chp prop src
     root="$(selinux_real_path "${ARM_DIR}")"
     while IFS=$'\t' read -r svc target ro chp prop src; do
-        [[ -n "${svc}" ]] || continue
-        if selinux_is_socket "${src}"; then
-            printf 'socket\t%s\n' "${svc}"
-            continue
-        fi
-        [[ -f "${src}" || -d "${src}" ]] || continue
-        real="$(selinux_real_path "${src}")"
-        fs="$(selinux_fs_type "${real}")"
-        selinux_never_label "${real}" "${fs}" && continue
-        label="$(selinux_label_type "${real}")"
-        inside=0
-        [[ "${real}" == "${root}/"* ]] && inside=1
-        case "$(selinux_mount_action "${inside}" "${fs}" "${label}")" in
-            label) printf 'label\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${target}" "${ro}" "${chp}" "${prop}" "${src}" "${real}" ;;
-            hint)  printf 'hint\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${src}" "${fs:--}" "${label}" "${real}" ;;
+        case "${svc}" in
+            "")  ;;
+            "!") printf 'unread\t%s\t%s\t%s\n' "${target}" "${ro}" "${chp}" ;;
+            *)   selinux_plan_mount "${root}" "${svc}" "${target}" "${ro}" "${chp}" "${prop}" "${src}" ;;
         esac
     done < <(selinux_bind_mounts)
 }
@@ -366,6 +544,13 @@ selinux_hint() {
     arm_sub  "       That replaces its current label; check first that nothing else on this host relies on $3."
 }
 
+# selinux_unread_hint <svc> <what> <why>: a bind mount the config reader could
+# not read is left out of the overlay; say which one, and how to label it.
+selinux_unread_hint() {
+    arm_warn "SELinux: $1: could not read $2 from the compose config ($3), so that mount is not labelled."
+    arm_sub  "       If $1 cannot open that path, give it the container label: sudo chcon -R -t container_file_t '<path>'"
+}
+
 # selinux_report: read a plan on stdin; print each hint once per real path,
 # then what was labelled and which services run unlabelled.
 selinux_report() {
@@ -380,6 +565,7 @@ selinux_report() {
                 if [[ -z "${listed[${f[1]}]+x}" ]]; then listed["${f[1]}"]=1; sockets+=("${f[1]}"); fi ;;
             hint)
                 if [[ -z "${seen[${f[5]}]+x}" ]]; then seen["${f[5]}"]=1; selinux_hint "${f[2]}" "${f[3]}" "${f[4]}"; fi ;;
+            unread) selinux_unread_hint "${f[1]}" "${f[2]}" "${f[3]}" ;;
         esac
     done
     if [[ ${#relabelled[@]} -gt 0 ]]; then
@@ -421,7 +607,7 @@ write_selinux_overlay() {
 # run. When labels are needed, create the overlay, run <register command> to
 # put it on the compose file list (armctl: use_env_file; setup-dev: the
 # COMPOSE_FILE sync), then write it. When they are not, an overlay from an
-# earlier run is emptied, never removed, so a file list naming it stays valid.
+# earlier run is emptied (selinux_clear_overlay).
 selinux_apply() {
     local overlay="$1" writer="$2"
     shift 2
@@ -429,7 +615,7 @@ selinux_apply() {
         ensure_selinux_overlay_file "${overlay}"
         "$@"
         write_selinux_overlay "${overlay}" "${writer}"
-    elif [[ -f "${overlay}" ]]; then
-        selinux_empty_overlay "${overlay}"
+    else
+        selinux_clear_overlay "${overlay}"
     fi
 }
