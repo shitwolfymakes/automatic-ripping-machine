@@ -1,5 +1,5 @@
-"""The scan dispatcher hands the minimum title length to every MakeMKV scan and falls back to CD, then data;
-which scan outcomes may fall back to blkid / the data-copy rip, and which stop."""
+"""The scan dispatcher reads an audio CD straight away, hands the minimum title length to every MakeMKV scan and
+falls back to CD, then data; which scan outcomes may fall back to blkid / the data-copy rip, and which stop."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ import arm_ripper.scan.dispatcher as scan_dispatcher  # noqa: E402
 from arm_common import DiscType  # noqa: E402
 from arm_common.schemas import ScanResult, ScanTitle  # noqa: E402
 from arm_common.enums import ScanFailureReason  # noqa: E402
+from arm_ripper.drive_poll import DiscContent  # noqa: E402
 from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError  # noqa: E402
 
 _TITLE = ScanTitle(index=0, duration_seconds=3600)
@@ -29,8 +30,22 @@ def _patch(
     cd: ScanResult | None = None,
     data: ScanResult | None = None,
     extracted: Path | None = None,
+    content: DiscContent | OSError = DiscContent.NO_INFO,
 ) -> dict[str, list]:
-    seen: dict[str, list] = {"minimums": [], "timeouts": [], "idles": [], "discarded": []}
+    seen: dict[str, list] = {
+        "minimums": [],
+        "timeouts": [],
+        "idles": [],
+        "discarded": [],
+        "content_reads": [],
+        "cd_reads": [],
+    }
+
+    def _content(p: str) -> DiscContent:
+        seen["content_reads"].append(p)
+        if isinstance(content, OSError):
+            raise content
+        return content
 
     async def _makemkv(
         _p: str,
@@ -47,7 +62,8 @@ def _patch(
             raise answer
         return answer
 
-    async def _cd(_p: str) -> ScanResult | None:
+    async def _cd(p: str) -> ScanResult | None:
+        seen["cd_reads"].append(p)
         return cd
 
     async def _data(_p: str) -> ScanResult:
@@ -59,6 +75,7 @@ def _patch(
     async def _discard() -> None:
         seen["discarded"].append("all")
 
+    monkeypatch.setattr(scan_dispatcher, "read_disc_content", _content)
     monkeypatch.setattr(scan_dispatcher, "scan_makemkv", _makemkv)
     monkeypatch.setattr(scan_dispatcher, "scan_cd", _cd)
     monkeypatch.setattr(scan_dispatcher, "scan_data", _data)
@@ -313,3 +330,61 @@ async def test_an_image_makemkv_cannot_open_with_a_video_layout_keeps_the_open_f
         await scan_dispatcher.scan("/dev/sr0", 120)
 
     assert excinfo.value is failure
+
+
+_CD = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="mb", raw={"track_count": 12})
+
+
+@pytest.mark.parametrize("content", [DiscContent.AUDIO, DiscContent.MIXED])
+async def test_a_disc_the_kernel_reports_as_audio_is_read_as_a_cd_without_makemkv(
+    monkeypatch: pytest.MonkeyPatch, content: DiscContent
+) -> None:
+    seen = _patch(monkeypatch, makemkv=[], cd=_CD, content=content)
+
+    assert await scan_dispatcher.scan("/dev/sr0", 120) is _CD
+    assert seen["minimums"] == []
+
+
+async def test_an_audio_disc_without_readable_tracks_falls_back_to_makemkv(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = ScanResult(disc_type=DiscType.DVD, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], cd=None, content=DiscContent.AUDIO)
+
+    assert await scan_dispatcher.scan("/dev/sr0", 120) is found
+    assert seen["minimums"] == [120]
+
+
+async def test_a_data_disc_is_scanned_by_makemkv_before_any_cd_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = ScanResult(disc_type=DiscType.BLURAY, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], cd=_CD, content=DiscContent.DATA_1)
+
+    assert await scan_dispatcher.scan("/dev/sr0", 120) is found
+    assert seen["cd_reads"] == []
+
+
+async def test_an_unreadable_disc_status_keeps_makemkv_first(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = ScanResult(disc_type=DiscType.DVD, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], cd=_CD, content=OSError(5, "I/O error"))
+
+    assert await scan_dispatcher.scan("/dev/sr0", 120) is found
+    assert seen["cd_reads"] == []
+
+
+async def test_an_image_source_never_asks_for_a_disc_status(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    iso = tmp_path / "m.iso"
+    iso.write_bytes(b"\0")
+    found = ScanResult(disc_type=DiscType.DVD, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], content=DiscContent.AUDIO)
+
+    assert await scan_dispatcher.scan(str(iso), 120) is found
+    assert seen["content_reads"] == []
+
+
+async def test_a_disc_folder_source_never_asks_for_a_disc_status(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    (tmp_path / "BDMV").mkdir()
+    found = ScanResult(disc_type=DiscType.BLURAY, titles=[_TITLE])
+    seen = _patch(monkeypatch, makemkv=[found], content=DiscContent.AUDIO)
+
+    assert await scan_dispatcher.scan(str(tmp_path), 120) is found
+    assert seen["content_reads"] == []
