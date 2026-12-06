@@ -4,11 +4,11 @@ import pytest
 
 from arm_backend.track_selection import (
     ALL_TRACKS_MIN_SECONDS,
-    MAIN_FEATURE_MIN_SECONDS,
     select_tracks,
     select_tracks_for_review,
     select_tracks_on_miss,
 )
+from arm_common.title_classes import MAIN_FEATURE_MIN_SECONDS
 from arm_common import (
     DiscType,
     IdentificationMode,
