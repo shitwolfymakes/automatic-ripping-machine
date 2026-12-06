@@ -244,7 +244,7 @@ async def test_scan_carries_playlists_read_before_makemkvcon(monkeypatch: pytest
 
     monkeypatch.setattr(makemkv_mod, "probe_disc", _probe)
 
-    result = await scan_disc("/dev/sr0")
+    result = await scan_disc("/dev/sr0", 120)
 
     assert result.playlists == found
     assert order == ["playlists:/dev/sr0", "makemkvcon"]
