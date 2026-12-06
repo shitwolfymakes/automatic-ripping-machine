@@ -6,7 +6,7 @@ from __future__ import annotations
 from arm_common import Track
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0069_session_remove_raw"
 _REV = "0070_track_title_class"
 _COLUMNS = ("source_file", "playlist_name", "title_class", "title_class_ref")
 
