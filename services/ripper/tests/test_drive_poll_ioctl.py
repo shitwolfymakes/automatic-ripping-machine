@@ -7,7 +7,7 @@ import os
 import pytest
 
 from arm_ripper import drive_poll
-from arm_ripper.drive_poll import DriveState, read_drive_status
+from arm_ripper.drive_poll import AUDIO_CONTENT, DiscContent, DriveState, read_disc_content, read_drive_status
 
 
 class _FakeNode:
@@ -64,3 +64,39 @@ def test_a_failed_drive_status_ioctl_still_closes_the_node(monkeypatch: pytest.M
     with pytest.raises(OSError):
         read_drive_status("/dev/sr0")
     assert node.closed == [_FakeNode.FD]
+
+
+def test_disc_content_asks_the_kernel_for_the_disc_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    node = _install(monkeypatch, 100)
+
+    assert read_disc_content("/dev/sr0") is DiscContent.AUDIO
+    assert node.requests == [(_FakeNode.FD, drive_poll.CDROM_DISC_STATUS)]
+    assert node.closed == [_FakeNode.FD]
+
+
+@pytest.mark.parametrize(
+    ("raw", "content"),
+    [
+        (101, DiscContent.DATA_1),
+        (102, DiscContent.DATA_2),
+        (103, DiscContent.XA_2_1),
+        (104, DiscContent.XA_2_2),
+        (105, DiscContent.MIXED),
+        (1, DiscContent.NO_DISC),
+        (0, DiscContent.NO_INFO),
+    ],
+)
+def test_disc_content_names_each_kernel_answer(monkeypatch: pytest.MonkeyPatch, raw: int, content: DiscContent) -> None:
+    _install(monkeypatch, raw)
+
+    assert read_disc_content("/dev/sr0") is content
+
+
+def test_an_unknown_disc_status_reads_as_no_info(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install(monkeypatch, 4)
+
+    assert read_disc_content("/dev/sr0") is DiscContent.NO_INFO
+
+
+def test_only_audio_and_mixed_mode_discs_hold_audio_tracks() -> None:
+    assert AUDIO_CONTENT == {DiscContent.AUDIO, DiscContent.MIXED}
