@@ -47,12 +47,17 @@ def classify_drive_error(exc: OSError) -> DriveErrorKind:
     return DriveErrorKind.OTHER
 
 
-def read_drive_status(device_path: str) -> DriveState:
+def _query_drive(device_path: str, request: int) -> int:
+    """One argument-less ioctl on the drive node, opened non-blocking so it answers without waiting for the medium."""
     fd = os.open(device_path, os.O_RDONLY | os.O_NONBLOCK)
     try:
-        raw = fcntl.ioctl(fd, CDROM_DRIVE_STATUS)
+        return fcntl.ioctl(fd, request)
     finally:
         os.close(fd)
+
+
+def read_drive_status(device_path: str) -> DriveState:
+    raw = _query_drive(device_path, CDROM_DRIVE_STATUS)
     try:
         return DriveState(raw)
     except ValueError:
