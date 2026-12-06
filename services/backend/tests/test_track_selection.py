@@ -7,6 +7,7 @@ import pytest
 
 from arm_backend.track_selection import (
     ALL_TRACKS_MIN_SECONDS,
+    select_rip_tracks,
     select_tracks,
     select_tracks_for_review,
     select_tracks_on_miss,
@@ -366,3 +367,28 @@ def test_main_feature_ticks_every_edition():
 def test_all_tracks_ticks_every_edition_but_not_its_decoy():
     tracks = select_tracks(_JOB, _edition_scan(), _preset(TrackSelection.ALL_TRACKS))
     assert [t.index for t in tracks] == [0, 1]
+
+
+def _undescribed_decoy_scan() -> ScanResult:
+    scan = _decoy_scan()
+    for t in scan.titles:
+        t.comment = None
+    return scan
+
+
+def test_preferred_reaches_the_rip_start_selection():
+    tracks = select_rip_tracks(
+        _JOB, _undescribed_decoy_scan(), _preset(TrackSelection.MAIN_FEATURE), preferred=frozenset({11})
+    )
+    assert {t.index for t in tracks if not t.excluded} == {11}
+
+
+def test_preferred_reaches_the_miss_selection():
+    tracks = select_tracks_on_miss(
+        _JOB,
+        _undescribed_decoy_scan(),
+        _preset(TrackSelection.MAIN_FEATURE),
+        MissTitlesKept.PRESET,
+        preferred=frozenset({11}),
+    )
+    assert {t.index for t in tracks if not t.excluded} == {11}
