@@ -56,6 +56,13 @@ def test_candidates_of_a_structure_scan_come_from_the_playlists_above_makemkvs_m
     ]
 
 
+def test_candidates_of_a_structure_scan_stop_at_the_minimum_the_scan_recorded() -> None:
+    lower = _structure_scan().model_copy(update={"min_title_length_seconds": 60})
+    assert [t.source_file for t in scan_candidates(lower)] == ["00001.mpls", "00002.mpls", "00334.mpls", "00334.mpls"]
+    higher = _structure_scan().model_copy(update={"min_title_length_seconds": 6000})
+    assert [t.source_file for t in scan_candidates(higher)] == ["00001.mpls"]
+
+
 def test_candidates_of_any_other_scan_are_its_titles() -> None:
     scan = ScanResult(disc_type=DiscType.DVD, titles=[ScanTitle(index=3, duration_seconds=600)])
     assert scan_candidates(scan) == scan.titles

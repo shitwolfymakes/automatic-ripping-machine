@@ -24,8 +24,6 @@ from arm_ripper.scan.bd_extension_data import extension_block
 
 logger = logging.getLogger("arm_ripper.scan.bd_playlists")
 
-PLAYLIST_TIMEOUT_SECONDS = 60.0
-
 PLAYLIST_PATTERN = "BDMV/PLAYLIST/*.mpls"
 _MPLS_RE = re.compile(r"^(\d{5}\.mpls)(?:;\d+)?$", re.IGNORECASE)
 _TICKS_PER_SECOND = 45000

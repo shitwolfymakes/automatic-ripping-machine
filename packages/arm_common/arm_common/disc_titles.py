@@ -24,7 +24,7 @@ from arm_common.schemas.job_metadata import JobMetadata
 
 _ANGLE_SEPARATOR = ":"
 
-# MakeMKV lists no title shorter than this (its own default minimum), so the structure's candidates stop here too.
+# MakeMKV's own default minimum title length: the candidates' floor for a scan that recorded no minimum.
 MAKEMKV_MIN_TITLE_SECONDS = 120
 
 # `Job.metadata_json` key: why MakeMKV could not read a disc whose card is already up. Present means Start is off.
@@ -154,10 +154,17 @@ def is_structure_scan(scan: ScanResult) -> bool:
     return scan.disc_type == DiscType.BLURAY and bool(scan.playlists)
 
 
+def _candidate_floor(scan: ScanResult) -> int:
+    """The shortest candidate a structure scan offers: the minimum MakeMKV lists the disc's titles with."""
+    recorded = scan.min_title_length_seconds
+    return MAKEMKV_MIN_TITLE_SECONDS if recorded is None else recorded
+
+
 def scan_candidates(scan: ScanResult) -> list[ScanTitle]:
-    """The titles tracks are built from: the structure's for a structure scan, else the scan's own."""
+    """The titles tracks are built from: the structure's for a structure scan (down to the minimum MakeMKV lists
+    titles with, so every candidate can have a MakeMKV title), else the scan's own."""
     if is_structure_scan(scan):
-        return titles_from_structure(scan.playlists, scan.clips, MAKEMKV_MIN_TITLE_SECONDS)
+        return titles_from_structure(scan.playlists, scan.clips, _candidate_floor(scan))
     return scan.titles
 
 
