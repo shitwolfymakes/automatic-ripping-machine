@@ -3034,7 +3034,9 @@ def test_identify_of_the_same_disc_keeps_its_hold() -> None:
 
 def _held_dvd_with_crc64() -> Job:
     """A paused DVD held for review: crc64 and scan stored by its identify, an operator-edited title, a countdown anchor."""
-    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, meta={"scan_result": _scan_dict("dvd")})
+    held = _job(
+        "job_01JZXR7K3M5Q8N4VWA0000HD01", status=JobStatus.AWAITING_REVIEW, meta={"scan_result": _scan_dict("dvd")}
+    )
     held.title = "Operator Title"
     held.manual_pause = True
     held.wait_start_time = datetime(2026, 11, 1, tzinfo=timezone.utc)
@@ -3059,13 +3061,13 @@ def test_identify_of_the_same_disc_without_fingerprints_keeps_its_hold(job_log: 
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
     held = _held_dvd_with_crc64()
     db.rows["jobs"] = [held]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
     hub = _Hub()
 
     resp = _identify_without_fingerprints(db, hub, _scan_dict("dvd"))
 
     assert resp.status_code == 200
-    assert resp.json()["id"] == "job_held"
+    assert resp.json()["id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.AWAITING_REVIEW
     assert held.manual_pause is True
     assert held.title == "Operator Title"
@@ -3089,15 +3091,15 @@ def test_identify_of_a_different_disc_without_fingerprints_abandons_the_held_job
     db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
     held = _held_dvd_with_crc64()
     db.rows["jobs"] = [held]
-    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_01JZXR7K3M5Q8N4VWA0000HD01", algo="crc64", value="abc")]
 
     resp = _identify_without_fingerprints(db, _Hub(), {**_scan_dict("dvd"), **change})
 
     assert resp.status_code == 200
-    assert resp.json()["id"] != "job_held"
+    assert resp.json()["id"] != "job_01JZXR7K3M5Q8N4VWA0000HD01"
     assert held.status is JobStatus.ABANDONED
     (line,) = job_log.lines(event="job.disc_replaced")
-    assert line["job_id"] == "job_held"
+    assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA0000HD01"
 
 
 def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints() -> None:
