@@ -23,9 +23,11 @@ def release_year_pattern(last_year: int) -> str:
 RELEASE_YEAR = release_year_pattern(date.today().year + 1)
 # Edition markers DVDs put after the year (`HEAT_1995_WS`,
 # `BATMAN_1989_REMASTERED`, `HEAT_1995_4K`). Only these tokens, and only
-# after a year: they are dropped from the title with the year. `4K` is format
-# branding like the Blu-ray tokens below, not something that tells discs apart.
-_EDITION_MARKERS = r"(?:[\s\-]+(?:WS|FS|SE|16X9|4X3|4K|WIDESCREEN|FULLSCREEN|REMASTERED))*"
+# after a year: they are dropped from the title with the year. `4K` and `UHD`
+# are format branding like the Blu-ray tokens below, not something that tells
+# discs apart. `16x9` and `SKU<n>` are removed before this, with the season /
+# disc markers (`strip_season_disc_markers`).
+_EDITION_MARKERS = r"(?:[\s\-]+(?:WS|FS|SE|4X3|4K|UHD|WIDESCREEN|FULLSCREEN|REMASTERED))*"
 # The release year is only taken from the end of the label, as its own
 # token (`THE_MATRIX_1999`, `THE MATRIX (1999)`), or before trailing edition
 # markers: a number anywhere else is part of the title
@@ -68,14 +70,14 @@ def _split_release_year(label: str) -> tuple[str, int | None]:
     """The label's title and the release year at its end, or (label, None).
 
     The year may be followed by edition markers, then by the season / disc
-    markers `parse_label` reads (`THE_THING_1982_DISC_1_OF_2`). Edition markers
+    markers `parse_label` reads (`THE_THING_1982_DISC_1_OF_2`), with its
+    aspect and SKU tokens ignored as it ignores them. Edition markers
     go with the year; with season / disc markers the label stays whole, so the
     discs of one set still tell apart (`THE OFFICE 2005 S1 D1`). A year with
     nothing before it is no suffix (`(1999)`, `-1999`), and a bare `1917` never
     matches: it has no separator.
     """
-    head = strip_season_disc_markers(label)
+    head, had_markers = strip_season_disc_markers(label)
     if not (m := _YEAR_SUFFIX_RE.search(head)) or not (title := head[: m.start()].strip()):
         return label, None
-    year = int(m.group(1))
-    return (title if head == label else label), year
+    return (label if had_markers else title), int(m.group(1))

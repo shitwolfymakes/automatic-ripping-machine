@@ -54,6 +54,8 @@ def test_normalize_no_year():
         ("HEAT_1995_WS", ("HEAT", 1995)),
         ("HEAT_1995_16X9", ("HEAT", 1995)),
         ("HEAT_1995_4K", ("HEAT", 1995)),
+        ("HEAT_1995_UHD", ("HEAT", 1995)),
+        ("MOVIE_1999_SKU123", ("MOVIE", 1999)),
         ("BATMAN_1989_REMASTERED", ("BATMAN", 1989)),
         # A year before season / disc markers (as label_parser reads them) is still
         # the year, and the label stays whole so the discs of one set tell apart.
@@ -70,6 +72,9 @@ def test_normalize_no_year():
         ("HEAT_1995_D_1", ("HEAT 1995 D 1", 1995)),
         ("HEAT_1995_SEASON_1_DISC_2", ("HEAT 1995 SEASON 1 DISC 2", 1995)),
         ("SHOW_2010_S01", ("SHOW 2010 S01", 2010)),
+        # Aspect and SKU tokens are ignored around the markers, as parse_label ignores them.
+        ("COLUMBO_1971_S1_D1_16X9", ("COLUMBO 1971 S1 D1 16X9", 1971)),
+        ("MOVIE_1999_SKU123_D1", ("MOVIE 1999 SKU123 D1", 1999)),
         # A year followed by anything else is ambiguous: left in the title.
         ("HOUSE_1986_1", ("HOUSE 1986 1", None)),
         # A whole-label year with punctuation is the title, not a suffix.
