@@ -1,4 +1,4 @@
-"""Remove a deleted job's raw dir and media outputs from disk."""
+"""Remove a deleted job's raw dir and, separately, its media outputs from disk."""
 
 import logging
 import os
@@ -49,8 +49,10 @@ def _raw_dir_of(job_id: str, raw_root: Path) -> Path:
     return raw_root / os.path.basename(job_id)
 
 
-def _remove_raw_dir(raw_dir: Path, job_id: str) -> int:
-    """rmtree `raw_dir` if present. Returns 1 when removed, else 0."""
+def remove_job_raw_dir(job_id: str, raw_root: Path) -> int:
+    """rmtree `raw_root/<job_id>/` if present. Returns 1 when removed, else 0.
+    Raises ValueError on a malformed id; a failed rmtree is logged, not raised."""
+    raw_dir = _raw_dir_of(job_id, raw_root)
     if not raw_dir.exists():
         return 0
     try:
@@ -110,15 +112,9 @@ def _prune_emptied_parents(parents: set[Path], media_root: Path) -> int:
     return dirs_pruned
 
 
-def delete_job_files(
-    job_id: str,
-    media_outputs: Iterable[Path],
-    *,
-    raw_root: Path,
-    media_root: Path,
-) -> dict[str, int]:
-    """Delete `raw_root/<job_id>/` and every file in `media_outputs`, then
-    prune emptied media parent dirs. A media output that is a folder (the
+def delete_media_outputs(media_outputs: Iterable[Path], *, media_root: Path) -> dict[str, int]:
+    """Delete every file in `media_outputs`, then prune emptied media parent
+    dirs. A media output that is a folder (the
     Blu-ray decrypted backup) has its BDMV/ and CERTIFICATE/ removed, and is
     itself removed only once empty, and only when it is a real directory
     inside `media_root`.
@@ -127,12 +123,9 @@ def delete_job_files(
     the same disc land outputs in the same `media/<Title>/` parent — a sibling
     job's bytes are not ours to delete.
 
-    Idempotent: missing raw dir, missing files, and missing parents are all
-    expected. Returns counters for the operator log.
+    Idempotent: missing files and missing parents are expected. Returns
+    counters for the operator log.
     """
-    raw_dir = _raw_dir_of(job_id, raw_root)
-    raw_removed = _remove_raw_dir(raw_dir, job_id)
-
     files_removed = 0
     parents_seen: set[Path] = set()
     for path in media_outputs:
@@ -145,7 +138,6 @@ def delete_job_files(
     dirs_pruned = _prune_emptied_parents(parents_seen, media_root)
 
     return {
-        "raw_dir_removed": raw_removed,
         "media_files_removed": files_removed,
         "media_dirs_pruned": dirs_pruned,
     }

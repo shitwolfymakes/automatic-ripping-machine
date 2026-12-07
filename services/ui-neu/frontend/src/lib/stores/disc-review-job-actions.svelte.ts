@@ -25,6 +25,9 @@ export class DiscReviewJobActions {
 	starting = $state(false);
 	pauseBusy = $state(false);
 	confirmDelete = $state(false);
+	// Cancel abandons, which the remove_raw_on_abandon setting may turn into
+	// removing the partial rip, so it asks first like Delete.
+	confirmCancel = $state(false);
 	errorMessage = $state<string | null>(null);
 
 	readonly #done: JobActionCallbacks;
@@ -34,6 +37,9 @@ export class DiscReviewJobActions {
 	}
 
 	cancel = async (job: JobView | undefined, fromIso: boolean): Promise<void> => {
+		// Close the confirmation first: a job that vanished while it was open
+		// must not leave it stuck.
+		this.confirmCancel = false;
 		if (!job) return;
 		this.cancelling = true;
 		this.errorMessage = null;
@@ -53,10 +59,10 @@ export class DiscReviewJobActions {
 	};
 
 	// A rip that already finished cannot be abandoned; the backend offers
-	// delete instead. Raw files stay on disk, as on the job page.
+	// delete instead. The remove_raw_on_delete setting decides the raw files.
 	remove = async (job: JobView | undefined): Promise<void> => {
-		if (!job) return;
 		this.confirmDelete = false;
+		if (!job) return;
 		this.deleting = true;
 		this.errorMessage = null;
 		try {

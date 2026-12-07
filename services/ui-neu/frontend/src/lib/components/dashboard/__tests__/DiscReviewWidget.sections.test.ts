@@ -12,6 +12,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$l
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -129,6 +130,13 @@ const TV_SOURCE_FAILED = {
 } as Partial<JobView>;
 
 const statusRow = () => screen.findByTestId('episode-status');
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 describe('DiscReviewWidget sections', () => {
 	beforeEach(() => {
@@ -418,11 +426,42 @@ describe('DiscReviewWidget sections', () => {
 			vi.mocked(abandonJob).mockRejectedValue('nope');
 			const { ondismiss } = renderCard();
 			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			expect(await screen.findByText('Failed to cancel the job')).toBeInTheDocument();
 			expect(ondismiss).not.toHaveBeenCalled();
 			await fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
 			expect(screen.queryByText('Failed to cancel the job')).toBeNull();
 		});
+
+		it('Cancel asks first and abandons nothing when the confirmation is dismissed', async () => {
+			const { ondismiss } = renderCard();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByRole('heading', { name: 'Cancel job' })).toBeInTheDocument();
+			// Not hydrated: the raw-files setting is worded conditionally.
+			expect(
+				within(dialog).getByText(
+					'Cancel this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+				)
+			).toBeInTheDocument();
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(abandonJob).not.toHaveBeenCalled();
+			expect(ondismiss).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[true, 'Any partial rip in the raw folder is removed too (Settings > Ripping > Raw files).'],
+			[false, 'Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).']
+		])(
+			'remove_raw_on_abandon=%s: the Cancel confirmation says what happens to any partial rip',
+			async (removeRaw, note) => {
+				setRemoveRawOnAbandon(removeRaw);
+				renderCard();
+				await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+				expect(screen.getByText(`Cancel this job? ${note}`)).toBeInTheDocument();
+			}
+		);
 
 		async function confirmDelete() {
 			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
@@ -448,11 +487,25 @@ describe('DiscReviewWidget sections', () => {
 		it('deletes nothing when the confirmation is cancelled', async () => {
 			renderCard({ status: 'ripped' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-			const question = 'Delete this job? The raw files stay on disk. This cannot be undone.';
+			// The raw-files setting is not hydrated yet: worded conditionally.
+			const question =
+				'Delete this job? Files already in your library are kept. The raw rip folder is removed too, unless Settings > Ripping > Raw files says to keep it. This cannot be undone.';
 			expect(screen.getByText(question)).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 			expect(screen.queryByText(question)).toBeNull();
 			expect(deleteJob).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[true, 'The raw rip folder is removed too (Settings > Ripping > Raw files).'],
+			[false, 'The raw rip folder is kept (Settings > Ripping > Raw files).']
+		])('remove_raw_on_delete=%s: the confirmation says what happens to the raw rip folder', async (removeRaw, note) => {
+			setRemoveRawOnDelete(removeRaw);
+			renderCard({ status: 'ripped' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+			expect(
+				screen.getByText(`Delete this job? Files already in your library are kept. ${note} This cannot be undone.`)
+			).toBeInTheDocument();
 		});
 	});
 

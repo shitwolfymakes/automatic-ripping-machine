@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
 
 # MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
 # `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
@@ -145,13 +145,12 @@ class Config(SQLModel, table=True):
         default=None, sa_column=Column(Boolean, nullable=True, server_default="true")
     )
     drive_detected_prune_days: int = Field(sa_column=Column(Integer, nullable=False, server_default="7"))
-    default_retention_policy: RetentionPolicy = Field(
-        sa_column=enum_column(
-            RetentionPolicy,
-            "retention_policy",
-            server_default=RetentionPolicy.PRUNE_AFTER_SESSION.value,
-        )
-    )
+    # Raw rip cleanup (Settings > Ripping > Raw files). Each removes the job's
+    # /raw/<job_id>/ when the job is abandoned or deleted, unless the request
+    # names its own `delete_raw`. Delete never touches library files here:
+    # that is the separate, request-only `delete_media`.
+    remove_raw_on_abandon: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    remove_raw_on_delete: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     notification_apprise_urls: list[str] = Field(
         default_factory=list,
         sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
