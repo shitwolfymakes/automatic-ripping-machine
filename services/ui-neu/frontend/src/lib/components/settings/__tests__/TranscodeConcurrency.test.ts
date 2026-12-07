@@ -1,3 +1,7 @@
+// Open arms the coverage tool reports that are Svelte's, not the component's:
+// in TranscodeConcurrency.svelte, `{lanes.sum}` (70:67) and `{lanes.ceiling}`
+// (70:86) in the total each compile to `(...) ?? ''`, and both are numbers.
+// GpuLane's and ConcurrencyLane's arms are named in their own test files.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { GpuView, SettingsGroup } from '$lib/types/api.gen';
