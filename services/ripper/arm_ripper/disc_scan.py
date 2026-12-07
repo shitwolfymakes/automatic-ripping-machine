@@ -5,7 +5,7 @@ import logging
 
 from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import ScanFailure, ScanResult
-from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
+from arm_ripper.drive_poll import DriveErrorKind, DriveState, InsertDetector, classify_drive_error, read_drive_status
 from arm_ripper.scan import MakemkvScanFailed, ScanError, scan as scan_disc
 from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
 from arm_ripper.source import is_file_source
@@ -80,12 +80,12 @@ def _settled(outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
     return outcome
 
 
-def _final_answer(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
+async def _final_answer(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> ScanResult:
     """The answer of a scan not worth repeating. A MakeMKV failure on a drive that no longer holds a disc is the
     tray opening mid-scan (makemkvcon can report the read errors and exit before the poller sees the eject), so it
     fails no job; an ISO file has no drive to ask."""
     if isinstance(outcome, MakemkvScanFailed) and not is_file_source(device_path):
-        if not _drive_holds_disc(device_path, "after a failed scan"):
+        if not await _drive_holds_disc(device_path, "after a failed scan"):
             return _drive_left(device_path, outcome)
     return _settled(outcome)
 
@@ -95,7 +95,7 @@ def _drive_left(device_path: str, outcome: ScanResult | MakemkvScanFailed) -> Sc
     failure is the drive's departure rather than the disc's fault, so it becomes a plain ScanError and fails no
     job."""
     if isinstance(outcome, MakemkvScanFailed):
-        raise ScanError(f"drive left DISC_OK after a failed scan device={device_path}") from outcome
+        raise ScanError(f"disc left the drive after a failed scan device={device_path}") from outcome
     return outcome
 
 
@@ -123,8 +123,8 @@ async def _scan_with_ready_retry(
     A `DISC_OK` drive that scans to zero titles (or that MakeMKV cannot open)
     is almost certainly not data-ready yet (the medium reports present via
     ioctl before the first SCSI read succeeds). Retry with backoff to wait out
-    the settle. If the drive leaves DISC_OK (tray opened / disc pulled /
-    drive unplugged), stop: a zero-title result is returned, a MakeMKV failure
+    the settle. If the disc leaves the drive (`_drive_holds_disc`: tray
+    opened / disc pulled), stop: a zero-title result is returned, a MakeMKV failure
     becomes a ScanError. On exhaustion, return the last (empty) result or
     raise the last MakeMKV failure — the caller handles the give-up.
 
@@ -137,7 +137,7 @@ async def _scan_with_ready_retry(
     for attempt in range(1, SCAN_NOT_READY_MAX_ATTEMPTS + 1):
         last = await _scan_once(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
         if not _worth_rescanning(last):
-            return _final_answer(device_path, last)
+            return await _final_answer(device_path, last)
 
         # An ISO file has no drive to settle: the CDROM_DRIVE_STATUS ioctl
         # below is invalid on a regular file (ENOTTY) and would crash the
@@ -146,12 +146,12 @@ async def _scan_with_ready_retry(
             logger.warning("scan: 0 titles from ISO source %s — nothing to retry", device_path)
             return _settled(last)
 
-        if not _drive_holds_disc(device_path, "after the scan"):
+        if not await _drive_holds_disc(device_path, "after the scan"):
             return _drive_left(device_path, last)
 
         if attempt < SCAN_NOT_READY_MAX_ATTEMPTS:
             await _back_off_before_rescan(device_path, attempt)
-            if not _drive_holds_disc(device_path, "during backoff"):
+            if not await _drive_holds_disc(device_path, "during backoff"):
                 return _drive_left(device_path, last)
 
     logger.error(
@@ -165,13 +165,23 @@ async def _scan_with_ready_retry(
     return _settled(last)
 
 
-def _drive_holds_disc(device_path: str, when: str) -> bool:
-    """Whether the drive is still DISC_OK, worth scanning again; logged when it is not."""
-    state = read_drive_status(device_path)
-    if state != DriveState.DISC_OK:
-        logger.info("scan: drive left DISC_OK %s (state=%s) device=%s — stopping", when, state.name, device_path)
-        return False
-    return True
+async def _drive_holds_disc(device_path: str, when: str) -> bool:
+    """Whether the drive still holds the disc this scan was started for, by the insert detector's disc-left rule:
+    TRAY_OPEN, NO_DISC or a sustained NOT_READY run means it left; a single NOT_READY (a seated disc's spin
+    transition) is read again a poll interval later until the reading settles. Logged when the disc left."""
+    from arm_ripper.config import settings  # lazy: avoid import-time Settings() construction
+
+    detector = InsertDetector(not_ready_rearm_polls=settings.ARM_NOT_READY_REARM_POLLS)
+    detector.update(DriveState.DISC_OK)  # the disc the scan was started for
+    while True:
+        state = read_drive_status(device_path)
+        detector.update(state)
+        if detector.disc_left:
+            logger.info("scan: disc left the drive %s (state=%s) device=%s — stopping", when, state.name, device_path)
+            return False
+        if state is not DriveState.NOT_READY:
+            return True
+        await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)
 
 
 async def _back_off_before_rescan(device_path: str, attempt: int) -> None:
