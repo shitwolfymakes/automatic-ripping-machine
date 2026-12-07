@@ -43,6 +43,7 @@ from arm_common import (
 from tests._fakes import FakeSession
 from tests._hb_schema import fixture_schema
 from tests._logs import LineCapture, log_commits
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 
 _HOSTNAME = "arm-transcode-abc123"
 _SERVICE_AUTH = {"Authorization": "Bearer tok-service", "X-ARM-Hostname": _HOSTNAME}
@@ -898,6 +899,21 @@ def test_session_completed_follows_the_commit_and_the_task_line(
         r = client.patch(f"/api/transcoder/tasks/txt_1/{path}", json=body, headers=_SERVICE_AUTH)
     assert r.status_code == 200, r.text
     assert job_log.events(*_SETTLE_ORDER) == ["commit", task_event, "session.completed"]
+
+
+@pytest.mark.parametrize(
+    ("path", "body"), [("complete", {"output_path": "a.mkv"}), ("fail", {"last_error": "HandBrakeCLI exited rc=1"})]
+)
+def test_complete_and_fail_run_both_settle_hooks(
+    monkeypatch: pytest.MonkeyPatch, path: str, body: dict[str, Any]
+) -> None:
+    calls = record_settle_hooks(monkeypatch, transcoder_router, transcoder_router)
+    db = FakeSession()
+    _seed(db, task_status=TranscodeTaskStatus.IN_PROGRESS)
+    with TestClient(_make_app(db)) as client:
+        r = client.patch(f"/api/transcoder/tasks/txt_1/{path}", json=body, headers=_SERVICE_AUTH)
+    assert r.status_code == 200, r.text
+    assert_both_hooks_ran(calls, "sap_x")
 
 
 @pytest.mark.parametrize(

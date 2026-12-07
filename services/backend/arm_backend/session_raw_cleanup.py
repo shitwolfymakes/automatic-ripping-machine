@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -28,6 +29,9 @@ from arm_backend.job_files import remove_job_raw_dir
 from arm_common import Job, Session
 from arm_common.enums import TERMINAL_JOB_STATUSES, SessionApplicationStatus
 from arm_common.models import SessionApplication
+
+if TYPE_CHECKING:
+    from arm_backend.transcode_apply import AggregateOutcome
 
 logger = logging.getLogger(__name__)
 
@@ -74,3 +78,13 @@ async def remove_raw_after_sessions(db: AsyncSession, job_id: str) -> None:
         logger.exception("raw cleanup after sessions failed job_id=%s", job_id)
         return
     logger.info("raw cleanup after sessions job_id=%s raw_dir_removed=%d", job_id, removed)
+
+
+async def remove_raw_when_session_settled(
+    db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome
+) -> None:
+    """The settle hook beside `log_session_settled`: after a committed terminal
+    transition, remove the job's raw folder when its sessions call for it;
+    nothing when the application did not settle. Never raises."""
+    if outcome.event_type is not None:
+        await remove_raw_after_sessions(db, application.job_id)
