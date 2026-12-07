@@ -50,15 +50,26 @@ def test_normalize_no_year():
         ("THE_MATRIX_(1999)", ("THE MATRIX", 1999)),
         ("THE MATRIX (1999)", ("THE MATRIX", 1999)),
         ("THE-MATRIX-1999", ("THE-MATRIX", 1999)),
-        # A year followed only by edition or disc markers is still the year.
-        ("THE_MATRIX_1999_DISC_2", ("THE MATRIX", 1999)),
+        # A year followed only by edition markers is still the year; the markers go with it.
         ("HEAT_1995_WS", ("HEAT", 1995)),
         ("HEAT_1995_16X9", ("HEAT", 1995)),
+        ("HEAT_1995_4K", ("HEAT", 1995)),
         ("BATMAN_1989_REMASTERED", ("BATMAN", 1989)),
-        ("ALIENS_1986_SE_D2", ("ALIENS", 1986)),
-        ("THE_OFFICE_2005_S1_D2", ("THE OFFICE", 2005)),
-        ("SHERLOCK_2010_S1D1", ("SHERLOCK", 2010)),
-        ("MOVIE_(2001)_DISC1", ("MOVIE", 2001)),
+        # A year before season / disc markers (as label_parser reads them) is still
+        # the year, and the label stays whole so the discs of one set tell apart.
+        ("THE_MATRIX_1999_DISC_2", ("THE MATRIX 1999 DISC 2", 1999)),
+        ("ALIENS_1986_SE_D2", ("ALIENS 1986 SE D2", 1986)),
+        ("THE_OFFICE_2005_S1_D1", ("THE OFFICE 2005 S1 D1", 2005)),
+        ("THE_OFFICE_2005_S1_D2", ("THE OFFICE 2005 S1 D2", 2005)),
+        ("LOST_2004_S2D3", ("LOST 2004 S2D3", 2004)),
+        ("WONDER_WOMAN_1984_D1", ("WONDER WOMAN 1984 D1", 1984)),
+        ("SPACE_1999_S1_D1", ("SPACE 1999 S1 D1", 1999)),
+        ("SHERLOCK_2010_S1D1", ("SHERLOCK 2010 S1D1", 2010)),
+        ("MOVIE_(2001)_DISC1", ("MOVIE (2001) DISC1", 2001)),
+        ("THE_THING_1982_DISC_1_OF_2", ("THE THING 1982 DISC 1 OF 2", 1982)),
+        ("HEAT_1995_D_1", ("HEAT 1995 D 1", 1995)),
+        ("HEAT_1995_SEASON_1_DISC_2", ("HEAT 1995 SEASON 1 DISC 2", 1995)),
+        ("SHOW_2010_S01", ("SHOW 2010 S01", 2010)),
         # A year followed by anything else is ambiguous: left in the title.
         ("HOUSE_1986_1", ("HOUSE 1986 1", None)),
         # A whole-label year with punctuation is the title, not a suffix.
@@ -75,6 +86,10 @@ def test_normalize_no_year():
         ("STAR_WARS_R2_D2", ("STAR WARS R2 D2", None)),
         ("SERIES_VOL_3", ("SERIES VOL 3", None)),
         ("SHOW_S01", ("SHOW S01", None)),
+        ("HEAT_4K", ("HEAT 4K", None)),
+        # Disc markers with no title or no year before them.
+        ("1999_D1", ("1999 D1", None)),
+        ("MOVIE_X_D1", ("MOVIE X D1", None)),
     ],
 )
 def test_normalize_year_only_from_trailing_year_token(label, expected):

@@ -118,22 +118,29 @@ def _tidy_title(s: str) -> str:
     return re.sub(r"\s+", " ", s.replace("-", " ")).strip().rstrip(" :,").lower()
 
 
+def _split_markers(s: str) -> tuple[str, int | None, int | None, int | None, bool]:
+    """The trailing season / disc markers: (the text before them, season,
+    disc, total, whether the only marker was a bare `P`)."""
+    if combined := _split_season_disc(s):
+        head, season, disc = combined
+        return head, season, disc, None, False
+    head, disc, total, part_marker_only = _split_disc(s)
+    head, season = _split_season(head)
+    return head, season, disc, total, part_marker_only and season is None
+
+
+def strip_season_disc_markers(label: str) -> str:
+    """The text before a label's trailing season / disc markers, read as
+    `parse_label` reads them; the label unchanged when it has none. The
+    label must already have spaces for underscores."""
+    return _split_markers(label)[0]
+
+
 def parse_label(raw: str) -> LabelHints:
     """Parse a volume label into its search title and season / disc markers (see the module docstring)."""
     if not raw:
         return LabelHints("", None, None, None)
-    s = _clean_label(raw)
-    season: int | None
-    disc: int | None
-    total: int | None = None
-    part_marker_only = False
-    if combined := _split_season_disc(s):
-        s, season, disc = combined
-    else:
-        s, disc, total, part_marker_only = _split_disc(s)
-        s, season = _split_season(s)
-        if season is not None:
-            part_marker_only = False
+    s, season, disc, total, part_marker_only = _split_markers(_clean_label(raw))
     if total is not None and disc is not None and total < disc:
         total = None
     return LabelHints(_tidy_title(s), season, disc, total, part_marker_only)
