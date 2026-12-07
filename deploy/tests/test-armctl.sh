@@ -716,6 +716,9 @@ has "unattended offload install: the completion table runs" "Remote offload veri
 has "unattended offload install: the table shows the failed ssh row" "ssh + docker access ......... FAIL" "$out"
 has "unattended offload install: the table shows the failed CA row" "CA fingerprint .............. FAIL" "$out"
 has "unattended offload install: the table shows the failed image row" "transcode image ............. FAIL" "$out"
+has "unattended offload install: the table shows the failed data paths row" "data paths .................. FAIL" "$out"
+# Transcoders ship their logs over REST, so no logs folder is needed on the remote.
+lacks "unattended offload install: no logs folder is required on the remote" "${TMPROOT}/unattended-eof/arm/logs" "$(grep -i missing <<<"$out")"
 has "unattended offload install: the summary lists the skipped host changes" "skipped during this install" "$out"
 has "unattended offload install: .env records the offload host" "ARM_TRANSCODE_DOCKER_HOST=ssh://sam@192.168.0.92" "$(cat "${TMPROOT}/unattended-eof/arm/.armctl/.env")"
 # stdin an open pipe that never reaches end-of-input (a FIFO opened read-write).

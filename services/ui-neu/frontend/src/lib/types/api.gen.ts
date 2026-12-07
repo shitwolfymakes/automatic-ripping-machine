@@ -5943,6 +5943,38 @@ export type TrackView = {
 };
 
 /**
+ * TranscodeLogAck
+ *
+ * The next line number the backend expects from this instance.
+ */
+export type TranscodeLogAck = {
+    /**
+     * Accepted Through
+     */
+    accepted_through: number;
+};
+
+/**
+ * TranscodeLogBatch
+ *
+ * A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`.
+ */
+export type TranscodeLogBatch = {
+    /**
+     * Instance
+     */
+    instance: string;
+    /**
+     * Seq Start
+     */
+    seq_start: number;
+    /**
+     * Lines
+     */
+    lines: Array<string>;
+};
+
+/**
  * TranscodePresetCreateRequest
  */
 export type TranscodePresetCreateRequest = {
@@ -8820,6 +8852,42 @@ export type HeartbeatApiTranscoderTasksTaskIdHeartbeatPatchResponses = {
 };
 
 export type HeartbeatApiTranscoderTasksTaskIdHeartbeatPatchResponse = HeartbeatApiTranscoderTasksTaskIdHeartbeatPatchResponses[keyof HeartbeatApiTranscoderTasksTaskIdHeartbeatPatchResponses];
+
+export type ShipLogsApiTranscoderTasksTaskIdLogsPostData = {
+    body: TranscodeLogBatch;
+    headers?: {
+        /**
+         * X-Arm-Hostname
+         */
+        'x-arm-hostname'?: string | null;
+    };
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    query?: never;
+    url: '/api/transcoder/tasks/{task_id}/logs';
+};
+
+export type ShipLogsApiTranscoderTasksTaskIdLogsPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ShipLogsApiTranscoderTasksTaskIdLogsPostError = ShipLogsApiTranscoderTasksTaskIdLogsPostErrors[keyof ShipLogsApiTranscoderTasksTaskIdLogsPostErrors];
+
+export type ShipLogsApiTranscoderTasksTaskIdLogsPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: TranscodeLogAck;
+};
+
+export type ShipLogsApiTranscoderTasksTaskIdLogsPostResponse = ShipLogsApiTranscoderTasksTaskIdLogsPostResponses[keyof ShipLogsApiTranscoderTasksTaskIdLogsPostResponses];
 
 export type CompleteApiTranscoderTasksTaskIdCompletePatchData = {
     body: CompleteTaskRequest;

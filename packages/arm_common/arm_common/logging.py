@@ -5,6 +5,8 @@ calls in place of `logging.basicConfig`. It installs a single
 `JsonFormatter` on two handlers — `StreamHandler(stdout)` (so `docker logs`
 keeps working) and `RotatingFileHandler(/logs/<service>.log, 10 MB × 5)`
 which is what the backend's `LogTailer` and zip endpoint read from.
+A service without a log directory (`log_dir=None`) gets only the stdout
+handler.
 
 `with_log_context(job_id=..., track_id=..., session_application_id=...)`
 pushes correlation IDs onto contextvars; the formatter reads them back on
@@ -163,14 +165,16 @@ def _apply_quiet_loggers(root_level: int) -> None:
         logging.getLogger(name).setLevel(quiet_level)
 
 
-def configure_service_logging(service_name: str, log_dir: str = "/logs", level: str = "info") -> None:
+def configure_service_logging(service_name: str, log_dir: str | None = "/logs", level: str = "info") -> None:
     """Install JSONL logging on the root logger for one service.
 
     Replaces any handlers a previous `logging.basicConfig` might have left
     behind (some libraries call it on import). Idempotent.
 
     `log_dir` is created if missing — defaults to `/logs`, the bind-mount
-    every container has. Tests pass a `tmp_path` here.
+    the long-lived services have. Tests pass a `tmp_path` here. `None`
+    installs no file handler, only stdout (the transcoder ships its
+    records to the backend instead).
     """
     formatter = JsonFormatter(service_name)
     root = logging.getLogger()
@@ -183,6 +187,8 @@ def configure_service_logging(service_name: str, log_dir: str = "/logs", level: 
     stream.setFormatter(formatter)
     root.addHandler(stream)
 
+    if log_dir is None:
+        return
     file_handler = _build_file_handler(log_dir, service_name, formatter)
     if file_handler is not None:
         root.addHandler(file_handler)
