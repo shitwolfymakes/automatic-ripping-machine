@@ -590,6 +590,35 @@ def reopen_session_application(application: SessionApplication) -> bool:
     return True
 
 
+async def requeue_failed_task(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
+    """Put a FAILED task back in the queue for the dispatcher's next tick, reopen its settled session
+    application and announce `task.retried` on `hub` (when given). The caller commits.
+
+    Attempts are kept (an audit trail); the run state the next claim sets again is cleared."""
+    task.status = TranscodeTaskStatus.QUEUED
+    task.progress_pct = 0
+    task.last_error = None
+    task.claimed_by = None
+    task.claim_heartbeat_at = None
+    task.started_at = None  # set again at the next claim; the UI's "Took" reads it
+    # The application was settled when this task failed; reopen it so the job reads as transcoding again,
+    # not "done" while the retry runs.
+    application = (
+        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
+    ).scalar_one_or_none()
+    if application is not None:
+        reopen_session_application(application)
+    if hub is not None:
+        await hub.emit(
+            topic=TRANSCODE_EVENTS_TOPIC,
+            event_type="task.retried",
+            payload={"task_id": task.id, "session_application_id": task.session_application_id},
+            job_id=application.job_id if application is not None else None,
+            track_id=task.source_track_id,
+            session=db,
+        )
+
+
 async def aggregate_session_application(
     db: AsyncSession,
     application: SessionApplication,
