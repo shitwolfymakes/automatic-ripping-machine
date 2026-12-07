@@ -19,7 +19,7 @@ import pytest
 from arm_backend import log_reader
 from arm_backend.transcode_container_output import output_records, save_container_output, task_log_path
 from tests._staged_sources import staged_by_default
-from tests.test_transcode_unclaimed_spawns import _NOTHING, _STALE, _dispatcher, _held, _nvenc_db, _spawned_ids
+from tests.test_transcode_unclaimed_spawns import _NOTHING, _STALE, _dispatcher, _held, _nvenc_db
 
 _SERVICE = "arm-transcode-x"
 
