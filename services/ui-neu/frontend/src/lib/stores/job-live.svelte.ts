@@ -4,7 +4,8 @@
 // job's status changes) and reads `jobLive.get(job.id)`. Every topic is
 // reference-counted, so overlapping surfaces never drop each other's feed.
 //
-// Rip: follows ripper.progress.{job} while a watched job is ripping.
+// Rip: follows ripper.progress.{job} while a watched job is ripping; the same messages also fill
+// each track's own sample (ripTrack).
 // Transcode: follows transcode.progress.{task} for each in-progress task of a
 // watched job (found from the dashboard store's active_transcodes rows) and for
 // every task passed to followTask.
@@ -13,8 +14,15 @@ import { untrack } from 'svelte';
 import { wsClient } from '$lib/api/ws';
 import { dashboard } from '$lib/stores/dashboard';
 import type { JobView, TranscodeTaskView } from '$lib/types/api.gen';
-import { shownStagePct, type StageHighWater } from '$lib/jobs/staging';
-import { createRipFeed, estimateEtaSeconds, stageSample, transcodeSample, type LiveSample } from '$lib/live/feeds';
+import { shownPct, type PctHighWater } from '$lib/jobs/high-water';
+import {
+	createRipFeed,
+	estimateEtaSeconds,
+	ripTrackSample,
+	stageSample,
+	transcodeSample,
+	type LiveSample
+} from '$lib/live/feeds';
 
 export interface TaskLive extends LiveSample {
 	taskId: string;
@@ -93,7 +101,13 @@ export class JobLiveStore {
 	 */
 	#stages = $state<Record<string, LiveSample>>({});
 	/** track id -> highest stage percent drawn in its current attempt, with the job that shows it */
-	#stageHighWater = $state<Record<string, StageHighWater & { jobId: string }>>({});
+	#stageHighWater = $state<Record<string, PctHighWater & { jobId: string }>>({});
+	/** track id -> last per-track rip sample, with the job whose rip subscription filled it */
+	#ripTracks = $state<Record<string, { jobId: string; sample: LiveSample }>>({});
+	/** track id -> highest rip percent drawn in its current attempt, with the job that shows it */
+	#ripHighWater = $state<Record<string, PctHighWater & { jobId: string }>>({});
+	/** job id -> true once one of its rip frames carried per-track figures (`track_pct`) */
+	#ripSendsTrackFigures = $state<Record<string, true>>({});
 	#rows = $state<TranscodeTaskView[]>([]);
 
 	#topics = new RefCountedTopics();
@@ -151,13 +165,30 @@ export class JobLiveStore {
 	stage = (trackId: string): LiveSample | null => this.#stages[trackId] ?? null;
 
 	/** The highest stage percent drawn for a track in its current attempt; reactive. */
-	stageHighWater = (trackId: string): StageHighWater | undefined => this.#stageHighWater[trackId];
+	stageHighWater = (trackId: string): PctHighWater | undefined => this.#stageHighWater[trackId];
 
 	/** Raise a track's high-water to what is drawn now (a new attempt starts over); untracked. */
 	noteStagePct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
 		untrack(() => {
-			const next = shownStagePct(this.#stageHighWater[trackId], attempts, pct);
+			const next = shownPct(this.#stageHighWater[trackId], attempts, pct);
 			this.#stageHighWater = { ...this.#stageHighWater, [trackId]: { ...next, jobId } };
+		});
+	};
+
+	/** The latest per-track rip sample for a track, or null before its first report; reactive. */
+	ripTrack = (trackId: string): LiveSample | null => this.#ripTracks[trackId]?.sample ?? null;
+
+	/** Whether any rip frame of the job carried per-track figures since its rip feed started; reactive. */
+	ripSendsTrackFigures = (jobId: string): boolean => this.#ripSendsTrackFigures[jobId] === true;
+
+	/** The highest rip percent drawn for a track in its current attempt; reactive. */
+	ripHighWater = (trackId: string): PctHighWater | undefined => this.#ripHighWater[trackId];
+
+	/** Raise a track's rip high-water to what is drawn now (a new attempt starts over); untracked. */
+	noteRipPct = (jobId: string, trackId: string, attempts: number, pct: number | null): void => {
+		untrack(() => {
+			const next = shownPct(this.#ripHighWater[trackId], attempts, pct);
+			this.#ripHighWater = { ...this.#ripHighWater, [trackId]: { ...next, jobId } };
 		});
 	};
 
@@ -203,10 +234,20 @@ export class JobLiveStore {
 		if (!this.#topics.release(`ripper.progress.${jobId}`)) return;
 		this.#ripFeeds.delete(jobId);
 		this.#rip = Object.fromEntries(Object.entries(this.#rip).filter(([id]) => id !== jobId));
+		this.#ripTracks = Object.fromEntries(Object.entries(this.#ripTracks).filter(([, t]) => t.jobId !== jobId));
+		this.#ripHighWater = Object.fromEntries(Object.entries(this.#ripHighWater).filter(([, m]) => m.jobId !== jobId));
+		this.#ripSendsTrackFigures = Object.fromEntries(
+			Object.entries(this.#ripSendsTrackFigures).filter(([id]) => id !== jobId)
+		);
 	}
 
 	#onRip(jobId: string, feed: RipFeed, payload: Payload): void {
 		this.#rip = { ...this.#rip, [jobId]: feed(payload, Date.now()) };
+		const track = ripTrackSample(payload);
+		if (!track) return;
+		if (!this.#ripSendsTrackFigures[jobId])
+			this.#ripSendsTrackFigures = { ...this.#ripSendsTrackFigures, [jobId]: true };
+		if (track.trackId) this.#ripTracks = { ...this.#ripTracks, [track.trackId]: { jobId, sample: track } };
 	}
 
 	#acquireTask(taskId: string): void {

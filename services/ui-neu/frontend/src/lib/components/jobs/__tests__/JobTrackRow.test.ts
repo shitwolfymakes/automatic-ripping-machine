@@ -10,6 +10,8 @@ import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
+import { jobLive } from '$lib/stores/job-live.svelte';
+import type { LiveSample } from '$lib/live/feeds';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -28,6 +30,10 @@ vi.mock('$lib/api/jobs', () => ({
 	clearTrackTitle: vi.fn(),
 	updateTrack: vi.fn()
 }));
+
+const ripTrack = vi.spyOn(jobLive, 'ripTrack');
+const jobLiveGet = vi.spyOn(jobLive, 'get');
+const sendsTrackFigures = vi.spyOn(jobLive, 'ripSendsTrackFigures');
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
@@ -407,6 +413,105 @@ describe('JobTrackRow', () => {
 			await fireEvent.click(await screen.findByText('Picked'));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
 			await waitFor(() => expect(ontitleapplied).toHaveBeenCalledTimes(1));
+		});
+	});
+
+	describe('rip row', () => {
+		const live = (trackId: string | null, pct = 42): LiveSample => ({
+			pct,
+			etaSeconds: 600,
+			fps: null,
+			avgFps: null,
+			pass: null,
+			bytesDone: null,
+			bytesTotal: null,
+			rateBps: null,
+			phase: null,
+			trackId,
+			// The fixture track's attempts, so the row takes the sample as its current attempt's.
+			attempts: createTrack().attempts
+		});
+		const ripping = { status: 'ripping', disc_type: 'bluray' } as const;
+
+		beforeEach(() => {
+			ripTrack.mockReset().mockReturnValue(null);
+			jobLiveGet.mockReset().mockReturnValue({ rip: null, transcode: null });
+			sendsTrackFigures.mockReset().mockReturnValue(false);
+		});
+
+		it('shows the active title its figures beside the status', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_1'), transcode: null });
+			ripTrack.mockReturnValue(live('trk_1'));
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.getByTestId('track-rip-row')).toHaveTextContent('42%');
+		});
+
+		it('shows no rip row on a title other than the one being saved', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_2'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('shows no rip row once the track is done or failed', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_1'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'done' }), { job: ripping });
+			renderRow(createTrack({ id: 'trk_1', status: 'failed' }), { job: ripping });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('shows no rip row when the job is not ripping', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { ...ripping, status: 'ripped' } });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('waits for MakeMKV on the in-progress title before any report', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.getByText('Waiting for MakeMKV')).toBeInTheDocument();
+		});
+
+		it('on a CD with every row in progress, shows only the reported track', () => {
+			const cd = { status: 'ripping', disc_type: 'cd' } as const;
+			jobLiveGet.mockReturnValue({ rip: live('trk_2'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: cd });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+			cleanup();
+			ripTrack.mockReturnValue(live('trk_2', 7));
+			renderRow(createTrack({ id: 'trk_2', status: 'in_progress' }), { job: cd });
+			expect(screen.getByTestId('track-rip-row')).toHaveTextContent('7%');
+		});
+
+		// A rip that never sends the `track_*` keys (a dd data copy, a MakeMKV backup, a CD with no track
+		// durations): the store holds no track sample, so the row draws the job-level report naming the track.
+		it.each(['data', 'bluray', 'cd'] as const)(
+			'on a %s rip with no per-track figures, shows the job-level percent, time left and transfer',
+			(discType) => {
+				jobLiveGet.mockReturnValue({
+					rip: { ...live('trk_1', 30), attempts: undefined, bytesDone: 3e9, bytesTotal: 1e10, rateBps: 2e7 },
+					transcode: null
+				});
+				renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), {
+					job: { status: 'ripping', disc_type: discType }
+				});
+				const row = screen.getByTestId('track-rip-row');
+				expect(row).toHaveTextContent('30%');
+				expect(row).toHaveTextContent('10m left');
+				expect(row).toHaveTextContent(/\/s/);
+				expect(row).not.toHaveTextContent('Waiting');
+			}
+		);
+
+		it('on a title rip that sends per-track figures, a new title waits instead of showing the disc-wide percent', () => {
+			sendsTrackFigures.mockReturnValue(true);
+			jobLiveGet.mockReturnValue({ rip: { ...live('trk_2', 62), attempts: undefined }, transcode: null });
+			renderRow(createTrack({ id: 'trk_2', status: 'in_progress' }), { job: ripping });
+			const row = screen.getByTestId('track-rip-row');
+			expect(row).toHaveTextContent('Waiting for MakeMKV');
+			expect(row).not.toHaveTextContent('62%');
+		});
+
+		it('on a CD with no report yet, shows no row', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { status: 'ripping', disc_type: 'cd' } });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
 		});
 	});
 });
