@@ -400,3 +400,120 @@ def test_oversized_line_is_truncated_to_valid_json(make_harness) -> None:
     assert line["msg"].startswith("zzz")
     assert set(line) == set(h.backend.shipped_lines()[1])
     assert "truncated" not in h.backend.shipped_lines()[1]["fields"]
+
+
+def test_builds_its_own_client_for_the_backend() -> None:
+    shipper = LogShipper(
+        base_url="https://backend:8443",
+        service_token="tok",
+        hostname="tx-host",
+        task_id=TASK_ID,
+        service_name="arm-transcode",
+    )
+    try:
+        client = shipper._client
+        assert str(client.base_url) == "https://backend:8443"
+        assert client.headers["Authorization"] == "Bearer tok"
+        assert client.headers["X-ARM-Hostname"] == "tx-host"
+    finally:
+        shipper.close(1)
+
+
+def test_the_sender_s_own_logging_is_not_shipped(make_harness) -> None:
+    h = make_harness()
+
+    def log_while_sending(request: httpx.Request, body: dict[str, Any]) -> httpx.Response:
+        h.logger.info("logged by the sender thread")
+        return _ack(request, body)
+
+    h.backend.script.append(log_while_sending)
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert [line["msg"] for line in h.backend.shipped_lines()] == ["record"]
+
+
+def test_an_unexpected_error_while_sending_backs_off_and_retries(make_harness) -> None:
+    def explode(request: httpx.Request, body: dict[str, Any]) -> httpx.Response:
+        raise RuntimeError("surprise")
+
+    h = make_harness([explode, _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [1]
+    assert [line["msg"] for line in h.backend.shipped_lines()] == ["record", "record"]
+
+
+@pytest.mark.parametrize(
+    "response",
+    [httpx.Response(200, text="not json"), httpx.Response(200, json={"other": 1}), httpx.Response(200, json=[])],
+    ids=["not-json", "no-ack-field", "not-an-object"],
+)
+def test_a_success_whose_body_is_not_an_ack_is_resent(make_harness, response: httpx.Response) -> None:
+    h = make_harness([lambda request, body: response, _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [1]
+    assert len(h.backend.bodies) == 2
+
+
+def test_a_status_outside_every_class_backs_off_and_resends(make_harness) -> None:
+    h = make_harness([_status(500), _ack])  # the Backend's answer to a failed write
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [1]
+    assert h.backend.bodies[0] == h.backend.bodies[1]
+
+
+def test_a_retry_after_pause_ends_when_its_time_is_up(make_harness) -> None:
+    h = make_harness([_status(429, {"Retry-After": "0.05"}), _ack], real_sleep=True)
+    h.logger.info("record")
+    h.shipper.start()
+    assert _wait_for(lambda: len(h.backend.bodies) >= 2, timeout=2)
+
+    assert h.shipper.flush(1) is True
+
+
+@pytest.mark.parametrize("value", ["nan", "-1"])
+def test_a_nan_or_negative_retry_after_falls_back_to_backoff(make_harness, value: str) -> None:
+    h = make_harness([_status(503, {"Retry-After": value}), _ack])
+    h.logger.info("record")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert h.sleeps == [1]
+
+
+def test_oversized_fields_are_replaced_by_the_truncated_marker(make_harness) -> None:
+    h = make_harness()
+    h.logger.info("small message", extra={"blob": "b" * 100_000})
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+
+    (line,) = h.backend.shipped_lines()
+    assert line["msg"] == "small message"
+    assert line["fields"] == {"truncated": True}
+
+
+def test_a_record_that_cannot_be_cut_to_fit_is_not_shipped(make_harness) -> None:
+    h = make_harness()
+    huge = logging.getLogger("x" * (MAX_LINE_BYTES + 1))
+    huge.propagate = False
+    huge.addHandler(h.shipper.handler)
+    try:
+        huge.warning("lost")
+    finally:
+        huge.removeHandler(h.shipper.handler)
+    h.logger.info("kept")
+    h.shipper.start()
+
+    assert h.shipper.flush(1) is True
+    assert [line["msg"] for line in h.backend.shipped_lines()] == ["kept"]
