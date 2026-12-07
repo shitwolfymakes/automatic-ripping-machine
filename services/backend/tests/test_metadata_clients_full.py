@@ -29,6 +29,7 @@ from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
 from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.tmdb import TMDBClient
+from arm_common.schemas import ExternalIds
 from tests._services import svc
 
 
@@ -632,10 +633,12 @@ async def test_tmdb_search_candidates_fetch_detail_with_latest_season_credits(ht
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("kolchak")
     assert detail.calls.last.request.url.params["append_to_response"] == "external_ids,credits"
     assert not external.called
-    assert r.payload["imdb_id"] == "tt0071003" and r.payload["tvdb_id"] == "77170"
+    assert (r.external_ids.imdb, r.external_ids.tvdb) == ("tt0071003", "77170")
     assert r.payload["number_of_episodes"] == 20
     assert r.payload["credits"]["cast"][0]["name"] == "Darren McGavin"
-    assert "external_ids" not in r.payload
+    # Raw means raw: the detail body stays as TMDb sent it.
+    assert r.payload["external_ids"] == {"imdb_id": "tt0071003", "tvdb_id": 77170}
+    assert "imdb_id" not in r.payload and "tvdb_id" not in r.payload
 
 
 @respx.mock
@@ -657,7 +660,7 @@ async def test_tmdb_search_keeps_a_candidate_whose_detail_fails(http_client):
     )
     respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(500))
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("a")
-    assert r.payload["imdb_id"] is None and r.payload["overview"] == "Plot."
+    assert r.external_ids.imdb is None and r.payload["overview"] == "Plot."
 
 
 @respx.mock
@@ -672,8 +675,8 @@ async def test_tmdb_detail_result_raises_on_miss_and_maps_ids(http_client):
         )
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
-    assert (r.title, r.year, r.kind, r.payload["imdb_id"], r.payload["tvdb_id"]) == ("K", 1974, "tv", "tt1", None)
-    assert "external_ids" not in r.payload
+    assert (r.title, r.year, r.kind, r.external_ids.imdb, r.external_ids.tvdb) == ("K", 1974, "tv", "tt1", None)
+    assert r.payload["external_ids"] == {"imdb_id": "tt1"}
     assert respx.calls.last.request.url.params["append_to_response"] == "external_ids,aggregate_credits"
 
 
@@ -709,7 +712,7 @@ async def test_tmdb_detail_result_tolerates_non_dict_external_ids(http_client):
         return_value=httpx.Response(200, json={"id": 8, "title": "T", "external_ids": None})
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(8, "movie")
-    assert r.payload["imdb_id"] is None
+    assert r.external_ids == ExternalIds(tmdb="8", tmdb_kind="movie")
 
 
 # --- a 200 whose body is not a JSON object ---------------------------------------
@@ -756,3 +759,104 @@ async def test_tmdb_find_body_that_is_not_a_json_object(http_client, body, why) 
     respx.get(f"{_TMDB}/find/tt0000001").mock(return_value=httpx.Response(200, **body))
     with pytest.raises(LookupError, match=f"tmdb returned a {why} response"):
         await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt0000001")
+
+
+# --- typed external_ids on every producer --------------------------------
+
+
+@respx.mock
+async def test_tmdb_candidate_ids_after_detail_merge(http_client):
+    """Review Focus 1: the ids are recomputed from the detail merge, not the search row."""
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "name": "Show", "external_ids": {"tvdb_id": 7}})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.external_ids == ExternalIds(tmdb="42", tvdb="7", imdb=None, tmdb_kind="tv")
+
+
+@respx.mock
+async def test_tmdb_explicit_imdb_none_changes_no_value(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(
+            200, json={"id": 42, "name": "Show", "external_ids": {"imdb_id": None, "tvdb_id": 7}}
+        )
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.external_ids.imdb is None
+    assert (r.external_ids.tmdb, r.external_ids.tvdb, r.external_ids.tmdb_kind) == ("42", "7", "tv")
+    assert r.payload["name"] == "Show"
+
+
+@respx.mock
+async def test_tmdb_movie_hit_records_movie_kind_and_no_id_no_kind(http_client):
+    respx.get(f"{_TMDB}/search/movie").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 603, "title": "The Matrix"}]})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).search_movie("matrix")
+    assert r.external_ids == ExternalIds(tmdb="603", tmdb_kind="movie")
+    respx.get(f"{_TMDB}/search/movie").mock(return_value=httpx.Response(200, json={"results": [{"title": "No Id"}]}))
+    r = await TMDBClient("k", svc("tmdb", http_client)).search_movie("no id")
+    assert r.external_ids == ExternalIds()
+
+
+@respx.mock
+async def test_tmdb_detail_result_ids(http_client):
+    respx.get(f"{_TMDB}/tv/5").mock(
+        return_value=httpx.Response(200, json={"id": 5, "name": "K", "external_ids": {"imdb_id": "tt1", "tvdb_id": 9}})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
+    assert r.external_ids == ExternalIds(tmdb="5", tmdb_kind="tv", imdb="tt1", tvdb="9")
+
+
+@respx.mock
+async def test_tmdb_find_keeps_the_looked_up_imdb_id(http_client):
+    respx.get(f"{_TMDB}/find/tt1").mock(
+        return_value=httpx.Response(200, json={"movie_results": [{"id": 1, "title": "M"}], "tv_results": []})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).find_by_imdb_id("tt1")
+    assert r.external_ids.imdb == "tt1"
+    assert r.external_ids == ExternalIds(tmdb="1", tmdb_kind="movie", imdb="tt1")
+
+
+def test_tmdb_with_imdb_id_keeps_an_imdb_id_the_record_has():
+    parsed = TMDBClient._parse_one({"id": 1, "title": "M", "external_ids": {"imdb_id": "tt9"}}, "movie")
+    assert parsed is not None
+    assert TMDBClient._with_imdb_id(parsed, "tt1").external_ids.imdb == "tt9"
+
+
+@respx.mock
+async def test_arm_server_ids(http_client) -> None:
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "results": {"0": {"title": "Iron Man", "year": 2008, "imdb_id": "tt1"}}}
+        )
+    )
+    r = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert r.external_ids == ExternalIds(imdb="tt1")
+
+
+_MBID = "11111111-2222-3333-4444-555555555555"
+
+
+@respx.mock
+async def test_musicbrainz_ids(http_client) -> None:
+    client = MusicBrainzClient("UA/1.0", svc("musicbrainz", http_client))
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(
+        return_value=httpx.Response(200, json={"releases": [{"id": _MBID, "title": "Album"}]})
+    )
+    assert (await client.lookup_disc_id("abc")).external_ids == ExternalIds(musicbrainz_release=_MBID)
+    respx.get(f"https://musicbrainz.org/ws/2/release/{_MBID}").mock(
+        return_value=httpx.Response(200, json={"id": _MBID, "title": "Album"})
+    )
+    assert (await client.get_release(_MBID)).external_ids == ExternalIds(musicbrainz_release=_MBID)
+    respx.get("https://musicbrainz.org/ws/2/release").mock(
+        return_value=httpx.Response(200, json={"releases": [{"id": _MBID, "title": "Album"}]})
+    )
+    [r] = await client.search_releases("album")
+    assert r.external_ids == ExternalIds(musicbrainz_release=_MBID)

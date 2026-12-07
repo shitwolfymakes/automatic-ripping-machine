@@ -277,7 +277,7 @@ class MetadataDispatcher:
                 source.id, lookup(cfg, imdb_id), step=IdentifyAttemptStep.IMDB, kind=media_type, detail=imdb_id
             )
             if hit is not None:
-                hit.payload.setdefault("imdb_id", imdb_id)
+                _fill_missing_ids(hit, imdb=imdb_id)
                 return await self.fill_external_ids(hit, cfg)
         return None
 
@@ -286,14 +286,14 @@ class MetadataDispatcher:
         source find the show. A TMDb hit gets IMDb/TVDB ids from
         its `external_ids`; any other movie/TV hit with an IMDb id gets its
         TMDb id from TMDb /find through the tmdb source, when that source is
-        configured. Ids already in the payload win; a failure or
+        configured. Ids the hit already has win; a failure or
         timeout (bounded by PROVIDER_TIMEOUT_SECONDS) changes nothing."""
         if hit is None or hit.kind not in ("movie", "tv"):
             return hit
         if hit.provider == ExternalService.TMDB:
             return await self._fill_from_tmdb_external_ids(hit, cfg)
-        imdb = hit.payload.get("imdb_id")
-        if hit.payload.get("tmdb_id") or not isinstance(imdb, str) or not imdb:
+        imdb = hit.external_ids.imdb
+        if hit.external_ids.tmdb or not imdb:
             return hit
         tmdb = self._sources.get(ExternalService.TMDB)
         if tmdb is None or tmdb.configured(cfg) is not None:
@@ -302,16 +302,16 @@ class MetadataDispatcher:
         if lookup is None:
             return hit
         found = await self._call(ExternalService.TMDB, lookup(cfg, imdb))
-        if found is None or found.kind != hit.kind or found.payload.get("id") is None:
+        if found is None or found.kind != hit.kind or found.external_ids.tmdb is None:
             return hit
-        hit.payload["tmdb_id"] = str(found.payload["id"])
+        _fill_missing_ids(hit, tmdb=found.external_ids.tmdb)
         return hit
 
     async def _fill_from_tmdb_external_ids(self, hit: MetadataResult, cfg: Config) -> MetadataResult:
         kind = hit.kind
         if not cfg.tmdb_api_key or kind not in ("movie", "tv"):
             return hit
-        tmdb_id = hit.payload.get("id")
+        tmdb_id = hit.external_ids.tmdb
         if tmdb_id is None:
             return hit
         try:
@@ -325,8 +325,7 @@ class MetadataDispatcher:
         except TimeoutError:
             logger.info("metadata.tmdb_external_ids timeout id=%s", tmdb_id)
             return hit
-        for key, value in found.items():
-            hit.payload.setdefault(key, value)
+        _fill_missing_ids(hit, imdb=found.get("imdb_id"), tvdb=found.get("tvdb_id"))
         return hit
 
     def _reset_attempts(self) -> None:
@@ -421,6 +420,18 @@ class MetadataDispatcher:
         if step is not None:
             self._record(source_id, step, kind, outcome, detail, reason)
         return result
+
+
+def _fill_missing_ids(hit: MetadataResult, **ids: str | None) -> None:
+    """Set each named id on the hit's `external_ids` when the hit has none and
+    a value is given. A filled TMDb id brings the hit's kind, so a movie id is
+    never read as a show id later."""
+    for name, value in ids.items():
+        if value is None or getattr(hit.external_ids, name) is not None:
+            continue
+        setattr(hit.external_ids, name, value)
+        if name == "tmdb" and hit.kind in ("movie", "tv"):
+            hit.external_ids.tmdb_kind = hit.kind
 
 
 def _answer_outcome(result: MetadataResult | None, detail: str | None) -> tuple[IdentifyAttemptOutcome, str | None]:

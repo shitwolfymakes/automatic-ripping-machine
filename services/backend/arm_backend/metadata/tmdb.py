@@ -4,8 +4,9 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.metadata.base import MetadataResult, first_str, object_body
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds
 
 
 def _base_url() -> str:
@@ -47,7 +48,27 @@ class TMDBClient:
         if not title_val:
             return None
         year_val = year_from(release)
-        return MetadataResult(title=title_val, year=year_val, kind=kind, payload=top)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            payload=top,
+            external_ids=TMDBClient._typed_fields(top, kind, top.get("external_ids")),
+        )
+
+    @staticmethod
+    def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> ExternalIds:
+        """The typed ids of a TMDb record: its own id (and whether that names a
+        movie or a show) plus the IMDb and TVDB ids of its `external_ids` body.
+        Called after every step that replaces the payload's id inputs."""
+        ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
+        tmdb = first_str(payload.get("id"))
+        return ExternalIds(
+            tmdb=tmdb,
+            tmdb_kind=kind if tmdb else None,
+            imdb=ids.get("imdb_id"),
+            tvdb=ids.get("tvdb_id"),
+        )
 
     async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
         params: dict[str, Any] = {"query": title}
@@ -97,7 +118,7 @@ class TMDBClient:
         )
         resolved = {id(r): d for r, d in zip(enrichable, details) if isinstance(d, dict)}
         for r in out:
-            self._merge_detail(r, resolved.get(id(r), {}))
+            self._merge_detail(r, resolved.get(id(r), {}), kind)
         return out
 
     @staticmethod
@@ -126,25 +147,16 @@ class TMDBClient:
         return object_body(body, self._service.name)
 
     @staticmethod
-    def _merge_detail(result: MetadataResult, detail: dict[str, Any]) -> None:
-        external = detail.get("external_ids")
-        ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
+    def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
         result.payload.update(detail)
-        result.payload.pop("external_ids", None)
-        result.payload["imdb_id"] = ids.get("imdb_id")
-        result.payload["tvdb_id"] = ids.get("tvdb_id")
+        result.external_ids = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""
         body = await self.fetch_detail(tmdb_id, kind)
-        external = body.pop("external_ids", None)
         result = self._parse_one(body, kind)
         if result is None:
             raise LookupError("tmdb detail missing title")
-        # The parsed payload is `body` itself: only the ids need flattening.
-        ids = self._id_map(external) if isinstance(external, dict) else {}
-        result.payload["imdb_id"] = ids.get("imdb_id")
-        result.payload["tvdb_id"] = ids.get("tvdb_id")
         return result
 
     async def get_external_id_map(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> dict[str, str]:
@@ -165,8 +177,8 @@ class TMDBClient:
     @staticmethod
     def _with_imdb_id(parsed: MetadataResult, imdb_id: str) -> MetadataResult:
         """/find payloads carry no imdb_id; keep the one that was looked up."""
-        if not parsed.payload.get("imdb_id"):
-            parsed.payload["imdb_id"] = imdb_id
+        if parsed.external_ids.imdb is None:
+            parsed.external_ids.imdb = imdb_id
         return parsed
 
     async def find_by_imdb_id(self, imdb_id: str) -> MetadataResult:

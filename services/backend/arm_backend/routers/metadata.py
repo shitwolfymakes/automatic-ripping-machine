@@ -18,7 +18,6 @@ from arm_backend.external_http import LookupMiss, LookupTimeout
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.details_cache import TtlCache
 from arm_backend.metadata.facts import facts_for
-from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.source_selection import (
@@ -53,7 +52,7 @@ SearchProvider = Literal["tmdb", "omdb", "tvmaze", "tvdb"]
 
 def _to_candidate(r: MetadataResult) -> MetadataCandidate:
     payload = r.payload or {}
-    provider_id = payload.get("imdb_id") or payload.get("imdbID") or payload.get("id")
+    provider_id = r.external_ids.imdb or payload.get("id")
     rg = payload.get("release-group") or {}
     track_count = payload.get("track_count") or payload.get("track-count")
     return MetadataCandidate(
@@ -67,7 +66,7 @@ def _to_candidate(r: MetadataResult) -> MetadataCandidate:
         country=payload.get("country"),
         status=payload.get("status"),
         track_count=int(track_count) if isinstance(track_count, int) else None,
-        external_ids=external_ids_of(r),
+        external_ids=r.external_ids,
         provider=r.provider,
         facts=facts_for(r.provider, r.kind, payload),
     )

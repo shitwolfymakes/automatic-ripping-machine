@@ -26,7 +26,6 @@ from arm_backend.job_files import delete_job_files
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
-from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.routers._params import JobIdParam
@@ -803,7 +802,7 @@ async def accept_identity_suggestion(
         else:
             job.status = JobStatus.IDENTIFIED
     req = ResolveRequest(
-        title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=external_ids_of(result)
+        title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=result.external_ids
     )
     logger.info("accept job_id=%s: %s suggestion %r applied -> %s", job.id, result.kind, result.title, job.status.value)
     return await resolve_identity(

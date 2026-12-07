@@ -309,8 +309,8 @@ async def test_each_title_source_has_a_details_capability():
         sources = online_sources(http)
         assert (await sources["tmdb"].details(cfg, "tv", "5")).title == "K"
         assert (await sources["omdb"].details(cfg, "tv", "tt1")).kind == "tv"
-        assert (await sources["tvmaze"].details(cfg, "tv", "7")).payload["tvmaze_id"] == "7"
-        assert (await sources["tvdb"].details(cfg, "tv", "9")).payload["tvdb_id"] == "9"
+        assert (await sources["tvmaze"].details(cfg, "tv", "7")).external_ids.tvmaze == "7"
+        assert (await sources["tvdb"].details(cfg, "tv", "9")).external_ids.tvdb == "9"
 
 
 async def test_musicbrainz_user_agent_is_the_shared_constant():

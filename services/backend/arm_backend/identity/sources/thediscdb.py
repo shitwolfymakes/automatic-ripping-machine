@@ -14,7 +14,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from arm_common.enums import TrackRole
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.schemas import ExternalIds, ScanResult, ScanTitle
 from arm_common.schemas.identity import JobClaim, SourceClaims, TrackClaim
 
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
@@ -221,6 +221,7 @@ def release_result(match: DiscMatch, imdb_id: str) -> MetadataResult | None:
         title=title,
         year=year,
         kind=release_kind(match),
-        payload={"imdb_id": imdb_id, "thediscdb_release": match.release_slug},
+        payload={"thediscdb_release": match.release_slug},
         provider="thediscdb",
+        external_ids=ExternalIds(imdb=imdb_id),
     )
