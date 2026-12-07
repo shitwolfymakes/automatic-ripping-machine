@@ -12,11 +12,20 @@ from arm_backend.staging import (
     dest_path_for,
     ensure_stage_rows,
     release_if_settled,
+    retry_failed_stage,
     stage_for_track,
     stage_payload,
     unlink_staged_copies,
 )
-from arm_common import StageStatus, TrackKind, TrackStage, TranscodeTask, TranscodeTaskStatus
+from arm_common import (
+    SessionApplication,
+    SessionApplicationStatus,
+    StageStatus,
+    TrackKind,
+    TrackStage,
+    TranscodeTask,
+    TranscodeTaskStatus,
+)
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track
 
 
@@ -256,3 +265,87 @@ def test_unlink_logs_a_file_that_will_not_go(
     with caplog.at_level(logging.WARNING, logger="arm_backend.staging"):
         unlink_staged_copies([tmp_path / "t.mkv"])
     assert "staged copy not removed" in caplog.text
+
+
+# --- a stage retry requeues the encode tasks its failure failed ---------------
+
+_STAGE_FAILED = "staging the source failed: source file is gone"
+
+
+async def _seed_failed_stage_with_tasks(env: Env, errors: dict[str, str | None]) -> None:
+    """A FAILED stage, a FAILED (settled) application and one FAILED task per id with the given error."""
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        await add_stage(env, db, track, status=StageStatus.FAILED, attempts=3, last_error="source file is gone")
+        db.add(
+            SessionApplication(
+                id="sap_x", session_id="ses_x", job_id=JOB, status=SessionApplicationStatus.FAILED, overwrite=False
+            )
+        )
+        for task_id, error in errors.items():
+            db.add(
+                TranscodeTask(
+                    id=task_id,
+                    session_application_id="sap_x",
+                    source_track_id=track.id,
+                    status=TranscodeTaskStatus.FAILED,
+                    attempts=1,
+                    last_error=error,
+                    output_path=f"{task_id}.mkv",
+                )
+            )
+        await db.commit()
+
+
+async def _retry_stage(env: Env) -> None:
+    async with env.factory() as db:
+        stage = await stage_for_track(db, "trk_a")
+        assert stage is not None
+        await retry_failed_stage(db, env.hub, stage)  # type: ignore[arg-type]
+        await db.commit()
+
+
+async def _tasks(env: Env) -> dict[str, TranscodeTask]:
+    async with env.factory() as db:
+        return {t.id: t for t in (await db.execute(select(TranscodeTask))).scalars().all()}
+
+
+async def test_a_stage_retry_requeues_the_task_its_failure_failed_and_reopens_the_application(env: Env) -> None:
+    await _seed_failed_stage_with_tasks(env, {"txt_enc": _STAGE_FAILED})
+
+    await _retry_stage(env)
+
+    task = (await _tasks(env))["txt_enc"]
+    assert (task.status, task.last_error, task.attempts) == (TranscodeTaskStatus.QUEUED, None, 1)
+    async with env.factory() as db:
+        application = (await db.execute(select(SessionApplication))).scalar_one()
+    assert application.status == SessionApplicationStatus.RUNNING
+    assert env.hub.types() == ["task.retried", "stage.retried"]
+    assert (await _stage_rows(env))[0].status == StageStatus.PENDING
+
+
+async def test_a_stage_retry_leaves_tasks_failed_for_other_reasons(env: Env) -> None:
+    await _seed_failed_stage_with_tasks(env, {"txt_spawn": "transcode container could not start", "txt_none": None})
+
+    await _retry_stage(env)
+
+    tasks = await _tasks(env)
+    assert {t.status for t in tasks.values()} == {TranscodeTaskStatus.FAILED}
+    assert tasks["txt_spawn"].last_error == "transcode container could not start"
+    assert env.hub.types() == ["stage.retried"]
+
+
+async def test_the_restaged_copy_is_released_once_the_requeued_encode_is_done(env: Env) -> None:
+    await _seed_failed_stage_with_tasks(env, {"txt_enc": _STAGE_FAILED})
+    await _retry_stage(env)
+    async with env.factory() as db:
+        stage = await stage_for_track(db, "trk_a")
+        assert stage is not None
+        stage.status = StageStatus.STAGED  # the stager copied it again
+        task = (await db.execute(select(TranscodeTask))).scalar_one()
+        task.status = TranscodeTaskStatus.DONE  # the requeued encode finished
+        await db.commit()
+
+    assert await _release(env) == [Path(stage.dest_path)]
+    assert await _stage_rows(env) == []
