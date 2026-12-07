@@ -18,7 +18,8 @@ import pytest
 
 from arm_backend import log_reader
 from arm_backend.transcode_container_output import output_records, save_container_output, task_log_path
-from tests.test_transcode_unclaimed_spawns import _STALE, _dispatcher, _nvenc_db, _spawned_ids
+from tests._staged_sources import staged_by_default
+from tests.test_transcode_unclaimed_spawns import _NOTHING, _STALE, _dispatcher, _held, _nvenc_db, _spawned_ids
 
 _SERVICE = "arm-transcode-x"
 
@@ -27,6 +28,11 @@ _SERVICE = "arm-transcode-x"
 def _log_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     monkeypatch.setattr(log_reader, "LOG_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    staged_by_default(monkeypatch)
 
 
 def _records(path: Path) -> list[dict[str, Any]]:
@@ -160,7 +166,7 @@ async def test_a_container_that_cannot_be_saved_does_not_stop_the_others(_log_di
     broken.remove.assert_not_called()  # left for the reaper
     fine.remove.assert_called_once()
     assert _records(_log_dir / "arm-transcode-txt_1.log")[-1]["msg"] == "second"
-    assert db.rows["gpus"][0].claimed_by_task_id is None
+    assert _held(db) == _NOTHING
 
 
 async def test_task_containers_are_kept_after_they_exit() -> None:
