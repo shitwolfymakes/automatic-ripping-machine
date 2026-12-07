@@ -1286,6 +1286,25 @@ async def test_enrichment_fills_only_the_missing_ids_on_a_tmdb_hit():
         )
 
 
+@respx.mock
+async def test_provider_id_follows_imdb_filled_by_enrichment():
+    respx.get("https://api.themoviedb.org/3/tv/5084/external_ids").mock(
+        return_value=httpx.Response(200, json={"imdb_id": "tt9"})
+    )
+    async with httpx.AsyncClient() as client:
+        hit = MetadataResult(
+            title="K",
+            year=1974,
+            kind="tv",
+            provider="tmdb",
+            external_ids=ExternalIds(tmdb="5084", tmdb_kind="tv"),
+            provider_ref="5084",
+        )
+        assert hit.provider_id == "5084"
+        out = await make_dispatcher(client).fill_external_ids(hit, _config())
+    assert out is not None and out.provider_id == "tt9"
+
+
 async def test_exact_imdb_identify_records_the_imdb_id_used():
     def _source(hit_ids: ExternalIds):
         class S:

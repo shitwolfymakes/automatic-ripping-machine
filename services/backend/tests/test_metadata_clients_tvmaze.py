@@ -198,3 +198,10 @@ def test_tvmaze_ids():
     assert bare is not None and bare.external_ids == ExternalIds()
     assert _externals_to_ids("junk") == ExternalIds()
     assert _externals_to_ids({"thetvdb": "12"}) == ExternalIds(tvdb="12")
+
+
+def test_tvmaze_provider_ref_when_externals_lack_imdb():
+    r = show_to_result({"id": 5, "name": "Show", "externals": {}})
+    assert r is not None
+    assert (r.provider_ref, r.provider_id) == ("5", "5")
+    assert show_to_result({"id": 5, "name": "Show", "externals": {"imdb": "tt1"}}).provider_id == "tt1"  # type: ignore[union-attr]

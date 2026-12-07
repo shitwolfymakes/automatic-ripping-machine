@@ -3,7 +3,7 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import LookupError
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MetadataResult, first_str
 from arm_backend.metadata.tvdb_session import TvdbSession
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
@@ -54,7 +54,12 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     if poster is not None:
         payload["poster_url"] = poster
     return MetadataResult(
-        title=name, year=year, kind="tv", payload=payload, external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id)
+        title=name,
+        year=year,
+        kind="tv",
+        payload=payload,
+        external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id),
+        provider_ref=first_str(entry.get("id")),
     )
 
 
