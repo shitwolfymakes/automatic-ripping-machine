@@ -34,6 +34,7 @@ from arm_common import (
     DriveLifecycle,
     DriveStatus,
     Job,
+    JobStatus,
 )
 from arm_common.enums import PRE_RIP_JOB_STATUSES, TERMINAL_JOB_STATUSES
 
@@ -45,6 +46,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STOPPED_UNEXPECTEDLY = "ISO ripper stopped unexpectedly"
+# Reasons for an older parked job that a newer job on the same ISO drive replaced.
+RESCAN_FAILED = "The ISO's rescan failed"
+SCANNED_AGAIN = "The ISO was scanned again into a newer job"
 WATCHDOG_INTERVAL_SECONDS = 30.0
 
 # A freshly-created virtual drive: `POST /api/iso/rips` commits the row
@@ -139,12 +143,6 @@ async def drive_jobs(db: AsyncSession, drive_id: str) -> list[Job]:
     return sorted(jobs, key=lambda j: j.created_at or _EPOCH, reverse=True)
 
 
-async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
-    """The drive's latest job, re-read fresh and locked."""
-    jobs = await drive_jobs(db, drive_id)
-    return jobs[0] if jobs else None
-
-
 def _within_spawn_grace(drive: Drive) -> bool:
     """True while `drive.created_at` is less than `SPAWN_GRACE_SECONDS` old.
     A drive with no `created_at` (never expected outside a hand-built test
@@ -202,15 +200,25 @@ def _is_dead(state: str, drive: Drive) -> bool:
     return not (state == "missing" and _within_spawn_grace(drive))
 
 
-def _jobs_left_unfinished(jobs: list[Job]) -> list[Job]:
-    """The jobs a retiring drive leaves unfinished, from its jobs newest first: the latest one when it is not
-    terminal, and every older one still parked before the rip (a failed rescan makes a newer FAILED job and
+def _jobs_left_unfinished(jobs: list[Job]) -> list[tuple[Job, str]]:
+    """The jobs a retiring drive leaves unfinished, from its jobs newest first, each with the reason it fails:
+    the latest one when it is not terminal (its ripper stopped unexpectedly), and every older one still parked
+    before the rip, pointed at the newer job that replaced it (a failed rescan makes a newer FAILED job and
     leaves the job parked for review behind it)."""
     if not jobs:
         return []
     latest, *older = jobs
-    unfinished = [latest] if latest.status not in TERMINAL_JOB_STATUSES else []
-    return unfinished + [job for job in older if job.status in PRE_RIP_JOB_STATUSES]
+    unfinished = [(latest, STOPPED_UNEXPECTEDLY)] if latest.status not in TERMINAL_JOB_STATUSES else []
+    reason = _replaced_reason(latest)
+    return unfinished + [(job, reason) for job in older if job.status in PRE_RIP_JOB_STATUSES]
+
+
+def _replaced_reason(latest: Job) -> str:
+    """Why an older parked job fails once a newer job on the same ISO drive replaced it: the rescan that made the
+    newer job failed, or the ISO was scanned again into it."""
+    if latest.status is JobStatus.FAILED:
+        return f"{RESCAN_FAILED} (see job {latest.id})"
+    return f"{SCANNED_AGAIN} (see job {latest.id})"
 
 
 async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, listed: Drive, state: str) -> bool:
@@ -229,8 +237,8 @@ async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, liste
     if latest is not None and latest.status in PRE_RIP_JOB_STATUSES and await _respawn_parked(manager, drive, latest):
         await db.commit()  # release the lock; the drive stays enrolled
         return False
-    for job in _jobs_left_unfinished(jobs):
-        await mark_job_failed(db, hub, job, STOPPED_UNEXPECTEDLY)
+    for job, reason in _jobs_left_unfinished(jobs):
+        await mark_job_failed(db, hub, job, reason)
     await retire_virtual_drive(db, manager, drive)
     logger.info("iso drive_id=%s retired (container %s)", drive.id, state)
     return True
@@ -249,8 +257,8 @@ async def sweep_virtual_drives(db: AsyncSession, manager: RipperManager, hub: WS
       or parked and crash-looping): fail the job ("ISO ripper stopped
       unexpectedly", `rip.failed`), then retire;
     - on every retire, each older job still parked before the rip (left
-      behind when a failed rescan made a newer FAILED job) is failed the
-      same way.
+      behind when a failed rescan made a newer FAILED job) is failed with a
+      reason that points at the newer job.
 
     Each drive is re-read `FOR UPDATE` before it is acted on and skipped if
     it is no longer enrolled; its job is re-read too, so a job a cancel has

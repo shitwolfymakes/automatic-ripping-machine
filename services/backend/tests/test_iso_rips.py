@@ -572,11 +572,11 @@ async def test_sweep_fails_a_parked_job_left_behind_a_failed_rescan() -> None:
     manager, hub = _Manager(), _Hub()  # no container at all -> "missing"
     assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 1  # type: ignore[arg-type]
     assert parked.status is JobStatus.FAILED
-    assert parked.failure_reason == "ISO ripper stopped unexpectedly"
+    assert parked.failure_reason == "The ISO's rescan failed (see job job_failed)"
     assert failed.failure_reason == "scan timed out"
     assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
     assert [(e["event_type"], e["job_id"]) for e in hub.events] == [("rip.failed", "job_parked")]
-    assert hub.events[0]["payload"]["reason"] == "ISO ripper stopped unexpectedly"
+    assert hub.events[0]["payload"]["reason"] == "The ISO's rescan failed (see job job_failed)"
 
 
 @pytest.mark.asyncio
@@ -592,7 +592,12 @@ async def test_sweep_fails_the_unfinished_latest_job_and_every_older_parked_one(
     manager = _Manager({"drv_iso1": "exited"})
     assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 1  # type: ignore[arg-type]
     assert (oldest.status, older.status, latest.status) == (JobStatus.FAILED, JobStatus.RIPPED, JobStatus.FAILED)
-    assert [e["job_id"] for e in hub.events] == ["job_c", "job_a"]
+    assert latest.failure_reason == "ISO ripper stopped unexpectedly"  # its ripper really died
+    assert oldest.failure_reason == "The ISO was scanned again into a newer job (see job job_c)"
+    assert [(e["job_id"], e["payload"]["reason"]) for e in hub.events] == [
+        ("job_c", "ISO ripper stopped unexpectedly"),
+        ("job_a", "The ISO was scanned again into a newer job (see job job_c)"),
+    ]
 
 
 @pytest.mark.asyncio
@@ -694,6 +699,27 @@ async def test_cancel_commits_the_abandon_before_removing_the_container() -> Non
     assert db.locked == ["drives", "jobs"]
     assert db.call_log[-2:] == ["commit", "remove"]
     assert manager.committed_at_remove == [1]
+
+
+@pytest.mark.asyncio
+async def test_cancel_abandons_a_parked_job_left_behind_a_failed_rescan() -> None:
+    """A Cancel between a failed rescan's FAILED job and the next sweep abandons the older parked job too: the
+    sweep skips a retired drive, so nothing else would."""
+    db = FakeSession()
+    drive = _virtual()
+    now = datetime.now(UTC)
+    parked = _job("job_parked", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1))
+    failed = _job("job_failed", "drv_iso1", JobStatus.FAILED, created_at=now)
+    db.rows["drives"] = [drive]
+    db.rows["jobs"] = [failed, parked]
+    manager, hub = _Manager(), _Hub()
+    await iso_rips.cancel_iso_rip(db, manager, hub, "drv_iso1")  # type: ignore[arg-type]
+    assert parked.status is JobStatus.ABANDONED and failed.status is JobStatus.FAILED
+    assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
+    assert [(e["event_type"], e["job_id"]) for e in hub.events] == [
+        ("job.abandoned", "job_parked"),
+        ("rip.abandoned", "job_parked"),
+    ]
 
 
 # --- watchdog ----------------------------------------------------------------
