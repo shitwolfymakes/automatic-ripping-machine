@@ -19,8 +19,9 @@ function isWaiting(j: JobView, dismissed: ReadonlySet<string>): boolean {
 	// to start), OR post-rip awaiting a transcode session (ripped/ripped_partial,
 	// no session in flight) — these come BACK as a rich review card so the
 	// operator can apply a session + fix metadata. A ripped job still without an
-	// identity shows here too, asking for the identity.
-	return isReviewCardStatus(j.status ?? '') || isAwaitingAction(j) || isRippedAwaitingIdentity(j);
+	// identity and no session lands here through isAwaitingAction; once its
+	// session runs or ends it leaves, like any other ripped job.
+	return isReviewCardStatus(j.status ?? '') || isAwaitingAction(j);
 }
 
 // Whether a job is in Finishing: ripped and waiting on a session, with an
