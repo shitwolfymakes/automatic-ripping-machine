@@ -24,7 +24,6 @@
 	let sourceFile = $derived(job?.output_path?.split('/').pop() ?? null);
 	let displayTitle = $derived(sourceFile || `Transcode #${job?.id}`);
 	let hasError = $derived(job?.status === 'failed' && !!job.last_error);
-	let note = $derived(job ? transcodeTaskNote(job) : null);
 	let isActive = $derived(job?.status === 'in_progress');
 	let accentVar = $derived(statusAccentVar(job?.status));
 	// Follow exactly when the task id or its running state changes, not on every row update.
@@ -53,6 +52,7 @@
 {:else}
 	{@const live = jobLive.task(job.id, job)}
 	{@const etaSeconds = live?.etaSeconds ?? null}
+	{@const note = transcodeTaskNote(job)}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="card card-status transcode-card"
