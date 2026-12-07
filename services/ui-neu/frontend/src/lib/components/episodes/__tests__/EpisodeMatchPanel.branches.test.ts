@@ -113,7 +113,7 @@ const panelProps = (o: Partial<JobView> = {}) => ({ job: job(o), tracks, matchin
 beforeEach(() => {
 	vi.resetAllMocks();
 	fetchIdentity.mockResolvedValue(applied);
-	vi.mocked(fetchNamingPreview).mockResolvedValue({ job_output_dir: '', job_output_name: '', items: [] });
+	vi.mocked(fetchNamingPreview).mockResolvedValue({ routed: true, job_output_dir: '', job_output_name: '', items: [] });
 	vi.mocked(fetchEpisodes).mockResolvedValue({ source_id: 'episodes_tmdb', show_id: '5084', season: 1, episodes: [] });
 	vi.mocked(fetchSeasons).mockResolvedValue({ source_id: 'episodes_tmdb', show_id: '5084', seasons: [1, 2, 3] });
 });
@@ -144,16 +144,17 @@ describe('EpisodeMatchPanel reload branches', () => {
 	});
 
 	it('does not show the naming preview file names of a job it was handed away from', async () => {
-		const forA = deferred<{ job_output_dir: string; job_output_name: string; items: unknown[] }>();
+		const forA = deferred<{ routed: boolean; job_output_dir: string; job_output_name: string; items: unknown[] }>();
 		vi.mocked(fetchNamingPreview).mockImplementation(((id: string) =>
 			id === 'job_A'
 				? forA.promise
-				: Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })) as never);
+				: Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })) as never);
 		const { rerender } = renderComponent(EpisodeMatchPanel, { props: panelProps({ id: 'job_A' }) });
 		// Job A's identity has landed; only its naming preview is still pending.
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		await rerender({ job: job({ id: 'job_B' }), tracks, matching: false });
 		forA.resolve({
+			routed: true,
 			job_output_dir: '/media/tv',
 			job_output_name: 'Kolchak',
 			items: [
@@ -170,7 +171,7 @@ describe('EpisodeMatchPanel reload branches', () => {
 	});
 
 	it('shows no file names and no error when the naming preview has no items', async () => {
-		vi.mocked(fetchNamingPreview).mockResolvedValue({ job_output_dir: '', job_output_name: '' } as never);
+		vi.mocked(fetchNamingPreview).mockResolvedValue({ routed: true, job_output_dir: '', job_output_name: '' } as never);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		await settle();

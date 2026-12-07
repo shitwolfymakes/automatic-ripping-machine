@@ -104,6 +104,7 @@ describe('ApplySessionDialog', () => {
 		fetchRipPresetsMock.mockResolvedValue([createRipPreset()]);
 		fetchTranscodePresetsMock.mockResolvedValue([createTranscodePreset()]);
 		fetchNamingPreviewMock.mockResolvedValue({
+			routed: true,
 			job_output_dir: 'MysterySuspense',
 			job_output_name: 'MysterySuspense',
 			items: [

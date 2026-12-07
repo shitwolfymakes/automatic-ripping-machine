@@ -283,7 +283,8 @@ export function fetchMusicDetail(releaseId: string): Promise<MetadataReleaseDeta
 // Naming (note the reshaped request/response contracts)
 // ---------------------------------------------------------------------------
 
-// v3 per-job naming preview: { job_output_dir, job_output_name, items[] }.
+// v3 per-job naming preview: { routed, job_output_dir, job_output_name, items[] };
+// routed is false (and items empty) while no session is routed to the job.
 export function fetchNamingPreview(jobId: string, sessionId?: string): Promise<JobNamingPreviewResponse> {
 	const qs = sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : '';
 	return apiFetch<JobNamingPreviewResponse>(`/api/jobs/${jobId}/naming-preview${qs}`, {

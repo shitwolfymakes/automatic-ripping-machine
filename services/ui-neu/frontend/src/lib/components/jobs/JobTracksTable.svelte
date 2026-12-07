@@ -10,6 +10,8 @@
 		onexcludedchange: (trackId: string, excluded: boolean) => void | Promise<void>;
 		/** The last include toggle that failed, shown on its track's row. */
 		excludeError?: { trackId: string; message: string } | null;
+		/** No session is routed to the job yet, so no track has a file name. */
+		unrouted?: boolean;
 		ontitleapplied: () => void;
 	}
 
@@ -20,8 +22,14 @@
 		previewByTrack,
 		onexcludedchange,
 		excludeError = null,
+		unrouted = false,
 		ontitleapplied
 	}: Props = $props();
+
+	// The naming preview's routing ignores session applications, so a job
+	// given a session by hand still reads unrouted there. Any application,
+	// running, finished or parked, means a session is set for these tracks.
+	const hasSessionApplication = $derived(job.transcode_progress != null || !!job.parked_session_ids?.length);
 
 	let editingTrackId = $state<string | null>(null);
 
@@ -37,6 +45,9 @@
 			Tracks ({tracks.length})
 		</h2>
 	</div>
+	{#if unrouted && !hasSessionApplication}
+		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
+	{/if}
 	<div class="overflow-x-auto job-detail-table-scroll">
 		<table class="table responsive-table">
 			<thead>

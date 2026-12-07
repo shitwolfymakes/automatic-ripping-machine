@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTracksTable from '../JobTracksTable.svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
-import type { NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 
@@ -36,16 +36,19 @@ interface Overrides {
 	tracksAreSeries?: boolean;
 	previews?: NamingPreviewItem[];
 	excludeError?: { trackId: string; message: string } | null;
+	unrouted?: boolean;
+	job?: Partial<JobView>;
 }
 
 function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 	return renderComponent(JobTracksTable, {
-		job: createJob({}),
+		job: createJob(overrides.job ?? {}),
 		tracks,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		previewByTrack: new Map((overrides.previews ?? []).map((p) => [p.track_id, p])),
 		onexcludedchange,
 		excludeError: overrides.excludeError,
+		unrouted: overrides.unrouted,
 		ontitleapplied
 	});
 }
@@ -74,6 +77,36 @@ describe('JobTracksTable', () => {
 	it('titles the table with the track count', () => {
 		renderTable(series());
 		expect(screen.getByText('Tracks (3)')).toBeInTheDocument();
+	});
+
+	it('notes, as information and not an error, that no session is routed', () => {
+		renderTable(series(), { unrouted: true });
+		const note = screen.getByText('No session is routed to this job yet, so its tracks have no file names.');
+		expect(note).toHaveClass('alert', 'alert-info');
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+	});
+
+	it.each([
+		['transcoding', { transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, percent: 0 } }],
+		['finished', { transcode_progress: { state: 'done', tasks_total: 1, tasks_done: 1, percent: 100 } }],
+		['failed', { transcode_progress: { state: 'failed', tasks_total: 1, tasks_done: 0, percent: 100 } }],
+		['parked', { parked_session_ids: ['ses_1'] }]
+	] as [string, Partial<JobView>][])(
+		'shows no routing note on an unrouted job with a %s session application',
+		(_label, job) => {
+			renderTable(series(), { unrouted: true, job });
+			expect(screen.queryByText(/No session is routed/)).not.toBeInTheDocument();
+		}
+	);
+
+	it('notes an unrouted job with an empty parked list as unrouted', () => {
+		renderTable(series(), { unrouted: true, job: { parked_session_ids: [] } });
+		expect(screen.getByText(/No session is routed/)).toBeInTheDocument();
+	});
+
+	it('shows no routing note by default', () => {
+		renderTable(series());
+		expect(screen.queryByText(/No session is routed/)).not.toBeInTheDocument();
 	});
 
 	it('has the Episode column only for a series', () => {

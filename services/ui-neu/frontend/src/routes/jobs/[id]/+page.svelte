@@ -278,6 +278,7 @@
 					previewByTrack={jobDetail.previewByTrack}
 					onexcludedchange={jobDetail.setExcluded}
 					excludeError={jobDetail.excludeError}
+					unrouted={jobDetail.previewUnrouted}
 					ontitleapplied={() => jobDetail.load()}
 				/>
 			{/if}
