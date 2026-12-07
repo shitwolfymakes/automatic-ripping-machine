@@ -558,6 +558,60 @@ async def test_sweep_judges_the_latest_job() -> None:
 
 
 @pytest.mark.asyncio
+async def test_sweep_fails_a_parked_job_left_behind_a_failed_rescan() -> None:
+    """A failed rescan made a newer FAILED job; the older job parked for review must not be stranded when the drive
+    is retired."""
+    db = FakeSession()
+    drive = _virtual()
+    db.rows["drives"] = [drive]
+    now = datetime.now(UTC)
+    parked = _job("job_parked", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1))
+    failed = _job("job_failed", "drv_iso1", JobStatus.FAILED, created_at=now)
+    failed.failure_reason = "scan timed out"
+    db.rows["jobs"] = [failed, parked]
+    manager, hub = _Manager(), _Hub()  # no container at all -> "missing"
+    assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 1  # type: ignore[arg-type]
+    assert parked.status is JobStatus.FAILED
+    assert parked.failure_reason == "ISO ripper stopped unexpectedly"
+    assert failed.failure_reason == "scan timed out"
+    assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
+    assert [(e["event_type"], e["job_id"]) for e in hub.events] == [("rip.failed", "job_parked")]
+    assert hub.events[0]["payload"]["reason"] == "ISO ripper stopped unexpectedly"
+
+
+@pytest.mark.asyncio
+async def test_sweep_fails_the_unfinished_latest_job_and_every_older_parked_one() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_virtual()]
+    now = datetime.now(UTC)
+    oldest = _job("job_a", "drv_iso1", JobStatus.IDENTIFIED, created_at=now - timedelta(hours=2))
+    older = _job("job_b", "drv_iso1", JobStatus.RIPPED, created_at=now - timedelta(hours=1))
+    latest = _job("job_c", "drv_iso1", JobStatus.RIPPING, created_at=now)
+    db.rows["jobs"] = [oldest, latest, older]
+    hub = _Hub()
+    manager = _Manager({"drv_iso1": "exited"})
+    assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 1  # type: ignore[arg-type]
+    assert (oldest.status, older.status, latest.status) == (JobStatus.FAILED, JobStatus.RIPPED, JobStatus.FAILED)
+    assert [e["job_id"] for e in hub.events] == ["job_c", "job_a"]
+
+
+@pytest.mark.asyncio
+async def test_sweep_leaves_older_parked_jobs_while_the_latest_one_respawns() -> None:
+    db = FakeSession()
+    drive = _virtual()
+    db.rows["drives"] = [drive]
+    now = datetime.now(UTC)
+    older = _job("job_old", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1))
+    latest = _job("job_new", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now)
+    db.rows["jobs"] = [older, latest]
+    hub = _Hub()
+    manager = _Manager({"drv_iso1": "exited"})
+    assert await virtual_drive_lifecycle.sweep_virtual_drives(db, manager, hub) == 0  # type: ignore[arg-type]
+    assert older.status is JobStatus.AWAITING_REVIEW and latest.status is JobStatus.AWAITING_REVIEW
+    assert drive.lifecycle is DriveLifecycle.ENROLLED and hub.events == []
+
+
+@pytest.mark.asyncio
 async def test_sweep_ignores_optical_and_retired() -> None:
     db = FakeSession()
     optical = _optical()

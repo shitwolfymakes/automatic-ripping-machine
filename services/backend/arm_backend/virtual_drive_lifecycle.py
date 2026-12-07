@@ -121,9 +121,9 @@ async def locked_drive(db: AsyncSession, drive_id: str) -> Drive | None:
     ).scalar_one_or_none()
 
 
-async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
-    """The drive's latest job, re-read fresh and locked (a virtual drive
-    normally has exactly one; picked in Python)."""
+async def drive_jobs(db: AsyncSession, drive_id: str) -> list[Job]:
+    """The drive's jobs, newest first, re-read fresh and locked (a virtual
+    drive normally has exactly one; sorted in Python)."""
     jobs = (
         (
             await db.execute(
@@ -136,7 +136,13 @@ async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
         .scalars()
         .all()
     )
-    return max(jobs, key=lambda j: j.created_at or _EPOCH, default=None)
+    return sorted(jobs, key=lambda j: j.created_at or _EPOCH, reverse=True)
+
+
+async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
+    """The drive's latest job, re-read fresh and locked."""
+    jobs = await drive_jobs(db, drive_id)
+    return jobs[0] if jobs else None
 
 
 def _within_spawn_grace(drive: Drive) -> bool:
@@ -196,6 +202,17 @@ def _is_dead(state: str, drive: Drive) -> bool:
     return not (state == "missing" and _within_spawn_grace(drive))
 
 
+def _jobs_left_unfinished(jobs: list[Job]) -> list[Job]:
+    """The jobs a retiring drive leaves unfinished, from its jobs newest first: the latest one when it is not
+    terminal, and every older one still parked before the rip (a failed rescan makes a newer FAILED job and
+    leaves the job parked for review behind it)."""
+    if not jobs:
+        return []
+    latest, *older = jobs
+    unfinished = [latest] if latest.status not in TERMINAL_JOB_STATUSES else []
+    return unfinished + [job for job in older if job.status in PRE_RIP_JOB_STATUSES]
+
+
 async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, listed: Drive, state: str) -> bool:
     """Act on one virtual drive whose ripper is dead: start a parked rip's
     ripper again, or fail its unfinished job and retire the drive. True when
@@ -207,11 +224,12 @@ async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, liste
     if drive is None or drive.lifecycle != DriveLifecycle.ENROLLED:
         await db.commit()  # release the lock; nothing to do
         return False
-    job = await latest_job(db, drive.id)
-    if job is not None and job.status in PRE_RIP_JOB_STATUSES and await _respawn_parked(manager, drive, job):
+    jobs = await drive_jobs(db, drive.id)
+    latest = jobs[0] if jobs else None
+    if latest is not None and latest.status in PRE_RIP_JOB_STATUSES and await _respawn_parked(manager, drive, latest):
         await db.commit()  # release the lock; the drive stays enrolled
         return False
-    if job is not None and job.status not in TERMINAL_JOB_STATUSES:
+    for job in _jobs_left_unfinished(jobs):
         await mark_job_failed(db, hub, job, STOPPED_UNEXPECTEDLY)
     await retire_virtual_drive(db, manager, drive)
     logger.info("iso drive_id=%s retired (container %s)", drive.id, state)
@@ -229,7 +247,10 @@ async def sweep_virtual_drives(db: AsyncSession, manager: RipperManager, hub: WS
       re-identifies into the same job;
     - container exited or missing, latest job not terminal otherwise (ripping,
       or parked and crash-looping): fail the job ("ISO ripper stopped
-      unexpectedly", `rip.failed`), then retire.
+      unexpectedly", `rip.failed`), then retire;
+    - on every retire, each older job still parked before the rip (left
+      behind when a failed rescan made a newer FAILED job) is failed the
+      same way.
 
     Each drive is re-read `FOR UPDATE` before it is acted on and skipped if
     it is no longer enrolled; its job is re-read too, so a job a cancel has
