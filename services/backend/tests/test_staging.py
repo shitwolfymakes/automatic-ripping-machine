@@ -347,5 +347,5 @@ async def test_the_restaged_copy_is_released_once_the_requeued_encode_is_done(en
         task.status = TranscodeTaskStatus.DONE  # the requeued encode finished
         await db.commit()
 
-    assert await _release(env) == Path(stage.dest_path)
+    assert await _release(env) == [Path(stage.dest_path)]
     assert await _stage_rows(env) == []
