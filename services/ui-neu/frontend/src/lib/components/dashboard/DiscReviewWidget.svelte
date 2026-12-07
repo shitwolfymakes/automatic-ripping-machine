@@ -5,7 +5,8 @@
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { removeRawOnDelete, transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
@@ -369,7 +370,7 @@
 	<ConfirmDialog
 		open={actions.confirmDelete}
 		title="Delete job"
-		message="Delete this job? Files already in your library are kept. This cannot be undone."
+		message={`Delete this job? Files already in your library are kept. ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`}
 		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => actions.remove(job)}

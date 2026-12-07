@@ -6,6 +6,8 @@
 	import { onDestroy } from 'svelte';
 	import { TimedFeedback } from '$lib/stores/timed-feedback.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { removeRawOnDelete } from '$lib/stores/config';
+	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 
 	interface Props {
 		job: JobView;
@@ -87,7 +89,8 @@
 		},
 		delete: {
 			title: 'Delete job',
-			message: (label: string) => `Delete job "${label}"? This cannot be undone.`,
+			message: (label: string) =>
+				`Delete job "${label}"? ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`,
 			confirmLabel: 'Delete',
 			run: remove
 		}

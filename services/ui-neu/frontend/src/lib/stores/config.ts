@@ -25,11 +25,16 @@ export interface KeyedSources {
 }
 const ALL_KEYED: KeyedSources = { tmdb: true, omdb: true, tvdb: true };
 const _keyedSources = writable<KeyedSources>(ALL_KEYED);
+// Settings > Ripping > Raw files "Remove raw files when a job is deleted",
+// which the delete confirmations describe. null until hydrated or when the
+// config fetch fails: the dialogs then word the raw folder conditionally.
+const _removeRawOnDelete = writable<boolean | null>(null);
 
 export const transcoderEnabled = { subscribe: _transcoderEnabled.subscribe };
 export const transcodeRuntimeEnabled = { subscribe: _transcodeRuntimeEnabled.subscribe };
 export const searchProviders = { subscribe: _searchProviders.subscribe };
 export const keyedSources = { subscribe: _keyedSources.subscribe };
+export const removeRawOnDelete = { subscribe: _removeRawOnDelete.subscribe };
 
 export function setTranscoderEnabled(value: boolean): void {
 	_transcoderEnabled.set(value);
@@ -39,6 +44,10 @@ export function setTranscodeRuntimeEnabled(value: boolean): void {
 	_transcodeRuntimeEnabled.set(value);
 }
 
+export function setRemoveRawOnDelete(value: boolean): void {
+	_removeRawOnDelete.set(value);
+}
+
 export async function hydrateConfig(): Promise<void> {
 	try {
 		const cfg = await fetchConfig();
@@ -46,10 +55,12 @@ export async function hydrateConfig(): Promise<void> {
 		_transcodeRuntimeEnabled.set(cfg.transcoder_capable && cfg.transcoder_enabled);
 		_searchProviders.set({ movie: cfg.search_provider_movie, tv: cfg.search_provider_tv });
 		_keyedSources.set({ tmdb: cfg.tmdb_keyed, omdb: cfg.omdb_keyed, tvdb: cfg.tvdb_keyed });
+		_removeRawOnDelete.set(cfg.remove_raw_on_delete);
 	} catch {
 		_transcoderEnabled.set(true);
 		_transcodeRuntimeEnabled.set(true);
 		_searchProviders.set({ movie: null, tv: null });
 		_keyedSources.set(ALL_KEYED);
+		_removeRawOnDelete.set(null);
 	}
 }
