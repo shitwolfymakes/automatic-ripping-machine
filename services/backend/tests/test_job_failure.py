@@ -95,6 +95,35 @@ def test_a_drive_read_error_tells_the_operator_to_clean_the_disc_and_insert_it_a
     assert text == ("The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again.")
 
 
+def test_a_probe_timeout_names_the_limit_in_minutes() -> None:
+    failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail="disc probe exceeded 1500s")
+    assert identify_flow._failure_text(failure) == (
+        "Reading the disc took longer than 25 minutes; ARM stopped. Eject, check the disc and insert it again."
+    )
+
+
+@pytest.mark.parametrize(
+    ("detail", "limit"),
+    [
+        ("disc probe exceeded 20s", "20 seconds"),
+        ("disc probe exceeded 1s", "1 second"),
+        ("disc probe exceeded 60s", "1 minute"),
+        ("disc probe exceeded 90s", "1 minute 30 seconds"),
+        ("disc probe exceeded 61s", "1 minute 1 second"),
+        ("disc probe exceeded 1500.0s", "25 minutes"),
+        ("disc probe exceeded 20.4s", "20 seconds"),
+    ],
+)
+def test_a_probe_timeout_names_a_short_limit_as_read(detail: str, limit: str) -> None:
+    failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=detail)
+    assert identify_flow._failure_text(failure).startswith(f"Reading the disc took longer than {limit}; ARM stopped.")
+
+
+def test_a_probe_timeout_without_a_readable_limit_still_tells_the_operator_what_to_do() -> None:
+    failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail="the detail")
+    assert identify_flow._failure_text(failure).startswith("Reading the disc took too long; ARM stopped.")
+
+
 def test_failure_text_names_no_ip_address_for_an_unknown_key() -> None:
     text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d"))
     assert "volume key is unknown" in text

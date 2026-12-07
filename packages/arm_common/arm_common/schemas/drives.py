@@ -73,9 +73,13 @@ class DriveView(BaseModel):
 # has printed nothing for the drive's idle limit. Large UHD discs (40+
 # titles) can need longer; a timeout leaves the disc unscanned.
 DEFAULT_SCAN_TIMEOUT_SECONDS = 1200
-# How long makemkvcon may stay silent (progress lines count) before the scan or
-# the background title read gives up, unless the drive sets its own.
+# How long makemkvcon may stay silent (progress lines count) before the scan
+# gives up, unless the drive sets its own.
 DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS = 180
+# The whole disc probe: the pre-job scan with its rescans and the 7-Zip and fingerprint reads, bounded by this
+# one limit on top of the per-attempt ceiling and idle limit above. One host-wide value
+# (ARM_RIPPER_PROBE_TIMEOUT_SECONDS), not a per-drive setting.
+DEFAULT_PROBE_TIMEOUT_SECONDS = 1500
 SCAN_IDLE_TIMEOUT_MIN_SECONDS = 30
 SCAN_TIMEOUT_MIN_SECONDS = 30
 SCAN_TIMEOUT_MAX_SECONDS = 3600
