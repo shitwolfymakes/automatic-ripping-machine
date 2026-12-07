@@ -161,7 +161,6 @@ describe('jobRipFallback', () => {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId
 	});
 
