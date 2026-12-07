@@ -11,6 +11,7 @@ from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
+from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
@@ -205,6 +206,8 @@ class IdentifyFlow:
         self.reuse_job: Job | None = None
         self.previous: Job | None = None
         self.job: Job | None = None
+        # Waiting jobs this identify abandoned because their disc was replaced; logged once committed.
+        self.replaced: list[Job] = []
         self.already_identified = False
         self.prior_status: JobStatus | None = None
         self.hints: tuple[Source, ...] = ()
@@ -272,6 +275,8 @@ class IdentifyFlow:
             self.already_identified = True
             self.prior_status = job.status
         else:
+            # Not a disc any waiting job on this drive knows: those jobs' disc is gone.
+            self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,
@@ -447,6 +452,11 @@ class IdentifyFlow:
 
         await self.session.commit()
         await self.session.refresh(job)
+
+    def _log_replaced_jobs(self) -> None:
+        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
+        for replaced in self.replaced:
+            job_events.log_disc_replaced(replaced)
 
     def _held_event_type(self, job: Job) -> str:
         # A disc that waits for the operator to identify it (awaiting_user_id, or
@@ -650,6 +660,7 @@ class IdentifyFlow:
         decision = await find_reusable_job_for_disc(
             self.session,
             drive_id=self.req.drive_id,
+            scan=scan,
             fingerprints=self.fps,
             same_source=drive.kind == DriveKind.VIRTUAL,
         )
@@ -690,6 +701,7 @@ class IdentifyFlow:
             await self._identify_new_disc(job, cfg, scan)
 
         await self._save(job, scan)
+        self._log_replaced_jobs()
         await self._emit_held_event(job, scan)
         await self._schedule_episode_stage(job)
         return job
