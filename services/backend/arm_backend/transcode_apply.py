@@ -257,11 +257,9 @@ def _build_track_ctx(
         "year": str(eff_year) if eff_year is not None else "",
         "show": sanitize_path_component(job.title or ""),
         # Per-track season (set by a disc map or episode match) wins over the
-        # job-level season; the metadata.get() fallback remains for rows without a per-track season.
-        # Ints are zero-padded to match the S{NN}D{NN} convention (docs/developers/architecture/02 § TV).
-        "season": sanitize_path_component(
-            f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
-        ),
+        # job-level season. Ints are zero-padded to match the S{NN}D{NN}
+        # convention (docs/developers/architecture/02 § TV).
+        "season": f"{eff_season:02d}" if eff_season is not None else "",
         "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
