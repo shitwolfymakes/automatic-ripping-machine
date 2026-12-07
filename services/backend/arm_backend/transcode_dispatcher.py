@@ -170,13 +170,26 @@ def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -
     """Whether a queued task must wait for its source track's stage.
 
     Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
-    media. Both wait unless the stage is STAGED. A passthrough whose track has no stage row (the stager isn't
-    running) proceeds and moves raw; an encode has no such fallback, so it waits."""
+    media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
+    and moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) and stage is None:
         return False
     return stage is None or stage.status != StageStatus.STAGED
+
+
+def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
+    """Why an encode task can never run because its source's stage failed; None when it can still run.
+
+    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
+    stage is retried."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
+        return None
+    return f"staging the source failed: {stage.last_error or 'no reason recorded'}"
 
 
 class _SpawnPass:
@@ -344,6 +357,10 @@ class _SpawnPass:
             stage = await stage_for_track(self._db, task.source_track_id)
             if stage is None and not is_passthrough_preset(preset):
                 stage = await self._queue_missing_stage(task)
+            stage_failure = failed_stage_reason(stage, preset)
+            if stage_failure is not None:
+                await self._fail_isolated(task, task_id, stage_failure)
+                return
             if held_for_staging(stage, preset):
                 self.held_staging += 1
                 self._log_failed_stage_hold(task, stage)
@@ -357,7 +374,8 @@ class _SpawnPass:
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
         """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
-        is retried. A passthrough has no raw fallback while its track has a stage (S7)."""
+        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
+        track has a stage (S7)."""
         logged = self._dispatcher._failed_stage_logged
         if stage is None or stage.status != StageStatus.FAILED:
             logged.discard(task.id)  # held by a retried stage: its next failure warns again
