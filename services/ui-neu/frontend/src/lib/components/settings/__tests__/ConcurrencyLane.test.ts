@@ -1,6 +1,6 @@
 // Open arm the coverage tool reports that is Svelte's, not the component's:
-// `data-testid="concurrency-lane-{lane}"` (29:4) compiles to `(...) ?? ''`,
-// and `lane` is a required key of LANE_COLORS, so it is always a string.
+// `{lane}` in the lane's `data-testid` (29:4) compiles to `(...) ?? ''`, and
+// `lane` is a required key of LANE_COLORS, so it is always a string.
 import { describe, it, expect, afterEach } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';

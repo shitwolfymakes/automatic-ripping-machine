@@ -1,10 +1,9 @@
-// Open arms the coverage tool reports, none of which can run. All four are
-// Svelte's, each a value interpolated into an attribute through a compiled
-// `(...) ?? ''`: the card id in `data-testid="concurrency-card-{g.id}"` (58:66)
-// and in the error's `id="gpu-lane-error-{g.id}"` (80:82), and the vendor label
-// (64:7, hoisted to the input) and device path (70:80) in the input's
-// aria-label. A card's id and device path are always strings, and
-// `gpuVendorLabel` always returns one.
+// Open arms the coverage tool reports that are Svelte's, not the component's:
+// each value below compiles to `(...) ?? ''` and is never null. The card's
+// `{g.id}` in its `data-testid` (58:66) and in its error's `id` (80:82), both
+// strings; and, in the input's aria-label, `{gpuVendorLabel(g.vendor)}` (64:7,
+// hoisted to the input), which always returns a string, and
+// `{g.device_path}` (70:80), a string.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import type { GpuView } from '$lib/types/api.gen';

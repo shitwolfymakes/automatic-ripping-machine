@@ -1,3 +1,7 @@
+// Open arms the coverage tool reports that are Svelte's, not the component's:
+// in TranscodeConcurrency.svelte, `{lanes.sum}` (70:67) and `{lanes.ceiling}`
+// (70:86) in the total each compile to `(...) ?? ''`, and both are numbers.
+// GpuLane's and ConcurrencyLane's arms are named in their own test files.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { GpuView, SettingsGroup } from '$lib/types/api.gen';
@@ -8,12 +12,6 @@ import { setToken } from '$lib/api/client';
 
 // Settings > Transcoding's concurrency section, rendered through the tab that
 // wires it: the GPU list above it, the form's config fields in its lanes.
-//
-// Open arms the coverage tool reports in TranscodeConcurrency.svelte, neither
-// of which can run. Both are Svelte's: `{lanes.sum} of {lanes.ceiling}`
-// compiles each value to `(...) ?? ''` (70:67 and 70:86), and
-// `concurrencyLanes` always returns both as numbers. GpuLane's and
-// ConcurrencyLane's own arms are named in their test files.
 
 const mockFetchGpus = vi.fn();
 const mockUpdateGpu = vi.fn();
