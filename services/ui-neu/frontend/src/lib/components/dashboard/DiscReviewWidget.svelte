@@ -107,6 +107,12 @@
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
 	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
+	// The Cancel confirmation's wording: a held repeat disc is discarded, an ISO
+	// rip also loses its virtual drive, and either way the raw-files setting
+	// decides the partial rip.
+	let cancelVerb = $derived(previousId ? 'Discard' : 'Cancel');
+	let cancelQuestion = $derived(fromIso ? 'Cancel this rip and remove the virtual drive?' : `${cancelVerb} this job?`);
+	let cancelMessage = $derived(`${cancelQuestion} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(identitySuggestionOf(displayJob));
@@ -369,8 +375,8 @@
 
 	<ConfirmDialog
 		open={actions.confirmCancel}
-		title={previousId ? 'Discard job' : 'Cancel job'}
-		message={`${fromIso ? 'Cancel this rip and remove the virtual drive?' : 'Cancel this job?'} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`}
+		title={`${cancelVerb} job`}
+		message={cancelMessage}
 		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
 		variant="danger"
 		onconfirm={() => actions.cancel(job, fromIso)}

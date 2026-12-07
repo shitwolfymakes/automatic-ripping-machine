@@ -37,8 +37,10 @@ export class DiscReviewJobActions {
 	}
 
 	cancel = async (job: JobView | undefined, fromIso: boolean): Promise<void> => {
-		if (!job) return;
+		// Close the confirmation first: a job that vanished while it was open
+		// must not leave it stuck.
 		this.confirmCancel = false;
+		if (!job) return;
 		this.cancelling = true;
 		this.errorMessage = null;
 		try {
@@ -59,8 +61,8 @@ export class DiscReviewJobActions {
 	// A rip that already finished cannot be abandoned; the backend offers
 	// delete instead. The remove_raw_on_delete setting decides the raw files.
 	remove = async (job: JobView | undefined): Promise<void> => {
-		if (!job) return;
 		this.confirmDelete = false;
+		if (!job) return;
 		this.deleting = true;
 		this.errorMessage = null;
 		try {
