@@ -18,7 +18,8 @@ const FULL: Partial<ConfigView> = {
 	search_provider_tv: 'tvdb',
 	tmdb_api_key: '<hidden>',
 	omdb_api_key: '<hidden>',
-	tvdb_api_key: '<hidden>'
+	tvdb_api_key: '<hidden>',
+	remove_raw_on_delete: false
 };
 
 function respondWith(view: Partial<ConfigView>) {
@@ -39,7 +40,8 @@ describe('fetchConfig', () => {
 			search_provider_tv: 'tvdb',
 			tmdb_keyed: true,
 			omdb_keyed: true,
-			tvdb_keyed: true
+			tvdb_keyed: true,
+			remove_raw_on_delete: false
 		});
 		expect(mockGet).toHaveBeenCalledWith('/api/config');
 	});
@@ -59,6 +61,12 @@ describe('fetchConfig', () => {
 		const cfg = await fetchConfig();
 		expect(cfg.search_provider_movie).toBeNull();
 		expect(cfg.search_provider_tv).toBeNull();
+	});
+
+	it('reads remove_raw_on_delete as null when the response leaves it out', async () => {
+		const { remove_raw_on_delete: _removeRaw, ...rest } = FULL;
+		respondWith(rest);
+		expect((await fetchConfig()).remove_raw_on_delete).toBeNull();
 	});
 
 	it.each([

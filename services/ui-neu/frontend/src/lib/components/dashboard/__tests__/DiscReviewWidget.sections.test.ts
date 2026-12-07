@@ -12,6 +12,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$l
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
+import { setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -448,11 +449,25 @@ describe('DiscReviewWidget sections', () => {
 		it('deletes nothing when the confirmation is cancelled', async () => {
 			renderCard({ status: 'ripped' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
-			const question = 'Delete this job? Files already in your library are kept. This cannot be undone.';
+			// The raw-files setting is not hydrated yet: worded conditionally.
+			const question =
+				'Delete this job? Files already in your library are kept. The raw rip folder is removed too, unless Settings > Ripping > Raw files says to keep it. This cannot be undone.';
 			expect(screen.getByText(question)).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 			expect(screen.queryByText(question)).toBeNull();
 			expect(deleteJob).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[true, 'The raw rip folder is removed too (Settings > Ripping > Raw files).'],
+			[false, 'The raw rip folder is kept (Settings > Ripping > Raw files).']
+		])('remove_raw_on_delete=%s: the confirmation says what happens to the raw rip folder', async (removeRaw, note) => {
+			setRemoveRawOnDelete(removeRaw);
+			renderCard({ status: 'ripped' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+			expect(
+				screen.getByText(`Delete this job? Files already in your library are kept. ${note} This cannot be undone.`)
+			).toBeInTheDocument();
 		});
 	});
 

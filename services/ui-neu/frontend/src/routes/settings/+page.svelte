@@ -27,7 +27,7 @@
 	import DrivesSettings from '$lib/components/settings/DrivesSettings.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import SystemSettings from '$lib/components/settings/SystemSettings.svelte';
-	import { setTranscodeRuntimeEnabled } from '$lib/stores/config';
+	import { setRemoveRawOnDelete, setTranscodeRuntimeEnabled } from '$lib/stores/config';
 	import NotificationsSettings from '$lib/components/settings/NotificationsSettings.svelte';
 	import TranscodingSettings from '$lib/components/settings/TranscodingSettings.svelte';
 	import ToastHost from '$lib/components/layout/ToastHost.svelte';
@@ -192,6 +192,15 @@
 			setTranscodeRuntimeEnabled(Boolean(payload.transcode_enabled));
 		}
 	}
+
+	// Same for the raw-files delete setting on the Ripping tab, which the
+	// delete confirmations describe.
+	function onSchemaTabSaved(payload: Record<string, unknown>) {
+		loaded.foldSaved(payload);
+		if ('remove_raw_on_delete' in payload) {
+			setRemoveRawOnDelete(Boolean(payload.remove_raw_on_delete));
+		}
+	}
 </script>
 
 <svelte:head>
@@ -244,7 +253,7 @@
 			 data-page-section-title heading. -->
 			{#each [identificationGroup, keysGroup, rippingGroup].filter((g) => g !== undefined) as g (g.name)}
 				<div hidden={activeTab !== g.name} data-page-section>
-					<SchemaConfigForm group={g} config={settings.config} onsaved={loaded.foldSaved} />
+					<SchemaConfigForm group={g} config={settings.config} onsaved={onSchemaTabSaved} />
 				</div>
 			{/each}
 
