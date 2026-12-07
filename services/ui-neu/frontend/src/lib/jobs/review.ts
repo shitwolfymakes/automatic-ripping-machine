@@ -1,5 +1,6 @@
 // What a review card says about a held or missed identify.
 import type { IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import { isAwaitingIdentity, isRipped } from '$lib/jobs/status-groups';
 
 type BadgeJob = Pick<JobView, 'status' | 'title' | 'transcode_progress'> & {
 	metadata_json?: JobView['metadata_json'];
@@ -69,7 +70,19 @@ export function missReason(
 	return `No source found a close match for "${title}". Try another source in the search below.`;
 }
 
-const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id', 'ripped_awaiting_identify']);
+/**
+ * True when the rip finished before the disc got an identity: the ripped
+ * placeholder, or a ripped (or partial) job still flagged `unidentified`.
+ * Resolving such a job sends its files on to their session (the after-rip
+ * pass), so the card asks for the identity rather than a session.
+ */
+export function isRippedAwaitingIdentity(
+	job: Pick<JobView, 'status'> & { metadata_json?: JobView['metadata_json'] }
+): boolean {
+	return isRipped(job.status) && (isAwaitingIdentity(job.status) || isIdentifyMiss(job));
+}
+
+const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id']);
 
 /**
  * The header phase pill for any job rendered as a review card. Pre-rip statuses
@@ -84,11 +97,11 @@ export function reviewPhaseBadge(job: BadgeJob): { label: string; accent: string
 	const s = job.status?.toLowerCase() ?? '';
 	if (s === 'awaiting_review' && previouslyRippedJobId(job))
 		return { label: 'ALREADY RIPPED', accent: 'var(--color-accent-4)' };
-	if (CONFIRM_TITLE_STATUSES.has(s) && identitySuggestionOf(job))
+	const rippedNeedsIdentity = isRippedAwaitingIdentity(job);
+	if ((CONFIRM_TITLE_STATUSES.has(s) || rippedNeedsIdentity) && identitySuggestionOf(job))
 		return { label: 'CONFIRM TITLE', accent: 'var(--color-accent-4)' };
 	if (s === 'awaiting_review') return { label: 'REVIEW', accent: 'var(--color-accent-1)' };
-	if (s === 'awaiting_user_id' || s === 'ripped_awaiting_identify')
-		return { label: 'IDENTIFY', accent: 'var(--color-accent-4)' };
+	if (s === 'awaiting_user_id' || rippedNeedsIdentity) return { label: 'IDENTIFY', accent: 'var(--color-accent-4)' };
 	if (s === 'identified') return { label: 'READY', accent: 'var(--color-primary)' };
 	if (s === 'ripped' || s === 'ripped_partial')
 		return { label: 'RIPPED | NEEDS SESSION', accent: 'var(--color-accent-3)' };
