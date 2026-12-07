@@ -165,9 +165,9 @@ async def test_musicbrainz_extracts_artist_album_tracks(http_client):
         {"title": "Breathe", "position": 2, "length_ms": None, "disc_number": 1},
         {"title": "On the Run", "position": 3, "length_ms": None, "disc_number": 1},
     ]
-    # release["id"] is preserved by spread — extract_poster_url derives
-    # the Cover Art Archive URL from it.
+    # release["id"] is preserved by spread; the cover art URL derives from it.
     assert result.payload["id"] == "rel-uuid-1"
+    assert result.poster_url == "https://coverartarchive.org/release/rel-uuid-1/front-250"
 
 
 @respx.mock

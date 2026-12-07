@@ -504,7 +504,13 @@ def test_identify_success_sets_identified_and_poster() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     db.rows["sessions"] = [_session_row("ses_1")]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={"poster_path": "/abc.jpg"})
+    result = MetadataResult(
+        title="Iron Man",
+        year=2008,
+        kind="movie",
+        payload={"poster_path": "/abc.jpg"},
+        poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
+    )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     scan["fingerprints"] = [
@@ -4274,7 +4280,12 @@ def test_identify_movie_hit_with_auto_apply_off_is_held_as_a_suggestion() -> Non
     the routing key the review tracks' preset is resolved through."""
     db = _suggestion_db(movie_auto_apply=False)
     result = MetadataResult(
-        title="Iron Man", year=2008, kind="movie", payload={"id": 1726, "poster_path": "/abc.jpg"}, provider="tmdb"
+        title="Iron Man",
+        year=2008,
+        kind="movie",
+        payload={"id": 1726, "poster_path": "/abc.jpg"},
+        provider="tmdb",
+        poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
     )
     hub = _Hub()
     r = _identify_with(db, result, _scan_dict(), hub)

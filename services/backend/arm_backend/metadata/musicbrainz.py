@@ -7,6 +7,7 @@ from urllib.parse import quote
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
 from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, first_str, object_body
+from arm_backend.metadata.poster import COVERART_RELEASE_FRONT_URL_TEMPLATE
 from arm_backend.metadata.years import year_from
 from arm_common.schemas import ExternalIds
 
@@ -15,6 +16,25 @@ logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
 def _base_url() -> str:
     return settings.ARM_MUSICBRAINZ_BASE_URL
+
+
+def _cover_art_url(release: dict[str, Any]) -> str | None:
+    """The Cover Art Archive front cover of a release, or None without a release id.
+
+    The per-release cover is the primary, with the album's release-group id
+    appended as `fallback_group` (the image proxy falls back to the group cover
+    on a release-level 404). Both endpoints may 404; the UI shows its
+    placeholder only when neither has art."""
+    release_id = release.get("id")
+    if not (isinstance(release_id, str) and release_id):
+        return None
+    url = COVERART_RELEASE_FRONT_URL_TEMPLATE.format(mbid=release_id)
+    group = release.get("release-group")
+    if isinstance(group, dict):
+        group_id = group.get("id")
+        if isinstance(group_id, str) and group_id:
+            url = f"{url}?fallback_group={group_id}"
+    return url
 
 
 _TOC_CANDIDATES = 5
@@ -82,8 +102,8 @@ class MusicBrainzClient:
         try:
             body = await self._get(
                 f"/discid/{disc_id}",
-                # release-groups: so extract_poster_url can carry the album's
-                # release-group cover as the fallback when this release has none.
+                # release-groups: so the cover art URL can carry the album's
+                # release-group id as the fallback when this release has none.
                 params={"inc": inc, "fmt": "json"},
                 not_found_detail="musicbrainz disc_id not found",
             )
@@ -125,8 +145,7 @@ class MusicBrainzClient:
 
         # Parse fields the path-template tokens look for at the top level of
         # job.metadata_json. The raw release dict is spread in alongside so
-        # extract_poster_url() can still derive the Cover Art Archive URL
-        # from release["id"], and downstream debugging has the full payload.
+        # downstream debugging has the full payload.
         artist = _join_artist_credit(top.get("artist-credit") or [])
         if disc_id is not None:
             medium, disc_number = _pick_medium_for_disc(top.get("media") or [], disc_id)
@@ -168,6 +187,7 @@ class MusicBrainzClient:
             payload=payload,
             match=match,
             external_ids=ExternalIds(musicbrainz_release=first_str(top.get("id"))),
+            poster_url=_cover_art_url(top),
         )
 
     async def get_release(self, release_id: str) -> MetadataResult:
@@ -179,8 +199,8 @@ class MusicBrainzClient:
         """
         body = await self._get(
             f"/release/{quote(release_id, safe='')}",
-            # release-groups: so extract_poster_url can carry the album's
-            # release-group cover as the fallback when this release has none.
+            # release-groups: so the cover art URL can carry the album's
+            # release-group id as the fallback when this release has none.
             params={"inc": "artists+recordings+labels+release-groups", "fmt": "json"},
             not_found_detail="musicbrainz release not found",
         )
@@ -214,6 +234,7 @@ class MusicBrainzClient:
             kind="music",
             payload=payload,
             external_ids=ExternalIds(musicbrainz_release=first_str(body.get("id"))),
+            poster_url=_cover_art_url(body),
         )
 
     async def search_releases(
@@ -274,6 +295,7 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
         kind="music",
         payload=payload,
         external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
+        poster_url=_cover_art_url(rel),
     )
 
 

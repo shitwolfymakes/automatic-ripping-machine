@@ -44,7 +44,8 @@ def test_series_to_result_maps_ids_year_and_poster():
     assert result.external_ids.tvdb == "73739"
     assert result.external_ids.imdb == "tt0411008"
     assert "imdb_id" not in result.payload  # ARM-derived, not part of the raw entry
-    assert result.payload["poster_url"].startswith("https://artworks.thetvdb.com/")
+    assert result.poster_url is not None and result.poster_url.startswith("https://artworks.thetvdb.com/")
+    assert "poster_url" not in result.payload
     assert series_to_result({"tvdb_id": "1"}) is None  # no name
     # The remoteid shape nests the series under "series" with "id" and "image".
     nested = series_to_result({"id": 73739, "name": "Lost", "year": "2004", "image": "https://x/y.jpg"})
@@ -52,7 +53,8 @@ def test_series_to_result_maps_ids_year_and_poster():
         nested is not None
         and nested.external_ids.tvdb == "73739"
         and "tvdb_id" not in nested.payload
-        and nested.payload["poster_url"] == "https://x/y.jpg"
+        and nested.poster_url == "https://x/y.jpg"
+        and "poster_url" not in nested.payload
     )
 
 
@@ -275,7 +277,8 @@ async def test_series_details_reads_extended_with_translations(http_client):
     assert (result.title, result.year) == ("Kolchak: The Night Stalker", 1974)
     assert result.external_ids == ExternalIds(tvdb="77170", imdb="tt0071003")
     assert "imdb_id" not in result.payload
-    assert result.payload["poster_url"].startswith("https://artworks.thetvdb.com/")
+    assert result.poster_url is not None and result.poster_url.startswith("https://artworks.thetvdb.com/")
+    assert "poster_url" not in result.payload
 
 
 @respx.mock

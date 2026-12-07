@@ -2,8 +2,7 @@
 
 Complements test_metadata_clients.py (happy paths) with every error path:
 timeouts, transport errors, 5xx/non-200, misses, missing-title, year-parse
-edges, the ArmServer (1337server) client, the MusicBrainz rate limiter,
-and extract_poster_url's provider precedence.
+edges, the ArmServer (1337server) client, the MusicBrainz rate limiter.
 """
 
 from __future__ import annotations
@@ -27,7 +26,6 @@ from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.base import LookupNoMatch, MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient
-from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_common.schemas import ExternalIds
 from tests._services import svc
@@ -37,65 +35,6 @@ from tests._services import svc
 async def http_client():  # type: ignore[no-untyped-def]
     async with httpx.AsyncClient(timeout=5.0) as client:
         yield client
-
-
-# --- extract_poster_url ------------------------------------------------------
-
-
-def test_poster_tmdb_path() -> None:
-    r = MetadataResult(title="T", year=1, kind="movie", payload={"poster_path": "/p.jpg"})
-    assert extract_poster_url(r) == "https://image.tmdb.org/t/p/w500/p.jpg"
-
-
-def test_poster_omdb_full_url() -> None:
-    r = MetadataResult(title="T", year=1, kind="movie", payload={"Poster": "http://x/y.jpg"})
-    assert extract_poster_url(r) == "http://x/y.jpg"
-
-
-def test_poster_omdb_na_rejected() -> None:
-    r = MetadataResult(title="T", year=1, kind="movie", payload={"Poster": "N/A"})
-    assert extract_poster_url(r) is None
-
-
-def test_poster_musicbrainz_release_only() -> None:
-    # No release-group → per-release front-250, no fallback param. Uses the
-    # per-release URL shape (distinct covers across pressings).
-    r = MetadataResult(title="T", year=1, kind="music", payload={"id": "rel-1"})
-    assert extract_poster_url(r) == "https://coverartarchive.org/release/rel-1/front-250"
-
-
-def test_poster_musicbrainz_release_with_group_fallback() -> None:
-    # Per-release primary cover + the album's release-group id carried as
-    # fallback_group, so the image proxy can fall back to the group cover when
-    # the specific release has no art (the canonical Picard behavior).
-    r = MetadataResult(
-        title="T",
-        year=1,
-        kind="music",
-        payload={"id": "rel-1", "release-group": {"id": "grp-1"}},
-    )
-    assert extract_poster_url(r) == "https://coverartarchive.org/release/rel-1/front-250?fallback_group=grp-1"
-
-
-def test_poster_musicbrainz_group_without_id_no_fallback() -> None:
-    # release-group dict missing its id → release-only URL, no dangling param.
-    r = MetadataResult(
-        title="T",
-        year=1,
-        kind="music",
-        payload={"id": "rel-1", "release-group": {"title": "Album"}},
-    )
-    assert extract_poster_url(r) == "https://coverartarchive.org/release/rel-1/front-250"
-
-
-def test_poster_music_without_id_none() -> None:
-    r = MetadataResult(title="T", year=1, kind="music", payload={})
-    assert extract_poster_url(r) is None
-
-
-def test_poster_none_when_nothing_applies() -> None:
-    r = MetadataResult(title="T", year=1, kind="movie", payload={})
-    assert extract_poster_url(r) is None
 
 
 # --- OMDB --------------------------------------------------------------------
@@ -475,7 +414,8 @@ async def test_arm_server_hit_movie_int_year_and_poster(http_client) -> None:  #
     assert result.title == "Iron Man"
     assert result.year == 2008
     assert result.kind == "movie"
-    assert result.payload["Poster"] == "http://img/x.jpg"
+    assert result.poster_url == "http://img/x.jpg"
+    assert "Poster" not in result.payload  # raw: ARM adds no synthetic key
 
 
 @respx.mock
@@ -860,3 +800,159 @@ async def test_musicbrainz_ids(http_client) -> None:
     )
     [r] = await client.search_releases("album")
     assert r.external_ids == ExternalIds(musicbrainz_release=_MBID)
+
+
+# --- each client computes its own poster_url ------------------------------
+
+_OMDB = "https://www.omdbapi.com/"
+_RGID = "99999999-8888-7777-6666-555555555555"
+_COVER = f"https://coverartarchive.org/release/{_MBID}/front-250"
+
+
+@respx.mock
+async def test_tmdb_poster_from_poster_path(http_client):
+    respx.get(f"{_TMDB}/search/movie").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 1, "title": "M", "poster_path": "/p.jpg"}]})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).search_movie("m")
+    assert r.poster_url == "https://image.tmdb.org/t/p/w500/p.jpg"
+    assert r.payload["poster_path"] == "/p.jpg"
+
+
+@respx.mock
+async def test_tmdb_non_path_poster_is_none(http_client):
+    respx.get(f"{_TMDB}/search/movie").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 1, "title": "M", "poster_path": "abc.jpg"}]})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).search_movie("m")
+    assert r.poster_url is None
+
+
+@respx.mock
+async def test_tmdb_poster_after_detail_merge(http_client):
+    """Review Focus 1: the detail poster_path replaces the search row's, and the poster follows it."""
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show", "poster_path": "/row.jpg"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "name": "Show", "poster_path": "/detail.jpg"})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.poster_url == "https://image.tmdb.org/t/p/w500/detail.jpg"
+
+
+@respx.mock
+async def test_tmdb_failed_detail_keeps_the_search_row_poster(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show", "poster_path": "/row.jpg"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(return_value=httpx.Response(404))
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.poster_url == "https://image.tmdb.org/t/p/w500/row.jpg"
+
+
+@respx.mock
+async def test_tmdb_detail_result_poster(http_client):
+    respx.get(f"{_TMDB}/tv/5").mock(
+        return_value=httpx.Response(200, json={"id": 5, "name": "K", "poster_path": "/d.jpg"})
+    )
+    r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
+    assert r.poster_url == "https://image.tmdb.org/t/p/w500/d.jpg"
+
+
+@respx.mock
+async def test_omdb_poster_is_the_url_and_na_is_none(http_client):
+    client = OMDBClient("k", svc("omdb", http_client))
+    body = {"Response": "True", "Title": "M", "Year": "1999", "imdbID": "tt1"}
+    respx.get(_OMDB).mock(return_value=httpx.Response(200, json={**body, "Poster": "http://x/y.jpg"}))
+    r = await client.lookup_by_title("m")
+    assert r.poster_url == "http://x/y.jpg" and r.payload["Poster"] == "http://x/y.jpg"
+    assert (await client.lookup_by_imdb_id("tt1")).poster_url == "http://x/y.jpg"
+    respx.get(_OMDB).mock(return_value=httpx.Response(200, json={**body, "Poster": "N/A"}))
+    assert (await client.lookup_by_title("m")).poster_url is None
+    assert (await client.lookup_by_imdb_id("tt1")).poster_url is None
+
+
+@respx.mock
+async def test_omdb_na_poster_is_none_in_search_rows(http_client):
+    respx.get(_OMDB).mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "Response": "True",
+                "Search": [
+                    {"Title": "A", "Year": "1999", "imdbID": "tt1", "Poster": "http://x/p.jpg"},
+                    {"Title": "B", "Year": "2003", "imdbID": "tt2", "Poster": "N/A"},
+                ],
+            },
+        )
+    )
+    rows = await OMDBClient("k", svc("omdb", http_client)).search_candidates("m")
+    assert [r.poster_url for r in rows] == ["http://x/p.jpg", None]
+
+
+@respx.mock
+async def test_arm_server_poster_from_poster_img(http_client):
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(
+            200,
+            json={"success": True, "results": {"0": {"title": "T", "year": 2008, "poster_img": "https://x/p.jpg"}}},
+        )
+    )
+    r = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert r.poster_url == "https://x/p.jpg" and "Poster" not in r.payload
+    assert r.payload["poster_img"] == "https://x/p.jpg"
+
+
+@respx.mock
+async def test_arm_server_non_http_poster_img_is_none(http_client):
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "results": {"0": {"title": "T", "year": 2008, "poster_img": "/local.jpg"}}}
+        )
+    )
+    r = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert r.poster_url is None
+
+
+@respx.mock
+async def test_musicbrainz_cover_art_with_group_fallback(http_client) -> None:
+    client = MusicBrainzClient("UA/1.0", svc("musicbrainz", http_client))
+    release = {"id": _MBID, "title": "Album", "release-group": {"id": _RGID}}
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(
+        return_value=httpx.Response(200, json={"releases": [release]})
+    )
+    assert (await client.lookup_disc_id("abc")).poster_url == f"{_COVER}?fallback_group={_RGID}"
+    respx.get(f"https://musicbrainz.org/ws/2/release/{_MBID}").mock(return_value=httpx.Response(200, json=release))
+    assert (await client.get_release(_MBID)).poster_url == f"{_COVER}?fallback_group={_RGID}"
+    respx.get("https://musicbrainz.org/ws/2/release").mock(
+        return_value=httpx.Response(200, json={"releases": [release]})
+    )
+    [r] = await client.search_releases("album")
+    assert r.poster_url == f"{_COVER}?fallback_group={_RGID}"
+
+
+@respx.mock
+async def test_musicbrainz_cover_art_without_group(http_client) -> None:
+    client = MusicBrainzClient("UA/1.0", svc("musicbrainz", http_client))
+    respx.get("https://musicbrainz.org/ws/2/discid/abc").mock(
+        return_value=httpx.Response(200, json={"releases": [{"id": _MBID, "title": "Album"}]})
+    )
+    r = await client.lookup_disc_id("abc")
+    assert r.poster_url == _COVER
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        ({"id": _MBID}, _COVER),
+        ({"id": _MBID, "release-group": {"id": _RGID}}, f"{_COVER}?fallback_group={_RGID}"),
+        ({"id": _MBID, "release-group": {"title": "no id"}}, _COVER),
+        ({"id": _MBID, "release-group": "not a dict"}, _COVER),
+        ({"id": ""}, None),
+        ({"id": 5}, None),
+        ({}, None),
+    ],
+)
+def test_musicbrainz_cover_art_url_rules(release, expected) -> None:
+    assert mb_mod._cover_art_url(release) == expected

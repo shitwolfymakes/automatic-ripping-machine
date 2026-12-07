@@ -14,7 +14,6 @@ from typing import Any
 
 from arm_backend.metadata.base import MetadataResult, first_str
 from arm_backend.metadata.identity_payload import metadata_with_identity
-from arm_backend.metadata.poster import extract_poster_url
 from arm_common import Job
 from arm_common.enums import MediaType
 from arm_common.schemas.job_metadata import IdentitySuggestion, with_flags
@@ -27,7 +26,7 @@ def apply_identity_result(job: Job, result: MetadataResult, *, now: datetime) ->
     # Keep the identified kind — it is the routing input.
     # result.kind is a subset of MediaType's values by construction.
     job.media_type = MediaType(result.kind)
-    job.poster_url = extract_poster_url(result)
+    job.poster_url = result.poster_url
     # Identity + provider_raw, never a top-level payload merge.
     job.metadata_json = metadata_with_identity(job.metadata_json, result, identified_at=now)
     # A MusicBrainz medium position is this disc's number; the {disc}
@@ -52,7 +51,7 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         title=result.title,
         year=result.year,
         kind=result.kind,
-        poster_url=extract_poster_url(result),
+        poster_url=result.poster_url,
         external_ids=result.external_ids,
         overview=first_str(payload.get("overview"), payload.get("Plot")),
         payload=dict(payload),
@@ -72,4 +71,5 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         payload=dict(suggestion.payload),
         provider=suggestion.provider,
         external_ids=suggestion.external_ids,
+        poster_url=suggestion.poster_url,
     )

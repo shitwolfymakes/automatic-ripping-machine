@@ -36,13 +36,14 @@ def test_show_to_result_maps_ids_year_and_poster():
     assert (result.title, result.year, result.kind) == ("Lost", 2004, "tv")
     assert result.external_ids == ExternalIds(tvmaze="4607", imdb="tt0411008", tvdb="73739")
     assert not {"tvmaze_id", "imdb_id", "tvdb_id"} & result.payload.keys()  # raw: only what TVmaze sent
-    assert result.payload["poster_url"].startswith("https://static.tvmaze.com/")
+    assert result.poster_url is not None and result.poster_url.startswith("https://static.tvmaze.com/")
+    assert "poster_url" not in result.payload
 
 
 def test_show_to_result_tolerates_missing_fields():
     result = show_to_result({"id": 1, "name": "Untitled", "externals": {"imdb": None}, "image": None})
     assert result is not None and result.year is None
-    assert result.external_ids == ExternalIds(tvmaze="1") and "poster_url" not in result.payload
+    assert result.external_ids == ExternalIds(tvmaze="1") and result.poster_url is None
     assert show_to_result({"id": 2}) is None  # no name
     assert show_to_result("not a dict") is None
 
@@ -136,9 +137,9 @@ async def test_search_candidates_caps_at_limit(http_client):
 
 def test_show_to_result_poster_fallbacks():
     original = show_to_result({"name": "X", "image": {"original": "https://x/o.jpg"}})
-    assert original is not None and original.payload["poster_url"] == "https://x/o.jpg"
+    assert original is not None and original.poster_url == "https://x/o.jpg"
     bad = show_to_result({"name": "X", "image": {"medium": "ftp://x/m.jpg"}})
-    assert bad is not None and "poster_url" not in bad.payload
+    assert bad is not None and bad.poster_url is None
 
 
 @respx.mock

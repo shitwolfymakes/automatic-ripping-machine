@@ -17,6 +17,13 @@ def _base_url() -> str:
     return settings.ARM_OMDB_BASE_URL
 
 
+def _poster_url(poster: Any) -> str | None:
+    """The poster URL OMDb sent, or None when it is missing or "N/A" (not an http URL)."""
+    if isinstance(poster, str) and poster.startswith("http"):
+        return poster
+    return None
+
+
 class OMDBClient:
     """OMDB title search. Movie-only fallback for the v3.0 dispatcher.
 
@@ -62,6 +69,7 @@ class OMDBClient:
             kind=kind,
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            poster_url=_poster_url(body.get("Poster")),
         )
 
     async def search_candidates(
@@ -92,6 +100,7 @@ class OMDBClient:
                     kind=kind,
                     payload=item,
                     external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
+                    poster_url=_poster_url(item.get("Poster")),
                 )
             )
         return out
@@ -113,4 +122,5 @@ class OMDBClient:
             kind=kind,
             payload=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            poster_url=_poster_url(body.get("Poster")),
         )
