@@ -2,7 +2,7 @@
 // the title `{displayTitle}` (always a string) and `{displayJob.year}` (inside
 // an #if on it) each compile to `(...) ?? ''`.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
 import { createIsoDrive } from '$lib/__fixtures__/drive';
@@ -221,6 +221,30 @@ describe('DiscReviewWidget', () => {
 			expect(abandonJob).not.toHaveBeenCalled();
 		});
 
+		it('an ISO rip cancels nothing when its confirmation is dismissed', async () => {
+			const { cancelIsoRip } = await import('$lib/api/iso');
+			const { abandonJob } = await import('$lib/api/jobs');
+			renderWidget({ status: 'awaiting_review', drive_id: 'drv_iso_1' }, createIsoDrive('a.iso'));
+			await fireEvent.click(await screen.findByText('Cancel'));
+			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(cancelIsoRip).not.toHaveBeenCalled();
+			expect(abandonJob).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[true, 'Any partial rip in the raw folder is removed too (Settings > Ripping > Raw files).'],
+			[false, 'Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).']
+		])(
+			"remove_raw_on_abandon=%s: an ISO rip's confirmation says what happens to the partial rip",
+			async (removeRaw, note) => {
+				setRemoveRawOnAbandon(removeRaw);
+				renderWidget({ status: 'awaiting_review', drive_id: 'drv_iso_1' }, createIsoDrive('a.iso'));
+				await fireEvent.click(await screen.findByText('Cancel'));
+				expect(screen.getByText(`Cancel this rip and remove the virtual drive? ${note}`)).toBeInTheDocument();
+			}
+		);
+
 		it('treats a retired virtual drive as a plain drive', async () => {
 			const { cancelIsoRip } = await import('$lib/api/iso');
 			const { abandonJob } = await import('$lib/api/jobs');
@@ -286,10 +310,29 @@ describe('DiscReviewWidget', () => {
 			try {
 				await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
 				expect(screen.getByText('Discard job')).toBeInTheDocument();
+				expect(
+					screen.getByText(
+						'Discard this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+					)
+				).toBeInTheDocument();
 				expect(abandonJob).not.toHaveBeenCalled();
 				const buttons = screen.getAllByRole('button', { name: 'Discard' });
 				await fireEvent.click(buttons[buttons.length - 1]);
 				await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_1'));
+			} finally {
+				restore();
+			}
+		});
+
+		it('Discard abandons nothing when its confirmation is dismissed', async () => {
+			const { abandonJob } = await import('$lib/api/jobs');
+			const { ondismiss, restore } = await renderHeld(previous);
+			try {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+				await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+				expect(screen.queryByRole('dialog')).toBeNull();
+				expect(abandonJob).not.toHaveBeenCalled();
+				expect(ondismiss).not.toHaveBeenCalled();
 			} finally {
 				restore();
 			}
