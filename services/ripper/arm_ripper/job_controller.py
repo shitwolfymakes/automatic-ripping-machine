@@ -378,9 +378,13 @@ class JobController:
         if not await self._auto_rip_enabled():
             logger.info("disc-inserted ignored: auto_rip_on_insert=false; trigger via UI to start a rip")
             return
+        parked_task = self._active_task if self._waiter.is_parked() else None
         ended = self._waiter.end_parked(report_removal=False)
         for job_id in ended:
             logger.info("disc inserted while job %s waited to rip; identifying the disc now seated", job_id)
+        if parked_task is not None:
+            # The woken pipeline still owns the drive until it unwinds; `_run_pipeline` would ignore the insert.
+            await asyncio.wait({parked_task})
         await self._run_pipeline(
             device_path, pending_session_id=None, trigger="disc-inserted", after_parked=bool(ended)
         )
