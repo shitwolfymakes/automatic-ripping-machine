@@ -151,13 +151,25 @@ _ACTIVE_STAGE = (StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED)
 def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
     """Whether a queued task must wait for its source track's stage.
 
-    An encode task needs the staged copy, so it waits unless the stage is STAGED. A passthrough task moves
-    raw, so it only waits while a stage is still reading it."""
+    An encode task needs the staged copy, so it waits unless the stage is STAGED (a FAILED stage fails it
+    first, see `failed_stage_reason`). A passthrough task moves raw, so it only waits while a stage is still
+    reading it."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset):
         return stage is not None and stage.status in _ACTIVE_STAGE
     return stage is None or stage.status != StageStatus.STAGED
+
+
+def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
+    """Why an encode task can never run because its source's stage failed; None when it can still run.
+
+    A passthrough task moves raw and never reads the staged copy, so a failed stage does not stop it."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
+        return None
+    return f"staging the source failed: {stage.last_error or 'no reason recorded'}"
 
 
 class _SpawnPass:
@@ -325,6 +337,10 @@ class _SpawnPass:
             stage = await stage_for_track(self._db, task.source_track_id)
             if stage is None and not is_passthrough_preset(preset):
                 stage = await self._queue_missing_stage(task)
+            stage_failure = failed_stage_reason(stage, preset)
+            if stage_failure is not None:
+                await self._fail_isolated(task, task_id, stage_failure)
+                return
             if held_for_staging(stage, preset):
                 self.held_staging += 1
                 return
