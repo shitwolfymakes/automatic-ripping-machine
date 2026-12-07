@@ -129,8 +129,14 @@ class InsertDetector:
 
     def __init__(self, *, not_ready_rearm_polls: int = DEFAULT_NOT_READY_REARM_POLLS) -> None:
         self._handled = False
+        self._disc_left = False
         self._not_ready_streak = 0
         self._not_ready_rearm_polls = not_ready_rearm_polls
+
+    @property
+    def disc_left(self) -> bool:
+        """True when the last reading re-armed the detector: the disc a rip was started for has left the drive."""
+        return self._disc_left
 
     def reset(self) -> None:
         """Forget the current disc. Called when the drive reattaches after an
@@ -142,20 +148,24 @@ class InsertDetector:
     def update(self, state: DriveState) -> bool:
         """Feed one reading; return True exactly once per insertion, when a
         rip pipeline should start for the disc now in the drive."""
-        if state in (DriveState.NO_DISC, DriveState.TRAY_OPEN):
+        reads_out = self._reads_disc_out(state)
+        self._disc_left = self._handled and reads_out
+        if reads_out:
             self._handled = False
-
-        if state == DriveState.NOT_READY:
-            self._not_ready_streak += 1
-            if self._not_ready_streak >= self._not_ready_rearm_polls:
-                self._handled = False
-        else:
-            self._not_ready_streak = 0
 
         if state == DriveState.DISC_OK and not self._handled:
             self._handled = True
             return True
         return False
+
+    def _reads_disc_out(self, state: DriveState) -> bool:
+        """Count this reading into the NOT_READY streak and report whether it says the drive holds no disc: NO_DISC,
+        TRAY_OPEN, or a NOT_READY run past `not_ready_rearm_polls`."""
+        if state == DriveState.NOT_READY:
+            self._not_ready_streak += 1
+            return self._not_ready_streak >= self._not_ready_rearm_polls
+        self._not_ready_streak = 0
+        return state in (DriveState.NO_DISC, DriveState.TRAY_OPEN)
 
 
 # A tray left open reads NOT_READY for as long as it stays open (after the
