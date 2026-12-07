@@ -17079,6 +17079,11 @@
               }
             ],
             "title": "Overrides Json"
+          },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete",
+            "default": true
           }
         },
         "type": "object",
@@ -17235,6 +17240,17 @@
               }
             ],
             "title": "Overrides Json"
+          },
+          "remove_raw_on_complete": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Remove Raw On Complete"
           }
         },
         "type": "object",
@@ -17288,6 +17304,10 @@
             ],
             "title": "Overrides Json"
           },
+          "remove_raw_on_complete": {
+            "type": "boolean",
+            "title": "Remove Raw On Complete"
+          },
           "created_by_user_id": {
             "anyOf": [
               {
@@ -17334,6 +17354,7 @@
           "transcode_preset_id",
           "output_path_template",
           "overrides_json",
+          "remove_raw_on_complete",
           "created_by_user_id",
           "created_at",
           "updated_at"

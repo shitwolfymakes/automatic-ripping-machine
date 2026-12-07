@@ -44,6 +44,7 @@ from arm_backend.gpu_claim import (
     release_gpu_for_task,
 )
 from arm_backend.log_safely import log_safely
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -858,7 +859,8 @@ class TranscodeDispatcher:
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
         `task.failed`, settle its session application, commit, then log
-        `transcode.failed` and any `session.completed` to the job log."""
+        `transcode.failed` and any `session.completed` to the job log and run
+        the raw cleanup a settle may call for."""
         from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
         task.status = TranscodeTaskStatus.FAILED
@@ -874,6 +876,7 @@ class TranscodeDispatcher:
         await db.commit()
         await log_safely("transcode.failed", announce_failed(db, task, reason))
         await log_session_settled(db, application, outcome)
+        await remove_raw_when_session_settled(db, application, outcome)
 
     def host_paths_set(self) -> bool:
         return bool(

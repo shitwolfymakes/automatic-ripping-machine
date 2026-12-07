@@ -39,6 +39,7 @@ from arm_backend.preset_views import preset_view
 from arm_backend.routers._deps import get_hub, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -349,6 +350,7 @@ async def complete(
         "transcode.completed", transcode_task_events.announce_completed(db, task, req.output_path, req.size_bytes)
     )
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task
 
 
@@ -396,4 +398,5 @@ async def fail(
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task

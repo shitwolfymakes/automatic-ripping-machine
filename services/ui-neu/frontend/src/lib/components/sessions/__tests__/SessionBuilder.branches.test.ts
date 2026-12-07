@@ -32,7 +32,8 @@ const editSession = {
 	rip_preset_id: 'r1',
 	transcode_preset_id: null,
 	output_path_template: 'out/{title}',
-	overrides_json: null
+	overrides_json: null,
+	remove_raw_on_complete: false
 } as any;
 
 async function fillRequired() {
@@ -120,7 +121,8 @@ describe('SessionBuilder save', () => {
 				rip_preset_id: 'r1',
 				transcode_preset_id: null,
 				output_path_template: 'movies/{title}.{ext}',
-				overrides_json: null
+				overrides_json: null,
+				remove_raw_on_complete: true
 			})
 		);
 		expect(updateSession).not.toHaveBeenCalled();
@@ -136,10 +138,29 @@ describe('SessionBuilder save', () => {
 				rip_preset_id: 'r1',
 				transcode_preset_id: null,
 				output_path_template: 'out/{title}',
-				overrides_json: null
+				overrides_json: null,
+				remove_raw_on_complete: false
 			})
 		);
 		expect(createSession).not.toHaveBeenCalled();
+	});
+
+	it('sends remove_raw_on_complete false once the box is unticked', async () => {
+		vi.mocked(createSession).mockResolvedValue({ id: 's1' } as any);
+		renderComponent(SessionBuilder, props());
+		await fillRequired();
+		const box = screen.getByLabelText(/remove raw files when complete/i);
+		expect(box).toBeChecked();
+		await fireEvent.click(box);
+		await submit();
+		await waitFor(() =>
+			expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ remove_raw_on_complete: false }))
+		);
+	});
+
+	it('locks the remove-raw box on a built-in session', () => {
+		renderComponent(SessionBuilder, props({ session: { ...editSession, is_builtin: true } }));
+		expect(screen.getByLabelText(/remove raw files when complete/i)).toBeDisabled();
 	});
 
 	it('hands the saved session to onsaved', async () => {
