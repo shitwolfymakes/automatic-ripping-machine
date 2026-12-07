@@ -380,6 +380,8 @@ def test_parse_segment_map_rejects_anything_else():
     assert _parse_segment_map("1,x") is None
     assert _parse_segment_map("5-3") is None
     assert _parse_segment_map("1,,2") is None
+    assert _parse_segment_map("1-x") is None
+    assert _parse_segment_map("1-") is None
 
 
 def test_parses_blu_ray_with_decoy_playlists():
