@@ -152,7 +152,9 @@ async def test_spawn_unclaimed_past_the_threshold_is_stopped_released_and_respaw
     assert await disp.sweep_unclaimed_spawns(db) == 1
 
     assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
-    docker.containers.list.assert_called_once_with(all=True, filters={"label": "arm.task_id=txt_1"})
+    docker.containers.list.assert_called_once_with(
+        all=True, ignore_removed=True, filters={"label": "arm.task_id=txt_1"}
+    )
     survivor.stop.assert_called_once()
     survivor.remove.assert_called_once()
     task = db.rows["transcode_tasks"][0]
@@ -405,7 +407,7 @@ async def test_each_tick_recovers_unclaimed_spawns() -> None:
 
     await disp._tick()
 
-    docker.containers.list.assert_any_call(all=True, filters={"label": "arm.task_id=txt_1"})
+    docker.containers.list.assert_any_call(all=True, ignore_removed=True, filters={"label": "arm.task_id=txt_1"})
     assert db.rows["transcode_tasks"][0].attempts == 1
 
 

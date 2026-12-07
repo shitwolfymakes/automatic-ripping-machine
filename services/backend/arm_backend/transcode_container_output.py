@@ -39,7 +39,7 @@ def save_container_output(container: Any, task_id: str) -> int:
     note = _record(
         _now(),
         service,
-        f"this transcoder never claimed its task, so it shipped no log; {what}",
+        f"this transcoder had not claimed its task within the time allowed, so its log was not shipped; {what}",
         level="warning",
         logger="arm_backend.transcode_dispatcher",
     )
@@ -52,7 +52,8 @@ def output_records(raw: bytes, service: str) -> list[str]:
     transcoder logged is already a record and is kept as written; anything else
     (the entrypoint, a crash before logging started) is wrapped in one."""
     records: list[str] = []
-    for entry in raw.decode("utf-8", errors="replace").splitlines():
+    # Docker frames each line with "\n"; a "\r" inside one stays part of it.
+    for entry in raw.decode("utf-8", errors="replace").split("\n"):
         ts, text = _split_timestamp(entry)
         text = text.rstrip()
         if text:

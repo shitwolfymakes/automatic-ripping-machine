@@ -367,8 +367,10 @@ def _fit_line(line: str) -> str | None:
             return fitted
         key = max(("msg", "exc"), key=lambda k: len(obj.get(k) or ""))
         text = obj.get(key) or ""
-        # The biggest part goes first, so a short message survives oversized fields.
-        if obj["fields"] != {"truncated": True} and len(json.dumps(obj["fields"], default=str)) >= len(text):
+        # The biggest part (as encoded) goes first, so a short message survives oversized fields.
+        if obj["fields"] != {"truncated": True} and len(json.dumps(obj["fields"], default=str)) >= len(
+            json.dumps(text)
+        ):
             obj["fields"] = {"truncated": True}
         elif text:
             # Every character costs at least one encoded byte, so cutting `excess` characters

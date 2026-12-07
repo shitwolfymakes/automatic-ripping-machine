@@ -671,7 +671,7 @@ class TranscodeDispatcher:
             return
         try:
             containers = self._docker_client.containers.list(
-                all=True, filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}
+                all=True, ignore_removed=True, filters={"label": f"{_DOCKER_LABEL_KEY}={task_id}"}
             )
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
@@ -685,7 +685,7 @@ class TranscodeDispatcher:
                 logger.warning("could not save the unclaimed transcoder's output task_id=%s: %s", task_id, exc)
 
     async def reap_exited_containers(self) -> int:
-        """Remove the exited task containers, at most once every
+        """Remove the exited task containers, and those whose start failed, at most once every
         `_REAP_INTERVAL_SECONDS`, and return how many went. One whose task is
         still awaiting its claim is kept for the unclaimed-spawn sweep."""
         if self._docker_client is None or self._clock() - self._last_reap < _REAP_INTERVAL_SECONDS:
@@ -701,8 +701,12 @@ class TranscodeDispatcher:
         """Remove every exited task container whose task is not in `keep`. Blocking; needs a docker client."""
         assert self._docker_client is not None
         removed = 0
+        # `created`: a start that failed (a GPU or runtime error) leaves the
+        # container behind, now that docker no longer removes it. The reaper
+        # runs in the tick before `spawn_pending`, so it never meets a spawn
+        # between its create and its start.
         exited = self._docker_client.containers.list(
-            all=True, filters={"label": _DOCKER_LABEL_KEY, "status": ["exited", "dead"]}
+            all=True, ignore_removed=True, filters={"label": _DOCKER_LABEL_KEY, "status": ["created", "exited", "dead"]}
         )
         for container in exited:
             if container.labels.get(_DOCKER_LABEL_KEY) in keep:

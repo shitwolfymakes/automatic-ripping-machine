@@ -79,6 +79,12 @@ def test_a_line_without_a_timestamp_keeps_all_its_text() -> None:
     assert record["ts"]  # stamped now
 
 
+def test_a_carriage_return_does_not_split_a_line() -> None:
+    (line,) = output_records(b"2026-12-06T22:27:20Z 10%\r20%\n", _SERVICE)
+
+    assert json.loads(line)["msg"] == "10%\r20%"
+
+
 def test_blank_lines_are_dropped_and_bad_utf8_is_replaced() -> None:
     raw = b"2026-12-06T22:27:20Z \n\n2026-12-06T22:27:21Z caf\xe9\n"
 
@@ -99,7 +105,7 @@ def test_the_output_follows_a_note_in_the_task_s_log_file(_log_dir: Path) -> Non
     assert task_log_path("txt_01ABCDEFGH0000000TASK1") == path
     note, line = _records(path)
     assert note["service"] == line["service"] == "arm-transcode-0000000TASK1"
-    assert note["level"] == "warning" and "never claimed" in note["msg"]
+    assert note["level"] == "warning" and "had not claimed its task" in note["msg"]
     assert line["msg"] == "could not reach https://arm:8443"
     container.logs.assert_called_once_with(stdout=True, stderr=True, timestamps=True, tail=5000)
 
@@ -131,7 +137,9 @@ async def test_an_unclaimed_spawn_s_output_is_saved_before_its_container_is_remo
     clock.now += _STALE + 1
     assert await disp.sweep_unclaimed_spawns(db) == 1
 
-    docker.containers.list.assert_called_once_with(all=True, filters={"label": "arm.task_id=txt_1"})
+    docker.containers.list.assert_called_once_with(
+        all=True, ignore_removed=True, filters={"label": "arm.task_id=txt_1"}
+    )
     assert calls == ["stop", "logs", "remove"]
     assert _records(_log_dir / "arm-transcode-txt_1.log")[-1]["msg"] == "ssl: certificate verify failed"
     assert "arm-transcode-txt_1.log" in (disp.last_spawn_error or "")
@@ -202,6 +210,17 @@ async def test_a_running_container_of_the_same_name_is_left_alone() -> None:
     await disp.spawn_pending(db)
 
     alive.remove.assert_not_called()
+    assert _spawned_ids(docker) == ["txt_1"]  # docker refuses the name, not the dispatcher
+
+
+async def test_the_reaper_also_removes_a_container_whose_start_failed() -> None:
+    docker = MagicMock()
+    never_started = _container(b"", task_id="txt_9", status="created")
+    docker.containers.list.return_value = [never_started]
+    disp, _ = _dispatcher(_nvenc_db(), docker)
+
+    assert await disp.reap_exited_containers() == 1
+    never_started.remove.assert_called_once()
 
 
 async def test_the_reaper_removes_exited_containers_except_those_awaiting_a_claim() -> None:
@@ -214,7 +233,7 @@ async def test_the_reaper_removes_exited_containers_except_those_awaiting_a_clai
     assert await disp.reap_exited_containers() == 1
 
     docker.containers.list.assert_called_once_with(
-        all=True, filters={"label": "arm.task_id", "status": ["exited", "dead"]}
+        all=True, ignore_removed=True, filters={"label": "arm.task_id", "status": ["created", "exited", "dead"]}
     )
     finished.remove.assert_called_once()
     waiting.remove.assert_not_called()
@@ -268,4 +287,6 @@ async def test_each_tick_gives_the_reaper_a_turn() -> None:
 
     await disp._tick()
 
-    docker.containers.list.assert_any_call(all=True, filters={"label": "arm.task_id", "status": ["exited", "dead"]})
+    docker.containers.list.assert_any_call(
+        all=True, ignore_removed=True, filters={"label": "arm.task_id", "status": ["created", "exited", "dead"]}
+    )
