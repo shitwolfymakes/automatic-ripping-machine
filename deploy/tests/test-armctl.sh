@@ -274,8 +274,12 @@ ARM_DIR="${ARM_DIR}"; armctl_settings
 pick_storage "staging (empty = <raw>/.staging)" "" ARM_HOST_STAGING_PATH "" > "${TMPROOT}/pty-pick.out"
 echo "rc=\$?" >> "${TMPROOT}/pty-pick.out"
 EOF
-printf '\r' | timeout 10 script -qec "bash ${TMPROOT}/pty-pick.sh" /dev/null >/dev/null 2>&1 || true
-check "staging: Enter at the prompt accepts the empty default" "rc=0" "$(cat "${TMPROOT}/pty-pick.out" 2>/dev/null)"
+if command -v script >/dev/null 2>&1 && command -v timeout >/dev/null 2>&1; then
+    printf '\r' | timeout 10 script -qec "bash ${TMPROOT}/pty-pick.sh" /dev/null >/dev/null 2>&1 || true
+    check "staging: Enter at the prompt accepts the empty default" "rc=0" "$(cat "${TMPROOT}/pty-pick.out" 2>/dev/null)"
+else
+    echo "skip - staging: Enter at the prompt (needs util-linux script and timeout)"
+fi
 printf 'ARM_HOST_STAGING_PATH=/mnt/saved-staging\n' > "${ENV_FILE}"
 check "staging: a saved answer becomes the default" "/mnt/saved-staging" \
     "$(pick_storage "staging" "" ARM_HOST_STAGING_PATH "" </dev/null)"

@@ -56,7 +56,13 @@ from arm_backend.transcode_container_spec import (
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.stager import wake_active_stager
-from arm_backend.staging import ensure_stage_rows, release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.staging import (
+    ensure_stage_rows,
+    release_if_settled,
+    stage_failed_task_error,
+    stage_for_track,
+    unlink_staged_copies,
+)
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -169,7 +175,7 @@ def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None
 
     if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
         return None
-    return f"staging the source failed: {stage.last_error or 'no reason recorded'}"
+    return stage_failed_task_error(stage)
 
 
 class _SpawnPass:
