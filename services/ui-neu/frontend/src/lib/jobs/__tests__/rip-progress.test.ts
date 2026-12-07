@@ -151,17 +151,17 @@ describe('jobRipFallback', () => {
 		trackId
 	});
 
-	it('is the job-level sample when it names the track and the track has no sample of its own', () => {
+	it('is the job-level sample naming the track on a rip that never sent per-track figures', () => {
 		const job = sample('trk_1');
-		expect(jobRipFallback(job, null, 'trk_1')).toBe(job);
+		expect(jobRipFallback(job, false, 'trk_1')).toBe(job);
 	});
 
-	it('is null once the track has its own sample', () => {
-		expect(jobRipFallback(sample('trk_1'), sample('trk_1'), 'trk_1')).toBeNull();
+	it('is null once the job has sent per-track figures (a title rip between titles)', () => {
+		expect(jobRipFallback(sample('trk_1'), true, 'trk_1')).toBeNull();
 	});
 
 	it('is null when the job-level report names another track, or there is none', () => {
-		expect(jobRipFallback(sample('trk_2'), null, 'trk_1')).toBeNull();
-		expect(jobRipFallback(null, null, 'trk_1')).toBeNull();
+		expect(jobRipFallback(sample('trk_2'), false, 'trk_1')).toBeNull();
+		expect(jobRipFallback(null, false, 'trk_1')).toBeNull();
 	});
 });

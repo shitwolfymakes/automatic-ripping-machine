@@ -106,6 +106,8 @@ export class JobLiveStore {
 	#ripTracks = $state<Record<string, { jobId: string; sample: LiveSample }>>({});
 	/** track id -> highest rip percent drawn in its current attempt, with the job that shows it */
 	#ripHighWater = $state<Record<string, PctHighWater & { jobId: string }>>({});
+	/** job id -> true once one of its rip frames carried per-track figures (`track_pct`) */
+	#ripSendsTrackFigures = $state<Record<string, true>>({});
 	#rows = $state<TranscodeTaskView[]>([]);
 
 	#topics = new RefCountedTopics();
@@ -176,6 +178,9 @@ export class JobLiveStore {
 	/** The latest per-track rip sample for a track, or null before its first report; reactive. */
 	ripTrack = (trackId: string): LiveSample | null => this.#ripTracks[trackId]?.sample ?? null;
 
+	/** Whether any rip frame of the job carried per-track figures since its rip feed started; reactive. */
+	ripSendsTrackFigures = (jobId: string): boolean => this.#ripSendsTrackFigures[jobId] === true;
+
 	/** The highest rip percent drawn for a track in its current attempt; reactive. */
 	ripHighWater = (trackId: string): PctHighWater | undefined => this.#ripHighWater[trackId];
 
@@ -231,12 +236,18 @@ export class JobLiveStore {
 		this.#rip = Object.fromEntries(Object.entries(this.#rip).filter(([id]) => id !== jobId));
 		this.#ripTracks = Object.fromEntries(Object.entries(this.#ripTracks).filter(([, t]) => t.jobId !== jobId));
 		this.#ripHighWater = Object.fromEntries(Object.entries(this.#ripHighWater).filter(([, m]) => m.jobId !== jobId));
+		this.#ripSendsTrackFigures = Object.fromEntries(
+			Object.entries(this.#ripSendsTrackFigures).filter(([id]) => id !== jobId)
+		);
 	}
 
 	#onRip(jobId: string, feed: RipFeed, payload: Payload): void {
 		this.#rip = { ...this.#rip, [jobId]: feed(payload, Date.now()) };
 		const track = ripTrackSample(payload);
-		if (track?.trackId) this.#ripTracks = { ...this.#ripTracks, [track.trackId]: { jobId, sample: track } };
+		if (!track) return;
+		if (!this.#ripSendsTrackFigures[jobId])
+			this.#ripSendsTrackFigures = { ...this.#ripSendsTrackFigures, [jobId]: true };
+		if (track.trackId) this.#ripTracks = { ...this.#ripTracks, [track.trackId]: { jobId, sample: track } };
 	}
 
 	#acquireTask(taskId: string): void {

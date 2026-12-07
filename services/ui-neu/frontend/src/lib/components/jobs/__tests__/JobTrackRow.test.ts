@@ -33,6 +33,7 @@ vi.mock('$lib/api/jobs', () => ({
 
 const ripTrack = vi.spyOn(jobLive, 'ripTrack');
 const jobLiveGet = vi.spyOn(jobLive, 'get');
+const sendsTrackFigures = vi.spyOn(jobLive, 'ripSendsTrackFigures');
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
@@ -435,6 +436,7 @@ describe('JobTrackRow', () => {
 		beforeEach(() => {
 			ripTrack.mockReset().mockReturnValue(null);
 			jobLiveGet.mockReset().mockReturnValue({ rip: null, transcode: null });
+			sendsTrackFigures.mockReset().mockReturnValue(false);
 		});
 
 		it('shows the active title its figures beside the status', () => {
@@ -497,6 +499,15 @@ describe('JobTrackRow', () => {
 				expect(row).not.toHaveTextContent('Waiting');
 			}
 		);
+
+		it('on a title rip that sends per-track figures, a new title waits instead of showing the disc-wide percent', () => {
+			sendsTrackFigures.mockReturnValue(true);
+			jobLiveGet.mockReturnValue({ rip: { ...live('trk_2', 62), attempts: undefined }, transcode: null });
+			renderRow(createTrack({ id: 'trk_2', status: 'in_progress' }), { job: ripping });
+			const row = screen.getByTestId('track-rip-row');
+			expect(row).toHaveTextContent('Waiting for MakeMKV');
+			expect(row).not.toHaveTextContent('62%');
+		});
 
 		it('on a CD with no report yet, shows no row', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { status: 'ripping', disc_type: 'cd' } });
