@@ -34,6 +34,7 @@ from arm_common import (
 from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from tests._fakes import FakeSession
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 from tests.test_transcode_dispatcher import _db_factory, _settings
 from tests.test_transcode_dispatcher_full import _disp
 from tests.test_transcoder_router_gpu import _SERVICE_AUTH, _seed_running_task_with_claimed_gpu
@@ -189,6 +190,22 @@ def test_stop_without_a_ws_hub_still_cancels_and_settles(signing_key: bytes) -> 
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.CANCELLED
     assert application.status == SessionApplicationStatus.CANCELLED
     assert dispatcher.stopped == ["txt_run"]
+
+
+def test_a_stop_that_settles_the_application_runs_both_settle_hooks(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arm_backend.routers import transcodes
+
+    calls = record_settle_hooks(monkeypatch, transcodes, transcodes)
+    db, _application = _seeded(_task("txt_run", status=TranscodeTaskStatus.IN_PROGRESS, pool=TranscodePool.CPU))
+    app, token = _make_app(signing_key, db, hub=_CapturingHub(), dispatcher=_Dispatcher())
+
+    with TestClient(app) as client:
+        r = client.post("/api/transcodes/txt_run/stop", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert_both_hooks_ran(calls, "sap_1")
 
 
 def test_stopping_a_task_whose_application_is_gone(signing_key: bytes) -> None:

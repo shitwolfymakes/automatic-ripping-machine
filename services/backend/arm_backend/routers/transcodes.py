@@ -28,6 +28,7 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.task_cancel import delete_task_row
 from arm_backend.transcode_apply import (
     aggregate_session_application,
@@ -242,6 +243,7 @@ async def stop_transcode(
     await db.refresh(row)
     if application is not None and outcome is not None:
         await log_session_settled(db, application, outcome)
+        await remove_raw_when_session_settled(db, application, outcome)
     dispatcher.stop_in_background(row.id)
     view = TranscodeTaskView.model_validate(row)
     view.job_id = job_id
