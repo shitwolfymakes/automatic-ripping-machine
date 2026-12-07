@@ -3,11 +3,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testi
 import type { WSEnvelope } from '$lib/api/ws';
 import { ApiError } from '$lib/api/client';
 
-// Branch pins for GpusCard, beside GpusCard.test.ts. One branch cannot be
-// reached from the rendered component, so nothing here forces it:
-// - The no-target early return in removeConfirmed: the only caller is the
-//   delete dialog's confirm button, and that dialog renders only while a
-//   delete target is set, so the target is always there when it runs.
+// Branch pins for GpusCard, beside GpusCard.test.ts.
 //
 // The coverage tool also reports eight open arms that are Svelte's: each
 // `{...}` in an attribute value compiles to `(...) ?? ''`, and none of these
@@ -61,9 +57,9 @@ const qsv = {
 	vendor: 'qsv',
 	device_path: '/dev/dri/renderD128',
 	encoder_kinds: ['h264', 'h265'],
-	status: 'available',
 	enabled: true,
-	claimed_by_task_id: null,
+	max_concurrent_tasks: 1,
+	active_task_ids: [],
 	last_seen_at: null,
 	probed_at: '2026-09-01T00:00:00Z',
 	probe_error: null
@@ -221,7 +217,7 @@ describe('GpusCard list', () => {
 		renderComponent(GpusCard);
 		await fireEvent.click(await screen.findByRole('switch', { name: /Enable qsv/ }));
 
-		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', false));
+		await waitFor(() => expect(mockUpdateGpu).toHaveBeenCalledWith('gpu_1', { enabled: false }));
 		await waitFor(() =>
 			expect(screen.getByRole('switch', { name: /Enable qsv/ })).toHaveAttribute('aria-checked', 'false')
 		);

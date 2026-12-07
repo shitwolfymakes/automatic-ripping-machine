@@ -6,6 +6,7 @@
 	import { statusAccentVar } from '$lib/jobs/status-format';
 	import { elapsedTime, formatDuration } from '$lib/utils/format';
 	import { fpsLabel } from '$lib/transcode/fps';
+	import { transcodeTaskNote } from '$lib/transcode/task-note';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import TimeAgo from '../shared/TimeAgo.svelte';
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
@@ -22,7 +23,7 @@
 	// display label from the output path, then the source track id.
 	let sourceFile = $derived(job?.output_path?.split('/').pop() ?? null);
 	let displayTitle = $derived(sourceFile || `Transcode #${job?.id}`);
-	let hasError = $derived(!!job?.last_error);
+	let hasError = $derived(job?.status === 'failed' && !!job.last_error);
 	let isActive = $derived(job?.status === 'in_progress');
 	let accentVar = $derived(statusAccentVar(job?.status));
 	// Follow exactly when the task id or its running state changes, not on every row update.
@@ -51,6 +52,7 @@
 {:else}
 	{@const live = jobLive.task(job.id, job)}
 	{@const etaSeconds = live?.etaSeconds ?? null}
+	{@const note = transcodeTaskNote(job)}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
 	<div
 		class="card card-status transcode-card"
@@ -183,6 +185,8 @@
 							</svg>
 							<span>{job.last_error}</span>
 						</div>
+					{:else if note}
+						<p class="mt-2 alert alert-warning">{note}</p>
 					{/if}
 
 					<!-- Link to the owning job via job.job_id, when the task has one. -->

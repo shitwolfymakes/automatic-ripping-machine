@@ -305,18 +305,18 @@ def test_log_session_applied(job_log: LineCapture) -> None:
     ],
 )
 def test_session_completed_message(done: int, failed: int, expected: str) -> None:
-    assert job_events.session_completed_message(done, failed, 19) == expected
+    assert job_events.session_completed_message(done, failed, 19, cancelled=0) == expected
 
 
 def test_log_session_completed_all_done_is_info(job_log: LineCapture) -> None:
-    job_events.log_session_completed(_job(), 19, 0, 19, session_application_id="sap_1")
+    job_events.log_session_completed(_job(), 19, 0, 19, cancelled=0, session_application_id="sap_1")
     (line,) = job_log.lines(event="session.completed")
     assert line["level"] == "info" and line["msg"] == "transcode complete: 19/19"
     assert line["session_application_id"] == "sap_1"
-    assert line["fields"] == {"done": 19, "failed": 0, "total": 19}
+    assert line["fields"] == {"done": 19, "failed": 0, "cancelled": 0, "total": 19}
 
 
 def test_log_session_completed_with_failures_warns(job_log: LineCapture) -> None:
-    job_events.log_session_completed(_job(), 17, 2, 19)
+    job_events.log_session_completed(_job(), 17, 2, 19, cancelled=0)
     (line,) = job_log.lines(event="session.completed")
     assert line["level"] == "warning" and line["job_id"] == "job_1"

@@ -10,7 +10,8 @@ import {
 	fetchTranscoderJobs,
 	fetchTranscoderStats,
 	retryTranscoderJob,
-	deleteTranscoderJob
+	deleteTranscoderJob,
+	stopTranscoderJob
 } from '$lib/api/transcoder';
 import { fetchGpus } from '$lib/api/gpus';
 
@@ -33,7 +34,13 @@ vi.mock('$lib/api/transcoder', () => ({
 			total_tasks: 14,
 			gpus_total: 1,
 			gpus_available: 0,
-			max_parallel: 2
+			max_parallel: 2,
+			gpu_slots_in_use: 1,
+			gpu_slots_total: 2,
+			cpu_in_use: 0,
+			max_parallel_cpu: 1,
+			audio_in_use: 3,
+			max_parallel_audio: 8
 		})
 	),
 	// v3 bare TranscodeTaskView[].
@@ -86,7 +93,8 @@ vi.mock('$lib/api/transcoder', () => ({
 		])
 	),
 	retryTranscoderJob: vi.fn(),
-	deleteTranscoderJob: vi.fn()
+	deleteTranscoderJob: vi.fn(),
+	stopTranscoderJob: vi.fn()
 }));
 
 let transcodeEventHandler: (() => void) | null = null;
@@ -108,9 +116,9 @@ vi.mock('$lib/api/gpus', () => ({
 				vendor: 'nvenc',
 				device_path: 'nvidia://0',
 				encoder_kinds: ['h264', 'h265'],
-				status: 'busy',
+				max_concurrent_tasks: 1,
+				active_task_ids: ['t-1'],
 				enabled: true,
-				claimed_by_task_id: 't-1',
 				last_seen_at: null
 			},
 			{
@@ -118,9 +126,9 @@ vi.mock('$lib/api/gpus', () => ({
 				vendor: 'vaapi',
 				device_path: '/dev/dri/renderD128',
 				encoder_kinds: ['h264'],
-				status: 'available',
+				max_concurrent_tasks: 1,
+				active_task_ids: [],
 				enabled: false,
-				claimed_by_task_id: null,
 				last_seen_at: null
 			}
 		])
@@ -262,6 +270,31 @@ describe('Transcoder Page', () => {
 			await waitFor(() => expect(screen.getByText('transcode dispatcher unavailable')).toBeInTheDocument());
 		});
 
+		it('asks through the confirm dialog before stopping a running task', async () => {
+			vi.mocked(stopTranscoderJob)
+				.mockClear()
+				.mockResolvedValueOnce(undefined as never);
+			renderComponent(TranscoderPage);
+			await waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Stop'));
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByText('Stop transcode task')).toBeInTheDocument();
+			expect(stopTranscoderJob).not.toHaveBeenCalled();
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			await waitFor(() => expect(stopTranscoderJob).toHaveBeenCalledWith('t-1'));
+		});
+
+		it('does not stop the task when the stop dialog is cancelled', async () => {
+			vi.mocked(stopTranscoderJob).mockClear();
+			renderComponent(TranscoderPage);
+			await waitFor(() => expect(screen.getByText('Stop')).toBeInTheDocument());
+			await fireEvent.click(screen.getByText('Stop'));
+			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(stopTranscoderJob).not.toHaveBeenCalled();
+		});
+
 		it('does not call delete when the confirm dialog is cancelled', async () => {
 			vi.mocked(deleteTranscoderJob).mockClear();
 			renderComponent(TranscoderPage);
@@ -325,6 +358,12 @@ describe('Transcoder Page', () => {
 				gpus_total: 0,
 				gpus_available: 0,
 				max_parallel: 1,
+				gpu_slots_in_use: 0,
+				gpu_slots_total: 0,
+				cpu_in_use: 0,
+				max_parallel_cpu: 1,
+				audio_in_use: 0,
+				max_parallel_audio: 8,
 				queued_encode_tasks: 2
 			});
 			renderComponent(TranscoderPage);
@@ -342,7 +381,7 @@ it('renders per-GPU inventory rows with status and a manage link', async () => {
 	await waitFor(() => expect(screen.getByTestId('gpu-rows')).toBeInTheDocument());
 	const rows = screen.getByTestId('gpu-rows');
 	expect(rows.textContent).toContain('NVENC');
-	expect(rows.textContent).toContain('busy');
+	expect(rows.textContent).toContain('1 / 1 in use');
 	expect(rows.textContent).toContain('VAAPI');
 	expect(rows.textContent).toContain('disabled');
 	expect(screen.getByText('Manage GPUs in Settings')).toHaveAttribute('href', '/settings#transcoding');
@@ -351,16 +390,16 @@ it('renders per-GPU inventory rows with status and a manage link', async () => {
 it('reloads the per-GPU rows on transcode events so they track claims', async () => {
 	cleanup();
 	renderComponent(TranscoderPage);
-	await waitFor(() => expect(screen.getByTestId('gpu-rows').textContent).toContain('busy'));
+	await waitFor(() => expect(screen.getByTestId('gpu-rows').textContent).toContain('1 / 1 in use'));
 	vi.mocked(fetchGpus).mockResolvedValueOnce([
 		{
 			id: 'gpu_1',
 			vendor: 'nvenc',
 			device_path: 'nvidia://0',
 			encoder_kinds: ['h264', 'h265'],
-			status: 'available',
+			max_concurrent_tasks: 1,
+			active_task_ids: [],
 			enabled: true,
-			claimed_by_task_id: null,
 			last_seen_at: null
 		}
 	] as Awaited<ReturnType<typeof fetchGpus>>);
@@ -368,7 +407,7 @@ it('reloads the per-GPU rows on transcode events so they track claims', async ()
 	const before = vi.mocked(fetchGpus).mock.calls.length;
 	// A batch of task events reloads the rows once, not once per event.
 	for (let i = 0; i < 5; i++) transcodeEventHandler?.();
-	await waitFor(() => expect(screen.getByTestId('gpu-rows').textContent).not.toContain('busy'));
+	await waitFor(() => expect(screen.getByTestId('gpu-rows').textContent).not.toContain('1 / 1 in use'));
 	expect(screen.getByTestId('gpu-rows').textContent).toContain('available');
 	await new Promise((r) => setTimeout(r, 400));
 	expect(vi.mocked(fetchGpus).mock.calls.length - before).toBe(1);

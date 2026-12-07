@@ -8,6 +8,7 @@ matters; otherwise we just test the awaited awaitable directly.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,6 +21,7 @@ from paramiko.ssh_exception import SSHException
 
 from arm_backend import docker_client as docker_client_mod
 from arm_backend.config import Settings
+from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.docker_client import REBUILD_RETRY_SECONDS
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.ws import WSHub
@@ -28,7 +30,6 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
     Job,
     JobStatus,
@@ -38,6 +39,7 @@ from arm_common import (
     SessionApplicationStatus,
     Track,
     TrackStatus,
+    TranscodePool,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -165,6 +167,16 @@ def _passthrough_db(tmp_path: Path, *, output_path: str = "Iron Man (2008)/Iron 
         )
     ]
     return db, raw
+
+
+async def _spawn_and_settle(disp: TranscodeDispatcher, db: FakeSession, passes: int = 1) -> int:
+    """`passes` dispatcher passes, each followed by the wait for the passthrough move it handed to the
+    worker (the worker moves one task at a time, so a second queued task takes a second pass)."""
+    spawned = 0
+    for _ in range(passes):
+        spawned += await disp.spawn_pending(db)
+        await disp.passthrough.stop()
+    return spawned
 
 
 def _orphan_db(
@@ -861,7 +873,7 @@ async def test_passthrough_task_executes_in_process_no_docker_call(tmp_path: Pat
     docker = MagicMock()
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0  # passthrough never counts as a container spawn
     docker.containers.run.assert_not_called()
@@ -871,9 +883,9 @@ async def test_passthrough_task_executes_in_process_no_docker_call(tmp_path: Pat
 
 
 async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> None:
-    # One IN_PROGRESS encode task already consumes the sole slot
+    # One IN_PROGRESS encode task holds a CPU slot and fills the ceiling
     # (MAX_PARALLEL_TRANSCODES=1); the queued passthrough task must still
-    # execute: it isn't counted against encode_slots at all.
+    # execute: a file move takes no pool slot and is never held by the ceiling.
     db, _raw = _passthrough_db(tmp_path)
     db.rows["session_applications"].append(
         SessionApplication(
@@ -895,6 +907,7 @@ async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> N
             claimed_by="other-host",
             claim_heartbeat_at=datetime.now(UTC),
             output_path="other.mkv",
+            pool=TranscodePool.CPU,
         )
     )
     docker = MagicMock()
@@ -902,7 +915,7 @@ async def test_passthrough_runs_even_with_zero_encode_slots(tmp_path: Path) -> N
         _settings(MAX_PARALLEL_TRANSCODES=1, MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub()
     )
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -978,7 +991,7 @@ async def test_mixed_queue_disable_drain(tmp_path: Path) -> None:
     docker = MagicMock()
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -1056,7 +1069,7 @@ async def test_docker_none_holds_encode_and_runs_passthrough(tmp_path: Path) -> 
     )
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), None, WSHub())
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
@@ -1121,7 +1134,7 @@ async def test_host_paths_unset_no_longer_blocks_passthrough(tmp_path: Path, cap
     )
 
     with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
-        spawned = await disp.spawn_pending(db)
+        spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 0
     docker.containers.run.assert_not_called()
@@ -1140,11 +1153,11 @@ def test_probe_reports_not_capable_when_docker_none() -> None:
 
 
 async def test_passthrough_runs_after_encode_held_by_slot_exhaustion(tmp_path: Path) -> None:
-    """An encode task blocked ONLY by zero free slots (enabled=True,
+    """An encode task blocked ONLY by a full ceiling (enabled=True,
     docker present, host paths set) must not stop a later-queued passthrough
-    task from running. This pins the `continue` at the
-    `encode_slots - spawned <= 0` check in spawn_pending: swapping it for a
-    `break` would stop the loop at the second (held) encode task and never
+    task from running. This pins the skip at the ceiling check in
+    `_SpawnPass._admit_encode` (`SlotBudget.has_room`): stopping the pass
+    there would end the loop at the second (held) encode task and never
     reach the passthrough task behind it.
     """
     db, _raw = _passthrough_db(tmp_path, output_path="Docs/movie.iso")
@@ -1216,7 +1229,7 @@ async def test_passthrough_runs_after_encode_held_by_slot_exhaustion(tmp_path: P
         _settings(MAX_PARALLEL_TRANSCODES=1, MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), docker, WSHub()
     )
 
-    spawned = await disp.spawn_pending(db)
+    spawned = await _spawn_and_settle(disp, db)
 
     assert spawned == 1
     docker.containers.run.assert_called_once()
@@ -1282,8 +1295,9 @@ async def test_encode_scan_cap_examines_at_most_fifty() -> None:
         )
         for i in range(51)
     ]
+    db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, max_parallel_transcodes=100, max_parallel_cpu_transcodes=100)]
     docker = MagicMock()
-    disp = TranscodeDispatcher(_settings(MAX_PARALLEL_TRANSCODES=100), _db_factory(db), docker, WSHub())
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub())
 
     spawned = await disp.spawn_pending(db)
 
@@ -1332,22 +1346,47 @@ async def test_passthrough_exception_does_not_abort_tick(tmp_path: Path, monkeyp
 
     real_execute = pt_mod.execute_passthrough_task
 
-    async def _boom_for_a_else_real(db_: Any, task: Any, hub: Any, settings_: Any) -> bool:
-        if task.id == "txt_pt_a":
+    boomed: list[str] = []
+
+    async def _boom_for_a_once_else_real(db_: Any, task: Any, hub: Any, settings_: Any) -> bool:
+        if task.id == "txt_pt_a" and not boomed:
+            boomed.append(task.id)
             raise RuntimeError("boom from hub.emit")
         return await real_execute(db_, task, hub, settings_)
 
-    monkeypatch.setattr(pt_mod, "execute_passthrough_task", _boom_for_a_else_real)
+    monkeypatch.setattr(pt_mod, "execute_passthrough_task", _boom_for_a_once_else_real)
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db)  # must not raise
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
     # The raising task never got past its stub; status untouched.
     assert by_id["txt_pt_a"].status == TranscodeTaskStatus.QUEUED
-    # The second passthrough task still ran to completion despite the first
-    # one's exception.
+    assert by_id["txt_pt_b"].status == TranscodeTaskStatus.QUEUED  # the worker was busy with txt_pt_a
+    # Later passes carry on: the failed task is retried, then the second one runs.
+    await _spawn_and_settle(disp, db, passes=2)
+    assert by_id["txt_pt_a"].status == TranscodeTaskStatus.DONE
     assert by_id["txt_pt_b"].status == TranscodeTaskStatus.DONE
+
+
+async def test_a_failed_lock_release_after_submit_does_not_abort_the_tick(tmp_path: Path) -> None:
+    db, _raw = _passthrough_db(tmp_path)
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+    real_commit = db.commit
+    failed: list[int] = []
+
+    async def _commit_boom_once() -> None:
+        if not failed:
+            failed.append(1)
+            raise RuntimeError("db gone")
+        await real_commit()
+
+    db.commit = _commit_boom_once  # type: ignore[method-assign]
+
+    await _spawn_and_settle(disp, db)  # must not raise
+
+    assert failed == [1]
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.DONE
 
 
 async def test_passthrough_row_deleted_before_its_turn_skips_cleanly(
@@ -1417,7 +1456,7 @@ async def test_passthrough_row_deleted_before_its_turn_skips_cleanly(
 
     monkeypatch.setattr(pt_mod, "transcode_none", _delete_b_then_move)
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db, passes=2)  # must not raise
 
     assert spawned == 0
     by_id = {t.id: t for t in db.rows["transcode_tasks"]}
@@ -1433,7 +1472,7 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
     own commit (StaleDataError, a dropped connection, ...) leaves the
     session in "pending rollback" state; without an explicit rollback the
     NEXT statement this function issues would raise PendingRollbackError
-    outside any try/except and abort the whole tick. spawn_pending's except
+    outside any try/except and abort the move. The passthrough worker's except
     block must roll back so the next queued task still runs."""
     db, _raw_a = _passthrough_db(tmp_path, output_path="Docs/a.iso")
     db.rows["transcode_tasks"][0].id = "txt_pt_a"
@@ -1472,7 +1511,9 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 
     async def _commit_boom_once() -> None:
         calls["n"] += 1
-        if calls["n"] == 1:
+        # The first commit is the dispatcher's, after it submits txt_pt_a; the
+        # second is the worker's claim of txt_pt_a.
+        if calls["n"] == 2:
             raise RuntimeError("db gone")
         await real_commit()
 
@@ -1487,7 +1528,7 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
 
     db.rollback = _spy_rollback  # type: ignore[method-assign]
 
-    spawned = await disp.spawn_pending(db)  # must not raise
+    spawned = await _spawn_and_settle(disp, db, passes=3)  # must not raise
 
     assert spawned == 0
     assert rollback_calls == [1]
@@ -1496,14 +1537,18 @@ async def test_passthrough_session_poisoning_recovers_via_rollback(
     # + terminal commits both succeed afterward, proving the session
     # recovered.
     assert by_id["txt_pt_b"].status == TranscodeTaskStatus.DONE
+    # txt_pt_a is not lost either way: a real session's rollback reverts its
+    # claim and a later pass moves it (the fake's rollback reverts nothing, so
+    # the move carries on). Three passes cover the retry.
+    assert by_id["txt_pt_a"].status == TranscodeTaskStatus.DONE
 
 
 async def test_encode_row_deleted_before_its_turn_skips_cleanly() -> None:
     """Encode analog of the passthrough pre-claim re-verify: a concurrent delete of a queued encode
     task between the tick's initial select and this task's turn in the
-    loop must be caught by the encode-side re-verify instead of pointing a
-    GPU's claimed_by_task_id at a row that's gone (an IntegrityError at
-    commit) or spawning a container for a task nobody can claim any more."""
+    loop must be caught by the encode-side re-verify instead of writing a
+    device claim onto a row that's gone or spawning a container for a task
+    nobody can claim any more."""
     db = FakeSession()
     db.rows["session_applications"] = [
         SessionApplication(
@@ -1580,15 +1625,15 @@ async def test_encode_row_deleted_before_its_turn_skips_cleanly() -> None:
     assert "txt_enc_b" not in by_id  # deleted, never resurrected, no crash
 
 
-async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> None:
+async def test_encode_claim_commit_raises_once_rolls_back_and_keeps_the_claim() -> None:
     """The encode success path's
     own prompt commit (`await db.commit()` right after a successful
     container spawn) can itself raise -- the container IS running, but the
     GPU-claim commit failed. That must not poison the session for the next
     queued task (mirrors the passthrough except block's rollback), and the
-    GPU must not be left BUSY/claimed_by the task whose claim never made it
-    to disk -- the revert has to survive past the rollback that discarded
-    the original (failed) commit attempt.
+    running container must keep its device and pool, written again after
+    the rollback, so the next task waits for the device instead of
+    over-claiming it.
     """
     db = FakeSession()
     db.rows["session_applications"] = [
@@ -1629,8 +1674,6 @@ async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> 
             vendor=GpuVendor.VAAPI,
             device_path="/dev/dri/renderD128",
             encoder_kinds=["h265"],
-            status=GpuStatus.AVAILABLE,
-            claimed_by_task_id=None,
             probed_at=datetime.now(UTC),
         )
     ]
@@ -1684,17 +1727,15 @@ async def test_encode_claim_commit_raises_once_rolls_back_and_releases_gpu() -> 
 
     # txt_enc_a's container really did start (docker.containers.run was
     # called for it) even though its GPU-claim commit failed -- spawned
-    # still counts it. txt_enc_b's own claim + spawn + commit succeed
-    # normally afterward, proving the session recovered.
-    assert spawned == 2
-    assert docker.containers.run.call_count == 2
+    # still counts it. txt_enc_b's claim then sees the device full and
+    # waits, proving the session recovered and the claim was kept.
+    assert spawned == 1
+    assert docker.containers.run.call_count == 1
     assert rollback_calls == [1]
 
-    gpu = db.rows["gpus"][0]
-    # The GPU ends up claimed by txt_enc_b, not dangling as BUSY for
-    # txt_enc_a's dead (never-committed) claim.
-    assert gpu.status == GpuStatus.BUSY
-    assert gpu.claimed_by_task_id == "txt_enc_b"
+    by_id = {t.id: t for t in db.rows["transcode_tasks"]}
+    assert (by_id["txt_enc_a"].gpu_id, by_id["txt_enc_a"].pool) == ("gpu_1", TranscodePool.GPU)
+    assert (by_id["txt_enc_b"].gpu_id, by_id["txt_enc_b"].pool) == (None, None)
 
 
 # ---- stale-claim sweep -------------------------------------------------------
@@ -1893,8 +1934,8 @@ async def test_cancel_running_emits_ws_then_docker_stop_fallback_then_deletes(
 
 
 async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A docker-stopped transcoder never calls /fail; the delete must
-    free its GPU, not leave it BUSY with a nulled claim."""
+    """A docker-stopped transcoder never calls /fail; the delete removes
+    the task row, and its device claim with it."""
     db = _app_with_one_task(TranscodeTaskStatus.IN_PROGRESS, claimed_by="host", attempts=1)
     db.rows["gpus"] = [
         Gpu(
@@ -1902,11 +1943,11 @@ async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyP
             vendor=GpuVendor.VAAPI,
             device_path="/dev/dri/renderD128",
             encoder_kinds=["h265"],
-            status=GpuStatus.BUSY,
-            claimed_by_task_id="txt_1",
             probed_at=datetime.now(UTC),
         )
     ]
+    db.rows["transcode_tasks"][0].gpu_id = "gpu_1"
+    db.rows["transcode_tasks"][0].pool = TranscodePool.GPU
     docker = MagicMock()
     docker.containers.list.return_value = [MagicMock()]
     import arm_backend.transcode_dispatcher as dispatcher_mod
@@ -1916,9 +1957,69 @@ async def test_cancel_running_releases_the_tasks_gpu(monkeypatch: pytest.MonkeyP
 
     monkeypatch.setattr(dispatcher_mod.asyncio, "sleep", _fast_sleep)
     await TranscodeDispatcher(_settings(), _db_factory(db), docker, WSHub()).cancel_running("txt_1")
-    gpu = db.rows["gpus"][0]
     assert db.rows["transcode_tasks"] == []
-    assert gpu.status == GpuStatus.AVAILABLE and gpu.claimed_by_task_id is None
+
+
+async def test_background_cancel_is_tracked_until_it_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The delete route returns before the cancel finishes; the dispatcher
+    keeps the task referenced so it cannot be collected mid-cancel."""
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+    release = asyncio.Event()
+    cancelled: list[str] = []
+
+    async def _cancel(task_id: str) -> None:
+        await release.wait()
+        cancelled.append(task_id)
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+
+    release.set()
+    await task
+    await asyncio.sleep(0)  # let the done-callback drop it
+    assert cancelled == ["txt_1"]
+    assert len(disp.background_cancels) == 0
+
+
+async def test_a_failed_background_cancel_is_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+
+    async def _cancel(_task_id: str) -> None:
+        raise RuntimeError("docker gone")
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+    await asyncio.gather(task, return_exceptions=True)
+    await asyncio.sleep(0)
+
+    (record,) = [r for r in caplog.records if "background cancel" in r.getMessage()]
+    assert record.levelname == "ERROR"
+    assert "task_id=txt_1" in record.getMessage()
+    assert record.exc_info is not None and str(record.exc_info[1]) == "docker gone"
+
+
+async def test_stopping_cancels_ends_a_cancel_still_running(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), MagicMock(), WSHub())
+
+    async def _cancel(_task_id: str) -> None:
+        await asyncio.Event().wait()
+
+    monkeypatch.setattr(disp, "cancel_running", _cancel)
+    disp.cancel_in_background("txt_1")
+    (task,) = disp.background_cancels.pending()
+
+    await disp.stop_background_cancels()
+
+    assert task.cancelled()
+    await asyncio.sleep(0)
+    assert len(disp.background_cancels) == 0
+    assert "background cancel of task_id=txt_1 was cut off at shutdown" in caplog.text
 
 
 async def test_cancel_running_stops_an_in_process_passthrough_copy(monkeypatch: pytest.MonkeyPatch) -> None:

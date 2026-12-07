@@ -256,6 +256,16 @@ describe('jobProgress: status table', () => {
 		const j = job({ status: 'complete', rip_progress: rp({ tracks_total: 1 }) });
 		expect(readout(j).detail).toBe('1 track');
 	});
+	it('transcode_cancelled: every task was stopped', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'cancelled', tasks_done: 0 }) });
+		expect(states(j)).toEqual(['done', 'done', 'done', 'pending', 'pending']);
+		expect(readout(j)).toEqual({
+			tone: 'default',
+			label: 'Transcode cancelled',
+			detail: 'stopped by a user',
+			figure: null
+		});
+	});
 	it('transcode_failed, all failed', () => {
 		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'failed', tasks_failed: 3 }) });
 		expect(states(j)).toEqual(['done', 'done', 'done', 'failed', 'pending']);

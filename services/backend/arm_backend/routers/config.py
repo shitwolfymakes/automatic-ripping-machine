@@ -25,7 +25,7 @@ from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import effective_transcode_capable, settings
-from arm_backend.config_effects import reresolve_identity, redrain_parked_applications
+from arm_backend.config_effects import reresolve_identity
 from arm_backend.config_validation import reject_non_editable_keys, validate_config_update
 from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import (
@@ -44,6 +44,7 @@ from arm_backend.key_checks import check_online_key, makemkv_key_status
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.notifications.url_composer import redact_apprise_url
+from arm_backend.session_drain import redrain_parked_applications
 from arm_common import Config, Job, JobStatus, User
 from arm_common.config_metadata import CONFIG_FIELD_META
 from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
@@ -104,6 +105,8 @@ def _to_view(cfg: Config) -> ConfigView:
         max_parallel_transcodes=int(cfg.max_parallel_transcodes)
         if cfg.max_parallel_transcodes is not None
         else settings.MAX_PARALLEL_TRANSCODES,
+        max_parallel_cpu_transcodes=int(cfg.max_parallel_cpu_transcodes),
+        max_parallel_audio_transcodes=int(cfg.max_parallel_audio_transcodes),
         max_parallel_iso_rips=int(cfg.max_parallel_iso_rips or 1),
         min_title_length_seconds=min_title_length_seconds(cfg),
         default_scan_timeout_seconds=DEFAULT_SCAN_TIMEOUT_SECONDS,
@@ -253,7 +256,9 @@ async def update_config(
     await session.refresh(cfg)
     view = _to_view(cfg)
     if reenabling_transcode:
-        await redrain_parked_applications(session, getattr(request.app.state, "ws_hub", None))
+        await redrain_parked_applications(
+            session, getattr(request.app.state, "ws_hub", None), trigger="transcode re-enable"
+        )
     if identity_sources_changed:
         await reresolve_identity(
             session, getattr(request.app.state, "ws_hub", None), getattr(request.app.state, "episode_stage", None)

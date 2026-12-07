@@ -27,7 +27,8 @@
 		keyTab,
 		disabled = false,
 		hideHelp = false,
-		describedBy
+		describedBy,
+		labelledBy
 	}: {
 		field: ConfigFieldMeta;
 		value: unknown;
@@ -43,6 +44,8 @@
 		hideHelp?: boolean;
 		/** Id of the element describing the control, instead of the field's own help. */
 		describedBy?: string;
+		/** Id of the element naming the control (a layout's own heading), instead of the field's own label. */
+		labelledBy?: string;
 	} = $props();
 
 	const isSecret = $derived(field.tier === 'secret');
@@ -58,6 +61,7 @@
 	const helpId = $derived(field.help ? `setting-help-${field.key}` : undefined);
 	const controlId = $derived(`setting-control-${field.key}`);
 	const docsId = $derived(`config.${field.key}`);
+	const name = $derived(labelledBy ? { 'aria-labelledby': labelledBy } : { 'aria-label': field.label });
 </script>
 
 <div class="config-schema-field stack" id="setting-{field.key}" data-testid="setting-{field.key}">
@@ -87,14 +91,14 @@
 		<FieldLabel label={field.label} {docsId} />
 		<RankedListField {field} bind:value {config} {helpId} {keyTab} {disabled} />
 	{:else}
-		<FieldLabel for={controlId} label={field.label} {docsId} />
+		{#if !labelledBy}<FieldLabel for={controlId} label={field.label} {docsId} />{/if}
 		<!-- The control and an optional trailing action (e.g. a Check button)
 		     share one row so they align regardless of the help text below. -->
 		<div class="flex items-center gap-2">
 			{#if field.type === 'enum'}
 				<select
 					id={controlId}
-					aria-label={field.label}
+					{...name}
 					aria-describedby={describedBy}
 					value={value ?? ''}
 					{disabled}
@@ -115,7 +119,7 @@
 					type="number"
 					step="1"
 					inputmode="numeric"
-					aria-label={field.label}
+					{...name}
 					aria-describedby={describedBy}
 					value={value ?? ''}
 					{disabled}
@@ -123,13 +127,13 @@
 						const raw = (e.currentTarget as HTMLInputElement).value;
 						value = raw === '' ? null : Number(raw);
 					}}
-					class="field-control config-schema-field-number"
+					class="field-control field-control-number"
 				/>
 			{:else if isSecret}
 				<SecretInput
 					bind:value
 					id={controlId}
-					aria-label={field.label}
+					{...name}
 					aria-describedby={describedBy}
 					revealLabel="Show hidden value"
 					oninput={() => (removed = false)}
@@ -139,7 +143,7 @@
 				<input
 					id={controlId}
 					type="text"
-					aria-label={field.label}
+					{...name}
 					aria-describedby={describedBy}
 					value={value ?? ''}
 					oninput={(e) => (value = (e.currentTarget as HTMLInputElement).value)}
@@ -184,9 +188,5 @@
 		align-items: center;
 		gap: 0.25rem;
 		font-size: 0.8125rem;
-	}
-	/* an int field is a short number, not a full-width text box. */
-	.config-schema-field-number {
-		width: 8rem;
 	}
 </style>

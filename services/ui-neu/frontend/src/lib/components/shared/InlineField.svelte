@@ -22,6 +22,7 @@
 	const shown = $derived(value == null || value === '' ? '-' : String(value));
 
 	function open() {
+		/* v8 ignore next -- cannot run: the Edit button renders only while canEdit is set and the editor is closed, and busy is set only while the editor is open */
 		if (!canEdit || busy) return;
 		draft = value == null ? '' : String(value);
 		error = null;

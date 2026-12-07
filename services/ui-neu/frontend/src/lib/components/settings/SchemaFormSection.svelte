@@ -1,6 +1,6 @@
 <script lang="ts">
 	// One section card of a schema config form: its heading and blurb,
-	// the identity card where the section names it, then its columns,
+	// the body of a custom section where it has one, then its columns,
 	// fields, note and advanced fields. The form draws each field's row.
 	import type { Snippet } from 'svelte';
 	import type { ConfigFieldMeta } from '$lib/types/api.gen';
@@ -9,12 +9,12 @@
 	interface Props {
 		/** The section, with its fields split into their layout buckets. */
 		section: SectionFieldGroups;
-		/** Draws one field's row, given the id of the note that describes it. */
-		fieldRow: Snippet<[ConfigFieldMeta, string | undefined]>;
-		/** Draws the identity card, for a section that names it. */
-		identityCard: Snippet;
+		/** Draws one field's row, given the id of the note that describes it (and of the heading that names it, when a layout has one). */
+		fieldRow: Snippet<[ConfigFieldMeta, string | undefined, string?]>;
+		/** Draws the body of a custom section (`section.custom`). */
+		custom?: Snippet;
 	}
-	let { section, fieldRow, identityCard }: Props = $props();
+	let { section, fieldRow, custom }: Props = $props();
 
 	/** Id of the section's note; set only when the section hides its fields' own help. */
 	const noteId = $derived(
@@ -25,15 +25,13 @@
 </script>
 
 <div data-testid="settings-section" class="panel schema-form-section">
-	<h3 class="schema-form-section-title">{section.title}</h3>
+	<h3 class="section-title schema-form-section-title">{section.title}</h3>
 	{#if section.blurb}
 		<p class="schema-form-section-description schema-form-section-blurb">{section.blurb}</p>
 	{:else}
 		<div class="schema-form-section-blurb"></div>
 	{/if}
-	{#if section.custom === 'identity'}
-		{@render identityCard()}
-	{/if}
+	{@render custom?.()}
 	{#if section.columns.length > 0}
 		<div class="schema-form-section-columns" data-testid="settings-section-columns">
 			{#each section.columns as columnFields, i (i)}
@@ -79,10 +77,6 @@
 	}
 	.schema-form-section-title {
 		margin-bottom: 0.25rem;
-		font-size: 1rem;
-		line-height: 1.5rem;
-		font-weight: 600;
-		color: var(--color-text);
 	}
 	.schema-form-section-blurb {
 		margin-bottom: 1rem;
