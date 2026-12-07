@@ -107,7 +107,10 @@ class _Rig:
         *,
         with_progress: bool = True,
         options: RipOptions = RipOptions(per_title=True),
+        title_numbers: dict[str, int] | None = None,
     ) -> None:
+        """`title_numbers` defaults to the backend's answer for numeric refs: each ref is its own title number."""
+
         async def on_start(track: TrackView) -> None:
             self.started.append(track.id)
 
@@ -126,6 +129,7 @@ class _Rig:
             on_track_done=on_done,
             on_track_progress=on_progress if with_progress else None,
             min_length_seconds=60,
+            title_numbers={t.source_ref: int(t.source_ref) for t in tracks} if title_numbers is None else title_numbers,
             stop=self.stop,
             skip_track_ids=skip,
             options=options,
@@ -381,3 +385,25 @@ async def test_the_toggle_defaults_off_for_every_pass(monkeypatch, tmp_path) -> 
     await rig.rip(tmp_path, [_track(1)])
 
     assert [c["end_on_completion"] for c in rig.calls] == [False]
+
+
+async def test_each_title_run_rips_the_title_number_the_backend_gave_a_structure_keyed_track(
+    monkeypatch, tmp_path
+) -> None:
+    """Tracks keyed by playlist ref are ripped per title as the MakeMKV numbers the backend mapped them to, into
+    folders named after those numbers; a ref with no number fails up front and is never read."""
+    rig = _Rig(monkeypatch)
+    pick = _track(1).model_copy(update={"source_ref": "00334.mpls:1"})
+    other = _track(2).model_copy(update={"source_ref": "00334.mpls:2"})
+    unlisted = _track(3).model_copy(update={"source_ref": "00102.mpls"})
+    await rig.rip(tmp_path, [pick, other, unlisted], title_numbers={"00334.mpls:1": 4, "00334.mpls:2": 7})
+
+    assert [(c["title"], c["output_dir"]) for c in rig.calls] == [
+        (4, tmp_path / "title-04"),
+        (7, tmp_path / "title-07"),
+    ]
+    assert rig.done == [
+        ("trk_3", False, "MakeMKV has no title number for source_ref '00102.mpls'"),
+        ("trk_1", True, None),
+        ("trk_2", True, None),
+    ]

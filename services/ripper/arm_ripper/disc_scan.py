@@ -4,6 +4,7 @@ import asyncio
 import logging
 
 from arm_common import DiscType, ScanFailureReason
+from arm_common.disc_titles import is_structure_scan
 from arm_common.schemas import ScanFailure, ScanResult
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
 from arm_ripper.scan import MakemkvScanFailed, ScanError, scan as scan_disc
@@ -67,10 +68,13 @@ _RESCANNABLE_FAILURES = frozenset({ScanFailureReason.DISC_OPEN_FAILED, ScanFailu
 
 def _worth_rescanning(outcome: ScanResult | MakemkvScanFailed) -> bool:
     """Pure: whether a scan can come out differently on a retry: a video (or unidentified) disc with no titles, or
-    a MakeMKV failure a settling drive produces. A data or audio-CD result is what the disc is."""
+    a MakeMKV failure a settling drive produces. A data or audio-CD result is what the disc is, and so is a
+    structure scan: it carries no MakeMKV titles by design, its playlists are the readable disc."""
     if isinstance(outcome, MakemkvScanFailed):
         return outcome.reason in _RESCANNABLE_FAILURES
-    return not outcome.titles and outcome.disc_type in _RESCANNABLE_DISC_TYPES
+    if outcome.titles or is_structure_scan(outcome):
+        return False
+    return outcome.disc_type in _RESCANNABLE_DISC_TYPES
 
 
 def _settled(outcome: ScanResult | MakemkvScanFailed) -> ScanResult:

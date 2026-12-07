@@ -19,15 +19,19 @@ import arm_ripper.raw_dir as raw_dir_module
 import arm_ripper.resolution_wait as resolution_wait_module
 import arm_ripper.makemkv_prep as makemkv_prep_module
 from arm_common.enums import TrackKind, TrackStatus
+import arm_ripper.titles_read as titles_read_module
 from arm_common import MediaType, DiscType, Job, JobStatus
 from arm_common.logging import _job_id as log_context_job_id
+from arm_common.schemas.job_metadata import JobMetadata
 from arm_common.schemas import (
+    BdPlaylist,
     JobView,
     RipperConfigView,
     RipStartResponse,
     ScanFailure,
     ScanResult,
     ScanTitle,
+    TitlesReport,
     TrackView,
     WSEnvelope,
 )
@@ -35,6 +39,8 @@ from arm_ripper.drive_poll import DriveState
 from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
+from arm_ripper.scan.bd_structure import BdStructure
+from arm_ripper.scan.makemkv import ScanError
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
 
@@ -106,6 +112,12 @@ class FakeClient:
         self.disc_removed_error: Exception | None = None
         self.disc_removed_status = JobStatus.ABANDONED
         self.scan_idle_timeout_seconds: int = 180
+        self.events: list[str] = []
+        self.titles_reports: list[tuple[str, TitlesReport]] = []
+
+    async def post_titles(self, job_id: str, report: TitlesReport) -> None:
+        self.events.append("titles")
+        self.titles_reports.append((job_id, report))
 
     async def identify(
         self,
@@ -127,6 +139,7 @@ class FakeClient:
 
     async def rip_start(self, job_id: str) -> RipStartResponse:
         self.rip_start_calls.append(job_id)
+        self.events.append("rip_start")
         return RipStartResponse(
             rip_invocation=None,
             end_on_completion_message=False,
@@ -1448,10 +1461,11 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
 
     monkeypatch.setattr(makemkv_module, "probe_layout", _no_layout)
 
-    async def _no_playlists(_p):
-        return []
+    async def _no_structure(_p):
+        # The structure read spawns 7-Zip through the same asyncio module: keep it off the faked makemkvcon spawn.
+        return BdStructure()
 
-    monkeypatch.setattr(makemkv_module, "scan_playlists", _no_playlists)
+    monkeypatch.setattr(dispatcher_module, "scan_structure", _no_structure)
     runs = {"n": 0}
     output = b'MSG:2003,0,3,"Error \'Scsi error - MEDIUM ERROR\' occurred","fmt","a"\nTCOUNT:0\n'
 
@@ -1490,6 +1504,28 @@ async def test_a_scan_of_medium_errors_and_no_titles_is_not_rescanned(monkeypatc
     assert out is not None and out.failure is not None
     assert out.failure.reason is ScanFailureReason.DRIVE_READ_ERROR
     assert out.disc_type is not DiscType.DATA
+
+
+async def test_scan_retry_does_not_retry_a_structure_scan_that_has_no_titles_yet(monkeypatch):
+    """A Blu-ray scanned from its structure has playlists and, by design, no MakeMKV titles."""
+    monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
+    calls = {"n": 0}
+    structure = ScanResult(
+        disc_type=DiscType.BLURAY,
+        playlists=[
+            BdPlaylist(name="00800.mpls", clips=[1], clip_seconds=[7200.0], duration_seconds=7200, chapter_count=1)
+        ],
+    )
+
+    async def _scan(device_path, _min_title_length_seconds, **_options):
+        calls["n"] += 1
+        return structure
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: DriveState.DISC_OK)
+
+    assert await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120) == structure
+    assert calls["n"] == 1
 
 
 async def test_scan_retry_exhausts_and_logs_marker(monkeypatch, caplog):
@@ -3055,3 +3091,224 @@ async def test_a_start_that_beat_the_removal_report_is_not_abandoned(stub_scan, 
 
     assert client.disc_removed_calls == ["job_test"]
     assert client.rip_start_calls == ["job_test"]
+
+
+# --- a Blu-ray scanned from its structure: MakeMKV reads its titles in the background ---
+
+
+def _structure_scan() -> ScanResult:
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        volume_label="FEATURE",
+        playlists=[
+            BdPlaylist(name="00800.mpls", clips=[1], clip_seconds=[7200.0], duration_seconds=7200, chapter_count=1)
+        ],
+    )
+
+
+@pytest.fixture
+def stub_structure_scan(monkeypatch):
+    async def _scan(_device_path: str, _min_title_length_seconds: int, **_options: object) -> ScanResult:
+        return _structure_scan()
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
+
+
+def _read_titles(monkeypatch, result, *, gate: asyncio.Event | None = None):
+    """Stub the MakeMKV info run: it returns (or raises) `result`, after `gate` when given."""
+    runs: list[tuple[str, int, float, float | None]] = []
+
+    async def _scan_titles(
+        device_path: str, min_title_length_seconds: int, *, timeout_seconds: float, idle_seconds: float | None
+    ):
+        runs.append((device_path, min_title_length_seconds, timeout_seconds, idle_seconds))
+        if gate is not None:
+            await gate.wait()
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    monkeypatch.setattr(titles_read_module, "scan_titles", _scan_titles)
+    return runs
+
+
+_MKV_TITLES = [ScanTitle(index=0, duration_seconds=7200, source_file="00800.mpls")]
+
+
+async def test_a_structure_scan_posts_makemkvs_titles_before_the_rip_starts(
+    stub_structure_scan, stub_eject, monkeypatch
+):
+    runs = _read_titles(monkeypatch, _MKV_TITLES)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    # The title read lists titles down to the scan's minimum, within the drive's scan timeout.
+    # The drive's scan timeout and idle limit (FakeClient: 300 s and 180 s) bound the title read too.
+    assert runs == [("/dev/sr0", 120, 300.0, 180.0)]
+    assert client.titles_reports == [("job_test", TitlesReport(titles=_MKV_TITLES))]
+    assert client.events == ["titles", "rip_start"]
+
+
+async def test_start_waits_for_the_titles_that_are_still_being_read(stub_structure_scan, stub_eject, monkeypatch):
+    gate = asyncio.Event()
+    _read_titles(monkeypatch, _MKV_TITLES, gate=gate)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    controller = JobController(client, "drv_test")
+
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.05)
+    assert client.rip_start_calls == []  # Start is held for the title map
+    gate.set()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.events == ["titles", "rip_start"]
+
+
+async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
+    stub_structure_scan, stub_eject, monkeypatch, caplog
+):
+    _read_titles(monkeypatch, ScanError("makemkvcon timed out after 300.0s"))
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
+    controller = JobController(client, "drv_test")
+
+    with caplog.at_level(logging.INFO, logger="arm_ripper.job_controller"):
+        await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert client.titles_reports == [("job_test", TitlesReport(failure="makemkvcon timed out after 300.0s"))]
+    assert client.rip_start_calls == [] and client.rip_complete_calls == []
+    assert "MakeMKV cannot read the disc" in caplog.text
+
+
+async def test_a_dvd_reads_no_titles_in_the_background(stub_scan, stub_eject, monkeypatch):
+    runs = _read_titles(monkeypatch, _MKV_TITLES)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+
+    await asyncio.wait_for(JobController(client, "drv_test").handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert runs == [] and client.titles_reports == []
+    assert client.rip_start_calls == ["job_test"]
+
+
+async def test_abandoning_the_job_stops_the_title_read(stub_structure_scan, eject_spy, monkeypatch):
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WS_FIRST_WAIT_SECONDS", 5.0)
+    monkeypatch.setattr(resolution_wait_module, "RESOLUTION_WAIT_TIMEOUT_SECONDS", 30.0)
+    gate = asyncio.Event()
+    _read_titles(monkeypatch, _MKV_TITLES, gate=gate)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.AWAITING_USER_ID))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.sleep(0.05)
+    await controller.on_ws_command(_abandon_envelope())
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    await asyncio.sleep(0.01)
+
+    assert controller._titles._tasks == {}
+    assert client.titles_reports == []
+
+
+async def test_a_pipeline_that_ends_without_ripping_stops_the_title_read(stub_structure_scan, monkeypatch):
+    gate = asyncio.Event()
+    _read_titles(monkeypatch, _MKV_TITLES, gate=gate)
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.RIPPED))  # an unexpected status: the pipeline returns
+    controller = JobController(client, "drv_test")
+
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+
+    assert controller._titles._tasks == {}
+    assert client.titles_reports == []
+
+
+async def test_a_disc_removed_during_review_stops_the_title_read(stub_structure_scan, stub_eject, monkeypatch):
+    """The tray empties while the operator reviews a card posted from the structure: the parked wait ends, and the
+    background makemkvcon read of the departed disc is cancelled with it, posting nothing."""
+    gate = asyncio.Event()
+    runs = _read_titles(monkeypatch, _MKV_TITLES, gate=gate)
+    client = _AlwaysParkedClient(JobStatus.AWAITING_REVIEW)
+    client.identify_responses.append(_job(JobStatus.AWAITING_REVIEW))
+    controller = JobController(client, "drv_test", device_path="/dev/sr0")
+    pipeline = await _park(controller, "/dev/sr0")
+    assert len(runs) == 1
+
+    controller.on_disc_removed()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+
+    assert client.disc_removed_calls == ["job_test"]
+    assert controller._titles._tasks == {}
+    assert client.titles_reports == []
+    assert client.rip_start_calls == []
+
+
+# --- a re-adopted structure-scan job whose title read was lost with the old process ---
+
+
+def _readopted(status: JobStatus, scan: ScanResult | None, **extra: object) -> JobView:
+    meta: dict = dict(extra)
+    if scan is not None:
+        meta["scan_result"] = scan.model_dump(mode="json")
+    return _view(status).model_copy(update={"metadata_json": JobMetadata.model_validate(meta)})
+
+
+def _spy_titles_start(controller: JobController) -> list[tuple[str, str, int, float, float | None]]:
+    started: list[tuple[str, str, int, float, float | None]] = []
+
+    def _start(
+        job_id: str, device: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
+    ) -> None:
+        started.append((job_id, device, min_title_length_seconds, timeout_seconds, idle_seconds))
+
+    controller._titles.start = _start  # type: ignore[method-assign]
+    return started
+
+
+_WITH_TITLES = _structure_scan().model_copy(update={"titles": [ScanTitle(index=0, duration_seconds=7200)]})
+_RECORDED_MINIMUM = _structure_scan().model_copy(update={"min_title_length_seconds": 90})
+# (scan, extra metadata, the title read started again: None or its (minimum, timeout, idle limit)). A scan that
+# recorded no minimum reads down to the configured one (FakeClient: 120 s) within the drive's scan timeout (300 s)
+# and idle limit (180 s).
+_READOPT_CASES = [
+    pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
+    pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
+    pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
+    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
+    pytest.param(None, {}, None, id="no-stored-scan"),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scan", "extra", "restarts"), _READOPT_CASES)
+async def test_recover_held_job_restarts_a_lost_title_read(scan, extra, restarts):
+    controller = JobController(FakeClient(), "drv_test")
+    _spy_run_rip(controller)
+    _fake_resolution(controller, _view(JobStatus.IDENTIFIED))
+    started = _spy_titles_start(controller)
+
+    task = await controller.recover_held_job(_readopted(JobStatus.AWAITING_REVIEW, scan, **extra), "/dev/sr0")
+    assert task is not None
+    await task
+
+    assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("scan", "extra", "restarts"), _READOPT_CASES)
+async def test_pickup_restarts_a_lost_title_read(scan, extra, restarts):
+    controller = JobController(FakeClient(), "drv_test")
+    _spy_run_rip(controller)
+    started = _spy_titles_start(controller)
+
+    task = await controller.pickup(_readopted(JobStatus.AWAITING_REVIEW, scan, **extra), "/dev/sr0")
+    assert task is not None
+    await task
+
+    assert started == ([] if restarts is None else [("job_test", "/dev/sr0", *restarts)])

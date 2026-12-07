@@ -4968,6 +4968,12 @@ export type RipStartResponse = {
      * End On Completion Message
      */
     end_on_completion_message: boolean;
+    /**
+     * Title Numbers
+     */
+    title_numbers?: {
+        [key: string]: number;
+    };
 };
 
 /**
@@ -6062,7 +6068,25 @@ export type TemplatePreviewResponse = {
  * What the classifier (arm_common.title_classes) decides about one scanned
  * Blu-ray title.
  */
-export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant';
+export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
+
+/**
+ * TitlesReport
+ *
+ * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
+ * whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
+ * the disc (then `titles` is empty); the job keeps its card and cannot start.
+ */
+export type TitlesReport = {
+    /**
+     * Titles
+     */
+    titles?: Array<ScanTitle>;
+    /**
+     * Failure
+     */
+    failure?: string | null;
+};
 
 /**
  * TocCandidate
@@ -7490,6 +7514,42 @@ export type RipStartApiRipperJobsJobIdRipStartPostResponses = {
 };
 
 export type RipStartApiRipperJobsJobIdRipStartPostResponse = RipStartApiRipperJobsJobIdRipStartPostResponses[keyof RipStartApiRipperJobsJobIdRipStartPostResponses];
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostData = {
+    body: TitlesReport;
+    headers?: {
+        /**
+         * X-Arm-Hostname
+         */
+        'x-arm-hostname'?: string | null;
+    };
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/ripper/jobs/{job_id}/titles';
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostError = PostTitlesApiRipperJobsJobIdTitlesPostErrors[keyof PostTitlesApiRipperJobsJobIdTitlesPostErrors];
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostResponse = PostTitlesApiRipperJobsJobIdTitlesPostResponses[keyof PostTitlesApiRipperJobsJobIdTitlesPostResponses];
 
 export type ResumeApiRipperJobsJobIdResumePostData = {
     body?: never;

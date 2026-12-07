@@ -488,6 +488,10 @@ class RipStartResponse(BaseModel):
     # Whether each makemkvcon run of this rip may be ended once it reports the copy complete and its files are closed.
     # Resolved per request (the drive's override, else the global setting), so a resume sees the current answer.
     end_on_completion_message: bool
+    # `Track.source_ref` -> the title number MakeMKV rips it as (`mkv title N`, and the `_tNN` output pairing).
+    # Structure-keyed tracks (`00334.mpls:2`) get theirs from the job's title map; every other track's ref is
+    # its title number already.
+    title_numbers: dict[str, int] = Field(default_factory=dict)
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine

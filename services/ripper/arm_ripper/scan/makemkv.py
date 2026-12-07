@@ -11,7 +11,6 @@ from typing import NamedTuple
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common import DiscType, ScanFailureReason
 from arm_common.schemas import DiscFingerprintInput, ScanResult, ScanTitle
-from arm_ripper.scan.bd_playlists import scan_playlists
 from arm_ripper.scan.disc_probe import DiscProbe, probe_disc
 from arm_ripper.scan.layout import probe_layout
 from arm_ripper.scan.makemkv_info import parse_makemkvcon_info
@@ -397,7 +396,7 @@ def _failure_of(run: _InfoRun) -> MakemkvScanFailed | None:
     return _failed(ScanFailureReason.MAKEMKV_ERROR, f"makemkvcon exited {run.returncode}: {last}", watch)
 
 
-def _fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
+def disc_fingerprints(probe: DiscProbe) -> list[DiscFingerprintInput]:
     """The disc fingerprints the probe found, in the order crc64, thediscdb, matrix256; empty values are skipped."""
     fingerprints: list[DiscFingerprintInput] = []
     if probe.crc64:
@@ -418,6 +417,25 @@ async def _failed_disc_type(device_path: str, stdout: list[str]) -> DiscType | N
     return await probe_layout(device_path)
 
 
+async def scan_titles(
+    device_path: str,
+    min_title_length_seconds: int,
+    *,
+    timeout_seconds: float = SCAN_MAX_SECONDS,
+    idle_seconds: float | None = None,
+) -> list[ScanTitle]:
+    """The titles `makemkvcon info` lists on the disc, down to `min_title_length_seconds`, never running longer than
+    `timeout_seconds` and giving up after `idle_seconds` of silence (default `SCAN_IDLE_TIMEOUT_SECONDS`). Raises
+    MakemkvScanFailed (a ScanError) when the run fails; used on its own for a disc whose structure was read
+    separately."""
+    run = await _run_info(device_path, min_title_length_seconds, max_seconds=timeout_seconds, idle_seconds=idle_seconds)
+    failure = _failure_of(run)
+    if failure is not None:
+        raise failure
+    _, titles, _ = parse_makemkvcon_info(run.watch.stdout)
+    return titles
+
+
 async def scan_disc(
     device_path: str,
     min_title_length_seconds: int,
@@ -428,9 +446,6 @@ async def scan_disc(
     """Scan the disc with `makemkvcon info`, listing titles down to `min_title_length_seconds`, never running longer
     than `timeout_seconds` (the drive's scan ceiling) and giving up after `idle_seconds` of silence (default
     `SCAN_IDLE_TIMEOUT_SECONDS`)."""
-    # Before makemkvcon: the playlist read is the early track list, and its
-    # logged elapsed_ms is the measurement of how early that list can arrive.
-    playlists = await scan_playlists(device_path)
     run = await _run_info(device_path, min_title_length_seconds, max_seconds=timeout_seconds, idle_seconds=idle_seconds)
 
     failure = _failure_of(run)
@@ -455,8 +470,7 @@ async def scan_disc(
         disc_type=disc_type,
         volume_label=volume_label,
         titles=titles,
-        fingerprints=_fingerprints(probe),
+        fingerprints=disc_fingerprints(probe),
         bd_meta=probe.bd_meta,
         min_title_length_seconds=min_title_length_seconds,
-        playlists=playlists,
     )
