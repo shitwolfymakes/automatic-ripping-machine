@@ -6,7 +6,7 @@ from __future__ import annotations
 import pytest
 
 from arm_backend.track_selection import preset_ticks, select_tracks, select_tracks_for_review
-from arm_common import DiscType, IdentificationMode, MediaType, OutputMode, RipPreset, TrackSelection
+from arm_common import DiscType, MediaType, OutputMode, RipPreset, TrackSelection
 from arm_common.schemas import ScanResult, ScanTitle
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
 
@@ -20,7 +20,6 @@ def _preset(rule: TrackSelection, **filters: object) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=False,
         track_selection=rule,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
         track_filters_json=dict(filters) or None,
     )
