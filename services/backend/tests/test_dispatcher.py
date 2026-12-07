@@ -1,11 +1,14 @@
 """Dispatcher routing rules — uses respx to mock all three providers."""
 
+import re
+from datetime import date
+
 import httpx
 import pytest
 import respx
 
 from arm_backend.metadata.dispatcher import MetadataDispatcher
-from arm_backend.metadata.volume_label import normalize_volume_label
+from arm_backend.metadata.volume_label import normalize_volume_label, release_year_pattern
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
 
@@ -31,6 +34,91 @@ def test_normalize_no_year():
     title, year = normalize_volume_label("DVD_VIDEO")
     assert title == "DVD VIDEO"
     assert year is None
+
+
+@pytest.mark.parametrize(
+    ("label", "expected"),
+    [
+        # Issue #466: a number that is part of the title is not its year.
+        ("BLADE_RUNNER_2049", ("BLADE RUNNER 2049", None)),
+        ("1917", ("1917", None)),
+        ("2001_A_SPACE_ODYSSEY", ("2001 A SPACE ODYSSEY", None)),
+        ("THE_MATRIX_1999", ("THE MATRIX", 1999)),
+        # A title number followed by a real release year.
+        ("2001_A_SPACE_ODYSSEY_1968", ("2001 A SPACE ODYSSEY", 1968)),
+        ("1917_2019", ("1917", 2019)),
+        ("THE_MATRIX_(1999)", ("THE MATRIX", 1999)),
+        ("THE MATRIX (1999)", ("THE MATRIX", 1999)),
+        ("THE-MATRIX-1999", ("THE-MATRIX", 1999)),
+        # A year followed only by edition markers is still the year; the markers go with it.
+        ("HEAT_1995_WS", ("HEAT", 1995)),
+        ("HEAT_1995_16X9", ("HEAT", 1995)),
+        ("HEAT_1995_4K", ("HEAT", 1995)),
+        ("HEAT_1995_UHD", ("HEAT", 1995)),
+        ("MOVIE_1999_SKU123", ("MOVIE", 1999)),
+        ("BATMAN_1989_REMASTERED", ("BATMAN", 1989)),
+        # A year before season / disc markers (as label_parser reads them) is still
+        # the year, and the label stays whole so the discs of one set tell apart.
+        ("THE_MATRIX_1999_DISC_2", ("THE MATRIX 1999 DISC 2", 1999)),
+        ("ALIENS_1986_SE_D2", ("ALIENS 1986 SE D2", 1986)),
+        ("THE_OFFICE_2005_S1_D1", ("THE OFFICE 2005 S1 D1", 2005)),
+        ("THE_OFFICE_2005_S1_D2", ("THE OFFICE 2005 S1 D2", 2005)),
+        ("LOST_2004_S2D3", ("LOST 2004 S2D3", 2004)),
+        ("WONDER_WOMAN_1984_D1", ("WONDER WOMAN 1984 D1", 1984)),
+        ("SPACE_1999_S1_D1", ("SPACE 1999 S1 D1", 1999)),
+        ("SHERLOCK_2010_S1D1", ("SHERLOCK 2010 S1D1", 2010)),
+        ("MOVIE_(2001)_DISC1", ("MOVIE (2001) DISC1", 2001)),
+        ("THE_THING_1982_DISC_1_OF_2", ("THE THING 1982 DISC 1 OF 2", 1982)),
+        ("HEAT_1995_D_1", ("HEAT 1995 D 1", 1995)),
+        ("HEAT_1995_SEASON_1_DISC_2", ("HEAT 1995 SEASON 1 DISC 2", 1995)),
+        ("SHOW_2010_S01", ("SHOW 2010 S01", 2010)),
+        # Aspect and SKU tokens are ignored around the markers, as parse_label ignores them.
+        ("COLUMBO_1971_S1_D1_16X9", ("COLUMBO 1971 S1 D1 16X9", 1971)),
+        ("MOVIE_1999_SKU123_D1", ("MOVIE 1999 SKU123 D1", 1999)),
+        # A year followed by anything else is ambiguous: left in the title.
+        ("HOUSE_1986_1", ("HOUSE 1986 1", None)),
+        # A whole-label year with punctuation is the title, not a suffix.
+        ("(1999)", ("(1999)", None)),
+        ("-1999", ("-1999", None)),
+        # Glued to a word, or a longer digit run: not a year token.
+        ("MATRIX1999", ("MATRIX1999", None)),
+        ("MOVIE_12345", ("MOVIE 12345", None)),
+        # Non-year trailing numbers stay in the title.
+        ("MOVIE_5000", ("MOVIE 5000", None)),
+        ("MOVIE_DISC_2", ("MOVIE DISC 2", None)),
+        # Markers without a year stay in the title, so discs of one set still tell apart.
+        ("LOST_S2D3", ("LOST S2D3", None)),
+        ("STAR_WARS_R2_D2", ("STAR WARS R2 D2", None)),
+        ("SERIES_VOL_3", ("SERIES VOL 3", None)),
+        ("SHOW_S01", ("SHOW S01", None)),
+        ("HEAT_4K", ("HEAT 4K", None)),
+        # Disc markers with no title or no year before them.
+        ("1999_D1", ("1999 D1", None)),
+        ("MOVIE_X_D1", ("MOVIE X D1", None)),
+    ],
+)
+def test_normalize_year_only_from_trailing_year_token(label, expected):
+    assert normalize_volume_label(label) == expected
+
+
+@pytest.mark.parametrize(
+    ("last_year", "inside", "outside"),
+    [
+        (2027, ["1900", "1999", "2000", "2019", "2020", "2027"], ["1899", "2028", "2049", "2100"]),
+        (2030, ["2029", "2030"], ["2031", "2039"]),
+        (2005, ["1999", "2000", "2005"], ["2006", "2010"]),
+    ],
+)
+def test_release_year_pattern_spans_1900_to_the_last_year(last_year, inside, outside):
+    pattern = re.compile(rf"^{release_year_pattern(last_year)}$")
+    assert all(pattern.match(y) for y in inside)
+    assert not any(pattern.match(y) for y in outside)
+
+
+def test_the_release_year_bound_is_next_year():
+    nxt = date.today().year + 1
+    assert normalize_volume_label(f"MOVIE_{nxt}") == ("MOVIE", nxt)
+    assert normalize_volume_label(f"MOVIE_{nxt + 1}") == (f"MOVIE {nxt + 1}", None)
 
 
 def test_normalize_strips_ntsc_token():

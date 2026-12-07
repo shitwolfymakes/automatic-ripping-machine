@@ -14,7 +14,7 @@ from arm_backend.metadata.musicbrainz import TOC_NOT_FOUND
 from arm_backend.metadata.source_selection import fingerprint_sources, online_source_ids, sources_for
 from arm_backend.metadata.sources import Kind, OnlineSource, build_online_sources, capability
 from arm_backend.metadata.tmdb import TMDBClient
-from arm_backend.metadata.volume_label import normalize_volume_label
+from arm_backend.metadata.volume_label import RELEASE_YEAR, normalize_volume_label
 from arm_common import Config, DiscType
 from arm_common.schemas import ScanResult
 
@@ -25,9 +25,8 @@ PROVIDER_TIMEOUT_SECONDS = 8.0
 DISPATCH_TIMEOUT_SECONDS = 25.0
 
 # A release year at the end of a disc-hint title (`THE_OFFICE_2005_S1_D2` ->
-# "the office 2005"). Capped at 2029 so a title ending in a later number
-# (BLADE_RUNNER_2049) is never shortened.
-_HINT_YEAR_SUFFIX_RE = re.compile(r"\s*\(?(?:19\d{2}|20[0-2]\d)\)?$")
+# "the office 2005"), capped as RELEASE_YEAR is.
+_HINT_YEAR_SUFFIX_RE = re.compile(rf"\s*\(?{RELEASE_YEAR}\)?$")
 
 # One entry per source the dispatcher tried (or skipped) during an identify
 # call: why the automatic match missed, shown on the job's review card.
