@@ -148,7 +148,8 @@ class ScanResult(BaseModel):
     fingerprints: list[DiscFingerprintInput] = Field(default_factory=list)
     # Studio disc title + set position from the Blu-ray BDMT file, when present.
     bd_meta: BdDiscMeta | None = None
-    # The minimum title length (seconds) MakeMKV listed titles with; the rip
+    # The minimum title length (seconds) MakeMKV lists titles with (during
+    # the scan, or in a structure scan's background title read); the rip
     # never goes below it. None for a scan that did not use MakeMKV, or from
     # a ripper that predates the setting.
     min_title_length_seconds: int | None = None
@@ -168,6 +169,15 @@ class IdentifyRequest(BaseModel):
     # `maybe_auto_apply_session` can prefer it over the drive's persistent
     # default_session_id.
     pending_session_id: str | None = None
+
+
+class TitlesReport(BaseModel):
+    """POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
+    whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
+    the disc (then `titles` is empty); the job keeps its card and cannot start."""
+
+    titles: list[ScanTitle] = Field(default_factory=list)
+    failure: str | None = None
 
 
 class TrackUpdateRequest(BaseModel):

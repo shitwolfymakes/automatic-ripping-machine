@@ -1266,6 +1266,8 @@ async def _rip_optical_results(
         on_track_done=on_done,
         on_track_progress=None,
         min_length_seconds=min_length_seconds,
+        # A DVD or fallback Blu-ray: each numeric ref is its own MakeMKV title number.
+        title_numbers={t.source_ref: int(t.source_ref) for t in tracks},
     )
     return results
 
