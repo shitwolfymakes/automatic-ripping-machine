@@ -43,18 +43,18 @@ def test_series_to_result_maps_ids_year_and_poster():
     assert (result.title, result.year, result.kind) == ("Lost", 2004, "tv")
     assert result.external_ids.tvdb == "73739"
     assert result.external_ids.imdb == "tt0411008"
-    assert "imdb_id" not in result.payload  # ARM-derived, not part of the raw entry
+    assert "imdb_id" not in result.raw  # ARM-derived, not part of the raw entry
     assert result.poster_url is not None and result.poster_url.startswith("https://artworks.thetvdb.com/")
-    assert "poster_url" not in result.payload
+    assert "poster_url" not in result.raw
     assert series_to_result({"tvdb_id": "1"}) is None  # no name
     # The remoteid shape nests the series under "series" with "id" and "image".
     nested = series_to_result({"id": 73739, "name": "Lost", "year": "2004", "image": "https://x/y.jpg"})
     assert (
         nested is not None
         and nested.external_ids.tvdb == "73739"
-        and "tvdb_id" not in nested.payload
+        and "tvdb_id" not in nested.raw
         and nested.poster_url == "https://x/y.jpg"
-        and "poster_url" not in nested.payload
+        and "poster_url" not in nested.raw
     )
 
 
@@ -62,7 +62,7 @@ def test_series_to_result_maps_ids_year_and_poster():
 def test_series_to_result_skips_tvdb_id_when_absent_or_empty(entry):
     result = series_to_result(entry)
     assert result is not None
-    assert result.external_ids.tvdb is None and "tvdb_id" not in result.payload
+    assert result.external_ids.tvdb is None and "tvdb_id" not in result.raw
 
 
 def test_series_to_result_takes_imdb_id_from_first_imdb_match():
@@ -88,7 +88,7 @@ def test_series_to_result_without_a_usable_imdb_remote_id_has_no_imdb_id():
         }
     )
     assert result is not None
-    assert result.external_ids.imdb is None and "imdb_id" not in result.payload
+    assert result.external_ids.imdb is None and "imdb_id" not in result.raw
 
 
 @pytest.mark.parametrize(
@@ -213,7 +213,7 @@ async def test_lookup_by_imdb_id_uses_remoteid(http_client):
     )
     result = await _client(http_client, "key").lookup_by_imdb_id("tt0411008")
     assert result.external_ids == ExternalIds(tvdb="73739", imdb="tt0411008")
-    assert "tvdb_id" not in result.payload and "imdb_id" not in result.payload
+    assert "tvdb_id" not in result.raw and "imdb_id" not in result.raw
 
 
 @respx.mock
@@ -276,9 +276,9 @@ async def test_series_details_reads_extended_with_translations(http_client):
     assert "short" not in route.calls.last.request.url.params
     assert (result.title, result.year) == ("Kolchak: The Night Stalker", 1974)
     assert result.external_ids == ExternalIds(tvdb="77170", imdb="tt0071003")
-    assert "imdb_id" not in result.payload
+    assert "imdb_id" not in result.raw
     assert result.poster_url is not None and result.poster_url.startswith("https://artworks.thetvdb.com/")
-    assert "poster_url" not in result.payload
+    assert "poster_url" not in result.raw
 
 
 @respx.mock
@@ -290,7 +290,7 @@ async def test_series_details_without_imdb_remote_id_skips_it(http_client):
         )
     )
     result = await _client(http_client, "k").series_details("2")
-    assert result.external_ids.imdb is None and "imdb_id" not in result.payload
+    assert result.external_ids.imdb is None and "imdb_id" not in result.raw
 
 
 @respx.mock
@@ -443,3 +443,8 @@ def test_series_to_result_overview():
     base = {"name": "S", "tvdb_id": "1"}
     assert series_to_result({**base, "overview": "About."}).overview == "About."
     assert series_to_result({**base, "overview": "N/A"}).overview is None
+
+
+def test_series_to_result_provider_ref_is_the_raw_id():
+    r = series_to_result({"name": "Show", "id": "series-81189", "tvdb_id": "81189"})
+    assert r is not None and r.provider_ref == "series-81189"

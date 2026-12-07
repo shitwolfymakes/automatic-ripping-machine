@@ -782,7 +782,7 @@ async def test_call_stamps_the_source_id_as_provider() -> None:
     dispatcher = make_dispatcher(httpx.AsyncClient())
 
     async def _hit() -> MetadataResult:
-        return MetadataResult(title="X", year=None, kind="movie", payload={}, provider="spoofed")
+        return MetadataResult(title="X", year=None, kind="movie", raw={}, provider="spoofed")
 
     for sid in ("tmdb", "omdb", "arm_server", "musicbrainz"):
         result = await dispatcher._call(sid, _hit())
@@ -811,13 +811,13 @@ async def test_identify_prefer_tv_searches_tv_first_for_every_candidate(monkeypa
 
         async def search_movie(self, title, year):
             calls.append(f"movie:{title}")
-            return MetadataResult(title="Kolchak: The Night Stalker Collection", year=None, kind="movie", payload={})
+            return MetadataResult(title="Kolchak: The Night Stalker Collection", year=None, kind="movie", raw={})
 
         async def search_tv(self, title):
             calls.append(f"tv:{title}")
             if title == "kolchak the night stalker":
                 return None  # the hint misses on TV; the label candidate must still try TV first
-            return MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", payload={"id": 5084})
+            return MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", raw={"id": 5084})
 
         async def get_external_id_map(self, tmdb_id, kind):
             return {}
@@ -939,7 +939,7 @@ async def test_identify_enriches_the_tmdb_tv_hit_with_imdb_and_tvdb():
         )
     assert hit is not None and hit.provider == "tmdb"
     assert (hit.external_ids.imdb, hit.external_ids.tvdb) == ("tt0071003", "77170")
-    assert "imdb_id" not in hit.payload and "tvdb_id" not in hit.payload
+    assert "imdb_id" not in hit.raw and "tvdb_id" not in hit.raw
 
 
 @respx.mock
@@ -986,17 +986,17 @@ async def test_fill_external_ids_skips_non_tmdb_keyless_and_idless_hits():
             kind="movie",
             title="X",
             year=1999,
-            payload={"imdbID": "tt1"},
+            raw={"imdbID": "tt1"},
             external_ids=ExternalIds(imdb="tt1"),
         )
         assert await d.fill_external_ids(None, _config()) is None
         assert await d.fill_external_ids(omdb, _config()) is omdb
         tmdb_hit = MetadataResult(
-            provider="tmdb", kind="movie", title="X", year=1999, payload={"id": 1}, external_ids=ExternalIds(tmdb="1")
+            provider="tmdb", kind="movie", title="X", year=1999, raw={"id": 1}, external_ids=ExternalIds(tmdb="1")
         )
         assert await d.fill_external_ids(tmdb_hit, _config(tmdb_api_key=None)) is tmdb_hit
         assert tmdb_hit.external_ids.imdb is None
-        idless = MetadataResult(provider="tmdb", kind="movie", title="X", year=1999, payload={})
+        idless = MetadataResult(provider="tmdb", kind="movie", title="X", year=1999, raw={})
         assert await d.fill_external_ids(idless, _config()) is idless
         assert idless.external_ids == ExternalIds()
 
@@ -1018,7 +1018,7 @@ async def test_fill_external_ids_timeout_keeps_the_hit(monkeypatch):
     monkeypatch.setattr(dispatcher_mod, "PROVIDER_TIMEOUT_SECONDS", 0.01)
     async with httpx.AsyncClient() as client:
         hit = MetadataResult(
-            provider="tmdb", kind="tv", title="X", year=1999, payload={"id": 1}, external_ids=ExternalIds(tmdb="1")
+            provider="tmdb", kind="tv", title="X", year=1999, raw={"id": 1}, external_ids=ExternalIds(tmdb="1")
         )
         assert await make_dispatcher(client).fill_external_ids(hit, _config()) is hit
     assert hit.external_ids == ExternalIds(tmdb="1")
@@ -1198,7 +1198,7 @@ async def test_fill_external_ids_adds_the_tmdb_id_to_a_tvmaze_hit():
                 title="Lost",
                 year=2004,
                 kind="tv",
-                payload={"id": 4607},
+                raw={"id": 4607},
                 provider="tmdb",
                 external_ids=ExternalIds(tmdb="4607", tmdb_kind="tv"),
             )
@@ -1209,7 +1209,7 @@ async def test_fill_external_ids_adds_the_tmdb_id_to_a_tvmaze_hit():
             title="Lost",
             year=2004,
             kind="tv",
-            payload={"id": 1},
+            raw={"id": 1},
             provider="tvmaze",
             external_ids=ExternalIds(tvmaze="1", imdb="tt0411008"),
         )
@@ -1286,6 +1286,25 @@ async def test_enrichment_fills_only_the_missing_ids_on_a_tmdb_hit():
         )
 
 
+@respx.mock
+async def test_provider_id_follows_imdb_filled_by_enrichment():
+    respx.get("https://api.themoviedb.org/3/tv/5084/external_ids").mock(
+        return_value=httpx.Response(200, json={"imdb_id": "tt9"})
+    )
+    async with httpx.AsyncClient() as client:
+        hit = MetadataResult(
+            title="K",
+            year=1974,
+            kind="tv",
+            provider="tmdb",
+            external_ids=ExternalIds(tmdb="5084", tmdb_kind="tv"),
+            provider_ref="5084",
+        )
+        assert hit.provider_id == "5084"
+        out = await make_dispatcher(client).fill_external_ids(hit, _config())
+    assert out is not None and out.provider_id == "tt9"
+
+
 async def test_exact_imdb_identify_records_the_imdb_id_used():
     def _source(hit_ids: ExternalIds):
         class S:
@@ -1338,7 +1357,7 @@ async def test_fill_external_ids_ignores_a_kind_mismatch_and_failures():
 
         async def lookup_imdb(self, cfg, imdb_id):
             if self.mode == "mismatch":
-                return MetadataResult(title="Lost (film)", year=1990, kind="movie", payload={"id": 99}, provider="tmdb")
+                return MetadataResult(title="Lost (film)", year=1990, kind="movie", raw={"id": 99}, provider="tmdb")
             raise LookupError("down")
 
     tmdb = Tmdb()
@@ -1649,7 +1668,7 @@ async def test_fill_external_ids_runs_under_the_provider_deadline(monkeypatch):
 
     monkeypatch.setattr(dispatcher_mod, "TMDBClient", FakeTmdb)
     hit = MetadataResult(
-        title="Lost", year=2004, kind="tv", payload={"id": 7}, provider="tmdb", external_ids=ExternalIds(tmdb="7")
+        title="Lost", year=2004, kind="tv", raw={"id": 7}, provider="tmdb", external_ids=ExternalIds(tmdb="7")
     )
     out = await _dispatcher({}).fill_external_ids(hit, _config())
     assert out.external_ids.imdb == "tt1"

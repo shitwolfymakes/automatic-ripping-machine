@@ -85,11 +85,12 @@ def series_to_result(entry: Any) -> MetadataResult | None:
         title=name,
         year=year,
         kind="tv",
-        payload=payload,
+        raw=payload,
         external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id),
         poster_url=_poster_of(entry),
         overview=first_str(entry.get("overview")),
         facts=tvdb_facts(entry),
+        provider_ref=first_str(entry.get("id")),
     )
 
 

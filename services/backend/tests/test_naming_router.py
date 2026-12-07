@@ -398,7 +398,7 @@ def test_naming_preview_split_and_job_fields(signing_key: bytes) -> None:
             status=JobStatus.IDENTIFIED,
             title="Battlestar",
             year=2004,
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]

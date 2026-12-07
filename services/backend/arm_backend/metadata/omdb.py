@@ -88,11 +88,12 @@ class OMDBClient:
             title=title_val,
             year=year_val,
             kind=kind,
-            payload=body,
+            raw=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
             overview=first_str(body.get("Plot")),
             facts=omdb_facts(body, kind),
+            provider_ref=first_str(body.get("imdbID")),
         )
 
     async def search_candidates(
@@ -121,10 +122,11 @@ class OMDBClient:
                     title=title_val,
                     year=year_val,
                     kind=kind,
-                    payload=item,
+                    raw=item,
                     external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
                     poster_url=_poster_url(item.get("Poster")),
                     facts=omdb_facts(item, kind),
+                    provider_ref=first_str(item.get("imdbID")),
                 )
             )
         return out
@@ -144,9 +146,10 @@ class OMDBClient:
             title=title_val,
             year=year_val,
             kind=kind,
-            payload=body,
+            raw=body,
             external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
             poster_url=_poster_url(body.get("Poster")),
             overview=first_str(body.get("Plot")),
             facts=omdb_facts(body, kind),
+            provider_ref=first_str(body.get("imdbID")),
         )

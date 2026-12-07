@@ -31,10 +31,8 @@ def apply_identity_result(job: Job, result: MetadataResult, *, now: datetime) ->
     job.metadata_json = metadata_with_identity(job.metadata_json, result, identified_at=now)
     # A MusicBrainz medium position is this disc's number; the {disc}
     # naming token reads the column.
-    if result.kind == "music" and job.disc_number is None:
-        raw_disc = (result.payload or {}).get("disc")
-        if isinstance(raw_disc, int) and not isinstance(raw_disc, bool):
-            job.disc_number = raw_disc
+    if result.kind == "music" and job.disc_number is None and result.disc_number is not None:
+        job.disc_number = result.disc_number
 
 
 def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResult, *, now: datetime) -> dict[str, Any]:
@@ -45,7 +43,6 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
     the `identity` section. The caller may still take the hit's kind into
     `job.media_type` — that is the routing key, not an identity claim (see the
     identify route's auto-apply-off branch)."""
-    payload = result.payload or {}
     suggestion = IdentitySuggestion(
         provider=result.provider or "unknown",
         title=result.title,
@@ -54,7 +51,10 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
         poster_url=result.poster_url,
         external_ids=result.external_ids,
         overview=result.overview,
-        payload=dict(payload),
+        music=result.music,
+        disc_number=result.disc_number,
+        payload=dict(result.raw),
+        toc_candidates=result.toc_candidates,
         suggested_at=now,
     )
     md = with_flags(metadata_json, unidentified=True)
@@ -68,9 +68,12 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         title=suggestion.title,
         year=suggestion.year,
         kind=suggestion.kind,
-        payload=dict(suggestion.payload),
+        raw=dict(suggestion.payload),
         provider=suggestion.provider,
         external_ids=suggestion.external_ids,
         poster_url=suggestion.poster_url,
         overview=suggestion.overview,
+        music=suggestion.music,
+        disc_number=suggestion.disc_number,
+        toc_candidates=suggestion.toc_candidates,
     )

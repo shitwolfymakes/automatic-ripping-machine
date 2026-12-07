@@ -6,10 +6,11 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, first_str, object_body
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, MusicRelease, first_str, object_body
 from arm_backend.metadata.poster import COVERART_RELEASE_FRONT_URL_TEMPLATE
 from arm_backend.metadata.years import year_from
-from arm_common.schemas import ExternalIds
+from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta
+from arm_common.schemas.job_metadata import TocCandidate
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
@@ -133,7 +134,7 @@ class MusicBrainzClient:
         # MusicBrainz's order among equal fits.
         lengths = _toc_track_lengths(toc)
         if lengths is not None:
-            releases = sorted(releases, key=lambda r: _best_toc_distance(r.get("media") or [], lengths))
+            releases = sorted(releases, key=lambda r: _best_toc_distance(_media_of(r), lengths))
         return self._project_disc(releases, None, toc)
 
     def _project_disc(self, releases: list[dict[str, Any]], disc_id: str | None, toc: str | None) -> MetadataResult:
@@ -143,58 +144,53 @@ class MusicBrainzClient:
         if not title_val:
             raise LookupError("musicbrainz top release missing title")
 
-        # Parse fields the path-template tokens look for at the top level of
-        # job.metadata_json. The raw release dict is spread in alongside so
-        # downstream debugging has the full payload.
+        # The payload stays the raw release dict; the typed fields carry what callers read.
         artist = _join_artist_credit(top.get("artist-credit") or [])
         if disc_id is not None:
-            medium, disc_number = _pick_medium_for_disc(top.get("media") or [], disc_id)
+            medium, media_index = _pick_medium_for_disc(_media_of(top), disc_id)
         else:
-            medium, disc_number = _pick_medium_for_toc(top.get("media") or [], toc)
-        tracks = _extract_tracks(medium, disc_number)
+            medium, media_index = _pick_medium_for_toc(_media_of(top), toc)
+        # The matched medium's position IS this disc's number, so the {disc}
+        # naming token resolves for a job whose disc_number is unset. Its
+        # tracks carry the same number (the media index only without one).
+        medium_disc = _medium_position(medium) if medium is not None else None
+        tracks = _extract_tracks(medium, medium_disc or media_index)
 
-        payload: dict[str, Any] = {
-            "artist": artist,
-            "album": title_val,
-            "tracks": tracks,
-            **top,
-        }
-        # The matched medium's position IS this disc's number — plumb it so
-        # the {disc} naming token resolves at apply time (transcode_apply
-        # reads job.disc_number and falls back to metadata_json["disc"]; without
-        # this fallback the token validates at save yet fails every real music
-        # apply of a job whose disc_number is unset).
-        if medium is not None and medium.get("position"):
-            payload["disc"] = medium["position"]
+        payload: dict[str, Any] = dict(top)
 
-        if toc is not None:
-            if len(releases) > 1:
-                payload["toc_candidates"] = [
-                    {
-                        "id": r.get("id"),
-                        "title": r.get("title"),
-                        "date": r.get("date"),
-                        "artist": _join_artist_credit(r.get("artist-credit") or []),
-                    }
-                    for r in releases[:_TOC_CANDIDATES]
-                ]
+        toc_candidates: list[TocCandidate] = []
+        if toc is not None and len(releases) > 1:
+            toc_candidates = [
+                TocCandidate(
+                    id=_str_or_none(r.get("id")),
+                    title=_str_or_none(r.get("title")),
+                    date=_str_or_none(r.get("date")),
+                    artist=_join_artist_credit(r.get("artist-credit") or []),
+                )
+                for r in releases[:_TOC_CANDIDATES]
+            ]
 
         match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
         return MetadataResult(
             title=title_val,
             year=year_val,
             kind="music",
-            payload=payload,
+            raw=payload,
             match=match,
             external_ids=ExternalIds(musicbrainz_release=first_str(top.get("id"))),
             poster_url=_cover_art_url(top),
+            provider_ref=first_str(top.get("id")),
+            release=_music_release(top, track_count=None, disc_count=None, catalog_number=None),
+            music=_music_of(artist, title_val, tracks),
+            disc_number=medium_disc,
+            toc_candidates=toc_candidates,
         )
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.
 
-        Mirrors lookup_disc_id's projection (artist/album/tracks spread over the
-        raw release dict) but keyed on a known release MBID instead of a disc-id
+        Mirrors lookup_disc_id (typed `music` section, raw release as the
+        payload) but keyed on a known release MBID instead of a disc-id
         lookup. A 404 (unknown MBID) surfaces as the not-found LookupError.
         """
         body = await self._get(
@@ -209,32 +205,24 @@ class MusicBrainzClient:
             raise LookupError("musicbrainz release missing title")
         year_val = year_from(body.get("date") or "")
         artist = _join_artist_credit(body.get("artist-credit") or [])
-        media = body.get("media") or []
-        tracks: list[dict[str, Any]] = []
+        media = _media_of(body)
+        tracks: list[MusicTrackMeta] = []
         for i, medium in enumerate(media):
-            tracks.extend(_extract_tracks(medium, i + 1))
-        label_info = body.get("label-info") or []
+            tracks.extend(_extract_tracks(medium, _medium_position(medium) or i + 1))
+        label_info = body.get("label-info")
         catalog_number = None
-        if label_info and isinstance(label_info[0], dict):
+        if isinstance(label_info, list) and label_info and isinstance(label_info[0], dict):
             catalog_number = label_info[0].get("catalog-number")
-        fmt = _first_medium_format(media)
-        payload: dict[str, Any] = {
-            "artist": artist,
-            "album": title_val,
-            "tracks": tracks,
-            "catalog_number": catalog_number,
-            "format": fmt,
-            "disc_count": len(media),
-            "track_count": len(tracks),
-            **body,
-        }
         return MetadataResult(
             title=title_val,
             year=year_val,
             kind="music",
-            payload=payload,
+            raw=dict(body),
             external_ids=ExternalIds(musicbrainz_release=first_str(body.get("id"))),
             poster_url=_cover_art_url(body),
+            provider_ref=first_str(body.get("id")),
+            release=_music_release(body, track_count=len(tracks), disc_count=len(media), catalog_number=catalog_number),
+            music=_music_of(artist, title_val, tracks),
         )
 
     async def search_releases(
@@ -274,9 +262,49 @@ class MusicBrainzClient:
         return results
 
 
-def _first_medium_format(media: list[Any]) -> Any:
-    """The first medium's `format` (e.g. "CD"), or None without a dict medium."""
-    return media[0].get("format") if media and isinstance(media[0], dict) else None
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _media_of(release: dict[str, Any]) -> list[dict[str, Any]]:
+    """The release's media: [] unless `media` is a list; non-dict entries skipped."""
+    media = release.get("media")
+    return [m for m in media if isinstance(m, dict)] if isinstance(media, list) else []
+
+
+def _medium_position(medium: dict[str, Any]) -> int | None:
+    """The medium's own 1-based `position`, or None unless it is a positive int."""
+    position = _int_or_none(medium.get("position"))
+    return position if position is not None and position > 0 else None
+
+
+def _first_medium_format(media: Any) -> str | None:
+    """The first medium's `format` (e.g. "CD"), or None without a dict medium or a str format."""
+    if isinstance(media, list) and media and isinstance(media[0], dict):
+        return _str_or_none(media[0].get("format"))
+    return None
+
+
+def _music_release(release: dict[str, Any], *, track_count: Any, disc_count: Any, catalog_number: Any) -> MusicRelease:
+    """The typed release facts of a MusicBrainz release dict. A value of the
+    wrong type (a dict `status`, a string count) becomes None, never an error.
+    Callers pass the raw provider values for `track_count`, `disc_count` and
+    `catalog_number`; each is type-checked here."""
+    group = release.get("release-group")
+    return MusicRelease(
+        release_type=_str_or_none(group.get("primary-type")) if isinstance(group, dict) else None,
+        format=_first_medium_format(release.get("media")),
+        country=_str_or_none(release.get("country")),
+        status=_str_or_none(release.get("status")),
+        track_count=_int_or_none(track_count),
+        disc_count=_int_or_none(disc_count),
+        catalog_number=_str_or_none(catalog_number),
+        barcode=_str_or_none(release.get("barcode")),
+    )
 
 
 def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
@@ -286,16 +314,16 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
         return None
     year = year_from(rel.get("date") or "")
     artist_name = _join_artist_credit(rel.get("artist-credit") or [])
-    media = rel.get("media") or []
-    fmt = _first_medium_format(media)
-    payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
     return MetadataResult(
         title=title,
         year=year,
         kind="music",
-        payload=payload,
+        raw=dict(rel),
         external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
         poster_url=_cover_art_url(rel),
+        provider_ref=first_str(rel.get("id")),
+        release=_music_release(rel, track_count=rel.get("track-count"), disc_count=None, catalog_number=None),
+        music=_music_of(artist_name, title, []),
     )
 
 
@@ -324,7 +352,7 @@ def _join_artist_credit(credit: list[dict[str, Any]]) -> str:
 
 
 def _pick_medium_for_disc(media: list[dict[str, Any]], disc_id: str) -> tuple[dict[str, Any] | None, int]:
-    """Return (medium, 1-based disc_number) for the medium whose discs[].id matches
+    """Return (medium, 1-based media index) for the medium whose discs[].id matches
     disc_id; fall back to (media[0], 1). (None, 1) when media is empty."""
     for i, medium in enumerate(media):
         for disc in medium.get("discs") or []:
@@ -407,24 +435,35 @@ def _pick_medium_for_toc(media: list[dict[str, Any]], toc: str | None) -> tuple[
     return None, 1
 
 
-def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[dict[str, Any]]:
-    """Build `metadata_json["tracks"]` entries for one medium (disc). Each entry
-    is {title, position?, length_ms, disc_number}. `length` from MB is already ms."""
+def _music_of(artist: str, album: Any, tracks: list[MusicTrackMeta]) -> MusicMeta:
+    """The typed music section; an empty artist credit is no artist, and a
+    non-string album is dropped rather than failing validation."""
+    return MusicMeta(
+        artist=artist or None,
+        album=album if isinstance(album, str) else None,
+        tracks=tracks,
+    )
+
+
+def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[MusicTrackMeta]:
+    """One medium's (disc's) tracks. `length` from MB is already ms."""
     if medium is None:
         return []
-    out: list[dict[str, Any]] = []
+    out: list[MusicTrackMeta] = []
     for raw in medium.get("tracks") or []:
         title = raw.get("title")
         if not isinstance(title, str):
             continue
-        entry: dict[str, Any] = {"title": title}
         position = raw.get("position")
-        if isinstance(position, str) and position.isdigit():
-            entry["position"] = int(position)
-        elif isinstance(position, int):
-            entry["position"] = position
-        length = raw.get("length")
-        entry["length_ms"] = length if isinstance(length, int) else None
-        entry["disc_number"] = disc_number
-        out.append(entry)
+        # isdecimal, not isdigit: "²" is a digit int() rejects.
+        if isinstance(position, str) and position.isdecimal():
+            position = int(position)
+        out.append(
+            MusicTrackMeta(
+                title=title,
+                position=_int_or_none(position),
+                length_ms=_int_or_none(raw.get("length")),
+                disc_number=disc_number,
+            )
+        )
     return out

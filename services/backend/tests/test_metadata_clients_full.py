@@ -23,7 +23,7 @@ from arm_backend.external_http import (
 )
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.metadata.base import LookupNoMatch, MetadataResult
+from arm_backend.metadata.base import LookupNoMatch, MetadataResult, MusicRelease
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.omdb import OMDBClient, omdb_facts
 from arm_backend.metadata.tmdb import TMDBClient, tmdb_facts
@@ -417,7 +417,7 @@ async def test_arm_server_hit_movie_int_year_and_poster(http_client) -> None:  #
     assert result.year == 2008
     assert result.kind == "movie"
     assert result.poster_url == "http://img/x.jpg"
-    assert "Poster" not in result.payload  # raw: ARM adds no synthetic key
+    assert "Poster" not in result.raw  # raw: ARM adds no synthetic key
 
 
 @respx.mock
@@ -434,7 +434,7 @@ async def test_arm_server_hit_tv_string_year(http_client) -> None:  # type: igno
     result = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
     assert result.kind == "tv"
     assert result.year == 2002
-    assert "Poster" not in result.payload
+    assert "Poster" not in result.raw
 
 
 @respx.mock
@@ -529,21 +529,39 @@ def test_to_candidate_populates_music_facets() -> None:
         title="Greatest Hits",
         year=2025,
         kind="music",
-        payload={
-            "id": "rel-1",
-            "release-group": {"id": "grp-1", "primary-type": "Album"},
-            "format": "CD",
-            "country": "GB",
-            "status": "Official",
-            "track-count": 17,
-        },
+        raw={"id": "rel-1"},
+        provider_ref="rel-1",
+        release=MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=17),
     )
     c = _to_candidate(r)
+    assert c.provider_id == "rel-1"
     assert c.release_type == "Album"
     assert c.format == "CD"
     assert c.country == "GB"
     assert c.status == "Official"
     assert c.track_count == 17
+
+
+def test_candidate_release_fields_only_for_music() -> None:
+    from arm_backend.routers.metadata import _to_candidate
+
+    r = MetadataResult(
+        title="K",
+        year=1974,
+        kind="tv",
+        raw={
+            "id": 1,
+            "status": "Ended",
+            "format": "CD",
+            "country": "US",
+            "track_count": 3,
+            "release-group": {"primary-type": "Album"},
+        },
+        provider_ref="1",
+    )
+    c = _to_candidate(r)
+    assert (c.status, c.format, c.country, c.release_type, c.track_count) == (None,) * 5
+    assert c.provider_id == "1"
 
 
 # --- TMDb detail call in search ---------------------------------------------
@@ -576,11 +594,11 @@ async def test_tmdb_search_candidates_fetch_detail_with_latest_season_credits(ht
     assert detail.calls.last.request.url.params["append_to_response"] == "external_ids,credits"
     assert not external.called
     assert (r.external_ids.imdb, r.external_ids.tvdb) == ("tt0071003", "77170")
-    assert r.payload["number_of_episodes"] == 20
-    assert r.payload["credits"]["cast"][0]["name"] == "Darren McGavin"
+    assert r.raw["number_of_episodes"] == 20
+    assert r.raw["credits"]["cast"][0]["name"] == "Darren McGavin"
     # Raw means raw: the detail body stays as TMDb sent it.
-    assert r.payload["external_ids"] == {"imdb_id": "tt0071003", "tvdb_id": 77170}
-    assert "imdb_id" not in r.payload and "tvdb_id" not in r.payload
+    assert r.raw["external_ids"] == {"imdb_id": "tt0071003", "tvdb_id": 77170}
+    assert "imdb_id" not in r.raw and "tvdb_id" not in r.raw
 
 
 @respx.mock
@@ -602,7 +620,7 @@ async def test_tmdb_search_keeps_a_candidate_whose_detail_fails(http_client):
     )
     respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(500))
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("a")
-    assert r.external_ids.imdb is None and r.payload["overview"] == "Plot."
+    assert r.external_ids.imdb is None and r.raw["overview"] == "Plot."
 
 
 @respx.mock
@@ -618,7 +636,7 @@ async def test_tmdb_detail_result_raises_on_miss_and_maps_ids(http_client):
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).detail_result(5, "tv")
     assert (r.title, r.year, r.kind, r.external_ids.imdb, r.external_ids.tvdb) == ("K", 1974, "tv", "tt1", None)
-    assert r.payload["external_ids"] == {"imdb_id": "tt1"}
+    assert r.raw["external_ids"] == {"imdb_id": "tt1"}
     assert respx.calls.last.request.url.params["append_to_response"] == "external_ids,aggregate_credits"
 
 
@@ -732,7 +750,7 @@ async def test_tmdb_explicit_imdb_none_changes_no_value(http_client):
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
     assert r.external_ids.imdb is None
     assert (r.external_ids.tmdb, r.external_ids.tvdb, r.external_ids.tmdb_kind) == ("42", "7", "tv")
-    assert r.payload["name"] == "Show"
+    assert r.raw["name"] == "Show"
 
 
 @respx.mock
@@ -818,7 +836,7 @@ async def test_tmdb_poster_from_poster_path(http_client):
     )
     r = await TMDBClient("k", svc("tmdb", http_client)).search_movie("m")
     assert r.poster_url == "https://image.tmdb.org/t/p/w500/p.jpg"
-    assert r.payload["poster_path"] == "/p.jpg"
+    assert r.raw["poster_path"] == "/p.jpg"
 
 
 @respx.mock
@@ -868,7 +886,7 @@ async def test_omdb_poster_is_the_url_and_na_is_none(http_client):
     body = {"Response": "True", "Title": "M", "Year": "1999", "imdbID": "tt1"}
     respx.get(_OMDB).mock(return_value=httpx.Response(200, json={**body, "Poster": "http://x/y.jpg"}))
     r = await client.lookup_by_title("m")
-    assert r.poster_url == "http://x/y.jpg" and r.payload["Poster"] == "http://x/y.jpg"
+    assert r.poster_url == "http://x/y.jpg" and r.raw["Poster"] == "http://x/y.jpg"
     assert (await client.lookup_by_imdb_id("tt1")).poster_url == "http://x/y.jpg"
     respx.get(_OMDB).mock(return_value=httpx.Response(200, json={**body, "Poster": "N/A"}))
     assert (await client.lookup_by_title("m")).poster_url is None
@@ -902,8 +920,8 @@ async def test_arm_server_poster_from_poster_img(http_client):
         )
     )
     r = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
-    assert r.poster_url == "https://x/p.jpg" and "Poster" not in r.payload
-    assert r.payload["poster_img"] == "https://x/p.jpg"
+    assert r.poster_url == "https://x/p.jpg" and "Poster" not in r.raw
+    assert r.raw["poster_img"] == "https://x/p.jpg"
 
 
 @respx.mock
@@ -1022,7 +1040,7 @@ async def test_tmdb_facts_after_detail_merge(http_client):
     [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
     assert r.facts is not None
     assert r.facts.cast == ["A", "B", "C"] and r.facts.genres == ["Drama"] and r.facts.overview == "detail"
-    assert r.facts == tmdb_facts(r.payload, "tv")
+    assert r.facts == tmdb_facts(r.raw, "tv")
 
 
 @respx.mock
@@ -1039,7 +1057,7 @@ async def test_tmdb_detail_and_find_results_carry_facts(http_client):
     detail = await client.detail_result(42, "tv")
     assert detail.facts is not None and detail.facts.cast == ["A"]
     found = await client.find_by_imdb_id("tt1")
-    assert found.facts == tmdb_facts(found.payload, "movie")
+    assert found.facts == tmdb_facts(found.raw, "movie")
     assert found.facts is not None and found.facts.overview == "o"
 
 
@@ -1059,7 +1077,7 @@ async def test_omdb_facts_on_every_constructor(http_client):
     by_id = await client.lookup_by_imdb_id("tt1")
     assert by_title.facts == omdb_facts(body, "tv") and by_title.facts is not None
     assert (by_title.facts.end_year, by_title.facts.overview, by_title.facts.genres) == (1975, "P.", ["Drama"])
-    assert candidate.facts == omdb_facts(candidate.payload, "tv")
+    assert candidate.facts == omdb_facts(candidate.raw, "tv")
     assert candidate.facts is not None and candidate.facts.end_year == 1975
     assert by_id.facts == omdb_facts(body, "tv")
 
@@ -1088,3 +1106,48 @@ def test_tvdb_series_to_result_facts_equal_tvdb_facts_of_the_entry():
     entry = {"name": "S", "tvdb_id": "9", "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}]}
     result = series_to_result(entry)
     assert result is not None and result.facts == tvdb_facts(entry) and result.facts.cast == ["A"]
+
+
+@respx.mock
+async def test_tmdb_provider_ref_after_detail_merge(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 5084, "name": "K"}]})
+    )
+    respx.get(f"{_TMDB}/tv/5084").mock(
+        return_value=httpx.Response(200, json={"id": 6000, "name": "K", "external_ids": {"imdb_id": "tt7"}})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("k")
+    assert (r.provider_ref, r.external_ids.tmdb, r.provider_id) == ("6000", "6000", "tt7")
+
+
+@respx.mock
+async def test_tmdb_provider_id_is_imdb_first_after_detail_merge(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 1, "name": "A"}, {"id": 42, "name": "B"}]})
+    )
+    respx.get(f"{_TMDB}/tv/1").mock(
+        return_value=httpx.Response(200, json={"id": 1, "external_ids": {"imdb_id": "tt1"}})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "external_ids": {"imdb_id": None}})
+    )
+    with_imdb, without_imdb = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("x")
+    assert with_imdb.provider_id == "tt1" and without_imdb.provider_id == "42"
+
+
+@respx.mock
+async def test_arm_server_and_omdb_provider_ref(http_client) -> None:  # type: ignore[no-untyped-def]
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(
+            200, json={"success": True, "results": {"0": {"title": "Iron Man", "year": 2008, "id": 77}}}
+        )
+    )
+    arm = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert arm.provider_ref == "77" and arm.provider_id == "77"
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200, json={"Response": "True", "Search": [{"Title": "T", "Year": "1999", "imdbID": "tt5"}]}
+        )
+    )
+    [hit] = await OMDBClient("k", svc("omdb", http_client)).search_candidates("T")
+    assert hit.provider_ref == "tt5" and hit.provider_id == "tt5"

@@ -11,7 +11,7 @@ from sqlmodel import col, select
 from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
 from arm_backend.metadata import MetadataDispatcher
-from arm_backend.metadata.base import MetadataResult, first_str
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
@@ -505,11 +505,7 @@ class IdentifyFlow:
         # A CD matched only by track layout where several releases fit is a
         # guess between pressings: hold it for the operator whatever the
         # music auto-apply switch says.
-        return (
-            result is not None
-            and result.provider == ExternalService.MUSICBRAINZ
-            and len(result.payload.get("toc_candidates") or []) > 1
-        )
+        return result is not None and result.provider == ExternalService.MUSICBRAINZ and len(result.toc_candidates) > 1
 
     async def _apply_hit(self, job: Job, cfg: Config, scan: ScanResult, result: MetadataResult) -> None:
         apply_identity_result(job, result, now=datetime.now(timezone.utc))
@@ -524,7 +520,7 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
         job_events.log_identified(
-            job, result.provider or "unknown", self._hit_method(result), first_str((result.payload or {}).get("artist"))
+            job, result.provider or "unknown", self._hit_method(result), result.music.artist if result.music else None
         )
 
     async def _hold_hit(

@@ -82,9 +82,10 @@ class ArmServerClient:
             title=title_val,
             year=year_val,
             kind=_kind_of(top),
-            payload=top,
+            raw=top,
             external_ids=ExternalIds(imdb=first_str(top.get("imdb_id"))),
             poster_url=_poster_url(top.get("poster_img")),
+            provider_ref=first_str(top.get("id")),
         )
 
     async def _fetch_envelope(self, crc64: str) -> dict[str, Any]:

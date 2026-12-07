@@ -60,6 +60,7 @@ class _TypedFields(NamedTuple):
     poster_url: str | None
     overview: str | None
     facts: IdentityFacts
+    provider_ref: str | None
 
 
 class TMDBClient:
@@ -102,19 +103,20 @@ class TMDBClient:
             title=title_val,
             year=year_val,
             kind=kind,
-            payload=top,
+            raw=top,
             external_ids=typed.external_ids,
             poster_url=typed.poster_url,
             overview=typed.overview,
             facts=typed.facts,
+            provider_ref=typed.provider_ref,
         )
 
     @staticmethod
     def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> _TypedFields:
         """The typed fields of a TMDb record: its ids (its own id, whether that
         names a movie or a show, plus the IMDb and TVDB ids of its `external_ids`
-        body), its poster URL, its overview and its facts. Called after every step that replaces the
-        payload's inputs to them."""
+        body), its poster URL, its overview, its facts and `provider_ref`. Called
+        after every step that replaces the payload's inputs to them."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
         tmdb = first_str(payload.get("id"))
         external_ids = ExternalIds(
@@ -128,6 +130,7 @@ class TMDBClient:
             _poster_url(payload.get("poster_path")),
             first_str(payload.get("overview")),
             tmdb_facts(payload, kind),
+            tmdb,
         )
 
     async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
@@ -171,9 +174,9 @@ class TMDBClient:
         # The details endpoint fetches the full set. A failed call keeps the
         # search row with None ids; gather(return_exceptions=True) keeps one
         # failure from failing the batch.
-        enrichable = [r for r in out if r.payload.get("id") is not None]
+        enrichable = [r for r in out if r.raw.get("id") is not None]
         details = await asyncio.gather(
-            *(self.fetch_detail(r.payload["id"], kind, all_seasons=False) for r in enrichable),
+            *(self.fetch_detail(r.raw["id"], kind, all_seasons=False) for r in enrichable),
             return_exceptions=True,
         )
         resolved = {id(r): d for r, d in zip(enrichable, details) if isinstance(d, dict)}
@@ -208,12 +211,13 @@ class TMDBClient:
 
     @staticmethod
     def _merge_detail(result: MetadataResult, detail: dict[str, Any], kind: Literal["movie", "tv"]) -> None:
-        result.payload.update(detail)
-        typed = TMDBClient._typed_fields(result.payload, kind, detail.get("external_ids"))
+        result.raw.update(detail)
+        typed = TMDBClient._typed_fields(result.raw, kind, detail.get("external_ids"))
         result.external_ids = typed.external_ids
         result.poster_url = typed.poster_url
         result.overview = typed.overview
         result.facts = typed.facts
+        result.provider_ref = typed.provider_ref
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""

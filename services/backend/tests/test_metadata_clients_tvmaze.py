@@ -35,9 +35,9 @@ def test_show_to_result_maps_ids_year_and_poster():
     assert result is not None
     assert (result.title, result.year, result.kind) == ("Lost", 2004, "tv")
     assert result.external_ids == ExternalIds(tvmaze="4607", imdb="tt0411008", tvdb="73739")
-    assert not {"tvmaze_id", "imdb_id", "tvdb_id"} & result.payload.keys()  # raw: only what TVmaze sent
+    assert not {"tvmaze_id", "imdb_id", "tvdb_id"} & result.raw.keys()  # raw: only what TVmaze sent
     assert result.poster_url is not None and result.poster_url.startswith("https://static.tvmaze.com/")
-    assert "poster_url" not in result.payload
+    assert "poster_url" not in result.raw
 
 
 def test_show_to_result_tolerates_missing_fields():
@@ -153,7 +153,7 @@ async def test_show_details_embeds_cast_and_episodes(http_client):
     result = await TVMazeClient(svc("tvmaze", http_client)).show_details("4607")
     assert route.calls.last.request.url.params.get_list("embed[]") == ["cast", "episodes"]
     assert result.external_ids.tvmaze == "4607"
-    assert result.payload["_embedded"]["cast"][0]["person"]["name"] == "Matthew Fox"
+    assert result.raw["_embedded"]["cast"][0]["person"]["name"] == "Matthew Fox"
 
 
 @respx.mock
@@ -205,10 +205,17 @@ def test_tvmaze_overview_strips_summary_html():
     """Review Focus 5, #883: the summary's tags and entities are gone."""
     r = show_to_result({"id": 1, "name": "S", "summary": "<p>A <b>show</b> &amp; more</p>"})
     assert r is not None and r.overview == "A show & more"
-    assert r.payload["summary"] == "<p>A <b>show</b> &amp; more</p>"
+    assert r.raw["summary"] == "<p>A <b>show</b> &amp; more</p>"
 
 
 @pytest.mark.parametrize("summary", ["<p></p>", "N/A", "", None, 5])
 def test_tvmaze_tag_only_or_na_summary_has_no_overview(summary):
     r = show_to_result({"id": 1, "name": "S", "summary": summary})
     assert r is not None and r.overview is None
+
+
+def test_tvmaze_provider_ref_when_externals_lack_imdb():
+    r = show_to_result({"id": 5, "name": "Show", "externals": {}})
+    assert r is not None
+    assert (r.provider_ref, r.provider_id) == ("5", "5")
+    assert show_to_result({"id": 5, "name": "Show", "externals": {"imdb": "tt1"}}).provider_id == "tt1"  # type: ignore[union-attr]

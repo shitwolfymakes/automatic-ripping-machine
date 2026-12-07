@@ -9,8 +9,6 @@ export interface JobMetadata {
 	season?: string;
 	artist?: string;
 	album?: string;
-	multi_title?: boolean;
-	source_type?: string;
 	pending_session_id?: string;
 	titleCount?: number;
 }
@@ -40,15 +38,10 @@ function readExternalIds(ext: Record<string, unknown>): Pick<JobMetadata, 'imdb_
 	return out;
 }
 
-function readVideoType(
-	job: Pick<JobView, 'media_type'> | null | undefined,
-	armServer: Record<string, unknown>,
-	legacy: Record<string, unknown>
-): string | undefined {
-	// job.media_type is the authoritative column (set at identify, correctable at
-	// resolve); the provider's own video_type is only a fallback for rows without it.
-	if (job?.media_type) return MEDIA_TYPE_TO_VIDEO_TYPE[job.media_type] ?? job.media_type;
-	return asScalarString(armServer.video_type) ?? asScalarString(legacy.video_type);
+function readVideoType(job: Pick<JobView, 'media_type'> | null | undefined): string | undefined {
+	// job.media_type is the authoritative column (set at identify, correctable at resolve).
+	if (!job?.media_type) return undefined;
+	return MEDIA_TYPE_TO_VIDEO_TYPE[job.media_type] ?? job.media_type;
 }
 
 function readMusic(music: Record<string, unknown>): Pick<JobMetadata, 'artist' | 'album'> {
@@ -57,18 +50,6 @@ function readMusic(music: Record<string, unknown>): Pick<JobMetadata, 'artist' |
 	if (artist !== undefined) out.artist = artist;
 	const album = asScalarString(music.album);
 	if (album !== undefined) out.album = album;
-	return out;
-}
-
-function readProviderExtras(
-	armServer: Record<string, unknown>,
-	legacy: Record<string, unknown>
-): Pick<JobMetadata, 'multi_title' | 'source_type'> {
-	const out: Pick<JobMetadata, 'multi_title' | 'source_type'> = {};
-	const multiTitle = typeof armServer.multi_title === 'boolean' ? armServer.multi_title : legacy.multi_title;
-	if (typeof multiTitle === 'boolean') out.multi_title = multiTitle;
-	const source = asScalarString(armServer.source_type) ?? asScalarString(legacy.source_type);
-	if (source !== undefined) out.source_type = source;
 	return out;
 }
 
@@ -96,22 +77,15 @@ export function readJobMetadata(
 	if (job?.season != null) out.season = String(job.season).padStart(2, '0');
 	if (job?.pending_session_id) out.pending_session_id = job.pending_session_id;
 
-	// The typed sections are authoritative — external ids
-	// live under identity.external_ids, the 1337-server extras under
-	// provider_raw.arm_server, music naming under music.
+	// External ids live under identity.external_ids, music naming under music.
 	const identity = asRecord(md.identity);
 	const ext = asRecord(identity.external_ids);
-	const providerRaw = asRecord(md.provider_raw);
-	const armServer = asRecord(providerRaw.arm_server);
-	// Rows from before the typed sections keep their merged provider payload
-	// under provider_raw.legacy (migration 0032).
-	const legacy = asRecord(providerRaw.legacy);
 	const music = asRecord(md.music);
 
 	Object.assign(out, readExternalIds(ext));
-	const videoType = readVideoType(job, armServer, legacy);
+	const videoType = readVideoType(job);
 	if (videoType !== undefined) out.video_type = videoType;
-	Object.assign(out, readMusic(music), readProviderExtras(armServer, legacy));
+	Object.assign(out, readMusic(music));
 	const titleCount = countScanTitles(md);
 	if (titleCount !== undefined) out.titleCount = titleCount;
 

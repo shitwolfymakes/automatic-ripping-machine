@@ -55,8 +55,8 @@ function matchKind(isTv: boolean, videoType: string | undefined): string | null 
 
 /**
  * The SHOW / MATCH row's trailing detail: "TV Series, 1974-1975" or
- * "Movie, 1999". Off TV the type is the job meta's video_type: media_type,
- * else the provider's own.
+ * "Movie, 1999". Off TV the type is the job meta's video_type, which
+ * is the job's media_type; with none, only the year shows.
  */
 export function matchDetailLine(
 	job: Pick<JobView, 'year' | 'metadata_json'>,

@@ -91,6 +91,9 @@ describe('matchDetailLine', () => {
 	it('gives an empty string with no video type and no year', () => {
 		expect(matchDetailLine(withEnd(null), false, undefined)).toBe('');
 	});
+	it('gives only the year off TV when there is no video type', () => {
+		expect(matchDetailLine(withEnd(1999), false, undefined)).toBe('1999');
+	});
 	it('copes with no metadata_json at all', () => {
 		const job = { year: 2001 } as Pick<JobView, 'year' | 'metadata_json'>;
 		expect(matchDetailLine(job, false, 'movie')).toBe('Movie, 2001');
