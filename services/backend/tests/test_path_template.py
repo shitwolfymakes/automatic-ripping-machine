@@ -214,3 +214,40 @@ def test_expand_template_malformed_braces_raise() -> None:
     # wrapped as a validation error so callers get one exception type.
     with pytest.raises(TemplateValidationError, match="malformed template"):
         expand_template("{title", {"title": "x"})
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "/{title}.{ext}",
+        "/etc/{title}.{ext}",
+        "/{title} ({year?})/{title}.{ext}",
+        "../{title}.{ext}",
+        "{title}/../../{title}.{ext}",
+        "{title}/..",
+        "..",
+    ],
+)
+def test_validate_rejects_template_escaping_the_media_root(template: str) -> None:
+    with pytest.raises(TemplateValidationError, match="media root"):
+        validate_template(template, MediaType.MOVIE, has_transcode_preset=True)
+
+
+def test_leading_slash_is_rejected_even_when_an_optional_token_drops() -> None:
+    # Without the guard the empty-year collapse turned this relative, so where
+    # the output landed depended on the disc's data.
+    with pytest.raises(TemplateValidationError, match="media root"):
+        expand_template("/{title} ({year?})/{title}.mkv", {"title": "Iron Man", "year": ""})
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["../../etc/passwd", "a/../../b", "/etc/passwd", "..", "x\x00y"],
+)
+def test_expand_rejects_a_value_that_escapes_the_media_root(value: str) -> None:
+    with pytest.raises(TemplateValidationError):
+        expand_template("{title}/{title}.mkv", {"title": value})
+
+
+def test_expand_allows_dots_inside_a_name() -> None:
+    assert expand_template("{title}/x..y.mkv", {"title": "Mr. Robot"}) == "Mr. Robot/x..y.mkv"
