@@ -6054,8 +6054,9 @@ export type TranscodePresetView = {
  * aggregating ALL of a job's `SessionApplication` rows. `state` is the
  * job-level rollup (see `_summarize_transcode_progress`): `transcoding`
  * while any session is in-flight, `done`/`done_partial`/`failed` once all
- * are terminal. `None` on `JobView` means no session was applied (the job
- * is `ripped`/awaiting action). Live per-task percent flows on the
+ * are terminal. `None` on `JobView` means no session is in the rollup: none
+ * was applied, or the only ones are parked with no tasks or cancelled with
+ * no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
  * that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
@@ -7543,6 +7544,40 @@ export type ApplySessionApiJobsJobIdTranscodePostResponses = {
 };
 
 export type ApplySessionApiJobsJobIdTranscodePostResponse = ApplySessionApiJobsJobIdTranscodePostResponses[keyof ApplySessionApiJobsJobIdTranscodePostResponses];
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Application Id
+         */
+        application_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/transcode/{application_id}/cancel';
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostError = CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors[keyof CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostErrors];
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: SessionApplicationView;
+};
+
+export type CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponse = CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses[keyof CancelSessionApplicationApiJobsJobIdTranscodeApplicationIdCancelPostResponses];
 
 export type GetIdentityApiJobsJobIdIdentityGetData = {
     body?: never;

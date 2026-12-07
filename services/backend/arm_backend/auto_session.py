@@ -626,6 +626,37 @@ def _no_backup_track_outcome(
     )
 
 
+async def _park_with_reason(
+    db: AsyncSession,
+    application: SessionApplication | None,
+    sess: Session,
+    job: Job,
+    overwrite: bool,
+    created_by_user_id: str | None,
+    skipped_reason: SkippedReason,
+) -> ApplySessionOutcome:
+    """Park a fan-out with `skipped_reason` on its own WAITING_IDENTIFY row.
+
+    Reuses the row a repeat apply already parked (idempotent), else creates
+    one; an `application` handed in by a drain is parked as it stands.
+    """
+    idempotent = False
+    if application is None:
+        application = await _existing_parked_application(db, sess.id, job.id)
+        idempotent = application is not None
+    if application is None:
+        application = await _add_application(
+            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
+        )
+    return ApplySessionOutcome(
+        application=application,
+        tasks=[],
+        collisions=[],
+        idempotent=idempotent,
+        skipped_reason=skipped_reason,
+    )
+
+
 async def _park_before_rip(
     db: AsyncSession,
     application: SessionApplication | None,
@@ -635,26 +666,7 @@ async def _park_before_rip(
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Park a pre-rip fan-out as no_tracks, reusing or creating a WAITING_IDENTIFY row."""
-    if application is None:
-        parked = await _existing_parked_application(db, sess.id, job.id)
-        if parked is not None:
-            return ApplySessionOutcome(
-                application=parked,
-                tasks=[],
-                collisions=[],
-                idempotent=True,
-                skipped_reason="no_tracks",
-            )
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_tracks",
-    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_tracks")
 
 
 async def _park_no_outputs(
@@ -672,17 +684,7 @@ async def _park_no_outputs(
     # that no drain will ever fill, and never claim "no_tracks" (which
     # promises a rip-complete fan-out that can't happen: the tracks are
     # already here and already don't qualify).
-    if application is None:
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_outputs",
-    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
 
 
 async def _handle_collisions(

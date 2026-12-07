@@ -739,6 +739,26 @@ async def test_repeat_manual_park_returns_the_parked_row(
 
 
 @pytest.mark.asyncio
+async def test_repeat_post_rip_apply_with_no_outputs_returns_the_parked_row(tmp_path: Path) -> None:
+    """Two post-rip applies whose tracks resolve no outputs leave one parked
+    row, and both calls return it: a twin would stay waiting forever."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["tracks"][0].excluded = True
+
+    first = await _manual_apply(db, job)
+    second = await _manual_apply(db, job)
+
+    assert first.skipped_reason == second.skipped_reason == "no_outputs"
+    assert first.idempotent is False
+    assert second.idempotent is True
+    assert first.application is not None and second.application is not None
+    assert second.application.id == first.application.id
+    assert len(db.rows["session_applications"]) == 1
+
+
+@pytest.mark.asyncio
 async def test_auto_lookup_tolerates_duplicate_rows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """Duplicate parked rows must not make the auto
     idempotency lookup raise MultipleResultsFound; it takes the first."""
