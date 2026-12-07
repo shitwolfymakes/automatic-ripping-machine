@@ -726,6 +726,93 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     other.cancel()
 
 
+async def test_cancel_scan_cancels_a_claimed_task_with_no_job(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    scan = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = scan
+    controller._active_job_id = None
+
+    assert controller.cancel_scan() is True
+    with pytest.raises(asyncio.CancelledError):
+        await scan
+
+
+async def test_cancel_scan_is_a_noop_with_no_task(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    assert controller.cancel_scan() is False
+
+
+async def test_cancel_scan_leaves_a_task_that_has_a_job(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    rip = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = rip
+    controller._active_job_id = "job_1"
+
+    assert controller.cancel_scan() is False
+    await asyncio.sleep(0)
+    assert not rip.cancelled()
+    rip.cancel()
+
+
+async def test_cancel_scan_ignores_a_finished_task(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    done = asyncio.create_task(asyncio.sleep(0))
+    await done
+    controller._active_task = done
+
+    assert controller.cancel_scan() is False
+
+
+async def test_cancel_scan_leaves_a_pipeline_whose_identify_is_in_flight(stub_scan, stub_eject):
+    """Once identify is sent the backend may already have made the job, so the pipeline must go on to own it."""
+    entered = asyncio.Event()
+    release = asyncio.Event()
+
+    class _SlowIdentify(FakeClient):
+        async def identify(self, **kwargs) -> Job:
+            entered.set()
+            await release.wait()
+            return await super().identify(**kwargs)
+
+    client = _SlowIdentify()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(entered.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is False
+    release.set()
+    await asyncio.wait_for(pipeline, timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+
+async def test_cancel_scan_cancels_the_next_pipelines_scan_after_one_that_sent_identify(
+    stub_scan, stub_eject, monkeypatch
+):
+    """The identify-sent mark ends with its pipeline: eject can still cancel the next disc's pre-job scan."""
+    client = FakeClient()
+    client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Test Movie"))
+    controller = JobController(client, "drv_test")
+    await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
+    assert client.rip_complete_calls == ["job_test"]
+
+    scanning = asyncio.Event()
+
+    async def _hanging_scan(_device_path: str, _min_title_length_seconds: int, **_options: object) -> ScanResult:
+        scanning.set()
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+    monkeypatch.setattr(disc_scan_module, "scan_disc", _hanging_scan)
+    pipeline = asyncio.create_task(controller.handle_disc_inserted("/dev/sr0"))
+    await asyncio.wait_for(scanning.wait(), timeout=2.0)
+
+    assert controller.cancel_scan() is True
+    with pytest.raises(asyncio.CancelledError):
+        await asyncio.wait_for(pipeline, timeout=2.0)
+    assert len(client.identify_calls) == 1
+
+
 async def test_spawn_eject_creates_task_that_ejects_the_device(eject_spy):
     """With a device path and no running task, _spawn_eject runs Ejector.eject(device_path) in a new task."""
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
@@ -1240,21 +1327,25 @@ async def test_scan_retry_iso_source_never_touches_drive_ioctl(monkeypatch, tmp_
     assert calls["n"] == 1
 
 
-async def test_scan_retry_stops_when_disc_pulled(monkeypatch):
+async def test_scan_backoff_does_not_recheck_the_drive(monkeypatch):
+    """The poller cancels the scan when the disc leaves, so the back-off wakes straight into the next scan."""
     monkeypatch.setattr(disc_scan_module.asyncio, "sleep", _noop_async)
-    calls = {"n": 0}
+    results = deque([_empty_scan(), _titled_scan()])
+    statuses = {"n": 0}
+
+    def _status(_p):
+        statuses["n"] += 1
+        return DriveState.DISC_OK
 
     async def _scan(device_path, _min_title_length_seconds, **_options):
-        calls["n"] += 1
-        return _empty_scan()
+        return results.popleft()
 
-    states = deque([DriveState.DISC_OK, DriveState.NO_DISC])
     monkeypatch.setattr(disc_scan_module, "scan_disc", _scan)
-    monkeypatch.setattr(disc_scan_module, "read_drive_status", lambda _p: states.popleft())
+    monkeypatch.setattr(disc_scan_module, "read_drive_status", _status)
 
     out = await disc_scan_module._scan_with_ready_retry("/dev/sr0", 120)
-    assert not out.titles
-    assert calls["n"] == 1
+    assert out.titles
+    assert statuses["n"] == 1  # only _zero_titles_are_final's check
 
 
 async def test_scan_retry_stops_pre_sleep_when_disc_absent(monkeypatch):

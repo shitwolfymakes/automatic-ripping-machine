@@ -160,12 +160,20 @@ class DrivePoller:
                 self._last_state = state
 
             self._start_rip_on_insert(state)
+            self._cancel_scan_on_disc_left(state)
 
             await asyncio.sleep(settings.POLL_INTERVAL_SECONDS)
 
     def _went_absent(self, state: DriveState) -> bool:
         """True on the first tick the drive reads ABSENT."""
         return state is DriveState.ABSENT and self._last_state is not DriveState.ABSENT
+
+    def _cancel_scan_on_disc_left(self, state: DriveState) -> None:
+        """Cancel the pre-job scan when the insert detector sees the disc leave the drive (TRAY_OPEN, NO_DISC or a
+        sustained NOT_READY run), so makemkvcon is not left reading an empty tray. Runs after this reading's
+        detector update."""
+        if self._detector.disc_left and self._controller.cancel_scan():
+            logger.info("disc left the drive (%s) during the pre-job scan — scan cancelled", state.name)
 
     def _came_back(self, state: DriveState) -> bool:
         """True on the first tick the drive reads present after an ABSENT run."""

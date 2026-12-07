@@ -16,20 +16,30 @@ import logging  # noqa: E402
 from typing import Any  # noqa: E402
 
 import httpx  # noqa: E402
+import arm_ripper.disc_scan as disc_scan_module  # noqa: E402
 import pytest  # noqa: E402
 from arm_ripper import drive_poller  # noqa: E402
 from arm_ripper.drive_handle import DriveHandle  # noqa: E402
 from arm_ripper.drive_poll import DriveState  # noqa: E402
 from arm_ripper.drive_resolve import ResolvedDevice  # noqa: E402
+from arm_ripper.job_controller import JobController  # noqa: E402
+
+from tests.test_job_controller import FakeClient  # noqa: E402
 
 
 class _Controller:
     def __init__(self) -> None:
         self.inserted: list[str] = []
         self.idle = True
+        self.scan_cancels = 0
+        self.scan_running = True
 
     def is_idle(self) -> bool:
         return self.idle
+
+    def cancel_scan(self) -> bool:
+        self.scan_cancels += 1
+        return self.scan_running
 
     async def handle_disc_inserted(self, device: str) -> None:
         self.inserted.append(device)
@@ -382,3 +392,130 @@ async def test_a_failed_device_path_update_is_logged_and_swallowed(exc, caplog) 
         await drive_poller._report_node(_FailingNodeClient(exc), "drv_1", "/dev/sr0")  # type: ignore[arg-type]
     records = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert [r.getMessage() for r in records] == [f"device-path update failed: {exc}"]
+
+
+@pytest.mark.parametrize("gone", [DriveState.TRAY_OPEN, DriveState.NO_DISC])
+async def test_tray_leaving_disc_ok_cancels_the_scan(monkeypatch, caplog, gone) -> None:
+    caplog.set_level(logging.INFO, logger="arm_ripper")
+    s = Script(monkeypatch, [(SR0, DriveState.DISC_OK), (SR0, gone)])
+    await s.run()
+    assert s.controller.scan_cancels == 1
+    assert "scan cancelled" in caplog.text
+
+
+async def test_tray_left_with_no_scan_running_is_quiet(monkeypatch, caplog) -> None:
+    caplog.set_level(logging.INFO, logger="arm_ripper")
+    s = Script(monkeypatch, [(SR0, DriveState.DISC_OK), (SR0, DriveState.TRAY_OPEN)])
+    s.controller.scan_running = False
+    await s.run()
+    assert s.controller.scan_cancels == 1
+    assert "scan cancelled" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "ticks",
+    [
+        [DriveState.NO_DISC, DriveState.TRAY_OPEN],
+        [DriveState.DISC_OK, DriveState.DISC_OK],
+        [DriveState.DISC_OK, DriveState.NOT_READY],
+    ],
+)
+async def test_other_transitions_do_not_cancel_the_scan(monkeypatch, ticks) -> None:
+    s = Script(monkeypatch, [(SR0, t) for t in ticks])
+    await s.run()
+    assert s.controller.scan_cancels == 0
+
+
+class _HangingScan:
+    """A pre-job scan that never ends on its own; records whether it started and whether it was cancelled."""
+
+    def __init__(self) -> None:
+        self.started = False
+        self.cancelled = False
+
+    async def __call__(self, _device_path: str, _min_title_length_seconds: int, **_options: object) -> object:
+        self.started = True
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        raise AssertionError("unreachable")
+
+
+def _real_pipeline(monkeypatch: pytest.MonkeyPatch, s: Script) -> tuple[_HangingScan, JobController]:
+    """Swap the script's stub controller for a real JobController whose scan hangs, and give each poll tick enough
+    loop turns for the pipeline to reach the scan."""
+    scan = _HangingScan()
+    monkeypatch.setattr(disc_scan_module, "scan_disc", scan)
+    controller = JobController(FakeClient(), "drv_test")  # type: ignore[arg-type]
+
+    async def no_prepare() -> None:
+        return None
+
+    controller._makemkv.prepare = no_prepare  # type: ignore[method-assign]
+    s.controller = controller  # type: ignore[assignment]
+    tick_sleep = asyncio.sleep
+    real_sleep = _REAL_SLEEP
+
+    async def roomy_tick(_s: float) -> None:
+        await tick_sleep(_s)
+        for _ in range(20):
+            await real_sleep(0)
+
+    monkeypatch.setattr(drive_poller.asyncio, "sleep", roomy_tick)
+    return scan, controller
+
+
+_REAL_SLEEP = asyncio.sleep
+NR = DriveState.NOT_READY
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        [DriveState.TRAY_OPEN],
+        [DriveState.NO_DISC],
+        [NR, NR, NR],
+        [NR, DriveState.TRAY_OPEN],
+        [NR, DriveState.NO_DISC],
+        [DriveState.NO_INFO, DriveState.TRAY_OPEN],
+    ],
+    ids=[
+        "tray-open",
+        "no-disc",
+        "sustained-not-ready",
+        "not-ready-tray-open",
+        "not-ready-no-disc",
+        "no-info-tray-open",
+    ],
+)
+async def test_the_disc_leaving_cancels_a_hanging_pre_job_scan(monkeypatch, after) -> None:
+    s = Script(monkeypatch, [(SR0, t) for t in [DriveState.DISC_OK, *after]])
+    scan, controller = _real_pipeline(monkeypatch, s)
+    await s.run()
+    for _ in range(5):
+        await _REAL_SLEEP(0)
+    assert scan.started
+    assert scan.cancelled
+    assert controller.is_idle()
+
+
+@pytest.mark.parametrize(
+    "after",
+    [[NR], [NR, NR], [NR, DriveState.DISC_OK], [DriveState.NO_INFO]],
+    ids=["one-not-ready", "two-not-ready", "flap", "no-info"],
+)
+async def test_a_not_ready_flap_leaves_the_pre_job_scan_running(monkeypatch, after) -> None:
+    s = Script(monkeypatch, [(SR0, t) for t in [DriveState.DISC_OK, *after]])
+    scan, controller = _real_pipeline(monkeypatch, s)
+    await s.run()
+    for _ in range(5):
+        await _REAL_SLEEP(0)
+    assert scan.started
+    assert not scan.cancelled
+    task = controller._active_task
+    assert task is not None and not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
