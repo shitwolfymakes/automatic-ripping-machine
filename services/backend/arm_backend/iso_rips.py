@@ -22,8 +22,8 @@ from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.ripper_manager import RipperManager, RipperManagerError
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.virtual_drive_lifecycle import (
+    drive_jobs,
     enrolled_virtual_drives,
-    latest_job,
     locked_drive,
     retire_virtual_drive,
     sweep_virtual_drives,
@@ -169,8 +169,9 @@ async def create_iso_rip(
 
 
 async def cancel_iso_rip(db: AsyncSession, manager: RipperManager, hub: WSHub, drive_id: str) -> None:
-    """Cancel an in-progress ISO rip: abandon its job (if any, and still
-    non-terminal) exactly like `routers/jobs.py` `abandon_job`, then retire
+    """Cancel an in-progress ISO rip: abandon every unfinished job on the
+    drive (a failed rescan can leave an older parked job behind a newer
+    FAILED one) exactly like `routers/jobs.py` `abandon_job`, then retire
     the virtual drive. The drive row is locked first, so a watchdog pass on
     the same drive waits for this commit and then sees it retired."""
     drive = await locked_drive(db, drive_id)
@@ -178,8 +179,8 @@ async def cancel_iso_rip(db: AsyncSession, manager: RipperManager, hub: WSHub, d
         raise IsoRipError(404, f"unknown drive_id: {drive_id}")
     if drive.kind != DriveKind.VIRTUAL or drive.lifecycle != DriveLifecycle.ENROLLED:
         raise IsoRipError(409, f"cannot cancel: drive_id={drive_id} is not an active ISO rip")
-    job = await latest_job(db, drive_id)
-    if job is not None and job.status in NON_TERMINAL_JOB_STATUSES:
-        await abandon_job_transition(db, hub, job)
+    for job in await drive_jobs(db, drive_id):
+        if job.status in NON_TERMINAL_JOB_STATUSES:
+            await abandon_job_transition(db, hub, job)
     # Commits the abandon + retire together, then removes the container.
     await retire_virtual_drive(db, manager, drive)
