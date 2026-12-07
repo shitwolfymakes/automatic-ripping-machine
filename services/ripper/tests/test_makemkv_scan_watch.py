@@ -474,10 +474,10 @@ async def test_watch_idle_timeout_fires_when_lines_stop() -> None:
     assert watch.timed_out is True
 
 
-async def test_watch_idle_timeout_after_a_line_then_silence(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_watch_idle_timeout_after_a_line_then_silence() -> None:
     """A real wait elapses: one line arrives, then nothing for the (shrunk) idle window."""
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", 0.05)
-    watch = _fresh(time.monotonic())
+    now = time.monotonic()
+    watch = _ScanWatch(started_at=now, last_line_at=now, idle_seconds=0.05)
     queue = _queue_of(_Chunk(True, "a"))
 
     assert await _watch(queue, watch, time.monotonic) is False
@@ -524,10 +524,9 @@ _UHD_SILENT_START = 170.0  # the real capture: HK download, then 170 s with no o
 
 @pytest.mark.parametrize(("idle", "survives"), [(180.0, True), (120.0, False)])
 def test_a_170s_silence_before_any_titles_survives_the_default_idle_window_but_not_a_120s_one(
-    monkeypatch: pytest.MonkeyPatch, idle: float, survives: bool
+    idle: float, survives: bool
 ) -> None:
-    monkeypatch.setattr(mk, "SCAN_IDLE_TIMEOUT_SECONDS", idle)
-    watch = _fresh()
+    watch = _ScanWatch(started_at=0.0, last_line_at=0.0, idle_seconds=idle)
     watch.observe('MSG:3338,0,0,"Downloading latest HK ..."', 17.0)
 
     assert (watch.deadline() > 17.0 + _UHD_SILENT_START) is survives

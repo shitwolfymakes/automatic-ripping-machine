@@ -32,6 +32,7 @@ function createDrive(overrides: Partial<Drive> = {}): Drive {
 		drive_mode: null,
 		uhd_capable: false,
 		prescan_timeout: null,
+		scan_idle_timeout_seconds: null,
 		created_at: null,
 		updated_at: null,
 		lifecycle: 'enrolled',
@@ -150,29 +151,45 @@ describe('DriveCard', () => {
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
 			expect(screen.getByRole('heading', { name: /Main Drive settings/i })).toBeInTheDocument();
-			expect(screen.getByText('Pre-scan Timeout')).toBeInTheDocument();
+			expect(screen.getByText('Scan time limit')).toBeInTheDocument();
 			expect(screen.queryByText('Pre-scan Cache')).not.toBeInTheDocument();
 			expect(screen.queryByText('Pre-scan Retries')).not.toBeInTheDocument();
 			expect(screen.queryByText('Enum Timeout')).not.toBeInTheDocument();
 		});
 
+		it('shows the scan idle limit beside the scan time limit', async () => {
+			renderDrive();
+			await fireEvent.click(screen.getByTitle('Drive settings'));
+			expect(screen.getByText('Scan idle limit')).toBeInTheDocument();
+		});
+
+		it('saves the scan idle limit on blur', async () => {
+			const { updateDrive } = await import('$lib/api/drives');
+			renderDrive();
+			await fireEvent.click(screen.getByTitle('Drive settings'));
+			const idleInput = screen.getByLabelText(/Scan idle limit/) as HTMLInputElement;
+			await fireEvent.input(idleInput, { target: { value: '90' } });
+			await fireEvent.blur(idleInput);
+			expect(updateDrive).toHaveBeenCalledWith('drv_1', { scan_idle_timeout_seconds: 90 });
+		});
+
 		it('shows the tooltip for the scan timeout', async () => {
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect(screen.getByText(/Community recommends 600/)).toBeInTheDocument();
+			expect(screen.getByText(/host-wide disc read limit/)).toBeInTheDocument();
 		});
 
 		it('populates the scan timeout input from the drive', async () => {
 			renderDrive({ prescan_timeout: 900 });
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			expect((screen.getByLabelText(/Pre-scan Timeout/) as HTMLInputElement).value).toBe('900');
+			expect((screen.getByLabelText(/Scan time limit/) as HTMLInputElement).value).toBe('900');
 		});
 
 		it('saves the scan timeout on blur', async () => {
 			const { updateDrive } = await import('$lib/api/drives');
 			renderDrive();
 			await fireEvent.click(screen.getByTitle('Drive settings'));
-			const timeoutInput = screen.getByLabelText(/Pre-scan Timeout/) as HTMLInputElement;
+			const timeoutInput = screen.getByLabelText(/Scan time limit/) as HTMLInputElement;
 			await fireEvent.input(timeoutInput, { target: { value: '900' } });
 			await fireEvent.blur(timeoutInput);
 			expect(updateDrive).toHaveBeenCalledWith('drv_1', { prescan_timeout: 900 });
