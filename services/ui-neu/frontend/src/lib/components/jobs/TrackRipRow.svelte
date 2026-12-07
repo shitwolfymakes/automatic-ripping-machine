@@ -2,7 +2,7 @@
 	import TrackProgressRow from '$lib/components/jobs/TrackProgressRow.svelte';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { shownPct } from '$lib/jobs/high-water';
-	import { currentRipSample } from '$lib/jobs/rip-progress';
+	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 
 	interface Props {
 		jobId: string;
@@ -18,13 +18,14 @@
 	const current = $derived(currentRipSample(jobLive.ripTrack(trackId), attempts));
 
 	// The high-water is keyed by the attempt the sample belongs to, so the page catching up does not reset it.
+	// With no per-track sample, the job-level one the latest report names this track in is drawn as sent.
 	const sample = $derived(
 		current
 			? {
 					...current.live,
 					pct: shownPct(jobLive.ripHighWater(trackId), current.attempts, current.live.pct).pct
 				}
-			: null
+			: jobRipFallback(jobLive.get(jobId).rip, jobLive.ripTrack(trackId), trackId)
 	);
 
 	// A number, so the effect below reruns only when the drawn percent changes, not on the high-water it writes.

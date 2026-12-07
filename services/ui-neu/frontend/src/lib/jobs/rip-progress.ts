@@ -68,3 +68,17 @@ export function currentRipSample(reported: LiveSample | null, attempts: number):
 	if (!reported || reported.attempts == null || reported.attempts < attempts) return null;
 	return { live: reported, attempts: reported.attempts };
 }
+
+/**
+ * The job-level rip sample a track's row draws while the track has no per-track sample, when the latest
+ * report names the track; else null. Rips that never send the `track_*` keys (a data disc copied with dd, a
+ * MakeMKV full-disc backup, a CD whose tracks have no duration) keep their percent, ETA and transfer line.
+ */
+export function jobRipFallback(
+	jobRip: LiveSample | null,
+	trackSample: LiveSample | null,
+	trackId: string
+): LiveSample | null {
+	if (trackSample !== null || jobRip?.trackId !== trackId) return null;
+	return jobRip;
+}
