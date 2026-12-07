@@ -134,7 +134,7 @@ class MusicBrainzClient:
         # MusicBrainz's order among equal fits.
         lengths = _toc_track_lengths(toc)
         if lengths is not None:
-            releases = sorted(releases, key=lambda r: _best_toc_distance(r.get("media") or [], lengths))
+            releases = sorted(releases, key=lambda r: _best_toc_distance(_media_of(r), lengths))
         return self._project_disc(releases, None, toc)
 
     def _project_disc(self, releases: list[dict[str, Any]], disc_id: str | None, toc: str | None) -> MetadataResult:
@@ -147,16 +147,16 @@ class MusicBrainzClient:
         # The payload stays the raw release dict; the typed fields carry what callers read.
         artist = _join_artist_credit(top.get("artist-credit") or [])
         if disc_id is not None:
-            medium, disc_number = _pick_medium_for_disc(top.get("media") or [], disc_id)
+            medium, media_index = _pick_medium_for_disc(_media_of(top), disc_id)
         else:
-            medium, disc_number = _pick_medium_for_toc(top.get("media") or [], toc)
-        tracks = _extract_tracks(medium, disc_number)
+            medium, media_index = _pick_medium_for_toc(_media_of(top), toc)
+        # The matched medium's position IS this disc's number, so the {disc}
+        # naming token resolves for a job whose disc_number is unset. Its
+        # tracks carry the same number (the media index only without one).
+        medium_disc = _medium_position(medium) if medium is not None else None
+        tracks = _extract_tracks(medium, medium_disc or media_index)
 
         payload: dict[str, Any] = dict(top)
-        # The matched medium's position IS this disc's number, so the {disc}
-        # naming token resolves for a job whose disc_number is unset.
-        position = medium.get("position") if medium is not None else None
-        medium_disc = position if isinstance(position, int) and not isinstance(position, bool) and position else None
 
         toc_candidates: list[TocCandidate] = []
         if toc is not None and len(releases) > 1:
@@ -205,13 +205,13 @@ class MusicBrainzClient:
             raise LookupError("musicbrainz release missing title")
         year_val = year_from(body.get("date") or "")
         artist = _join_artist_credit(body.get("artist-credit") or [])
-        media = body.get("media") or []
+        media = _media_of(body)
         tracks: list[MusicTrackMeta] = []
         for i, medium in enumerate(media):
-            tracks.extend(_extract_tracks(medium, i + 1))
-        label_info = body.get("label-info") or []
+            tracks.extend(_extract_tracks(medium, _medium_position(medium) or i + 1))
+        label_info = body.get("label-info")
         catalog_number = None
-        if label_info and isinstance(label_info[0], dict):
+        if isinstance(label_info, list) and label_info and isinstance(label_info[0], dict):
             catalog_number = label_info[0].get("catalog-number")
         return MetadataResult(
             title=title_val,
@@ -268,6 +268,18 @@ def _str_or_none(value: Any) -> str | None:
 
 def _int_or_none(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _media_of(release: dict[str, Any]) -> list[dict[str, Any]]:
+    """The release's media: [] unless `media` is a list; non-dict entries skipped."""
+    media = release.get("media")
+    return [m for m in media if isinstance(m, dict)] if isinstance(media, list) else []
+
+
+def _medium_position(medium: dict[str, Any]) -> int | None:
+    """The medium's own 1-based `position`, or None unless it is a positive int."""
+    position = _int_or_none(medium.get("position"))
+    return position if position is not None and position > 0 else None
 
 
 def _first_medium_format(media: Any) -> str | None:
@@ -340,7 +352,7 @@ def _join_artist_credit(credit: list[dict[str, Any]]) -> str:
 
 
 def _pick_medium_for_disc(media: list[dict[str, Any]], disc_id: str) -> tuple[dict[str, Any] | None, int]:
-    """Return (medium, 1-based disc_number) for the medium whose discs[].id matches
+    """Return (medium, 1-based media index) for the medium whose discs[].id matches
     disc_id; fall back to (media[0], 1). (None, 1) when media is empty."""
     for i, medium in enumerate(media):
         for disc in medium.get("discs") or []:
@@ -443,7 +455,8 @@ def _extract_tracks(medium: dict[str, Any] | None, disc_number: int) -> list[Mus
         if not isinstance(title, str):
             continue
         position = raw.get("position")
-        if isinstance(position, str) and position.isdigit():
+        # isdecimal, not isdigit: "²" is a digit int() rejects.
+        if isinstance(position, str) and position.isdecimal():
             position = int(position)
         out.append(
             MusicTrackMeta(

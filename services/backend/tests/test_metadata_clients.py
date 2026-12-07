@@ -1840,9 +1840,9 @@ async def test_disc_lookup_sets_music_and_disc_number(http_client):
     )
     r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
     assert r.music == MusicMeta(
-        artist="Artist", album="Album", tracks=[MusicTrackMeta(title="One", position=1, length_ms=1000, disc_number=1)]
+        artist="Artist", album="Album", tracks=[MusicTrackMeta(title="One", position=1, length_ms=1000, disc_number=2)]
     )
-    assert r.disc_number == 2
+    assert r.disc_number == 2  # the tracks and the result agree on the medium's position
     assert r.raw["artist"] == "RAW"  # raw means raw: the provider's own key, untouched
 
 
@@ -1929,3 +1929,64 @@ async def test_search_and_release_results_carry_music(http_client):
     detail = await client.get_release("mbid-2")
     assert search_hit.music.album == "Album" and search_hit.music.tracks == []
     assert detail.music.tracks[-1].disc_number == 2
+
+
+@respx.mock
+async def test_disc_lookup_tracks_fall_back_to_the_media_index_without_a_position(http_client):
+    media = [
+        {"position": 1, "discs": [{"id": "other"}], "tracks": []},
+        {"discs": [{"id": "d1"}], "tracks": [{"position": "1", "title": "One"}]},
+    ]
+    respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(
+        return_value=httpx.Response(200, json={"releases": [_mb_release(media=media)]})
+    )
+    r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert [t.disc_number for t in r.music.tracks] == [2]
+    assert r.disc_number is None
+
+
+@respx.mock
+async def test_get_release_track_disc_numbers_follow_medium_positions(http_client):
+    media = [
+        {"position": 2, "tracks": [{"position": "1", "title": "Second"}]},
+        {"position": 1, "tracks": [{"position": "1", "title": "First"}]},
+        {"tracks": [{"position": "1", "title": "Unpositioned"}]},
+    ]
+    respx.get("https://musicbrainz.org/ws/2/release/rel-1").mock(
+        return_value=httpx.Response(200, json=_mb_release(media=media))
+    )
+    r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).get_release("rel-1")
+    assert [(t.title, t.disc_number) for t in r.music.tracks] == [("Second", 2), ("First", 1), ("Unpositioned", 3)]
+
+
+@respx.mock
+@pytest.mark.parametrize("position", ["\u00b2", "\u2460"])
+async def test_digit_like_track_position_gives_no_position(http_client, position):
+    """isdigit() accepts these, int() does not: the track keeps no position."""
+    media = [{"position": 1, "discs": [{"id": "d1"}], "tracks": [{"title": "T", "position": position}]}]
+    respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(
+        return_value=httpx.Response(200, json={"releases": [_mb_release(media=media)]})
+    )
+    r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert [(t.title, t.position) for t in r.music.tracks] == [("T", None)]
+
+
+@respx.mock
+@pytest.mark.parametrize("media", [{}, "CD", 3, [None, "x"]])
+async def test_get_release_tolerates_malformed_media(http_client, media):
+    respx.get("https://musicbrainz.org/ws/2/release/rel-1").mock(
+        return_value=httpx.Response(200, json=_mb_release(media=media, **{"label-info": {"x": 1}}))
+    )
+    r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).get_release("rel-1")
+    assert r.music.tracks == []
+    assert r.release is not None and r.release.disc_count == 0 and r.release.catalog_number is None
+
+
+@respx.mock
+@pytest.mark.parametrize("media", [{}, "CD", [None, "x"]])
+async def test_disc_lookup_tolerates_malformed_media(http_client, media):
+    respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(
+        return_value=httpx.Response(200, json={"releases": [_mb_release(media=media)]})
+    )
+    r = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    assert r.music.tracks == [] and r.disc_number is None
