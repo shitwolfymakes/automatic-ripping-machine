@@ -5082,7 +5082,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles';
 
 /**
  * ScanResult
@@ -6094,18 +6094,15 @@ export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'varian
  * TitlesReport
  *
  * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
- * whose review card was posted from the playlist structure. `failure` is the reason MakeMKV could not read
- * the disc (then `titles` is empty); the job keeps its card and cannot start.
+ * whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+ * (then `titles` is empty); the job keeps its card and cannot start.
  */
 export type TitlesReport = {
     /**
      * Titles
      */
     titles?: Array<ScanTitle>;
-    /**
-     * Failure
-     */
-    failure?: string | null;
+    failure?: ScanFailure | null;
 };
 
 /**

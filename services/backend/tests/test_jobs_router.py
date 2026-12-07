@@ -22,6 +22,7 @@ from sqlalchemy.exc import IntegrityError
 from arm_backend.auto_session import ApplySessionOutcome, SessionNotFoundError
 from arm_backend.db import get_session
 from arm_backend.identity.proposals import record_manual_job
+from arm_backend.job_failure import scan_failure_text
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers import jobs as jobs_router
@@ -43,7 +44,8 @@ from arm_common import (
     TrackStatus,
     User,
 )
-from arm_common.enums import TrackKind, TrackRole
+from arm_common.enums import ScanFailureReason, TrackKind, TrackRole
+from arm_common.schemas import ScanFailure
 from arm_common.models import Track
 from arm_common import StageStatus, TrackStage
 from arm_common.models.user import GUEST_ROLE
@@ -3001,7 +3003,9 @@ def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signin
 # --- structure-scan jobs: MakeMKV failure and unrippable playlists ---------------
 
 
-def _structure_review_job(db: FakeSession, *, titles_without: str | None = None, failure: str | None = None) -> None:
+def _structure_review_job(
+    db: FakeSession, *, titles_without: str | None = None, failure: dict[str, Any] | None = None
+) -> None:
     """A Blu-ray held in review with tracks keyed by title ref; MakeMKV's titles present unless `failure`."""
     from tests.bd_structure_scans import PICK, br3d_makemkv_titles, br3d_structure_scan
 
@@ -3031,11 +3035,13 @@ def _structure_review_job(db: FakeSession, *, titles_without: str | None = None,
 def test_rip_start_review_is_refused_after_makemkv_failed(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
-    _structure_review_job(db, failure="makemkvcon timed out after 300.0s")
+    _structure_review_job(db, failure={"reason": "timed_out", "detail": "makemkvcon timed out"})
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_JOB_ID_A}/rip-start-review", headers=_auth(token))
     assert r.status_code == 409
-    assert "makemkvcon timed out" in r.json()["detail"]
+    assert r.json()["detail"] == scan_failure_text(
+        ScanFailure(reason=ScanFailureReason.TIMED_OUT, detail="makemkvcon timed out")
+    )
     assert db.rows["jobs"][0].status == JobStatus.AWAITING_REVIEW
 
 

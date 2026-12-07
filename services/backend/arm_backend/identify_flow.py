@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import re
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
 
@@ -10,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
-from arm_backend.job_failure import fail_job
+from arm_backend.job_failure import fail_job, scan_failure_text
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
 from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
@@ -67,7 +66,6 @@ from arm_common.enums import (
     DriveKind,
     MissTitlesKept,
     PreviouslyRippedAction,
-    ScanFailureReason,
 )
 from arm_common.models import Track
 from arm_common.schemas import (
@@ -164,60 +162,6 @@ def _video_miss_title(scan: ScanResult, miss_title: str | None) -> str | None:
 
 # A miss stores at most this many dispatcher attempts (metadata_json.identify_attempts).
 MAX_IDENTIFY_ATTEMPTS = 20
-
-
-_VOLUME_KEY_UNKNOWN_TEXT = (
-    "MakeMKV could not decrypt this disc: its volume key is unknown and could not be downloaded. "
-    "MakeMKV fetches keys from its online server over HTTPS (TCP 443); check that your firewall or router allows "
-    "it, then re-insert the disc."
-)
-_FAILURE_TEXT: dict[ScanFailureReason, str] = {
-    ScanFailureReason.VOLUME_KEY_UNKNOWN: _VOLUME_KEY_UNKNOWN_TEXT,
-    ScanFailureReason.DISC_OPEN_FAILED: (
-        "MakeMKV could not open this disc. Check that it is clean and undamaged and that the drive can read it, "
-        "then re-insert it."
-    ),
-    ScanFailureReason.DRIVE_READ_ERROR: (
-        "The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again."
-    ),
-    ScanFailureReason.TIMED_OUT: (
-        "MakeMKV took too long to read this disc and was stopped. Re-insert the disc to try again; if it keeps "
-        "happening, check the disc and the drive."
-    ),
-    ScanFailureReason.MAKEMKV_EXPIRED: (
-        "This MakeMKV build has expired and refuses to scan discs. Update the ripper image to get a current one."
-    ),
-    ScanFailureReason.MAKEMKV_ERROR: ("MakeMKV could not scan this disc. The job log has MakeMKV's last output."),
-}
-
-
-_PROBE_LIMIT_SECONDS = re.compile(r"exceeded (\d+(?:\.\d+)?)s")
-
-
-def _count(n: int, unit: str) -> str:
-    """Pure: `1 minute`, `2 minutes`."""
-    return f"{n} {unit}" if n == 1 else f"{n} {unit}s"
-
-
-def _spoken_limit(seconds: float) -> str:
-    """Pure: a limit in seconds as words: `20 seconds`, `1 minute`, `1 minute 30 seconds`, `25 minutes`."""
-    minutes, secs = divmod(round(seconds), 60)
-    parts = ([_count(minutes, "minute")] if minutes else []) + ([_count(secs, "second")] if secs or not minutes else [])
-    return " ".join(parts)
-
-
-def _probe_timeout_text(failure: ScanFailure) -> str:
-    """Pure: the probe time-limit sentence, naming the limit when the detail carries it in seconds."""
-    match = _PROBE_LIMIT_SECONDS.search(failure.detail)
-    limit = f"longer than {_spoken_limit(float(match.group(1)))}" if match else "too long"
-    return f"Reading the disc took {limit}; ARM stopped. Eject, check the disc and insert it again."
-
-
-def _failure_text(failure: ScanFailure) -> str:
-    """Pure: the sentence that tells the operator why the scan failed and what to try."""
-    if failure.reason is ScanFailureReason.PROBE_TIMEOUT:
-        return _probe_timeout_text(failure)
-    return _FAILURE_TEXT[failure.reason]
 
 
 class UnknownDriveError(Exception):
@@ -387,7 +331,7 @@ class IdentifyFlow:
 
     async def _fail_scan(self, job: Job, failure: ScanFailure) -> None:
         """The disc could not be scanned: fail the job with the reason; there is nothing to fingerprint or identify."""
-        await fail_job(self.session, self.hub, job, _failure_text(failure))
+        await fail_job(self.session, self.hub, job, scan_failure_text(failure))
         await self.session.refresh(job)
 
     async def _persist_fingerprints(self, job: Job, scan: ScanResult) -> None:

@@ -25,6 +25,7 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.job_failure import scan_failure_text
 from arm_backend.title_map_service import makemkv_failure
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
@@ -294,7 +295,7 @@ async def rip_start_review(
         )
     failure = makemkv_failure(job)
     if failure is not None:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"MakeMKV cannot read this disc: {failure}")
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=scan_failure_text(failure))
     await _start_held_job(db, hub, job)
     await db.refresh(job)
     logger.info("rip-start-review job_id=%s -> ripping", job.id)

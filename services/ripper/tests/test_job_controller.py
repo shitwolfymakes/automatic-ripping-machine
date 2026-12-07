@@ -40,7 +40,7 @@ from arm_ripper.eject import Ejector
 from arm_ripper.job_controller import JobController
 from arm_ripper.resolution_wait import ResolutionWaiter
 from arm_ripper.scan.bd_structure import BdStructure
-from arm_ripper.scan.makemkv import ScanError
+from arm_ripper.scan.makemkv import MakemkvScanFailed
 from arm_ripper.makemkv_prep import MakeMKVPrep
 from arm_common.enums import ScanFailureReason
 
@@ -3171,7 +3171,7 @@ async def test_start_waits_for_the_titles_that_are_still_being_read(stub_structu
 async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     stub_structure_scan, stub_eject, monkeypatch, caplog
 ):
-    _read_titles(monkeypatch, ScanError("makemkvcon timed out after 300.0s"))
+    _read_titles(monkeypatch, MakemkvScanFailed(ScanFailureReason.TIMED_OUT, "makemkvcon timed out", ()))
     client = FakeClient()
     client.identify_responses.append(_job(JobStatus.IDENTIFIED, title="Feature"))
     controller = JobController(client, "drv_test")
@@ -3179,7 +3179,8 @@ async def test_a_failed_title_read_posts_the_reason_and_the_rip_does_not_start(
     with caplog.at_level(logging.INFO, logger="arm_ripper.job_controller"):
         await asyncio.wait_for(controller.handle_disc_inserted("/dev/sr0"), timeout=2.0)
 
-    assert client.titles_reports == [("job_test", TitlesReport(failure="makemkvcon timed out after 300.0s"))]
+    failure = ScanFailure(reason=ScanFailureReason.TIMED_OUT, detail="makemkvcon timed out")
+    assert client.titles_reports == [("job_test", TitlesReport(failure=failure))]
     assert client.rip_start_calls == [] and client.rip_complete_calls == []
     assert "MakeMKV cannot read the disc" in caplog.text
 
@@ -3279,7 +3280,12 @@ _READOPT_CASES = [
     pytest.param(_structure_scan(), {}, (120, 300.0, 180.0), id="structure-scan-without-titles"),
     pytest.param(_RECORDED_MINIMUM, {}, (90, 300.0, 180.0), id="structure-scan-with-a-recorded-minimum"),
     pytest.param(_WITH_TITLES, {}, None, id="titles-already-reported"),
-    pytest.param(_structure_scan(), {"makemkv_failure": "no key"}, None, id="makemkv-failed"),
+    pytest.param(
+        _structure_scan(),
+        {"makemkv_failure": {"reason": "volume_key_unknown", "detail": "d"}},
+        None,
+        id="makemkv-failed",
+    ),
     pytest.param(ScanResult(disc_type=DiscType.DVD), {}, None, id="dvd"),
     pytest.param(None, {}, None, id="no-stored-scan"),
 ]

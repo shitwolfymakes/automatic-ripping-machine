@@ -11,13 +11,14 @@ import logging
 
 import httpx
 
-from arm_common.schemas import TitlesReport
+from arm_common import ScanFailureReason
+from arm_common.schemas import ScanFailure, TitlesReport
 from arm_ripper.backend_retry import BackendRetry
-from arm_ripper.scan.makemkv import ScanError, scan_titles
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError, scan_titles
 
 logger = logging.getLogger("arm_ripper.titles_read")
 
-NO_TITLES_FAILURE = "MakeMKV listed no titles on this disc"
+NO_TITLES_DETAIL = "makemkvcon listed no titles"
 
 
 class TitlesRead:
@@ -83,10 +84,13 @@ class TitlesRead:
             titles = await scan_titles(
                 device_path, min_title_length_seconds, timeout_seconds=timeout_seconds, idle_seconds=idle_seconds
             )
+        except MakemkvScanFailed as e:
+            logger.warning("makemkv title read failed device=%s reason=%s err=%s", device_path, e.reason, e)
+            return TitlesReport(failure=ScanFailure(reason=e.reason, detail=e.detail, output_tail=list(e.tail)))
         except (ScanError, OSError) as e:
             logger.warning("makemkv title read failed device=%s err=%s", device_path, e)
-            return TitlesReport(failure=str(e))
+            return TitlesReport(failure=ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=str(e)))
         if not titles:
             logger.warning("makemkv listed no titles device=%s", device_path)
-            return TitlesReport(failure=NO_TITLES_FAILURE)
+            return TitlesReport(failure=ScanFailure(reason=ScanFailureReason.NO_TITLES, detail=NO_TITLES_DETAIL))
         return TitlesReport(titles=titles)

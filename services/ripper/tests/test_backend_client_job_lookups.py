@@ -137,7 +137,7 @@ async def test_post_titles_raises_on_a_rejection() -> None:
     from arm_common.schemas import TitlesReport
 
     with pytest.raises(httpx.HTTPStatusError):
-        await _client(lambda _req: httpx.Response(409)).post_titles("job_1", TitlesReport(failure="x"))
+        await _client(lambda _req: httpx.Response(409)).post_titles("job_1", TitlesReport(titles=[]))
 
 
 async def test_the_retried_post_titles_goes_through_the_client() -> None:
@@ -146,5 +146,5 @@ async def test_the_retried_post_titles_goes_through_the_client() -> None:
 
     seen = []
     client = _client(lambda req: (seen.append(req.url.path), httpx.Response(204))[1])
-    await BackendRetry(client, "drv_test").post_titles("job_1", TitlesReport(failure="x"))
+    await BackendRetry(client, "drv_test").post_titles("job_1", TitlesReport(titles=[]))
     assert seen == ["/api/ripper/jobs/job_1/titles"]

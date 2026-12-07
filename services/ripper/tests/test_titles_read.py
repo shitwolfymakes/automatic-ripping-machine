@@ -8,9 +8,10 @@ import httpx
 import pytest
 
 import arm_ripper.titles_read as titles_read_module
-from arm_common.schemas import ScanTitle, TitlesReport
-from arm_ripper.scan.makemkv import ScanError
-from arm_ripper.titles_read import NO_TITLES_FAILURE, TitlesRead
+from arm_common import ScanFailureReason
+from arm_common.schemas import ScanFailure, ScanTitle, TitlesReport
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError
+from arm_ripper.titles_read import NO_TITLES_DETAIL, TitlesRead
 
 JOB = "job_test"
 
@@ -62,23 +63,42 @@ async def test_the_read_gives_up_after_the_idle_limit_it_was_started_with(monkey
     assert runs == [("/dev/sr0", 120, 300.0, 45.0)]
 
 
-@pytest.mark.parametrize("error", [ScanError("makemkvcon timed out after 300.0s"), OSError("device gone")])
-async def test_a_failed_read_posts_the_reason(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+async def test_a_failed_read_posts_makemkvs_typed_reason(monkeypatch: pytest.MonkeyPatch) -> None:
+    error = MakemkvScanFailed(
+        ScanFailureReason.VOLUME_KEY_UNKNOWN, "makemkvcon reported volume_key_unknown", ("a", "b")
+    )
     _scan_titles(monkeypatch, error)
     backend = _Backend()
     read = TitlesRead(backend)  # type: ignore[arg-type]
     read.start(JOB, "/dev/sr0", 120, 300.0)
     assert await read.wait(JOB) is False
-    assert backend.reports == [(JOB, TitlesReport(failure=str(error)))]
+    failure = ScanFailure(
+        reason=ScanFailureReason.VOLUME_KEY_UNKNOWN,
+        detail="makemkvcon reported volume_key_unknown",
+        output_tail=["a", "b"],
+    )
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
 
 
-async def test_a_disc_makemkv_lists_nothing_on_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("error", [ScanError("makemkvcon binary not found on PATH"), OSError("device gone")])
+async def test_a_read_that_never_ran_posts_a_makemkv_error(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    _scan_titles(monkeypatch, error)
+    backend = _Backend()
+    read = TitlesRead(backend)  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 300.0)
+    assert await read.wait(JOB) is False
+    failure = ScanFailure(reason=ScanFailureReason.MAKEMKV_ERROR, detail=str(error))
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
+
+
+async def test_a_disc_makemkv_lists_nothing_on_is_a_no_titles_failure(monkeypatch: pytest.MonkeyPatch) -> None:
     _scan_titles(monkeypatch, [])
     backend = _Backend()
     read = TitlesRead(backend)  # type: ignore[arg-type]
     read.start(JOB, "/dev/sr0", 120, 300.0)
     assert await read.wait(JOB) is False
-    assert backend.reports == [(JOB, TitlesReport(failure=NO_TITLES_FAILURE))]
+    failure = ScanFailure(reason=ScanFailureReason.NO_TITLES, detail=NO_TITLES_DETAIL)
+    assert backend.reports == [(JOB, TitlesReport(failure=failure))]
 
 
 async def test_a_post_the_backend_rejects_is_a_failed_read(

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 
 from arm_backend import identify_flow
-from arm_backend.job_failure import fail_job, mark_job_failed
+from arm_backend.job_failure import fail_job, mark_job_failed, scan_failure_text
 from arm_common import Drive, DriveStatus, Job, JobStatus, SessionApplication, Track
 from arm_common.enums import DiscType, ScanFailureReason, SessionApplicationStatus, TrackKind, TrackStatus
 from arm_common.schemas import IdentifyRequest, ScanFailure, ScanResult
@@ -80,24 +80,24 @@ async def test_mark_job_failed_counts_the_kept_tracks_and_leaves_the_commit_to_t
 
 @pytest.mark.parametrize("reason", list(ScanFailureReason))
 def test_failure_text_is_a_sentence_for_every_reason(reason: ScanFailureReason) -> None:
-    text = identify_flow._failure_text(ScanFailure(reason=reason, detail="the detail"))
+    text = scan_failure_text(ScanFailure(reason=reason, detail="the detail"))
     assert text.endswith(".")
     assert len(text) > 40
 
 
 def test_failure_texts_differ_per_reason() -> None:
-    texts = {identify_flow._failure_text(ScanFailure(reason=r, detail="d")) for r in ScanFailureReason}
+    texts = {scan_failure_text(ScanFailure(reason=r, detail="d")) for r in ScanFailureReason}
     assert len(texts) == len(ScanFailureReason)
 
 
 def test_a_drive_read_error_tells_the_operator_to_clean_the_disc_and_insert_it_again() -> None:
-    text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.DRIVE_READ_ERROR, detail="d"))
+    text = scan_failure_text(ScanFailure(reason=ScanFailureReason.DRIVE_READ_ERROR, detail="d"))
     assert text == ("The drive couldn't read this disc (medium errors). Clean or check the disc and insert it again.")
 
 
 def test_a_probe_timeout_names_the_limit_in_minutes() -> None:
     failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail="disc probe exceeded 1500s")
-    assert identify_flow._failure_text(failure) == (
+    assert scan_failure_text(failure) == (
         "Reading the disc took longer than 25 minutes; ARM stopped. Eject, check the disc and insert it again."
     )
 
@@ -116,16 +116,21 @@ def test_a_probe_timeout_names_the_limit_in_minutes() -> None:
 )
 def test_a_probe_timeout_names_a_short_limit_as_read(detail: str, limit: str) -> None:
     failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=detail)
-    assert identify_flow._failure_text(failure).startswith(f"Reading the disc took longer than {limit}; ARM stopped.")
+    assert scan_failure_text(failure).startswith(f"Reading the disc took longer than {limit}; ARM stopped.")
 
 
 def test_a_probe_timeout_without_a_readable_limit_still_tells_the_operator_what_to_do() -> None:
     failure = ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail="the detail")
-    assert identify_flow._failure_text(failure).startswith("Reading the disc took too long; ARM stopped.")
+    assert scan_failure_text(failure).startswith("Reading the disc took too long; ARM stopped.")
+
+
+def test_failure_text_for_a_disc_makemkv_lists_nothing_on() -> None:
+    text = scan_failure_text(ScanFailure(reason=ScanFailureReason.NO_TITLES, detail="d"))
+    assert text.startswith("MakeMKV listed no titles on this disc")
 
 
 def test_failure_text_names_no_ip_address_for_an_unknown_key() -> None:
-    text = identify_flow._failure_text(ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d"))
+    text = scan_failure_text(ScanFailure(reason=ScanFailureReason.VOLUME_KEY_UNKNOWN, detail="d"))
     assert "volume key is unknown" in text
     assert "HTTPS (TCP 443)" in text
     assert not re.search(r"\d+\.\d+\.\d+\.\d+", text)
@@ -162,7 +167,7 @@ async def test_run_with_a_scan_failure_fails_the_job_and_does_nothing_else() -> 
 
     assert job.status == JobStatus.FAILED
     assert job.disc_type == DiscType.BLURAY
-    assert job.failure_reason == identify_flow._failure_text(scan.failure)  # type: ignore[arg-type]
+    assert job.failure_reason == scan_failure_text(scan.failure)  # type: ignore[arg-type]
     assert job.title is None
     assert [r for r in db.added if type(r).__name__ == "DiscFingerprint"] == []
     assert [e["event_type"] for e in hub.events] == ["rip.failed"]

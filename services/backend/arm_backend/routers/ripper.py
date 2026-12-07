@@ -20,7 +20,7 @@ from arm_backend.job_abandon import abandon_job_transition, abandons_on_disc_rem
 from arm_backend.early_staging import stage_finished_track
 from arm_backend.log_safely import log_safely, log_safely_sync
 from arm_backend.metadata import MetadataDispatcher
-from arm_backend.job_failure import fail_job
+from arm_backend.job_failure import fail_job, scan_failure_text
 from arm_backend.identify_flow import DiscAlreadyRippedError, IdentifyFlow, RippingPausedError, UnknownDriveError
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
@@ -666,7 +666,7 @@ async def post_titles(
         ) from exc
     if req.failure is not None and job.status == JobStatus.RIPPING:
         # Start was pressed while MakeMKV was still reading: the rip waits for a map that will never come.
-        await fail_job(session, hub, job, f"MakeMKV cannot read this disc: {req.failure}")
+        await fail_job(session, hub, job, scan_failure_text(req.failure))
 
 
 @router.post("/jobs/{job_id}/resume", response_model=RipStartResponse)

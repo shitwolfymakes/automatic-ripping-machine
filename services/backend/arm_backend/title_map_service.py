@@ -24,7 +24,7 @@ from arm_backend.ws import WSHub
 from arm_common import Job
 from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates
 from arm_common.models import Track
-from arm_common.schemas import ScanResult, ScanTitle, TitlesReport
+from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReport
 from arm_common.title_map import TitleMap, map_titles
 
 logger = logging.getLogger("arm_backend.title_map_service")
@@ -42,10 +42,10 @@ def stored_scan(job: Job) -> ScanResult | None:
     return ScanResult.model_validate(scan_dict) if scan_dict else None
 
 
-def makemkv_failure(job: Job) -> str | None:
-    """The reason MakeMKV could not read the job's disc, when it could not."""
-    reason = (job.metadata_json or {}).get(MAKEMKV_FAILURE_KEY)
-    return reason if isinstance(reason, str) else None
+def makemkv_failure(job: Job) -> ScanFailure | None:
+    """Why MakeMKV could not read the job's disc, when it could not."""
+    stored = (job.metadata_json or {}).get(MAKEMKV_FAILURE_KEY)
+    return None if stored is None else ScanFailure.model_validate(stored)
 
 
 def title_map_of(scan: ScanResult) -> TitleMap | None:
@@ -75,7 +75,7 @@ def start_blocker(job: Job) -> str | None:
     if scan is None or not is_structure_scan(scan) or scan.titles:
         return None
     failure = makemkv_failure(job)
-    return TITLES_PENDING if failure is None else f"makemkv_failed: {failure}"
+    return TITLES_PENDING if failure is None else f"makemkv_failed: {failure.reason.value}: {failure.detail}"
 
 
 def title_numbers(scan: ScanResult | None, tracks: Sequence[Track]) -> dict[str, int]:
@@ -128,8 +128,13 @@ async def apply_titles_report(db: AsyncSession, hub: WSHub, job: Job, report: Ti
     metadata = {k: v for k, v in (job.metadata_json or {}).items() if k != MAKEMKV_FAILURE_KEY}
     refreshed: set[str] = set()
     if report.failure is not None:
-        metadata[MAKEMKV_FAILURE_KEY] = report.failure
-        logger.warning("titles job_id=%s: makemkv could not read the disc: %s", job.id, report.failure)
+        metadata[MAKEMKV_FAILURE_KEY] = report.failure.model_dump(mode="json")
+        logger.warning(
+            "titles job_id=%s: makemkv could not read the disc: %s (%s)",
+            job.id,
+            report.failure.reason.value,
+            report.failure.detail,
+        )
     else:
         scan = scan.model_copy(update={"titles": report.titles})
         metadata["scan_result"] = scan.model_dump(mode="json")
