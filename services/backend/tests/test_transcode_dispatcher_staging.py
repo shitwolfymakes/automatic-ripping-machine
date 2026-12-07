@@ -1,21 +1,23 @@
-"""The dispatcher's staging gate: encode tasks wait for a STAGED source, passthrough waits only on an active
-stage, and held tasks neither spawn nor use the encode cap."""
+"""The dispatcher's staging gate: encode tasks wait for a STAGED source and fail with a FAILED one, passthrough
+waits only on an active stage, and held tasks neither spawn nor use the encode cap."""
 
 from __future__ import annotations
 
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
 from arm_backend import transcode_dispatcher
-from arm_backend.transcode_dispatcher import TranscodeDispatcher, held_for_staging
+from arm_backend.transcode_dispatcher import TranscodeDispatcher, failed_stage_reason, held_for_staging
 from arm_backend.ws import WSHub
 from arm_common import (
     ContainerFormat,
     MediaType,
+    SessionApplicationStatus,
     StageStatus,
     Track,
     TrackKind,
@@ -83,9 +85,29 @@ def _encode_db(stages: list[TrackStage] | None) -> FakeSession:
 
 
 @pytest.mark.parametrize(
-    "stage_status",
-    [None, StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED, StageStatus.FAILED],
+    ("stage_status", "preset", "expected"),
+    [
+        (None, _ENCODE, None),
+        (StageStatus.COPYING, _ENCODE, None),
+        (StageStatus.STAGED, _ENCODE, None),
+        (StageStatus.FAILED, None, None),
+        (StageStatus.FAILED, _ENCODE, "staging the source failed: source file is gone"),
+    ],
 )
+def test_failed_stage_reason(
+    stage_status: StageStatus | None, preset: TranscodePreset | None, expected: str | None
+) -> None:
+    stage = None if stage_status is None else _stage(stage_status)
+    if stage is not None:
+        stage.last_error = "source file is gone"
+    assert failed_stage_reason(stage, preset) == expected
+
+
+def test_failed_stage_reason_without_a_recorded_error() -> None:
+    assert failed_stage_reason(_stage(StageStatus.FAILED), _ENCODE) == "staging the source failed: no reason recorded"
+
+
+@pytest.mark.parametrize("stage_status", [None, StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED])
 async def test_an_encode_task_waits_until_its_source_is_staged(stage_status: StageStatus | None) -> None:
     db = _encode_db([] if stage_status is None else [_stage(stage_status)])
     docker = MagicMock()
@@ -95,6 +117,30 @@ async def test_an_encode_task_waits_until_its_source_is_staged(stage_status: Sta
 
     docker.containers.run.assert_not_called()
     assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+
+
+async def test_an_encode_task_fails_with_its_failed_stage_error() -> None:
+    stage = _stage(StageStatus.FAILED)
+    stage.last_error = "source file is gone"
+    db = _encode_db([stage])
+    docker = MagicMock()
+    hub = WSHub()
+    sent: list[dict[str, Any]] = []
+
+    async def _capture(**kwargs: Any) -> None:
+        sent.append(kwargs)
+
+    hub.emit = _capture  # type: ignore[method-assign]
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), docker, hub)
+
+    assert await disp.spawn_pending(db) == 0
+
+    docker.containers.run.assert_not_called()
+    task = db.rows["transcode_tasks"][0]
+    assert task.status == TranscodeTaskStatus.FAILED
+    assert task.last_error == "staging the source failed: source file is gone"
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.FAILED
+    assert [e["event_type"] for e in sent].count("task.failed") == 1
 
 
 async def test_an_encode_task_spawns_once_its_source_is_staged() -> None:
