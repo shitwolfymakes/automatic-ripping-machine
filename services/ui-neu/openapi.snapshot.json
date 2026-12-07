@@ -16585,7 +16585,7 @@
           "scan_timeout_seconds": {
             "type": "integer",
             "title": "Scan Timeout Seconds",
-            "default": 300
+            "default": 1200
           }
         },
         "type": "object",
