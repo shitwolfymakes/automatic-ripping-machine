@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { LiveSample } from '$lib/live/feeds';
-import { currentRipSample, isVideoDisc, railRipProgress, ripProgressFromTracks, showsRipRow } from '../rip-progress';
+import {
+	currentRipSample,
+	isVideoDisc,
+	jobRipFallback,
+	railRipProgress,
+	ripProgressFromTracks,
+	showsRipRow
+} from '../rip-progress';
 
 describe('ripProgressFromTracks', () => {
 	it('counts done, failed and total and finds the current track', () => {
@@ -127,5 +134,34 @@ describe('currentRipSample', () => {
 	it('takes a report from a later attempt, keyed by the attempt it names', () => {
 		const live = ripSample(3);
 		expect(currentRipSample(live, 2)).toEqual({ live, attempts: 3 });
+	});
+});
+
+describe('jobRipFallback', () => {
+	const sample = (trackId: string | null): LiveSample => ({
+		pct: 30,
+		etaSeconds: null,
+		fps: null,
+		avgFps: null,
+		pass: null,
+		bytesDone: null,
+		bytesTotal: null,
+		rateBps: null,
+		phase: null,
+		trackId
+	});
+
+	it('is the job-level sample when it names the track and the track has no sample of its own', () => {
+		const job = sample('trk_1');
+		expect(jobRipFallback(job, null, 'trk_1')).toBe(job);
+	});
+
+	it('is null once the track has its own sample', () => {
+		expect(jobRipFallback(sample('trk_1'), sample('trk_1'), 'trk_1')).toBeNull();
+	});
+
+	it('is null when the job-level report names another track, or there is none', () => {
+		expect(jobRipFallback(sample('trk_2'), null, 'trk_1')).toBeNull();
+		expect(jobRipFallback(null, null, 'trk_1')).toBeNull();
 	});
 });

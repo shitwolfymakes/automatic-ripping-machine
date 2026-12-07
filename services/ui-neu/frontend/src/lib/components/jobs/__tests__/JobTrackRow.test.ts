@@ -478,6 +478,26 @@ describe('JobTrackRow', () => {
 			expect(screen.getByTestId('track-rip-row')).toHaveTextContent('7%');
 		});
 
+		// A rip that never sends the `track_*` keys (a dd data copy, a MakeMKV backup, a CD with no track
+		// durations): the store holds no track sample, so the row draws the job-level report naming the track.
+		it.each(['data', 'bluray', 'cd'] as const)(
+			'on a %s rip with no per-track figures, shows the job-level percent, time left and transfer',
+			(discType) => {
+				jobLiveGet.mockReturnValue({
+					rip: { ...live('trk_1', 30), attempts: undefined, bytesDone: 3e9, bytesTotal: 1e10, rateBps: 2e7 },
+					transcode: null
+				});
+				renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), {
+					job: { status: 'ripping', disc_type: discType }
+				});
+				const row = screen.getByTestId('track-rip-row');
+				expect(row).toHaveTextContent('30%');
+				expect(row).toHaveTextContent('10m left');
+				expect(row).toHaveTextContent(/\/s/);
+				expect(row).not.toHaveTextContent('Waiting');
+			}
+		);
+
 		it('on a CD with no report yet, shows no row', () => {
 			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { status: 'ripping', disc_type: 'cd' } });
 			expect(screen.queryByTestId('track-rip-row')).toBeNull();
