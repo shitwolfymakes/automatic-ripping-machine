@@ -256,11 +256,6 @@ def test_waiting_job_with_disc_id_picks_the_pre_rip_job_holding_that_disc():
     assert waiting_job_with_disc_id([ripping, other], _DISC_ID) is None
 
 
-def test_waiting_job_with_disc_id_matches_nothing_for_an_empty_id():
-    no_id = _cd_job("job_held", status=JobStatus.AWAITING_REVIEW, disc_id="")
-    assert waiting_job_with_disc_id([no_id], "") is None
-
-
 @pytest.mark.asyncio
 async def test_a_scan_without_fingerprints_reuses_the_waiting_job_with_its_disc_id():
     db = FakeSession()
@@ -434,3 +429,26 @@ def test_stored_scan_reads_the_scan_identify_stored(meta, expected):
     job = _job("job_a", drive_id="drv_1", status=JobStatus.AWAITING_REVIEW)
     job.metadata_json = meta
     assert stored_scan(job) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_stored_scan_that_no_longer_validates_matches_nothing(caplog: pytest.LogCaptureFixture):
+    """A held job whose stored scan predates a schema change must not fail every identify on its drive."""
+    db = FakeSession()
+    job = _job("job_old", drive_id="drv_1", status=JobStatus.AWAITING_REVIEW)
+    job.metadata_json = {"scan_result": {"disc_type": "laserdisc", "titles": "not a list"}}
+    db.rows["jobs"] = [job]
+    assert stored_scan(job) is None
+    assert await find_reusable_job_for_disc(db, drive_id="drv_1", scan=_dvd_scan(), fingerprints=[]) is None
+    assert "job_old: stored scan no longer validates" in caplog.text
+
+
+@pytest.mark.parametrize("side", ["held", "rescan"])
+def test_a_scan_without_a_minimum_title_length_takes_the_floor_from_the_other(side):
+    """A scan stored before the minimum title length was recorded has None; the
+    other scan's minimum is the floor, so its shorter titles are left out of both."""
+    without = _dvd_scan(titles=_titles(5400, 1300, 600, 60), min_length=None)
+    with_min = _dvd_scan(min_length=120)
+    held, rescan = (without, with_min) if side == "held" else (with_min, without)
+    assert same_disc_scan(held, rescan)
+    assert not same_disc_scan(without, with_min.model_copy(update={"min_title_length_seconds": None}))

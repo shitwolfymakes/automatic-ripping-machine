@@ -12,9 +12,9 @@ up the drive's non-terminal jobs and decide, in order:
 A matched job in a pre-rip status is reused (refresh scan, preserve identity +
 pending_session_id); a ripping one is returned in flight (restart race). No
 match -> None (caller creates a fresh Job).
-A scan with no fingerprints but a MusicBrainz disc id (every audio CD that
-MusicBrainz knows) instead matches only a pre-rip job whose stored scan has the
-same disc id, so the held CD seen again lands in its job.
+A scan with no fingerprints but a MusicBrainz disc id (every readable audio CD:
+the ripper computes the id locally) instead matches only a pre-rip job whose
+stored scan has the same disc id, so the held CD seen again lands in its job.
 
 FakeSession can't evaluate a multi-table JOIN, so we fetch candidate jobs by
 drive+status, then match fingerprints in Python — mirroring drives.py:_current_job.
@@ -28,6 +28,7 @@ import logging
 from collections.abc import Mapping, Sequence, Set
 from typing import Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -141,9 +142,15 @@ def _decision_for(job: Job) -> ReuseDecision:
 
 
 def stored_scan(job: Job) -> ScanResult | None:
-    """The scan identify stored on `job`, or None when it has none."""
+    """The scan identify stored on `job`, or None when it has none or it no longer validates."""
     raw = (job.metadata_json or {}).get("scan_result")
-    return ScanResult.model_validate(raw) if raw else None
+    if not raw:
+        return None
+    try:
+        return ScanResult.model_validate(raw)
+    except ValidationError:
+        logger.warning("job %s: stored scan no longer validates; it matches no rescan", job.id)
+        return None
 
 
 def same_disc_scan(a: ScanResult, b: ScanResult) -> bool:
@@ -176,9 +183,7 @@ def stored_musicbrainz_disc_id(job: Job) -> str:
 
 
 def waiting_job_with_disc_id(candidates: Sequence[Job], disc_id: str) -> Job | None:
-    """The first pre-rip job among `candidates` whose stored scan has `disc_id`; None for an empty id or no such job."""
-    if not disc_id:
-        return None
+    """The first pre-rip job among `candidates` whose stored scan has the non-empty `disc_id`; None for no such job."""
     return next(
         (j for j in candidates if j.status in PRE_RIP_JOB_STATUSES and stored_musicbrainz_disc_id(j) == disc_id),
         None,
