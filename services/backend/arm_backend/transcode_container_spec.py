@@ -35,7 +35,7 @@ def running_task_containers(docker: Any, task_id: str) -> list[Any]:
 
 def stop_task_containers(docker: Any, task_id: str) -> list[str]:
     """Stop every running container labelled with `task_id` and return their ids.
-    Task containers run with auto_remove, so a stopped one is also removed.
+    A stopped one stays behind until the dispatcher's reaper removes it.
     Blocking; raises what docker raises."""
     stopped: list[str] = []
     for container in running_task_containers(docker, task_id):
