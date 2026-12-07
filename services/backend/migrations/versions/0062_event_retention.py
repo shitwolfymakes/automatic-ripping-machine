@@ -10,7 +10,7 @@ runs that action as one UPDATE per deleted event, so their `event_id`
 columns are indexed to keep a prune batch from scanning both tables for
 every event it deletes.
 
-Revision ID: 0053_event_retention
+Revision ID: 0062_event_retention
 Revises: 0052_config_min_title_length
 Create Date: 2026-12-03
 """
@@ -20,7 +20,7 @@ from typing import Sequence, Union
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0053_event_retention"
+revision: str = "0062_event_retention"
 down_revision: Union[str, None] = "0052_config_min_title_length"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
