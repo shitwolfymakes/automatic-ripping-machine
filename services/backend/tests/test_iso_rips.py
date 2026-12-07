@@ -630,7 +630,7 @@ async def test_cancel_commits_the_abandon_before_removing_the_container() -> Non
     only then removes the container."""
     db = FakeSession()
     drive = _virtual()
-    job = _job("job_1", "drv_iso1", JobStatus.RIPPING)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", "drv_iso1", JobStatus.RIPPING)
     db.rows["drives"] = [drive]
     db.rows["jobs"] = [job]
     manager, hub = _OrderingManager(db), _Hub()
