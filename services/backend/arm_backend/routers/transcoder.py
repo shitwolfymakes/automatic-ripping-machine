@@ -45,6 +45,7 @@ from arm_backend.config import Settings, staging_root
 from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageTooLarge, ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.music_tag_settings import (
@@ -452,6 +453,7 @@ async def complete(
         "transcode.completed", transcode_task_events.announce_completed(db, task, req.output_path, req.size_bytes)
     )
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task
 
 
@@ -508,4 +510,5 @@ async def fail(
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task

@@ -41,7 +41,6 @@ from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
-from arm_backend.session_raw_cleanup import remove_raw_after_sessions
 from arm_common import (
     Gpu,
     Job,
@@ -834,7 +833,7 @@ async def settle_session_application(
 ) -> AggregateOutcome:
     """Recompute the application's status from its tasks and announce a terminal
     transition. The caller commits, logs its task's own milestone, then passes the
-    outcome to `log_session_settled`."""
+    outcome to `log_session_settled` and `remove_raw_when_session_settled`."""
     outcome = await aggregate_session_application(db, application)
     if outcome.event_type is not None:
         await emit_session_outcome(hub, db, application, outcome.event_type)
@@ -842,12 +841,10 @@ async def settle_session_application(
 
 
 async def log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
-    """Log `session.completed` for a committed terminal transition, then remove the
-    job's raw folder if its sessions call for it; nothing when the application did
-    not settle. A failure in either is logged, never raised."""
+    """Log `session.completed` for a committed terminal transition; nothing when the
+    application did not settle. A failure in the logging is logged, never raised."""
     if outcome.event_type is not None:
         await log_safely("session.completed", _log_session_settled(db, application, outcome))
-        await remove_raw_after_sessions(db, application.job_id)
 
 
 async def _log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:

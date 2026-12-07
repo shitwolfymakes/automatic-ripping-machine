@@ -58,6 +58,7 @@ function expectIdle(a: DiscReviewJobActions) {
 	expect(a.starting).toBe(false);
 	expect(a.pauseBusy).toBe(false);
 	expect(a.confirmDelete).toBe(false);
+	expect(a.confirmCancel).toBe(false);
 	expect(a.errorMessage).toBeNull();
 	expect(dismiss).not.toHaveBeenCalled();
 	expect(refresh).not.toHaveBeenCalled();
@@ -84,12 +85,22 @@ describe('DiscReviewJobActions', () => {
 			expectIdle(a);
 		});
 
+		it('closes an open confirmation when the job vanished', async () => {
+			const a = make();
+			a.confirmCancel = true;
+			await a.cancel(undefined, false);
+			expect(a.confirmCancel).toBe(false);
+			expect(abandonJobMock).not.toHaveBeenCalled();
+		});
+
 		it('abandons the job, then dismisses and refreshes, with the flag up while pending', async () => {
 			const d = deferred();
 			abandonJobMock.mockReturnValue(d.promise);
 			const a = make();
 			a.errorMessage = 'old';
+			a.confirmCancel = true;
 			const p = a.cancel(createJob({ id: 'j1' }), false);
+			expect(a.confirmCancel).toBe(false);
 			expect(a.cancelling).toBe(true);
 			expect(a.errorMessage).toBeNull();
 			d.resolve();
@@ -138,6 +149,14 @@ describe('DiscReviewJobActions', () => {
 			await a.remove(undefined);
 			expect(deleteJobMock).not.toHaveBeenCalled();
 			expectIdle(a);
+		});
+
+		it('closes an open confirmation when the job vanished', async () => {
+			const a = make();
+			a.confirmDelete = true;
+			await a.remove(undefined);
+			expect(a.confirmDelete).toBe(false);
+			expect(deleteJobMock).not.toHaveBeenCalled();
 		});
 
 		it('closes the confirmation, deletes, then dismisses and refreshes', async () => {

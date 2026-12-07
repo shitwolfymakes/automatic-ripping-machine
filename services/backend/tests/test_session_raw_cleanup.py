@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from arm_backend import session_raw_cleanup, transcode_apply
+from arm_backend import session_raw_cleanup
 from arm_backend.transcode_apply import AggregateOutcome, log_session_settled
 from arm_common import DiscType, Job, JobStatus, MediaType, Session, SessionApplication, SessionApplicationStatus
 
@@ -169,14 +169,14 @@ async def test_remove_raw_after_sessions_never_raises(
     assert "raw cleanup after sessions failed" in caplog.text
 
 
+_SETTLED_DONE = AggregateOutcome(transitioned_to=S.DONE, event_type="session.completed", done=1, total=1)
+
+
 @pytest.mark.parametrize(
     ("outcome", "cleaned"),
-    [
-        (AggregateOutcome(transitioned_to=S.DONE, event_type="session.completed", done=1, total=1), True),
-        (AggregateOutcome(transitioned_to=None, event_type=None), False),
-    ],
+    [(_SETTLED_DONE, True), (AggregateOutcome(transitioned_to=None, event_type=None), False)],
 )
-async def test_log_session_settled_runs_cleanup_only_on_a_settle(
+async def test_remove_raw_when_session_settled_runs_cleanup_only_on_a_settle(
     monkeypatch: pytest.MonkeyPatch, outcome: AggregateOutcome, cleaned: bool
 ) -> None:
     calls: list[str] = []
@@ -184,7 +184,20 @@ async def test_log_session_settled_runs_cleanup_only_on_a_settle(
     async def _cleanup(_db: object, job_id: str) -> None:
         calls.append(job_id)
 
-    monkeypatch.setattr(transcode_apply, "remove_raw_after_sessions", _cleanup)
+    monkeypatch.setattr(session_raw_cleanup, "remove_raw_after_sessions", _cleanup)
     application = _app("sap_1", "ses_on", S.DONE)
-    await log_session_settled(_db([application]), application, outcome)
+    await session_raw_cleanup.remove_raw_when_session_settled(_db([application]), application, outcome)
     assert calls == ([JOB_ID] if cleaned else [])
+
+
+async def test_remove_raw_when_session_settled_removes_the_raw_dir_when_due(raw_dir: Path) -> None:
+    application = _app("sap_1", "ses_on", S.DONE)
+    await session_raw_cleanup.remove_raw_when_session_settled(_db([application]), application, _SETTLED_DONE)
+    assert not raw_dir.exists()
+
+
+async def test_log_session_settled_only_logs_and_leaves_the_raw_dir(raw_dir: Path) -> None:
+    """The removal is its own hook: logging a settle that calls for it removes nothing."""
+    application = _app("sap_1", "ses_on", S.DONE)
+    await log_session_settled(_db([application]), application, _SETTLED_DONE)
+    assert raw_dir.exists()

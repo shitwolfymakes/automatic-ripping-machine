@@ -232,6 +232,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({ id: 'job_9' });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(mockCancel).toHaveBeenCalledWith('job_9');
 			});
@@ -242,6 +243,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { ondismiss });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(ondismiss).toHaveBeenCalled();
 			});
@@ -252,6 +254,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { onrefresh });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(onrefresh).toHaveBeenCalled();
 			});

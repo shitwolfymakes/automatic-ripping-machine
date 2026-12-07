@@ -5,7 +5,8 @@
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { removeRawOnAbandon, removeRawOnDelete, transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
@@ -118,6 +119,12 @@
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
 	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
+	// The Cancel confirmation's wording: a held repeat disc is discarded, an ISO
+	// rip also loses its virtual drive, and either way the raw-files setting
+	// decides the partial rip.
+	let cancelVerb = $derived(previousId ? 'Discard' : 'Cancel');
+	let cancelQuestion = $derived(fromIso ? 'Cancel this rip and remove the virtual drive?' : `${cancelVerb} this job?`);
+	let cancelMessage = $derived(`${cancelQuestion} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(identitySuggestionOf(displayJob));
@@ -304,7 +311,7 @@
 			previouslyRipped={!!previousId}
 			{fromIso}
 			onapplysession={() => (showApplySession = true)}
-			oncancel={() => actions.cancel(job, fromIso)}
+			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
 		/>
 
@@ -380,9 +387,19 @@
 	{/if}
 
 	<ConfirmDialog
+		open={actions.confirmCancel}
+		title={`${cancelVerb} job`}
+		message={cancelMessage}
+		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
+		variant="danger"
+		onconfirm={() => actions.cancel(job, fromIso)}
+		oncancel={() => (actions.confirmCancel = false)}
+	/>
+
+	<ConfirmDialog
 		open={actions.confirmDelete}
 		title="Delete job"
-		message="Delete this job? Files already in your library are kept. This cannot be undone."
+		message={`Delete this job? Files already in your library are kept. ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`}
 		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => actions.remove(job)}
