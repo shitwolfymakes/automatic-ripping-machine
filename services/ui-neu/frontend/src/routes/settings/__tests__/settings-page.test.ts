@@ -667,6 +667,47 @@ describe('Settings Page', () => {
 			await waitFor(() => expect(screen.getByText('Family Discord')).toBeInTheDocument());
 		});
 
+		it('saves the Notifications event history and folds the saved value back into the page', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			const groups = mockSchema.groups.map((g) =>
+				g.name === 'Notifications'
+					? {
+							...g,
+							fields: [
+								...g.fields,
+								{
+									key: 'event_retention_days',
+									group: 'Notifications',
+									tier: 'operator',
+									label: 'Keep events for (days)',
+									help: '',
+									type: 'int',
+									editable: true,
+									enum_values: null
+								}
+							]
+						}
+					: g
+			);
+			vi.mocked(fetchSettings).mockResolvedValueOnce({
+				config: { ...mockConfig, event_retention_days: 30 },
+				schema: { groups },
+				infra: { RAW_ROOT: '/raw' },
+				arm_config: {},
+				transcoder_config: null
+			} as never);
+			await renderAndOpenTab('Notifications');
+			const field = await screen.findByLabelText('Keep events for (days)');
+			await fireEvent.input(field, { target: { value: '7' } });
+			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ event_retention_days: 7 }));
+			// The tab remounts from the page's config, so 7 shows only if the page folded the save in.
+			await fireEvent.click(screen.getAllByText('Drives')[0]);
+			await fireEvent.click(screen.getAllByText('Notifications')[0]);
+			await waitFor(() => expect(screen.getByLabelText('Keep events for (days)')).toHaveValue(7));
+		});
+
 		it('renders drives tab with collapsible diagnostics toggle', async () => {
 			await renderAndOpenTab('Drives');
 			await waitFor(() => {

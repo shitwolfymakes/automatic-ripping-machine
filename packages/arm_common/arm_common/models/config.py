@@ -13,6 +13,8 @@ from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedActi
 # This well-formed default keeps the first audio-CD rip working on a fresh
 # install; it is the single source of truth for the model default AND the
 # router fallback when an operator hasn't set their own.
+# Days a settled event is kept before the message dispatcher prunes it.
+DEFAULT_EVENT_RETENTION_DAYS = 30
 DEFAULT_MUSICBRAINZ_USER_AGENT = "ARM/3.0.0 ( https://github.com/automatic-ripping-machine/automatic-ripping-machine )"
 
 
@@ -159,6 +161,13 @@ class Config(SQLModel, table=True):
     notifications_enabled: bool = Field(
         default=False,
         sa_column=Column(Boolean, nullable=False, server_default="false"),
+    )
+    # Settled events (notified, or of a type no notification selects) older
+    # than this many days are pruned by the message dispatcher; 0 keeps every
+    # event forever.
+    event_retention_days: int = Field(
+        default=DEFAULT_EVENT_RETENTION_DAYS,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_EVENT_RETENTION_DAYS)),
     )
     session_signing_key: bytes | None = Field(sa_column=Column(LargeBinary, nullable=True))
     # One-shot marker: built-in session_routes are seeded only when this

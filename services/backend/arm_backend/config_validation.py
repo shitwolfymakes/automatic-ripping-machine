@@ -69,6 +69,7 @@ def _validate_manual_wait(fields: dict[str, Any]) -> None:
 
 
 MAX_MIN_TITLE_LENGTH_SECONDS = 3600
+MAX_EVENT_RETENTION_DAYS = 3650
 
 
 def _validate_min_title_length(fields: dict[str, Any]) -> None:
@@ -79,6 +80,18 @@ def _validate_min_title_length(fields: dict[str, Any]) -> None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"min_title_length_seconds must be 0 to {MAX_MIN_TITLE_LENGTH_SECONDS} seconds",
+        )
+
+
+def _validate_event_retention(fields: dict[str, Any]) -> None:
+    if "event_retention_days" not in fields:
+        return
+    days = fields["event_retention_days"]
+    # 0 keeps events forever; ten years is the ceiling.
+    if days is None or not 0 <= days <= MAX_EVENT_RETENTION_DAYS:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"event_retention_days must be 0 to {MAX_EVENT_RETENTION_DAYS} days",
         )
 
 
@@ -154,6 +167,7 @@ def validate_config_update(fields: dict[str, Any], raw: dict[str, Any], cfg: Con
     _validate_positive_ints(fields)
     _validate_manual_wait(fields)
     _validate_min_title_length(fields)
+    _validate_event_retention(fields)
     _validate_on_previously_ripped(fields)
     _validate_iso_rip_cap(fields)
     _validate_transcode_enabled_not_null(fields)
