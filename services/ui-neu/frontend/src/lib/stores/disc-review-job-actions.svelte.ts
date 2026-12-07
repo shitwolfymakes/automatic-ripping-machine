@@ -25,6 +25,9 @@ export class DiscReviewJobActions {
 	starting = $state(false);
 	pauseBusy = $state(false);
 	confirmDelete = $state(false);
+	// Cancel abandons, which the remove_raw_on_abandon setting may turn into
+	// removing the partial rip, so it asks first like Delete.
+	confirmCancel = $state(false);
 	errorMessage = $state<string | null>(null);
 
 	readonly #done: JobActionCallbacks;
@@ -35,6 +38,7 @@ export class DiscReviewJobActions {
 
 	cancel = async (job: JobView | undefined, fromIso: boolean): Promise<void> => {
 		if (!job) return;
+		this.confirmCancel = false;
 		this.cancelling = true;
 		this.errorMessage = null;
 		try {

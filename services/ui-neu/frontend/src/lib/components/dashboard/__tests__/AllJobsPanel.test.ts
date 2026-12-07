@@ -7,7 +7,7 @@ import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$l
 import AllJobsPanel from '../AllJobsPanel.svelte';
 import { DashboardJobs } from '$lib/stores/dashboard-jobs.svelte';
 import { createJob } from '$lib/__fixtures__/job';
-import { setRemoveRawOnDelete } from '$lib/stores/config';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -68,6 +68,13 @@ async function renderLoaded(jobs: JobView[] = [JOB], total = jobs.length) {
 	await waitFor(() => expect(screen.getByText('Old Movie')).toBeInTheDocument());
 	return r;
 }
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 describe('AllJobsPanel', () => {
 	beforeEach(async () => {

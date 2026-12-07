@@ -126,12 +126,35 @@ describe('config store', () => {
 		expect(get(removeRawOnDelete)).toBe(false);
 	});
 
+	it('removeRawOnAbandon is null before hydration and follows setRemoveRawOnAbandon, null included', async () => {
+		const { removeRawOnAbandon, setRemoveRawOnAbandon } = await import('../config');
+		expect(get(removeRawOnAbandon)).toBeNull();
+		setRemoveRawOnAbandon(false);
+		expect(get(removeRawOnAbandon)).toBe(false);
+		setRemoveRawOnAbandon(null);
+		expect(get(removeRawOnAbandon)).toBeNull();
+	});
+
+	it('hydrateConfig: removeRawOnAbandon takes the config value', async () => {
+		globalThis.fetch = vi.fn().mockResolvedValueOnce({
+			ok: true,
+			json: async () => ({ transcode_capable: true, transcode_enabled: true, remove_raw_on_abandon: false })
+		}) as unknown as typeof fetch;
+
+		const { removeRawOnAbandon, hydrateConfig } = await import('../config');
+		await hydrateConfig();
+		expect(get(removeRawOnAbandon)).toBe(false);
+	});
+
 	it('hydrateConfig: removeRawOnDelete goes back to unknown (null) on fetch failure', async () => {
 		globalThis.fetch = vi.fn().mockRejectedValueOnce(new Error('network')) as unknown as typeof fetch;
 
-		const { removeRawOnDelete, setRemoveRawOnDelete, hydrateConfig } = await import('../config');
+		const { removeRawOnDelete, removeRawOnAbandon, setRemoveRawOnDelete, setRemoveRawOnAbandon, hydrateConfig } =
+			await import('../config');
 		setRemoveRawOnDelete(true);
+		setRemoveRawOnAbandon(true);
 		await hydrateConfig();
 		expect(get(removeRawOnDelete)).toBeNull();
+		expect(get(removeRawOnAbandon)).toBeNull();
 	});
 });

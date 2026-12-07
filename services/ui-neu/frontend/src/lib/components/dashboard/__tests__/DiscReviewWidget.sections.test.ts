@@ -12,7 +12,7 @@ import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$l
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
-import { setRemoveRawOnDelete } from '$lib/stores/config';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -130,6 +130,13 @@ const TV_SOURCE_FAILED = {
 } as Partial<JobView>;
 
 const statusRow = () => screen.findByTestId('episode-status');
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 describe('DiscReviewWidget sections', () => {
 	beforeEach(() => {
@@ -419,11 +426,42 @@ describe('DiscReviewWidget sections', () => {
 			vi.mocked(abandonJob).mockRejectedValue('nope');
 			const { ondismiss } = renderCard();
 			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			expect(await screen.findByText('Failed to cancel the job')).toBeInTheDocument();
 			expect(ondismiss).not.toHaveBeenCalled();
 			await fireEvent.click(screen.getByRole('button', { name: 'Dismiss error' }));
 			expect(screen.queryByText('Failed to cancel the job')).toBeNull();
 		});
+
+		it('Cancel asks first and abandons nothing when the confirmation is dismissed', async () => {
+			const { ondismiss } = renderCard();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			const dialog = screen.getByRole('dialog');
+			expect(within(dialog).getByRole('heading', { name: 'Cancel job' })).toBeInTheDocument();
+			// Not hydrated: the raw-files setting is worded conditionally.
+			expect(
+				within(dialog).getByText(
+					'Cancel this job? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.'
+				)
+			).toBeInTheDocument();
+			await fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(abandonJob).not.toHaveBeenCalled();
+			expect(ondismiss).not.toHaveBeenCalled();
+		});
+
+		it.each([
+			[true, 'Any partial rip in the raw folder is removed too (Settings > Ripping > Raw files).'],
+			[false, 'Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).']
+		])(
+			'remove_raw_on_abandon=%s: the Cancel confirmation says what happens to any partial rip',
+			async (removeRaw, note) => {
+				setRemoveRawOnAbandon(removeRaw);
+				renderCard();
+				await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+				expect(screen.getByText(`Cancel this job? ${note}`)).toBeInTheDocument();
+			}
+		);
 
 		async function confirmDelete() {
 			await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));

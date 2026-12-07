@@ -1,11 +1,12 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
 // the title `{displayTitle}` (always a string) and `{displayJob.year}` (inside
 // an #if on it) each compile to `(...) ?? ''`.
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
 import { createIsoDrive } from '$lib/__fixtures__/drive';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 import type { DriveSummary } from '$lib/api/dashboard';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -60,6 +61,13 @@ function renderWidget(overrides = {}, drive: DriveSummary | null = null) {
 		}
 	});
 }
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 describe('DiscReviewWidget', () => {
 	afterEach(() => {
@@ -124,6 +132,7 @@ describe('DiscReviewWidget', () => {
 				props: { job: createJob({ status: 'awaiting_review' }), paused: false, ondismiss }
 			});
 			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			expect(await screen.findByText('409 job cannot be abandoned')).toBeInTheDocument();
 			expect(ondismiss).not.toHaveBeenCalled();
 		});
@@ -201,6 +210,12 @@ describe('DiscReviewWidget', () => {
 			const cancelBtn = screen.getByText('Cancel');
 			expect(cancelBtn).toHaveAttribute('title', 'Cancel the rip and remove the virtual drive');
 			await fireEvent.click(cancelBtn);
+			expect(
+				screen.getByText(
+					`Cancel this rip and remove the virtual drive? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.`
+				)
+			).toBeInTheDocument();
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => expect(cancelIsoRip).toHaveBeenCalledWith('drv_iso_1'));
 			const { abandonJob } = await import('$lib/api/jobs');
 			expect(abandonJob).not.toHaveBeenCalled();
@@ -218,6 +233,7 @@ describe('DiscReviewWidget', () => {
 			expect(screen.getByText('Done.iso')).toBeInTheDocument();
 			expect(container.querySelector('.disc-review-widget')).toHaveAttribute('data-source', 'disc');
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_r'));
 			expect(cancelIsoRip).not.toHaveBeenCalled();
 		});
@@ -259,6 +275,21 @@ describe('DiscReviewWidget', () => {
 				expect(screen.getByRole('button', { name: 'Rip again' })).toBeInTheDocument();
 				expect(screen.getByRole('button', { name: 'Discard' })).toBeInTheDocument();
 				expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+			} finally {
+				restore();
+			}
+		});
+
+		it('Discard asks first, titled and labelled Discard, and abandons on confirm', async () => {
+			const { abandonJob } = await import('$lib/api/jobs');
+			const { restore } = await renderHeld(previous);
+			try {
+				await fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+				expect(screen.getByText('Discard job')).toBeInTheDocument();
+				expect(abandonJob).not.toHaveBeenCalled();
+				const buttons = screen.getAllByRole('button', { name: 'Discard' });
+				await fireEvent.click(buttons[buttons.length - 1]);
+				await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_1'));
 			} finally {
 				restore();
 			}

@@ -5,8 +5,8 @@
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { removeRawOnDelete, transcodeRuntimeEnabled } from '$lib/stores/config';
-	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
+	import { removeRawOnAbandon, removeRawOnDelete, transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
@@ -292,7 +292,7 @@
 			previouslyRipped={!!previousId}
 			{fromIso}
 			onapplysession={() => (showApplySession = true)}
-			oncancel={() => actions.cancel(job, fromIso)}
+			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
 		/>
 
@@ -366,6 +366,16 @@
 	{#if showApplySession}
 		<ApplySessionDialog {job} onclose={() => (showApplySession = false)} onapplied={handleSessionApplied} />
 	{/if}
+
+	<ConfirmDialog
+		open={actions.confirmCancel}
+		title={previousId ? 'Discard job' : 'Cancel job'}
+		message={`${fromIso ? 'Cancel this rip and remove the virtual drive?' : 'Cancel this job?'} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`}
+		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
+		variant="danger"
+		onconfirm={() => actions.cancel(job, fromIso)}
+		oncancel={() => (actions.confirmCancel = false)}
+	/>
 
 	<ConfirmDialog
 		open={actions.confirmDelete}

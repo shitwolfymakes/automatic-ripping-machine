@@ -27,7 +27,7 @@
 	import DrivesSettings from '$lib/components/settings/DrivesSettings.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import SystemSettings from '$lib/components/settings/SystemSettings.svelte';
-	import { setRemoveRawOnDelete, setTranscodeRuntimeEnabled } from '$lib/stores/config';
+	import { setRemoveRawOnAbandon, setRemoveRawOnDelete, setTranscodeRuntimeEnabled } from '$lib/stores/config';
 	import NotificationsSettings from '$lib/components/settings/NotificationsSettings.svelte';
 	import TranscodingSettings from '$lib/components/settings/TranscodingSettings.svelte';
 	import ToastHost from '$lib/components/layout/ToastHost.svelte';
@@ -193,12 +193,15 @@
 		}
 	}
 
-	// Same for the raw-files delete setting on the Ripping tab, which the
-	// delete confirmations describe.
+	// Same for the raw-files settings on the Ripping tab, which the delete
+	// and abandon confirmations describe.
 	function onSchemaTabSaved(payload: Record<string, unknown>) {
 		loaded.foldSaved(payload);
 		if ('remove_raw_on_delete' in payload) {
 			setRemoveRawOnDelete(Boolean(payload.remove_raw_on_delete));
+		}
+		if ('remove_raw_on_abandon' in payload) {
+			setRemoveRawOnAbandon(Boolean(payload.remove_raw_on_abandon));
 		}
 	}
 </script>

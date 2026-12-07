@@ -6,8 +6,8 @@
 	import { onDestroy } from 'svelte';
 	import { TimedFeedback } from '$lib/stores/timed-feedback.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
-	import { removeRawOnDelete } from '$lib/stores/config';
-	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
+	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
+	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 
 	interface Props {
 		job: JobView;
@@ -83,7 +83,8 @@
 	const CONFIRMS = {
 		abandon: {
 			title: 'Abandon job',
-			message: (label: string) => `Abandon job "${label}"?`,
+			message: (label: string) =>
+				`Abandon job "${label}"? ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`,
 			confirmLabel: 'Abandon',
 			run: abandon
 		},
