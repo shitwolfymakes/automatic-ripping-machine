@@ -1,7 +1,7 @@
-"""The stager: copies ripped tracks from /raw into staging, one at a time.
+"""The stager: copies ripped tracks from /raw into staging, up to `config.max_parallel_stages` at once.
 
-A `TrackStager` worker runs in the backend. It claims a PENDING `track_stages`
-row whose track finished ripping, places the file (a hard link when raw and
+A `TrackStager` worker runs in the backend. It claims PENDING `track_stages`
+rows whose tracks finished ripping, places each file (a hard link when raw and
 staging share a mount, else a resumable checkpointed copy whose size and the
 source's stamp are checked before the rename), and commits STAGED. Every disk
 write is behind a checkpoint the database has seen, so a crash resumes instead
@@ -15,25 +15,31 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections import deque
+from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, update
+from sqlalchemy import ColumnElement, case, delete, func, update
+from sqlalchemy.orm import aliased
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
-from arm_backend.staging import emit_stage_event
+from arm_backend.job_files import remove_staging_dir
+from arm_backend.staging import emit_stage_event, staged_path_for_source
+from arm_backend.transcode_queue import max_parallel_stages
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
     INPROGRESS_SUFFIX,
+    CancelFlag,
     CopyCancelled,
     LinkUnavailable,
     PlaceResult,
@@ -44,6 +50,7 @@ from arm_common.fileops import (
     is_placed,
     place_by_link,
 )
+from arm_common.ulid import is_valid_id
 
 if TYPE_CHECKING:
     from arm_backend.ws.hub import WSHub
@@ -54,9 +61,13 @@ logger = logging.getLogger("arm_backend.stager")
 IDLE_POLL_SECONDS = 5.0
 # How often a running copy's progress is published and its stall checked.
 PROGRESS_INTERVAL_SECONDS = 2.0
+# Transfer speed and ETA are averaged over this span so a sync pause between ticks doesn't blank them.
+RATE_WINDOW_SECONDS = 10.0
 # How long `cancel_job` waits for a copy to stop at its next chunk boundary.
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
+SOURCE_OUTSIDE_RAW = "raw source outside the job's raw folder"
+STAGE_FAILED = "stage.failed"
 _ERROR_CHARS = 300
 
 DbFactory = Callable[[], AsyncSession]
@@ -85,6 +96,20 @@ def eta_seconds(done: int, total: int, rate: float) -> int | None:
     return int((total - done) / rate) if rate > 0 else None
 
 
+class _RateWindow:
+    """Bytes per second over the recent `RATE_WINDOW_SECONDS` of (time, bytes done) samples."""
+
+    def __init__(self, now: float, done: int) -> None:
+        self._samples: deque[tuple[float, int]] = deque([(now, done)])
+
+    def add(self, now: float, done: int) -> float:
+        self._samples.append((now, done))
+        while self._samples[0][0] < now - RATE_WINDOW_SECONDS:
+            self._samples.popleft()
+        start_time, start_done = self._samples[0]
+        return transfer_rate(done - start_done, now - start_time)
+
+
 def refund_attempt(attempts: int) -> int:
     """An attempt that doesn't count (the source changed, or shutdown cut it short)."""
     return max(attempts - 1, 0)
@@ -98,14 +123,35 @@ def error_text(exc: BaseException) -> str:
 # --- Claim --------------------------------------------------------------------------------------
 
 
-async def claim_next_stage(db: AsyncSession, hub: WSHub) -> str | None:
-    """Claim the oldest PENDING stage whose track finished ripping; commits. Returns its id, or None."""
+def stage_claim_order() -> list[ColumnElement[Any]]:
+    """`ORDER BY` terms for claiming: jobs by their earliest stage row (stages already done included), the job
+    id so two jobs with the same earliest row stay apart, then within a job resumes first, then disc order."""
+    sibling = aliased(TrackStage)
+    job_first_created = (
+        select(func.min(col(sibling.created_at))).where(col(sibling.job_id) == col(TrackStage.job_id)).scalar_subquery()
+    )
+    return [
+        job_first_created,
+        col(TrackStage.job_id).asc(),
+        case((col(TrackStage.bytes_durable) > 0, 0), else_=1),
+        col(Track.index).asc(),
+        col(TrackStage.id).asc(),
+    ]
+
+
+async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = ()) -> str | None:
+    """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping and whose id is
+    not in `exclude`; commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
             .join(Track, col(Track.id) == col(TrackStage.track_id))
-            .where(col(TrackStage.status) == StageStatus.PENDING, col(Track.status) == TrackStatus.DONE)
-            .order_by(col(TrackStage.created_at))
+            .where(
+                col(TrackStage.status) == StageStatus.PENDING,
+                col(Track.status) == TrackStatus.DONE,
+                col(TrackStage.id).not_in(list(exclude)),
+            )
+            .order_by(*stage_claim_order())
             .limit(1)
             .with_for_update(skip_locked=True, of=TrackStage)
         )
@@ -151,6 +197,7 @@ class _Plan:
     dest: Path
     stamp: SourceStamp
     resume_from: int
+    attempts: int  # the claim this run is: a live sample belongs to one attempt
 
 
 def _current_stamp(path: Path) -> SourceStamp | None:
@@ -184,22 +231,22 @@ def _adopt_placed(source: Path, dest: Path, stamp: SourceStamp) -> PlaceResult:
 
 def place_staged(
     plan: _Plan,
-    cancel: threading.Event,
+    cancel: CancelFlag,
     progress: _StageProgress,
     on_checkpoint: Callable[[int], None],
 ) -> PlaceResult:
     """Put the source at the destination: adopt a finished placement, else link, else copy.
 
-    The stager never renames, because raw must survive for a re-stage."""
+    A checkpointed temp file means an earlier run already found the link refused, so the copy resumes
+    straight away (a link attempt would delete the temp file first). The stager never renames, because
+    raw must survive for a re-stage."""
     if plan.resume_from == 0 and is_placed(plan.stamp, plan.dest):
         return _adopt_placed(plan.source, plan.dest, plan.stamp)
-    try:
-        result = place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
-    except LinkUnavailable:
-        progress.linked = False
-    else:
-        progress.linked = True
-        return result
+    if plan.resume_from == 0 or not inprogress_path(plan.dest).exists():
+        linked = _try_link(plan, progress)
+        if linked is not None:
+            return linked
+    progress.linked = False
     return copy_file_resumable(
         plan.source,
         plan.dest,
@@ -209,6 +256,47 @@ def place_staged(
         on_bytes=progress.add,
         on_checkpoint=on_checkpoint,
     )
+
+
+def _try_link(plan: _Plan, progress: _StageProgress) -> PlaceResult | None:
+    """Hard-link the source into place; None when the link is refused."""
+    try:
+        result = place_by_link(plan.source, plan.dest, keep_source=True, expect=plan.stamp)
+    except LinkUnavailable:
+        return None
+    progress.linked = True
+    return result
+
+
+def _start_daemon(name: str, fn: Callable[..., PlaceResult], *args: Any) -> asyncio.Future[PlaceResult]:
+    """Run `fn(*args)` on a new daemon thread; the returned future gets its result or exception.
+
+    Unlike `asyncio.to_thread`, the process never waits for this thread on exit, and a result that
+    arrives after the loop closed is dropped."""
+    loop = asyncio.get_running_loop()
+    future: asyncio.Future[PlaceResult] = loop.create_future()
+
+    def deliver(outcome: PlaceResult | Exception) -> None:
+        if future.done():
+            return
+        if isinstance(outcome, Exception):
+            future.set_exception(outcome)
+        else:
+            future.set_result(outcome)
+
+    def target() -> None:
+        outcome: PlaceResult | Exception
+        try:
+            outcome = fn(*args)
+        except Exception as exc:
+            outcome = exc
+        with contextlib.suppress(RuntimeError):  # the loop is gone
+            loop.call_soon_threadsafe(deliver, outcome)
+
+    threading.Thread(target=target, name=name, daemon=True).start()
+    # A result nobody awaits (the run gave up on the thread) is retrieved here, not reported as lost.
+    future.add_done_callback(lambda f: f.cancelled() or f.exception())
+    return future
 
 
 def _remove_staged_files(dest: Path) -> None:
@@ -227,7 +315,7 @@ class _ProgressPublisher:
         self._run = run
         self._progress = progress
         self._last_done = progress.done
-        self._last_time = run.clock()
+        self._rates = _RateWindow(run.clock(), progress.done)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Tick every `PROGRESS_INTERVAL_SECONDS` until `stop` is set."""
@@ -251,8 +339,8 @@ class _ProgressPublisher:
             self._progress.last_advance, now, self._run.settings.ARM_STAGE_STALL_SECONDS
         ):
             await self._run.mark_stalled(now - self._progress.last_advance)
-        rate = transfer_rate(done - self._last_done, now - self._last_time)
-        self._last_done, self._last_time = done, now
+        rate = self._rates.add(now, done)
+        self._last_done = done
         await self._emit(done, rate)
 
     async def _emit(self, done: int, rate: float) -> None:
@@ -263,6 +351,7 @@ class _ProgressPublisher:
             payload={
                 "track_id": plan.track_id,
                 "job_id": plan.job_id,
+                "attempts": plan.attempts,
                 "bytes_done": done,
                 "bytes_total": self._progress.total,
                 "rate_bps": rate,
@@ -282,6 +371,18 @@ class _StageGone(Exception):
     """The stage row was deleted while the run held it (its job went away)."""
 
 
+class _RunCancel:
+    """The cancel one copy reads: set when its own run cancels it (a stall, its job going away) or
+    when the stager shuts down, so stopping one copy never stops another."""
+
+    def __init__(self, own: threading.Event, shutdown: threading.Event) -> None:
+        self._own = own
+        self._shutdown = shutdown
+
+    def is_set(self) -> bool:
+        return self._own.is_set() or self._shutdown.is_set()
+
+
 class _StageRun:
     """One claimed stage, from placement to its terminal transition."""
 
@@ -293,18 +394,22 @@ class _StageRun:
         settings: Settings,
         hub: WSHub,
         db_factory: DbFactory,
-        cancel: threading.Event,
+        shutdown: threading.Event,
         clock: Callable[[], float],
     ) -> None:
         self.stage_id = stage_id
         self.settings = settings
         self.hub = hub
         self.clock = clock
-        self.cancel = cancel
-        self.stalled = False
+        # This run's own stop (a stall, its job going away); `copy_cancel` adds the stager's shutdown.
+        self.cancel = threading.Event()
+        self.copy_cancel = _RunCancel(self.cancel, shutdown)
+        self.stalled_event = asyncio.Event()
         # Known once the row is read; `job_cancelled` means the job went away (delete or abandon).
         self.job_id: str | None = None
         self.job_cancelled = False
+        # The placement of a copy thread this run gave up on after a stall, until that thread returns.
+        self.left_behind: asyncio.Future[PlaceResult] | None = None
         self.finished = asyncio.Event()
         self._db_factory = db_factory
 
@@ -319,6 +424,10 @@ class _StageRun:
             logger.info("stage_id=%s deleted mid-run; nothing to record", self.stage_id)
         finally:
             self.finished.set()
+
+    @property
+    def stalled(self) -> bool:
+        return self.stalled_event.is_set()
 
     def cancel_for_job(self) -> None:
         """The job is gone: stop the copy at its next chunk boundary and discard what it wrote."""
@@ -360,26 +469,56 @@ class _StageRun:
                 dest=Path(stage.dest_path),
                 stamp=stamp,
                 resume_from=stage.bytes_durable,
+                attempts=stage.attempts,
             )
 
     # -- the blocking part --
 
+    def checkpoint_from_thread(self, loop: asyncio.AbstractEventLoop, offset: int) -> None:
+        """Commit a durable offset from the copy thread, blocking the copy until it lands, so the
+        database never runs ahead of the disk (the copier fsynced before calling). Refused once the
+        copy is cancelled: a thread that was given up on must not move the checkpoint of a later run."""
+        if self.copy_cancel.is_set():
+            raise CopyCancelled(f"stage_id={self.stage_id} checkpoint after cancel")
+        asyncio.run_coroutine_threadsafe(self._commit_checkpoint(offset), loop).result()
+
+    async def _await_placement(self, placement: asyncio.Future[Any]) -> PlaceResult:
+        """The placement's result, or `CopyCancelled` once the copy is marked stalled and its thread
+        has not returned."""
+        stalled: asyncio.Future[Any] = asyncio.ensure_future(self.stalled_event.wait())
+        try:
+            await asyncio.wait({placement, stalled}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stalled.cancel()
+        if placement.done():
+            result: PlaceResult = placement.result()
+            return result
+        logger.warning("stage_id=%s copy thread is not returning after a stall; leaving it behind", self.stage_id)
+        self.left_behind = placement
+        raise CopyCancelled(str(self.plan.source))
+
     async def _place(self) -> None:
-        """Run the placement in a thread beside the publisher, then settle the outcome."""
+        """Run the placement in a thread beside the publisher, then settle the outcome.
+
+        The thread is a daemon and the run waits for it only until it stalls: a copy stuck in a
+        syscall on a dead mount cannot be interrupted, so the run settles the stall and moves on, and
+        the process can still exit while that thread hangs."""
         progress = _StageProgress(self.plan.stamp.size, self.clock)
         stop = asyncio.Event()
         publisher = asyncio.ensure_future(_ProgressPublisher(self, progress).run(stop))
         loop = asyncio.get_running_loop()
-
-        def on_checkpoint(offset: int) -> None:
-            # Runs on the worker thread and blocks the copy until the commit lands, so the
-            # database never runs ahead of the disk (the copier fsynced before calling).
-            asyncio.run_coroutine_threadsafe(self._commit_checkpoint(offset), loop).result()
-
-        outcome: PlaceResult | CopyCancelled | OSError
+        placement = _start_daemon(
+            f"stage-{self.stage_id}",
+            place_staged,
+            self.plan,
+            self.copy_cancel,
+            progress,
+            functools.partial(self.checkpoint_from_thread, loop),
+        )
+        outcome: PlaceResult | Exception
         try:
-            outcome = await asyncio.to_thread(place_staged, self.plan, self.cancel, progress, on_checkpoint)
-        except (CopyCancelled, OSError) as exc:
+            outcome = await self._await_placement(placement)
+        except Exception as exc:
             outcome = exc
         finally:
             await self._stop_publisher(publisher, stop)
@@ -398,7 +537,7 @@ class _StageRun:
         except Exception:
             logger.exception("stage progress publisher failed stage_id=%s", self.stage_id)
 
-    async def _settle(self, outcome: PlaceResult | CopyCancelled | OSError) -> None:
+    async def _settle(self, outcome: PlaceResult | Exception) -> None:
         """Pick the terminal transition for how the placement ended."""
         if self.job_cancelled:
             await asyncio.to_thread(_remove_staged_files, self.plan.dest)
@@ -441,15 +580,15 @@ class _StageRun:
             stage.status = StageStatus.STALLED
             stage.last_error = f"no progress for {int(idle_seconds)} s"
             await emit_stage_event(self.hub, db, "stage.stalled", stage)
-        self.stalled = True
         self.cancel.set()
+        self.stalled_event.set()
 
     # -- terminal transitions --
 
     async def _fail(self, db: AsyncSession, stage: TrackStage, reason: str) -> None:
         stage.status = StageStatus.FAILED
         stage.last_error = reason
-        await emit_stage_event(self.hub, db, "stage.failed", stage)
+        await emit_stage_event(self.hub, db, STAGE_FAILED, stage)
 
     async def _commit_staged(self, result: PlaceResult) -> None:
         """The file is placed at the stamped size: STAGED."""
@@ -467,15 +606,15 @@ class _StageRun:
         if error is not None:
             stage.last_error = error
         if stage.status == StageStatus.FAILED:
-            await emit_stage_event(self.hub, db, "stage.failed", stage)
+            await emit_stage_event(self.hub, db, STAGE_FAILED, stage)
 
     async def _after_stall(self) -> None:
         """The thread returned after a stall; whatever it did is discarded (STALLED never commits STAGED)."""
         async with self.stage_txn() as (db, stage):
             await self._requeue_or_fail(db, stage, None)
 
-    async def _retry_or_fail(self, failure: OSError) -> None:
-        """A read or write error: try again from the last checkpoint, or give up."""
+    async def _retry_or_fail(self, failure: Exception) -> None:
+        """A read, write or database error: try again from the last checkpoint, or give up."""
         async with self.stage_txn() as (db, stage):
             await self._requeue_or_fail(db, stage, error_text(failure))
 
@@ -501,7 +640,7 @@ class _StageRun:
 
 
 class TrackStager:
-    """First-in-first-out worker that stages ripped tracks, one at a time."""
+    """Worker that stages ripped tracks in claim order, running up to `max_parallel_stages` copies at once."""
 
     def __init__(
         self,
@@ -519,27 +658,37 @@ class TrackStager:
         self._stop = asyncio.Event()
         self._exited = asyncio.Event()
         self._running = False
-        self._cancel = threading.Event()
-        self._active: _StageRun | None = None
+        # Set once by `stop`: every copy reads it beside its own run's cancel.
+        self._shutdown = threading.Event()
+        self._runs: dict[str, _StageRun] = {}
+        # The tasks running `_runs`, held so none is garbage-collected mid-copy.
+        self._tasks: set[asyncio.Task[None]] = set()
+        # Claimed stages whose run ended in an error before their outcome was written.
+        self._unsettled: set[str] = set()
+        # Stages whose copy thread was given up on after a stall and has not returned yet. That thread may
+        # still write to, or rename, the temp file a new claim would resume, so they are not claimed.
+        self._left_behind: set[str] = set()
 
     def wake(self) -> None:
         """New work may be waiting."""
         self._wake.set()
 
     async def run(self) -> None:
-        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` when idle."""
+        """Claim, copy, commit; wait for a wake or `IDLE_POLL_SECONDS` when idle. On stop, waits for the
+        running copies to settle."""
         self._running = True
         try:
             while not self._stop.is_set():
                 if not await self._work_once():
                     await self._idle()
+            await asyncio.gather(*self._tasks)
         finally:
             self._exited.set()
 
     async def stop(self) -> None:
-        """Ask the current copy to stop at a chunk boundary and return once `run` has exited."""
+        """Ask every running copy to stop at a chunk boundary and return once `run` has exited."""
         self._stop.set()
-        self._cancel.set()
+        self._shutdown.set()
         self._wake.set()
         if self._running:
             await self._exited.wait()
@@ -549,48 +698,114 @@ class TrackStager:
             await asyncio.wait_for(self._wake.wait(), IDLE_POLL_SECONDS)
 
     async def _work_once(self) -> bool:
-        """Stage one track. False when there was nothing to do (or the pass failed)."""
+        """Start a run for each free slot, then wait for a run to end or a wake. False when no copy is
+        running (or the pass failed)."""
         self._wake.clear()
-        self._cancel = threading.Event()
         try:
-            stage_id = await self._claim()
-            if stage_id is None:
-                return False
-            await self._run_stage(stage_id)
+            await self._requeue_unsettled()
+            await self._fill_slots()
         except Exception:
             logger.exception("stager pass failed")
             return False
+        if not self._runs:
+            return False
+        await self._wake.wait()
         return True
 
-    async def _run_stage(self, stage_id: str) -> None:
-        run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._cancel, self._clock)
-        self._active = run
+    async def _fill_slots(self) -> None:
+        """Claim while fewer than `max_parallel_stages` copies run. A lowered limit lets the running copies
+        finish; no new one starts until the count is under it."""
+        async with self._db_factory() as db:
+            limit = await max_parallel_stages(db)
+        while len(self._runs) < limit and not self._stop.is_set():
+            stage_id = await self._claim()
+            if stage_id is None:
+                return
+            self._start_run(stage_id)
+
+    def _start_run(self, stage_id: str) -> None:
+        run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._shutdown, self._clock)
+        self._runs[stage_id] = run
+        task = asyncio.ensure_future(self._run_stage(run))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _run_stage(self, run: _StageRun) -> None:
+        """Run one stage; an error before its outcome was written leaves it for `_requeue_unsettled`. When it
+        ends, its slot frees and the worker wakes to fill it."""
         try:
             await run.run()
+        except Exception:
+            logger.exception("stage run failed stage_id=%s", run.stage_id)
+            self._unsettled.add(run.stage_id)
         finally:
-            self._active = None
+            self._hold_while_left_behind(run)
+            self._runs.pop(run.stage_id, None)
+            self.wake()
+
+    def _hold_while_left_behind(self, run: _StageRun) -> None:
+        """Keep the stage out of the claim until the copy thread its run gave up on returns."""
+        thread = run.left_behind
+        if thread is None:
+            return
+        self._left_behind.add(run.stage_id)
+
+        def returned(_placement: asyncio.Future[PlaceResult]) -> None:
+            self._left_behind.discard(run.stage_id)
+            self.wake()
+
+        thread.add_done_callback(returned)
+
+    async def _requeue_unsettled(self) -> None:
+        """Put stages whose run failed to record an outcome back in the queue (or fail them once their
+        attempts are spent), so an error while writing a result never leaves a row COPYING until a restart.
+        A row that still can't be written stays on the list for the next pass, and so does a stage that is
+        running again."""
+        for stage_id in sorted(self._unsettled - self._runs.keys()):
+            try:
+                await self._requeue_one(stage_id)
+            except Exception as exc:
+                logger.warning("stage_id=%s could not be requeued yet: %s", stage_id, exc)
+                continue
+            self._unsettled.discard(stage_id)
+
+    async def _requeue_one(self, stage_id: str) -> None:
+        async with self._db_factory() as db:
+            stage = (
+                await db.execute(select(TrackStage).where(col(TrackStage.id) == stage_id).with_for_update())
+            ).scalar_one_or_none()
+            if stage is not None and stage.status in (StageStatus.COPYING, StageStatus.STALLED):
+                stage.status = status_after_failure(stage.attempts, self._settings.ARM_STAGE_MAX_ATTEMPTS)
+                stage.last_error = stage.last_error or "the stager failed to record the outcome"
+                if stage.status == StageStatus.FAILED:
+                    await emit_stage_event(self._hub, db, STAGE_FAILED, stage)
+            await db.commit()
 
     async def cancel_job(self, job_id: str, *, wait: float = CANCEL_WAIT_SECONDS) -> None:
-        """Stop staging a job that is going away: drop its stage rows, then stop its running copy.
+        """Stop staging a job that is going away: drop its stage rows, then stop every copy of it.
 
         The rows go first, so nothing of the job can be claimed again and a claim already made finds
         its row gone. A copy in flight stops at a chunk boundary and removes its own files; this
-        returns once it has (or after `wait` seconds, logged), so the caller can remove the folder."""
+        returns once they all have (or after `wait` seconds, logged), so the caller can remove the folder.
+        Other jobs' copies carry on."""
         async with self._db_factory() as db:
             await db.execute(delete(TrackStage).where(col(TrackStage.job_id) == job_id))
             await db.commit()
-        run = self._active
-        if run is None or run.job_id != job_id:
+        runs = [run for run in self._runs.values() if run.job_id == job_id]
+        if not runs:
             return
-        run.cancel_for_job()
+        for run in runs:
+            run.cancel_for_job()
         try:
-            await asyncio.wait_for(run.finished.wait(), wait)
+            await asyncio.wait_for(asyncio.gather(*(run.finished.wait() for run in runs)), wait)
         except TimeoutError:
             logger.warning("stage copy for job_id=%s did not stop within %.1f s", job_id, wait)
 
     async def _claim(self) -> str | None:
+        # A stage whose run has not ended yet is never claimed again, even once its row is PENDING (a run
+        # that gave up on its thread requeues the row before it ends), nor one whose thread was left behind.
         async with self._db_factory() as db:
-            return await claim_next_stage(db, self._hub)
+            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind | self._runs.keys()))
 
 
 # The stager the running backend uses, so a fan-out can wake it (see `set_active_stager`).
@@ -732,6 +947,24 @@ _SWEEP_HANDLERS: dict[SweepAction, Callable[[TrackStage], None]] = {
 }
 
 
+def _move_to_staging_root(stage: TrackStage, root: Path, settings: Settings) -> bool:
+    """A row whose destination lies outside the current staging root (the root was changed): point it at the
+    current root and stage it again there, leaving the old files alone. True when it moved."""
+    if Path(stage.dest_path).is_relative_to(root):
+        return False
+    try:
+        stage.dest_path = str(staged_path_for_source(settings, stage.job_id, stage.source_path))
+    except ValueError:
+        stage.status = StageStatus.FAILED
+        stage.last_error = SOURCE_OUTSIDE_RAW
+        return True
+    stage.status = StageStatus.PENDING
+    stage.bytes_durable = 0
+    stage.linked = None
+    stage.staged_at = None
+    return True
+
+
 def _sweep_stage_row(stage: TrackStage) -> bool:
     """Apply the sweep to one row; True when it changed."""
     action = classify_stage(stage.status, observe_stage(stage))
@@ -769,13 +1002,39 @@ def _delete_orphans(orphans: list[Path]) -> int:
     return deleted
 
 
-async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
-    """Reconcile stage rows with the disk after a restart; returns how many rows and files it touched.
+def orphan_job_dirs(root: Path, live_job_ids: set[str]) -> list[Path]:
+    """The `root/<job_id>/` folders of jobs not in `live_job_ids`, sorted.
 
+    Only real folders named like a job id (`job_<ULID>`): staging may sit on storage that also holds media
+    or other tools' files, and anything else under the root is not ours."""
+    if not root.is_dir():
+        return []
+    return sorted(
+        p
+        for p in root.iterdir()
+        if is_valid_id("job", p.name) and p.name not in live_job_ids and p.is_dir() and not p.is_symlink()
+    )
+
+
+def _remove_job_dirs(root: Path, job_dirs: list[Path]) -> int:
+    removed = 0
+    for job_dir in job_dirs:
+        if remove_staging_dir(job_dir.name, root):
+            removed += 1
+            logger.info("swept staging folder of a deleted job path=%s", job_dir)
+    return removed
+
+
+async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
+    """Reconcile stage rows with the disk after a restart; returns how many rows, files and folders it touched.
+
+    Removes leftover temp files in live jobs' folders and the folders of jobs that no longer exist.
     Attempts are never incremented here. The caller commits."""
     stages = (await db.execute(select(TrackStage))).scalars().all()
-    changed = sum(_sweep_stage_row(stage) for stage in stages)
+    root = staging_root(settings)
+    changed = sum(_move_to_staging_root(stage, root, settings) or _sweep_stage_row(stage) for stage in stages)
     await db.flush()
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
     job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
-    return changed + _delete_orphans(_orphan_temp_files(staging_root(settings), job_ids, live))
+    orphans = _delete_orphans(_orphan_temp_files(root, job_ids, live))
+    return changed + orphans + _remove_job_dirs(root, orphan_job_dirs(root, set(job_ids)))

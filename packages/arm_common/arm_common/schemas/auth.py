@@ -61,6 +61,12 @@ class ConfigView(BaseModel):
     max_parallel_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
+    # Stage copies the stager runs at once (default 1).
+    max_parallel_stages: int
+    # Whether a stage is a real copy (staging on its own mount), so the limit
+    # above applies; False while staging sits inside raw and a stage is a hard
+    # link (read-only, derived from env Settings, not a Config column).
+    stages_copy: bool
     # Shortest title the scan lists and the rip writes, in seconds.
     min_title_length_seconds: int
     # The MakeMKV scan timeout a drive uses unless it sets its own (read-only).
@@ -117,6 +123,7 @@ class ConfigUpdateRequest(BaseModel):
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
+    max_parallel_stages: int | None = None
     min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None
     makemkv_sdf_enabled: bool | None = None
