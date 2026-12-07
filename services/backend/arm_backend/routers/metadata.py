@@ -16,12 +16,9 @@ from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import search_provider_setting
 from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.external_http import LookupMiss, LookupTimeout
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import MetadataResult, MusicRelease
 from arm_backend.metadata.details_cache import TtlCache
-from arm_backend.metadata.facts import facts_for
-from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
-from arm_backend.metadata.poster import extract_poster_url
 from arm_backend.metadata.source_selection import (
     fingerprint_sources,
     known_source_ids,
@@ -55,37 +52,22 @@ SearchType = Literal["movie", "tv"]
 SearchProvider = Literal["tmdb", "omdb", "tvmaze", "tvdb"]
 
 
-def _release_fields(r: MetadataResult) -> dict[str, Any]:
-    """The MusicBrainz release fields of a candidate. Video providers reuse
-    some of these keys with other meanings (TMDb/TVDB `status` is the show's
-    state, and TVDB's is an object), so only music results are read."""
-    if r.kind != "music":
-        return {}
-    payload = r.payload or {}
-    rg = payload.get("release-group")
-    track_count = payload.get("track_count") or payload.get("track-count")
-    return {
-        "release_type": rg.get("primary-type") if isinstance(rg, dict) else None,
-        "format": payload.get("format"),
-        "country": payload.get("country"),
-        "status": payload.get("status"),
-        "track_count": track_count if isinstance(track_count, int) else None,
-    }
-
-
 def _to_candidate(r: MetadataResult) -> MetadataCandidate:
-    payload = r.payload or {}
-    provider_id = payload.get("imdb_id") or payload.get("imdbID") or payload.get("id")
+    release = r.release or MusicRelease()
     return MetadataCandidate(
         title=r.title,
         year=r.year,
         kind=r.kind,
-        poster_url=extract_poster_url(r),
-        provider_id=str(provider_id) if provider_id is not None else None,
-        external_ids=external_ids_of(r),
+        poster_url=r.poster_url,
+        provider_id=r.provider_id,
+        release_type=release.release_type,
+        format=release.format,
+        country=release.country,
+        status=release.status,
+        track_count=release.track_count,
+        external_ids=r.external_ids,
         provider=r.provider,
-        facts=facts_for(r.provider, r.kind, payload),
-        **_release_fields(r),
+        facts=r.facts,
     )
 
 
@@ -334,31 +316,27 @@ async def music_release_detail(
         raise HTTPException(
             status_code=http_status.HTTP_502_BAD_GATEWAY, detail=f"musicbrainz unavailable: {exc}"
         ) from exc
-    payload = result.payload or {}
-    raw_tracks = payload.get("tracks") or []
+    release = result.release or MusicRelease()
+    music = result.music
     tracks = [
         MetadataReleaseTrack(
-            position=t.get("position"),
-            title=t.get("title") or "",
-            length_ms=t.get("length_ms"),
-            disc_number=t.get("disc_number"),
-            genres=t.get("genres") or [],
+            position=t.position, title=t.title, length_ms=t.length_ms, disc_number=t.disc_number, genres=t.genres
         )
-        for t in raw_tracks
+        for t in (music.tracks if music else [])
     ]
     return MetadataReleaseDetail(
         release_id=release_id,
         title=result.title,
-        artist=payload.get("artist"),
+        artist=music.artist if music else None,
         year=result.year,
-        poster_url=extract_poster_url(result),
-        catalog_number=payload.get("catalog_number"),
-        barcode=payload.get("barcode"),
-        country=payload.get("country"),
-        format=payload.get("format"),
-        status=payload.get("status"),
-        disc_count=payload.get("disc_count"),
-        track_count=payload.get("track_count"),
+        poster_url=result.poster_url,
+        catalog_number=release.catalog_number,
+        barcode=release.barcode,
+        country=release.country,
+        format=release.format,
+        status=release.status,
+        disc_count=release.disc_count,
+        track_count=release.track_count,
         tracks=tracks,
-        genres=payload.get("genre_votes") or [],
+        genres=music.genres if music else [],
     )

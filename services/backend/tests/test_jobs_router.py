@@ -114,8 +114,8 @@ _SUGGESTION = {
     "poster_url": "https://image.tmdb.org/t/p/w500/abc.jpg",
     "external_ids": {"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
     "overview": "Tony Stark.",
-    # A real hit carries its ids in the payload; accept re-derives them from it.
-    "payload": {"id": 1726, "imdb_id": "tt0371746", "poster_path": "/abc.jpg"},
+    # The raw provider body; accept takes the ids from `external_ids`, not from it.
+    "payload": {"id": 1726, "poster_path": "/abc.jpg"},
     "suggested_at": "2026-10-15T10:00:00Z",
 }
 
@@ -2494,6 +2494,7 @@ def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off
     assert body["poster_url"] == "https://image.tmdb.org/t/p/w500/abc.jpg"
     assert body["metadata_json"]["identity"]["provider"] == "tmdb"
     assert body["metadata_json"]["identity"]["external_ids"]["imdb"] == "tt0371746"
+    assert body["metadata_json"]["identity"]["external_ids"]["tmdb_kind"] == "movie"
     assert body["metadata_json"]["provider_raw"]["tmdb"]["id"] == 1726
     assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False
@@ -2506,7 +2507,7 @@ def test_accept_leaves_out_a_malformed_suggestion_id_and_still_resolves(
     db = FakeSession()
     job = _suggested_job()
     suggestion = job.metadata_json["identity_suggestion"]
-    suggestion["payload"] = {**suggestion["payload"], "imdb_id": "imdb-0371746"}
+    suggestion["external_ids"] = {**suggestion["external_ids"], "imdb": "imdb-0371746"}
     db.rows["jobs"] = [job]
     db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
     runner = _StageRunner()
@@ -2572,7 +2573,7 @@ def test_accept_music_suggestion_sets_the_disc_number(signing_key: bytes) -> Non
     db = FakeSession()
     job = _suggested_job()
     job.metadata_json["identity_suggestion"].update(
-        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "payload": {"disc": 2}}
+        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "disc_number": 2}
     )
     db.rows["jobs"] = [job]
     db.rows["config"] = [Config(id=1)]
@@ -2996,3 +2997,38 @@ def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signin
     assert one.status_code == 200, one.text
     row = next(j for j in listed.json() if j["id"] == job.id)
     assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
+
+
+def test_accept_payload_only_suggestion_applies_without_extras(signing_key: bytes) -> None:
+    """A suggestion held before music, disc number and TOC candidates were typed
+    carries only a payload; accepting it applies the identity from the typed
+    fields it has and leaves the extras absent."""
+    db = FakeSession()
+    job = _suggested_job()
+    job.metadata_json["identity_suggestion"].update(
+        {
+            "provider": "musicbrainz",
+            "kind": "music",
+            "title": "Album",
+            "year": 1999,
+            "poster_url": "https://coverartarchive.org/release/mbid/front",
+            "external_ids": {"musicbrainz_release": "mbid"},
+            "overview": "An album.",
+            "payload": {"disc": 2, "artist": "A", "toc_candidates": [{"mbid": "m", "disc_number": 2}]},
+        }
+    )
+    db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1)]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()["job"]
+    assert body["title"] == "Album" and body["year"] == 1999
+    assert body["disc_number"] is None
+    assert body["poster_url"] == "https://coverartarchive.org/release/mbid/front"
+    md = body["metadata_json"]
+    assert md["identity"]["external_ids"]["musicbrainz_release"] == "mbid"
+    assert md["identity"]["overview"] == "An album."
+    assert "music" not in job.metadata_json
+    assert job.metadata_json["provider_raw"]["musicbrainz"]["disc"] == 2

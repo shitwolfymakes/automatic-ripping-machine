@@ -87,8 +87,9 @@ class ExternalIdsInput(ExternalIds):
 
 class IdentityFacts(BaseModel):
     """What a person uses to tell titles apart: run, plot, rating, people.
-    Filled from a provider payload by `arm_backend.metadata.facts`; shown in
-    the match picker and snapshotted on the job when a match is used."""
+    Each provider client fills it from its own payload (shared parsers live in
+    `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
+    the job when a match is used."""
 
     model_config = ConfigDict(extra="ignore")
 
@@ -196,8 +197,9 @@ class IdentitySuggestion(BaseModel):
     poster_url: str | None = None
     external_ids: ExternalIds = Field(default_factory=ExternalIds)
     overview: str | None = None
-    # The provider's raw hit, so accepting re-applies exactly what identify
-    # would have applied (provider_raw, music section, disc number).
+    music: MusicMeta | None = None
+    disc_number: int | None = None
+    # The provider's raw hit, filed under provider_raw when accepted.
     payload: dict[str, Any] = Field(default_factory=dict)
     toc_candidates: list[TocCandidate] = Field(default_factory=list)
     suggested_at: datetime

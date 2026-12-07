@@ -18,8 +18,10 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata import omdb as omdb_mod
 from arm_backend.external_http import LookupError as MetaLookupError
+from arm_backend.metadata.base import MetadataResult
 from arm_backend.routers import metadata as metadata_router
 from arm_common import Config, ExternalService, User
+from arm_common.schemas import MusicMeta, MusicTrackMeta
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -1153,3 +1155,72 @@ def test_lookup_source_answering_nothing_reports_no_match(signing_key: bytes) ->
     assert r.status_code == 200, r.text
     assert r.json()["candidates"] == []
     assert r.json()["detail"] == "no match"
+
+
+@respx.mock
+def test_music_release_detail_carries_typed_release_fields(signing_key: bytes) -> None:
+    respx.get("https://musicbrainz.org/ws/2/release/9a1e6c3d-2b4f-4e8a-9c7d-5f0b1a2c3d49").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": "9a1e6c3d-2b4f-4e8a-9c7d-5f0b1a2c3d49",
+                "title": "Abbey Road",
+                "country": "GB",
+                "status": "Official",
+                "barcode": "0094638246619",
+                "label-info": [{"catalog-number": "PCS 7088"}],
+                "media": [
+                    {"format": "CD", "tracks": [{"position": "1", "title": "A"}]},
+                    {"format": "CD", "tracks": [{"position": "1", "title": "B"}]},
+                ],
+            },
+        )
+    )
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        body = c.get("/api/metadata/music/9a1e6c3d-2b4f-4e8a-9c7d-5f0b1a2c3d49", headers=_auth(token)).json()
+    assert (body["catalog_number"], body["barcode"], body["country"]) == ("PCS 7088", "0094638246619", "GB")
+    assert (body["format"], body["status"], body["disc_count"], body["track_count"]) == ("CD", "Official", 2, 2)
+
+
+def test_music_release_detail_reads_artist_and_tracks_from_the_typed_music(signing_key: bytes, monkeypatch) -> None:
+    music = MusicMeta(
+        artist="Pink Floyd", tracks=[MusicTrackMeta(title="Speak to Me", position=1, length_ms=90000, disc_number=1)]
+    )
+    result = MetadataResult(title="Album", year=1973, kind="music", raw={"artist": "RAW"}, music=music)
+
+    class _Client:
+        def __init__(self, *_: object) -> None: ...
+
+        async def get_release(self, release_id: str) -> MetadataResult:
+            return result
+
+    monkeypatch.setattr(metadata_router, "MusicBrainzClient", _Client)
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/metadata/music/1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c51", headers=_auth(token))
+    body = r.json()
+    assert body["artist"] == "Pink Floyd"
+    assert body["tracks"] == [
+        {"position": 1, "title": "Speak to Me", "length_ms": 90000, "disc_number": 1, "genres": []}
+    ]
+
+
+def test_music_release_detail_without_a_music_section_has_no_artist_or_tracks(signing_key: bytes, monkeypatch) -> None:
+    class _Client:
+        def __init__(self, *_: object) -> None: ...
+
+        async def get_release(self, release_id: str) -> MetadataResult:
+            return MetadataResult(title="Album", year=None, kind="music")
+
+    monkeypatch.setattr(metadata_router, "MusicBrainzClient", _Client)
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        body = c.get("/api/metadata/music/1b2c3d4e-5f60-4a7b-8c9d-0e1f2a3b4c51", headers=_auth(token)).json()
+    assert body["artist"] is None and body["tracks"] == []

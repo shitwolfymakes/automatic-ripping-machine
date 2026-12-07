@@ -87,15 +87,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -103,9 +103,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -151,14 +151,14 @@ def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) ->
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
     # The release's artist: the stored listing has no per-track artist.
-    artist = _str_or_none(music_meta.get("artist") or metadata.get("artist"))
+    artist = _str_or_none(music_meta.get("artist"))
     return MusicTags(
         artist=artist,
         album_artist=artist,
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
         genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
@@ -174,8 +174,9 @@ UNKNOWN_ALBUM = "Unknown Album"
 
 
 def _music_field(metadata: dict[str, object], key: str) -> str:
-    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
-    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+    """The job's music `artist` or `album` from the typed `music` section,
+    sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or ""))
 
 
 def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
@@ -186,7 +187,7 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
     tokens = {
         "artist": _music_field(metadata, "artist"),
         "album": _music_field(metadata, "album"),
-        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
         defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
@@ -261,9 +262,7 @@ def _build_track_ctx(
         "season": sanitize_path_component(
             f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
         ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": sanitize_path_component(track.edition or ""),

@@ -10,7 +10,8 @@ import pytest  # noqa: E402
 import respx  # noqa: E402
 
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout  # noqa: E402
-from arm_backend.metadata.tvmaze import TVMazeClient, show_to_result, title_is_close  # noqa: E402
+from arm_backend.metadata.tvmaze import TVMazeClient, _externals_to_ids, show_to_result, title_is_close  # noqa: E402
+from arm_common.schemas import ExternalIds  # noqa: E402
 from tests._services import svc  # noqa: E402
 
 _BASE = "https://api.tvmaze.com"
@@ -33,16 +34,16 @@ def test_show_to_result_maps_ids_year_and_poster():
     result = show_to_result(_SHOW)
     assert result is not None
     assert (result.title, result.year, result.kind) == ("Lost", 2004, "tv")
-    assert result.payload["tvmaze_id"] == "4607"
-    assert result.payload["imdb_id"] == "tt0411008"
-    assert result.payload["tvdb_id"] == "73739"
-    assert result.payload["poster_url"].startswith("https://static.tvmaze.com/")
+    assert result.external_ids == ExternalIds(tvmaze="4607", imdb="tt0411008", tvdb="73739")
+    assert not {"tvmaze_id", "imdb_id", "tvdb_id"} & result.raw.keys()  # raw: only what TVmaze sent
+    assert result.poster_url is not None and result.poster_url.startswith("https://static.tvmaze.com/")
+    assert "poster_url" not in result.raw
 
 
 def test_show_to_result_tolerates_missing_fields():
     result = show_to_result({"id": 1, "name": "Untitled", "externals": {"imdb": None}, "image": None})
     assert result is not None and result.year is None
-    assert "imdb_id" not in result.payload and "tvdb_id" not in result.payload and "poster_url" not in result.payload
+    assert result.external_ids == ExternalIds(tvmaze="1") and result.poster_url is None
     assert show_to_result({"id": 2}) is None  # no name
     assert show_to_result("not a dict") is None
 
@@ -51,7 +52,7 @@ def test_show_to_result_tolerates_missing_fields():
 async def test_search_show_uses_singlesearch(http_client):
     route = respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, json=_SHOW))
     result = await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
-    assert result.title == "Lost" and result.payload["tvmaze_id"] == "4607"
+    assert result.title == "Lost" and result.external_ids.tvmaze == "4607"
     assert route.calls.last.request.url.params["q"] == "lost"
 
 
@@ -75,7 +76,7 @@ async def test_search_candidates_unwraps_show_entries(http_client):
 async def test_lookup_by_imdb_id_follows_redirects(http_client):
     respx.get(f"{_BASE}/lookup/shows").mock(return_value=httpx.Response(200, json=_SHOW))
     result = await TVMazeClient(svc("tvmaze", http_client)).lookup_by_imdb_id("tt0411008")
-    assert result.payload["imdb_id"] == "tt0411008"
+    assert result.external_ids.imdb == "tt0411008"
     assert respx.calls.last.request.url.params["imdb"] == "tt0411008"
 
 
@@ -136,9 +137,9 @@ async def test_search_candidates_caps_at_limit(http_client):
 
 def test_show_to_result_poster_fallbacks():
     original = show_to_result({"name": "X", "image": {"original": "https://x/o.jpg"}})
-    assert original is not None and original.payload["poster_url"] == "https://x/o.jpg"
+    assert original is not None and original.poster_url == "https://x/o.jpg"
     bad = show_to_result({"name": "X", "image": {"medium": "ftp://x/m.jpg"}})
-    assert bad is not None and "poster_url" not in bad.payload
+    assert bad is not None and bad.poster_url is None
 
 
 @respx.mock
@@ -151,8 +152,8 @@ async def test_show_details_embeds_cast_and_episodes(http_client):
     )
     result = await TVMazeClient(svc("tvmaze", http_client)).show_details("4607")
     assert route.calls.last.request.url.params.get_list("embed[]") == ["cast", "episodes"]
-    assert result.payload["tvmaze_id"] == "4607"
-    assert result.payload["_embedded"]["cast"][0]["person"]["name"] == "Matthew Fox"
+    assert result.external_ids.tvmaze == "4607"
+    assert result.raw["_embedded"]["cast"][0]["person"]["name"] == "Matthew Fox"
 
 
 @respx.mock
@@ -202,3 +203,33 @@ async def test_lookup_by_imdb_id_nameless_show_is_a_lookup_error(http_client):
     respx.get(f"{_BASE}/lookup/shows").mock(return_value=httpx.Response(200, json={"id": 9}))
     with pytest.raises(LookupError, match="lookup missing name"):
         await TVMazeClient(svc("tvmaze", http_client)).lookup_by_imdb_id("tt1")
+
+
+def test_tvmaze_ids():
+    result = show_to_result(_SHOW)
+    assert result is not None
+    assert result.external_ids == ExternalIds(tvmaze="4607", imdb="tt0411008", tvdb="73739")
+    bare = show_to_result({"name": "Untitled", "externals": {"imdb": None, "thetvdb": ""}})
+    assert bare is not None and bare.external_ids == ExternalIds()
+    assert _externals_to_ids("junk") == ExternalIds()
+    assert _externals_to_ids({"thetvdb": "12"}) == ExternalIds(tvdb="12")
+
+
+def test_tvmaze_overview_strips_summary_html():
+    """Review Focus 5, #883: the summary's tags and entities are gone."""
+    r = show_to_result({"id": 1, "name": "S", "summary": "<p>A <b>show</b> &amp; more</p>"})
+    assert r is not None and r.overview == "A show & more"
+    assert r.raw["summary"] == "<p>A <b>show</b> &amp; more</p>"
+
+
+@pytest.mark.parametrize("summary", ["<p></p>", "N/A", "", None, 5])
+def test_tvmaze_tag_only_or_na_summary_has_no_overview(summary):
+    r = show_to_result({"id": 1, "name": "S", "summary": summary})
+    assert r is not None and r.overview is None
+
+
+def test_tvmaze_provider_ref_when_externals_lack_imdb():
+    r = show_to_result({"id": 5, "name": "Show", "externals": {}})
+    assert r is not None
+    assert (r.provider_ref, r.provider_id) == ("5", "5")
+    assert show_to_result({"id": 5, "name": "Show", "externals": {"imdb": "tt1"}}).provider_id == "tt1"  # type: ignore[union-attr]

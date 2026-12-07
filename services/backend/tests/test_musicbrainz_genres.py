@@ -14,6 +14,7 @@ import respx
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import metadata_with_identity
 from arm_backend.metadata.musicbrainz import MusicBrainzClient, album_genre_lists, release_genres, track_genres
+from arm_common.schemas import GenreVote, MusicMeta, MusicTrackMeta
 from tests._services import svc
 
 
@@ -24,8 +25,12 @@ def _genre(name: Any, count: Any = None) -> dict[str, Any]:
     return entry
 
 
-def _names(genres: list[dict[str, Any]]) -> list[str]:
-    return [g["name"] for g in genres]
+def _names(genres: list[GenreVote]) -> list[str]:
+    return [g.name for g in genres]
+
+
+def _dumped(genres: list[GenreVote]) -> list[dict[str, Any]]:
+    return [g.model_dump() for g in genres]
 
 
 # --- release_genres ---
@@ -45,7 +50,7 @@ def test_each_genre_carries_its_summed_votes() -> None:
         "genres": [_genre("art rock", 2), _genre("electronic")],
         "release-group": {"genres": [_genre("art rock", 3)]},
     }
-    assert release_genres(release) == [{"name": "Art Rock", "votes": 5}, {"name": "Electronic", "votes": 1}]
+    assert release_genres(release) == [GenreVote(name="Art Rock", votes=5), GenreVote(name="Electronic", votes=1)]
 
 
 def test_ties_go_alphabetically() -> None:
@@ -187,14 +192,15 @@ async def test_disc_lookup_fetches_and_projects_the_genres(http_client: httpx.As
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).lookup_disc_id("disc-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+release-groups+genres"
-    assert result.payload["genre_votes"] == _ALBUM_VOTES
+    assert result.music is not None
+    assert _dumped(result.music.genres) == _ALBUM_VOTES
     # Each track counts its recording's votes with the album's.
-    assert [t["genres"] for t in result.payload["tracks"]] == [
+    assert [_dumped(t.genres) for t in result.music.tracks] == [
         [*_ALBUM_VOTES, {"name": "Electronic", "votes": 2}],
         _ALBUM_VOTES,
     ]
     # The raw vote lists stay as MusicBrainz sent them.
-    assert result.payload["genres"] == _RELEASE["genres"]
+    assert result.raw["genres"] == _RELEASE["genres"]
 
 
 @respx.mock
@@ -205,8 +211,9 @@ async def test_release_detail_fetches_and_projects_the_genres(http_client: httpx
     result = await MusicBrainzClient("arm/test", svc("musicbrainz", http_client)).get_release("rel-1")
 
     assert route.calls.last.request.url.params["inc"] == "artists+recordings+labels+release-groups+genres"
-    assert result.payload["genre_votes"] == _ALBUM_VOTES
-    assert [t["genres"] for t in result.payload["tracks"]] == [
+    assert result.music is not None
+    assert _dumped(result.music.genres) == _ALBUM_VOTES
+    assert [_dumped(t.genres) for t in result.music.tracks] == [
         [*_ALBUM_VOTES, {"name": "Electronic", "votes": 2}],
         _ALBUM_VOTES,
     ]
@@ -215,25 +222,27 @@ async def test_release_detail_fetches_and_projects_the_genres(http_client: httpx
 # --- identify stores them in the music section ---
 
 
-def _music_hit(payload: dict[str, Any]) -> MetadataResult:
-    return MetadataResult(title="OK Computer", year=1997, kind="music", payload=payload, provider="musicbrainz")
+def _music_hit(music: MusicMeta) -> MetadataResult:
+    return MetadataResult(
+        title="OK Computer", year=1997, kind="music", raw={"id": "rel-1"}, provider="musicbrainz", music=music
+    )
 
 
 def test_identify_stores_the_genres_in_the_music_section() -> None:
-    votes = [{"name": "Art Rock", "votes": 6}]
-    hit = _music_hit({"id": "rel-1", "artist": "Radiohead", "album": "OK Computer", "genre_votes": votes})
+    hit = _music_hit(MusicMeta(artist="Radiohead", album="OK Computer", genres=[GenreVote(name="Art Rock", votes=6)]))
     md = metadata_with_identity({}, hit, identified_at=datetime.now(timezone.utc))
-    assert md["music"]["genres"] == votes
+    assert md["music"]["genres"] == [{"name": "Art Rock", "votes": 6}]
 
 
 def test_a_hit_without_genres_stores_none() -> None:
-    md = metadata_with_identity({}, _music_hit({"id": "rel-1"}), identified_at=datetime.now(timezone.utc))
+    md = metadata_with_identity({}, _music_hit(MusicMeta()), identified_at=datetime.now(timezone.utc))
     assert md["music"]["genres"] == []
 
 
 def test_identify_stores_each_track_genres() -> None:
-    tracks = [{"title": "Airbag", "genres": [{"name": "Electronic", "votes": 2}]}, {"title": "Paranoid Android"}]
-    md = metadata_with_identity(
-        {}, _music_hit({"id": "rel-1", "tracks": tracks}), identified_at=datetime.now(timezone.utc)
-    )
+    tracks = [
+        MusicTrackMeta(title="Airbag", genres=[GenreVote(name="Electronic", votes=2)]),
+        MusicTrackMeta(title="Paranoid Android"),
+    ]
+    md = metadata_with_identity({}, _music_hit(MusicMeta(tracks=tracks)), identified_at=datetime.now(timezone.utc))
     assert [t["genres"] for t in md["music"]["tracks"]] == [[{"name": "Electronic", "votes": 2}], []]

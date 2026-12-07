@@ -51,13 +51,13 @@ describe('buildMetadataFields — promoted fields', () => {
 		).toBeUndefined();
 	});
 
-	it('promotes Type / IMDb (link) / TMDB (link) / TVDB (link) / Season from typed sections + the season column', () => {
+	it('promotes Type / IMDb (link) / TMDB (link) / TVDB (link) / Season from typed sections + the job columns', () => {
 		const fields = buildMetadataFields(
 			createJob({
 				season: 2,
+				media_type: 'tv',
 				metadata_json: {
-					identity: { provider: 'tmdb', external_ids: { imdb: 'tt1234567', tmdb: '603', tvdb: '81189' } },
-					provider_raw: { arm_server: { video_type: 'series' } }
+					identity: { provider: 'tmdb', external_ids: { imdb: 'tt1234567', tmdb: '603', tvdb: '81189' } }
 				}
 			})
 		);

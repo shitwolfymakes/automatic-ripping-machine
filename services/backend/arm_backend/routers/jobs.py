@@ -27,7 +27,6 @@ from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remo
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
-from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.routers._deps import get_hub, get_stage_runner
@@ -883,7 +882,7 @@ async def accept_identity_suggestion(
             job.status = JobStatus.IDENTIFIED
     # The hit's ids are a provider's, not the operator's: one in an odd format
     # is left out of the request rather than failing the accept.
-    ids, dropped = ExternalIdsInput.well_formed(external_ids_of(result))
+    ids, dropped = ExternalIdsInput.well_formed(result.external_ids)
     if dropped:
         logger.warning("accept job_id=%s: malformed suggestion ids left out: %s", job.id, ", ".join(dropped))
     req = ResolveRequest(title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids)

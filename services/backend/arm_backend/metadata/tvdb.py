@@ -3,9 +3,12 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import LookupError
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata import facts
+from arm_backend.metadata.base import MetadataResult, first_str
 from arm_backend.metadata.tvdb_session import TvdbSession
-from arm_backend.metadata.years import year_from
+from arm_backend.metadata.years import year_from, year_from_any
+from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 def _base_url() -> str:
@@ -36,6 +39,35 @@ def _poster_of(entry: dict[str, Any]) -> str | None:
     return None
 
 
+def _tvdb_genres(items: Any) -> list[str]:
+    """Search entries list genres as plain strings, detail records as
+    {"name": ...} dicts."""
+    if not isinstance(items, list):
+        return []
+    named = [{"name": g} if isinstance(g, str) else g for g in items]
+    return facts.names(named)
+
+
+def tvdb_facts(payload: dict[str, Any]) -> IdentityFacts:
+    status = str(facts.as_dict(payload.get("status")).get("name") or "").lower()
+    english = next(
+        (
+            t.get("overview")
+            for t in facts.dicts(facts.as_dict(payload.get("translations")).get("overviewTranslations"))
+            if t.get("language") == "eng"
+        ),
+        None,
+    )
+    people = sorted(facts.dicts(payload.get("characters")), key=lambda c: facts.sort_key(c, "sort"))
+    return IdentityFacts(
+        end_year=year_from_any(payload.get("lastAired")) if status in facts.ENDED_STATUSES else None,
+        overview=facts.text(english) or facts.text(payload.get("overview")),
+        genres=_tvdb_genres(payload.get("genres")),
+        creators=facts.names([p for p in people if p.get("peopleType") == "Creator"], key="personName"),
+        cast=facts.names([p for p in people if p.get("peopleType") == "Actor"], key="personName")[: facts.CAST_LIMIT],
+    )
+
+
 def series_to_result(entry: Any) -> MetadataResult | None:
     """One TVDB search entry (or the `series` object of a remoteid result)
     → MetadataResult, or None without a name."""
@@ -48,15 +80,18 @@ def series_to_result(entry: Any) -> MetadataResult | None:
     year = year_from(str(raw_year)) if raw_year is not None else None
     payload: dict[str, Any] = dict(entry)
     tvdb_id = _tvdb_id_of(entry)
-    if tvdb_id is not None:
-        payload["tvdb_id"] = tvdb_id
     imdb_id = _imdb_from_remote_ids(entry.get("remote_ids"))
-    if imdb_id is not None:
-        payload["imdb_id"] = imdb_id
-    poster = _poster_of(entry)
-    if poster is not None:
-        payload["poster_url"] = poster
-    return MetadataResult(title=name, year=year, kind="tv", payload=payload)
+    return MetadataResult(
+        title=name,
+        year=year,
+        kind="tv",
+        raw=payload,
+        external_ids=ExternalIds(tvdb=tvdb_id, imdb=imdb_id),
+        poster_url=_poster_of(entry),
+        overview=first_str(entry.get("overview")),
+        facts=tvdb_facts(entry),
+        provider_ref=first_str(entry.get("id")),
+    )
 
 
 class TVDBClient:
@@ -102,7 +137,8 @@ class TVDBClient:
             series = entry.get("series") if isinstance(entry, dict) else None
             result = series_to_result(series)
             if result is not None:
-                result.payload.setdefault("imdb_id", imdb_id)
+                if result.external_ids.imdb is None:
+                    result.external_ids.imdb = imdb_id
                 return result
         raise LookupError("tvdb remoteid miss")
 
@@ -116,5 +152,5 @@ class TVDBClient:
             raise LookupError("tvdb malformed response")
         imdb = _imdb_from_remote_ids(data.get("remoteIds"))
         if imdb is not None:
-            result.payload["imdb_id"] = imdb
+            result.external_ids.imdb = imdb
         return result

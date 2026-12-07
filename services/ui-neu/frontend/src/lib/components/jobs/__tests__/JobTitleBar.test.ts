@@ -34,12 +34,11 @@ function render(job: JobView) {
 	return { onsavetitle };
 }
 
-const withMeta = (job: Partial<JobView>, imdb?: string, armServer: Record<string, unknown> = {}) =>
+const withMeta = (job: Partial<JobView>, imdb?: string) =>
 	createJob({
 		...job,
 		metadata_json: {
-			identity: { provider: 'omdb', external_ids: imdb ? { imdb } : {} },
-			provider_raw: { arm_server: armServer }
+			identity: { provider: 'omdb', external_ids: imdb ? { imdb } : {} }
 		}
 	});
 
@@ -131,31 +130,14 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByRole('link', { name: 'IMDb' })).not.toBeInTheDocument();
 	});
 
-	it('shows the Multi-Title badge for a multi-title job', () => {
-		render(withMeta({}, undefined, { multi_title: true }));
-		expect(screen.getByText('Multi-Title')).toBeInTheDocument();
-	});
-
-	it('shows no Multi-Title badge otherwise', () => {
-		render(withMeta({}));
+	it('renders no multi-title or source badge, whatever provider_raw carries', () => {
+		render(
+			createJob({
+				metadata_json: { provider_raw: { arm_server: { multi_title: true, source_type: 'iso' } } }
+			})
+		);
+		expect(document.querySelector('.job-detail-multi-title-badge, .job-detail-source-badge')).toBeNull();
 		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
-	});
-
-	it('shows the ISO badge for an ISO source', () => {
-		render(withMeta({}, undefined, { source_type: 'iso' }));
-		expect(screen.getByText('ISO')).toBeInTheDocument();
-		expect(screen.queryByText('Folder')).not.toBeInTheDocument();
-	});
-
-	it('shows the Folder badge for a folder source', () => {
-		render(withMeta({}, undefined, { source_type: 'folder' }));
-		expect(screen.getByText('Folder')).toBeInTheDocument();
 		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
-	});
-
-	it('shows neither source badge for another source', () => {
-		render(withMeta({}, undefined, { source_type: 'disc' }));
-		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
-		expect(screen.queryByText('Folder')).not.toBeInTheDocument();
 	});
 });

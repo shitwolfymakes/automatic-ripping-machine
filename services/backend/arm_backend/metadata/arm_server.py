@@ -17,8 +17,9 @@ from typing import Any, Literal
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
+from arm_backend.metadata.base import MetadataResult, first_str, object_body
 from arm_backend.metadata.years import year_from_any
+from arm_common.schemas import ExternalIds
 
 logger = logging.getLogger("arm_backend.metadata.arm_server")
 
@@ -47,15 +48,11 @@ def _kind_of(top: dict[str, Any]) -> Literal["movie", "tv", "music"]:
     return "tv" if str(top.get("video_type", "")).lower() == "tv" else "movie"
 
 
-def _with_poster(top: dict[str, Any]) -> dict[str, Any]:
-    """Copy the result into a payload, adding a synthetic OMDB-shaped Poster URL."""
-    # Inject a synthetic OMDB-shaped Poster URL so the existing
-    # `extract_poster_url` helper picks it up without special-casing.
-    poster = top.get("poster_img")
-    payload: dict[str, Any] = dict(top)
+def _poster_url(poster: Any) -> str | None:
+    """The result's `poster_img`, or None when it is not an http URL."""
     if isinstance(poster, str) and poster.startswith("http"):
-        payload.setdefault("Poster", poster)
-    return payload
+        return poster
+    return None
 
 
 class ArmServerClient:
@@ -81,7 +78,15 @@ class ArmServerClient:
 
         year_val = year_from_any(year_raw)
 
-        return MetadataResult(title=title_val, year=year_val, kind=_kind_of(top), payload=_with_poster(top))
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=_kind_of(top),
+            raw=top,
+            external_ids=ExternalIds(imdb=first_str(top.get("imdb_id"))),
+            poster_url=_poster_url(top.get("poster_img")),
+            provider_ref=first_str(top.get("id")),
+        )
 
     async def _fetch_envelope(self, crc64: str) -> dict[str, Any]:
         """GET the 1337server envelope for `crc64` through the shared handler.

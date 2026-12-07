@@ -95,7 +95,7 @@ def test_apply_on_held_disc_with_review_tracks_parks_until_rip(tmp_path: Path) -
     db.rows["session_applications"] = []
     db.rows["transcode_tasks"] = []
 
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app, auth = _make_app(db, dispatcher=_Dispatcher(result), hub=_Hub())
 
     with TestClient(app) as client:

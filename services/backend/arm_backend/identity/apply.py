@@ -13,8 +13,7 @@ from datetime import datetime
 from typing import Any
 
 from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.identity_payload import external_ids_of, first_str, metadata_with_identity
-from arm_backend.metadata.poster import extract_poster_url
+from arm_backend.metadata.identity_payload import metadata_with_identity
 from arm_common import Job
 from arm_common.enums import MediaType
 from arm_common.schemas.job_metadata import IdentitySuggestion, with_flags
@@ -27,15 +26,13 @@ def apply_identity_result(job: Job, result: MetadataResult, *, now: datetime) ->
     # Keep the identified kind — it is the routing input.
     # result.kind is a subset of MediaType's values by construction.
     job.media_type = MediaType(result.kind)
-    job.poster_url = extract_poster_url(result)
+    job.poster_url = result.poster_url
     # Identity + provider_raw, never a top-level payload merge.
     job.metadata_json = metadata_with_identity(job.metadata_json, result, identified_at=now)
     # A MusicBrainz medium position is this disc's number; the {disc}
     # naming token reads the column.
-    if result.kind == "music" and job.disc_number is None:
-        raw_disc = (result.payload or {}).get("disc")
-        if isinstance(raw_disc, int) and not isinstance(raw_disc, bool):
-            job.disc_number = raw_disc
+    if result.kind == "music" and job.disc_number is None and result.disc_number is not None:
+        job.disc_number = result.disc_number
 
 
 def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResult, *, now: datetime) -> dict[str, Any]:
@@ -47,16 +44,17 @@ def suggest_identity(metadata_json: dict[str, Any] | None, result: MetadataResul
     `waits_for_identity_after_rip`). The caller may still take the hit's kind into
     `job.media_type` — that is the routing key, not an identity claim (see the
     identify route's auto-apply-off branch)."""
-    payload = result.payload or {}
     suggestion = IdentitySuggestion(
         provider=result.provider or "unknown",
         title=result.title,
         year=result.year,
         kind=result.kind,
-        poster_url=extract_poster_url(result),
-        external_ids=external_ids_of(result),
-        overview=first_str(payload.get("overview"), payload.get("Plot")),
-        payload=dict(payload),
+        poster_url=result.poster_url,
+        external_ids=result.external_ids,
+        overview=result.overview,
+        music=result.music,
+        disc_number=result.disc_number,
+        payload=dict(result.raw),
         toc_candidates=result.toc_candidates,
         suggested_at=now,
     )
@@ -71,7 +69,12 @@ def suggestion_to_result(suggestion: IdentitySuggestion) -> MetadataResult:
         title=suggestion.title,
         year=suggestion.year,
         kind=suggestion.kind,
-        payload=dict(suggestion.payload),
+        raw=dict(suggestion.payload),
         provider=suggestion.provider,
+        external_ids=suggestion.external_ids,
+        poster_url=suggestion.poster_url,
+        overview=suggestion.overview,
+        music=suggestion.music,
+        disc_number=suggestion.disc_number,
         toc_candidates=suggestion.toc_candidates,
     )

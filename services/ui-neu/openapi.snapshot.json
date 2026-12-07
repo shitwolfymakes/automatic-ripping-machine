@@ -12981,7 +12981,7 @@
         },
         "type": "object",
         "title": "IdentityFacts",
-        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nFilled from a provider payload by `arm_backend.metadata.facts`; shown in\nthe match picker and snapshotted on the job when a match is used."
+        "description": "What a person uses to tell titles apart: run, plot, rating, people.\nEach provider client fills it from its own payload (shared parsers live in\n`arm_backend.metadata.facts`); shown in the match picker and snapshotted on\nthe job when a match is used."
       },
       "IdentitySuggestion": {
         "properties": {
@@ -13037,6 +13037,27 @@
               }
             ],
             "title": "Overview"
+          },
+          "music": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MusicMeta"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "disc_number": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disc Number"
           },
           "payload": {
             "additionalProperties": true,

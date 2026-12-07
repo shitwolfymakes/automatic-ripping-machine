@@ -60,7 +60,7 @@ from arm_common.enums import (
 )
 from arm_common.schemas import ScanFailure
 from arm_common.models import Track
-from arm_common.schemas import JobView, TocCandidate
+from arm_common.schemas import ExternalIds, JobView, MusicMeta, MusicTrackMeta, TocCandidate
 from arm_common.schemas.job_metadata import flag_is_set
 
 from tests._fakes import FakeSession
@@ -510,7 +510,7 @@ def test_identify_with_a_scan_failure_makes_a_failed_job_with_the_reason() -> No
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Iron Man", year=2008, kind="movie", payload={}))
+    dispatcher = _Dispatcher(MetadataResult(title="Iron Man", year=2008, kind="movie"))
     hub = _Hub()
     app = _make_app(db, dispatcher=dispatcher, hub=hub)
     with TestClient(app) as client:
@@ -557,7 +557,13 @@ def test_identify_success_sets_identified_and_poster() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     db.rows["sessions"] = [_session_row("ses_1")]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={"poster_path": "/abc.jpg"})
+    result = MetadataResult(
+        title="Iron Man",
+        year=2008,
+        kind="movie",
+        raw={"poster_path": "/abc.jpg"},
+        poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
+    )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     scan["fingerprints"] = [
@@ -587,7 +593,7 @@ def test_identify_with_hold_parks_review(signing_key: bytes) -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["rip_presets"] = [_movie_preset()]  # ALL_TRACKS default (drops <60s)
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     hub = _Hub()
     app = _make_app(db, dispatcher=_Dispatcher(result), hub=hub)
     scan = _scan_dict()
@@ -651,7 +657,7 @@ def test_identify_hold_with_pending_session_uses_routed_preset() -> None:
             output_path_template="{title}/{title}.mkv",
         )
     ]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     # Two long-enough titles: ALL_TRACKS keeps both; MAIN_FEATURE keeps only
@@ -727,7 +733,7 @@ def test_identify_with_hold_parks_without_preset_seeded() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["rip_presets"] = []  # not seeded
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     with TestClient(app) as client:
         r = client.post(
@@ -746,7 +752,7 @@ def test_identify_with_hold_parks_even_when_paused() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True, ripping_paused=True)]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     with TestClient(app) as client:
         r = client.post(
@@ -1431,7 +1437,7 @@ def test_identify_tv_disc_schedules_episode_stage() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Some Show", year=2020, kind="tv", payload={})
+    result = MetadataResult(title="Some Show", year=2020, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     stage_runner = _StageRunner()
     app.state.episode_stage = stage_runner
@@ -1449,7 +1455,7 @@ def test_identify_movie_does_not_schedule_episode_stage() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     stage_runner = _StageRunner()
     app.state.episode_stage = stage_runner
@@ -1470,7 +1476,7 @@ def test_identify_without_a_stage_runner_configured_skips_scheduling() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Some Show", year=2020, kind="tv", payload={})
+    result = MetadataResult(title="Some Show", year=2020, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     with TestClient(app) as client:
         r = client.post(
@@ -1489,7 +1495,7 @@ def test_identify_without_hold_then_rip_start_schedules_episode_stage() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     db.rows["rip_presets"] = [_movie_preset()]
-    result = MetadataResult(title="Some Show", year=2020, kind="tv", payload={})
+    result = MetadataResult(title="Some Show", year=2020, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     stage_runner = _StageRunner()
     app.state.episode_stage = stage_runner
@@ -1691,7 +1697,7 @@ def test_identify_thediscdb_disabled_store_not_consulted() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(thediscdb_enabled=False)]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     app.state.thediscdb = _FakeStore(_thediscdb_match())
 
@@ -1731,7 +1737,7 @@ def test_identify_thediscdb_lookup_raises_behaves_as_no_match() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(thediscdb_enabled=True)]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     app.state.thediscdb = _RaisingStore(RuntimeError("index corrupt"))
 
@@ -1756,7 +1762,7 @@ def test_identify_thediscdb_enabled_without_a_store_skips_the_lookup() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(thediscdb_enabled=True)]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     app.state.thediscdb = None
     with TestClient(app) as client:
@@ -1775,7 +1781,7 @@ def test_identify_thediscdb_lookup_returning_none_puts_no_claims() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(thediscdb_enabled=True)]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     app.state.thediscdb = _FakeStore(None)
     with TestClient(app) as client:
@@ -3763,7 +3769,7 @@ def test_identify_sets_media_type_from_kind() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
     with TestClient(app) as client:
@@ -3777,7 +3783,7 @@ def test_identify_tv_kind_sets_media_type_tv() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="The West Wing", year=1999, kind="tv", payload={})
+    result = MetadataResult(title="The West Wing", year=1999, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
     with TestClient(app) as client:
@@ -3807,7 +3813,7 @@ def test_identify_pending_session_lands_on_column() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     db.rows["sessions"] = [_session_row("ses_1")]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict(), "pending_session_id": "ses_1"}
     with TestClient(app) as client:
@@ -3824,7 +3830,7 @@ def test_identify_writes_no_pending_mirror() -> None:
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
     db.rows["sessions"] = [_session_row("ses_builtin_movie_plex_1080p")]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict(), "pending_session_id": "ses_builtin_movie_plex_1080p"}
     with TestClient(app) as client:
@@ -3849,8 +3855,10 @@ def test_identify_writes_identity_and_provider_raw_not_top_level() -> None:
         title="Iron Man",
         year=2008,
         kind="movie",
-        payload={"id": 1726, "overview": "Tony Stark.", "poster_path": "/a.jpg", "imdb_id": "tt0371746"},
+        raw={"id": 1726, "overview": "Tony Stark.", "poster_path": "/a.jpg"},
         provider="tmdb",
+        external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie", imdb="tt0371746"),
+        overview="Tony Stark.",
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
@@ -3875,14 +3883,13 @@ def test_identify_music_fills_music_section_and_disc_number() -> None:
         title="Abbey Road",
         year=1969,
         kind="music",
-        payload={
-            "id": "mbid-123",
-            "artist": "The Beatles",
-            "album": "Abbey Road",
-            "tracks": [{"title": "Come Together", "position": 1}],
-            "disc": 2,
-        },
+        raw={"id": "mbid-123"},
         provider="musicbrainz",
+        external_ids=ExternalIds(musicbrainz_release="mbid-123"),
+        music=MusicMeta(
+            artist="The Beatles", album="Abbey Road", tracks=[MusicTrackMeta(title="Come Together", position=1)]
+        ),
+        disc_number=2,
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict("cd")}
@@ -3910,7 +3917,7 @@ def test_identify_records_hint_claims_and_applies_job_fields() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={})
+    result = MetadataResult(title="Lost", year=2004, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     scan["volume_label"] = "LOST_S2D3"
@@ -3934,7 +3941,7 @@ def test_identify_bd_title_beats_label() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="The West Wing", year=1999, kind="tv", payload={})
+    result = MetadataResult(title="The West Wing", year=1999, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict("bluray")
     scan["volume_label"] = "WW_D3"
@@ -3961,7 +3968,7 @@ def test_identify_disc_hint_sources_excludes_bd_title() -> None:
     cfg = _config()
     cfg.disc_hint_sources = ["label"]
     db.rows["config"] = [cfg]
-    result = MetadataResult(title="The West Wing", year=1999, kind="tv", payload={})
+    result = MetadataResult(title="The West Wing", year=1999, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict("bluray")
     scan["volume_label"] = "WW_D3"
@@ -3981,7 +3988,7 @@ def test_identify_passes_hint_title_to_dispatcher() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", payload={}))
+    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", raw={}))
     app = _make_app(db, dispatcher=dispatcher)
     scan = _scan_dict("bluray")
     scan["bd_meta"] = {"name": "Arrival"}
@@ -3998,7 +4005,7 @@ def test_identify_passes_title_hint_is_tv_true_for_season_label() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Lost", year=2004, kind="tv", payload={}))
+    dispatcher = _Dispatcher(MetadataResult(title="Lost", year=2004, kind="tv", raw={}))
     app = _make_app(db, dispatcher=dispatcher)
     scan = _scan_dict()
     scan["volume_label"] = "LOST_S2D3"
@@ -4017,7 +4024,7 @@ def test_identify_without_bd_meta_key_still_uses_label() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={})
+    result = MetadataResult(title="Lost", year=2004, kind="tv", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     scan["volume_label"] = "LOST_S2D3"
@@ -4098,7 +4105,7 @@ async def test_resolve_manual_season_beats_label_hint() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={})
+    result = MetadataResult(title="Lost", year=2004, kind="tv", raw={})
     ripper_app = _make_app(db, dispatcher=_Dispatcher(result))
     scan = _scan_dict()
     scan["volume_label"] = "LOST_S2D3"
@@ -4484,7 +4491,7 @@ def test_identify_asks_for_tv_first_when_the_disc_is_episodic() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", payload={}))
+    dispatcher = _Dispatcher(MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", raw={}))
     scan = _scan_dict("bluray")
     scan["volume_label"] = "Kolchak The Night Stalker Disc 1"
     scan["titles"] = [{"index": i, "duration_seconds": d} for i, d in enumerate((3093, 3033, 3092, 3070, 3078, 542))]
@@ -4498,7 +4505,7 @@ def test_identify_keeps_movie_first_for_a_feature_disc() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", payload={}))
+    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", raw={}))
     scan = _scan_dict("bluray")
     scan["titles"] = [{"index": 0, "duration_seconds": 6960}, {"index": 1, "duration_seconds": 900}]
     with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
@@ -4575,7 +4582,7 @@ def test_identify_drops_a_pending_session_that_no_longer_exists(caplog: pytest.L
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict(), "pending_session_id": "ses_deleted"}
     with caplog.at_level("WARNING"), TestClient(app) as client:
@@ -4826,7 +4833,12 @@ def test_identify_movie_hit_with_auto_apply_off_is_held_as_a_suggestion() -> Non
     the routing key the review tracks' preset is resolved through."""
     db = _suggestion_db(movie_auto_apply=False)
     result = MetadataResult(
-        title="Iron Man", year=2008, kind="movie", payload={"id": 1726, "poster_path": "/abc.jpg"}, provider="tmdb"
+        title="Iron Man",
+        year=2008,
+        kind="movie",
+        raw={"id": 1726, "poster_path": "/abc.jpg"},
+        provider="tmdb",
+        poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
     )
     hub = _Hub()
     r = _identify_with(db, result, _scan_dict(), hub)
@@ -4882,7 +4894,7 @@ def test_identify_auto_apply_off_routes_review_tracks_through_the_hit() -> None:
     ]
     scan = _scan_dict()
     scan["titles"] = [{"index": 1, "duration_seconds": 4200}, {"index": 2, "duration_seconds": 300}]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={}, provider="tmdb")
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={}, provider="tmdb")
     r = _identify_with(db, result, scan)
     assert r.status_code == 200, r.text
     tracks = [row for row in db.added if type(row).__name__ == "Track"]
@@ -4895,7 +4907,7 @@ def test_identify_auto_apply_off_routes_review_tracks_through_the_hit() -> None:
 
 def test_identify_hold_for_review_with_auto_apply_off_has_no_countdown() -> None:
     db = _suggestion_db(hold_for_review=True, movie_auto_apply=False)
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={}, provider="tmdb")
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={}, provider="tmdb")
     out = _identify_with(db, result, _scan_dict()).json()
     assert out["status"] == "awaiting_review"
     assert out["wait_start_time"] is None
@@ -4906,7 +4918,7 @@ def test_identify_hold_for_review_with_auto_apply_off_has_no_countdown() -> None
 
 def test_identify_tv_hit_follows_the_episode_switch() -> None:
     db = _suggestion_db(episode_auto_apply=False, movie_auto_apply=True)
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 123}, provider="tvmaze")
+    result = MetadataResult(title="Lost", year=2004, kind="tv", raw={"id": 123}, provider="tvmaze")
     out = _identify_with(db, result, _scan_dict()).json()
     assert out["status"] == "awaiting_review" and out["wait_start_time"] is None
     assert out["media_type"] == "tv"  # the routing key, see the movie case
@@ -4915,7 +4927,7 @@ def test_identify_tv_hit_follows_the_episode_switch() -> None:
 
 def test_identify_music_hit_with_auto_apply_off_keeps_disc_number_unset() -> None:
     db = _suggestion_db(music_auto_apply=False)
-    result = MetadataResult(title="Album", year=1999, kind="music", payload={"disc": 2}, provider="musicbrainz")
+    result = MetadataResult(title="Album", year=1999, kind="music", raw={"disc": 2}, provider="musicbrainz")
     out = _identify_with(db, result, _scan_dict("cd")).json()
     assert out["status"] == "awaiting_review"
     assert out.get("disc_number") is None
@@ -4924,7 +4936,7 @@ def test_identify_music_hit_with_auto_apply_off_keeps_disc_number_unset() -> Non
 
 def test_identify_switch_off_for_another_kind_still_applies_this_one() -> None:
     db = _suggestion_db(music_auto_apply=False, episode_auto_apply=False)
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={}, provider="tmdb")
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={}, provider="tmdb")
     out = _identify_with(db, result, _scan_dict()).json()
     assert out["status"] == "identified" and out["title"] == "Iron Man"
     assert out["metadata_json"].get("identity_suggestion") is None
@@ -5117,7 +5129,7 @@ def test_identify_logs_in_the_new_jobs_context_and_emits_resolved(job_log: LineC
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     result.provider = "tmdb"
     dispatcher = _Dispatcher(
         result,
@@ -5142,7 +5154,7 @@ def test_identify_resolved_without_a_matching_attempt_names_the_release(job_log:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", payload={})
+    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
     with TestClient(_make_app(db, dispatcher=_Dispatcher(result))) as client:
         client.post(
             "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict()}, headers=_SERVICE_AUTH
@@ -5278,8 +5290,8 @@ def test_identify_music_hit_names_the_artist(job_log: LineCapture) -> None:
         title="The Essential Electric Light Orchestra",
         year=2011,
         kind="music",
-        payload={"artist": "Electric Light Orchestra"},
         provider="musicbrainz",
+        music=MusicMeta(artist="Electric Light Orchestra"),
     )
     attempts = [{"source": "musicbrainz", "step": "disc_id", "kind": "music", "outcome": "hit", "detail": "x"}]
     with TestClient(_make_app(db, dispatcher=_Dispatcher(result, attempts=attempts))) as client:
