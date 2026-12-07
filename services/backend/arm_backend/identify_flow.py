@@ -660,8 +660,8 @@ class IdentifyFlow:
         decision = await find_reusable_job_for_disc(
             self.session,
             drive_id=self.req.drive_id,
+            scan=scan,
             fingerprints=self.fps,
-            musicbrainz_disc_id=scan.musicbrainz_disc_id or "",
             same_source=drive.kind == DriveKind.VIRTUAL,
         )
         if decision is not None and decision.action == "in_flight":
