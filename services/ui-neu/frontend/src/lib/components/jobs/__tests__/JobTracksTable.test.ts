@@ -89,6 +89,7 @@ describe('JobTracksTable', () => {
 	it.each([
 		['transcoding', { transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, percent: 0 } }],
 		['finished', { transcode_progress: { state: 'done', tasks_total: 1, tasks_done: 1, percent: 100 } }],
+		['failed', { transcode_progress: { state: 'failed', tasks_total: 1, tasks_done: 0, percent: 100 } }],
 		['parked', { parked_session_ids: ['ses_1'] }]
 	] as [string, Partial<JobView>][])(
 		'shows no routing note on an unrouted job with a %s session application',
