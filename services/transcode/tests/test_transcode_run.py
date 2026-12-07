@@ -401,8 +401,7 @@ async def test_report_complete_sends_path_relative_to_media_root() -> None:
     await m._report_complete(
         api=api,  # type: ignore[arg-type]
         task_id="t1",
-        media_root="/media",
-        final_output=Path("/media/Movies/a.mkv"),
+        planned_output="Movies/a.mkv",
         size=5,
         duration=7,
     )
@@ -415,8 +414,7 @@ async def test_report_complete_logs_the_completion_at_debug(caplog: pytest.LogCa
         await m._report_complete(
             api=api,  # type: ignore[arg-type]
             task_id="t1",
-            media_root="/media",
-            final_output=Path("/media/Movies/a.mkv"),
+            planned_output="Movies/a.mkv",
             size=5,
             duration=7,
         )
@@ -431,19 +429,6 @@ async def test_startup_line_logs_at_debug(h: Harness, caplog: pytest.LogCaptureF
     assert record.levelno == logging.DEBUG
 
 
-async def test_report_complete_output_equal_to_media_root_is_dot() -> None:
-    api = _CompleteRecorder()
-    await m._report_complete(
-        api=api,  # type: ignore[arg-type]
-        task_id="t1",
-        media_root="/media",
-        final_output=Path("/media"),
-        size=5,
-        duration=7,
-    )
-    assert api.calls[0][1]["output_path"] == "."
-
-
 @pytest.mark.parametrize("output_path", ["../etc/x.mkv", "/etc/x.mkv"])
 async def test_output_path_outside_media_root_fails_before_encoding(h: Harness, output_path: str) -> None:
     h.response.task.output_path = output_path
@@ -455,19 +440,16 @@ async def test_output_path_outside_media_root_fails_before_encoding(h: Harness, 
     assert "complete" not in h.names()
 
 
-async def test_report_complete_relativises_against_a_symlinked_media_root(tmp_path: Path) -> None:
-    """The final output is a resolved path; a symlinked MEDIA_ROOT is resolved too before relativising."""
-    real = tmp_path / "real"
-    (real / "Film").mkdir(parents=True)
+async def test_symlinked_library_folder_reports_the_planned_output_path(h: Harness, tmp_path: Path) -> None:
+    """A library folder that is a symlink inside the media root still reports the planned path, not the resolved one.
+
+    The Backend matches stored output paths as strings to find which job owns a path.
+    """
     media_root = tmp_path / "media"
-    media_root.symlink_to(real)
-    api = _CompleteRecorder()
-    await m._report_complete(
-        api=api,  # type: ignore[arg-type]
-        task_id="t1",
-        media_root=str(media_root),
-        final_output=(media_root / "Film" / "film.mkv").resolve(),
-        size=5,
-        duration=7,
-    )
-    assert api.calls[0][1]["output_path"] == "Film/film.mkv"
+    (media_root / "disk2" / "Movies").mkdir(parents=True)
+    (media_root / "Movies").symlink_to(media_root / "disk2" / "Movies")
+    h.response.media_root = str(media_root)
+    h.response.task.output_path = "Movies/X/X.mkv"
+    assert await m.run() == 0
+    assert h.encoder_kwargs["final_output"] == (media_root / "disk2" / "Movies" / "X" / "X.mkv").resolve()
+    assert h.complete_kwargs["output_path"] == "Movies/X/X.mkv"

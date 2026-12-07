@@ -28,7 +28,7 @@ import sys
 import tempfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from arm_common import configure_service_logging, with_log_context
 from arm_common.encoders import EncoderSpec
@@ -370,10 +370,14 @@ def _backend_ssl_context() -> ssl.SSLContext:
 
 
 async def _report_complete(
-    *, api: BackendClient, task_id: str, media_root: str, final_output: Path, size: int, duration: int | None
+    *, api: BackendClient, task_id: str, planned_output: str, size: int, duration: int | None
 ) -> None:
-    """Tell the Backend the task completed, with the output path relative to media_root."""
-    relative = final_output.relative_to(Path(media_root).resolve()).as_posix()
+    """Tell the Backend the task completed at its planned output path (relative to media_root).
+
+    The planned path is reported, not the symlink-resolved one `safe_join` returns: the Backend compares stored
+    output paths as strings to find which job owns a path, so they must match the plan.
+    """
+    relative = PurePosixPath(planned_output).as_posix()
     await api.complete(
         task_id,
         output_path=relative,
@@ -430,8 +434,9 @@ async def _encode_and_report(
 ) -> int:
     """Encode the registered task under a heartbeat, report the outcome to the Backend, and return the exit code."""
     raw_input = Path(registered.raw_input_path)
+    planned_output = registered.task.output_path or ""
     try:
-        final_output = safe_join(Path(registered.media_root), registered.task.output_path or "", allow_root=True)
+        final_output = safe_join(Path(registered.media_root), planned_output, allow_root=True)
     except ValueError as exc:
         logger.error("refusing output path: %s", exc)
         await api.fail(task_id, last_error=_clip_error(str(exc)))
@@ -469,8 +474,7 @@ async def _encode_and_report(
         await _report_complete(
             api=api,
             task_id=task_id,
-            media_root=registered.media_root,
-            final_output=final_output,
+            planned_output=planned_output,
             size=size,
             duration=duration,
         )
