@@ -708,7 +708,9 @@ async def test_cancel_abandons_a_parked_job_left_behind_a_failed_rescan() -> Non
     db = FakeSession()
     drive = _virtual()
     now = datetime.now(UTC)
-    parked = _job("job_parked", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1))
+    parked = _job(
+        "job_01JZXR7K3M5Q8N4VWA0000PK01", "drv_iso1", JobStatus.AWAITING_REVIEW, created_at=now - timedelta(hours=1)
+    )
     failed = _job("job_failed", "drv_iso1", JobStatus.FAILED, created_at=now)
     db.rows["drives"] = [drive]
     db.rows["jobs"] = [failed, parked]
@@ -717,8 +719,8 @@ async def test_cancel_abandons_a_parked_job_left_behind_a_failed_rescan() -> Non
     assert parked.status is JobStatus.ABANDONED and failed.status is JobStatus.FAILED
     assert drive.lifecycle is DriveLifecycle.RETIRED and manager.removed == ["drv_iso1"]
     assert [(e["event_type"], e["job_id"]) for e in hub.events] == [
-        ("job.abandoned", "job_parked"),
-        ("rip.abandoned", "job_parked"),
+        ("job.abandoned", "job_01JZXR7K3M5Q8N4VWA0000PK01"),
+        ("rip.abandoned", "job_01JZXR7K3M5Q8N4VWA0000PK01"),
     ]
 
 
