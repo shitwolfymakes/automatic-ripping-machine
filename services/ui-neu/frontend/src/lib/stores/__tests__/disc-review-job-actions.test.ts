@@ -58,6 +58,7 @@ function expectIdle(a: DiscReviewJobActions) {
 	expect(a.starting).toBe(false);
 	expect(a.pauseBusy).toBe(false);
 	expect(a.confirmDelete).toBe(false);
+	expect(a.confirmCancel).toBe(false);
 	expect(a.errorMessage).toBeNull();
 	expect(dismiss).not.toHaveBeenCalled();
 	expect(refresh).not.toHaveBeenCalled();
@@ -89,7 +90,9 @@ describe('DiscReviewJobActions', () => {
 			abandonJobMock.mockReturnValue(d.promise);
 			const a = make();
 			a.errorMessage = 'old';
+			a.confirmCancel = true;
 			const p = a.cancel(createJob({ id: 'j1' }), false);
+			expect(a.confirmCancel).toBe(false);
 			expect(a.cancelling).toBe(true);
 			expect(a.errorMessage).toBeNull();
 			d.resolve();

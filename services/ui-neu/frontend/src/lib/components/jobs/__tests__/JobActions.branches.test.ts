@@ -4,7 +4,7 @@ import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testin
 import type { JobStatus, JobView } from '$lib/types/api.gen';
 import JobActions from '../JobActions.svelte';
 import { createJob } from '../../../__fixtures__/job';
-import { setRemoveRawOnDelete } from '$lib/stores/config';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 // Behaviour pins for JobActions, beside JobActions.test.ts, written before
 // its three handlers share one helper. Abandon and Delete ask first through
@@ -21,6 +21,13 @@ import { abandonJob, deleteJob, ripAgain } from '$lib/api/jobs';
 const mockAbandon = vi.mocked(abandonJob);
 const mockDelete = vi.mocked(deleteJob);
 const mockRipAgain = vi.mocked(ripAgain);
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 const ALL_STATUSES: JobStatus[] = [
 	'created',
@@ -82,7 +89,8 @@ const CASES: Case[] = [
 		api: mockAbandon,
 		success: 'Job abandoned',
 		fallback: 'Failed to abandon',
-		confirmText: (l) => `Abandon job "${l}"?`
+		confirmText: (l) =>
+			`Abandon job "${l}"? Any partial rip in the raw folder is removed too, unless Settings > Ripping > Raw files says to keep it.`
 	},
 	{
 		name: 'rip again',
@@ -370,6 +378,23 @@ describe('JobActions branches', () => {
 			expect(buttons).toHaveLength(3);
 			for (const b of buttons) expect(b).toHaveAttribute('data-compact', 'true');
 		});
+	});
+});
+
+describe('JobActions abandon confirm and the raw-files setting', () => {
+	afterEach(() => {
+		cleanup();
+	});
+
+	it.each([
+		[true, 'Any partial rip in the raw folder is removed too (Settings > Ripping > Raw files).'],
+		[false, 'Any partial rip in the raw folder is kept (Settings > Ripping > Raw files).']
+	])('remove_raw_on_abandon=%s says what happens to any partial rip', async (removeRaw, note) => {
+		setRemoveRawOnAbandon(removeRaw);
+		renderComponent(JobActions, { props: { job: allButtonsJob({ title: 'Alien' }) } });
+		await fireEvent.click(btn('Abandon'));
+		await tick();
+		expect(dialog()).toHaveTextContent(`Abandon job "Alien"? ${note}`);
 	});
 });
 

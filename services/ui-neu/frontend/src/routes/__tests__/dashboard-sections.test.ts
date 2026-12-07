@@ -424,6 +424,7 @@ describe('Dashboard sections', () => {
 			expect(screen.getByText('WAITING FOR REVIEW - 1 DISC')).toBeInTheDocument();
 
 			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('rev'));
 			await waitFor(() => expect(screen.queryByText(/WAITING FOR REVIEW/)).toBeNull());
 
