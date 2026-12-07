@@ -2373,6 +2373,11 @@ export type IdentitySuggestion = {
      * Overview
      */
     overview?: string | null;
+    music?: MusicMeta | null;
+    /**
+     * Disc Number
+     */
+    disc_number?: number | null;
     /**
      * Payload
      */

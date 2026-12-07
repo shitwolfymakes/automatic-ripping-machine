@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 
 from arm_backend.metadata.base import MetadataResult
-from arm_common.schemas import ExternalIds, JobIdentity, MusicMeta
+from arm_common.schemas import ExternalIds, JobIdentity
 
 
 def first_str(*candidates: Any) -> str | None:
@@ -42,11 +42,11 @@ def metadata_with_identity(
 ) -> dict[str, Any]:
     """Fold a provider hit into the job's metadata bag.
 
-    The raw payload is
-    filed under `provider_raw[<provider>]`, the conclusions land in the
-    typed `identity` section, and a music hit fills `music`. Nothing from a
-    provider reaches the top level, so re-identifying with a different
-    provider can no longer leave contradictory keys behind.
+    The raw payload is filed under `provider_raw[<provider>]`, the
+    conclusions land in the typed `identity` section, and a music hit's
+    typed `music` section is copied across. Nothing from a provider
+    reaches the top level, so re-identifying with a different provider can
+    no longer leave contradictory keys behind.
     """
     payload = result.payload or {}
     provider = result.provider or "unknown"
@@ -60,11 +60,6 @@ def metadata_with_identity(
     md = dict(metadata_json or {})
     md["identity"] = identity.model_dump(mode="json", exclude_none=True)
     md["provider_raw"] = {**(md.get("provider_raw") or {}), provider: payload}
-    if result.kind == "music":
-        music = MusicMeta(
-            artist=first_str(payload.get("artist")),
-            album=first_str(payload.get("album")),
-            tracks=payload.get("tracks") or [],
-        )
-        md["music"] = music.model_dump(mode="json", exclude_none=True)
+    if result.music is not None:
+        md["music"] = result.music.model_dump(mode="json", exclude_none=True)
     return md
