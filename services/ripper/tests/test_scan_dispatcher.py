@@ -16,7 +16,8 @@ os.environ.setdefault("ARM_SERVICE_TOKEN", "test-token")
 import arm_ripper.scan.dispatcher as scan_dispatcher  # noqa: E402
 from arm_common import DiscType  # noqa: E402
 from arm_common.schemas import ScanResult, ScanTitle  # noqa: E402
-from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError, ScanFailureReason  # noqa: E402
+from arm_common.enums import ScanFailureReason  # noqa: E402
+from arm_ripper.scan.makemkv import MakemkvScanFailed, ScanError  # noqa: E402
 
 _TITLE = ScanTitle(index=0, duration_seconds=3600)
 
@@ -190,6 +191,17 @@ async def test_undecryptable_disc_is_not_a_data_disc(monkeypatch: pytest.MonkeyP
     assert calls.data_calls == 0
 
 
+async def test_a_drive_read_error_disc_is_never_a_data_job(monkeypatch: pytest.MonkeyPatch) -> None:
+    failure = MakemkvScanFailed(ScanFailureReason.DRIVE_READ_ERROR, "read errors", ("MSG:2003,x",), DiscType.DVD)
+    calls = _Calls(monkeypatch, makemkv=failure, data=ScanResult(disc_type=DiscType.DATA, volume_label="UDF"))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_dispatcher.scan("/dev/sr0", 120)
+
+    assert excinfo.value.reason is ScanFailureReason.DRIVE_READ_ERROR
+    assert calls.data_calls == 0
+
+
 async def test_makemkv_failure_still_tries_cd_and_returns_it(monkeypatch: pytest.MonkeyPatch) -> None:
     cd = ScanResult(disc_type=DiscType.CD, musicbrainz_disc_id="abc")
     calls = _Calls(monkeypatch, makemkv=_KEY_UNKNOWN, cd=cd)
@@ -233,3 +245,41 @@ async def test_makemkv_that_cannot_run_still_falls_back_to_data(monkeypatch: pyt
     _Calls(monkeypatch, makemkv=ScanError("makemkvcon binary not found on PATH"), data=data)
 
     assert await scan_dispatcher.scan("/dev/sr0", 120) is data
+
+
+async def test_a_disc_makemkv_cannot_open_falls_through_to_a_data_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A data DVD: makemkvcon can't open it, blkid reads its label."""
+    failure = MakemkvScanFailed(ScanFailureReason.DISC_OPEN_FAILED, "failed to open disc", ("MSG:5010,x",))
+    data = ScanResult(disc_type=DiscType.DATA, volume_label="BACKUP")
+    calls = _Calls(monkeypatch, makemkv=failure, data=data)
+
+    assert await scan_dispatcher.scan("/dev/sr0", 120) is data
+    assert calls.data_calls == 1
+
+
+async def test_a_disc_neither_makemkv_nor_blkid_can_read_keeps_the_open_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    failure = MakemkvScanFailed(ScanFailureReason.DISC_OPEN_FAILED, "failed to open disc", ("MSG:5010,x",))
+    calls = _Calls(monkeypatch, makemkv=failure, data=ScanResult(disc_type=DiscType.DATA))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_dispatcher.scan("/dev/sr0", 120)
+
+    assert excinfo.value is failure
+    assert calls.data_calls == 1
+
+
+async def test_an_image_makemkv_cannot_open_with_a_video_layout_keeps_the_open_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The sniff finds a BDMV tree: a Blu-ray image MakeMKV could not open is no data disc."""
+    failure = MakemkvScanFailed(
+        ScanFailureReason.DISC_OPEN_FAILED, "failed to open disc", ("MSG:5010,x",), DiscType.BLURAY
+    )
+    _Calls(monkeypatch, makemkv=failure, data=ScanResult(disc_type=DiscType.BLURAY, volume_label="MOVIE"))
+
+    with pytest.raises(MakemkvScanFailed) as excinfo:
+        await scan_dispatcher.scan("/dev/sr0", 120)
+
+    assert excinfo.value is failure

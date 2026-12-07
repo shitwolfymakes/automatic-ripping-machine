@@ -25,9 +25,8 @@ from typing import TYPE_CHECKING, Any
 from sqlmodel import col, select
 
 from arm_backend import iso_prepare
-from arm_backend.session_drain import cancel_parked_applications
 from arm_backend.config import settings
-from arm_backend.rip_outcome import rip_outcome_counts
+from arm_backend.job_failure import mark_job_failed
 from arm_backend.ripper_manager import RipperManager, RipperManagerError
 from arm_common import (
     Drive,
@@ -36,7 +35,6 @@ from arm_common import (
     DriveStatus,
     Job,
     JobStatus,
-    Track,
 )
 from arm_common.enums import PRE_RIP_JOB_STATUSES, TERMINAL_JOB_STATUSES
 
@@ -48,6 +46,9 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 STOPPED_UNEXPECTEDLY = "ISO ripper stopped unexpectedly"
+# Reasons for an older parked job that a newer job on the same ISO drive replaced.
+RESCAN_FAILED = "The ISO's rescan failed"
+SCANNED_AGAIN = "The ISO was scanned again into a newer job"
 WATCHDOG_INTERVAL_SECONDS = 30.0
 
 # A freshly-created virtual drive: `POST /api/iso/rips` commits the row
@@ -124,9 +125,9 @@ async def locked_drive(db: AsyncSession, drive_id: str) -> Drive | None:
     ).scalar_one_or_none()
 
 
-async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
-    """The drive's latest job, re-read fresh and locked (a virtual drive
-    normally has exactly one; picked in Python)."""
+async def drive_jobs(db: AsyncSession, drive_id: str) -> list[Job]:
+    """The drive's jobs, newest first, re-read fresh and locked (a virtual
+    drive normally has exactly one; sorted in Python)."""
     jobs = (
         (
             await db.execute(
@@ -139,36 +140,7 @@ async def latest_job(db: AsyncSession, drive_id: str) -> Job | None:
         .scalars()
         .all()
     )
-    return max(jobs, key=lambda j: j.created_at or _EPOCH, default=None)
-
-
-async def _fail_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
-    """Mark an unfinished job failed and emit the usual `rip.failed`, with the
-    payload `rip_complete` sends plus the reason. Job has no reason column;
-    the reason lives in the persisted event's payload."""
-    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
-    done, failed, total = rip_outcome_counts(tracks)
-    job.status = JobStatus.FAILED
-    job.ripped_at = datetime.now(UTC)
-    db.add(job)
-    # The drain that would fill a parked application never runs now.
-    await cancel_parked_applications(db, job)
-    await hub.emit(
-        topic="ripper.events",
-        event_type="rip.failed",
-        payload={
-            "job_id": job.id,
-            "drive_id": job.drive_id,
-            "status": job.status.value,
-            "tracks_done": done,
-            "tracks_failed": failed,
-            "tracks_total": total,
-            "reason": STOPPED_UNEXPECTEDLY,
-        },
-        job_id=job.id,
-        session=db,
-    )
-    logger.warning("iso job_id=%s drive_id=%s failed: %s", job.id, job.drive_id, STOPPED_UNEXPECTEDLY)
+    return sorted(jobs, key=lambda j: j.created_at or _EPOCH, reverse=True)
 
 
 def _within_spawn_grace(drive: Drive) -> bool:
@@ -228,6 +200,27 @@ def _is_dead(state: str, drive: Drive) -> bool:
     return not (state == "missing" and _within_spawn_grace(drive))
 
 
+def _jobs_left_unfinished(jobs: list[Job]) -> list[tuple[Job, str]]:
+    """The jobs a retiring drive leaves unfinished, from its jobs newest first, each with the reason it fails:
+    the latest one when it is not terminal (its ripper stopped unexpectedly), and every older one still parked
+    before the rip, pointed at the newer job that replaced it (a failed rescan makes a newer FAILED job and
+    leaves the job parked for review behind it)."""
+    if not jobs:
+        return []
+    latest, *older = jobs
+    unfinished = [(latest, STOPPED_UNEXPECTEDLY)] if latest.status not in TERMINAL_JOB_STATUSES else []
+    reason = _replaced_reason(latest)
+    return unfinished + [(job, reason) for job in older if job.status in PRE_RIP_JOB_STATUSES]
+
+
+def _replaced_reason(latest: Job) -> str:
+    """Why an older parked job fails once a newer job on the same ISO drive replaced it: the rescan that made the
+    newer job failed, or the ISO was scanned again into it."""
+    if latest.status is JobStatus.FAILED:
+        return f"{RESCAN_FAILED} (see job {latest.id})"
+    return f"{SCANNED_AGAIN} (see job {latest.id})"
+
+
 async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, listed: Drive, state: str) -> bool:
     """Act on one virtual drive whose ripper is dead: start a parked rip's
     ripper again, or fail its unfinished job and retire the drive. True when
@@ -239,12 +232,13 @@ async def _sweep_one(db: AsyncSession, manager: RipperManager, hub: WSHub, liste
     if drive is None or drive.lifecycle != DriveLifecycle.ENROLLED:
         await db.commit()  # release the lock; nothing to do
         return False
-    job = await latest_job(db, drive.id)
-    if job is not None and job.status in PRE_RIP_JOB_STATUSES and await _respawn_parked(manager, drive, job):
+    jobs = await drive_jobs(db, drive.id)
+    latest = jobs[0] if jobs else None
+    if latest is not None and latest.status in PRE_RIP_JOB_STATUSES and await _respawn_parked(manager, drive, latest):
         await db.commit()  # release the lock; the drive stays enrolled
         return False
-    if job is not None and job.status not in TERMINAL_JOB_STATUSES:
-        await _fail_job(db, hub, job)
+    for job, reason in _jobs_left_unfinished(jobs):
+        await mark_job_failed(db, hub, job, reason)
     await retire_virtual_drive(db, manager, drive)
     logger.info("iso drive_id=%s retired (container %s)", drive.id, state)
     return True
@@ -261,7 +255,10 @@ async def sweep_virtual_drives(db: AsyncSession, manager: RipperManager, hub: WS
       re-identifies into the same job;
     - container exited or missing, latest job not terminal otherwise (ripping,
       or parked and crash-looping): fail the job ("ISO ripper stopped
-      unexpectedly", `rip.failed`), then retire.
+      unexpectedly", `rip.failed`), then retire;
+    - on every retire, each older job still parked before the rip (left
+      behind when a failed rescan made a newer FAILED job) is failed with a
+      reason that points at the newer job.
 
     Each drive is re-read `FOR UPDATE` before it is acted on and skipped if
     it is no longer enrolled; its job is re-read too, so a job a cancel has
