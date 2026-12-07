@@ -113,7 +113,7 @@ async def apply_manual_edits(
 
     resolver_track_ids: frozenset[str] = frozenset()
     if job_identity_touched or track_identity_touched:
-        outcome = await resolve_job(db, job)
+        outcome = await resolve_job(db, job, hub=hub)
         resolver_track_ids = outcome.track_ids
     await db.flush()
     await _emit_track_updates(db, hub, job.id, edited_track_ids, resolver_track_ids)

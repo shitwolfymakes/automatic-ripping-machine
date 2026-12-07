@@ -12,10 +12,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 
 import pytest
-from arm_backend import stager
+from sqlmodel import select
+from arm_backend import early_staging, stager
+from arm_backend.early_staging import stage_selection_change
 from arm_backend.stager import TrackStager, _Plan, _StageProgress
-from arm_common import StageStatus, TrackStage
-from arm_common.fileops import CancelFlag, CopyCancelled, PlaceResult
+from arm_common import StageStatus, Track, TrackStage, TranscodeTask, TranscodeTaskStatus
+from arm_common.fileops import CancelFlag, CopyCancelled, PlaceResult, inprogress_path
 from tests._stage_env import JOB, Env, add_job, add_stage, add_track, load_stage
 
 JOB_B = "job_01JZXR7K3M5Q8N4VWA00000003"
@@ -40,7 +42,9 @@ class Copies:
         self._event(self.started, plan.track_id).set()
         release = self._event(self.release, plan.track_id)
         deadline = time.monotonic() + 10
-        while not release.is_set() and time.monotonic() < deadline:
+        while not release.is_set():
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"fake copy of {plan.track_id} was never released")
             if cancel.is_set():
                 raise CopyCancelled(plan.track_id)
             if plan.track_id in self.feed:
@@ -275,6 +279,93 @@ async def test_cancel_job_stops_every_copy_of_that_job_only(
     await _until(_staged(env, b["b0"]))
 
 
+async def test_cancel_track_stops_only_that_tracks_copy(
+    env: Env, copies: Copies, limit: list[int], worker: TrackStager
+) -> None:
+    limit[0] = 2
+    ids = await _seed(env, JOB, ["a0", "a1"])
+    worker.wake()
+    await _until(lambda: copies.is_started("a0") and copies.is_started("a1"))
+
+    worker.cancel_track("a0")
+
+    await _until(lambda: ids["a0"] not in worker._runs)
+    assert copies.cancels["a0"].is_set()
+    assert not copies.cancels["a1"].is_set()
+    copies.finish("a1")
+    await _until(_staged(env, ids["a1"]))
+
+
+async def _exclude(env: Env, track_id: str) -> None:
+    """Disable a track through the shared exclude hook, as every resolver run does, and commit."""
+    async with env.factory() as db:
+        track = await db.get(Track, track_id)
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        await db.commit()
+
+
+@pytest.fixture
+def published(worker: TrackStager, env: Env, monkeypatch: pytest.MonkeyPatch) -> TrackStager:
+    """`worker`, published as the backend's running stager."""
+    monkeypatch.setattr(early_staging, "settings", env.settings)
+    monkeypatch.setattr(stager, "_active_stager", worker)
+    return worker
+
+
+async def test_excluding_a_track_mid_copy_cancels_only_its_copy(
+    env: Env, copies: Copies, limit: list[int], published: TrackStager
+) -> None:
+    limit[0] = 2
+    ids = await _seed(env, JOB, ["a0", "a1"])
+    published.wake()
+    await _until(lambda: copies.is_started("a0") and copies.is_started("a1"))
+    dest = env.raw / ".staging" / JOB / "a0.mkv"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    inprogress_path(dest).write_bytes(b"part")
+
+    await _exclude(env, "a0")
+
+    await _until(lambda: ids["a0"] not in published._runs)
+    assert copies.cancels["a0"].is_set()
+    assert not copies.cancels["a1"].is_set()
+    async with env.factory() as db:
+        assert await db.get(TrackStage, ids["a0"]) is None
+    assert not inprogress_path(dest).exists()
+    assert not dest.exists()
+    copies.finish("a1")
+    await _until(_staged(env, ids["a1"]))
+
+
+async def test_excluding_a_track_mid_copy_cancels_its_queued_task_and_its_copy(
+    env: Env, copies: Copies, limit: list[int], published: TrackStager
+) -> None:
+    """Disabling a track cancels its work: the queued task that would read the copy is deleted, so nothing
+    keeps the stage and its copy stops."""
+    await _seed(env, JOB, ["a0"])
+    async with env.factory() as db:
+        db.add(
+            TranscodeTask(
+                id="txt_a0",
+                session_application_id="sap_x",
+                source_track_id="a0",
+                status=TranscodeTaskStatus.QUEUED,
+                output_path="out.mkv",
+            )
+        )
+        await db.commit()
+    published.wake()
+    await _until(lambda: copies.is_started("a0"))
+
+    await _exclude(env, "a0")
+
+    assert copies.cancels["a0"].is_set()
+    async with env.factory() as db:
+        assert await db.get(TranscodeTask, "txt_a0") is None
+        assert (await db.execute(select(TrackStage))).scalars().all() == []
+
+
 async def test_stop_cancels_all_running_copies(env: Env, copies: Copies, limit: list[int]) -> None:
     limit[0] = 2
     ids = await _seed(env, JOB, ["t0", "t1"])
@@ -343,3 +434,39 @@ async def test_each_copy_publishes_its_own_attempt(
     copies.finish("t1")
     for stage_id in ids.values():
         await _until(_staged(env, stage_id))
+
+
+async def test_raising_the_limit_mid_copy_starts_a_copy_without_a_wake(
+    env: Env, copies: Copies, limit: list[int], worker: TrackStager
+) -> None:
+    """Nothing wakes the stager when the setting is saved: a running copy's wait is bounded by
+    `IDLE_POLL_SECONDS`, so the next pass reads the raised limit while the first copy still runs."""
+    ids = await _seed(env, JOB, ["t0", "t1"])
+    worker.wake()
+    await _until(lambda: copies.is_started("t0"))
+    limit[0] = 2
+    await _until(lambda: copies.is_started("t1"))
+    assert set(worker._runs) == {ids["t0"], ids["t1"]}
+    copies.finish("t0")
+    copies.finish("t1")
+    for stage_id in ids.values():
+        await _until(_staged(env, stage_id))
+
+
+async def test_cancelling_the_stager_loop_cancels_its_running_copies(
+    env: Env, copies: Copies, limit: list[int]
+) -> None:
+    """`run` cancelled inside its loop (not through `stop`) leaves no run task behind."""
+    await _seed(env, JOB, ["t0"])
+    worker = TrackStager(env.settings, env.hub, env.factory)  # type: ignore[arg-type]
+    loop_task = asyncio.ensure_future(worker.run())
+    worker.wake()
+    await _until(lambda: copies.is_started("t0"))
+    runs = set(worker._tasks)
+    assert runs
+    loop_task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await loop_task
+    assert all(task.done() for task in runs)
+    assert worker._exited.is_set()
+    copies.finish("t0")  # let the abandoned copy thread end

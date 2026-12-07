@@ -332,7 +332,7 @@ async def _resolve_identity(
         # show; forgetting their show id means no keep-path can hold them.
         forget_episode_show_ids(job)
     _record_manual_disc_fields(job, req)
-    await resolve_job(session, job)
+    await resolve_job(session, job, hub=hub)
     session.add(job)
 
     # Commit the resolve's job mutations (title/year/status/etc.)
