@@ -35,6 +35,11 @@
 		onstageretried
 	}: Props = $props();
 
+	// The naming preview's routing ignores session applications, so a job
+	// given a session by hand still reads unrouted there. Any application,
+	// running, finished or parked, means a session is set for these tracks.
+	const hasSessionApplication = $derived(job.transcode_progress != null || !!job.parked_session_ids?.length);
+
 	let editingTrackId = $state<string | null>(null);
 
 	function handleTrackTitleApply() {
@@ -49,7 +54,7 @@
 			Tracks ({tracks.length})
 		</h2>
 	</div>
-	{#if unrouted}
+	{#if unrouted && !hasSessionApplication}
 		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
 	{/if}
 	<div class="overflow-x-auto job-detail-table-scroll">
