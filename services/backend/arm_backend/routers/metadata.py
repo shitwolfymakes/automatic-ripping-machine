@@ -17,7 +17,6 @@ from arm_backend.external_http import LookupError as MetaLookupError
 from arm_backend.external_http import LookupMiss, LookupTimeout
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.details_cache import TtlCache
-from arm_backend.metadata.facts import facts_for
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
 from arm_backend.metadata.source_selection import (
     fingerprint_sources,
@@ -67,7 +66,7 @@ def _to_candidate(r: MetadataResult) -> MetadataCandidate:
         track_count=int(track_count) if isinstance(track_count, int) else None,
         external_ids=r.external_ids,
         provider=r.provider,
-        facts=facts_for(r.provider, r.kind, payload),
+        facts=r.facts,
     )
 
 

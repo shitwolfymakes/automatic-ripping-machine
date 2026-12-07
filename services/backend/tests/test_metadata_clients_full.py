@@ -25,8 +25,10 @@ from arm_backend.metadata import musicbrainz as mb_mod
 from arm_backend.metadata.arm_server import ArmServerClient
 from arm_backend.metadata.base import LookupNoMatch, MetadataResult
 from arm_backend.metadata.musicbrainz import MusicBrainzClient
-from arm_backend.metadata.omdb import OMDBClient
-from arm_backend.metadata.tmdb import TMDBClient
+from arm_backend.metadata.omdb import OMDBClient, omdb_facts
+from arm_backend.metadata.tmdb import TMDBClient, tmdb_facts
+from arm_backend.metadata.tvdb import series_to_result, tvdb_facts
+from arm_backend.metadata.tvmaze import show_to_result, tvmaze_facts
 from arm_common.schemas import ExternalIds
 from tests._services import svc
 
@@ -956,3 +958,133 @@ async def test_musicbrainz_cover_art_without_group(http_client) -> None:
 )
 def test_musicbrainz_cover_art_url_rules(release, expected) -> None:
     assert mb_mod._cover_art_url(release) == expected
+
+
+@respx.mock
+async def test_tmdb_overview_after_detail_merge(http_client):
+    """Review Focus 1: the detail overview replaces the search row's, and the typed overview follows it."""
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(200, json={"results": [{"id": 42, "name": "Show", "overview": "row"}]})
+    )
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(200, json={"id": 42, "name": "Show", "overview": "detail"})
+    )
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.overview == "detail"
+
+
+@respx.mock
+async def test_tmdb_search_row_overview_and_blank_overview(http_client):
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(
+            200,
+            json={"results": [{"id": 1, "name": "A", "overview": "row"}, {"id": 2, "name": "B", "overview": ""}]},
+        )
+    )
+    respx.get(f"{_TMDB}/tv/1").mock(return_value=httpx.Response(404))
+    respx.get(f"{_TMDB}/tv/2").mock(return_value=httpx.Response(404))
+    a, b = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("x")
+    assert (a.overview, b.overview) == ("row", None)
+
+
+@respx.mock
+async def test_omdb_plot_is_the_overview_and_na_plot_has_none(http_client):
+    respx.get("https://www.omdbapi.com/").mock(
+        side_effect=[
+            httpx.Response(200, json={"Response": "True", "Title": "T", "Year": "2000", "Plot": "A plot."}),
+            httpx.Response(200, json={"Response": "True", "Title": "T", "Year": "2000", "Plot": "N/A"}),
+        ]
+    )
+    client = OMDBClient("k", svc("omdb", http_client))
+    assert (await client.lookup_by_title("T")).overview == "A plot."
+    assert (await client.lookup_by_title("T")).overview is None
+
+
+# --- facts computed by the client that parsed the payload -----------------
+
+
+@respx.mock
+async def test_tmdb_facts_after_detail_merge(http_client):
+    """Review Focus 1: the detail's credits and genres replace the search row's, and the facts follow."""
+    respx.get(f"{_TMDB}/search/tv").mock(
+        return_value=httpx.Response(
+            200, json={"results": [{"id": 42, "name": "Show", "overview": "row", "genre_ids": [1]}]}
+        )
+    )
+    detail = {
+        "id": 42,
+        "name": "Show",
+        "overview": "detail",
+        "genres": [{"id": 1, "name": "Drama"}],
+        "credits": {"cast": [{"name": n, "order": i} for i, n in enumerate("ABCD")]},
+    }
+    respx.get(f"{_TMDB}/tv/42").mock(return_value=httpx.Response(200, json=detail))
+    [r] = await TMDBClient("k", svc("tmdb", http_client)).search_tv_candidates("Show")
+    assert r.facts is not None
+    assert r.facts.cast == ["A", "B", "C"] and r.facts.genres == ["Drama"] and r.facts.overview == "detail"
+    assert r.facts == tmdb_facts(r.payload, "tv")
+
+
+@respx.mock
+async def test_tmdb_detail_and_find_results_carry_facts(http_client):
+    respx.get(f"{_TMDB}/tv/42").mock(
+        return_value=httpx.Response(
+            200, json={"id": 42, "name": "Show", "aggregate_credits": {"cast": [{"name": "A", "order": 0}]}}
+        )
+    )
+    respx.get(f"{_TMDB}/find/tt1").mock(
+        return_value=httpx.Response(200, json={"movie_results": [{"id": 1, "title": "M", "overview": "o"}]})
+    )
+    client = TMDBClient("k", svc("tmdb", http_client))
+    detail = await client.detail_result(42, "tv")
+    assert detail.facts is not None and detail.facts.cast == ["A"]
+    found = await client.find_by_imdb_id("tt1")
+    assert found.facts == tmdb_facts(found.payload, "movie")
+    assert found.facts is not None and found.facts.overview == "o"
+
+
+@respx.mock
+async def test_omdb_facts_on_every_constructor(http_client):
+    body = {"Response": "True", "Title": "T", "Year": "1974-1975", "Plot": "P.", "Genre": "Drama", "Type": "series"}
+    respx.get("https://www.omdbapi.com/").mock(
+        side_effect=[
+            httpx.Response(200, json=body),
+            httpx.Response(200, json={"Response": "True", "Search": [{"Title": "T", "Year": "1974-1975"}]}),
+            httpx.Response(200, json=body),
+        ]
+    )
+    client = OMDBClient("k", svc("omdb", http_client))
+    by_title = await client.lookup_by_title("T", kind="tv")
+    [candidate] = await client.search_candidates("T", kind="tv")
+    by_id = await client.lookup_by_imdb_id("tt1")
+    assert by_title.facts == omdb_facts(body, "tv") and by_title.facts is not None
+    assert (by_title.facts.end_year, by_title.facts.overview, by_title.facts.genres) == (1975, "P.", ["Drama"])
+    assert candidate.facts == omdb_facts(candidate.payload, "tv")
+    assert candidate.facts is not None and candidate.facts.end_year == 1975
+    assert by_id.facts == omdb_facts(body, "tv")
+
+
+def test_tvmaze_show_result_carries_facts():
+    show = {"name": "S", "summary": "<p>A.</p>", "ended": "1975-03-28", "_embedded": {"episodes": [{}, {}]}}
+    result = show_to_result(show)
+    assert result is not None and result.facts == tvmaze_facts(show)
+    assert (result.facts.overview, result.facts.end_year, result.facts.episode_count) == ("A.", 1975, 2)
+
+
+@respx.mock
+async def test_musicbrainz_and_arm_server_have_no_facts(http_client):
+    respx.get("https://musicbrainz.org/ws/2/discid/d1").mock(
+        return_value=httpx.Response(200, json={"releases": [{"title": "Album", "date": "2005"}]})
+    )
+    respx.get(_ARM).mock(
+        return_value=httpx.Response(200, json={"success": True, "results": {"0": {"title": "Iron Man", "year": 2008}}})
+    )
+    mb = await MusicBrainzClient("ua/1.0", svc("musicbrainz", http_client)).lookup_disc_id("d1")
+    arm = await ArmServerClient(svc("arm_server", http_client)).lookup_by_crc64("c1")
+    assert mb.facts is None and arm.facts is None
+
+
+def test_tvdb_series_to_result_facts_equal_tvdb_facts_of_the_entry():
+    entry = {"name": "S", "tvdb_id": "9", "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}]}
+    result = series_to_result(entry)
+    assert result is not None and result.facts == tvdb_facts(entry) and result.facts.cast == ["A"]

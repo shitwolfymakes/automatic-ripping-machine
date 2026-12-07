@@ -3316,6 +3316,7 @@ def test_identify_writes_identity_and_provider_raw_not_top_level() -> None:
         payload={"id": 1726, "overview": "Tony Stark.", "poster_path": "/a.jpg"},
         provider="tmdb",
         external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie", imdb="tt0371746"),
+        overview="Tony Stark.",
     )
     app = _make_app(db, dispatcher=_Dispatcher(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}

@@ -437,3 +437,9 @@ async def test_tvdb_series_details_imdb_overrides_the_entrys_own(http_client):
     )
     result = await _client(http_client, "k").series_details("3")
     assert result.external_ids == ExternalIds(tvdb="3", imdb="tt2")
+
+
+def test_series_to_result_overview():
+    base = {"name": "S", "tvdb_id": "1"}
+    assert series_to_result({**base, "overview": "About."}).overview == "About."
+    assert series_to_result({**base, "overview": "N/A"}).overview is None

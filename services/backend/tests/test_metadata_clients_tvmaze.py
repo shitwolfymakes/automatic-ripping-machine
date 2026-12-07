@@ -199,3 +199,16 @@ def test_tvmaze_ids():
     assert bare is not None and bare.external_ids == ExternalIds()
     assert _externals_to_ids("junk") == ExternalIds()
     assert _externals_to_ids({"thetvdb": "12"}) == ExternalIds(tvdb="12")
+
+
+def test_tvmaze_overview_strips_summary_html():
+    """Review Focus 5, #883: the summary's tags and entities are gone."""
+    r = show_to_result({"id": 1, "name": "S", "summary": "<p>A <b>show</b> &amp; more</p>"})
+    assert r is not None and r.overview == "A show & more"
+    assert r.payload["summary"] == "<p>A <b>show</b> &amp; more</p>"
+
+
+@pytest.mark.parametrize("summary", ["<p></p>", "N/A", "", None, 5])
+def test_tvmaze_tag_only_or_na_summary_has_no_overview(summary):
+    r = show_to_result({"id": 1, "name": "S", "summary": summary})
+    assert r is not None and r.overview is None

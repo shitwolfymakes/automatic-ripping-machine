@@ -25,6 +25,7 @@ def _iron_man() -> MetadataResult:
         provider="tmdb",
         poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
         external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie"),
+        overview="Tony.",
     )
 
 
@@ -90,3 +91,10 @@ def test_a_result_without_a_poster_url_applies_none_whatever_its_payload_holds()
     result = MetadataResult(title="X", year=None, kind="movie", payload={"poster_path": "/abc.jpg"}, provider="tmdb")
     apply_identity_result(job, result, now=_NOW)
     assert job.poster_url is None
+
+
+def test_suggestion_round_trip_keeps_overview() -> None:
+    result = MetadataResult(title="X", year=None, kind="tv", payload={}, provider="tvmaze", overview="About.")
+    s = identity_suggestion_of(suggest_identity(None, result, now=_NOW))
+    assert s is not None and s.overview == "About."
+    assert suggestion_to_result(s).overview == "About."
