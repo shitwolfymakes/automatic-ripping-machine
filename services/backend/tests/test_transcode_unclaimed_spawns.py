@@ -11,11 +11,13 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
 import pytest
 
+from arm_backend import log_reader
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, _load_queued_task
 from arm_backend.ws import WSHub
 from arm_common import GpuStatus, GpuVendor, TranscodeTask, TranscodeTaskStatus
@@ -24,6 +26,12 @@ from tests.test_transcode_dispatcher import _app_with_one_task, _db_factory, _se
 from tests.test_transcode_dispatcher_gpu import _build_db
 
 _STALE = 90  # ARM_TRANSCODE_STALE_THRESHOLD_SECONDS in `_settings`
+
+
+@pytest.fixture(autouse=True)
+def _log_dir(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # A swept spawn's output is saved to the task's log file.
+    monkeypatch.setattr(log_reader, "LOG_DIR", tmp_path)
 
 
 class _Clock:
@@ -133,6 +141,7 @@ async def test_spawn_unclaimed_past_the_threshold_is_stopped_released_and_respaw
     docker = MagicMock()
     survivor = MagicMock()
     docker.containers.list.return_value = [survivor]
+    survivor.logs.return_value = b""
     disp, clock = _dispatcher(db, docker)
 
     await disp.spawn_pending(db)
@@ -143,8 +152,9 @@ async def test_spawn_unclaimed_past_the_threshold_is_stopped_released_and_respaw
     assert await disp.sweep_unclaimed_spawns(db) == 1
 
     assert (gpu.status, gpu.claimed_by_task_id) == (GpuStatus.AVAILABLE, None)
-    docker.containers.list.assert_called_once_with(filters={"label": "arm.task_id=txt_1"})
+    docker.containers.list.assert_called_once_with(all=True, filters={"label": "arm.task_id=txt_1"})
     survivor.stop.assert_called_once()
+    survivor.remove.assert_called_once()
     task = db.rows["transcode_tasks"][0]
     assert (task.status, task.attempts) == (TranscodeTaskStatus.QUEUED, 1)
     assert disp.last_spawn_error is not None and "never claimed" in disp.last_spawn_error
@@ -395,14 +405,14 @@ async def test_each_tick_recovers_unclaimed_spawns() -> None:
 
     await disp._tick()
 
-    docker.containers.list.assert_any_call(filters={"label": "arm.task_id=txt_1"})
+    docker.containers.list.assert_any_call(all=True, filters={"label": "arm.task_id=txt_1"})
     assert db.rows["transcode_tasks"][0].attempts == 1
 
 
 def test_stopping_containers_without_a_docker_client_is_a_no_op() -> None:
     disp = TranscodeDispatcher(_settings(), _db_factory(FakeSession()), None, WSHub())
 
-    disp._stop_task_containers("txt_1")
+    disp._stop_and_save_task_containers("txt_1")
 
 
 def test_stopping_labelled_containers_stops_each_and_returns_their_ids() -> None:
