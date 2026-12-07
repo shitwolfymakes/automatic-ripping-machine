@@ -174,6 +174,19 @@ def test_settled_parked_app_is_left_out_of_the_rollup() -> None:
     assert s is not None and s.state == "done" and s.tasks_total == 1
 
 
+def test_cancelled_app_with_no_tasks_is_left_out_of_the_rollup() -> None:
+    """A withdrawn parked application never transcoded anything: alone it
+    gives no transcode state (not "done 0/0"), and beside others it adds
+    nothing. One with tasks still counts."""
+    cancelled = _sa("sap_1", SessionApplicationStatus.CANCELLED)
+    assert _summarize_transcode_progress([cancelled], []) is None
+    done = _sa("sap_2", SessionApplicationStatus.DONE)
+    s = _summarize_transcode_progress([cancelled, done], [_task("txt_1", "sap_2", TranscodeTaskStatus.DONE, 100)])
+    assert s is not None and s.state == "done" and s.tasks_total == 1
+    s = _summarize_transcode_progress([cancelled], [_task("txt_2", "sap_1", TranscodeTaskStatus.FAILED, 0)])
+    assert s is not None and s.tasks_total == 1
+
+
 def test_parked_apps_settle_once_the_rip_is_over() -> None:
     """A parked app waiting on resolve (ripped_awaiting_identify, or an
     unidentified partial rip) is waiting on identity, not transcoding, so it
@@ -547,6 +560,38 @@ def test_ripped_job_with_only_a_parked_app_reads_no_transcode_state() -> None:
         listed = client.get("/api/jobs", headers=_auth(token)).json()
     assert detail["job"]["transcode_progress"] is None
     assert detail["job"]["parked_session_ids"] == ["ses_x"]
+    assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
+
+
+def test_cancelling_a_ripped_jobs_only_parked_app_leaves_no_transcode_state() -> None:
+    """Withdrawing the only parked application of a ripped job leaves it with
+    no transcode progress, so it does not read as transcoded ("done 0/0")."""
+    job_id = "job_01JZXR7K3M5Q8N4VWA00000034"
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_ripped_job(job_id)]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1",
+            session_id="ses_x",
+            job_id=job_id,
+            status=SessionApplicationStatus.WAITING_IDENTIFY,
+            overwrite=False,
+        )
+    ]
+    app, token = _make_app(db)
+    with TestClient(app) as client:
+        before = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+        cancelled = client.post(f"/api/jobs/{job_id}/transcode/sap_1/cancel", headers=_auth(token))
+        after = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+        listed = client.get("/api/jobs", headers=_auth(token)).json()
+    assert before["job"]["status"] == "ripped"
+    assert before["job"]["transcode_progress"] is None
+    assert before["job"]["parked_session_ids"] == ["ses_x"]
+    assert cancelled.status_code == 200, cancelled.text
+    assert after["job"]["status"] == "ripped"
+    assert after["job"]["transcode_progress"] is None
+    assert after["job"]["parked_session_ids"] == []
     assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
 
 
