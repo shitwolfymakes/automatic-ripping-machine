@@ -16621,7 +16621,7 @@
           "preset"
         ],
         "title": "MissTitlesKept",
-        "description": "Which titles an unidentified disc keeps: every title, or what the routed\nsession's rip preset would keep."
+        "description": "Which titles an unidentified disc keeps: every film, or what the routed\nsession's rip preset would keep."
       },
       "MkdirRequest": {
         "properties": {

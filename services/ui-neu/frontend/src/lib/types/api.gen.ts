@@ -4233,7 +4233,7 @@ export type MissMediaType = 'movie' | 'tv';
 /**
  * MissTitlesKept
  *
- * Which titles an unidentified disc keeps: every title, or what the routed
+ * Which titles an unidentified disc keeps: every film, or what the routed
  * session's rip preset would keep.
  */
 export type MissTitlesKept = 'all' | 'preset';
