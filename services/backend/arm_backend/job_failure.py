@@ -42,6 +42,14 @@ _FAILURE_TEXT: dict[ScanFailureReason, str] = {
     ScanFailureReason.NO_TITLES: (
         "MakeMKV listed no titles on this disc, so it has nothing to rip. Check the disc and insert it again."
     ),
+    ScanFailureReason.NO_DISC: (
+        "The disc is no longer in the drive, so MakeMKV could not read it. Put it back and retry, or eject to end "
+        "this job."
+    ),
+    ScanFailureReason.DRIVE_BUSY: (
+        "The drive is busy with another job, so MakeMKV did not read this disc. Retry once the drive is free, or "
+        "eject to end this job."
+    ),
 }
 
 

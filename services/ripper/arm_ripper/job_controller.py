@@ -9,7 +9,7 @@ import httpx
 from arm_common import DiscType, Job, JobStatus, ScanFailureReason, TrackStatus, log_event, with_log_context
 from arm_common.disc_titles import awaits_makemkv_titles, is_structure_scan
 from arm_common.schemas.drives import DEFAULT_PROBE_TIMEOUT_SECONDS
-from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, WSEnvelope
+from arm_common.schemas import JobView, RipStartResponse, ScanFailure, ScanResult, TitlesReport, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
@@ -36,6 +36,13 @@ logger = logging.getLogger("arm_ripper.job_controller")
 def probe_timeout_failure(limit_seconds: float) -> ScanFailure:
     """Pure: the failure of a pre-job scan that ran past the overall probe limit."""
     return ScanFailure(reason=ScanFailureReason.PROBE_TIMEOUT, detail=f"disc probe exceeded {limit_seconds:g}s")
+
+
+# Why a retried title read did not run, as the card shows it.
+_NO_DISC_FAILURE = ScanFailure(reason=ScanFailureReason.NO_DISC, detail="the disc is no longer in the drive")
+_DRIVE_BUSY_FAILURE = ScanFailure(
+    reason=ScanFailureReason.DRIVE_BUSY, detail="the drive is busy with another job; the title read did not run"
+)
 
 
 def _command_payload(envelope: WSEnvelope) -> dict[str, Any]:
@@ -144,6 +151,8 @@ class JobController:
         # off the WS handler.
         self._disc_rip: DiscRip | None = None
         self._drop_tasks: set[asyncio.Task[None]] = set()
+        # Title-read retries run off the WS handler, which is sync.
+        self._retry_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def _device_path(self) -> str | None:
@@ -274,6 +283,7 @@ class JobController:
             "job.abandoned": self._on_job_abandoned,
             "scan.cancel": self._on_scan_cancel,
             "track.cancel_rip": self._on_track_cancel_rip,
+            "titles.retry": self._on_titles_retry,
         }
         handler = handlers.get(envelope.event_type)
         if handler is None:
@@ -325,6 +335,43 @@ class JobController:
             logger.info("track.cancel_rip for job_id=%s, which this drive is not ripping; ignored", job_id)
             return
         spawn_tracked(disc_rip.cancel_title(track_id, TrackStatus(outcome)), self._drop_tasks)
+
+    def _on_titles_retry(self, envelope: WSEnvelope) -> None:
+        """Read the titles of the payload's job again, MakeMKV having failed to read them (the operator's Retry)."""
+        job_id = _command_payload(envelope).get("job_id")
+        if not isinstance(job_id, str):
+            logger.warning("titles.retry without job_id payload: %s", envelope.payload)
+            return
+        spawn_tracked(self.retry_titles_read(job_id), self._retry_tasks)
+
+    async def retry_titles_read(self, job_id: str) -> None:
+        """Start the job's MakeMKV title read again, on this drive and down to the minimum its scan recorded.
+
+        A read already running for the job is left alone. With the disc gone from the drive the read is not
+        started and the backend is told why, so the card does not wait on it. A job this controller no longer holds
+        (its pipeline ended, e.g. after the review countdown ran out) is re-adopted as reboot recovery re-adopts a
+        held disc: parked for an explicit Start, its titles read again.
+        """
+        with with_log_context(job_id=job_id):
+            if self._titles.running(job_id):
+                logger.info("titles.retry: a title read is already running")
+                return
+            device_path = self._device_path
+            if device_path is None or self._disc_gone(device_path):
+                logger.warning("titles.retry: no disc in the drive; the title read is not started")
+                await self._backend.post_titles(job_id, TitlesReport(failure=_NO_DISC_FAILURE))
+                return
+            job = await self._client.get_job(job_id)
+            if self._active_job_id == job_id:
+                logger.info("titles.retry: reading the titles again")
+                await self._readopt_titles_read(job, device_path)
+            elif await self.recover_held_job(job, device_path) is None:
+                logger.warning("titles.retry: the drive is busy with another job; the title read is not started")
+                await self._backend.post_titles(job_id, TitlesReport(failure=_DRIVE_BUSY_FAILURE))
+
+    def _disc_gone(self, device_path: str) -> bool:
+        """Whether the drive no longer holds a seated disc. A file source (an ISO) is never gone."""
+        return not is_file_source(device_path) and not self._disc_seated()
 
     def _on_job_abandoned(self, envelope: WSEnvelope) -> None:
         """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status. The payload's
@@ -621,11 +668,16 @@ class JobController:
             return None
 
     async def _run_rip(self, job: Job | JobView, device_path: str) -> None:
-        # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number.
-        if not await self._titles.wait(job.id):
+        # Start waits for MakeMKV's title map: the rip names its titles by MakeMKV number. Without one the backend
+        # decides: it refuses a rip of titles, and starts a whole-disc dump the operator chose instead.
+        titles_read = await self._titles.wait(job.id)
+        try:
+            rip_start = await self._backend.rip_start(job.id)
+        except httpx.HTTPStatusError as e:
+            if titles_read or e.response.status_code != 409:
+                raise
             logger.error("MakeMKV cannot read the disc; the rip of job_id=%s does not start", job.id)
             return
-        rip_start = await self._backend.rip_start(job.id)
         _log_rip_started(job.disc_type, rip_start)
         await self._execute_rip(
             job_id=job.id,

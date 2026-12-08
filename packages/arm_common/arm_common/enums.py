@@ -28,6 +28,10 @@ class ScanFailureReason(StrEnum):
     MAKEMKV_ERROR = "makemkv_error"
     # MakeMKV read the disc but listed no titles (the background title read of a structure scan).
     NO_TITLES = "no_titles"
+    # A retried title read found the disc gone from the drive.
+    NO_DISC = "no_disc"
+    # A retried title read found the drive busy with another job's pipeline.
+    DRIVE_BUSY = "drive_busy"
 
 
 class DriveStatus(StrEnum):
