@@ -7,7 +7,7 @@ job's stored identity claims. Existing `extra` rows keep `extra`; a
 re-identify picks up the sub-kinds.
 
 Revision ID: 0073_track_roles_widened
-Revises: 0071_tick_one_version
+Revises: 0076_drive_scanning
 Create Date: 2026-11-28
 """
 
@@ -16,7 +16,7 @@ from typing import Sequence, Union
 from alembic import op
 
 revision: str = "0073_track_roles_widened"
-down_revision: Union[str, None] = "0071_tick_one_version"
+down_revision: Union[str, None] = "0076_drive_scanning"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
