@@ -351,7 +351,7 @@ def test_list_dir_existing_root_not_unavailable(roots):
     assert listing.unavailable is False
 
 
-# --- D49(b): read-only STAGING root; RAW hides and protects the staging folder ---
+# --- read-only STAGING root; RAW hides and protects the staging folder ---
 
 
 @pytest.fixture
