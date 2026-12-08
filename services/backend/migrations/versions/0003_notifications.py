@@ -1,10 +1,10 @@
-"""Phase 11 — notifications.
+"""Notifications.
 
 Adds two columns:
 
 - `events.notified_at` — watermark used by the NotificationDispatcher to
   pick up unsent notifiable events. Backfilled to `emitted_at` on existing
-  rows so deploying Phase 11 against a long-running DB does not flood
+  rows so deploying this against a long-running DB does not flood
   every Apprise URL with the historical event log.
 - `config.notifications_enabled` — explicit master toggle. Default False
   so notifications stay off until the user actively enables them in the UI,
