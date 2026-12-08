@@ -468,9 +468,9 @@ async def _rip_start_response(
     )
 
 
-def _require_titles(job: Job) -> None:
+def _require_titles(job: Job, tracks: Sequence[Track]) -> None:
     """409 while a structure-scan job still lacks MakeMKV's titles: the ripper cannot name the titles to rip."""
-    blocker = start_blocker(job)
+    blocker = start_blocker(job, tracks)
     if blocker is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=blocker)
 
@@ -607,10 +607,10 @@ async def rip_start(
     stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
 ) -> RipStartResponse:
     with with_log_context(job_id=job.id):
-        _require_titles(job)
+        existing = await _job_tracks(session, job.id)
+        _require_titles(job, existing)
         preset_id, min_length_seconds = await _routed_rip_choice(session, job)
 
-        existing = await _job_tracks(session, job.id)
         if existing:
             # An IDENTIFIED job with tracks is a miss that rips straight away:
             # this request begins its rip. The operator's Start (already RIPPING)
@@ -686,7 +686,7 @@ async def resume(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"job not in ripping state: status={job.status.value}",
             )
-        _require_titles(job)
+        _require_titles(job, await _job_tracks(session, job.id))
 
         # One routed-session resolution for this request (see _routed_rip_choice).
         preset_id, min_length_seconds = await _routed_rip_choice(session, job)
