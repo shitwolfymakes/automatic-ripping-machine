@@ -11,6 +11,8 @@ export interface JobMetadata {
 	album?: string;
 	pending_session_id?: string;
 	titleCount?: number;
+	/** The operator set the versions choice on the card, so it no longer follows the job's session. */
+	versions_overridden?: boolean;
 }
 
 function asScalarString(v: unknown): string | undefined {
@@ -88,6 +90,7 @@ export function readJobMetadata(
 	Object.assign(out, readMusic(music));
 	const titleCount = countScanTitles(md);
 	if (titleCount !== undefined) out.titleCount = titleCount;
+	if (asRecord(md.flags).versions_overridden === true) out.versions_overridden = true;
 
 	return out;
 }
