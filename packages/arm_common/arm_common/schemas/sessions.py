@@ -17,6 +17,7 @@ from arm_common.enums import (
     IdentificationMode,
     MediaType,
     OutputMode,
+    ParkedReason,
     SessionApplicationStatus,
     TrackSelection,
     TranscodePool,
@@ -235,6 +236,18 @@ class ParkedDetail(BaseModel):
     `SessionApplication.parked_detail`: the encoder no device can run
     (encoder_unavailable), or the colliding output paths (collisions)."""
 
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
+class ParkedApplicationView(BaseModel):
+    """A session application parked on a job (waiting_identify), and why it is
+    held when that is a reason the operator can act on (`reason`, None
+    otherwise): the encoder no device can run, or the colliding paths."""
+
+    id: str
+    session_id: str
+    reason: ParkedReason | None = None
     encoder: str | None = None
     collisions: list[CollisionInfo] = []
 
