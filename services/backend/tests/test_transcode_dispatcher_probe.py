@@ -32,6 +32,8 @@ from arm_common import (
 
 import pytest
 
+from arm_backend.docker_probe import TtlProbe
+
 from tests._fakes import FakeSession
 from tests._staged_sources import staged_by_default
 from tests.test_transcode_dispatcher_full import _disp
@@ -917,3 +919,86 @@ async def test_counting_the_last_attempt_fails_the_task_with_the_reason() -> Non
     await d._count_attempt(db, task, "did not run")
 
     assert (task.status, task.attempts, task.last_error) == (TranscodeTaskStatus.FAILED, 3, "did not run (attempts=3)")
+
+
+# --- transcode CA check -------------------------------------------------------
+
+
+def test_probe_holds_spawns_when_the_transcode_ca_is_not_the_backends() -> None:
+    d = _make_dispatcher()
+    d._ca_probe = lambda: (False, "transcoders would mount /x/arm-ca.crt, a CA other than this backend's")
+    ok, detail = d.probe()
+    assert ok is False and detail is not None and "arm-ca.crt" in detail
+
+
+def test_probe_notes_differing_certs_dirs_without_holding_spawns() -> None:
+    d = _disp(FakeSession(), ARM_HOST_CERTS_PATH="/a/certs", ARM_RIPPER_CERTS_PATH="/b/certs")
+    ok, _detail = d.probe()
+    assert ok is True
+    assert d.certs_dir_warning is not None and "/b/certs" in d.certs_dir_warning
+    d._settings.ARM_RIPPER_CERTS_PATH = "/a/certs"
+    d.probe()
+    assert d.certs_dir_warning is None
+
+
+def test_a_docker_client_rebuild_forgets_the_ca_probe_answer() -> None:
+    d = _make_dispatcher()
+    calls: list[int] = []
+    d._ca_probe = TtlProbe(lambda: (calls.append(1), (True, None))[1])
+    d.probe()
+    d.probe()
+    d._invalidate_docker_probes()
+    d.probe()
+    assert len(calls) == 2
+
+
+async def test_startup_check_logs_the_mismatch_and_the_certs_dir_warning(caplog) -> None:
+    d = _disp(FakeSession(), ARM_HOST_CERTS_PATH="/a/certs", ARM_RIPPER_CERTS_PATH="/b/certs")
+    d._ca_probe = lambda: (False, "CA mismatch detail")
+    with caplog.at_level("WARNING", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert "encode spawns held: CA mismatch detail" in caplog.text
+    assert "transcode startup check: ARM_RIPPER_CERTS_PATH (/b/certs)" in caplog.text
+
+
+async def test_startup_check_logs_differing_certs_dirs(caplog) -> None:
+    d = _disp(FakeSession(), ARM_HOST_CERTS_PATH="/a/certs", ARM_RIPPER_CERTS_PATH="/b/certs")
+    with caplog.at_level("WARNING", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert "transcode startup check: ARM_RIPPER_CERTS_PATH (/b/certs)" in caplog.text
+
+
+async def test_startup_check_is_quiet_when_all_is_well(caplog) -> None:
+    d = _make_dispatcher()
+    with caplog.at_level("WARNING", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert caplog.text == ""
+
+
+async def test_startup_check_skips_a_ripper_only_deployment(caplog) -> None:
+    d = _make_dispatcher()
+    d._docker_client = None
+    with caplog.at_level("WARNING", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert caplog.text == ""
+
+
+async def test_startup_check_never_raises(caplog) -> None:
+    d = _make_dispatcher()
+
+    def boom() -> tuple[bool, str | None]:
+        raise RuntimeError("probe exploded")
+
+    d.probe = boom  # type: ignore[method-assign]
+    with caplog.at_level("ERROR", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert "transcode startup check failed" in caplog.text
+
+
+async def test_diagnostics_reports_the_ca_mismatch_as_a_warning() -> None:
+    from arm_backend.system_diagnostics import _probed_transcoder_status
+
+    d = _make_dispatcher()
+    d._ca_probe = lambda: (False, "CA mismatch detail")
+    status, detail, _details = await _probed_transcoder_status(d, FakeSession())
+    assert status == "warning" and detail == "CA mismatch detail"
