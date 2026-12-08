@@ -5867,7 +5867,6 @@ export type StorageRoot = {
      * Percent
      */
     percent: number;
-    placement?: StoragePlacement | null;
 };
 
 /**
