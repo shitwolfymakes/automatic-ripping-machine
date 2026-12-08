@@ -17,6 +17,11 @@
 		{#if match.text_disagrees}
 			<p class="alert alert-warning mt-2" role="note">The disc's text and runtime don't look like this title.</p>
 		{/if}
+		{#if match.auto_picked}
+			<p class="alert alert-info mt-2" role="note">
+				Several titles fit closely, so ARM applied the top one. Pick another from the title search if it is wrong.
+			</p>
+		{/if}
 		<ul class="match-why-parts" aria-label="Score by part">
 			{#each why.parts as part (part.label)}
 				<li><strong>{part.label}</strong> {part.points}, {part.detail}</li>

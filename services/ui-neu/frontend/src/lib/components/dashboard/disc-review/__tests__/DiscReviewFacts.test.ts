@@ -451,6 +451,21 @@ describe('DiscReviewFacts: the weighted match', () => {
 		expect(why).toHaveTextContent('Year 2017 from the file name');
 	});
 
+	it('says when the top row of a close shortlist was applied automatically', () => {
+		renderFacts(
+			createJob({
+				status: 'identified',
+				title: 'Blade Runner 2049',
+				year: 2017,
+				metadata_json: {
+					identity: { provider: 'tmdb' },
+					identify_match: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
+				} as never
+			})
+		);
+		expect(screen.getByTestId('match-why')).toHaveTextContent('ARM applied the top one');
+	});
+
 	it('a miss names the closest rejected candidate and offers no breakdown', () => {
 		renderFacts(
 			createJob({

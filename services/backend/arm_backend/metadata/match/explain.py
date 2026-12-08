@@ -87,6 +87,7 @@ def build_match(
     thresholds: Thresholds,
     exact: str | None = None,
     text_disagrees: bool = False,
+    pickable: bool = False,
 ) -> IdentifyMatch:
     """`decision` None records an exact hit (`exact` names how it was found)."""
     flags = ("text_disagrees",) if text_disagrees else ()
@@ -94,6 +95,7 @@ def build_match(
         decision=decision.value if decision is not None else "exact",
         exact=exact,  # type: ignore[arg-type]
         text_disagrees=text_disagrees,
+        pickable=pickable,
         evidence=evidence_record(ev),
         queries=[MatchQuery(text=q.text, kinds=list(kinds)) for q, kinds in queries],
         calls=MatchCalls(list=budget.list_calls, detail=budget.detail_calls, cached=budget.cached),

@@ -336,6 +336,9 @@ class IdentifyMatch(BaseModel):
     decision: Literal["accept", "shortlist", "no_match", "exact"]
     exact: Literal["thediscdb", "fingerprint"] | None = None
     text_disagrees: bool = False
+    # A shortlist whose top row clears the guards for the "pick the best" switch: no tie with the runner-up, and a
+    # title that fits (`thresholds.title_min`).
+    pickable: bool = False
     evidence: MatchEvidence
     queries: list[MatchQuery] = Field(default_factory=list)
     calls: MatchCalls = Field(default_factory=MatchCalls)
@@ -343,6 +346,8 @@ class IdentifyMatch(BaseModel):
     shortlist: int = 0
     # The shortlist row the operator picked: its breakdown is the one that explains the applied title.
     picked: int | None = None
+    # `picked` was set by identify (the "pick the best" switch), not by the operator.
+    auto_picked: bool = False
     runner_up: float | None = None
     thresholds: MatchThresholds
 

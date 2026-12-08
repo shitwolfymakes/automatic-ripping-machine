@@ -156,6 +156,10 @@ def test_identity_settings_meta() -> None:
         "countdown; every episode placement is then a guess too: still placed, shown amber, and it holds the "
         "countdown. Ripping › Review first still holds every disc."
     )
+    for key in ("movie_auto_pick_best", "episode_auto_pick_best"):
+        meta = by_key[key]
+        assert (meta.type, meta.group, meta.editable) == ("bool", "Identification", True)
+        assert "score the same" in meta.help
     assert by_key["crc64service_enabled"].type == "bool"
     assert "metadata_provider" not in by_key
     # The wizard asks for the movie search provider, in the slot the removed
@@ -296,6 +300,8 @@ def test_groups_split_identification_and_keys() -> None:
         "episode_match_tolerance_seconds",
         "movie_auto_apply",
         "episode_auto_apply",
+        "movie_auto_pick_best",
+        "episode_auto_pick_best",
         "music_auto_apply",
         "disc_hint_sources",
     }

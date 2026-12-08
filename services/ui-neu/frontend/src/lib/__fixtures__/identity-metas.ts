@@ -99,6 +99,20 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 	},
 	{
 		...base,
+		key: 'movie_auto_pick_best',
+		label: 'Pick the best close movie match',
+		help: "When several movie titles fit a disc closely, apply the top one instead of waiting for you to choose. ARM still holds the disc when the top two score the same or the top title does not fit the disc's name well. Needs Apply confident movie matches on.",
+		type: 'bool'
+	},
+	{
+		...base,
+		key: 'episode_auto_pick_best',
+		label: 'Pick the best close TV match',
+		help: "When several TV titles fit a disc closely, apply the top one instead of waiting for you to choose. ARM still holds the disc when the top two score the same or the top title does not fit the disc's name well. Needs Apply confident matches on.",
+		type: 'bool'
+	},
+	{
+		...base,
 		key: 'music_auto_apply',
 		label: 'Apply confident music matches',
 		help: 'When off, an audio CD match waits on the job page for you to confirm it and the disc is held with no countdown. Ripping › Review first still holds every disc.',
@@ -128,6 +142,8 @@ export const IDENTITY_DEFAULTS: Record<string, unknown> = {
 	episode_match_tolerance_seconds: 300,
 	movie_auto_apply: true,
 	episode_auto_apply: true,
+	movie_auto_pick_best: false,
+	episode_auto_pick_best: false,
 	music_auto_apply: true,
 	disc_hint_sources: ['bd_title', 'iso_name', 'label']
 };

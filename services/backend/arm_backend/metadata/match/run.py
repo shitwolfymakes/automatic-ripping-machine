@@ -15,6 +15,7 @@ from arm_backend.metadata.match.decide import (
     Decision,
     Thresholds,
     Verdict,
+    auto_pickable,
     decide,
     text_disagrees,
 )
@@ -78,6 +79,7 @@ async def identify_weighted(
         shortlist=_count(verdict),
         runner_up=verdict.runner_up_score,
         thresholds=thresholds,
+        pickable=auto_pickable(verdict, thresholds),
     )
     if verdict.decision is not Decision.ACCEPT or verdict.winner is None:
         return Weighted(None, match)

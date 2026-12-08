@@ -172,6 +172,14 @@ def movie_auto_apply(cfg: Config | None) -> bool:
     return _flag(cfg, "movie_auto_apply", True)
 
 
+def movie_auto_pick_best(cfg: Config | None) -> bool:
+    return _flag(cfg, "movie_auto_pick_best", False)
+
+
+def episode_auto_pick_best(cfg: Config | None) -> bool:
+    return _flag(cfg, "episode_auto_pick_best", False)
+
+
 def music_auto_apply(cfg: Config | None) -> bool:
     return _flag(cfg, "music_auto_apply", True)
 
@@ -187,6 +195,18 @@ def auto_apply_for(cfg: Config | None, kind: str) -> bool:
     if kind == "music":
         return music_auto_apply(cfg)
     return True
+
+
+def auto_pick_best_for(cfg: Config | None, kind: str) -> bool:
+    """Whether identify applies the top row of a close shortlist of this kind. It extends "apply confident
+    matches": the kind's auto-apply switch must be on too. TV shares the episode switches; music has no shortlist."""
+    if not auto_apply_for(cfg, kind):
+        return False
+    if kind == "movie":
+        return movie_auto_pick_best(cfg)
+    if kind == "tv":
+        return episode_auto_pick_best(cfg)
+    return False
 
 
 def crc64service_enabled(cfg: Config | None) -> bool:
