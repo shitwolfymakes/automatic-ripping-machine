@@ -1,7 +1,6 @@
 """Scrub the lifted-to-column mirror keys out of jobs.metadata_json.
 
-Step 2 lockdown slice (docs/plans/AUTOMATION_GAP_ANALYSIS.md §3.4): 0031
-lifted `pending_session_id` (and `season`/`disc`) into real columns but kept
+0031 lifted `pending_session_id` (and `season`/`disc`) into real columns but kept
 the metadata_json copies around "until both UIs read the column." They do
 now (`JobView.pending_session_id` is exposed; both UIs prefer the column),
 so identify no longer writes the mirror and this migration removes the
