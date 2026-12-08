@@ -230,3 +230,12 @@ def test_built_in_movie_sessions_ship_the_folder_defaults_and_others_none() -> N
             assert row["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES, row["id"]
         else:
             assert "extras_templates" not in row, row["id"]
+
+
+def test_switching_to_the_same_variant_keeps_every_template() -> None:
+    from arm_backend.path_template import switch_extras_presets
+
+    templates = {**DEFAULT_EXTRAS_TEMPLATES, "trailer": "{title}/Mine/{extra_title} - {transcode_slug}.{ext}"}
+    switched = switch_extras_presets(templates, had_transcode_preset=True, has_transcode_preset=True)
+    assert switched == templates
+    assert switched is not templates

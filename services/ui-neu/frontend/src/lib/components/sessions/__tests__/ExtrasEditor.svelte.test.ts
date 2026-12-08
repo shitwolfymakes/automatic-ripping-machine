@@ -1,0 +1,87 @@
+import { it, expect, vi, afterEach } from 'vitest';
+import { renderComponent, screen, fireEvent, within, cleanup } from '$lib/testing/render';
+vi.mock('$lib/api/sessions', () => ({
+	previewTemplate: vi.fn().mockResolvedValue({ expansion: 'p', expansion_without_optional: null })
+}));
+import { previewTemplate } from '$lib/api/sessions';
+import ExtrasEditor from '../ExtrasEditor.svelte';
+import { EXTRAS_PRESETS } from '../../../sessions/__tests__/extras-fixture';
+
+const presets = EXTRAS_PRESETS.transcode;
+const props = (over = {}) => ({
+	templates: { ...presets.folders },
+	presets,
+	hasTranscodePreset: true,
+	onchange: vi.fn(),
+	...over
+});
+
+afterEach(cleanup);
+
+it('lists a row per extra kind with the shared role labels, all on Folders', () => {
+	renderComponent(ExtrasEditor, props());
+	for (const label of ['Trailer', 'Featurette', 'Deleted scene', 'Behind the scenes', 'Interview', 'Short', 'Extra']) {
+		expect(screen.getByRole('group', { name: `${label} template` })).toBeInTheDocument();
+	}
+	const row = screen.getByTestId('extras-row-trailer');
+	expect(within(row).getByRole('button', { name: 'Folders' })).toHaveAttribute('aria-pressed', 'true');
+	expect(within(row).getByRole('button', { name: 'Suffix' })).toHaveAttribute('aria-pressed', 'false');
+});
+
+it("Suffix on a row writes that role's suffix preset", async () => {
+	const onchange = vi.fn();
+	renderComponent(ExtrasEditor, props({ onchange }));
+	await fireEvent.click(within(screen.getByTestId('extras-row-featurette')).getByRole('button', { name: 'Suffix' }));
+	expect(onchange).toHaveBeenCalledWith({ ...presets.folders, featurette: presets.suffix.featurette });
+	expect(presets.suffix.featurette).toBe('{title} ({year?})/{extra_title} - {transcode_slug}-featurette.{ext}');
+});
+
+it("Set all to Suffix writes every role's suffix preset, and Folders puts them back", async () => {
+	const onchange = vi.fn();
+	renderComponent(ExtrasEditor, props({ onchange }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Suffix' }));
+	expect(onchange).toHaveBeenLastCalledWith(presets.suffix);
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Folders' }));
+	expect(onchange).toHaveBeenLastCalledWith(presets.folders);
+});
+
+it("Custom unlocks the row's template input and edits go out in the map", async () => {
+	const onchange = vi.fn();
+	renderComponent(ExtrasEditor, props({ onchange }));
+	const input = document.getElementById('sb-extras-short') as HTMLInputElement;
+	expect(input).toBeDisabled();
+	await fireEvent.click(within(screen.getByTestId('extras-row-short')).getByRole('button', { name: 'Custom' }));
+	expect(input).not.toBeDisabled();
+	await fireEvent.input(input, { target: { value: '{title}/Shorts/{extra_title}.{ext}' } });
+	expect(onchange).toHaveBeenCalledWith({ ...presets.folders, short: '{title}/Shorts/{extra_title}.{ext}' });
+});
+
+it('shows a template that matches no preset as Custom and previews it in the extra scope', async () => {
+	renderComponent(ExtrasEditor, props({ templates: { ...presets.folders, trailer: '{title}/mine' } }));
+	const row = screen.getByTestId('extras-row-trailer');
+	expect(within(row).getByRole('button', { name: 'Custom' })).toHaveAttribute('aria-pressed', 'true');
+	await vi.waitFor(() =>
+		expect(previewTemplate).toHaveBeenCalledWith(
+			expect.objectContaining({ template: '{title}/mine', media_type: 'movie', scope: 'extra' })
+		)
+	);
+});
+
+it('takes a Custom row back to a preset', async () => {
+	const onchange = vi.fn();
+	renderComponent(ExtrasEditor, props({ onchange }));
+	const row = screen.getByTestId('extras-row-short');
+	await fireEvent.click(within(row).getByRole('button', { name: 'Custom' }));
+	await fireEvent.click(within(row).getByRole('button', { name: 'Suffix' }));
+	expect(onchange).toHaveBeenLastCalledWith({ ...presets.folders, short: presets.suffix.short });
+	expect(document.getElementById('sb-extras-short')).toBeDisabled();
+});
+
+it('offers the extra title as a token chip on a Custom row and inserts it', async () => {
+	const onchange = vi.fn();
+	renderComponent(ExtrasEditor, props({ onchange }));
+	const row = screen.getByTestId('extras-row-short');
+	await fireEvent.click(within(row).getByRole('button', { name: 'Custom' }));
+	await fireEvent.click(within(row).getByRole('button', { name: '{extra_title}' }));
+	expect(onchange).toHaveBeenLastCalledWith({ ...presets.folders, short: `${presets.folders.short}{extra_title}` });
+});
