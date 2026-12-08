@@ -6,6 +6,7 @@ own `overwrite`."""
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -15,6 +16,7 @@ from arm_backend.transcode_apply import compute_outputs
 from arm_common import (
     Config,
     Job,
+    JobStatus,
     ParkedReason,
     SessionApplication,
     SessionApplicationStatus,
@@ -231,3 +233,98 @@ async def test_a_drain_held_for_another_reason_clears_a_stale_reason(tmp_path: P
     assert outcome.skipped_reason == "session_missing"
     assert outcome.application.parked_reason is None
     assert outcome.application.parked_detail is None
+
+
+async def _manual_apply(db: FakeSession, job: Job, *, overwrite: bool = False) -> Any:
+    return await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=overwrite,
+        created_by_user_id=None,
+        source="manual",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_pre_rip_manual_apply_warns_of_collisions(tmp_path: Path, job_status: JobStatus) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert [(c.output_path, c.reason) for c in outcome.collisions] == [(path, "on_disk")]
+    assert outcome.application.parked_reason is None
+
+
+async def test_pre_rip_manual_apply_without_a_resolvable_path_warns_of_nothing(tmp_path: Path) -> None:
+    """Before identify the template may not resolve yet (no year): the apply
+    still parks, with no warning to give."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.AWAITING_USER_ID)
+    job.year = None
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert outcome.collisions == []
+
+
+@pytest.mark.parametrize("job_status", [JobStatus.IDENTIFIED, JobStatus.AWAITING_USER_ID])
+async def test_repeat_pre_rip_apply_with_overwrite_sets_it_on_the_parked_row(
+    tmp_path: Path, job_status: JobStatus
+) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=job_status)
+
+    first = await _manual_apply(db, job)
+    second = await _manual_apply(db, job, overwrite=True)
+
+    assert second.idempotent is True
+    assert second.application.id == first.application.id
+    assert second.application.overwrite is True
+    assert len(db.rows["session_applications"]) == 1
+
+
+async def test_post_rip_reapply_with_overwrite_queues_the_parked_application(tmp_path: Path) -> None:
+    """The job page's overwrite action on a collisions park re-applies the
+    session: the parked row itself queues, so no stale park stays behind."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    path = _output_path(db, job)
+    _put_on_disk(tmp_path, path)
+    db.rows["session_applications"] = [
+        _parked(job, parked_reason=ParkedReason.COLLISIONS, parked_detail={"encoder": None, "collisions": []})
+    ]
+
+    outcome = await _manual_apply(db, job, overwrite=True)
+
+    assert outcome.skipped_reason is None
+    assert outcome.application.id == "sap_parked"
+    assert outcome.application.status == SessionApplicationStatus.QUEUED
+    assert outcome.application.overwrite is True
+    assert outcome.application.parked_reason is None
+    assert len(outcome.tasks) == 1
+    assert len(db.rows["session_applications"]) == 1
+
+
+async def test_post_rip_reapply_without_overwrite_reports_the_collisions_on_the_parked_row(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _put_on_disk(tmp_path, _output_path(db, job))
+    db.rows["session_applications"] = [_parked(job)]
+
+    outcome = await _manual_apply(db, job)
+
+    assert outcome.skipped_reason == "collisions"
+    assert outcome.application.id == "sap_parked"
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY

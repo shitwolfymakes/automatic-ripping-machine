@@ -255,6 +255,10 @@ class ParkedApplicationView(BaseModel):
 class ApplySessionResponse(BaseModel):
     session_application: SessionApplicationView
     tasks: list[TranscodeTaskView]
+    # Set when the apply parked (before the rip, or before identify): the
+    # paths its outputs would collide with if they were filed now. A warning;
+    # the rip-complete fan-out runs the real check. A blocking collision is a
+    # 409 instead.
     collisions: list[CollisionInfo]
     idempotent: bool
 

@@ -1203,3 +1203,58 @@ def test_encode_apply_refused_with_unknown_catalog_encoder(signing_key: bytes, t
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == "preset tpr_vendor has unknown encoder 'removed_encoder'"
     assert db.rows["session_applications"] == []
+
+
+def _put_iron_man_on_disk(tmp_path: Path) -> None:
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+
+
+def test_pre_rip_apply_parks_and_warns_of_collisions(signing_key: bytes, tmp_path: Path) -> None:
+    """#864: a session applied before the rip parks as before, and the
+    response lists the paths its outputs would collide with as a warning."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["session_application"]["status"] == "waiting_identify"
+    assert body["session_application"]["overwrite"] is False
+    assert [(c["output_path"], c["reason"]) for c in body["collisions"]] == [
+        ("Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv", "on_disk")
+    ]
+
+
+def test_pre_rip_apply_and_overwrite_parks_with_overwrite(signing_key: bytes, tmp_path: Path) -> None:
+    """ "Apply and overwrite" re-posts with overwrite: the parked row keeps it
+    for the rip-complete fan-out, and no second row is parked."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+        second = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x", "overwrite": True},
+            headers=_auth(token),
+        )
+    assert first.status_code == 200 and second.status_code == 200, second.text
+    assert second.json()["session_application"]["id"] == first.json()["session_application"]["id"]
+    assert second.json()["session_application"]["overwrite"] is True
+    (parked,) = db.rows["session_applications"]
+    assert parked.overwrite is True

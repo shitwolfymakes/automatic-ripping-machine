@@ -333,15 +333,20 @@ async def _park_waiting_identify(
     job: Job,
     created_by_user_id: str | None,
     *,
+    overwrite: bool = False,
     hold: EncodeRefusal | None = None,
 ) -> ApplySessionOutcome:
     """Return the already-parked application, or park a new waiting_identify one with no tasks.
 
-    `hold` is the encode-gate refusal that parks an unattended apply; it is
-    recorded on the new row as its parked reason.
+    The latest apply's `overwrite` stands on either row. `hold` is the
+    encode-gate refusal that parks an unattended apply; it is recorded on the
+    new row as its parked reason.
     """
     parked = await _existing_parked_application(db, session_id, job.id)
     if parked is not None:
+        parked.overwrite = overwrite
+        await db.commit()
+        await db.refresh(parked)
         return ApplySessionOutcome(
             application=parked,
             tasks=[],
@@ -353,7 +358,7 @@ async def _park_waiting_identify(
         session_id=session_id,
         job_id=job.id,
         status=SessionApplicationStatus.WAITING_IDENTIFY,
-        overwrite=False,
+        overwrite=overwrite,
         created_by_user_id=created_by_user_id,
     )
     if hold is not None:
@@ -471,7 +476,8 @@ async def _apply_session_internal(
     # same way: transcode is gated on identity, and resolve's after-rip pass
     # promotes the application once the operator supplies it.
     if job.status in APPLY_PARK_JOB_STATUSES:
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id)
+        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, overwrite=overwrite)
+        return await _with_collision_warnings(db, parked, job, sess, transcode_preset)
 
     if job.status not in APPLY_OK_JOB_STATUSES:
         # Manual route maps this to 409; auto path never reaches here because
@@ -492,7 +498,7 @@ async def _apply_session_internal(
 
     outcome = await fan_out_tasks_for_application(
         db,
-        application=None,
+        application=await _parked_after_rip(db, session_id, job),
         job=job,
         sess=sess,
         rip_preset=rip_preset,
@@ -519,7 +525,43 @@ async def _apply_session_internal(
 
     _log_apply_result(outcome, sess, job, source)
 
+    if outcome.skipped_reason == "no_tracks":
+        return await _with_collision_warnings(db, outcome, job, sess, transcode_preset)
     return outcome
+
+
+async def _parked_after_rip(db: AsyncSession, session_id: str, job: Job) -> SessionApplication | None:
+    """The session's parked application on a ripped job, which a re-apply fills, or None.
+
+    Re-applying a session held after the rip (its outputs collided, say)
+    queues that application rather than a second one beside it. Before the
+    rip the fan-out parks, and finds an existing park itself.
+    """
+    if job.status not in POST_RIP_JOB_STATUSES:
+        return None
+    return await _existing_parked_application(db, session_id, job.id)
+
+
+async def _with_collision_warnings(
+    db: AsyncSession,
+    parked: ApplySessionOutcome,
+    job: Job,
+    sess: Session,
+    transcode_preset: TranscodePreset | None,
+) -> ApplySessionOutcome:
+    """A park, with the paths its outputs would collide with if they were filed now.
+
+    A warning for the operator, not a block: ticks, episode matches and
+    identity can still change the paths before the rip-complete fan-out runs
+    the real check. A template that does not resolve yet (no year before
+    identify) has no paths to check.
+    """
+    try:
+        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset)
+    except TemplateValidationError:
+        return parked
+    collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
+    return parked._replace(collisions=collisions)
 
 
 async def _add_application(
@@ -690,6 +732,8 @@ async def _park_before_rip(
     if application is None:
         parked = await _existing_parked_application(db, sess.id, job.id)
         if parked is not None:
+            # The latest apply's choice stands; the caller commits.
+            parked.overwrite = overwrite
             return ApplySessionOutcome(
                 application=parked,
                 tasks=[],
@@ -819,7 +863,8 @@ async def fan_out_tasks_for_application(
         is created in `QUEUED` state. On collision-without-overwrite no
         application is created — caller sees `skipped_reason='collisions'`
         with `application=None`.
-      * Resolve fan-out path (`application=<existing WAITING_IDENTIFY row>`):
+      * Resolve fan-out path (`application=<existing WAITING_IDENTIFY row>`),
+        also taken by a manual re-apply of a session parked on a ripped job:
         the existing application is flipped to `QUEUED` on success; on
         collision-without-overwrite it is left untouched (still
         WAITING_IDENTIFY) and returned with `skipped_reason='collisions'`.
@@ -868,6 +913,7 @@ async def fan_out_tasks_for_application(
         )
     else:
         application.status = SessionApplicationStatus.QUEUED
+        application.overwrite = overwrite
         record_parked_reason(application, None)
 
     new_tasks = _queue_tasks(db, application, resolved)
