@@ -1,6 +1,12 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 from arm_common.enums import MediaType
+
+# Which template a token set or a validation is for: the main-feature (and episode) template, or one entry of a
+# session's extras templates, which also has `{extra_title}`.
+TemplateScope = Literal["main", "extra"]
 
 
 class NamingVariable(BaseModel):
@@ -34,6 +40,7 @@ class NamingValidateRequest(BaseModel):
     template: str = Field(min_length=1)
     media_type: MediaType
     has_transcode_preset: bool = True
+    scope: TemplateScope = "main"
 
 
 class NamingValidateResponse(BaseModel):
@@ -44,6 +51,7 @@ class NamingPreviewRequest(BaseModel):
     template: str
     media_type: MediaType
     has_transcode_preset: bool = False
+    scope: TemplateScope = "main"
     variables: dict[str, str] = {}
 
 

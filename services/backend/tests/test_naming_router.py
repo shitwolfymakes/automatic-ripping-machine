@@ -721,3 +721,30 @@ def test_naming_preview_422_when_optional_tokens_empty_the_path(signing_key: byt
         r = client.post("/api/naming/preview", json=body, headers=_auth(token))
     assert r.status_code == 422, r.text
     assert "empty" in r.json()["detail"]
+
+
+def test_variables_for_extras_scope_add_extra_title_for_movies_only(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        main = client.get("/api/naming/variables", headers=_auth(token)).json()["variables"]
+        extra = client.get("/api/naming/variables", params={"scope": "extra"}, headers=_auth(token)).json()["variables"]
+    assert "extra_title" not in {v["token"] for v in main["movie"]}
+    assert set(extra) == {"movie"}
+    assert "extra_title" in {v["token"] for v in extra["movie"]}
+
+
+def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "has_transcode_preset": True}
+    with TestClient(app) as client:
+        assert client.post("/api/naming/validate", json=body, headers=_auth(token)).status_code == 422
+        assert (
+            client.post("/api/naming/validate", json={**body, "scope": "extra"}, headers=_auth(token)).status_code
+            == 200
+        )
+        preview = client.post("/api/naming/preview", json={**body, "scope": "extra"}, headers=_auth(token))
+    assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"

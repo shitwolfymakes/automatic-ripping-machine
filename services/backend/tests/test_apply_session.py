@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
 from arm_backend.routers import jobs as jobs_router
 from arm_common import (
     Config,
@@ -33,6 +34,7 @@ from arm_common import (
     SessionApplicationStatus,
     Track,
     TrackKind,
+    TrackRole,
     TrackSelection,
     TrackStatus,
     TranscodePreset,
@@ -1202,3 +1204,43 @@ def test_encode_apply_refused_with_unknown_catalog_encoder(signing_key: bytes, t
     assert r.status_code == 422, r.text
     assert r.json()["detail"] == "preset tpr_vendor has unknown encoder 'removed_encoder'"
     assert db.rows["session_applications"] == []
+
+
+def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: bytes, tmp_path: Path) -> None:
+    """An extra's path is protected like the film's: a live task of another job on the same path stops the apply."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
+    db.rows["tracks"] = [
+        Track(
+            id="trk_trailer",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=1,
+            source_ref="1",
+            expected_duration_seconds=144,
+            role=TrackRole.TRAILER,
+            episode_name="Theatrical Trailer",
+            status=TrackStatus.DONE,
+        )
+    ]
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="txt_other",
+            session_application_id="sap_other",
+            source_track_id="trk_other",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="Iron Man (2008)/Trailers/Theatrical Trailer - plex-1080p-h-265.mkv",
+        )
+    ]
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    collision = r.json()["detail"]["collisions"][0]
+    assert collision["existing_task_id"] == "txt_other"
+    assert collision["reason"] == "existing_task"
