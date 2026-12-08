@@ -127,7 +127,7 @@ def _demote_groups(
         keeper = pick_representative(group, preferred)
         for member in group:
             if member is not keeper:
-                result[member.index] = TitleVerdict(member.index, title_class, keeper.index)
+                result = _demote(result, member.index, title_class, keeper.index)
     return result
 
 

@@ -253,6 +253,41 @@ def test_variant_chain_repoints_when_the_base_is_demoted_later():
     assert verdicts[2].title_class is TitleClass.PRIMARY
 
 
+def shuffled_clips(clips, seed):
+    shuffled = list(clips)
+    random.Random(seed).shuffle(shuffled)
+    return shuffled
+
+
+def test_copy_of_a_title_later_made_a_decoy_points_at_the_kept_title():
+    ordered = list(range(1, 21))
+    shuffled = shuffled_clips(ordered, 11)
+    verdicts = classify_titles([title(1, FEATURE, ordered), title(11, FEATURE, shuffled), title(72, FEATURE, shuffled)])
+    assert verdicts[72] == TitleVerdict(72, TitleClass.DUPLICATE, 1)
+    assert verdicts[11] == TitleVerdict(11, TitleClass.DECOY, 1)
+
+
+def test_no_verdict_points_at_a_demoted_title():
+    first = list(range(1, 21))
+    second = list(range(21, 41))
+    first_shuffled = shuffled_clips(first, 11)
+    second_shuffled = shuffled_clips(second, 16)
+    verdicts = classify_titles(
+        [
+            title(1, FEATURE, first),
+            title(11, FEATURE, first_shuffled),
+            title(16, HOUR_41, second_shuffled),
+            title(72, FEATURE, first_shuffled),
+            title(254, HOUR_41, second_shuffled),
+            title(5, HOUR_41, second),
+        ]
+    )
+    pointing = [v for v in verdicts.values() if v.of_index is not None]
+    assert {v.index for v in pointing} >= {11, 16, 72, 254}
+    for verdict in pointing:
+        assert verdicts[verdict.of_index].title_class in KEPT_CLASSES
+
+
 # Editions
 
 
