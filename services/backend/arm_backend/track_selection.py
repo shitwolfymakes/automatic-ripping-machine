@@ -1,6 +1,7 @@
 from arm_common import MissTitlesKept, TrackStatus, DiscType, OutputMode, RipPreset, Track, TrackKind, TrackSelection
 from arm_common.disc_titles import scan_candidates, track_ref
 from arm_common.schemas import ScanResult, ScanTitle, TrackFilters
+from arm_common.title_map import rippable_refs
 from arm_common.title_classes import (
     ALTERNATE_CLASSES,
     KEPT_CLASSES,
@@ -116,8 +117,14 @@ def _classify(
     if scan.disc_type != DiscType.BLURAY:
         return {}
     preferred_indexes = frozenset(i for i, ref in refs.items() if ref in preferred)
+    rippable = rippable_refs(scan)
+    unlisted = frozenset() if rippable is None else frozenset(i for i, ref in refs.items() if ref not in rippable)
     return classify_titles(
-        titles, preferred=preferred_indexes, clip_seconds=_clip_seconds(scan), prefer_stereo_3d=prefer_stereo_3d
+        titles,
+        preferred=preferred_indexes,
+        clip_seconds=_clip_seconds(scan),
+        prefer_stereo_3d=prefer_stereo_3d,
+        unlisted=unlisted,
     )
 
 

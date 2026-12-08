@@ -9,8 +9,10 @@ import pytest
 from arm_common import TitleClass
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
+    ALTERNATE_CLASSES,
     KEPT_CLASSES,
     MAIN_FEATURE_MIN_SECONDS,
+    NOT_CONTENT_CLASSES,
     TitleVerdict,
     _best_base,
     _extra_seconds,
@@ -387,3 +389,68 @@ def test_extra_seconds_and_best_base_without_candidates():
 
 def test_main_feature_threshold_is_forty_five_minutes():
     assert MAIN_FEATURE_MIN_SECONDS == 45 * 60
+
+
+def test_one_clip_repeated_is_a_loop():
+    verdicts = classify_titles([title(0, 3600, [7] + [8] * 500)])
+    assert verdicts[0] == TitleVerdict(0, TitleClass.LOOP, None)
+
+
+def test_a_film_that_plays_each_clip_once_is_not_a_loop():
+    verdicts = classify_titles([title(1, FEATURE, list(range(1, 21)))])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_clip_played_twice_is_not_a_loop():
+    verdicts = classify_titles([title(1, FEATURE, [1, 2, 1, 3])])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_loop_is_no_kept_title_for_the_other_steps():
+    loop = title(0, 3600, [7, 8, 8, 8])
+    other = title(1, 3600, [7, 8, 8, 8], source="00001.mpls")
+    verdicts = classify_titles([loop, other])
+    assert {v.title_class for v in verdicts.values()} == {TitleClass.LOOP}
+
+
+def test_unlisted_clip_inside_a_kept_title_is_a_repeat():
+    titles = [title(132, FEATURE, [40, 41, 42, 43, 44]), title(222, 1200, [43])]
+    verdicts = classify_titles(titles, unlisted={222})
+    assert verdicts[222] == TitleVerdict(222, TitleClass.REPEAT, 132)
+    assert verdicts[132].title_class is TitleClass.PRIMARY
+
+
+def test_a_listed_clip_inside_a_kept_title_stays_kept():
+    titles = [title(132, FEATURE, [40, 41, 42, 43, 44]), title(222, 1200, [43])]
+    assert classify_titles(titles)[222].title_class is TitleClass.PRIMARY
+
+
+def test_a_repeat_points_at_the_kept_title_with_most_clips():
+    titles = [
+        title(5, FEATURE, [40, 41, 42, 43, 44]),
+        title(3, FEATURE + 900, [43, 50, 51, 52, 53, 54, 55]),
+        title(9, 1200, [43]),
+    ]
+    verdicts = classify_titles(titles, unlisted={9})
+    assert verdicts[9] == TitleVerdict(9, TitleClass.REPEAT, 3)
+
+
+def test_an_unlisted_title_with_clips_of_its_own_stays_kept():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(2, 1200, [3, 9])]
+    assert classify_titles(titles, unlisted={2})[2].title_class is TitleClass.PRIMARY
+
+
+def test_listed_episode_inside_a_play_all_stays_kept():
+    titles = [
+        title(0, 4500, [1, 2, 3]),
+        title(1, 1500, [1]),
+        title(2, 1500, [2]),
+        title(3, 1500, [3]),
+    ]
+    verdicts = classify_titles(titles, unlisted=frozenset())
+    assert [verdicts[i].title_class for i in (1, 2, 3)] == [TitleClass.PRIMARY] * 3
+
+
+def test_not_content_classes_are_neither_kept_nor_alternates():
+    assert NOT_CONTENT_CLASSES == {TitleClass.LOOP, TitleClass.REPEAT}
+    assert not NOT_CONTENT_CLASSES & (KEPT_CLASSES | ALTERNATE_CLASSES)

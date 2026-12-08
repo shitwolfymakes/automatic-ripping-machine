@@ -18500,7 +18500,9 @@
           "variant",
           "angle",
           "subset",
-          "view"
+          "view",
+          "loop",
+          "repeat"
         ],
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
