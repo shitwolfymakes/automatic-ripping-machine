@@ -268,6 +268,26 @@ def test_get_job_detail_found(signing_key: bytes) -> None:
     assert [f["algo"] for f in body["fingerprints"]] == ["crc64"]
 
 
+def test_get_job_detail_gives_every_track_its_category(signing_key: bytes) -> None:
+    """A set role is the category; with none, a film's short title is an extra and a long one the feature."""
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
+    job.media_type = MediaType.MOVIE
+    feature = _track("t1", status=TrackStatus.DONE, index=1)
+    feature.duration_seconds = 7200
+    short = _track("t2", status=TrackStatus.DONE, index=2)
+    short.duration_seconds = 120
+    trailer = _track("t3", status=TrackStatus.DONE, index=3)
+    trailer.role = TrackRole.TRAILER
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [feature, short, trailer]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra", "trailer"]
+
+
 def test_get_job_detail_404(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)

@@ -19363,6 +19363,16 @@
               }
             ],
             "title": "Identity Provenance"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
