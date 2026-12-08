@@ -253,7 +253,7 @@ def test_the_toggle_on_a_job_without_a_stored_scan_changes_the_flag_only() -> No
     assert job.tick_one_version is False
 
 
-# --- the 2D/3D signal (D60) ---
+# --- the 2D/3D signal ---
 
 
 @pytest.mark.anyio
