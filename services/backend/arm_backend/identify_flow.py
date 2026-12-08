@@ -27,7 +27,7 @@ from arm_common.disc_titles import scan_candidates
 from arm_backend.identity.apply import apply_identity_result, suggest_identity
 from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.hints import hint_is_tv, hint_title
-from arm_backend.identity.pipeline import resolve_job, run_disc_hints
+from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
 from arm_backend.identity.sources.registry import auto_apply_for, enabled_hint_sources
@@ -740,9 +740,9 @@ class IdentifyFlow:
 
         self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
-            return await self._identify_job(job, cfg, scan)
+            return await self._identify_job(job, drive, cfg, scan)
 
-    async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult) -> Job:
+    async def _identify_job(self, job: Job, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
         if scan.failure is not None:
             await self._fail_scan(job, scan.failure)
             return job
@@ -751,10 +751,12 @@ class IdentifyFlow:
 
         self.hints = enabled_hint_sources(cfg)
         if not self.already_identified:
-            # Offline disc hints (volume label, Blu-ray BDMT title): season / disc /
+            # Offline disc hints (volume label, Blu-ray BDMT title, ISO file name): season / disc /
             # total proposals plus a cleaner search title for the dispatcher, in
             # the operator's configured source order.
-            run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints)
+            run_disc_hints(
+                job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=source_name_of(drive)
+            )
 
         self.thediscdb_match = None
         if not self.already_identified and cfg.thediscdb_enabled:
