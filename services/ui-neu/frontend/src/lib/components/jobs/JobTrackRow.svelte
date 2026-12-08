@@ -2,6 +2,7 @@
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -26,6 +27,8 @@
 		/** Why this track's last include toggle failed, or null. */
 		excludeError?: string | null;
 		ontitleapplied: () => void;
+		/** A field of the track was saved from the row (its category): reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -39,7 +42,8 @@
 		oncloseedit,
 		onexcludedchange,
 		excludeError = null,
-		ontitleapplied
+		ontitleapplied,
+		ontrackedited
 	}: Props = $props();
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
@@ -104,7 +108,7 @@
 						{#if classLabel}
 							<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 						{/if}
-						{#if track.category}
+						{#if track.category && !$isAdmin}
 							<span class="job-detail-track-meta-pill" data-testid="track-category"
 								>{TRACK_ROLE_LABEL[track.category]}</span
 							>
@@ -114,6 +118,11 @@
 			</div>
 		{:else}
 			{@render editTrigger(untitledText)}
+		{/if}
+		{#if $isAdmin}
+			<div class="job-detail-track-category" data-testid="track-category-select">
+				<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+			</div>
 		{/if}
 	</td>
 	{#if tracksAreSeries}
@@ -264,6 +273,11 @@
 		border-radius: 9999px;
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
+	}
+	.job-detail-track-category {
+		position: relative;
+		z-index: 1;
+		margin-top: 0.25rem;
 	}
 	.job-detail-track-meta-pill {
 		border-radius: var(--radius-sm);
