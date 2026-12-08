@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import {
+	allVersionsLine,
+	allVersionsSize,
 	angleChoices,
+	anglesOf,
 	choiceEdits,
+	foldedChoice,
 	groupVersions,
 	hasVersionSets,
 	isVersionSet,
@@ -110,7 +114,7 @@ describe('axes', () => {
 			['2d', 6]
 		]);
 	});
-	it('lists the angles of the anchor view, ascending, each with its member', () => {
+	it('lists every angle of the set, ascending; an angle stays in the anchor view when it has it', () => {
 		expect(targets(angleChoices(set, by(3)))).toEqual([
 			[1, 3],
 			[2, 4]
@@ -118,6 +122,35 @@ describe('axes', () => {
 		expect(targets(angleChoices(set, by(11)))).toEqual([
 			[1, 6],
 			[2, 11]
+		]);
+	});
+	it('an angle the anchor view lacks lands on the first title that has it (View x Angle combined)', () => {
+		const twin = setOf([
+			...threeVersions(),
+			createTrack({
+				id: 'v',
+				index: 9,
+				source_ref: '00343.mpls',
+				title_class: 'view',
+				title_class_ref: '00334.mpls:1',
+				excluded: true
+			})
+		]);
+		const on2d = twin.members.find((m) => m.row.index === 9)!;
+		expect(targets(angleChoices(twin, on2d))).toEqual([
+			[1, 9],
+			[2, 4]
+		]);
+		expect(anglesOf(twin)).toEqual([1, 2]);
+	});
+	it('an angle search reads a title without angles as angle 1', () => {
+		const set = setOf([
+			createTrack({ id: 'p', index: 1, source_ref: '00700.mpls', title_class: 'primary', stereo_3d: true }),
+			createTrack({ id: 'q', index: 2, source_ref: '00701.mpls:2', title_class: 'view', title_class_ref: '00700.mpls' })
+		]);
+		expect(targets(angleChoices(set, set.members[0]))).toEqual([
+			[1, 1],
+			[2, 2]
 		]);
 	});
 	it('leaves the subset and the variant off the grid', () => {
@@ -223,9 +256,9 @@ describe('labels', () => {
 });
 
 describe('versionSummary and ticks', () => {
-	it('names the one kept version with its length and size', () => {
+	it('names the one kept version by its number', () => {
 		const set = setOf(threeVersions());
-		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3 (Angle 1, 3D) 2h 43m 27s, ~37.3 GB');
+		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3');
 	});
 	it('names how many are kept when more than one is', () => {
 		const tracks = threeVersions();
@@ -308,7 +341,99 @@ describe('edges of the choice and the labels', () => {
 		expect(versionLine(set, set.members[1])).toBe('Same film');
 	});
 
-	it('names the one kept version without chips when it has neither angle nor view', () => {
-		expect(versionSummary(setOf(plainPair()))).toMatch(/^2 versions of the film: keeping #1 \d/);
+	it('names the one kept version by its number when it has neither angle nor view', () => {
+		expect(versionSummary(setOf(plainPair()))).toBe('2 versions of the film: keeping #1');
+	});
+});
+
+describe('All versions', () => {
+	it('says what every version of the set is', () => {
+		expect(allVersionsLine(setOf(bladeRunnerTracks()))).toBe(
+			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
+		);
+		expect(allVersionsLine(setOf(threeVersions()))).toBe(
+			'Keeps every version of this film: both angles and the shorter cut'
+		);
+	});
+
+	it('counts three angles, several shorter cuts and several intros', () => {
+		const extra = (index: number, ref: string, title_class: 'angle' | 'subset' | 'variant') =>
+			createTrack({
+				id: `x${index}`,
+				index,
+				source_ref: ref,
+				title_class,
+				title_class_ref: '00334.mpls:1',
+				stereo_3d: true
+			});
+		const set = setOf([
+			...threeVersions(),
+			extra(20, '00334.mpls:3', 'angle'),
+			extra(21, '00350.mpls', 'subset'),
+			extra(22, '00351.mpls', 'variant'),
+			extra(23, '00352.mpls', 'variant')
+		]);
+		expect(allVersionsLine(set)).toBe(
+			'Keeps every version of this film: all 3 angles, 2 shorter cuts and 2 with an extra intro'
+		);
+	});
+
+	it('says only that it keeps every version when the set names no difference', () => {
+		const set = setOf([
+			createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' }),
+			createTrack({ id: 'b', index: 1, source_ref: '1', title_class: 'view', title_class_ref: '0' })
+		]);
+		expect(allVersionsLine(set)).toBe('Keeps every version of this film');
+	});
+
+	it('adds the sizes up, ~ while any is a scan estimate', () => {
+		const tracks = threeVersions();
+		const set = setOf(tracks);
+		expect(allVersionsSize(set, tracks)).toBe('~111.8 GB');
+		const ripped = tracks.map((t) => ({ ...t, size_bytes: 1_000_000_000 }));
+		expect(allVersionsSize(set, ripped)).toBe('2.8 GB');
+	});
+
+	it('skips a size it does not know, and says - when it knows none', () => {
+		const tracks = threeVersions();
+		const set = setOf(tracks);
+		expect(allVersionsSize(set, tracks.slice(1))).toBe('~74.5 GB');
+		const unknown = tracks.map((t) => ({ ...t, size_bytes: null, expected_size_bytes: null }));
+		expect(allVersionsSize(set, unknown)).toBe('-');
+	});
+});
+
+describe('foldedChoice', () => {
+	const fold = (kept: string[], tracks = bladeRunnerTracks()) =>
+		foldedChoice(setOf(tracks.map((t) => ({ ...t, excluded: !kept.includes(t.id) }))));
+
+	it('is empty when nothing is ticked', () => {
+		expect(fold([])).toEqual([]);
+	});
+	it('folds a mixed grid pick to the main view at the lowest ticked angle', () => {
+		expect(fold(['trk_4', 'trk_6'])).toEqual(['trk_3']);
+	});
+	it('stays in the other view when only it is ticked', () => {
+		expect(fold(['trk_11', 'trk_6'])).toEqual(['trk_6']);
+	});
+	it('keeps the first other version when no grid title is ticked', () => {
+		expect(fold(['trk_5', 'trk_7'])).toEqual(['trk_5']);
+	});
+	it('reads a title without angles as angle 1', () => {
+		const tracks = bladeRunnerTracks().map((t) => (t.id === 'trk_6' ? { ...t, source_ref: '00343.mpls' } : t));
+		expect(fold(['trk_6', 'trk_11'], tracks)).toEqual(['trk_6']);
+	});
+	it('takes the first title of the view when it lacks the lowest ticked angle', () => {
+		const tracks = [
+			createTrack({ id: 'p', index: 1, source_ref: '00600.mpls:2', title_class: 'primary', stereo_3d: true }),
+			createTrack({
+				id: 'q',
+				index: 2,
+				source_ref: '00601.mpls:1',
+				title_class: 'view',
+				title_class_ref: '00600.mpls:2'
+			})
+		];
+		expect(fold(['p', 'q'], tracks)).toEqual(['p']);
 	});
 });
