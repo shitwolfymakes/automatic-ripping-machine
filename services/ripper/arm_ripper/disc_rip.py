@@ -310,7 +310,9 @@ class DiscRip:
     async def run(self) -> None:
         """Rip the disc through its resumes, then finish it."""
         self._output_dir.mkdir(parents=True, exist_ok=True)
-        if self._restart_resume:
+        # A restart the boot probe did not resume reaches here through plain rip-start (the idle heartbeat) with
+        # settled titles and no flag; their files must stay all the same.
+        if self._restart_resume or self._settled_at_start:
             self._prepare_restart_resume()
         while True:
             await self._run_pass()
