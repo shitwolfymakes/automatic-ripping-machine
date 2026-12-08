@@ -47,6 +47,13 @@ esac
 ROOT_DIR="$(git rev-parse --show-toplevel)"
 cd "$ROOT_DIR"
 
+# --- preflight: .env gives the service user (PUID/PGID) the backend runs as ---
+if [[ ! -f .env ]]; then
+    echo "no .env in $ROOT_DIR; this script runs against the dev stack it configures." >&2
+    echo "create it with: bash devtools/setup-dev.sh" >&2
+    exit 1
+fi
+
 # --- preflight: stack must be up (db for SQL, backend for ULID gen) ---
 running="$(docker compose ps --status running --services 2>/dev/null || true)"
 for svc in arm-db arm-backend; do
