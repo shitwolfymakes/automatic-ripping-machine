@@ -5122,7 +5122,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles' | 'no_disc' | 'drive_busy';
 
 /**
  * ScanResult
@@ -7007,6 +7007,20 @@ export type ValidationError = {
 };
 
 /**
+ * WholeDiscRipRequest
+ *
+ * POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+ * data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+ * both read the disc with dd.
+ */
+export type WholeDiscRipRequest = {
+    /**
+     * Copy As
+     */
+    copy_as: 'data' | 'iso';
+};
+
+/**
  * HeldJobView
  *
  * Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).
@@ -8163,6 +8177,66 @@ export type RipStartReviewApiJobsJobIdRipStartReviewPostResponses = {
 };
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostResponse = RipStartReviewApiJobsJobIdRipStartReviewPostResponses[keyof RipStartReviewApiJobsJobIdRipStartReviewPostResponses];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/titles/retry';
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostError = RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponse = RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostData = {
+    body: WholeDiscRipRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/rip-whole-disc';
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostError = RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponse = RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses];
 
 export type RipAgainApiJobsJobIdRipAgainPostData = {
     body?: never;
