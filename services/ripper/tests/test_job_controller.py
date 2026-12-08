@@ -829,6 +829,24 @@ async def test_abandon_stale_job_during_other_rip_does_not_eject(eject_spy):
     other.cancel()
 
 
+async def test_is_scanning_reads_the_claimed_task_its_job_and_identify(eject_spy):
+    controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
+    assert controller.is_scanning() is False
+    scan = asyncio.create_task(asyncio.sleep(3600))
+    controller._active_task = scan
+
+    assert controller.is_scanning() is True
+    controller._identify_sent = True
+    assert controller.is_scanning() is False
+    controller._identify_sent = False
+    controller._active_job_id = "job_1"
+    assert controller.is_scanning() is False
+    controller._active_job_id = None
+    scan.cancel()
+    await asyncio.gather(scan, return_exceptions=True)
+    assert controller.is_scanning() is False
+
+
 async def test_cancel_scan_cancels_a_claimed_task_with_no_job(eject_spy):
     controller = JobController(FakeClient(), "drv_test", device_path="/dev/sr0")
     scan = asyncio.create_task(asyncio.sleep(3600))
