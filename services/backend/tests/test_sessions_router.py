@@ -496,7 +496,7 @@ def test_patch_accepts_a_tv_transcode_preset_on_a_movie_session(signing_key: byt
             rip_preset_id="rpr_movie",
             transcode_preset_id=None,
             output_path_template="{title} ({year}).mkv",
-            extras_templates=default_extras_templates(False),
+            extras_templates=default_extras_templates(MediaType.MOVIE, False),
         )
     )
     app, token = _make_app(signing_key, db)
@@ -537,7 +537,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
             rip_preset_id="rpr_movie",
             transcode_preset_id="tpr_plex",
             output_path_template="{title}.{ext}",
-            extras_templates=default_extras_templates(True),
+            extras_templates=default_extras_templates(MediaType.MOVIE, True),
             overrides_json=None,
         )
     )
@@ -761,8 +761,8 @@ def test_create_rejects_extra_title_in_the_main_template(signing_key: bytes) -> 
     assert r.status_code == 422
 
 
-def test_create_tv_session_takes_no_extras_templates(signing_key: bytes) -> None:
-    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+def test_create_tv_session_starts_from_the_show_folder_defaults(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_TV_EXTRAS_TEMPLATES
 
     db = FakeSession()
     _seed(db)
@@ -782,7 +782,9 @@ def test_create_tv_session_takes_no_extras_templates(signing_key: bytes) -> None
             "/api/sessions", json={**body, "extras_templates": DEFAULT_EXTRAS_TEMPLATES}, headers=_auth(token)
         )
     assert ok.status_code == 201, ok.text
-    assert ok.json()["extras_templates"] is None
+    assert ok.json()["extras_templates"] == DEFAULT_TV_EXTRAS_TEMPLATES
+    assert ok.json()["extras_templates"]["featurette"].startswith("{show} ({year?})/Featurettes/")
+    # A movie's templates use {title}, which a TV session does not have.
     assert bad.status_code == 422
 
 
@@ -850,7 +852,7 @@ def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only
     mine.extras_templates = {
         **DEFAULT_EXTRAS_TEMPLATES,
         "trailer": custom,
-        "short": suffix_extras_templates(True)["short"],
+        "short": suffix_extras_templates(MediaType.MOVIE, True)["short"],
     }
     db.rows["sessions"].append(mine)
     app, token = _make_app(signing_key, db)
@@ -861,13 +863,16 @@ def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only
     assert r.status_code == 422
     assert "extras_templates[trailer]" in r.json()["detail"]
 
-    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": suffix_extras_templates(True)["short"]}
+    mine.extras_templates = {
+        **DEFAULT_EXTRAS_TEMPLATES,
+        "short": suffix_extras_templates(MediaType.MOVIE, True)["short"],
+    }
     with TestClient(app) as client:
         r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["extras_templates"] == {
         **DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
-        "short": suffix_extras_templates(False)["short"],
+        "short": suffix_extras_templates(MediaType.MOVIE, False)["short"],
     }
 
 

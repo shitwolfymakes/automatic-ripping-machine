@@ -6,7 +6,11 @@ import pytest
 
 from arm_backend.path_template import (
     DEFAULT_EXTRAS_TEMPLATES,
+    DEFAULT_TV_EXTRAS_TEMPLATES,
     TemplateValidationError,
+    default_extras_templates,
+    suffix_extras_templates,
+    switch_extras_presets,
     tokens_for_media,
     validate_extras_templates,
     validate_template,
@@ -212,22 +216,37 @@ def test_an_incomplete_extras_map_is_rejected() -> None:
 def test_a_movie_session_must_have_extras_templates_and_others_must_not() -> None:
     with pytest.raises(TemplateValidationError, match="required"):
         validate_extras_templates(None, MediaType.MOVIE, True)
-    with pytest.raises(TemplateValidationError, match="only for movie"):
+    with pytest.raises(TemplateValidationError, match="only for movie and tv"):
+        validate_extras_templates(DEFAULT_EXTRAS_TEMPLATES, MediaType.MUSIC, True)
+    validate_extras_templates(None, MediaType.MUSIC, True)
+
+
+def test_a_tv_session_must_have_extras_templates_with_show_tokens() -> None:
+    with pytest.raises(TemplateValidationError, match="required for a tv session"):
+        validate_extras_templates(None, MediaType.TV, True)
+    validate_extras_templates(DEFAULT_TV_EXTRAS_TEMPLATES, MediaType.TV, True)
+    # {title} is a movie token.
+    with pytest.raises(TemplateValidationError, match=r"extras_templates\[\w+\].*title"):
         validate_extras_templates(DEFAULT_EXTRAS_TEMPLATES, MediaType.TV, True)
-    validate_extras_templates(None, MediaType.TV, True)
+    assert "extra_title" in {t["token"] for t in tokens_for_media(MediaType.TV, "extra")}
+    assert "extra_title" not in {t["token"] for t in tokens_for_media(MediaType.TV)}
 
 
-def test_extras_scope_is_movie_only() -> None:
+def test_extras_scope_is_for_movie_and_tv_only() -> None:
+    validate_template("{show}/{extra_title}.{ext}", MediaType.TV, True, "extra")
     with pytest.raises(TemplateValidationError, match="not supported"):
-        validate_template("{show}.{ext}", MediaType.TV, True, "extra")
+        validate_template("{artist}.{ext}", MediaType.MUSIC, True, "extra")
 
 
-def test_built_in_movie_sessions_ship_the_folder_defaults_and_others_none() -> None:
+def test_built_in_movie_and_tv_sessions_ship_the_folder_defaults_and_others_none() -> None:
     from arm_backend.seeders import SESSIONS
 
     for row in SESSIONS:
         if row["media_type"] is MediaType.MOVIE:
             assert row["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES, row["id"]
+        elif row["media_type"] is MediaType.TV:
+            assert row["extras_templates"] == DEFAULT_TV_EXTRAS_TEMPLATES, row["id"]
+            validate_extras_templates(row["extras_templates"], MediaType.TV, True)
         else:
             assert "extras_templates" not in row, row["id"]
 
@@ -236,6 +255,72 @@ def test_switching_to_the_same_variant_keeps_every_template() -> None:
     from arm_backend.path_template import switch_extras_presets
 
     templates = {**DEFAULT_EXTRAS_TEMPLATES, "trailer": "{title}/Mine/{extra_title} - {transcode_slug}.{ext}"}
-    switched = switch_extras_presets(templates, had_transcode_preset=True, has_transcode_preset=True)
+    switched = switch_extras_presets(templates, MediaType.MOVIE, had_transcode_preset=True, has_transcode_preset=True)
     assert switched == templates
     assert switched is not templates
+
+
+TV_MAIN_TEMPLATE = "{show} ({year?})/Season {season}/{show} - S{season}D{disc}T{track} - {transcode_slug}.{ext}"
+
+
+def _tv_session() -> Session:
+    return Session(
+        id="ses_tv",
+        name="TV",
+        media_type=MediaType.TV,
+        rip_preset_id="rpr_tv",
+        transcode_preset_id="tpr_x",
+        output_path_template=TV_MAIN_TEMPLATE,
+        extras_templates=dict(DEFAULT_TV_EXTRAS_TEMPLATES),
+    )
+
+
+def _tv_disc() -> tuple[Job, list[Track]]:
+    job = _job()
+    job.media_type = MediaType.TV
+    job.season = 1
+    job.disc_number = 1
+    tracks = [
+        _track(0, 2400, role=TrackRole.EPISODE),
+        _track(1, 2400, role=TrackRole.EPISODE),
+        _track(2, 600, role=TrackRole.FEATURETTE, name="Making Friendship"),
+        _track(3, 120, role=TrackRole.TRAILER),
+    ]
+    tracks[0].episode_number = 1
+    tracks[1].episode_number = 2
+    return job, tracks
+
+
+def test_tv_featurette_goes_under_the_shows_featurettes_folder_and_episodes_are_unchanged() -> None:
+    job, tracks = _tv_disc()
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_0"] == "Friendship (2024)/Season 01/Friendship - S01D01T01 - plex-1080p-h-265.mkv"
+    assert paths["trk_1"] == "Friendship (2024)/Season 01/Friendship - S01D01T02 - plex-1080p-h-265.mkv"
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship - plex-1080p-h-265.mkv"
+    assert paths["trk_3"] == "Friendship (2024)/Trailers/Track 04 - plex-1080p-h-265.mkv"
+
+
+def test_tv_suffix_preset_puts_the_extra_beside_the_season_folders() -> None:
+    job, tracks = _tv_disc()
+    session = _tv_session()
+    suffix = suffix_extras_templates(MediaType.TV, True)["featurette"]
+    session.extras_templates = {**DEFAULT_TV_EXTRAS_TEMPLATES, "featurette": suffix}
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, session, _preset())}
+    assert paths["trk_2"] == "Friendship (2024)/Making Friendship - plex-1080p-h-265-featurette.mkv"
+
+
+def test_tv_extras_with_the_same_title_are_told_apart_by_number() -> None:
+    job, tracks = _tv_disc()
+    tracks[3].role = TrackRole.FEATURETTE
+    tracks[3].episode_name = "Making Friendship"
+    paths = {r.track_id: r.output_path for r in compute_outputs(job, tracks, _tv_session(), _preset())}
+    assert paths["trk_2"] == "Friendship (2024)/Featurettes/Making Friendship (Track 03) - plex-1080p-h-265.mkv"
+    assert paths["trk_3"] == "Friendship (2024)/Featurettes/Making Friendship (Track 04) - plex-1080p-h-265.mkv"
+
+
+def test_switching_a_tv_session_to_rip_only_moves_its_presets() -> None:
+    moved = switch_extras_presets(
+        dict(DEFAULT_TV_EXTRAS_TEMPLATES), MediaType.TV, had_transcode_preset=True, has_transcode_preset=False
+    )
+    assert moved == default_extras_templates(MediaType.TV, False)
+    assert moved["trailer"] == "{show} ({year?})/Trailers/{extra_title}"

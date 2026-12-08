@@ -16,6 +16,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.path_template import (
     TemplateValidationError,
+    EXTRAS_MEDIA_TYPES,
     default_extras_templates,
     switch_extras_presets,
     expand_without_optional,
@@ -24,7 +25,7 @@ from arm_backend.path_template import (
 )
 from arm_backend.routers._template_validation import validate_template_or_http
 from arm_common import Drive, RipPreset, Session, SessionApplication, TranscodePreset, User
-from arm_common.enums import MediaType, transcode_preset_media_types
+from arm_common.enums import transcode_preset_media_types
 from arm_common.schemas import (
     SessionCloneRequest,
     SessionCreateRequest,
@@ -102,8 +103,8 @@ async def create_session(
         )
 
     extras_templates = req.extras_templates
-    if extras_templates is None and req.media_type is MediaType.MOVIE:
-        extras_templates = default_extras_templates(transcode_preset is not None)
+    if extras_templates is None and req.media_type in EXTRAS_MEDIA_TYPES:
+        extras_templates = default_extras_templates(req.media_type, transcode_preset is not None)
     try:
         validate_template(
             req.output_path_template,
@@ -138,6 +139,7 @@ def _switch_extras_presets(row: Session, fields: dict[str, Any], *, has_transcod
         return
     fields["extras_templates"] = switch_extras_presets(
         row.extras_templates,
+        row.media_type,
         had_transcode_preset=row.transcode_preset_id is not None,
         has_transcode_preset=has_transcode_preset,
     )

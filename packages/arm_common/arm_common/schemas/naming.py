@@ -65,8 +65,15 @@ class ExtrasPresetSet(BaseModel):
     suffix: dict[str, str]
 
 
-class ExtrasPresetsResponse(BaseModel):
-    # The editor's "Folders" and "Suffix" presets, for a session with a transcode preset and for one that only rips
-    # (which has no `{transcode_slug}` or `{ext}`).
+class ExtrasPresetVariants(BaseModel):
+    # The presets for a session with a transcode preset and for one that only rips (which has no
+    # `{transcode_slug}` or `{ext}`).
     transcode: ExtrasPresetSet
     rip_only: ExtrasPresetSet
+
+
+class ExtrasPresetsResponse(BaseModel):
+    # The editor's "Folders" and "Suffix" presets per media type: a film's go under the movie folder, a show's
+    # under the show folder.
+    movie: ExtrasPresetVariants
+    tv: ExtrasPresetVariants
