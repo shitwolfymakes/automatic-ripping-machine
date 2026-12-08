@@ -109,7 +109,7 @@ describe('StoragePathItem', () => {
 	it("says staging shares raw's disk instead of a free figure unless it has its own", () => {
 		const staging = (placement: PathStatus['placement']) => ({
 			folder: folder({ name: 'STAGING_ROOT', path: '/staging', placement }),
-			storage: [root({ name: 'STAGING_ROOT', free_gb: 12 })]
+			storage: [root({ names: ['STAGING_ROOT'], free_gb: 12 })]
 		});
 		const shared = renderComponent(StoragePathItem, { props: staging('same_device') });
 		expect(screen.getByText("Shares raw's disk")).toBeInTheDocument();

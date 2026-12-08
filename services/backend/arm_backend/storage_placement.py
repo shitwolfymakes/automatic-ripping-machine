@@ -6,7 +6,7 @@ device ids the disk refresher cached for the two roots (never the mount itself) 
 to the staging root only."""
 
 from arm_backend.config import Settings, stages_copy
-from arm_backend.disk_usage_cache import get_device
+from arm_backend.disk_usage_cache import get_disk_usage
 from arm_common.schemas import StoragePlacement
 
 STAGING_ROOT_NAME = "STAGING_ROOT"
@@ -24,7 +24,8 @@ def staging_placement(inside: bool, staging_dev: int | None, raw_dev: int | None
 
 def _cached_device(path: str | None) -> int | None:
     """The st_dev the disk refresher cached for `path`; None when it has none yet."""
-    return get_device(path) if path else None
+    usage = get_disk_usage(path) if path else None
+    return None if usage is None else int(usage["dev"])
 
 
 def root_placement(name: str, roots: dict[str, str], s: Settings) -> StoragePlacement | None:

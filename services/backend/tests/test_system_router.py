@@ -958,7 +958,10 @@ def test_diagnostics_lists_staging_with_placement_and_host_path(signing_key: byt
     _seed(db)
     app, token = _make_app(signing_key, db, tmp=tmp_path)
     roots = app.state.system_paths
-    monkeypatch.setattr("arm_backend.storage_placement.get_device", lambda path: 1 if path in roots.values() else None)
+    monkeypatch.setattr(
+        "arm_backend.storage_placement.get_disk_usage",
+        lambda path: {"total": 1, "used": 0, "free": 1, "percent": 0.0, "dev": 1.0} if path in roots.values() else None,
+    )
     body = _diag(app, token)
     by_name = {p["name"]: p for p in body["paths"]}
     staging = by_name["STAGING_ROOT"]

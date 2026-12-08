@@ -19515,16 +19515,6 @@
           "percent": {
             "type": "number",
             "title": "Percent"
-          },
-          "placement": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/StoragePlacement"
-              },
-              {
-                "type": "null"
-              }
-            ]
           }
         },
         "type": "object",

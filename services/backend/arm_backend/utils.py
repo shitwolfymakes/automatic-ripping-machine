@@ -24,14 +24,6 @@ def default_roots() -> dict[str, str]:
     }
 
 
-def disk_refresh_roots(injected: dict[str, str] | None) -> list[str]:
-    """The folders whose disk usage the refresher caches: the injected roots when given,
-    else the default roots plus the ISO ingress folder."""
-    if injected:
-        return list(injected.values())
-    return [*default_roots().values(), settings.ISO_INGRESS_ROOT]
-
-
 def ensure_roots(roots: dict[str, str]) -> None:
     """Silently create any missing root dir. Never raises: a broken mount
     must not crash-loop the API (the container entrypoint's writability

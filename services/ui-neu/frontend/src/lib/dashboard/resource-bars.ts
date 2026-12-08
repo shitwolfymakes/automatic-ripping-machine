@@ -1,6 +1,3 @@
-import type { StorageRoot } from '$lib/types/api.gen';
-import { sharesRawDisk } from '$lib/dashboard/system-health';
-
 // Shared helpers for the system-resource panels (BottomStatsBar + SidebarStats).
 
 /** Usage-bar tone by percent + metric kind. Consumers set this as
@@ -28,6 +25,7 @@ const STORAGE_TO_FILES_ROOT: Record<string, string> = {
 const STORAGE_ROW_NAMES: Record<string, string> = {
 	MEDIA_ROOT: 'Media',
 	RAW_ROOT: 'Raw',
+	STAGING_ROOT: 'Staging',
 	LOG_DIR: 'Logs',
 	ISO_INGRESS_ROOT: 'ISO'
 };

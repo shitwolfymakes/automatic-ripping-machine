@@ -85,8 +85,6 @@ class StorageRoot(BaseModel):
     used_gb: float
     free_gb: float
     percent: float
-    # Staging only; see PathStatus.placement.
-    placement: StoragePlacement | None = None
 
 
 class SystemResourcesResponse(BaseModel):
