@@ -58,6 +58,7 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	rip_preset_id: 'r1',
 	transcode_preset_id: null,
 	output_path_template: 'movies/{title}.{ext}',
+	extras_templates: null,
 	overrides_json: null,
 	created_by_user_id: null,
 	created_at: null,

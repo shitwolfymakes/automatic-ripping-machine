@@ -3828,6 +3828,10 @@ export type NamingPreviewRequest = {
      */
     has_transcode_preset?: boolean;
     /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
+    /**
      * Variables
      */
     variables?: {
@@ -3858,6 +3862,10 @@ export type NamingValidateRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -5029,6 +5037,12 @@ export type SessionCreateRequest = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5093,6 +5107,12 @@ export type SessionUpdateRequest = {
      */
     output_path_template?: string | null;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5129,6 +5149,12 @@ export type SessionView = {
      * Output Path Template
      */
     output_path_template: string;
+    /**
+     * Extras Templates
+     */
+    extras_templates: {
+        [key: string]: string;
+    } | null;
     /**
      * Overrides Json
      */
@@ -5703,6 +5729,10 @@ export type TemplatePreviewRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -9794,6 +9824,10 @@ export type NamingVariablesApiNamingVariablesGetData = {
          * Media Type
          */
         media_type?: MediaType | null;
+        /**
+         * Scope
+         */
+        scope?: 'main' | 'extra';
     };
     url: '/api/naming/variables';
 };

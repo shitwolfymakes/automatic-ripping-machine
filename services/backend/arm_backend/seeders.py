@@ -37,6 +37,7 @@ from arm_common import (
 
 from arm_backend.constants import ADMIN_USERNAME, CONFIG_SINGLETON_ID, GUEST_USERNAME
 from arm_backend.min_title_length import env_min_title_length_seconds
+from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
 from arm_backend.notification_dispatcher import DEFAULT_INBOX_EVENT_TYPES
 from arm_backend.notifications.inbox_listener import INBOX_CHANNEL_ID
 
@@ -356,6 +357,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265",
         "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_plex_1080p_gpu",
@@ -364,6 +366,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265_gpu",
         "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_plex_2160p",
@@ -372,6 +375,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_2160p_hevc",
         "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_archive",
@@ -380,6 +384,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_movie_archive",
         "transcode_preset_id": "tpr_builtin_passthrough_mkv",
         "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         # Same `rpr_builtin_movie_archive` (every title), but each track is
@@ -392,6 +397,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_movie_archive",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265_gpu",
         "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_tv_plex_1080p",
