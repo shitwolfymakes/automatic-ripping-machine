@@ -40,7 +40,13 @@ def test_job_view_serializes_actions() -> None:
         resumed_from_crash=False,
     )
     dumped = view.model_dump(mode="json")
-    assert dumped["actions"] == {"can_resolve": True, "can_apply": True, "can_abandon": False, "can_delete": True}
+    assert dumped["actions"] == {
+        "can_resolve": True,
+        "can_apply": True,
+        "can_abandon": False,
+        "can_cancel_transcode": False,
+        "can_delete": True,
+    }
 
 
 def _ripped_view(transcode_progress: TranscodeProgressSummary | None) -> JobView:
@@ -57,22 +63,30 @@ def _ripped_view(transcode_progress: TranscodeProgressSummary | None) -> JobView
     )
 
 
-def _progress(tasks_active: int) -> TranscodeProgressSummary:
-    state = "transcoding" if tasks_active else "done"
+def _progress(tasks_cancellable: int) -> TranscodeProgressSummary:
+    state = "transcoding" if tasks_cancellable else "done"
     return TranscodeProgressSummary(
-        state=state, tasks_total=2, tasks_done=2 - tasks_active, tasks_failed=0, percent=50.0, tasks_active=tasks_active
+        state=state,
+        tasks_total=2,
+        tasks_done=2 - tasks_cancellable,
+        tasks_failed=0,
+        percent=50.0,
+        tasks_cancellable=tasks_cancellable,
     )
 
 
-def test_job_with_a_queued_or_running_transcode_cannot_be_deleted() -> None:
-    """Matches DELETE /api/jobs/{id}, which refuses it, so the UI never offers
-    a Delete the backend rejects."""
-    assert _ripped_view(_progress(tasks_active=1)).actions.can_delete is False
+def test_job_with_a_queued_or_running_transcode_cancels_instead_of_deleting() -> None:
+    """The backend refuses a delete while a task runs, so the UI offers the
+    cancel instead of a Delete it would reject."""
+    actions = _ripped_view(_progress(tasks_cancellable=1)).actions
+    assert actions.can_delete is False
+    assert actions.can_cancel_transcode is True
 
 
 def test_job_whose_transcodes_finished_can_be_deleted() -> None:
-    assert _ripped_view(_progress(tasks_active=0)).actions.can_delete is True
-    assert _ripped_view(None).actions.can_delete is True
+    for view in (_ripped_view(_progress(tasks_cancellable=0)), _ripped_view(None)):
+        assert view.actions.can_delete is True
+        assert view.actions.can_cancel_transcode is False
 
 
 @pytest.mark.parametrize(

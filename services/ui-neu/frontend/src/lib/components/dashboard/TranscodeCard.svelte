@@ -11,12 +11,19 @@
 	import TimeAgo from '../shared/TimeAgo.svelte';
 	import SkeletonCard from '../shared/SkeletonCard.svelte';
 	import { slide } from 'svelte/transition';
+	import { isAdmin } from '$lib/stores/auth';
+	import { errorMessage } from '$lib/utils/errors';
+	import { deleteTranscoderJob } from '$lib/api/transcoder';
+	import { addToast } from '$lib/stores/toast.svelte';
+	import ConfirmDialog from '../shared/ConfirmDialog.svelte';
 
 	interface Props {
 		job?: TranscodeTaskView;
+		/** Called after a cancel lands, so the dashboard refetches at once. */
+		onrefresh?: () => void;
 	}
 
-	let { job }: Props = $props();
+	let { job, onrefresh }: Props = $props();
 	let expanded = $state(false);
 
 	// v3 TranscodeTaskView has no rich job metadata (title/poster/year). Derive a
@@ -39,6 +46,24 @@
 	function etaLabel(seconds: number): string {
 		const text = formatDuration(seconds, { coarse: true });
 		return text.startsWith('<') ? text : `~${text}`;
+	}
+
+	let canCancel = $derived(job?.status === 'queued' || job?.status === 'in_progress');
+	let confirmingCancel = $state(false);
+	let cancelling = $state(false);
+
+	async function cancelTask() {
+		if (!job) return;
+		confirmingCancel = false;
+		cancelling = true;
+		try {
+			await deleteTranscoderJob(job.id);
+			onrefresh?.();
+		} catch (e) {
+			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
+		} finally {
+			cancelling = false;
+		}
 	}
 
 	function toggle(e: MouseEvent) {
@@ -89,6 +114,17 @@
 					</span>
 				{:else if job.created_at}
 					<span class="shrink-0 transcode-card-meta">{elapsedTime(job.created_at)}</span>
+				{/if}
+
+				{#if $isAdmin && canCancel}
+					<button
+						type="button"
+						onclick={() => (confirmingCancel = true)}
+						disabled={cancelling}
+						class="btn btn-danger btn-sm shrink-0"
+					>
+						{cancelling ? 'Cancelling...' : 'Cancel'}
+					</button>
 				{/if}
 
 				<!-- Error indicator -->
@@ -200,6 +236,18 @@
 			</div>
 		{/if}
 	</div>
+{/if}
+
+{#if confirmingCancel && job}
+	<ConfirmDialog
+		open
+		title="Cancel transcode task"
+		message="Cancel this transcode task?"
+		confirmLabel="Cancel task"
+		variant="danger"
+		onconfirm={cancelTask}
+		oncancel={() => (confirmingCancel = false)}
+	/>
 {/if}
 
 <style>

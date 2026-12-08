@@ -135,6 +135,13 @@ describe('TranscodeJobCard admin actions', () => {
 		expect(ondelete).toHaveBeenCalledWith('t-1');
 	});
 
+	it.each(['queued', 'in_progress'] as const)('offers Cancel, not Delete, on a %s task', async (status) => {
+		const { ondelete } = renderCard(makeTask({ status }));
+		expect(screen.queryByText('Delete')).not.toBeInTheDocument();
+		await fireEvent.click(screen.getByText('Cancel'));
+		expect(ondelete).toHaveBeenCalledWith('t-1');
+	});
+
 	it('shows no buttons to a non-admin', async () => {
 		await setRole('guest');
 		renderCard(makeTask({ status: 'failed' }));

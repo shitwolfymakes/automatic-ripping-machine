@@ -126,15 +126,29 @@ async def settle_after_cancel(db: AsyncSession, hub: WSHub | None, application_i
         await emit_session_outcome(hub, db, application, event_type)
 
 
+async def _cancel_tasks(
+    db: AsyncSession, hub: WSHub | None, tasks: list[TranscodeTask], deleted: tuple[TranscodeTaskStatus, ...]
+) -> list[str]:
+    """Delete the tasks whose status is in `deleted` (each delete settles its application) and return the ids
+    of the IN_PROGRESS ones, which the caller hands to the dispatcher's `cancel_running` once the change
+    committed. Joins the caller's transaction."""
+    for task in tasks:
+        if task.status in deleted:
+            await delete_task_row(db, hub, task)
+    return [t.id for t in tasks if t.status == TranscodeTaskStatus.IN_PROGRESS]
+
+
 async def cancel_excluded_track_tasks(db: AsyncSession, hub: WSHub | None, track_id: str) -> list[str]:
-    """Cancel the work of a track that was just disabled: delete its QUEUED and FAILED tasks (each delete
-    settles its application). Returns the ids of its IN_PROGRESS tasks, which the caller hands to the
-    dispatcher's `cancel_running` once the change committed. DONE tasks stay. Joins the caller's
-    transaction."""
+    """Cancel the work of a track that was just disabled: delete its QUEUED and FAILED tasks. Returns the ids
+    of its IN_PROGRESS tasks (see `_cancel_tasks`). DONE tasks stay."""
     tasks = list(
         (await db.execute(select(TranscodeTask).where(col(TranscodeTask.source_track_id) == track_id))).scalars().all()
     )
-    for task in tasks:
-        if task.status in _DELETED_ON_EXCLUDE:
-            await delete_task_row(db, hub, task)
-    return [t.id for t in tasks if t.status == TranscodeTaskStatus.IN_PROGRESS]
+    return await _cancel_tasks(db, hub, tasks, _DELETED_ON_EXCLUDE)
+
+
+async def cancel_live_tasks(db: AsyncSession, hub: WSHub | None, tasks: list[TranscodeTask]) -> list[str]:
+    """Cancel the live work among `tasks` (the operator's cancel of a job's transcodes): delete the QUEUED ones,
+    dispatcher-held included. Returns the ids of the IN_PROGRESS ones (see `_cancel_tasks`). DONE and FAILED
+    tasks stay."""
+    return await _cancel_tasks(db, hub, tasks, (TranscodeTaskStatus.QUEUED,))

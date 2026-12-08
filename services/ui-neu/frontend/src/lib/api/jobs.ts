@@ -87,6 +87,10 @@ export function abandonJob(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
 }
 
+export function cancelJobTranscodes(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
 // Raw files follow the remove_raw_on_delete setting; library files are never removed.
 export function deleteJob(id: string): Promise<void> {
 	return apiFetch<void>(`/api/jobs/${id}`, { method: 'DELETE' });

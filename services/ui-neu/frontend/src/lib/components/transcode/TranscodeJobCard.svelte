@@ -56,7 +56,8 @@
 					<button
 						type="button"
 						onclick={() => ondelete(job.id)}
-						class="btn transcoder-page-job-action-btn transcoder-page-job-delete-btn">Delete</button
+						class="btn transcoder-page-job-action-btn transcoder-page-job-delete-btn"
+						>{job.status === 'queued' || job.status === 'in_progress' ? 'Cancel' : 'Delete'}</button
 					>
 				</div>
 			{/if}

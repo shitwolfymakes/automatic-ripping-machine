@@ -192,9 +192,9 @@ class TranscodeProgressSummary(BaseModel):
     rollup: none was applied, or the only ones are parked with no tasks or cancelled with
     no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
-    mean of the job's task `progress_pct`. `tasks_active` counts the tasks
-    that `transcode_task_blocks_job_delete` (in progress, or queued and
-    spawned in any pool): while it is above 0 the job cannot be deleted.
+    mean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks
+    still in progress or queued (dispatcher-held included): while it is above 0
+    the job offers cancel-transcodes and no delete.
     """
 
     state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
@@ -202,7 +202,7 @@ class TranscodeProgressSummary(BaseModel):
     tasks_done: int
     tasks_failed: int
     percent: float
-    tasks_active: int = 0
+    tasks_cancellable: int = 0
 
 
 class JobActions(BaseModel):
@@ -216,6 +216,7 @@ class JobActions(BaseModel):
     can_resolve: bool
     can_apply: bool
     can_abandon: bool
+    can_cancel_transcode: bool
     can_delete: bool
 
 
@@ -229,15 +230,16 @@ def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, A
     return disc_type not in VIDEO_DISC_TYPES and disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
 
 
-def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
-    """`transcode_active`: a running transcode task (in progress, or queued
-    and spawned in any pool), which a delete would pull out from under its
-    transcoder, so the delete is refused."""
+def job_actions_for(status: JobStatus, *, transcode_cancellable: bool = False) -> JobActions:
+    """`transcode_cancellable`: a transcode task in progress or queued. The
+    operator cancels it instead of deleting the job, which the backend refuses
+    while a task runs."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,
         can_apply=status in APPLY_OK_JOB_STATUSES or status in APPLY_PARK_JOB_STATUSES,
         can_abandon=status in NON_TERMINAL_JOB_STATUSES,
-        can_delete=status in TERMINAL_JOB_STATUSES and not transcode_active,
+        can_cancel_transcode=transcode_cancellable,
+        can_delete=status in TERMINAL_JOB_STATUSES and not transcode_cancellable,
     )
 
 
@@ -302,7 +304,9 @@ class JobView(BaseModel):
     @property
     def actions(self) -> JobActions:
         progress = self.transcode_progress
-        return job_actions_for(self.status, transcode_active=progress is not None and progress.tasks_active > 0)
+        return job_actions_for(
+            self.status, transcode_cancellable=progress is not None and progress.tasks_cancellable > 0
+        )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
