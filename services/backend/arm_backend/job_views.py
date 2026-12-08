@@ -11,6 +11,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import settings
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.output_category import output_category
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -21,7 +22,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
 from arm_common.schemas import (
     DiscFingerprintView,
@@ -233,9 +234,11 @@ def _latest_task_by_track(tasks: list[TranscodeTask]) -> dict[str, TranscodeTask
     return latest_task
 
 
-def _track_view(track: Track, latest_task: dict[str, TranscodeTask]) -> TrackView:
-    """The TrackView of a track, with the status and frame rate of its latest transcode task."""
+def _track_view(track: Track, latest_task: dict[str, TranscodeTask], media_type: MediaType | None) -> TrackView:
+    """The TrackView of a track, with the status and frame rate of its latest transcode task and its output
+    category on a job of `media_type`."""
     tv = TrackView.model_validate(track)
+    tv.category = output_category(track, media_type)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -274,7 +277,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     latest_task = _latest_task_by_track(job_tasks)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task) for t in tracks],
+        tracks=[_track_view(t, latest_task, job.media_type) for t in tracks],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )

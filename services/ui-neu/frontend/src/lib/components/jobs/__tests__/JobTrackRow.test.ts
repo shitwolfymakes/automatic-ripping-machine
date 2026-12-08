@@ -86,6 +86,7 @@ const pilot = () =>
 		imdb_id: 'tt0959621',
 		edition: 'Extended',
 		role: 'episode',
+		category: 'episode',
 		poster_url: 'https://example.test/p.jpg',
 		episode_number: 1,
 		episode_name: 'First',
@@ -153,7 +154,7 @@ describe('JobTrackRow', () => {
 	});
 
 	describe('the Title column', () => {
-		it('shows a titled track with its poster, year, IMDb link, edition and role', () => {
+		it('shows a titled track with its poster, year, IMDb link, edition and category', () => {
 			renderRow(pilot());
 			const title = cell('Title');
 			expect(text(title)).toContain('Pilot (2008)');
@@ -164,6 +165,16 @@ describe('JobTrackRow', () => {
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
 			expect(within(title).getByText('Episode')).toBeInTheDocument();
+		});
+
+		it('labels a titled track by its category, which the length rule sets when it has no role', () => {
+			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: null, category: 'extra' }));
+			expect(within(cell('Title')).getByText('Extra')).toBeInTheDocument();
+		});
+
+		it('shows no category on a track the API gave none', () => {
+			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: 'trailer', category: null }));
+			expect(within(cell('Title')).queryByText('Trailer')).toBeNull();
 		});
 
 		it('swaps a broken track poster for the poster fallback', async () => {

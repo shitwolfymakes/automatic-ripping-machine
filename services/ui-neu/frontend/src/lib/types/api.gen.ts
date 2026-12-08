@@ -6093,6 +6093,7 @@ export type TrackView = {
     identity_provenance?: {
         [key: string]: string;
     } | null;
+    category?: TrackRole | null;
 };
 
 /**

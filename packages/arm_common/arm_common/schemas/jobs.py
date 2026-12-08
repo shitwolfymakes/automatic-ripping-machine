@@ -440,6 +440,9 @@ class TrackView(BaseModel):
     custom_filename: str | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
     identity_provenance: dict[str, str] | None = None
+    # What the track's output is (the film, an episode, one kind of extra): its role, else the length rule of
+    # `arm_backend.output_category`. Display-only, set by the job detail view; None elsewhere.
+    category: TrackRole | None = None
 
 
 class RipStartResponse(BaseModel):
