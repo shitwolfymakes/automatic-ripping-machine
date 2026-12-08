@@ -172,7 +172,12 @@ function cellOf(row: HTMLElement, label: string): HTMLElement {
 }
 const titleButtonOf = (row: HTMLElement) => within(cellOf(row, 'Title')).getByRole('button');
 
-const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+// The category select's options are not part of a cell's own text.
+const text = (el: HTMLElement) => {
+	const copy = el.cloneNode(true) as HTMLElement;
+	copy.querySelectorAll('[data-testid="track-category-select"]').forEach((n) => n.remove());
+	return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+};
 
 // A held identify suggestion: the banner's "Use this title" resolves the job.
 function heldDetail(): JobDetailView {
@@ -805,6 +810,7 @@ describe('action note', () => {
 		rip_preset_id: 'rpr_1',
 		transcode_preset_id: null,
 		output_path_template: '{title}/{title}.mkv',
+		extras_templates: null,
 		overrides_json: null,
 		music_tag_fields: [],
 		music_cover_size: '500',
@@ -1059,6 +1065,7 @@ describe('tracks table', () => {
 			imdb_id: 'tt0959621',
 			edition: 'Extended',
 			role: 'episode',
+			category: 'episode',
 			poster_url: 'https://example.test/p.jpg',
 			episode_number: 1,
 			episode_name: 'First',
@@ -1107,7 +1114,7 @@ describe('tracks table', () => {
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
-	it('shows a titled track with its poster, year, IMDb link, edition and role', async () => {
+	it('shows a titled track with its poster, year, IMDb link, edition and category', async () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[0], 'Title');
@@ -1118,7 +1125,7 @@ describe('tracks table', () => {
 			'https://www.imdb.com/title/tt0959621'
 		);
 		expect(within(cell).getByText('Extended')).toBeInTheDocument();
-		expect(within(cell).getByText('episode')).toBeInTheDocument();
+		expect(within(cell).getByText('Episode')).toBeInTheDocument();
 	});
 
 	it('swaps a broken track poster for the poster fallback', async () => {

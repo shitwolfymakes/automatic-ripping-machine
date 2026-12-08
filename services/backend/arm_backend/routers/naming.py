@@ -16,7 +16,10 @@ from arm_backend.auto_session import load_transcode_preset
 from arm_backend.session_routing import resolve_routed_session_id
 from arm_backend.path_template import (
     TemplateValidationError,
+    EXTRAS_MEDIA_TYPES,
+    default_extras_templates,
     expand_template,
+    suffix_extras_templates,
     synthetic_context,
     tokens_for_media,
 )
@@ -24,6 +27,7 @@ from arm_backend.routers._template_validation import validate_template_or_http
 from arm_backend.transcode_apply import ResolvedTask, compute_outputs
 from arm_common import Job, Session, Track, User
 from arm_common.enums import MediaType
+from arm_common.schemas.naming import TemplateScope
 from arm_common.schemas import (
     JobNamingPreviewResponse,
     NamingPreviewItem,
@@ -33,6 +37,9 @@ from arm_common.schemas import (
     NamingValidateResponse,
     NamingVariable,
     NamingVariablesResponse,
+    ExtrasPresetSet,
+    ExtrasPresetsResponse,
+    ExtrasPresetVariants,
 )
 
 router = APIRouter(tags=["naming"])
@@ -41,11 +48,31 @@ router = APIRouter(tags=["naming"])
 @router.get("/api/naming/variables", response_model=NamingVariablesResponse)
 async def naming_variables(
     media_type: MediaType | None = None,
+    scope: TemplateScope = "main",
     _: User = Depends(require_jwt),
 ) -> NamingVariablesResponse:
     types = [media_type] if media_type is not None else list(MediaType)
-    variables = {mt.value: [NamingVariable(**tok) for tok in tokens_for_media(mt)] for mt in types}
+    if scope == "extra":
+        # Only a movie or TV session has extras templates.
+        types = [mt for mt in types if mt in EXTRAS_MEDIA_TYPES]
+    variables = {mt.value: [NamingVariable(**tok) for tok in tokens_for_media(mt, scope)] for mt in types}
     return NamingVariablesResponse(variables=variables)
+
+
+@router.get("/api/naming/extras-presets", response_model=ExtrasPresetsResponse)
+async def naming_extras_presets(_: User = Depends(require_jwt)) -> ExtrasPresetsResponse:
+    """The session editor's "Folders" and "Suffix" presets for the extras templates."""
+
+    def variants(media_type: MediaType) -> ExtrasPresetVariants:
+        def preset_set(has_transcode_preset: bool) -> ExtrasPresetSet:
+            return ExtrasPresetSet(
+                folders=default_extras_templates(media_type, has_transcode_preset),
+                suffix=suffix_extras_templates(media_type, has_transcode_preset),
+            )
+
+        return ExtrasPresetVariants(transcode=preset_set(True), rip_only=preset_set(False))
+
+    return ExtrasPresetsResponse(movie=variants(MediaType.MOVIE), tv=variants(MediaType.TV))
 
 
 async def _preview_session(db: AsyncSession, job: Job, session_id: str | None) -> Session | None:
@@ -142,7 +169,7 @@ async def naming_validate(
 ) -> NamingValidateResponse:
     # validate_template_or_http raises HTTPException(422, detail=<message>) on
     # an invalid template; returns the synthetic expansion on success.
-    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     return NamingValidateResponse(valid=True)
 
 
@@ -154,10 +181,10 @@ async def naming_preview(
     # Validate exactly like /naming/validate (token allowlist + preset gate) so a
     # preview can never accept a template that save-time would reject. Raises
     # HTTPException(422) on an illegal/empty/preset-gated token.
-    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset)
+    validate_template_or_http(req.template, req.media_type, req.has_transcode_preset, req.scope)
     # Caller-supplied variables override the synthetic stand-ins; omitted tokens
     # fall back to the demo values so a zero-variable preview still renders.
-    ctx = {**synthetic_context(req.media_type), **req.variables}
+    ctx = {**synthetic_context(req.media_type, req.scope), **req.variables}
     try:
         rendered = expand_template(req.template, ctx)
     except TemplateValidationError as exc:

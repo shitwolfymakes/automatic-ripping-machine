@@ -325,6 +325,26 @@ def test_get_job_detail_carries_each_tracks_stage(signing_key: bytes) -> None:
     }
 
 
+def test_get_job_detail_gives_every_track_its_category(signing_key: bytes) -> None:
+    """A set role is the category; with none, a film's short title is an extra and a long one the feature."""
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job("job_01JZXR7K3M5Q8N4VWA00000001", status=JobStatus.RIPPED)
+    job.media_type = MediaType.MOVIE
+    feature = _track("t1", status=TrackStatus.DONE, index=1)
+    feature.duration_seconds = 7200
+    short = _track("t2", status=TrackStatus.DONE, index=2)
+    short.duration_seconds = 120
+    trailer = _track("t3", status=TrackStatus.DONE, index=3)
+    trailer.role = TrackRole.TRAILER
+    db.rows["jobs"] = [job]
+    db.rows["tracks"] = [feature, short, trailer]
+    with TestClient(app) as client:
+        r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
+    assert r.status_code == 200
+    assert [t["category"] for t in r.json()["tracks"]] == ["main", "extra", "trailer"]
+
+
 def test_get_job_detail_404(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
@@ -1837,6 +1857,29 @@ def test_patch_track_edition_is_stored_as_a_manual_proposal(signing_key: bytes) 
     track = db.rows["tracks"][0]
     assert track.edition == "Director's Cut"
     assert track.identity_provenance == {"edition": "manual"}
+
+
+def test_patch_revert_role_hands_the_category_back_to_the_automatic_sources(signing_key: bytes) -> None:
+    """Auto on a row's Category select: a manual role is set, then reverted, and the track is back to no role."""
+    db = FakeSession()
+    _seed_job_with_track(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "role": "trailer"}]},
+            headers=_auth(token),
+        )
+        assert r.status_code == 200, r.text
+        assert db.rows["tracks"][0].role == TrackRole.TRAILER
+        assert db.rows["tracks"][0].identity_provenance == {"role": "manual"}
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "revert_fields": ["role"]}]},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert db.rows["tracks"][0].role is None
 
 
 def test_patch_revert_drops_the_manual_edition(signing_key: bytes) -> None:

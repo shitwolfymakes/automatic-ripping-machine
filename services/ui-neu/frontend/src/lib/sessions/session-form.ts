@@ -10,6 +10,7 @@ import type {
 	SessionCreateRequest,
 	SessionUpdateRequest
 } from '$lib/types/api.gen';
+import type { ExtrasTemplates } from './extras-presets';
 import { NAME_REQUIRED, type FieldErrors } from '$lib/ui/form-validation';
 
 /** The builder's checked inputs, by element id, in form order. */
@@ -27,6 +28,7 @@ export const FIELD_IDS = {
 	rip_preset: 'form.session.rip_preset',
 	transcode_preset: 'form.session.transcode_preset',
 	output_path: 'form.session.output_path',
+	extras: 'form.session.extras',
 	overrides: 'form.session.overrides',
 	remove_raw: 'form.session.remove_raw_on_complete',
 	music_tags: 'form.session.music_tags',
@@ -81,6 +83,8 @@ export interface SessionForm {
 	/** The transcode preset's id, or '' for none. */
 	tcId: string;
 	template: string;
+	/** The extras templates of a movie or TV session; null for any other media type. */
+	extras: ExtrasTemplates | null;
 	overrides: Record<string, unknown> | null;
 	/** The tags a music session writes; ignored for any other media type. */
 	musicTags: MusicTagField[];
@@ -146,6 +150,7 @@ export function sessionUpdate(form: SessionForm) {
 		rip_preset_id: form.ripId,
 		transcode_preset_id: form.tcId || null,
 		output_path_template: form.template,
+		...(form.extras ? { extras_templates: form.extras } : {}),
 		overrides_json: form.overrides,
 		remove_raw_on_complete: form.removeRaw,
 		...(form.mediaType === 'music' ? musicFields(form) : {})

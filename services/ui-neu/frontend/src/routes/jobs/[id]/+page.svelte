@@ -307,6 +307,7 @@
 					onsongsave={saveSong}
 					onstageretried={() => jobDetail.load()}
 					onripcancelled={() => jobDetail.load()}
+					ontrackedited={() => jobDetail.load()}
 				/>
 			{/if}
 

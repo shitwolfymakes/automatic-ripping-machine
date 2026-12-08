@@ -1,6 +1,8 @@
 <script lang="ts">
+	import { onMount, untrack } from 'svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type {
+		ExtrasPresetsResponse,
 		MediaType,
 		MusicCoverMaxSize,
 		MusicCoverSize,
@@ -14,7 +16,16 @@
 	import type { JoinedSession } from '../../stores/sessions-data.svelte';
 	import { createSession, updateSession } from '$lib/api/sessions';
 	import type { EditorStatus } from '$lib/ui/editor-status';
+	import { fetchExtrasPresets } from '$lib/api/naming';
 	import OutputPathField from './OutputPathField.svelte';
+	import ExtrasEditor from './ExtrasEditor.svelte';
+	import {
+		allOnPreset,
+		hasExtras,
+		presetSet,
+		switchVariant,
+		type ExtrasTemplates
+	} from '../../sessions/extras-presets';
 	import { errorId, focusFirstInvalid, invalidAttrs } from '$lib/ui/form-validation';
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
 	import CheckListField from '$lib/components/shared/CheckListField.svelte';
@@ -89,6 +100,11 @@
 	let tcId = $state(session?.transcode_preset_id ?? '');
 	let template = $state(session?.output_path_template ?? '');
 	let removeRaw = $state(session?.remove_raw_on_complete ?? true);
+	// A movie or TV session's extras templates; null for any other media type, and for a new session until the
+	// presets they start from have loaded.
+	let extras = $state<ExtrasTemplates | null>(session?.extras_templates ?? null);
+	let extrasPresets = $state<ExtrasPresetsResponse | null>(null);
+	let extrasPresetsError = $state<string | null>(null);
 	let overridesJson = $state(session?.overrides_json ? JSON.stringify(session.overrides_json, null, 2) : '');
 	let musicTags = $state<MusicTagField[]>([...(session?.music_tag_fields ?? ALL_MUSIC_TAGS)]);
 	let coverSize = $state<MusicCoverSize>(session?.music_cover_size ?? DEFAULT_COVER_SIZE);
@@ -117,6 +133,35 @@
 		}
 	});
 
+	onMount(async () => {
+		try {
+			extrasPresets = await fetchExtrasPresets();
+		} catch (err) {
+			extrasPresetsError = errorMessage(err, 'Failed to load the extras presets');
+		}
+	});
+
+	// A new movie or TV session starts on the Folders preset.
+	$effect(() => {
+		if (hasExtras(mediaType) && extras === null && extrasPresets) {
+			extras = allOnPreset(presetSet(extrasPresets, mediaType, !!tcId), 'folders');
+		}
+	});
+
+	// Gaining or losing a transcode preset moves the templates still on a preset to the matching variant.
+	let hadTranscodePreset = !!tcId;
+	$effect(() => {
+		const has = !!tcId;
+		if (has === hadTranscodePreset) return;
+		const before = hadTranscodePreset;
+		hadTranscodePreset = has;
+		untrack(() => {
+			if (extras && extrasPresets && hasExtras(mediaType)) {
+				extras = switchVariant(extras, extrasPresets, mediaType, before, has);
+			}
+		});
+	});
+
 	const isEdit = $derived(!!session);
 	// Built-in sessions are read-only — every field is locked, no save path.
 	const readOnly = $derived(session?.is_builtin ?? false);
@@ -133,6 +178,7 @@
 	// only runs while the media type may still change.
 	function switchMediaType(mt: MediaType) {
 		mediaType = mt;
+		extras = null;
 		ripId = '';
 		tcId = '';
 	}
@@ -173,6 +219,7 @@
 			ripId,
 			tcId,
 			template,
+			extras,
 			overrides: parseOverrides(overridesJson),
 			musicTags,
 			coverSize,
@@ -285,6 +332,27 @@
 			/>
 			{@render fieldError(SESSION_FIELDS.path)}
 		</div>
+
+		<!-- Extras templates: movie and TV sessions -->
+		{#if hasExtras(mediaType)}
+			<div class="field">
+				<FieldLabel label="Extras" docsId={FIELD_IDS.extras} />
+				{#if extras && extrasPresets}
+					<ExtrasEditor
+						{mediaType}
+						templates={extras}
+						presets={presetSet(extrasPresets, mediaType, !!tcId)}
+						hasTranscodePreset={!!tcId}
+						onchange={(v) => {
+							extras = v;
+						}}
+						disabled={readOnly}
+					/>
+				{:else if extrasPresetsError}
+					<p class="field-error">{extrasPresetsError}</p>
+				{/if}
+			</div>
+		{/if}
 
 		<!-- Music file tags: a music session that encodes -->
 		{#if showsMusicTags(mediaType, tcId)}

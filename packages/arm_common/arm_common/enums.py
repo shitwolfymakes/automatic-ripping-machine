@@ -241,9 +241,27 @@ class TrackRole(StrEnum):
 
     MAIN = "main"
     EPISODE = "episode"
-    EXTRA = "extra"
     TRAILER = "trailer"
-    OTHER = "other"
+    FEATURETTE = "featurette"
+    DELETED_SCENE = "deleted_scene"
+    BEHIND_THE_SCENES = "behind_the_scenes"
+    INTERVIEW = "interview"
+    SHORT = "short"
+    # The generic extra: TheDiscDB `Extra` and any type it adds later.
+    EXTRA = "extra"
+
+
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# template (`sessions.extras_templates`).
+EXTRA_ROLES: tuple[TrackRole, ...] = (
+    TrackRole.TRAILER,
+    TrackRole.FEATURETTE,
+    TrackRole.DELETED_SCENE,
+    TrackRole.BEHIND_THE_SCENES,
+    TrackRole.INTERVIEW,
+    TrackRole.SHORT,
+    TrackRole.EXTRA,
+)
 
 
 class ExternalService(StrEnum):

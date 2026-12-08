@@ -10,6 +10,7 @@ from sqlmodel import col, select
 from arm_backend.config import settings
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
+from arm_backend.output_category import output_category
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -21,7 +22,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
 from arm_common.models import TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -273,14 +274,16 @@ def _track_view(
     latest_task: dict[str, TranscodeTask],
     stages: dict[str, TrackStage],
     job_status: JobStatus | None = None,
+    media_type: MediaType | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    and whether its rip can be cancelled."""
+    whether its rip can be cancelled, and its output category on a job of `media_type`."""
     tv = TrackView.model_validate(track)
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
+    tv.category = output_category(track, media_type)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -319,7 +322,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     stages = await _stages_by_track(session, job.id)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, stages, job.status) for t in tracks],
+        tracks=[_track_view(t, latest_task, stages, job.status, job.media_type) for t in tracks],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )

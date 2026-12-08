@@ -8,6 +8,8 @@
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
@@ -43,6 +45,8 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
+		/** A field of the track was saved from the row (its category): reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -62,7 +66,8 @@
 		onsongsave,
 		onstageretried,
 		oncancelrip,
-		cancellingRip = false
+		cancellingRip = false,
+		ontrackedited
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -143,14 +148,21 @@
 							{#if classLabel}
 								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 							{/if}
-							{#if track.role}
-								<span class="job-detail-track-meta-pill">{track.role}</span>
+							{#if track.category && !$isAdmin}
+								<span class="job-detail-track-meta-pill" data-testid="track-category"
+									>{TRACK_ROLE_LABEL[track.category]}</span
+								>
 							{/if}
 						</div>
 					</div>
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+			{/if}
+			{#if $isAdmin}
+				<div class="job-detail-track-category" data-testid="track-category-select">
+					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+				</div>
 			{/if}
 		</td>
 	{/if}
@@ -319,6 +331,11 @@
 		border-radius: 9999px;
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
+	}
+	.job-detail-track-category {
+		position: relative;
+		z-index: 1;
+		margin-top: 0.25rem;
 	}
 	.job-detail-track-meta-pill {
 		border-radius: var(--radius-sm);

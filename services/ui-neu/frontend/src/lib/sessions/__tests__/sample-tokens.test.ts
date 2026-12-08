@@ -2,6 +2,9 @@ import { describe, it, expect } from 'vitest';
 import { resolveSample, mediaTokens, MEDIA_SAMPLE } from '../sample-tokens';
 
 describe('mediaTokens', () => {
+	it('adds the extra title to the movie tokens for an extras template', () => {
+		expect(mediaTokens('movie', 'extra')).toEqual([...mediaTokens('movie'), 'extra_title']);
+	});
 	it('lists the movie tokens in chip order', () => {
 		expect(mediaTokens('movie')).toEqual(['title', 'year', 'track', 'duration_human', 'transcode_slug', 'ext']);
 	});

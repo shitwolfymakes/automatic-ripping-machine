@@ -13,6 +13,7 @@ import pytest
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.path_template import default_extras_templates
 from arm_backend.routers import sessions as sessions_router
 from arm_common import (
     ContainerFormat,
@@ -514,6 +515,7 @@ def test_patch_accepts_a_tv_transcode_preset_on_a_movie_session(signing_key: byt
             rip_preset_id="rpr_movie",
             transcode_preset_id=None,
             output_path_template="{title} ({year}).mkv",
+            extras_templates=default_extras_templates(MediaType.MOVIE, False),
         )
     )
     app, token = _make_app(signing_key, db)
@@ -554,6 +556,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
             rip_preset_id="rpr_movie",
             transcode_preset_id="tpr_plex",
             output_path_template="{title}.{ext}",
+            extras_templates=default_extras_templates(MediaType.MOVIE, True),
             overrides_json=None,
         )
     )
@@ -1259,3 +1262,200 @@ def test_clone_keeps_the_minimal_genre_usage(signing_key: bytes) -> None:
         r = client.post("/api/sessions/ses_music/clone", json={"name": "Copy"}, headers=_auth(token))
     assert r.status_code == 201, r.text
     assert r.json()["music_genre_min_usage"] == 40
+
+
+def _movie_body(**extra: Any) -> dict[str, Any]:
+    return {
+        "name": "With extras",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "transcode_preset_id": "tpr_plex",
+        "output_path_template": "{title} ({year})/{title} - {transcode_slug}.{ext}",
+        **extra,
+    }
+
+
+def test_create_movie_session_starts_from_the_folder_defaults(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=_movie_body(), headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES
+
+
+def test_create_movie_session_keeps_the_extras_templates_it_is_given(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+
+    suffix = "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = _movie_body(extras_templates={**DEFAULT_EXTRAS_TEMPLATES, "trailer": suffix})
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["extras_templates"]["trailer"] == suffix
+
+
+def test_create_rejects_a_bad_extras_template(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = _movie_body(extras_templates={**DEFAULT_EXTRAS_TEMPLATES, "short": "{title}/{nope}.{ext}"})
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "extras_templates[short]" in r.json()["detail"]
+
+
+def test_create_rejects_extra_title_in_the_main_template(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = _movie_body(output_path_template="{title}/{extra_title}.{ext}")
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 422
+
+
+def test_create_tv_session_starts_from_the_show_folder_defaults(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_TV_EXTRAS_TEMPLATES
+
+    db = FakeSession()
+    _seed(db)
+    db.rows["rip_presets"].append(_tv_rip_preset())
+    db.rows["transcode_presets"].append(_tv_transcode_preset())
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "TV",
+        "media_type": "tv",
+        "rip_preset_id": "rpr_tv",
+        "transcode_preset_id": "tpr_tv",
+        "output_path_template": "{show}/Season {season}/{show} - S{season}E{episode}.{ext}",
+    }
+    with TestClient(app) as client:
+        ok = client.post("/api/sessions", json=body, headers=_auth(token))
+        bad = client.post(
+            "/api/sessions", json={**body, "extras_templates": DEFAULT_EXTRAS_TEMPLATES}, headers=_auth(token)
+        )
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["extras_templates"] == DEFAULT_TV_EXTRAS_TEMPLATES
+    assert ok.json()["extras_templates"]["featurette"].startswith("{show} ({year?})/Featurettes/")
+    # A movie's templates use {title}, which a TV session does not have.
+    assert bad.status_code == 422
+
+
+def test_patch_validates_and_stores_extras_templates(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin = "ses_mine", False
+    mine.extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    new = {**DEFAULT_EXTRAS_TEMPLATES, "interview": "{title} ({year?})/Interviews/{extra_title}.{ext}"}
+    with TestClient(app) as client:
+        ok = client.patch("/api/sessions/ses_mine", json={"extras_templates": new}, headers=_auth(token))
+        bad = client.patch(
+            "/api/sessions/ses_mine", json={"extras_templates": {"trailer": new["trailer"]}}, headers=_auth(token)
+        )
+        cleared = client.patch("/api/sessions/ses_mine", json={"extras_templates": None}, headers=_auth(token))
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["extras_templates"]["interview"].endswith("{extra_title}.{ext}")
+    assert bad.status_code == 422
+    assert cleared.status_code == 422
+
+
+def test_clone_copies_the_extras_templates(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
+
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/sessions/ses_builtin/clone", json={"name": "Copy"}, headers=_auth(token))
+    assert r.status_code == 201
+    assert r.json()["extras_templates"] == DEFAULT_EXTRAS_TEMPLATES
+
+
+def test_preview_template_with_extras_scope_knows_extra_title(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    payload = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "scope": "extra"}
+    with TestClient(app) as client:
+        ok = client.post("/api/sessions/preview", json=payload, headers=_auth(token))
+        main = client.post("/api/sessions/preview", json={**payload, "scope": "main"}, headers=_auth(token))
+    assert ok.status_code == 200
+    assert ok.json()["expansion"] == "Iron Man/Other/Theatrical Trailer.mkv"
+    assert main.status_code == 422
+
+
+def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import (
+        DEFAULT_EXTRAS_TEMPLATES,
+        DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        suffix_extras_templates,
+    )
+
+    custom = "{title} ({year?})/My Trailers/{extra_title} - {transcode_slug}.{ext}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, "tpr_plex"
+    mine.extras_templates = {
+        **DEFAULT_EXTRAS_TEMPLATES,
+        "trailer": custom,
+        "short": suffix_extras_templates(MediaType.MOVIE, True)["short"],
+    }
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    rip_only = {"transcode_preset_id": None, "output_path_template": "{title} ({year?})/{title}"}
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    # The custom trailer template uses tokens a rip-only session lacks, so it is validated and refused.
+    assert r.status_code == 422
+    assert "extras_templates[trailer]" in r.json()["detail"]
+
+    mine.extras_templates = {
+        **DEFAULT_EXTRAS_TEMPLATES,
+        "short": suffix_extras_templates(MediaType.MOVIE, True)["short"],
+    }
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {
+        **DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        "short": suffix_extras_templates(MediaType.MOVIE, False)["short"],
+    }
+
+
+def test_patch_gaining_a_transcode_preset_moves_rip_only_extras_to_the_matching_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_EXTRAS_TEMPLATES_NO_PRESET
+
+    custom = "{title} ({year?})/My Trailers/{extra_title}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, None
+    mine.output_path_template = "{title} ({year?})/{title}"
+    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES_NO_PRESET, "trailer": custom}
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/sessions/ses_mine",
+            json={"transcode_preset_id": "tpr_plex", "output_path_template": "{title} - {transcode_slug}.{ext}"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {**DEFAULT_EXTRAS_TEMPLATES, "trailer": custom}

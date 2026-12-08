@@ -6151,6 +6151,20 @@
               ],
               "title": "Media Type"
             }
+          },
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "main",
+                "extra"
+              ],
+              "type": "string",
+              "default": "main",
+              "title": "Scope"
+            }
           }
         ],
         "responses": {
@@ -6175,6 +6189,34 @@
             }
           }
         }
+      }
+    },
+    "/api/naming/extras-presets": {
+      "get": {
+        "tags": [
+          "naming"
+        ],
+        "summary": "Naming Extras Presets",
+        "description": "The session editor's \"Folders\" and \"Suffix\" presets for the extras templates.",
+        "operationId": "naming_extras_presets_api_naming_extras_presets_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExtrasPresetsResponse"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "UserJWT": []
+          },
+          {}
+        ]
       }
     },
     "/api/jobs/{job_id}/naming-preview": {
@@ -12528,6 +12570,62 @@
         "title": "ExternalIdsInput",
         "description": "`ExternalIds` as a request sends them: each id must have its\nprovider's format (see `external_id_formats`), so a malformed one is a\n422 naming the field instead of a failed provider lookup."
       },
+      "ExtrasPresetSet": {
+        "properties": {
+          "folders": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Folders"
+          },
+          "suffix": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Suffix"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "suffix"
+        ],
+        "title": "ExtrasPresetSet"
+      },
+      "ExtrasPresetVariants": {
+        "properties": {
+          "transcode": {
+            "$ref": "#/components/schemas/ExtrasPresetSet"
+          },
+          "rip_only": {
+            "$ref": "#/components/schemas/ExtrasPresetSet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "transcode",
+          "rip_only"
+        ],
+        "title": "ExtrasPresetVariants"
+      },
+      "ExtrasPresetsResponse": {
+        "properties": {
+          "movie": {
+            "$ref": "#/components/schemas/ExtrasPresetVariants"
+          },
+          "tv": {
+            "$ref": "#/components/schemas/ExtrasPresetVariants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movie",
+          "tv"
+        ],
+        "title": "ExtrasPresetsResponse"
+      },
       "FailTaskRequest": {
         "properties": {
           "last_error": {
@@ -16372,6 +16470,15 @@
             "title": "Has Transcode Preset",
             "default": false
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
+          },
           "variables": {
             "additionalProperties": {
               "type": "string"
@@ -16415,6 +16522,15 @@
             "type": "boolean",
             "title": "Has Transcode Preset",
             "default": true
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
           }
         },
         "type": "object",
@@ -18676,6 +18792,20 @@
             "minLength": 1,
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -18894,6 +19024,20 @@
             ],
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19014,6 +19158,20 @@
             "type": "string",
             "title": "Output Path Template"
           },
+          "extras_templates": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extras Templates"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19095,6 +19253,7 @@
           "rip_preset_id",
           "transcode_preset_id",
           "output_path_template",
+          "extras_templates",
           "overrides_json",
           "music_tag_fields",
           "music_cover_size",
@@ -20041,6 +20200,15 @@
             "type": "boolean",
             "title": "Has Transcode Preset",
             "default": true
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "main",
+              "extra"
+            ],
+            "title": "Scope",
+            "default": "main"
           }
         },
         "type": "object",
@@ -20583,9 +20751,13 @@
         "enum": [
           "main",
           "episode",
-          "extra",
           "trailer",
-          "other"
+          "featurette",
+          "deleted_scene",
+          "behind_the_scenes",
+          "interview",
+          "short",
+          "extra"
         ],
         "title": "TrackRole",
         "description": "What one title on a disc is. Set by identity sources via the resolver\n(arm_backend.identity) or by the operator."
@@ -21070,6 +21242,16 @@
             "type": "boolean",
             "title": "Can Cancel Rip",
             "default": false
+          },
+          "category": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrackRole"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

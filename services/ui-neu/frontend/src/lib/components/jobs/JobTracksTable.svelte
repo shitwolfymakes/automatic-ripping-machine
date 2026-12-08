@@ -25,6 +25,8 @@
 		onstageretried: () => void;
 		/** A title's rip cancel was accepted. */
 		onripcancelled?: () => void;
+		/** A track field was saved from its row: reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -40,7 +42,8 @@
 		canEditSongs = false,
 		onsongsave,
 		onstageretried,
-		onripcancelled
+		onripcancelled,
+		ontrackedited
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
@@ -127,6 +130,7 @@
 						{onstageretried}
 						oncancelrip={() => (confirmingCancel = track)}
 						cancellingRip={cancellingTrackId === track.id}
+						{ontrackedited}
 					/>
 				{/each}
 			</tbody>

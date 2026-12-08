@@ -32,6 +32,7 @@ const setRole = (authStore as unknown as { __setRole: (r: string | null) => void
 const onexcludedchange = vi.fn();
 const ontitleapplied = vi.fn();
 const onstageretried = vi.fn();
+const ontrackedited = vi.fn();
 
 interface Overrides {
 	tracksAreSeries?: boolean;
@@ -51,7 +52,8 @@ function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 		excludeError: overrides.excludeError,
 		unrouted: overrides.unrouted,
 		ontitleapplied,
-		onstageretried
+		onstageretried,
+		ontrackedited
 	});
 }
 
@@ -162,7 +164,8 @@ describe('JobTracksTable', () => {
 			tracksAreSeries: false,
 			previewByTrack: new Map(),
 			onexcludedchange,
-			ontitleapplied
+			ontitleapplied,
+			ontrackedited
 		};
 		const { rerender } = renderComponent(JobTracksTable, {
 			...props,

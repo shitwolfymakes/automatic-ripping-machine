@@ -1,4 +1,5 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's:
+import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 // each text `{...}` below compiles to `(...) ?? ''`, and none of these values is
 // null where it renders. The own season's name and its match and total counts,
 // the "also fits" seasons and the hand-save error (each inside its own #if),
@@ -564,7 +565,7 @@ describe('EpisodeMatchPanel episode lists', () => {
 		const select = await screen.findByLabelText('Set placement for t04');
 		await waitFor(() => expect(fetchEpisodes).toHaveBeenCalledTimes(1));
 		await settle();
-		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 's1e5', 'extra', 'trailer', 'other']);
+		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 's1e5', ...EXTRA_ROLES]);
 		await reloadOf(component);
 		await settle();
 		expect(fetchEpisodes).toHaveBeenCalledTimes(1);
@@ -667,7 +668,7 @@ describe('EpisodeMatchPanel by-hand saves', () => {
 		fetchIdentity.mockResolvedValue(id);
 		renderComponent(EpisodeMatchPanel, { props: panelProps() });
 		const select = await screen.findByLabelText('Set placement for t03');
-		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 'e3', 'extra', 'trailer', 'other']);
+		expect(optionValues(select as HTMLSelectElement)).toEqual(['', 'e3', ...EXTRA_ROLES]);
 		await fireEvent.change(select, { target: { value: 'extra' } });
 		await fireEvent.change(select, { target: { value: 'e3' } });
 		expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_3', {

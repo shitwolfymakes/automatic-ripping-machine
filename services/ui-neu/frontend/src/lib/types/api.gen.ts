@@ -2006,6 +2006,40 @@ export type ExternalIdsInput = {
 };
 
 /**
+ * ExtrasPresetSet
+ */
+export type ExtrasPresetSet = {
+    /**
+     * Folders
+     */
+    folders: {
+        [key: string]: string;
+    };
+    /**
+     * Suffix
+     */
+    suffix: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * ExtrasPresetVariants
+ */
+export type ExtrasPresetVariants = {
+    transcode: ExtrasPresetSet;
+    rip_only: ExtrasPresetSet;
+};
+
+/**
+ * ExtrasPresetsResponse
+ */
+export type ExtrasPresetsResponse = {
+    movie: ExtrasPresetVariants;
+    tv: ExtrasPresetVariants;
+};
+
+/**
  * FailTaskRequest
  */
 export type FailTaskRequest = {
@@ -4112,6 +4146,10 @@ export type NamingPreviewRequest = {
      */
     has_transcode_preset?: boolean;
     /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
+    /**
      * Variables
      */
     variables?: {
@@ -4142,6 +4180,10 @@ export type NamingValidateRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -5391,6 +5433,12 @@ export type SessionCreateRequest = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5470,6 +5518,12 @@ export type SessionUpdateRequest = {
      */
     output_path_template?: string | null;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5521,6 +5575,12 @@ export type SessionView = {
      * Output Path Template
      */
     output_path_template: string;
+    /**
+     * Extras Templates
+     */
+    extras_templates: {
+        [key: string]: string;
+    } | null;
     /**
      * Overrides Json
      */
@@ -6130,6 +6190,10 @@ export type TemplatePreviewRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -6371,7 +6435,7 @@ export type TrackKind = 'video_title' | 'audio_track' | 'data_dump' | 'disc_back
  * What one title on a disc is. Set by identity sources via the resolver
  * (arm_backend.identity) or by the operator.
  */
-export type TrackRole = 'main' | 'episode' | 'extra' | 'trailer' | 'other';
+export type TrackRole = 'main' | 'episode' | 'trailer' | 'featurette' | 'deleted_scene' | 'behind_the_scenes' | 'interview' | 'short' | 'extra';
 
 /**
  * TrackSelection
@@ -6576,6 +6640,7 @@ export type TrackView = {
      * Can Cancel Rip
      */
     can_cancel_rip?: boolean;
+    category?: TrackRole | null;
 };
 
 /**
@@ -10698,6 +10763,10 @@ export type NamingVariablesApiNamingVariablesGetData = {
          * Media Type
          */
         media_type?: MediaType | null;
+        /**
+         * Scope
+         */
+        scope?: 'main' | 'extra';
     };
     url: '/api/naming/variables';
 };
@@ -10719,6 +10788,22 @@ export type NamingVariablesApiNamingVariablesGetResponses = {
 };
 
 export type NamingVariablesApiNamingVariablesGetResponse = NamingVariablesApiNamingVariablesGetResponses[keyof NamingVariablesApiNamingVariablesGetResponses];
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/naming/extras-presets';
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtrasPresetsResponse;
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponse = NamingExtrasPresetsApiNamingExtrasPresetsGetResponses[keyof NamingExtrasPresetsApiNamingExtrasPresetsGetResponses];
 
 export type JobNamingPreviewApiJobsJobIdNamingPreviewGetData = {
     body?: never;

@@ -25,19 +25,21 @@ from arm_backend.metadata.volume_label import RELEASE_YEAR
 SOURCE_ID = "thediscdb"
 DURATION_WINDOW_SECONDS = 2
 _SELECT_TYPES = {"MainMovie", "Episode"}
-_EXTRA_TYPES = {"Extra", "Featurette", "DeletedScene", "Interview", "BehindTheScenes", "Short"}
+_ROLE_BY_DISC_TYPE: dict[str, TrackRole] = {
+    "MainMovie": TrackRole.MAIN,
+    "Episode": TrackRole.EPISODE,
+    "Trailer": TrackRole.TRAILER,
+    "Featurette": TrackRole.FEATURETTE,
+    "DeletedScene": TrackRole.DELETED_SCENE,
+    "BehindTheScenes": TrackRole.BEHIND_THE_SCENES,
+    "Interview": TrackRole.INTERVIEW,
+    "Short": TrackRole.SHORT,
+}
 
 
 def role_for_disc_type(type_name: str) -> TrackRole:
-    if type_name == "MainMovie":
-        return TrackRole.MAIN
-    if type_name == "Episode":
-        return TrackRole.EPISODE
-    if type_name == "Trailer":
-        return TrackRole.TRAILER
-    if type_name in _EXTRA_TYPES:
-        return TrackRole.EXTRA
-    return TrackRole.OTHER
+    """A TheDiscDB item type's role; `Extra` and any type it adds later are EXTRA."""
+    return _ROLE_BY_DISC_TYPE.get(type_name, TrackRole.EXTRA)
 
 
 def parse_duration(text: str) -> int | None:
