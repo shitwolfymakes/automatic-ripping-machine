@@ -47,7 +47,7 @@ def policy_applies(job: Job) -> bool:
 
 
 async def prefers_stereo_3d(db: AsyncSession, sess: Session | None) -> bool:
-    """D60: which dimension of a 2D/3D twin pair is the pick. The session's transcode preset decides:
+    """Which dimension of a 2D/3D twin pair is the pick. The session's transcode preset decides:
     an encode drops the 3D view, so it takes 2D (the cheaper read, the same output); a passthrough
     session, or no session, archives the disc and keeps the 3D. `is_passthrough_preset` is the one
     definition of passthrough (no preset, or `TranscodeTool.NONE`)."""

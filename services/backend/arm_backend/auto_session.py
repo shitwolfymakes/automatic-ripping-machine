@@ -426,7 +426,7 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
 
 
 async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
-    """A session applied (parked) before the rip decides whether the disc transcodes (D60), which moves the
+    """A session applied (parked) before the rip decides whether the disc transcodes, which moves the
     2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session. The parked
     session is also the one whose versions default the job takes, unless the operator set it on the card."""
     await adopt_session_versions(db, job)

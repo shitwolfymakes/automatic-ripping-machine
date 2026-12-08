@@ -1,4 +1,4 @@
-"""Scan facts and the Blu-ray title verdict on tracks (#705, D13).
+"""Scan facts and the Blu-ray title verdict on tracks (#705).
 
 Four nullable columns, no backfill: jobs scanned before this are dead, and a
 stored scan re-read later classifies as all-PRIMARY. `title_class` is VARCHAR
