@@ -65,7 +65,7 @@
 	let editEpisodeName = $state(track.episode_name ?? '');
 
 	const TEXT_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
-	// D98: a typed edition always reaches the file names.
+	// A typed edition always reaches the file names.
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 
 	function chooseMode(next: Mode) {

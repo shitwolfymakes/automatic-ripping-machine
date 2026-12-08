@@ -110,7 +110,7 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
-	// D98: a typed edition always reaches the file names, with one version kept or several.
+	// A typed edition always reaches the file names, with one version kept or several.
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 </script>
 

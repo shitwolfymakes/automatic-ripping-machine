@@ -298,7 +298,7 @@ describe('TrackTitleSearch', () => {
 			expect(screen.getByLabelText('Title')).toHaveValue('');
 		});
 
-		it('says what the edition does (D98), and why Apply waits for a title', async () => {
+		it('says what the edition does, and why Apply waits for a title', async () => {
 			renderComponent(TrackTitleSearch, { props: { jobId: 'job_3', track: createTrack({ title: 'Alien' }) } });
 			await manual();
 			expect(screen.getByLabelText('Edition')).toHaveAccessibleDescription(
