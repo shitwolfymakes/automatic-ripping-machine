@@ -9,7 +9,8 @@ deleted blindly. Each token lands in one class and the class decides how it is u
   nothing when it does not. At the tail of the title (or in brackets) they also leave the query text;
 * markers (`S1D2`, `DISC 1 OF 4`, `P2`, `SEASON 3`) are removed and kept as season / disc numbers;
 * a parenthesised year is removed and kept as a year; a bare year in the plausible range stays in the title as an
-  optional token and is also a weak year candidate; any other number (`2049`) is a title number.
+  optional token, and is also a weak year candidate when it ends the title; any other number (`2049`) is a title
+  number.
 
 Pure; no I/O.
 """
@@ -148,10 +149,8 @@ class Token:
 @dataclass(frozen=True)
 class TitleYear:
     year: int
-    # Written bare in the text (a release year or part of the title) rather than as `(YYYY)`.
+    # Written bare at the end of the title (a release year or part of the title) rather than as `(YYYY)`.
     bare: bool
-    # The last token of the title as queried.
-    trailing: bool
 
 
 @dataclass(frozen=True)
@@ -364,11 +363,11 @@ def _unique(norms: Iterable[str]) -> tuple[str, ...]:
 
 
 def _title_years(tokens: list[Token], required: list[Token], paren: list[int]) -> tuple[TitleYear, ...]:
-    years = [TitleYear(y, bare=False, trailing=False) for y in paren]
-    required_ids = {id(t) for t in required}
-    for index, token in enumerate(tokens):
-        if token.kind is TokenKind.YEAR and id(token) not in required_ids:
-            years.append(TitleYear(int(token.norm), bare=True, trailing=index == len(tokens) - 1))
+    years = [TitleYear(y, bare=False) for y in paren]
+    # A bare year counts only as the title's last token: one inside the title (`2001 A SPACE ODYSSEY`) is a word of it.
+    last = tokens[-1] if tokens else None
+    if last is not None and last.kind is TokenKind.YEAR and all(t is not last for t in required):
+        years.append(TitleYear(int(last.norm), bare=True))
     return tuple(years)
 
 

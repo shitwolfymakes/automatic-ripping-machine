@@ -73,7 +73,7 @@ def test_year_reliability_by_source_and_shape() -> None:
     assert _years(_build(iso_name="Movie 1999")) == [(1999, 0.5)]
     assert _years(_build(bd_title="Movie 1999")) == [(1999, 0.3)]
     assert _years(_build(label="MOVIE_1999")) == [(1999, 0.3)]
-    assert _years(_build(iso_name="Movie 1999 Part Two")) == [(1999, 0.3)]
+    assert _years(_build(iso_name="Movie 1999 Part Two")) == []
 
 
 def test_same_year_from_two_sources_combines_reliabilities() -> None:

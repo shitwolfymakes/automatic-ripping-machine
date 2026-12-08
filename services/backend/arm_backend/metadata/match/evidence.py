@@ -30,7 +30,7 @@ TITLE_SOURCES = ("bd_title", "iso_name", "label")
 
 # How far a year read from the text is trusted (spec 1.2).
 _PAREN_RELIABILITY = {"iso_name": 0.9, "bd_title": 0.8, "label": 0.3}
-_ISO_TRAILING_BARE_RELIABILITY = 0.5
+_ISO_BARE_RELIABILITY = 0.5
 _BARE_RELIABILITY = 0.3
 
 STRUCTURE_RUNTIME_RELIABILITY = 1.0
@@ -101,8 +101,8 @@ def _title_evidence(source: str, text: str | None, now_year: int) -> TitleEviden
 def _year_reliability(source: str, year: TitleYear) -> float:
     if not year.bare:
         return _PAREN_RELIABILITY[source]
-    if source == "iso_name" and year.trailing:
-        return _ISO_TRAILING_BARE_RELIABILITY
+    if source == "iso_name":
+        return _ISO_BARE_RELIABILITY
     return _BARE_RELIABILITY
 
 

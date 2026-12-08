@@ -53,20 +53,22 @@ def test_edition_words_set_the_flag_only_when_stripped() -> None:
 @pytest.mark.parametrize(
     ("text", "expected_years"),
     [
-        ("Blade_Runner_2049_(2017)_[3D]", [(2017, False, False)]),
-        ("WONDER_WOMAN_1984", [(1984, True, True)]),
-        ("ALIEN_1979_DIRECTORS_CUT", [(1979, True, True)]),
-        ("Movie 1999 Remastered Edition", [(1999, True, True)]),
-        ("Movie 1999 Part Two Of It", [(1999, True, False)]),
-        ("Movie 2027", [(2027, True, True)]),
+        ("Blade_Runner_2049_(2017)_[3D]", [(2017, False)]),
+        ("WONDER_WOMAN_1984", [(1984, True)]),
+        ("ALIEN_1979_DIRECTORS_CUT", [(1979, True)]),
+        ("Movie 1999 Remastered Edition", [(1999, True)]),
+        ("Movie 1999 Part Two Of It", []),
+        ("Movie 2027", [(2027, True)]),
+        ("2001 A Space Odyssey", []),
         ("Movie 2028", []),
         ("BLADE_RUNNER_2049", []),
         ("1917", []),
-        ("Movie [1999]", [(1999, False, False)]),
+        ("Movie [1999]", [(1999, False)]),
     ],
 )
-def test_years(text: str, expected_years: list[tuple[int, bool, bool]]) -> None:
-    assert [(y.year, y.bare, y.trailing) for y in parse(text).years] == expected_years
+def test_years(text: str, expected_years: list[tuple[int, bool]]) -> None:
+    """A bare year counts only at the end of the title (after tail noise): one inside it is part of the title."""
+    assert [(y.year, y.bare) for y in parse(text).years] == expected_years
 
 
 def test_a_bare_year_is_optional_unless_it_is_the_only_content() -> None:
