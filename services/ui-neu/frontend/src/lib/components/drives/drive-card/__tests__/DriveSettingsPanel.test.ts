@@ -1,6 +1,15 @@
 // The drive card's settings slide-over, rendered directly. The drives API is
 // mocked the same way as in DriveCard.branches.test.ts; the slide-over renders
 // for real.
+//
+// Open arms the coverage tool reports for the Rip method and End each title
+// fields that are Svelte's, not the panel's, and cannot run: the `?? ''` on
+// `{drive.id}` in each field's id and label `for` (a drive id is a string), the
+// `?? ''` on each select's value (ripMethodChoice and overrideChoice always
+// return a string), the `?? ''` on the default option's label (the global
+// method is always a key of RIP_METHOD_LABELS), and in each method option the
+// value effect's unchanged arm and its `?? ''` (the effect runs once: the
+// methods are a constant list of strings).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import DriveSettingsPanel from '../DriveSettingsPanel.svelte';
