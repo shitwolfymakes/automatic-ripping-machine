@@ -3239,7 +3239,7 @@ def test_identify_cd_miss_leaves_media_type_unset() -> None:
 
 def test_identify_pending_session_lands_on_column() -> None:
     """pending_session_id is a job column; identify writes only
-    the column, never a metadata_json mirror (task 2 drops the mirror)."""
+    the column, never a metadata_json mirror."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]

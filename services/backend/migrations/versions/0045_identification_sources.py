@@ -1,4 +1,4 @@
-"""Identification settings (spec 2026-10-14 §5.4).
+"""Identification settings.
 
 Adds the per-media-type online-source lists, the job page's search provider
 per type, the per-type auto-apply gates and the ARM community CRC64 database
