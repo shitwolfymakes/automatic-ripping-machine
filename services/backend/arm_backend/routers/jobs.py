@@ -964,7 +964,8 @@ async def apply_session(
     return ApplySessionResponse(
         session_application=SessionApplicationView.model_validate(outcome.application),
         tasks=[TranscodeTaskView.model_validate(t) for t in outcome.tasks],
-        collisions=[],
+        # On a park, the paths its outputs would collide with: a warning, not a refusal.
+        collisions=outcome.collisions,
         idempotent=outcome.idempotent,
     )
 

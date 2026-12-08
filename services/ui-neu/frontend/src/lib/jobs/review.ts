@@ -5,6 +5,7 @@ import { providerLabel } from '$lib/settings/provider-labels';
 
 type BadgeJob = Pick<JobView, 'status' | 'title' | 'transcode_progress'> & {
 	metadata_json?: JobView['metadata_json'];
+	parked_applications?: JobView['parked_applications'];
 };
 
 /**
@@ -116,10 +117,11 @@ const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id']);
 
 /**
  * The header phase pill for any job rendered as a review card. Pre-rip statuses
- * map to REVIEW / IDENTIFY / READY; a post-rip job awaiting a session reads
- * RIPPED · NEEDS SESSION (or · NEEDS TITLE when a session is somehow present but
- * the title is missing — session is the hard transcode blocker, so it wins when
- * both are missing). Accent uses the same `var(--token, #hex)` fallback idiom as
+ * map to REVIEW / IDENTIFY / READY; a post-rip job reads RIPPED | SESSION HELD
+ * when a session is parked on it (the rip-complete fan-out could not queue it),
+ * else RIPPED | NEEDS SESSION (the review card switches either to NEEDS TITLE
+ * when the title is missing; a missing session is the hard transcode blocker,
+ * so it wins when both are missing). Accent uses the same `var(--token, #hex)` fallback idiom as
  * the dashboard section frames; `--color-violet-500` is undefined so its #hex is
  * authoritative.
  */
@@ -133,7 +135,9 @@ export function reviewPhaseBadge(job: BadgeJob): { label: string; accent: string
 	if (s === 'awaiting_review') return { label: 'REVIEW', accent: 'var(--color-accent-1)' };
 	if (s === 'awaiting_user_id' || rippedNeedsIdentity) return { label: 'IDENTIFY', accent: 'var(--color-accent-4)' };
 	if (s === 'identified') return { label: 'READY', accent: 'var(--color-primary)' };
-	if (s === 'ripped' || s === 'ripped_partial')
-		return { label: 'RIPPED | NEEDS SESSION', accent: 'var(--color-accent-3)' };
+	if (s === 'ripped' || s === 'ripped_partial') {
+		const held = (job.parked_applications ?? []).length > 0;
+		return { label: held ? 'RIPPED | SESSION HELD' : 'RIPPED | NEEDS SESSION', accent: 'var(--color-accent-3)' };
+	}
 	return { label: s.toUpperCase(), accent: 'var(--color-primary)' };
 }

@@ -36,6 +36,7 @@ def test_jobview_transcode_progress_defaults_none() -> None:
 
 from arm_common import (  # noqa: E402
     SessionApplication,
+    ParkedReason,
     SessionApplicationStatus,
     TranscodePool,
     TranscodeTask,
@@ -467,6 +468,10 @@ def test_summarize_includes_tasks_failed() -> None:
     assert tp["state"] == "done_partial"
 
 
+def _parked_ids(view: dict) -> list[str]:
+    return [parked["session_id"] for parked in view["parked_applications"]]
+
+
 def _parked_seed(db: FakeSession, job_id: str) -> None:
     _seed_admin(db)
     db.rows["jobs"] = [_ripped_job(job_id)]
@@ -490,11 +495,11 @@ def test_list_and_detail_parked_ids_only_waiting_applications_for_the_job() -> N
         listed = client.get("/api/jobs", headers=_auth(token)).json()
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
     row = next(j for j in listed if j["id"] == job_id)
-    assert row["parked_session_ids"] == ["ses_a"]
-    assert detail["job"]["parked_session_ids"] == ["ses_a"]
+    assert _parked_ids(row) == ["ses_a"]
+    assert _parked_ids(detail["job"]) == ["ses_a"]
 
 
-def test_parked_session_ids_empty_by_default() -> None:
+def test_parked_applications_empty_by_default() -> None:
     job_id = "job_01JZXR7K3M5Q8N4VWA00000031"
     db = FakeSession()
     _parked_seed(db, job_id)
@@ -502,10 +507,10 @@ def test_parked_session_ids_empty_by_default() -> None:
     app, token = _make_app(db)
     with TestClient(app) as client:
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
-    assert detail["job"]["parked_session_ids"] == []
+    assert _parked_ids(detail["job"]) == []
 
 
-def test_parked_session_ids_ordered_by_created_at_none_last() -> None:
+def test_parked_applications_ordered_by_created_at_none_last() -> None:
     from datetime import UTC, datetime
 
     job_id = "job_01JZXR7K3M5Q8N4VWA00000032"
@@ -535,7 +540,57 @@ def test_parked_session_ids_ordered_by_created_at_none_last() -> None:
     app, token = _make_app(db)
     with TestClient(app) as client:
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
-    assert detail["job"]["parked_session_ids"] == ["ses_early", "ses_late", "ses_none"]
+    assert _parked_ids(detail["job"]) == ["ses_early", "ses_late", "ses_none"]
+
+
+def test_parked_applications_carry_the_parked_reason_and_detail() -> None:
+    job_id = "job_01JZXR7K3M5Q8N4VWA00000034"
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_ripped_job(job_id)]
+    collision = {
+        "output_path": "TV/Show/S01D01T01.mkv",
+        "existing_task_id": "txt_other",
+        "on_filesystem": False,
+        "reason": "existing_task",
+        "existing_job_id": "job_other",
+    }
+    waiting = SessionApplicationStatus.WAITING_IDENTIFY
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1",
+            session_id="ses_a",
+            job_id=job_id,
+            status=waiting,
+            overwrite=False,
+            parked_reason=ParkedReason.COLLISIONS,
+            parked_detail={"encoder": None, "collisions": [collision]},
+        ),
+        SessionApplication(
+            id="sap_2",
+            session_id="ses_b",
+            job_id=job_id,
+            status=waiting,
+            overwrite=False,
+            parked_reason=ParkedReason.ENCODER_UNAVAILABLE,
+            parked_detail={"encoder": "qsv_h265", "collisions": []},
+        ),
+        SessionApplication(id="sap_3", session_id="ses_c", job_id=job_id, status=waiting, overwrite=False),
+    ]
+    app, token = _make_app(db)
+    with TestClient(app) as client:
+        detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+    assert detail["job"]["parked_applications"] == [
+        {"id": "sap_1", "session_id": "ses_a", "reason": "collisions", "encoder": None, "collisions": [collision]},
+        {
+            "id": "sap_2",
+            "session_id": "ses_b",
+            "reason": "encoder_unavailable",
+            "encoder": "qsv_h265",
+            "collisions": [],
+        },
+        {"id": "sap_3", "session_id": "ses_c", "reason": None, "encoder": None, "collisions": []},
+    ]
 
 
 def test_ripped_job_with_only_a_parked_app_reads_no_transcode_state() -> None:
@@ -560,7 +615,7 @@ def test_ripped_job_with_only_a_parked_app_reads_no_transcode_state() -> None:
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
         listed = client.get("/api/jobs", headers=_auth(token)).json()
     assert detail["job"]["transcode_progress"] is None
-    assert detail["job"]["parked_session_ids"] == ["ses_x"]
+    assert _parked_ids(detail["job"]) == ["ses_x"]
     assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
 
 
@@ -588,11 +643,11 @@ def test_cancelling_a_ripped_jobs_only_parked_app_leaves_no_transcode_state() ->
         listed = client.get("/api/jobs", headers=_auth(token)).json()
     assert before["job"]["status"] == "ripped"
     assert before["job"]["transcode_progress"] is None
-    assert before["job"]["parked_session_ids"] == ["ses_x"]
+    assert [a["session_id"] for a in before["job"]["parked_applications"]] == ["ses_x"]
     assert cancelled.status_code == 200, cancelled.text
     assert after["job"]["status"] == "ripped"
     assert after["job"]["transcode_progress"] is None
-    assert after["job"]["parked_session_ids"] == []
+    assert after["job"]["parked_applications"] == []
     assert next(j for j in listed if j["id"] == job_id)["transcode_progress"] is None
 
 

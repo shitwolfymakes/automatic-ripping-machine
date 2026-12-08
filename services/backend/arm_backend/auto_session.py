@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from collections.abc import Sequence
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -59,6 +60,7 @@ from arm_backend.ws import WSHub
 from arm_common import (
     Job,
     OutputMode,
+    ParkedReason,
     RipPreset,
     Session,
     SessionApplication,
@@ -78,7 +80,7 @@ from arm_common.enums import (
     PRE_RIP_JOB_STATUSES,
 )
 from arm_common.models._columns import enum_value_str
-from arm_common.schemas import ApplySkippedReason, CollisionInfo
+from arm_common.schemas import ApplySkippedReason, CollisionInfo, ParkedDetail
 
 logger = logging.getLogger("arm_backend.auto_session")
 
@@ -221,27 +223,35 @@ async def load_transcode_preset(db: AsyncSession, sess: Session) -> TranscodePre
     ).scalar_one_or_none()
 
 
-async def encode_gate_refusal(
-    db: AsyncSession, transcode_preset: TranscodePreset | None
-) -> tuple[SkippedReason, str] | None:
-    """Return `(skipped_reason, error_detail)` for why an encode apply must be refused now, or None.
+class EncodeRefusal(NamedTuple):
+    """Why an encode apply must be refused now, and the encoder of the preset it refused."""
+
+    skipped_reason: SkippedReason
+    error_detail: str
+    encoder: str
+
+
+async def encode_gate_refusal(db: AsyncSession, transcode_preset: TranscodePreset | None) -> EncodeRefusal | None:
+    """Return why an encode apply must be refused now, or None.
 
     Passthrough presets skip both gates; the transcode_enabled gate runs before the encoder one.
     """
     if is_passthrough_preset(transcode_preset):
         return None
+    # `is_passthrough_preset` returning False guarantees `transcode_preset` is not None.
+    assert transcode_preset is not None
     if not await transcode_enabled_now(db):
-        return "transcode_disabled", _TRANSCODE_DISABLED_DETAIL
+        return EncodeRefusal("transcode_disabled", _TRANSCODE_DISABLED_DETAIL, transcode_preset.encoder)
     # Vendor-pinned encoders (catalog kind "gpu") need a currently-eligible
     # device; refuse the apply up front rather than let it queue a task the
     # dispatcher can only fail once it reaches the front of the line. Runs
     # after the transcode_disabled gate above so a deployment with
     # transcoding off reports that reason even when the encoder would also
-    # be unavailable. `is_passthrough_preset` returning False guarantees
-    # `transcode_preset` is not None.
-    assert transcode_preset is not None
+    # be unavailable.
     if not await encoder_available(db, transcode_preset.encoder):
-        return "encoder_unavailable", _encoder_unavailable_detail(transcode_preset)
+        return EncodeRefusal(
+            "encoder_unavailable", _encoder_unavailable_detail(transcode_preset), transcode_preset.encoder
+        )
     return None
 
 
@@ -292,6 +302,29 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
 
 
 _PARK_UNTIL_ENCODABLE_REASONS: frozenset[SkippedReason] = frozenset({"transcode_disabled", "encoder_unavailable"})
+_PARKED_REASONS: frozenset[str] = frozenset(ParkedReason)
+
+
+def record_parked_reason(
+    application: SessionApplication,
+    reason: SkippedReason | None,
+    *,
+    encoder: str | None = None,
+    collisions: Sequence[CollisionInfo] = (),
+) -> None:
+    """Record why `application` stays parked, or clear it.
+
+    Only the reasons an operator can act on are recorded (`ParkedReason`);
+    any other reason, or None, clears a reason left by an earlier park. The
+    encoder is kept for encoder_unavailable and the paths for collisions.
+    """
+    application.parked_reason = ParkedReason(reason) if reason in _PARKED_REASONS else None
+    detail: ParkedDetail | None = None
+    if application.parked_reason == ParkedReason.ENCODER_UNAVAILABLE:
+        detail = ParkedDetail(encoder=encoder)
+    elif application.parked_reason == ParkedReason.COLLISIONS:
+        detail = ParkedDetail(collisions=list(collisions))
+    application.parked_detail = detail.model_dump() if detail is not None else None
 
 
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
@@ -308,11 +341,25 @@ def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) ->
 
 
 async def _park_waiting_identify(
-    db: AsyncSession, session_id: str, job: Job, created_by_user_id: str | None
+    db: AsyncSession,
+    session_id: str,
+    job: Job,
+    created_by_user_id: str | None,
+    *,
+    overwrite: bool = False,
+    hold: EncodeRefusal | None = None,
 ) -> ApplySessionOutcome:
-    """Return the already-parked application, or park a new waiting_identify one with no tasks."""
+    """Return the already-parked application, or park a new waiting_identify one with no tasks.
+
+    The latest apply's `overwrite` stands on either row. `hold` is the
+    encode-gate refusal that parks an unattended apply; it is recorded on the
+    new row as its parked reason.
+    """
     parked = await _existing_parked_application(db, session_id, job.id)
     if parked is not None:
+        parked.overwrite = overwrite
+        await db.commit()
+        await db.refresh(parked)
         return ApplySessionOutcome(
             application=parked,
             tasks=[],
@@ -324,9 +371,11 @@ async def _park_waiting_identify(
         session_id=session_id,
         job_id=job.id,
         status=SessionApplicationStatus.WAITING_IDENTIFY,
-        overwrite=False,
+        overwrite=overwrite,
         created_by_user_id=created_by_user_id,
     )
+    if hold is not None:
+        record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
     await db.commit()
     await db.refresh(application)
@@ -433,21 +482,20 @@ async def _apply_session_internal(
     # the auto idempotency block on purpose: a repeat auto apply of an
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
-    if refusal is not None and _park_until_encodable(source, refusal[0]):
+    if refusal is not None and _park_until_encodable(source, refusal.skipped_reason):
         # The unattended apply parks instead, so switching transcoding back
         # on or a GPU becoming usable promotes it
         # (`redrain_parked_applications`); a skip left the rip in /raw with
         # nothing to pick it up.
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id)
+        return await _park_waiting_identify(db, session_id, job, created_by_user_id, hold=refusal)
     if refusal is not None:
-        skipped_reason, error_detail = refusal
         return ApplySessionOutcome(
             application=None,
             tasks=[],
             collisions=[],
             idempotent=False,
-            skipped_reason=skipped_reason,
-            error_detail=error_detail,
+            skipped_reason=refusal.skipped_reason,
+            error_detail=refusal.error_detail,
         )
 
     # `awaiting_user_id` → park as `waiting_identify` with no tasks.
@@ -456,7 +504,8 @@ async def _apply_session_internal(
     # same way: transcode is gated on identity, and resolve's after-rip pass
     # promotes the application once the operator supplies it.
     if job.status in APPLY_PARK_JOB_STATUSES:
-        return await _park_waiting_identify(db, session_id, job, created_by_user_id)
+        parked = await _park_waiting_identify(db, session_id, job, created_by_user_id, overwrite=overwrite)
+        return await _with_collision_warnings(db, parked, job, sess, transcode_preset)
 
     if job.status not in APPLY_OK_JOB_STATUSES:
         # Manual route maps this to 409; auto path never reaches here because
@@ -477,7 +526,7 @@ async def _apply_session_internal(
 
     outcome = await fan_out_tasks_for_application(
         db,
-        application=None,
+        application=await _parked_after_rip(db, session_id, job),
         job=job,
         sess=sess,
         rip_preset=rip_preset,
@@ -505,7 +554,43 @@ async def _apply_session_internal(
 
     _log_apply_result(outcome, sess, job, source)
 
+    if outcome.skipped_reason == "no_tracks":
+        return await _with_collision_warnings(db, outcome, job, sess, transcode_preset)
     return outcome
+
+
+async def _parked_after_rip(db: AsyncSession, session_id: str, job: Job) -> SessionApplication | None:
+    """The session's parked application on a ripped job, which a re-apply fills, or None.
+
+    Re-applying a session held after the rip (its outputs collided, say)
+    queues that application rather than a second one beside it. Before the
+    rip the fan-out parks, and finds an existing park itself.
+    """
+    if job.status not in POST_RIP_JOB_STATUSES:
+        return None
+    return await _existing_parked_application(db, session_id, job.id)
+
+
+async def _with_collision_warnings(
+    db: AsyncSession,
+    parked: ApplySessionOutcome,
+    job: Job,
+    sess: Session,
+    transcode_preset: TranscodePreset | None,
+) -> ApplySessionOutcome:
+    """A park, with the paths its outputs would collide with if they were filed now.
+
+    A warning for the operator, not a block: ticks, episode matches and
+    identity can still change the paths before the rip-complete fan-out runs
+    the real check. A template that does not resolve yet (no year before
+    identify) has no paths to check.
+    """
+    try:
+        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset)
+    except TemplateValidationError:
+        return parked
+    collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
+    return parked._replace(collisions=collisions)
 
 
 async def _add_application(
@@ -722,7 +807,11 @@ async def _park_before_rip(
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Park a pre-rip fan-out as no_tracks, reusing or creating a WAITING_IDENTIFY row."""
-    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_tracks")
+    outcome = await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_tracks")
+    if outcome.idempotent and outcome.application is not None:
+        # A repeat apply found the row already parked: the latest apply's choice stands; the caller commits.
+        outcome.application.overwrite = overwrite
+    return outcome
 
 
 async def _park_no_outputs(
@@ -825,7 +914,8 @@ async def fan_out_tasks_for_application(
         is created in `QUEUED` state. On collision-without-overwrite no
         application is created — caller sees `skipped_reason='collisions'`
         with `application=None`.
-      * Resolve fan-out path (`application=<existing WAITING_IDENTIFY row>`):
+      * Resolve fan-out path (`application=<existing WAITING_IDENTIFY row>`),
+        also taken by a manual re-apply of a session parked on a ripped job:
         the existing application is flipped to `QUEUED` on success; on
         collision-without-overwrite it is left untouched (still
         WAITING_IDENTIFY) and returned with `skipped_reason='collisions'`.
@@ -876,6 +966,8 @@ async def fan_out_tasks_for_application(
         )
     else:
         application.status = SessionApplicationStatus.QUEUED
+        application.overwrite = overwrite
+        record_parked_reason(application, None)
 
     new_tasks = _queue_tasks(db, application, resolved)
     await _stage_resolved_tracks(db, hub, transcode_preset, tracks, resolved)

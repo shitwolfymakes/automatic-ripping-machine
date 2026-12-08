@@ -92,7 +92,10 @@ describe('JobTracksTable', () => {
 		['transcoding', { transcode_progress: { state: 'transcoding', tasks_total: 1, tasks_done: 0, percent: 0 } }],
 		['finished', { transcode_progress: { state: 'done', tasks_total: 1, tasks_done: 1, percent: 100 } }],
 		['failed', { transcode_progress: { state: 'failed', tasks_total: 1, tasks_done: 0, percent: 100 } }],
-		['parked', { parked_session_ids: ['ses_1'] }]
+		[
+			'parked',
+			{ parked_applications: [{ id: 'sap_1', session_id: 'ses_1', reason: null, encoder: null, collisions: [] }] }
+		]
 	] as [string, Partial<JobView>][])(
 		'shows no routing note on an unrouted job with a %s session application',
 		(_label, job) => {
@@ -102,7 +105,7 @@ describe('JobTracksTable', () => {
 	);
 
 	it('notes an unrouted job with an empty parked list as unrouted', () => {
-		renderTable(series(), { unrouted: true, job: { parked_session_ids: [] } });
+		renderTable(series(), { unrouted: true, job: { parked_applications: [] } });
 		expect(screen.getByText(/No session is routed/)).toBeInTheDocument();
 	});
 

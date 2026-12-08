@@ -14621,12 +14621,12 @@
             ],
             "title": "Tick One Version"
           },
-          "parked_session_ids": {
+          "parked_applications": {
             "items": {
-              "type": "string"
+              "$ref": "#/components/schemas/ParkedApplicationView"
             },
             "type": "array",
-            "title": "Parked Session Ids",
+            "title": "Parked Applications",
             "default": []
           },
           "disc_number": {
@@ -16839,6 +16839,64 @@
           "folder"
         ],
         "title": "OutputMode"
+      },
+      "ParkedApplicationView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ParkedReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "encoder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Encoder"
+          },
+          "collisions": {
+            "items": {
+              "$ref": "#/components/schemas/CollisionInfo"
+            },
+            "type": "array",
+            "title": "Collisions",
+            "default": []
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id"
+        ],
+        "title": "ParkedApplicationView",
+        "description": "A session application parked on a job (waiting_identify), and why it is\nheld when that is a reason the operator can act on (`reason`, None\notherwise): the encoder no device can run, or the colliding paths."
+      },
+      "ParkedReason": {
+        "type": "string",
+        "enum": [
+          "transcode_disabled",
+          "encoder_unavailable",
+          "collisions"
+        ],
+        "title": "ParkedReason",
+        "description": "What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."
       },
       "PasswordChangeRequest": {
         "properties": {

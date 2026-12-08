@@ -3316,9 +3316,9 @@ export type JobView = {
      */
     tick_one_version?: boolean | null;
     /**
-     * Parked Session Ids
+     * Parked Applications
      */
-    parked_session_ids?: Array<string>;
+    parked_applications?: Array<ParkedApplicationView>;
     /**
      * Disc Number
      */
@@ -4490,6 +4490,40 @@ export type NotificationTestResult = {
  * OutputMode
  */
 export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
+
+/**
+ * ParkedApplicationView
+ *
+ * A session application parked on a job (waiting_identify), and why it is
+ * held when that is a reason the operator can act on (`reason`, None
+ * otherwise): the encoder no device can run, or the colliding paths.
+ */
+export type ParkedApplicationView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    reason?: ParkedReason | null;
+    /**
+     * Encoder
+     */
+    encoder?: string | null;
+    /**
+     * Collisions
+     */
+    collisions?: Array<CollisionInfo>;
+};
+
+/**
+ * ParkedReason
+ *
+ * What holds a parked (WAITING_IDENTIFY) session application, and so what releases it.
+ */
+export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions';
 
 /**
  * PasswordChangeRequest
@@ -7058,9 +7092,9 @@ export type JobViewWritable = {
      */
     tick_one_version?: boolean | null;
     /**
-     * Parked Session Ids
+     * Parked Applications
      */
-    parked_session_ids?: Array<string>;
+    parked_applications?: Array<ParkedApplicationView>;
     /**
      * Disc Number
      */
