@@ -189,20 +189,25 @@ def apply_resolution(
     job.identity_provenance = job_prov or None
 
     for track in tracks:
-        prov = dict(track.identity_provenance or {})
-        winners = resolution.tracks.get(track.source_ref, {})
-        track_changed = 0
-        for claim_field, attr in TRACK_CLAIM_FIELDS.items():
-            w = winners.get(claim_field)
-            if w is not None:
-                w = Winner(_to_attr_value(claim_field, w.value), w.source)
-            if attr == "excluded" and track.status == TrackStatus.SKIPPED and (w is None or w.value is False):
-                # A title left unticked at rip start was never ripped: nothing may tick it again (a manual tick is
-                # refused too), since there is no file to transcode. Unticking still applies.
-                continue
-            track_changed += _apply_one(track, attr, w, prov, resolution.known_sources)
-        track.identity_provenance = prov or None
+        track_changed = _apply_track(track, resolution.tracks.get(track.source_ref, {}), resolution.known_sources)
         changed += track_changed
         if track_changed and changed_track_ids is not None:
             changed_track_ids.add(track.id)
+    return changed
+
+
+def _apply_track(track: Track, winners: dict[str, Winner], known_sources: frozenset[str]) -> int:
+    """Apply one track's winners to it and its provenance; returns how many fields changed."""
+    prov = dict(track.identity_provenance or {})
+    changed = 0
+    for claim_field, attr in TRACK_CLAIM_FIELDS.items():
+        w = winners.get(claim_field)
+        if w is not None:
+            w = Winner(_to_attr_value(claim_field, w.value), w.source)
+        if attr == "excluded" and track.status == TrackStatus.SKIPPED and (w is None or w.value is False):
+            # A title left unticked at rip start was never ripped: nothing may tick it again (a manual tick is
+            # refused too), since there is no file to transcode. Unticking still applies.
+            continue
+        changed += _apply_one(track, attr, w, prov, known_sources)
+    track.identity_provenance = prov or None
     return changed
