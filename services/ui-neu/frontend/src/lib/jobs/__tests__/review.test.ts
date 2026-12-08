@@ -33,6 +33,15 @@ describe('reviewPhaseBadge', () => {
 	it('ripped violet accent', () => {
 		expect(reviewPhaseBadge(badgeJob('ripped', null)).accent).toContain('--color-accent-3');
 	});
+	it.each(['ripped', 'ripped_partial'])('%s + a parked session -> RIPPED | SESSION HELD (#864)', (status) => {
+		const job = { ...badgeJob(status), parked_applications: [{ id: 'sap_1', session_id: 'ses_a' }] };
+		const b = reviewPhaseBadge(job);
+		expect(b.label).toBe('RIPPED | SESSION HELD');
+		expect(b.accent).toContain('--color-accent-3');
+	});
+	it('ripped + no parked session -> RIPPED | NEEDS SESSION', () => {
+		expect(reviewPhaseBadge({ ...badgeJob('ripped'), parked_applications: [] }).label).toBe('RIPPED | NEEDS SESSION');
+	});
 });
 
 const SUGGESTION = {
