@@ -23,7 +23,7 @@ from arm_backend.metadata.source_selection import fingerprint_sources, online_so
 from arm_backend.metadata.sources import Kind, OnlineSource, capability
 from arm_backend.metadata.tmdb import TMDBClient
 from arm_common import Config, DiscType, ExternalService, IdentifyAttemptOutcome, IdentifyAttemptStep, MediaType
-from arm_common.schemas import IdentifyAttempt, IdentifyMatch, ScanResult
+from arm_common.schemas import IdentifyAttempt, IdentifyMatch, ScanResult, SuggestionCandidate
 
 logger = logging.getLogger("arm_backend.metadata.dispatcher")
 
@@ -34,6 +34,9 @@ PROVIDER_TIMEOUT_SECONDS = DEFAULT_TIMEOUT_S
 SAFETY_SLACK_S = 1.0
 
 DISPATCH_TIMEOUT_SECONDS = 25.0
+
+# Which id of a candidate each source's `details` takes (OMDb takes the IMDb id).
+_DETAIL_ID_KEYS = {"tmdb": "tmdb", "omdb": "imdb", "tvdb": "tvdb", "tvmaze": "tvmaze"}
 
 
 @dataclass
@@ -168,6 +171,24 @@ class MetadataDispatcher:
             )
             if hit is not None:
                 return hit
+        return None
+
+    async def refetch(self, candidate: SuggestionCandidate, cfg: Config) -> MetadataResult | None:
+        """A shortlist row's own provider record, asked again by id: the best-ranked provider first, then the others
+        that returned it. None when no provider that knows it can be reached; an accept then reports it."""
+        asked: set[str] = set()
+        for source_id in [candidate.provider, *candidate.providers]:
+            key = _DETAIL_ID_KEYS.get(source_id or "")
+            source = self._sources.get(source_id or "")
+            if source_id in asked or key is None or key not in candidate.ids or source is None:
+                continue
+            asked.add(source_id or "")
+            details = capability(source, "details")
+            if details is None or source.configured(cfg) is not None:
+                continue
+            hit = await self._call(source_id or "", details(cfg, candidate.kind, candidate.ids[key]))
+            if hit is not None:
+                return await self.fill_external_ids(hit, cfg)
         return None
 
     def has_imdb_lookup(self, cfg: Config, kind: Kind) -> bool:

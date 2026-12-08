@@ -192,13 +192,17 @@ def _apply_match_poster(job: Job, match: ResolveMatch, show_changed: bool) -> No
         job.poster_url_manual = None
 
 
-def _clear_spent_markers(new_metadata: dict[str, Any]) -> dict[str, Any]:
+def _clear_spent_markers(new_metadata: dict[str, Any], *, keep_match: bool) -> dict[str, Any]:
     """The merged bag without what a resolve makes moot, whatever the job's
     status: the `unidentified` flag (the operator has identified the disc),
-    a held suggestion, and the automatic match's miss reasons."""
+    a held suggestion, the automatic match's miss reasons, and the automatic
+    search's breakdown unless the identity applied is one of its own
+    candidates (`keep_match`)."""
     cleared = without_flags(new_metadata, "unidentified")
     cleared.pop("identity_suggestion", None)
     cleared.pop("identify_attempts", None)
+    if not keep_match:
+        cleared.pop("identify_match", None)
     return cleared
 
 
@@ -278,7 +282,7 @@ def _resolve_response(job: Job, fan_out_outcomes: list[ResolveFanOutOutcome]) ->
     )
 
 
-def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
+def _apply_resolve(job: Job, req: ResolveRequest, *, keep_match: bool) -> bool:
     """Write the resolve onto the job (not yet committed). Returns whether its
     rip had waited for this identity."""
     new_metadata, show_changed = _merge_identity_metadata(job, req)
@@ -297,7 +301,7 @@ def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
     was_ripped_placeholder = job.status == JobStatus.RIPPED_AWAITING_IDENTIFY
     # Read before the flag is cleared just below.
     rip_waited_for_identity = _rip_waited_for_identity(job)
-    new_metadata = _clear_spent_markers(new_metadata)
+    new_metadata = _clear_spent_markers(new_metadata, keep_match=keep_match)
     if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
         # A placeholder whose rip already finished becomes RIPPED, not
         # IDENTIFIED — its rip is done.
@@ -356,15 +360,25 @@ async def resolve_identity(
     hub: WSHub,
     stage_runner: EpisodeStageRunner | None,
     before_identity: tuple[int | None, int | None, MediaType | None, str | None, dict[str, Any]] | None = None,
+    keep_match: bool = False,
 ) -> ResolveResponse:
     """The resolve route's body, shared with the suggestion accept route.
+
+    A resolve drops `identify_match`: it explains the automatic search, and the identity is now the operator's.
+    The accept route keeps it (`keep_match`) because the title it applies is one the search itself scored.
 
     `before_identity` lets a caller that already changed the job's identity
     (accept) still get the episode stage scheduled: the snapshot is taken
     here only when the caller passes none. Everything it logs carries the job's id."""
     with with_log_context(job_id=job.id):
         return await _resolve_identity(
-            session, job, req, hub=hub, stage_runner=stage_runner, before_identity=before_identity
+            session,
+            job,
+            req,
+            hub=hub,
+            stage_runner=stage_runner,
+            before_identity=before_identity,
+            keep_match=keep_match,
         )
 
 
@@ -376,12 +390,13 @@ async def _resolve_identity(
     hub: WSHub,
     stage_runner: EpisodeStageRunner | None,
     before_identity: tuple[int | None, int | None, MediaType | None, str | None, dict[str, Any]] | None,
+    keep_match: bool,
 ) -> ResolveResponse:
     """Apply the resolve to the job, commit, run the post-resolve pass and build the response."""
     if before_identity is None:
         before_identity = identity_snapshot(job)
 
-    rip_waited_for_identity = _apply_resolve(job, req)
+    rip_waited_for_identity = _apply_resolve(job, req, keep_match=keep_match)
     await resolve_job(session, job, hub=hub)
     session.add(job)
 

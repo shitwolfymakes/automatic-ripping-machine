@@ -6,6 +6,7 @@ from fastapi import HTTPException, Request, status
 
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.metadata import MetadataDispatcher
 from arm_backend.ripper_manager import RipperManager
 from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.ws import WSHub
@@ -14,6 +15,11 @@ from arm_backend.ws import WSHub
 def get_hub(request: Request) -> WSHub:
     hub: WSHub = request.app.state.ws_hub
     return hub
+
+
+def get_dispatcher(request: Request) -> MetadataDispatcher:
+    dispatcher: MetadataDispatcher = request.app.state.dispatcher
+    return dispatcher
 
 
 def get_log_cursor(request: Request) -> IngestCursor:
