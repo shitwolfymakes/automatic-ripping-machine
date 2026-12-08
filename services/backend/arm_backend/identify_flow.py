@@ -14,7 +14,6 @@ from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_di
 from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.identity_payload import first_str
 from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
@@ -572,7 +571,7 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
         job_events.log_identified(
-            job, result.provider or "unknown", self._hit_method(result), first_str((result.payload or {}).get("artist"))
+            job, result.provider or "unknown", self._hit_method(result), result.music.artist if result.music else None
         )
 
     async def _hold_hit(
@@ -726,8 +725,8 @@ class IdentifyFlow:
             else await find_reusable_job_for_disc(
                 self.session,
                 drive_id=self.req.drive_id,
+                scan=scan,
                 fingerprints=self.fps,
-                musicbrainz_disc_id=scan.musicbrainz_disc_id or "",
                 same_source=drive.kind == DriveKind.VIRTUAL,
             )
         )

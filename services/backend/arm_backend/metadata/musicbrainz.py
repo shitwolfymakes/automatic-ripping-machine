@@ -8,8 +8,10 @@ from urllib.parse import quote
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, object_body
+from arm_backend.metadata.base import LookupNoMatch, MatchKind, MetadataResult, MusicRelease, first_str, object_body
+from arm_backend.metadata.poster import COVERART_RELEASE_FRONT_URL_TEMPLATE
 from arm_backend.metadata.years import year_from
+from arm_common.schemas import ExternalIds, GenreVote, MusicMeta, MusicTrackMeta
 from arm_common.schemas.job_metadata import TocCandidate
 
 logger = logging.getLogger("arm_backend.metadata.musicbrainz")
@@ -17,6 +19,25 @@ logger = logging.getLogger("arm_backend.metadata.musicbrainz")
 
 def _base_url() -> str:
     return settings.ARM_MUSICBRAINZ_BASE_URL
+
+
+def _cover_art_url(release: dict[str, Any]) -> str | None:
+    """The Cover Art Archive front cover of a release, or None without a release id.
+
+    The per-release cover is the primary, with the album's release-group id
+    appended as `fallback_group` (the image proxy falls back to the group cover
+    on a release-level 404). Both endpoints may 404; the UI shows its
+    placeholder only when neither has art."""
+    release_id = release.get("id")
+    if not (isinstance(release_id, str) and release_id):
+        return None
+    url = COVERART_RELEASE_FRONT_URL_TEMPLATE.format(mbid=release_id)
+    group = release.get("release-group")
+    if isinstance(group, dict):
+        group_id = group.get("id")
+        if isinstance(group_id, str) and group_id:
+            url = f"{url}?fallback_group={group_id}"
+    return url
 
 
 _TOC_CANDIDATES = 5
@@ -48,10 +69,6 @@ def _lucene_query(query: str, filters: Mapping[str, str | int | None]) -> str:
         text = _escape_lucene(str(value)) if escaped else str(value)
         lucene = f'{lucene} AND {field}:"{text}"' if quoted else f"{lucene} AND {field}:{text}"
     return lucene
-
-
-def _str_or_none(value: Any) -> str | None:
-    return value if isinstance(value, str) else None
 
 
 class MusicBrainzClient:
@@ -88,8 +105,8 @@ class MusicBrainzClient:
         try:
             body = await self._get(
                 f"/discid/{disc_id}",
-                # release-groups: so extract_poster_url can carry the album's
-                # release-group cover as the fallback when this release has none.
+                # release-groups: so the cover art URL can carry the album's
+                # release-group id as the fallback when this release has none.
                 # genres: the release's, its release group's and each recording's, for the genre tag.
                 params={"inc": inc, "fmt": "json"},
                 not_found_detail="musicbrainz disc_id not found",
@@ -120,7 +137,7 @@ class MusicBrainzClient:
         # MusicBrainz's order among equal fits.
         lengths = _toc_track_lengths(toc)
         if lengths is not None:
-            releases = sorted(releases, key=lambda r: _best_toc_distance(r.get("media") or [], lengths))
+            releases = sorted(releases, key=lambda r: _best_toc_distance(_media_of(r), lengths))
         return self._project_disc(releases, None, toc)
 
     def _project_disc(self, releases: list[dict[str, Any]], disc_id: str | None, toc: str | None) -> MetadataResult:
@@ -130,31 +147,19 @@ class MusicBrainzClient:
         if not title_val:
             raise LookupError("musicbrainz top release missing title")
 
-        # Parse fields the path-template tokens look for at the top level of
-        # job.metadata_json. The raw release dict is spread in alongside so
-        # extract_poster_url() can still derive the Cover Art Archive URL
-        # from release["id"], and downstream debugging has the full payload.
+        # The payload stays the raw release dict; the typed fields carry what callers read.
         artist = _join_artist_credit(top.get("artist-credit") or [])
         if disc_id is not None:
-            medium, disc_number = _pick_medium_for_disc(top.get("media") or [], disc_id)
+            medium, media_index = _pick_medium_for_disc(_media_of(top), disc_id)
         else:
-            medium, disc_number = _pick_medium_for_toc(top.get("media") or [], toc)
-        tracks = _extract_tracks(medium, disc_number, album_genre_lists(top))
+            medium, media_index = _pick_medium_for_toc(_media_of(top), toc)
+        # The matched medium's position IS this disc's number, so the {disc}
+        # naming token resolves for a job whose disc_number is unset. Its
+        # tracks carry the same number (the media index only without one).
+        medium_disc = _medium_position(medium) if medium is not None else None
+        tracks = _extract_tracks(medium, medium_disc or media_index, album_genre_lists(top))
 
-        payload: dict[str, Any] = {
-            "artist": artist,
-            "album": title_val,
-            "tracks": tracks,
-            "genre_votes": release_genres(top),
-            **top,
-        }
-        # The matched medium's position IS this disc's number — plumb it so
-        # the {disc} naming token resolves at apply time (transcode_apply
-        # reads job.disc_number and falls back to metadata_json["disc"]; without
-        # this fallback the token validates at save yet fails every real music
-        # apply of a job whose disc_number is unset).
-        if medium is not None and medium.get("position"):
-            payload["disc"] = medium["position"]
+        payload: dict[str, Any] = dict(top)
 
         toc_candidates: list[TocCandidate] = []
         if toc is not None and len(releases) > 1:
@@ -170,20 +175,31 @@ class MusicBrainzClient:
 
         match = MatchKind.EXACT if toc is None else MatchKind.TRACK_LAYOUT
         return MetadataResult(
-            title=title_val, year=year_val, kind="music", payload=payload, match=match, toc_candidates=toc_candidates
+            title=title_val,
+            year=year_val,
+            kind="music",
+            raw=payload,
+            match=match,
+            external_ids=ExternalIds(musicbrainz_release=first_str(top.get("id"))),
+            poster_url=_cover_art_url(top),
+            provider_ref=first_str(top.get("id")),
+            release=_music_release(top, track_count=None, disc_count=None, catalog_number=None),
+            music=_music_of(artist, title_val, tracks, release_genres(top)),
+            disc_number=medium_disc,
+            toc_candidates=toc_candidates,
         )
 
     async def get_release(self, release_id: str) -> MetadataResult:
         """Fetch a single MusicBrainz release by MBID for interactive detail.
 
-        Mirrors lookup_disc_id's projection (artist/album/tracks spread over the
-        raw release dict) but keyed on a known release MBID instead of a disc-id
+        Mirrors lookup_disc_id (typed `music` section, raw release as the
+        payload) but keyed on a known release MBID instead of a disc-id
         lookup. A 404 (unknown MBID) surfaces as the not-found LookupError.
         """
         body = await self._get(
             f"/release/{quote(release_id, safe='')}",
-            # release-groups: so extract_poster_url can carry the album's
-            # release-group cover as the fallback when this release has none.
+            # release-groups: so the cover art URL can carry the album's
+            # release-group id as the fallback when this release has none.
             # genres: the release's, its release group's and each recording's, for the genre tag.
             params={"inc": "artists+recordings+labels+release-groups+genres", "fmt": "json"},
             not_found_detail="musicbrainz release not found",
@@ -193,27 +209,25 @@ class MusicBrainzClient:
             raise LookupError("musicbrainz release missing title")
         year_val = year_from(body.get("date") or "")
         artist = _join_artist_credit(body.get("artist-credit") or [])
-        media = body.get("media") or []
-        tracks: list[dict[str, Any]] = []
+        media = _media_of(body)
+        tracks: list[MusicTrackMeta] = []
         for i, medium in enumerate(media):
-            tracks.extend(_extract_tracks(medium, i + 1, album_genre_lists(body)))
-        label_info = body.get("label-info") or []
+            tracks.extend(_extract_tracks(medium, _medium_position(medium) or i + 1, album_genre_lists(body)))
+        label_info = body.get("label-info")
         catalog_number = None
-        if label_info and isinstance(label_info[0], dict):
+        if isinstance(label_info, list) and label_info and isinstance(label_info[0], dict):
             catalog_number = label_info[0].get("catalog-number")
-        fmt = _first_medium_format(media)
-        payload: dict[str, Any] = {
-            "artist": artist,
-            "album": title_val,
-            "tracks": tracks,
-            "catalog_number": catalog_number,
-            "format": fmt,
-            "disc_count": len(media),
-            "track_count": len(tracks),
-            "genre_votes": release_genres(body),
-            **body,
-        }
-        return MetadataResult(title=title_val, year=year_val, kind="music", payload=payload)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind="music",
+            raw=dict(body),
+            external_ids=ExternalIds(musicbrainz_release=first_str(body.get("id"))),
+            poster_url=_cover_art_url(body),
+            provider_ref=first_str(body.get("id")),
+            release=_music_release(body, track_count=len(tracks), disc_count=len(media), catalog_number=catalog_number),
+            music=_music_of(artist, title_val, tracks, release_genres(body)),
+        )
 
     async def search_releases(
         self,
@@ -252,9 +266,49 @@ class MusicBrainzClient:
         return results
 
 
-def _first_medium_format(media: list[Any]) -> Any:
-    """The first medium's `format` (e.g. "CD"), or None without a dict medium."""
-    return media[0].get("format") if media and isinstance(media[0], dict) else None
+def _str_or_none(value: Any) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _int_or_none(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _media_of(release: dict[str, Any]) -> list[dict[str, Any]]:
+    """The release's media: [] unless `media` is a list; non-dict entries skipped."""
+    media = release.get("media")
+    return [m for m in media if isinstance(m, dict)] if isinstance(media, list) else []
+
+
+def _medium_position(medium: dict[str, Any]) -> int | None:
+    """The medium's own 1-based `position`, or None unless it is a positive int."""
+    position = _int_or_none(medium.get("position"))
+    return position if position is not None and position > 0 else None
+
+
+def _first_medium_format(media: Any) -> str | None:
+    """The first medium's `format` (e.g. "CD"), or None without a dict medium or a str format."""
+    if isinstance(media, list) and media and isinstance(media[0], dict):
+        return _str_or_none(media[0].get("format"))
+    return None
+
+
+def _music_release(release: dict[str, Any], *, track_count: Any, disc_count: Any, catalog_number: Any) -> MusicRelease:
+    """The typed release facts of a MusicBrainz release dict. A value of the
+    wrong type (a dict `status`, a string count) becomes None, never an error.
+    Callers pass the raw provider values for `track_count`, `disc_count` and
+    `catalog_number`; each is type-checked here."""
+    group = release.get("release-group")
+    return MusicRelease(
+        release_type=_str_or_none(group.get("primary-type")) if isinstance(group, dict) else None,
+        format=_first_medium_format(release.get("media")),
+        country=_str_or_none(release.get("country")),
+        status=_str_or_none(release.get("status")),
+        track_count=_int_or_none(track_count),
+        disc_count=_int_or_none(disc_count),
+        catalog_number=_str_or_none(catalog_number),
+        barcode=_str_or_none(release.get("barcode")),
+    )
 
 
 def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
@@ -264,10 +318,17 @@ def _release_to_result(rel: dict[str, Any]) -> MetadataResult | None:
         return None
     year = year_from(rel.get("date") or "")
     artist_name = _join_artist_credit(rel.get("artist-credit") or [])
-    media = rel.get("media") or []
-    fmt = _first_medium_format(media)
-    payload: dict[str, Any] = {"artist": artist_name, "album": title, "format": fmt, **rel}
-    return MetadataResult(title=title, year=year, kind="music", payload=payload)
+    return MetadataResult(
+        title=title,
+        year=year,
+        kind="music",
+        raw=dict(rel),
+        external_ids=ExternalIds(musicbrainz_release=first_str(rel.get("id"))),
+        poster_url=_cover_art_url(rel),
+        provider_ref=first_str(rel.get("id")),
+        release=_music_release(rel, track_count=rel.get("track-count"), disc_count=None, catalog_number=None),
+        music=_music_of(artist_name, title, [], []),
+    )
 
 
 # A letter that starts a word: at the start, or after anything but a letter,
@@ -291,9 +352,9 @@ def _title_case(name: str) -> str:
     return _WORD_START.sub(lambda m: m.group(1) + m.group(2).upper(), name)
 
 
-def _ranked_genres(*genre_lists: Any) -> list[dict[str, Any]]:
-    """The genres in MusicBrainz `genres` lists, most votes first, each as
-    {name, votes} (`GenreVote`).
+def _ranked_genres(*genre_lists: Any) -> list[GenreVote]:
+    """The genres in MusicBrainz `genres` lists, most votes first, each with
+    its votes.
 
     Votes for the same genre are added together across the lists, as Picard
     counts them; a genre with no votes left is dropped. Ties go
@@ -304,7 +365,7 @@ def _ranked_genres(*genre_lists: Any) -> list[dict[str, Any]]:
     for genres in genre_lists:
         votes.update(_genre_votes(genres))
     ranked = sorted((name for name, count in votes.items() if count > 0), key=lambda name: (-votes[name], name))
-    return [{"name": _title_case(name), "votes": votes[name]} for name in ranked]
+    return [GenreVote(name=_title_case(name), votes=votes[name]) for name in ranked]
 
 
 def _dict_or_empty(value: Any) -> Mapping[str, Any]:
@@ -316,13 +377,13 @@ def album_genre_lists(release: Mapping[str, Any]) -> tuple[Any, Any]:
     return release.get("genres"), _dict_or_empty(release.get("release-group")).get("genres")
 
 
-def release_genres(release: Mapping[str, Any]) -> list[dict[str, Any]]:
+def release_genres(release: Mapping[str, Any]) -> list[GenreVote]:
     """The genres a MusicBrainz release carries with their votes, most first:
     the release's own and its release group's, counted together."""
     return _ranked_genres(*album_genre_lists(release))
 
 
-def track_genres(track: Mapping[str, Any], album_genres: Sequence[Any]) -> list[dict[str, Any]]:
+def track_genres(track: Mapping[str, Any], album_genres: Sequence[Any]) -> list[GenreVote]:
     """The genres a MusicBrainz track carries with their votes, most first:
     its recording's votes and the album's (`album_genre_lists`) counted
     together, as Picard counts a track's genres."""
@@ -354,7 +415,7 @@ def _join_artist_credit(credit: list[dict[str, Any]]) -> str:
 
 
 def _pick_medium_for_disc(media: list[dict[str, Any]], disc_id: str) -> tuple[dict[str, Any] | None, int]:
-    """Return (medium, 1-based disc_number) for the medium whose discs[].id matches
+    """Return (medium, 1-based media index) for the medium whose discs[].id matches
     disc_id; fall back to (media[0], 1). (None, 1) when media is empty."""
     for i, medium in enumerate(media):
         for disc in medium.get("discs") or []:
@@ -437,28 +498,40 @@ def _pick_medium_for_toc(media: list[dict[str, Any]], toc: str | None) -> tuple[
     return None, 1
 
 
+def _music_of(artist: str, album: Any, tracks: list[MusicTrackMeta], genres: list[GenreVote]) -> MusicMeta:
+    """The typed music section; an empty artist credit is no artist, and a
+    non-string album is dropped rather than failing validation."""
+    return MusicMeta(
+        artist=artist or None,
+        album=album if isinstance(album, str) else None,
+        tracks=tracks,
+        genres=genres,
+    )
+
+
 def _extract_tracks(
     medium: dict[str, Any] | None, disc_number: int, album_genres: Sequence[Any] = ()
-) -> list[dict[str, Any]]:
-    """Build `metadata_json["tracks"]` entries for one medium (disc). Each entry
-    is {title, position?, length_ms, disc_number, genres}: `length` from MB is
-    already ms, and `genres` count the recording's votes with `album_genres`."""
+) -> list[MusicTrackMeta]:
+    """One medium's (disc's) tracks. `length` from MB is already ms, and each
+    track's `genres` count its recording's votes with `album_genres`."""
     if medium is None:
         return []
-    out: list[dict[str, Any]] = []
+    out: list[MusicTrackMeta] = []
     for raw in medium.get("tracks") or []:
         title = raw.get("title")
         if not isinstance(title, str):
             continue
-        entry: dict[str, Any] = {"title": title}
         position = raw.get("position")
-        if isinstance(position, str) and position.isdigit():
-            entry["position"] = int(position)
-        elif isinstance(position, int):
-            entry["position"] = position
-        length = raw.get("length")
-        entry["length_ms"] = length if isinstance(length, int) else None
-        entry["disc_number"] = disc_number
-        entry["genres"] = track_genres(raw, album_genres)
-        out.append(entry)
+        # isdecimal, not isdigit: "²" is a digit int() rejects.
+        if isinstance(position, str) and position.isdecimal():
+            position = int(position)
+        out.append(
+            MusicTrackMeta(
+                title=title,
+                position=_int_or_none(position),
+                length_ms=_int_or_none(raw.get("length")),
+                disc_number=disc_number,
+                genres=track_genres(raw, album_genres),
+            )
+        )
     return out

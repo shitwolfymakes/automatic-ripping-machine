@@ -48,6 +48,7 @@ from arm_common import (
 from arm_common.enums import TrackKind
 from tests._fakes import FakeSession
 from tests._logs import LineCapture, log_commits
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 from tests._staged_sources import staged_by_default
 
 
@@ -2328,6 +2329,37 @@ async def test_a_stale_hard_fail_logs_its_failure_then_the_session(job_log: Line
     assert failed["msg"] == "track 1/1 transcode failed: exceeded retry limit after stale claim (attempts=3)"
     (session_done,) = job_log.lines(event="session.completed")
     assert session_done["msg"] == "transcode failed: 0/1"
+
+
+async def test_a_task_failed_before_spawn_runs_both_settle_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from arm_backend import transcode_apply, transcode_dispatcher
+
+    calls = record_settle_hooks(monkeypatch, transcode_apply, transcode_dispatcher)
+    db = _with_job_and_track(_app_with_one_task(TranscodeTaskStatus.QUEUED))
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+
+    await disp._fail_queued_task(db, db.rows["transcode_tasks"][0], "no GPU can encode av1")
+
+    assert_both_hooks_ran(calls, "sap_x")
+
+
+async def test_a_stale_hard_fail_runs_both_settle_hooks(monkeypatch: pytest.MonkeyPatch) -> None:
+    from arm_backend import transcode_apply, transcode_sweeps
+
+    calls = record_settle_hooks(monkeypatch, transcode_apply, transcode_sweeps)
+    db = _with_job_and_track(
+        _app_with_one_task(
+            TranscodeTaskStatus.IN_PROGRESS,
+            claimed_by="dead-host",
+            claim_heartbeat_at=datetime.now(UTC) - timedelta(seconds=200),
+            attempts=3,
+        )
+    )
+    disp = TranscodeDispatcher(_settings(ARM_TRANSCODE_MAX_ATTEMPTS=3), _db_factory(db), MagicMock(), WSHub())
+
+    assert await disp.sweeps.sweep_stale_claims(db) == 1
+
+    assert_both_hooks_ran(calls, "sap_x")
 
 
 async def test_a_stale_reset_logs_no_failure(job_log: LineCapture) -> None:

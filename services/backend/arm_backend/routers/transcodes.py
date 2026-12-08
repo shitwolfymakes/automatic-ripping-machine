@@ -28,18 +28,18 @@ from sqlmodel import col, select
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.gpu_claim import release_gpu_for_task
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.task_cancel import delete_task_row
 from arm_backend.transcode_apply import (
     aggregate_session_application,
     emit_session_outcome,
     log_session_settled,
-    reopen_session_application,
+    requeue_failed_task,
 )
 from arm_backend.transcode_queue import count_queued_encode_tasks, live_slots, pool_limits
 from arm_backend.db import get_session
 from arm_backend.log_reader import LOG_DIR, LogReadTimeout, effective_cap, file_log_slice, read_file_log, zip_entries
 from arm_backend.transcode_container_spec import task_container_name
-from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import Gpu, SessionApplication, Track, TranscodePool, TranscodeTaskStatus, User
 from arm_common.enums import transcode_task_blocks_job_delete
 from arm_common.encoders import gpu_is_usable
@@ -242,6 +242,7 @@ async def stop_transcode(
     await db.refresh(row)
     if application is not None and outcome is not None:
         await log_session_settled(db, application, outcome)
+        await remove_raw_when_session_settled(db, application, outcome)
     dispatcher.stop_in_background(row.id)
     view = TranscodeTaskView.model_validate(row)
     view.job_id = job_id
@@ -265,31 +266,7 @@ async def retry_transcode(
     if track is not None and track.excluded:
         # Disabling a track cancels its work; a retry would queue a task (and a stage) nothing may run.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_DISABLED_TRACK_DETAIL)
-    row.status = TranscodeTaskStatus.QUEUED
-    row.progress_pct = 0
-    row.last_error = None
-    row.claimed_by = None
-    row.claim_heartbeat_at = None
-    row.started_at = None  # set again at the next claim; the UI's "Took" reads it
-    # attempts intentionally preserved (audit trail); the dispatcher's QUEUED
-    # spawn loop picks the task up on its next tick — no dispatcher change here.
-    # The application was settled when this task failed or stopped; reopen it so the job
-    # reads as transcoding again, not "done" while the retry runs.
-    application = (
-        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == row.session_application_id))
-    ).scalar_one_or_none()
-    if application is not None:
-        reopen_session_application(application)
-    hub = getattr(request.app.state, "ws_hub", None)
-    if hub is not None:
-        await hub.emit(
-            topic=TRANSCODE_EVENTS_TOPIC,
-            event_type="task.retried",
-            payload={"task_id": row.id, "session_application_id": row.session_application_id},
-            job_id=application.job_id if application is not None else None,
-            track_id=row.source_track_id,
-            session=db,
-        )
+    await requeue_failed_task(db, getattr(request.app.state, "ws_hub", None), row)
     await db.commit()
     await db.refresh(row)
     return row

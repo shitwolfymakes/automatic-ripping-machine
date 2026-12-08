@@ -4,7 +4,7 @@ from arm_backend.identity.apply import apply_identity_result, suggest_identity, 
 from arm_backend.metadata.base import MetadataResult
 from arm_common import Job
 from arm_common.enums import DiscType, JobStatus, MediaType
-from arm_common.schemas import TocCandidate
+from arm_common.schemas import ExternalIds, MusicMeta, MusicTrackMeta, TocCandidate
 from arm_common.schemas.job_metadata import flag_is_set, identity_suggestion_of
 
 _NOW = datetime(2026, 10, 15, 10, tzinfo=timezone.utc)
@@ -21,8 +21,11 @@ def _iron_man() -> MetadataResult:
         title="Iron Man",
         year=2008,
         kind="movie",
-        payload={"id": 1726, "poster_path": "/abc.jpg", "overview": "Tony."},
+        raw={"id": 1726, "poster_path": "/abc.jpg", "overview": "Tony."},
         provider="tmdb",
+        poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
+        external_ids=ExternalIds(tmdb="1726", tmdb_kind="movie"),
+        overview="Tony.",
     )
 
 
@@ -38,7 +41,7 @@ def test_apply_identity_result_sets_the_job_fields_and_identity_section() -> Non
 
 def test_apply_identity_result_music_disc_number() -> None:
     job = _job()
-    result = MetadataResult(title="Album", year=1999, kind="music", payload={"disc": 2}, provider="musicbrainz")
+    result = MetadataResult(title="Album", year=1999, kind="music", provider="musicbrainz", disc_number=2)
     apply_identity_result(job, result, now=_NOW)
     assert job.disc_number == 2
     job2 = _job()
@@ -46,8 +49,8 @@ def test_apply_identity_result_music_disc_number() -> None:
     apply_identity_result(job2, result, now=_NOW)
     assert job2.disc_number == 1  # an existing disc number is kept
     job3 = _job()
-    apply_identity_result(job3, MetadataResult(title="A", year=None, kind="music", payload={"disc": True}), now=_NOW)
-    assert job3.disc_number is None  # a bool is not a disc number
+    apply_identity_result(job3, MetadataResult(title="A", year=None, kind="music"), now=_NOW)
+    assert job3.disc_number is None  # a result without a disc number leaves it unset
 
 
 def test_suggest_identity_stores_the_hit_and_flags_unidentified() -> None:
@@ -64,12 +67,64 @@ def test_suggest_identity_stores_the_hit_and_flags_unidentified() -> None:
 
 
 def test_suggestion_round_trips_to_a_result() -> None:
-    result = MetadataResult(title="Lost", year=2004, kind="tv", payload={"id": 123, "name": "Lost"}, provider="tvmaze")
+    ids = ExternalIds(tvmaze="123", imdb="tt0411008", tvdb="73739")
+    result = MetadataResult(
+        title="Lost", year=2004, kind="tv", raw={"id": 123, "name": "Lost"}, provider="tvmaze", external_ids=ids
+    )
     s = identity_suggestion_of(suggest_identity(None, result, now=_NOW))
     assert s is not None
     back = suggestion_to_result(s)
     assert (back.title, back.year, back.kind, back.provider) == ("Lost", 2004, "tv", "tvmaze")
-    assert back.payload == {"id": 123, "name": "Lost"}
+    assert back.raw == {"id": 123, "name": "Lost"}
+    assert back.external_ids == ids
+
+
+def test_suggestion_round_trip_keeps_poster_url() -> None:
+    s = identity_suggestion_of(suggest_identity(None, _iron_man(), now=_NOW))
+    assert s is not None
+    assert suggestion_to_result(s).poster_url == "https://image.tmdb.org/t/p/w500/abc.jpg"
+
+
+def test_a_result_without_a_poster_url_applies_none_whatever_its_payload_holds() -> None:
+    job = _job()
+    job.poster_url = "https://old/x.jpg"
+    result = MetadataResult(title="X", year=None, kind="movie", raw={"poster_path": "/abc.jpg"}, provider="tmdb")
+    apply_identity_result(job, result, now=_NOW)
+    assert job.poster_url is None
+
+
+def test_suggestion_round_trip_keeps_overview() -> None:
+    result = MetadataResult(title="X", year=None, kind="tv", raw={}, provider="tvmaze", overview="About.")
+    s = identity_suggestion_of(suggest_identity(None, result, now=_NOW))
+    assert s is not None and s.overview == "About."
+    assert suggestion_to_result(s).overview == "About."
+
+
+def test_suggestion_carries_music_and_disc_number_both_ways() -> None:
+    music = MusicMeta(artist="A", album="B", tracks=[MusicTrackMeta(title="T", position=1, disc_number=2)])
+    result = MetadataResult(title="B", year=1999, kind="music", provider="musicbrainz", music=music, disc_number=2)
+    md = suggest_identity({}, result, now=_NOW)
+    s = identity_suggestion_of(md)
+    assert s is not None and s.music == music and s.disc_number == 2
+    back = suggestion_to_result(s)
+    assert back.music == music and back.disc_number == 2
+
+
+def test_suggestion_saved_before_typed_music_restores_without_music_or_disc_number() -> None:
+    held = {
+        "provider": "musicbrainz",
+        "title": "B",
+        "kind": "music",
+        "payload": {"artist": "A", "disc": 2},
+        "suggested_at": _NOW.isoformat(),
+    }
+    s = identity_suggestion_of({"identity_suggestion": held})
+    assert s is not None
+    back = suggestion_to_result(s)
+    assert back.music is None and back.disc_number is None
+    job = _job()
+    apply_identity_result(job, back, now=_NOW)
+    assert job.disc_number is None and "music" not in job.metadata_json
 
 
 def test_suggestion_carries_toc_candidates_both_ways() -> None:

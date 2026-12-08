@@ -18,7 +18,7 @@ from arm_backend.metadata.dispatcher import MetadataDispatcher
 from tests._services import make_dispatcher
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_common import Config, DiscType
-from arm_common.schemas import ScanResult
+from arm_common.schemas import ExternalIds, ScanResult
 
 _ARM = "https://1337server.pythonanywhere.com/api/v1/"
 
@@ -234,7 +234,7 @@ async def test_title_search_skips_a_source_without_search_title() -> None:
 
 async def test_imdb_lookup_skips_a_source_without_lookup_imdb() -> None:
     calls: list[str] = []
-    hit = MetadataResult(title="Heat", year=1995, kind="movie", payload={"tmdb_id": "949"})
+    hit = MetadataResult(title="Heat", year=1995, kind="movie", external_ids=ExternalIds(tmdb="949"))
     sources = {
         "tmdb": _Source("tmdb", {"movie", "tv"}),
         "omdb": _Source("omdb", {"movie", "tv"}, lookup_imdb=_returning(hit, calls, "omdb")),
@@ -249,12 +249,14 @@ async def test_imdb_lookup_skips_a_source_without_lookup_imdb() -> None:
 async def test_fill_external_ids_without_a_tmdb_imdb_lookup_keeps_the_hit() -> None:
     """A configured tmdb source that cannot resolve an IMDb id leaves an
     OMDb hit's ids as they are."""
-    hit = MetadataResult(title="Heat", year=1995, kind="movie", provider="omdb", payload={"imdb_id": "tt0113277"})
+    hit = MetadataResult(
+        title="Heat", year=1995, kind="movie", provider="omdb", external_ids=ExternalIds(imdb="tt0113277")
+    )
     async with httpx.AsyncClient() as http:
         dispatcher = make_dispatcher(http, sources={"tmdb": _Source("tmdb", {"movie", "tv"})})
         result = await dispatcher.fill_external_ids(hit, _config())
     assert result is hit
-    assert result.payload == {"imdb_id": "tt0113277"}
+    assert result.external_ids == ExternalIds(imdb="tt0113277")
 
 
 async def test_fingerprint_lookup_outside_identify_starts_its_own_attempt_log() -> None:

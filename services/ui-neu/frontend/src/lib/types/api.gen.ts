@@ -2508,8 +2508,9 @@ export type IdentityClaims = {
  * IdentityFacts
  *
  * What a person uses to tell titles apart: run, plot, rating, people.
- * Filled from a provider payload by `arm_backend.metadata.facts`; shown in
- * the match picker and snapshotted on the job when a match is used.
+ * Each provider client fills it from its own payload (shared parsers live in
+ * `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
+ * the job when a match is used.
  */
 export type IdentityFacts = {
     /**
@@ -2585,6 +2586,11 @@ export type IdentitySuggestion = {
      * Overview
      */
     overview?: string | null;
+    music?: MusicMeta | null;
+    /**
+     * Disc Number
+     */
+    disc_number?: number | null;
     /**
      * Payload
      */
@@ -6662,8 +6668,9 @@ export type TranscodePresetView = {
  * aggregating ALL of a job's `SessionApplication` rows. `state` is the
  * job-level rollup (see `_summarize_transcode_progress`): `transcoding`
  * while any session is in-flight, `done`/`done_partial`/`failed` once all
- * are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
- * is `ripped`/awaiting action). Live per-task percent flows on the
+ * are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session is in the
+ * rollup: none was applied, or the only ones are parked with no tasks or cancelled with
+ * no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
  * that `transcode_task_blocks_job_delete` (in progress, or queued and

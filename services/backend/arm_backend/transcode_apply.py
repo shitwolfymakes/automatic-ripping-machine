@@ -41,7 +41,6 @@ from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
-from arm_backend.session_raw_cleanup import remove_raw_after_sessions
 from arm_common import (
     Gpu,
     Job,
@@ -88,15 +87,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -104,9 +103,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -152,14 +151,14 @@ def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) ->
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
     # The release's artist: the stored listing has no per-track artist.
-    artist = _str_or_none(music_meta.get("artist") or metadata.get("artist"))
+    artist = _str_or_none(music_meta.get("artist"))
     return MusicTags(
         artist=artist,
         album_artist=artist,
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
         genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
@@ -175,8 +174,9 @@ UNKNOWN_ALBUM = "Unknown Album"
 
 
 def _music_field(metadata: dict[str, object], key: str) -> str:
-    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
-    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+    """The job's music `artist` or `album` from the typed `music` section,
+    sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or ""))
 
 
 def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
@@ -187,7 +187,7 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
     tokens = {
         "artist": _music_field(metadata, "artist"),
         "album": _music_field(metadata, "album"),
-        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
         defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
@@ -257,14 +257,10 @@ def _build_track_ctx(
         "year": str(eff_year) if eff_year is not None else "",
         "show": sanitize_path_component(job.title or ""),
         # Per-track season (set by a disc map or episode match) wins over the
-        # job-level season; the metadata.get() fallback remains for rows without a per-track season.
-        # Ints are zero-padded to match the S{NN}D{NN} convention (docs/developers/architecture/02 § TV).
-        "season": sanitize_path_component(
-            f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
-        ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        # job-level season. Ints are zero-padded to match the S{NN}D{NN}
+        # convention (docs/developers/architecture/02 § TV).
+        "season": f"{eff_season:02d}" if eff_season is not None else "",
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
         "edition": sanitize_path_component(track.edition or ""),
@@ -732,6 +728,35 @@ def reopen_session_application(application: SessionApplication) -> bool:
     return True
 
 
+async def requeue_failed_task(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
+    """Put a FAILED or stopped (CANCELLED) task back in the queue for the dispatcher's next tick, reopen its
+    settled session application and announce `task.retried` on `hub` (when given). The caller commits.
+
+    Attempts are kept (an audit trail); the run state the next claim sets again is cleared."""
+    task.status = TranscodeTaskStatus.QUEUED
+    task.progress_pct = 0
+    task.last_error = None
+    task.claimed_by = None
+    task.claim_heartbeat_at = None
+    task.started_at = None  # set again at the next claim; the UI's "Took" reads it
+    # The application was settled when this task failed; reopen it so the job reads as transcoding again,
+    # not "done" while the retry runs.
+    application = (
+        await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
+    ).scalar_one_or_none()
+    if application is not None:
+        reopen_session_application(application)
+    if hub is not None:
+        await hub.emit(
+            topic=TRANSCODE_EVENTS_TOPIC,
+            event_type="task.retried",
+            payload={"task_id": task.id, "session_application_id": task.session_application_id},
+            job_id=application.job_id if application is not None else None,
+            track_id=task.source_track_id,
+            session=db,
+        )
+
+
 async def aggregate_session_application(
     db: AsyncSession,
     application: SessionApplication,
@@ -834,7 +859,7 @@ async def settle_session_application(
 ) -> AggregateOutcome:
     """Recompute the application's status from its tasks and announce a terminal
     transition. The caller commits, logs its task's own milestone, then passes the
-    outcome to `log_session_settled`."""
+    outcome to `log_session_settled` and `remove_raw_when_session_settled`."""
     outcome = await aggregate_session_application(db, application)
     if outcome.event_type is not None:
         await emit_session_outcome(hub, db, application, outcome.event_type)
@@ -842,12 +867,10 @@ async def settle_session_application(
 
 
 async def log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:
-    """Log `session.completed` for a committed terminal transition, then remove the
-    job's raw folder if its sessions call for it; nothing when the application did
-    not settle. A failure in either is logged, never raised."""
+    """Log `session.completed` for a committed terminal transition; nothing when the
+    application did not settle. A failure in the logging is logged, never raised."""
     if outcome.event_type is not None:
         await log_safely("session.completed", _log_session_settled(db, application, outcome))
-        await remove_raw_after_sessions(db, application.job_id)
 
 
 async def _log_session_settled(db: AsyncSession, application: SessionApplication, outcome: AggregateOutcome) -> None:

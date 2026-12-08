@@ -7,6 +7,8 @@ import type { LiveSample } from '$lib/live/feeds';
 const ripRead = vi.spyOn(jobLive, 'ripTrack');
 const highWaterRead = vi.spyOn(jobLive, 'ripHighWater');
 const noteRip = vi.spyOn(jobLive, 'noteRipPct');
+const jobLiveGet = vi.spyOn(jobLive, 'get');
+const sendsTrackFigures = vi.spyOn(jobLive, 'ripSendsTrackFigures');
 
 const sampleOf = (over: Partial<LiveSample> = {}): LiveSample => ({
 	pct: 42,
@@ -31,6 +33,8 @@ describe('TrackRipRow', () => {
 		ripRead.mockReset().mockReturnValue(null);
 		highWaterRead.mockReset().mockReturnValue(undefined);
 		noteRip.mockReset();
+		jobLiveGet.mockReset().mockReturnValue({ rip: null, transcode: null });
+		sendsTrackFigures.mockReset().mockReturnValue(false);
 	});
 	afterEach(cleanup);
 
@@ -120,6 +124,32 @@ describe('TrackRipRow', () => {
 		renderRow(true, 3);
 		expect(screen.queryByText('80%')).toBeNull();
 		expect(noteRip).not.toHaveBeenCalled();
+	});
+
+	it('draws the job-level sample naming the track when it has no per-track sample, and notes no high-water', () => {
+		jobLiveGet.mockReturnValue({ rip: sampleOf({ pct: 30, attempts: undefined }), transcode: null });
+		renderRow(false, 1);
+		expect(screen.getByText('30%')).toBeTruthy();
+		expect(noteRip).not.toHaveBeenCalled();
+	});
+
+	it('keeps waiting on a stale per-track sample even when the job-level report names the track', () => {
+		ripRead.mockReturnValue(sampleOf({ pct: 80, attempts: 1 }));
+		sendsTrackFigures.mockReturnValue(true);
+		jobLiveGet.mockReturnValue({ rip: sampleOf({ pct: 30, attempts: undefined }), transcode: null });
+		renderRow(true, 2);
+		expect(screen.getByText('Waiting for MakeMKV')).toBeTruthy();
+		expect(screen.queryByText('30%')).toBeNull();
+	});
+
+	// #833: a MakeMKV title rip names each new title with the disc-wide fraction before its first track_pct.
+	it('waits on a new title of a rip that sends per-track figures, not drawing the disc-wide percent', () => {
+		sendsTrackFigures.mockReturnValue(true);
+		jobLiveGet.mockReturnValue({ rip: sampleOf({ pct: 62, attempts: undefined }), transcode: null });
+		renderRow(true, 1);
+		expect(sendsTrackFigures).toHaveBeenCalledWith('job_1');
+		expect(screen.getByText('Waiting for MakeMKV')).toBeTruthy();
+		expect(screen.queryByText('62%')).toBeNull();
 	});
 
 	it('records nothing for a current sample that has no percent yet', () => {

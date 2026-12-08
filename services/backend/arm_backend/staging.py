@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import Settings, staging_root
+from arm_backend.transcode_apply import requeue_failed_task
 from arm_common import StageStatus, Track, TrackKind, TrackStage, TranscodeTask, TranscodeTaskStatus
 from arm_common.models._columns import enum_value_str
 
@@ -22,6 +23,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger("arm_backend.staging")
 
 STAGING_EVENTS_TOPIC = "staging.events"
+
+# How an encode task failed because its source's stage failed starts; a stage retry requeues those tasks.
+STAGE_FAILED_TASK_ERROR = "staging the source failed"
+
+
+def stage_failed_task_error(stage: TrackStage) -> str:
+    """The `last_error` of an encode task failed because `stage` failed."""
+    return f"{STAGE_FAILED_TASK_ERROR}: {stage.last_error or 'no reason recorded'}"
 
 
 def dest_path_for(settings: Settings, track: Track) -> Path:
@@ -222,12 +231,32 @@ class StageNotRetryable(Exception):
 
 
 async def retry_failed_stage(db: AsyncSession, hub: WSHub, stage: TrackStage) -> None:
-    """Re-queue a FAILED stage with a fresh attempt budget and announce it. Flushes; does not commit.
+    """Re-queue a FAILED stage with a fresh attempt budget, requeue the encode tasks its failure failed, and
+    announce it. Flushes; does not commit.
 
     Raises `StageNotRetryable` for any other status."""
     if stage.status != StageStatus.FAILED:
         raise StageNotRetryable(enum_value_str(stage.status))
     stage.status = StageStatus.PENDING
     stage.attempts = 0
+    for task in await _tasks_failed_by_stage(db, stage.track_id):
+        await requeue_failed_task(db, hub, task)
     await db.flush()
     await emit_stage_event(hub, db, "stage.retried", stage)
+
+
+async def _tasks_failed_by_stage(db: AsyncSession, track_id: str) -> list[TranscodeTask]:
+    """The track's FAILED tasks whose error says its stage failed (only an encode task is failed so)."""
+    failed = (
+        (
+            await db.execute(
+                select(TranscodeTask).where(
+                    col(TranscodeTask.source_track_id) == track_id,
+                    col(TranscodeTask.status) == TranscodeTaskStatus.FAILED,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [t for t in failed if (t.last_error or "").startswith(f"{STAGE_FAILED_TASK_ERROR}:")]

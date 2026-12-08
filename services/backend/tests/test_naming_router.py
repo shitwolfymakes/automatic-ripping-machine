@@ -413,7 +413,7 @@ def test_naming_preview_split_and_job_fields(signing_key: bytes) -> None:
             status=JobStatus.IDENTIFIED,
             title="Battlestar",
             year=2004,
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]
@@ -799,7 +799,7 @@ def test_job_naming_preview_refuses_a_bonus_title_tidied_into_a_parent_segment(s
             disc_type=DiscType.BLURAY,
             status=JobStatus.IDENTIFIED,
             title="Show",
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]

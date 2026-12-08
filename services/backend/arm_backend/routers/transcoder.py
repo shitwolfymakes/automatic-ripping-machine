@@ -32,7 +32,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import log_reader, transcode_task_events
+from arm_backend import transcode_task_events
 from arm_backend.auth import require_service_token
 from arm_backend.db import get_session
 from arm_backend.gpu_claim import release_gpu_for_task
@@ -45,6 +45,7 @@ from arm_backend.config import Settings, staging_root
 from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageTooLarge, ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
 from arm_backend.task_cancel import cancel_requested
 from arm_backend.music_tag_settings import (
@@ -53,6 +54,7 @@ from arm_backend.music_tag_settings import (
     session_genre_choice,
     session_music_tags,
 )
+from arm_backend.transcode_container_output import task_log_path
 from arm_backend.transcode_log_ingest import IngestCursor, LogIngestError, append_lines, validate_lines
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
@@ -394,8 +396,7 @@ async def ship_logs(
         skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
         new_lines = batch.lines[skip:]
         if new_lines:
-            path = log_reader.LOG_DIR / f"arm-transcode-{suffix}.log"
-            await asyncio.to_thread(append_lines, path, new_lines)
+            await asyncio.to_thread(append_lines, task_log_path(task_id), new_lines)
         cursor.advance(task_id, batch.instance, accepted_through)
     return TranscodeLogAck(accepted_through=accepted_through)
 
@@ -452,6 +453,7 @@ async def complete(
         "transcode.completed", transcode_task_events.announce_completed(db, task, req.output_path, req.size_bytes)
     )
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task
 
 
@@ -508,4 +510,5 @@ async def fail(
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task

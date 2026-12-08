@@ -7,7 +7,11 @@ import pytest
 os.environ.setdefault("DATABASE_URL", "postgresql://x:x@localhost/x")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "tok-service")
 
-from arm_backend.metadata.facts import facts_for, omdb_facts, tmdb_facts, tvdb_facts, tvmaze_facts  # noqa: E402
+from arm_backend.metadata.facts import text  # noqa: E402
+from arm_backend.metadata.omdb import omdb_facts  # noqa: E402
+from arm_backend.metadata.tmdb import tmdb_facts  # noqa: E402
+from arm_backend.metadata.tvdb import tvdb_facts  # noqa: E402
+from arm_backend.metadata.tvmaze import tvmaze_facts  # noqa: E402
 from arm_common.schemas.job_metadata import IdentityFacts  # noqa: E402
 
 TMDB_TV = {
@@ -181,11 +185,12 @@ def test_tvdb_search_entry_overview_fallback() -> None:
     assert tvdb_facts({"overview": "Plot."}).overview == "Plot."
 
 
-def test_facts_for_dispatches_and_ignores_unknown_providers() -> None:
-    assert facts_for("tmdb", "tv", TMDB_TV) == tmdb_facts(TMDB_TV, "tv")
-    assert facts_for("tvmaze", "tv", {"genres": ["A"]}) == IdentityFacts(genres=["A"])
-    assert facts_for("musicbrainz", "music", {}) is None
-    assert facts_for(None, "movie", {}) is None
+def test_text_strips_tags_in_linear_time_on_a_run_of_open_brackets() -> None:
+    assert text("<" * 200_000 + "plain <b>bold</b> text") == "<" * 200_000 + "plain bold text"
+
+
+def test_text_strips_tags_in_linear_time_on_open_brackets_with_no_close() -> None:
+    assert text("<" * 200_000) == "<" * 200_000
 
 
 def test_malformed_shapes_do_not_crash() -> None:
@@ -199,8 +204,8 @@ def test_malformed_shapes_do_not_crash() -> None:
         "translations": None,
         "status": None,
     }
-    for provider in ("tmdb", "omdb", "tvmaze", "tvdb"):
-        assert isinstance(facts_for(provider, "tv", weird), IdentityFacts)
+    for facts in (tmdb_facts(weird, "tv"), omdb_facts(weird, "tv"), tvmaze_facts(weird), tvdb_facts(weird)):
+        assert isinstance(facts, IdentityFacts)
 
 
 @pytest.mark.parametrize("raw", ["inf", "-inf", "nan"])

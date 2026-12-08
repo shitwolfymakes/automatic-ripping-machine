@@ -18,6 +18,7 @@ import pytest
 from arm_backend.config import settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.log_reader import LogReadTimeout
 from arm_backend.routers import transcodes as tx_router
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.transcode_queue import live_slots
@@ -708,6 +709,41 @@ def test_log_respects_limit_cap(signing_key: bytes, tmp_path: Path, monkeypatch:
     assert r.status_code == 200, r.text
     # only the first 2 lines are streamed
     assert r.text.count("\n") == 2
+
+
+def test_log_gives_the_connection_back_before_the_read(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The read can be slow on a network share; the request must not hold its pooled connection through it."""
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_ord000000001", status=TranscodeTaskStatus.DONE)]
+
+    async def _read(_path: Path, _cap: int) -> bytes:
+        db.call_log.append("read")
+        return b"line\n"
+
+    monkeypatch.setattr(tx_router, "read_file_log", _read)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/txt_ord000000001/log", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    reads = db.call_log.index("read")
+    last_query = max(i for i, call in enumerate(db.call_log[:reads]) if call == "execute")
+    assert "commit" in db.call_log[last_query:reads]
+
+
+def test_log_answers_503_when_the_read_does_not_finish(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _stuck(_path: Path, _cap: int) -> bytes:
+        raise LogReadTimeout("log storage did not answer within 10 s")
+
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [_task("txt_slow00000001", status=TranscodeTaskStatus.DONE)]
+    monkeypatch.setattr(tx_router, "read_file_log", _stuck)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.get("/api/transcodes/txt_slow00000001/log", headers=_auth(token))
+
+    assert r.status_code == 503
+    assert r.json()["detail"] == "log storage did not answer within 10 s"
 
 
 def test_log_zip_returns_zip(signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -16,7 +16,8 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from arm_backend.db import get_session  # noqa: E402
 from arm_backend.jwt_utils import issue_access_token  # noqa: E402
-from arm_backend.metadata.base import MetadataResult  # noqa: E402
+from arm_backend.metadata.base import MetadataResult, MusicRelease  # noqa: E402
+from arm_backend.metadata.musicbrainz import _music_release  # noqa: E402
 from arm_backend.routers import metadata as metadata_router  # noqa: E402
 from arm_common import Config, User  # noqa: E402
 from arm_common.models.user import GUEST_ROLE  # noqa: E402
@@ -85,6 +86,60 @@ def test_tvmaze_details_return_full_facts() -> None:
     assert cand["external_ids"]["tvmaze"] == "1" and cand["external_ids"]["imdb"] == "tt0071003"
     assert cand["facts"]["cast"] == ["Darren McGavin"] and cand["facts"]["episode_count"] == 2
     assert cand["facts"]["overview"] == "A reporter."
+
+
+@respx.mock
+def test_details_route_returns_the_client_facts_for_every_facts_provider() -> None:
+    """The candidate's facts are the client's own, byte for byte what the UI posts back."""
+    respx.get("https://api.themoviedb.org/3/tv/5").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "id": 5,
+                "name": "Kolchak",
+                "overview": "A reporter.",
+                "genres": [{"name": "Mystery"}],
+                "aggregate_credits": {"cast": [{"name": "A", "order": 0}, {"name": "B", "order": 1}]},
+            },
+        )
+    )
+    respx.get("https://www.omdbapi.com/").mock(
+        return_value=httpx.Response(
+            200,
+            json={"Response": "True", "Title": "T", "Year": "1974-1975", "Plot": "P.", "Genre": "Drama, Horror"},
+        )
+    )
+    respx.post("https://api4.thetvdb.com/v4/login").mock(
+        return_value=httpx.Response(200, json={"status": "success", "data": {"token": "t"}})
+    )
+    respx.get("https://api4.thetvdb.com/v4/series/9/extended").mock(
+        return_value=httpx.Response(
+            200,
+            json={
+                "data": {
+                    "id": 9,
+                    "name": "S",
+                    "genres": [{"name": "Horror"}],
+                    "characters": [{"personName": "A", "peopleType": "Actor", "sort": 0}],
+                }
+            },
+        )
+    )
+    respx.get("https://api.tvmaze.com/shows/1").mock(return_value=httpx.Response(200, json=_TVMAZE_SHOW))
+    client, auth, _ = _client(tmdb_api_key="k", omdb_api_key="k", tvdb_api_key="k")
+    expected = {
+        ("tmdb", "5"): {"overview": "A reporter.", "genres": ["Mystery"], "cast": ["A", "B"]},
+        ("omdb", "tt0071003"): {"end_year": 1975, "overview": "P.", "genres": ["Drama", "Horror"]},
+        ("tvdb", "9"): {"genres": ["Horror"], "cast": ["A"]},
+        ("tvmaze", "1"): {"end_year": 1975, "overview": "A reporter.", "rating": 8.0, "episode_count": 2},
+    }
+    with client:
+        for (provider, ident), want in expected.items():
+            params = {"provider": provider, "type": "tv", "id": ident}
+            r = client.get("/api/metadata/details", params=params, headers=auth)
+            assert r.status_code == 200, provider
+            [cand] = r.json()["candidates"]
+            assert {k: cand["facts"][k] for k in want} == want, provider
 
 
 @respx.mock
@@ -186,31 +241,23 @@ def test_details_requires_auth() -> None:
 
 
 @respx.mock
-def test_tvdb_details_with_object_status_is_200_and_status_none() -> None:
-    """TVDB's extended `status` is an object ({"name": "Ended"}); it must
-    neither 500 the candidate nor leak into the music-only status field."""
+def test_tvdb_details_candidate_with_object_status_is_200() -> None:
     respx.post("https://api4.thetvdb.com/v4/login").mock(
         return_value=httpx.Response(200, json={"data": {"token": "t"}})
     )
-    respx.get("https://api4.thetvdb.com/v4/series/77170/extended").mock(
+    respx.get("https://api4.thetvdb.com/v4/series/9/extended").mock(
         return_value=httpx.Response(
             200,
-            json={
-                "data": {
-                    "id": 77170,
-                    "name": "Kolchak: The Night Stalker",
-                    "year": "1974",
-                    "status": {"id": 2, "name": "Ended", "recordType": "series", "keepUpdated": False},
-                }
-            },
+            json={"data": {"id": 9, "name": "Show", "year": "2001", "status": {"id": 1, "name": "Ended"}}},
         )
     )
     client, auth, _ = _client(tvdb_api_key="k")
     with client:
-        r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "77170"}, headers=auth)
+        r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "9"}, headers=auth)
     assert r.status_code == 200, r.text
     [cand] = r.json()["candidates"]
-    assert cand["status"] is None and cand["format"] is None and cand["country"] is None
+    assert cand["provider_id"] == "9"
+    assert (cand["status"], cand["format"], cand["country"], cand["release_type"], cand["track_count"]) == (None,) * 5
 
 
 def test_to_candidate_video_leaves_release_fields_none() -> None:
@@ -218,7 +265,7 @@ def test_to_candidate_video_leaves_release_fields_none() -> None:
         title="Heat",
         year=1995,
         kind="movie",
-        payload={"id": 949, "status": "Released", "format": "x", "country": "US", "track_count": 3},
+        raw={"id": 949, "status": "Released", "format": "x", "country": "US", "track_count": 3},
         provider="tmdb",
     )
     cand = metadata_router._to_candidate(result)
@@ -230,14 +277,7 @@ def test_to_candidate_music_keeps_release_fields() -> None:
         title="Wish You Were Here",
         year=1975,
         kind="music",
-        payload={
-            "id": "mb-2",
-            "release-group": {"primary-type": "Album"},
-            "format": "CD",
-            "country": "GB",
-            "status": "Official",
-            "track-count": 5,
-        },
+        release=MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=5),
         provider="musicbrainz",
     )
     cand = metadata_router._to_candidate(result)
@@ -251,8 +291,9 @@ def test_to_candidate_music_keeps_release_fields() -> None:
 
 
 def test_to_candidate_music_without_release_group_or_count() -> None:
-    result = MetadataResult(
-        title="X", year=None, kind="music", payload={"id": "mb-3", "release-group": "junk", "track_count": "5"}
+    release = _music_release(
+        {"id": "mb-3", "release-group": "junk"}, track_count="5", disc_count=None, catalog_number=None
     )
+    result = MetadataResult(title="X", year=None, kind="music", release=release)
     cand = metadata_router._to_candidate(result)
     assert cand.release_type is None and cand.track_count is None

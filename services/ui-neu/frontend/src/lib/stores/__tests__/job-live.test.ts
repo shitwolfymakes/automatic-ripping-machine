@@ -310,6 +310,19 @@ describe('JobLiveStore', () => {
 			off();
 		});
 
+		it('remembers per job, until its rip feed is released, that a frame carried track_pct', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', { track_id: 't1', progress_pct: 30 });
+			expect(store.ripSendsTrackFigures('j1')).toBe(false);
+			tick('ripper.progress.j1', msg('t1', 40));
+			tick('ripper.progress.j1', { track_id: 't2', progress_pct: 62 });
+			expect(store.ripSendsTrackFigures('j1')).toBe(true);
+			expect(store.ripTrack('t2')).toBeNull();
+			off();
+			expect(store.ripSendsTrackFigures('j1')).toBe(false);
+		});
+
 		it('keeps the previous per-track sample for a message without track_pct', () => {
 			const store = new JobLiveStore();
 			const off = store.watch({ id: 'j1', status: 'ripping' });

@@ -90,12 +90,18 @@ def test_track_kinds_for_media_all_types() -> None:
 
 
 def test_build_track_ctx_reads_music_title_and_preset() -> None:
-    job = _job({"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"})
+    job = _job({"music": {"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"}})
     ctx = _build_track_ctx(job, _track(index=1), _tp())
     assert ctx["track_title"] == "Opening Theme"
     assert ctx["artist"] == "Band"
     assert ctx["transcode_slug"] == "plex-1080p"
     assert ctx["ext"] == "flac"
+
+
+def test_music_track_listing_ignores_a_top_level_tracks_key() -> None:
+    # The top-level listing is not read: the audio track falls back to its number.
+    job = _job({"tracks": [{"title": "Old"}]})
+    assert _build_track_ctx(job, _track(index=1), None)["track_title"] == "Track 01"
 
 
 def test_build_track_ctx_no_preset_blank_slug() -> None:
@@ -113,18 +119,18 @@ def test_build_track_ctx_no_preset_blank_slug() -> None:
 def test_build_track_ctx_untitled_audio_track_falls_back_to_its_number(tracks: list[object]) -> None:
     # A CD may be identified with tracks left untitled: the title is then
     # "Track NN", padded like {track}, so a required {track_title} still renders.
-    assert _build_track_ctx(_job({"tracks": tracks}), _track(index=1), None)["track_title"] == "Track 01"
-    assert _build_track_ctx(_job({"tracks": tracks}), _track(index=12), None)["track_title"] == "Track 12"
+    assert _build_track_ctx(_job({"music": {"tracks": tracks}}), _track(index=1), None)["track_title"] == "Track 01"
+    assert _build_track_ctx(_job({"music": {"tracks": tracks}}), _track(index=12), None)["track_title"] == "Track 12"
 
 
 def test_build_track_ctx_untitled_video_track_stays_blank() -> None:
-    ctx = _build_track_ctx(_job({"tracks": []}), _track(kind=TrackKind.VIDEO_TITLE), None)
+    ctx = _build_track_ctx(_job({"music": {"tracks": []}}), _track(kind=TrackKind.VIDEO_TITLE), None)
     assert (ctx["artist"], ctx["album"], ctx["track_title"]) == ("", "", "")
 
 
 @pytest.mark.parametrize(
     "meta",
-    [{}, {"music": {"artist": "", "album": "   "}}, {"artist": " / ", "album": None}],
+    [{}, {"music": {"artist": "", "album": "   "}}, {"music": {"artist": " / ", "album": None}}],
     ids=["absent", "blank", "sanitised-away"],
 )
 def test_build_track_ctx_blank_music_identity_falls_back_to_defaults(meta: dict) -> None:
@@ -163,7 +169,7 @@ def test_compute_outputs_no_relevant_tracks() -> None:
 
 
 def test_compute_outputs_resolves_path() -> None:
-    job = _job({"tracks": [{"title": "Song One"}]})
+    job = _job({"music": {"tracks": [{"title": "Song One"}]}})
     out = compute_outputs(job, [_track(index=1)], _session(), _tp())
     assert len(out) == 1
     assert out[0].output_path.endswith(".flac")

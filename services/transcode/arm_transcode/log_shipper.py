@@ -350,7 +350,8 @@ def _retry_after(response: httpx.Response) -> float | None:
 
 
 def _fit_line(line: str) -> str | None:
-    """`line` when it fits MAX_LINE_BYTES, else the same JSON object with `msg`/`exc` cut and `fields.truncated`.
+    """`line` when it fits MAX_LINE_BYTES, else the same JSON object marked `fields.truncated`, with the
+    biggest of `fields`, `msg` and `exc` cut first (fields are replaced by the marker).
 
     None when even that can't be made to fit.
     """
@@ -364,14 +365,17 @@ def _fit_line(line: str) -> str | None:
         excess = len(fitted.encode("utf-8")) - MAX_LINE_BYTES
         if excess <= 0:
             return fitted
-        # Every character costs at least one encoded byte, so cutting `excess` characters
-        # from the longer text removes at least `excess` bytes.
         key = max(("msg", "exc"), key=lambda k: len(obj.get(k) or ""))
         text = obj.get(key) or ""
-        if text:
-            obj[key] = text[: max(len(text) - excess, 0)]
-        elif obj["fields"] != {"truncated": True}:
+        # The biggest part (as encoded) goes first, so a short message survives oversized fields.
+        if obj["fields"] != {"truncated": True} and len(json.dumps(obj["fields"], default=str)) >= len(
+            json.dumps(text)
+        ):
             obj["fields"] = {"truncated": True}
+        elif text:
+            # Every character costs at least one encoded byte, so cutting `excess` characters
+            # from the longer text removes at least `excess` bytes.
+            obj[key] = text[: max(len(text) - excess, 0)]
         else:
             return None
 

@@ -68,3 +68,18 @@ export function currentRipSample(reported: LiveSample | null, attempts: number):
 	if (!reported || reported.attempts == null || reported.attempts < attempts) return null;
 	return { live: reported, attempts: reported.attempts };
 }
+
+/**
+ * The job-level rip sample a track's row draws, else null: only for a rip that has never sent per-track
+ * figures (a data disc copied with dd, a MakeMKV full-disc backup, a CD whose tracks have no duration), while
+ * the latest report names the track. A MakeMKV title rip sends the disc-wide fraction naming the new title
+ * before its first `track_pct`, so once the job has sent per-track figures a row without its own sample waits.
+ */
+export function jobRipFallback(
+	jobRip: LiveSample | null,
+	sendsTrackFigures: boolean,
+	trackId: string
+): LiveSample | null {
+	if (sendsTrackFigures || jobRip?.trackId !== trackId) return null;
+	return jobRip;
+}

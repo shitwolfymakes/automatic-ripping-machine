@@ -360,23 +360,12 @@ describe('header', () => {
 		expect(document.querySelector('.job-detail-imdb-badge')).toBeNull();
 	});
 
-	it('shows the Multi-Title badge', async () => {
-		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { multi_title: true } } } as never }));
-		expect(await screen.findByText('Multi-Title')).toBeInTheDocument();
-	});
-
-	it.each([
-		['iso', 'ISO', 'Folder'],
-		['folder', 'Folder', 'ISO']
-	])('shows the %s source badge and not the other one', async (sourceType, shown, hidden) => {
-		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { source_type: sourceType } } } as never }));
-		expect(await screen.findByText(shown, { selector: '.job-detail-source-badge' })).toBeInTheDocument();
-		expect(screen.queryByText(hidden, { selector: '.job-detail-source-badge' })).not.toBeInTheDocument();
-	});
-
-	it('shows no source badge for any other source type', async () => {
-		loadJobPage(detailOf({ metadata_json: { provider_raw: { arm_server: { source_type: 'disc' } } } as never }));
+	it('renders no Multi-Title or source badge, whatever provider_raw carries', async () => {
+		loadJobPage(
+			detailOf({ metadata_json: { provider_raw: { arm_server: { multi_title: true, source_type: 'iso' } } } as never })
+		);
 		await heading('Test Movie');
+		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
 		expect(document.querySelector('.job-detail-source-badge')).toBeNull();
 	});
 

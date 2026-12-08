@@ -232,6 +232,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({ id: 'job_9' });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(mockCancel).toHaveBeenCalledWith('job_9');
 			});
@@ -242,6 +243,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { ondismiss });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(ondismiss).toHaveBeenCalled();
 			});
@@ -252,6 +254,7 @@ describe('DiscReviewWidget', () => {
 			renderWidget({}, { onrefresh });
 			await waitFor(() => expect(screen.getByText('Cancel')).toBeInTheDocument());
 			await fireEvent.click(screen.getByText('Cancel'));
+			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
 				expect(onrefresh).toHaveBeenCalled();
 			});
@@ -432,18 +435,18 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => expect(screen.getByTestId('match-row')).toHaveTextContent('Set by hand'));
 		});
 
-		it("names the provider's video type when the job has no media type", async () => {
+		it("names the job's media type, ignoring the provider's raw video type", async () => {
 			const over = {
 				status: 'identified',
 				title: 'Kolchak',
 				year: 1974,
-				media_type: null,
+				media_type: 'movie',
 				metadata_json: { identity: { provider: 'arm_server' }, provider_raw: { arm_server: { video_type: 'series' } } }
 			};
 			mockFetchJob.mockResolvedValueOnce(detail(over as never));
 			renderWidget(over as never);
 			await waitFor(() =>
-				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Series, 1974')
+				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Movie, 1974')
 			);
 		});
 

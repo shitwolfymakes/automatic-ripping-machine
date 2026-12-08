@@ -17,7 +17,6 @@ from typing import Any
 
 import pytest
 
-
 from arm_backend.config import Settings
 from arm_backend.passthrough_executor import (
     IN_PROCESS_CLAIMANT,
@@ -42,6 +41,7 @@ from arm_common.enums import TrackKind
 from arm_common.fileops import PlaceResult
 from tests._fakes import FakeSession
 from tests._logs import LineCapture, log_commits
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -1556,3 +1556,18 @@ async def test_output_path_outside_media_root_fails_without_moving(tmp_path: Pat
     assert task.last_error is not None and "escapes" in task.last_error
     assert raw.exists()
     assert not (tmp_path / "escaped.mkv").exists()
+
+
+async def test_passthrough_settle_runs_both_settle_hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arm_backend import passthrough_executor, transcode_apply
+
+    calls = record_settle_hooks(monkeypatch, transcode_apply, passthrough_executor)
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _with_job(_db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv"))
+    hub, _sent = _hub_with_recorder()
+
+    assert await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(tmp_path)))
+
+    assert_both_hooks_ran(calls, "sap_x")

@@ -101,7 +101,8 @@ pick_storage() {
     while true; do
         read -rp "  Folder for ${label} [${def}]: " reply
         reply="${reply:-${def}}"
-        if valid_storage_path "${reply}"; then
+        # Empty only when the default is: an empty default is a valid answer.
+        if [[ -z "${reply}" ]] || valid_storage_path "${reply}"; then
             printf '%s' "${reply}"
             return 0
         fi

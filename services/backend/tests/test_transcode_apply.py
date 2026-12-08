@@ -153,7 +153,7 @@ def test_compute_outputs_archive_multiple_tracks() -> None:
     assert paths[2] == "Iron Man (2008)/Iron Man (2008) - Track 04 (00h10m) - plex-1080p-h-265.mkv"
 
 
-def test_compute_outputs_tv_with_metadata_season_disc() -> None:
+def test_compute_outputs_tv_with_job_season_disc() -> None:
     job = Job(
         id="job_01JZXR7K3M5Q8N4VWA0000000E",
         drive_id="drv_x",
@@ -161,7 +161,8 @@ def test_compute_outputs_tv_with_metadata_season_disc() -> None:
         title="Battlestar Galactica",
         year=2004,
         status=JobStatus.RIPPED,
-        metadata_json={"season": "01", "disc": "02"},
+        season=1,
+        disc_number=2,
     )
     sess = Session(
         id="ses_tv",
@@ -216,7 +217,7 @@ def _tv_job(title: str = "My Show", year: int = 2020) -> Job:
         year=year,
         status=JobStatus.RIPPED,
         media_type=MediaType.TV,
-        metadata_json={"season": "01", "disc": "01"},
+        season=1,
     )
 
 
@@ -372,9 +373,8 @@ def test_custom_filename_different_ext_stripped_and_resolved_ext_appended() -> N
 
 
 def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
-    """{season}/{disc} read jobs.season / jobs.disc_number (zero-padded)
-    and only fall back to the legacy metadata keys; the two can no longer
-    disagree silently once resolve lifts the keys."""
+    """{season}/{disc} read jobs.season / jobs.disc_number (zero-padded); a
+    stale top-level metadata key is never read."""
     job = Job(
         id="job_tv2",
         drive_id="drv_x",
@@ -382,7 +382,7 @@ def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
         title="Battlestar Galactica",
         year=2004,
         status=JobStatus.RIPPED,
-        metadata_json={"season": "09", "disc": "09"},  # stale legacy keys lose
+        metadata_json={"season": "09"},  # stale legacy key loses
     )
     job.season = 1
     job.disc_number = 2
@@ -407,6 +407,33 @@ def test_tv_tokens_prefer_job_columns_over_metadata(tmp_path) -> None:
     )
     resolved = compute_outputs(job, [track], sess, tp)
     assert resolved[0].output_path.startswith("Battlestar Galactica (2004)/Season 01/S01D02T04 - ")
+
+
+def test_season_token_ignores_a_top_level_season_key() -> None:
+    job = _tv_job()
+    job.season = None
+    job.metadata_json = {"season": "09"}
+    track = _tv_track(1)
+
+    assert _build_track_ctx(job, track, _tv_preset())["season"] == ""
+
+
+def test_disc_token_ignores_a_top_level_disc_key() -> None:
+    job = _tv_job()
+    job.disc_number = None
+    job.metadata_json = {"disc": "02"}
+    track = _tv_track(1)
+
+    assert _build_track_ctx(job, track, _tv_preset())["disc"] == ""
+
+
+def test_artist_and_album_tokens_ignore_top_level_artist_album() -> None:
+    job = _tv_job()
+    job.metadata_json = {"artist": "Bjork", "album": "Homogenic"}
+    ctx = _build_track_ctx(job, _tv_track(1), _tv_preset())
+
+    assert ctx["artist"] == ""
+    assert ctx["album"] == ""
 
 
 def test_season_token_prefers_track_season() -> None:

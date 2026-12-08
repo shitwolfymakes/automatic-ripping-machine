@@ -16,11 +16,15 @@ import logging  # noqa: E402
 from typing import Any  # noqa: E402
 
 import httpx  # noqa: E402
+import arm_ripper.disc_scan as disc_scan_module  # noqa: E402
 import pytest  # noqa: E402
 from arm_ripper import drive_poller  # noqa: E402
 from arm_ripper.drive_handle import DriveHandle  # noqa: E402
 from arm_ripper.drive_poll import DriveState  # noqa: E402
 from arm_ripper.drive_resolve import ResolvedDevice  # noqa: E402
+from arm_ripper.job_controller import JobController  # noqa: E402
+
+from tests.test_job_controller import FakeClient  # noqa: E402
 
 
 class _Controller:
@@ -512,3 +516,98 @@ async def test_other_transitions_do_not_cancel_the_scan(monkeypatch, ticks) -> N
     s = Script(monkeypatch, [(SR0, t) for t in ticks])
     await s.run()
     assert s.controller.scan_cancels == 0
+
+
+class _HangingScan:
+    """A pre-job scan that never ends on its own; records whether it started and whether it was cancelled."""
+
+    def __init__(self) -> None:
+        self.started = False
+        self.cancelled = False
+
+    async def __call__(self, _device_path: str, _min_title_length_seconds: int, **_options: object) -> object:
+        self.started = True
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        raise AssertionError("unreachable")
+
+
+def _real_pipeline(monkeypatch: pytest.MonkeyPatch, s: Script) -> tuple[_HangingScan, JobController]:
+    """Swap the script's stub controller for a real JobController whose scan hangs, and give each poll tick enough
+    loop turns for the pipeline to reach the scan."""
+    scan = _HangingScan()
+    monkeypatch.setattr(disc_scan_module, "scan_disc", scan)
+    controller = JobController(FakeClient(), "drv_test")  # type: ignore[arg-type]
+
+    async def no_prepare() -> None:
+        return None
+
+    controller._makemkv.prepare = no_prepare  # type: ignore[method-assign]
+    s.controller = controller  # type: ignore[assignment]
+    tick_sleep = asyncio.sleep
+    real_sleep = _REAL_SLEEP
+
+    async def roomy_tick(_s: float) -> None:
+        await tick_sleep(_s)
+        for _ in range(20):
+            await real_sleep(0)
+
+    monkeypatch.setattr(drive_poller.asyncio, "sleep", roomy_tick)
+    return scan, controller
+
+
+_REAL_SLEEP = asyncio.sleep
+NR = DriveState.NOT_READY
+
+
+@pytest.mark.parametrize(
+    "after",
+    [
+        [DriveState.TRAY_OPEN],
+        [DriveState.NO_DISC],
+        [NR, NR, NR],
+        [NR, DriveState.TRAY_OPEN],
+        [NR, DriveState.NO_DISC],
+        [DriveState.NO_INFO, DriveState.TRAY_OPEN],
+    ],
+    ids=[
+        "tray-open",
+        "no-disc",
+        "sustained-not-ready",
+        "not-ready-tray-open",
+        "not-ready-no-disc",
+        "no-info-tray-open",
+    ],
+)
+async def test_the_disc_leaving_cancels_a_hanging_pre_job_scan(monkeypatch, after) -> None:
+    s = Script(monkeypatch, [(SR0, t) for t in [DriveState.DISC_OK, *after]])
+    scan, controller = _real_pipeline(monkeypatch, s)
+    await s.run()
+    for _ in range(5):
+        await _REAL_SLEEP(0)
+    assert scan.started
+    assert scan.cancelled
+    assert controller.is_idle()
+
+
+@pytest.mark.parametrize(
+    "after",
+    [[NR], [NR, NR], [NR, DriveState.DISC_OK], [DriveState.NO_INFO]],
+    ids=["one-not-ready", "two-not-ready", "flap", "no-info"],
+)
+async def test_a_not_ready_flap_leaves_the_pre_job_scan_running(monkeypatch, after) -> None:
+    s = Script(monkeypatch, [(SR0, t) for t in [DriveState.DISC_OK, *after]])
+    scan, controller = _real_pipeline(monkeypatch, s)
+    await s.run()
+    for _ in range(5):
+        await _REAL_SLEEP(0)
+    assert scan.started
+    assert not scan.cancelled
+    task = controller._active_task
+    assert task is not None and not task.done()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task

@@ -7,6 +7,7 @@ import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$l
 import AllJobsPanel from '../AllJobsPanel.svelte';
 import { DashboardJobs } from '$lib/stores/dashboard-jobs.svelte';
 import { createJob } from '$lib/__fixtures__/job';
+import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -67,6 +68,13 @@ async function renderLoaded(jobs: JobView[] = [JOB], total = jobs.length) {
 	await waitFor(() => expect(screen.getByText('Old Movie')).toBeInTheDocument());
 	return r;
 }
+
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
 
 describe('AllJobsPanel', () => {
 	beforeEach(async () => {
@@ -186,8 +194,37 @@ describe('AllJobsPanel', () => {
 		await fireEvent.click(await screen.findByText('Delete selected'));
 		const dialog = screen.getByRole('dialog');
 		expect(within(dialog).getByText('Delete jobs')).toBeInTheDocument();
-		expect(within(dialog).getByText('Are you sure you want to delete 1 selected job(s)?')).toBeInTheDocument();
+		// Not hydrated here: the raw-files setting is worded conditionally.
+		expect(
+			within(dialog).getByText(
+				"Are you sure you want to delete 1 selected job(s)? Each job's raw rip folder is removed too, unless Settings > Ripping > Raw files says to keep it."
+			)
+		).toBeInTheDocument();
 		expect(bulkDeleteJobs).not.toHaveBeenCalled();
+	});
+
+	it('says each raw rip folder is removed when remove_raw_on_delete is on', async () => {
+		setRemoveRawOnDelete(true);
+		const { list } = await renderLoaded();
+		list.selected.add('job_2');
+		await fireEvent.click(await screen.findByText('Delete selected'));
+		expect(
+			within(screen.getByRole('dialog')).getByText(
+				"Are you sure you want to delete 1 selected job(s)? Each job's raw rip folder is removed too (Settings > Ripping > Raw files)."
+			)
+		).toBeInTheDocument();
+	});
+
+	it('says each raw rip folder is kept on delete all successful when remove_raw_on_delete is off', async () => {
+		setRemoveRawOnDelete(false);
+		await renderLoaded();
+		await fireEvent.click(screen.getByText(/Actions/));
+		await fireEvent.click(await screen.findByText('Delete All Successful'));
+		expect(
+			within(screen.getByRole('dialog')).getByText(
+				"Are you sure you want to delete all successful jobs? Each job's raw rip folder is kept (Settings > Ripping > Raw files)."
+			)
+		).toBeInTheDocument();
 	});
 
 	it('does nothing when the confirmation is cancelled', async () => {

@@ -513,7 +513,7 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByText("Director's Cut")).toBeInTheDocument();
 	});
 
-	it('renders IMDb, Multi-Title, and Source badges in the title bar when present', async () => {
+	it('renders the IMDb badge in the title bar and no Multi-Title or Source badge', async () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({
 				id: 'job_42',
@@ -533,8 +533,8 @@ describe('Job detail page (v3)', () => {
 		// IMDb appears both as a grid link and a header pill — at least one link to the title page.
 		const imdbLinks = screen.getAllByRole('link', { name: 'IMDb' });
 		expect(imdbLinks.some((a) => a.getAttribute('href') === 'https://www.imdb.com/title/tt7777777')).toBe(true);
-		expect(screen.getByText('Multi-Title')).toBeInTheDocument();
-		expect(screen.getByText('ISO')).toBeInTheDocument();
+		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
+		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
 	});
 
 	it('omits header badges when metadata_json lacks them', async () => {

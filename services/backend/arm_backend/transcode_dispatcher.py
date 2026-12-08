@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
@@ -34,6 +35,7 @@ from arm_backend.config import Settings
 from arm_backend.container_logging import log_config
 from arm_backend.docker_client import HealingDockerClient
 from arm_backend.docker_probe import TtlProbe, probe_backend_url, probe_docker
+from arm_backend.transcode_container_output import save_container_output, task_log_path
 from arm_backend.gpu_claim import (
     GpuAssignment,
     assignment_before_device_lookup,
@@ -49,6 +51,7 @@ from arm_backend.gpu_claim import (
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
 from arm_backend.passthrough_worker import PassthroughWorker
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_container_spec import (
     DOCKER_LABEL_KEY,
@@ -69,6 +72,7 @@ from arm_backend.staging import (
     ensure_stage_rows,
     release_excluded_stage,
     release_if_settled,
+    stage_failed_task_error,
     stage_for_track,
     unlink_staged_copies,
 )
@@ -109,6 +113,10 @@ logger = logging.getLogger("arm_backend.transcode_dispatcher")
 # How long after `task.cancel` we wait for the transcoder to call /fail
 # gracefully before falling back to `docker stop`.
 _CANCEL_GRACE_SECONDS = 10
+# Task containers are kept after they exit, so an unclaimed one's output can be
+# saved (see transcode_container_output). Once per this interval the dispatcher
+# removes the exited ones nothing needs any more.
+_REAP_INTERVAL_SECONDS = 60.0
 # Why a deployment cannot run encode work (or a GPU probe) at all: shared by
 # `probe()` and the GPU probe endpoints so both report the same reason.
 NO_DOCKER_CLIENT_DETAIL = "no docker client (ripper-only deployment or docker unavailable)"
@@ -175,8 +183,9 @@ def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -
     """Whether a queued task must wait for its source track's stage.
 
     Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
-    media. Both wait unless the stage is STAGED. A passthrough whose track has no stage row (the stager isn't
-    running) proceeds and moves raw; an encode has no such fallback, so it waits."""
+    media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds and
+    moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) and stage is None:
@@ -197,6 +206,18 @@ def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
     exc = done.exception()
     if exc is not None:
         logger.error("background cancel failed task_id=%s: %s", task_id, exc, exc_info=exc)
+
+
+def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
+    """Why an encode task can never run because its source's stage failed; None when it can still run.
+
+    A passthrough is never failed here: a FAILED stage holds it until the stage is retried (S7, see
+    `_SpawnPass._log_failed_stage_hold`)."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
+        return None
+    return stage_failed_task_error(stage)
 
 
 class _SpawnPass:
@@ -373,6 +394,10 @@ class _SpawnPass:
             stage = await stage_for_track(self._db, task.source_track_id)
             if stage is None and not is_passthrough_preset(preset):
                 stage = await self._queue_missing_stage(task)
+            stage_failure = failed_stage_reason(stage, preset)
+            if stage_failure is not None:
+                await self._fail_isolated(task, task_id, stage_failure)
+                return
             if held_for_staging(stage, preset):
                 self.held_staging += 1
                 self._log_failed_stage_hold(task, stage)
@@ -385,8 +410,9 @@ class _SpawnPass:
             await self._claim_and_spawn(task, task_id, preset)
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
-        is retried. A passthrough has no raw fallback while its track has a stage (S7)."""
+        """Warn, once per stage failure, that a FAILED stage holds the passthrough task: nothing runs it until
+        the stage is retried. A passthrough has no raw fallback while its track has a stage (S7); an encode
+        task is failed instead (`failed_stage_reason`)."""
         logged = self._dispatcher._failed_stage_logged
         if stage is None or stage.status != StageStatus.FAILED:
             logged.discard(task.id)  # held by a retried stage: its next failure warns again
@@ -698,6 +724,8 @@ class TranscodeDispatcher:
         # Cancels the delete route started and returned before: held here so
         # none is garbage-collected mid-cancel.
         self.background_cancels = TrackedTasks()
+        # `_clock` time of the last pass removing exited task containers.
+        self._last_reap = -math.inf
 
     @property
     def docker_client(self) -> HealingDockerClient | None:
@@ -751,6 +779,7 @@ class TranscodeDispatcher:
             await self._refresh_enabled_gpu_vendors(db)
             await self.sweeps.sweep_stale_claims(db)
             await self.sweep_unclaimed_spawns(db)
+            await self.reap_exited_containers()
             await self.sweeps.sweep_orphaned_applications(db)
             await db.commit()
             await self.spawn_pending(db)
@@ -849,12 +878,12 @@ class TranscodeDispatcher:
             return  # claimed (or gone) since the check
         reason = (
             f"transcoder never claimed the task within {threshold:g} s of starting (can it reach the backend?); "
-            f"see its log {task_container_name(task_id)}.log"
+            f"its output is in {task_log_path(task_id).name}"
         )
         self.last_spawn_error = reason
         logger.warning("transcode spawn unclaimed, stopping it task_id=%s: %s", task_id, reason)
         # Stop it first, so a late claim cannot race the next spawn of the task.
-        await asyncio.to_thread(self._stop_task_containers, task_id)
+        await asyncio.to_thread(self._stop_and_save_task_containers, task_id)
         task = await _load_queued_task(db, task_id, lock=True)
         if task is None:
             logger.warning("transcode task claimed while its unclaimed spawn was stopping task_id=%s", task_id)
@@ -863,14 +892,61 @@ class TranscodeDispatcher:
         await release_gpu_for_task(db, task_id)
         await self._count_attempt(db, task, reason)
 
-    def _stop_task_containers(self, task_id: str) -> None:
-        """Stop any container still running for `task_id`; best effort. Blocking."""
+    def _stop_and_save_task_containers(self, task_id: str) -> None:
+        """Stop every container of `task_id`, save its output to the task's log
+        file and remove it; best effort. A container whose output could not be
+        saved is kept, and the reaper removes it later. Blocking."""
         if self._docker_client is None:
             return
         try:
-            stop_task_containers(self._docker_client, task_id)
+            containers = self._docker_client.containers.list(
+                all=True, ignore_removed=True, filters={"label": f"{DOCKER_LABEL_KEY}={task_id}"}
+            )
         except Exception as exc:
             logger.warning("could not stop the unclaimed transcoder task_id=%s: %s", task_id, exc)
+            return
+        for container in containers:
+            try:
+                container.stop(timeout=5)
+                save_container_output(container, task_id)
+                container.remove()
+            except Exception as exc:
+                logger.warning("could not save the unclaimed transcoder's output task_id=%s: %s", task_id, exc)
+
+    async def reap_exited_containers(self) -> int:
+        """Remove the exited task containers, and those whose start failed, at most once every
+        `_REAP_INTERVAL_SECONDS`, and return how many went. One whose task is
+        still awaiting its claim is kept for the unclaimed-spawn sweep."""
+        if self._docker_client is None or self._clock() - self._last_reap < _REAP_INTERVAL_SECONDS:
+            return 0
+        self._last_reap = self._clock()
+        try:
+            return await asyncio.to_thread(self._remove_exited_containers, set(self._awaiting_claim))
+        except Exception as exc:  # never abort the tick
+            logger.warning("could not remove exited transcode containers: %s", exc)
+            return 0
+
+    def _remove_exited_containers(self, keep: set[str]) -> int:
+        """Remove every exited task container whose task is not in `keep`. Blocking; needs a docker client."""
+        assert self._docker_client is not None
+        removed = 0
+        # `created`: a start that failed (a GPU or runtime error) leaves the
+        # container behind, now that docker no longer removes it. The reaper
+        # runs in the tick before `spawn_pending`, so it never meets a spawn
+        # between its create and its start.
+        exited = self._docker_client.containers.list(
+            all=True, ignore_removed=True, filters={"label": DOCKER_LABEL_KEY, "status": ["created", "exited", "dead"]}
+        )
+        for container in exited:
+            if container.labels.get(DOCKER_LABEL_KEY) in keep:
+                continue
+            try:
+                container.remove()
+            except Exception as exc:
+                logger.warning("could not remove exited transcoder container=%s: %s", container.name, exc)
+                continue
+            removed += 1
+        return removed
 
     def _remove_leftover_container(self, task_id: str) -> None:
         """Force-remove the container holding `task_id`'s name, so its next spawn can
@@ -1079,7 +1155,8 @@ class TranscodeDispatcher:
         """Terminal-fail a queued task that can never run as configured, emit
         `task.failed`, settle its session application, release the staged copies
         no task will read again, commit, then log
-        `transcode.failed` and any `session.completed` to the job log."""
+        `transcode.failed` and any `session.completed` to the job log and run
+        the raw cleanup a settle may call for."""
         from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
         task.status = TranscodeTaskStatus.FAILED
@@ -1097,6 +1174,7 @@ class TranscodeDispatcher:
         unlink_staged_copies(released)
         await log_safely("transcode.failed", announce_failed(db, task, reason))
         await log_session_settled(db, application, outcome)
+        await remove_raw_when_session_settled(db, application, outcome)
 
     def host_paths_set(self) -> bool:
         return bool(
@@ -1178,7 +1256,8 @@ class TranscodeDispatcher:
             volumes=volumes,
             network=spawn_network(self._settings),
             detach=True,
-            auto_remove=True,
+            # Kept after it exits: see `_stop_and_save_task_containers` and `reap_exited_containers`.
+            auto_remove=False,
             log_config=log_config(),
             **extra_run_kwargs,
         )

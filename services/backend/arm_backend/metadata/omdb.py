@@ -1,9 +1,13 @@
+import re
 from typing import Any, Literal
 
 from arm_backend.config import settings
 from arm_backend.external_http import ExternalHttp, LookupError, LookupMiss
-from arm_backend.metadata.base import MetadataResult, object_body
-from arm_backend.metadata.years import year_from
+from arm_backend.metadata import facts
+from arm_backend.metadata.base import MetadataResult, first_str, object_body
+from arm_backend.metadata.years import year_from, year_from_any
+from arm_common.schemas import ExternalIds
+from arm_common.schemas.job_metadata import IdentityFacts
 
 
 # Our `kind` vocabulary ("movie"/"tv", shared with TMDb) isn't OMDb's own
@@ -14,6 +18,31 @@ _OMDB_TYPE: dict[Literal["movie", "tv"], str] = {"movie": "movie", "tv": "series
 
 def _base_url() -> str:
     return settings.ARM_OMDB_BASE_URL
+
+
+def _poster_url(poster: Any) -> str | None:
+    """The poster URL OMDb sent, or None when it is missing or "N/A" (not an http URL)."""
+    if isinstance(poster, str) and poster.startswith("http"):
+        return poster
+    return None
+
+
+def omdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
+    years = re.split(r"[–-]", str(payload.get("Year") or ""))
+    votes = facts.count(None if payload.get("imdbVotes") == "N/A" else payload.get("imdbVotes"))
+    rating, source = facts.rating(
+        None if payload.get("imdbRating") == "N/A" else payload.get("imdbRating"), votes, "imdb"
+    )
+    return IdentityFacts(
+        end_year=year_from_any(years[1]) if len(years) > 1 else None,
+        overview=facts.text(payload.get("Plot")),
+        rating=rating,
+        rating_source=source,
+        votes=votes if rating is not None else None,
+        genres=facts.csv_list(payload.get("Genre")),
+        creators=facts.csv_list(payload.get("Director") if kind == "movie" else payload.get("Writer")),
+        cast=facts.csv_list(payload.get("Actors"))[: facts.CAST_LIMIT],
+    )
 
 
 class OMDBClient:
@@ -55,7 +84,17 @@ class OMDBClient:
         if not title_val:
             raise LookupError("omdb hit missing title")
 
-        return MetadataResult(title=title_val, year=year_val, kind=kind, payload=body)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            raw=body,
+            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            poster_url=_poster_url(body.get("Poster")),
+            overview=first_str(body.get("Plot")),
+            facts=omdb_facts(body, kind),
+            provider_ref=first_str(body.get("imdbID")),
+        )
 
     async def search_candidates(
         self,
@@ -78,7 +117,18 @@ class OMDBClient:
                 continue
             year_str = item.get("Year") or ""
             year_val = year_from(year_str)
-            out.append(MetadataResult(title=title_val, year=year_val, kind=kind, payload=item))
+            out.append(
+                MetadataResult(
+                    title=title_val,
+                    year=year_val,
+                    kind=kind,
+                    raw=item,
+                    external_ids=ExternalIds(imdb=first_str(item.get("imdbID"))),
+                    poster_url=_poster_url(item.get("Poster")),
+                    facts=omdb_facts(item, kind),
+                    provider_ref=first_str(item.get("imdbID")),
+                )
+            )
         return out
 
     async def lookup_by_imdb_id(self, imdb_id: str) -> MetadataResult:
@@ -92,4 +142,14 @@ class OMDBClient:
         year_str = body.get("Year") or ""
         year_val = year_from(year_str)
         kind: Literal["movie", "tv"] = "tv" if body.get("Type") == "series" else "movie"
-        return MetadataResult(title=title_val, year=year_val, kind=kind, payload=body)
+        return MetadataResult(
+            title=title_val,
+            year=year_val,
+            kind=kind,
+            raw=body,
+            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
+            poster_url=_poster_url(body.get("Poster")),
+            overview=first_str(body.get("Plot")),
+            facts=omdb_facts(body, kind),
+            provider_ref=first_str(body.get("imdbID")),
+        )
