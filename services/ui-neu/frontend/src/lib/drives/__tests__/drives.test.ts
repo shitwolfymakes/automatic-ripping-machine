@@ -11,7 +11,8 @@ import {
 	partitionDrives,
 	prescanOverrideCount,
 	serialLabel,
-	startRipBlockedReason
+	startRipBlockedReason,
+	cancelScanLabel
 } from '$lib/drives/drives';
 
 function drive(over: Partial<DriveView> = {}): DriveView {
@@ -158,5 +159,28 @@ describe('prescanOverrideCount', () => {
 	});
 	it('counts the scan timeout, even when it is 0', () => {
 		expect(prescanOverrideCount(drive({ prescan_timeout: 0 }))).toBe(1);
+	});
+});
+
+describe('cancelScanLabel', () => {
+	const job = { id: 'job_1', title: null, status: 'created' } as const;
+
+	it('offers the cancel while a disc is loaded and no job exists', () => {
+		expect(cancelScanLabel(drive({ media_status: 'loaded' }))).toBe('Cancel scan');
+	});
+	it.each(['no_disc', 'tray_open', 'not_ready', 'unknown', null] as const)(
+		'offers nothing for media status %s',
+		(media_status) => {
+			expect(cancelScanLabel(drive({ media_status }))).toBeNull();
+		}
+	);
+	it('offers nothing once the drive has a job', () => {
+		expect(cancelScanLabel(drive({ media_status: 'loaded', current_job: job }))).toBeNull();
+	});
+	it('offers nothing on a detached drive', () => {
+		expect(cancelScanLabel(drive({ media_status: 'loaded', status: 'offline', present: false }))).toBeNull();
+	});
+	it('offers nothing when the ripper is offline', () => {
+		expect(cancelScanLabel(drive({ media_status: 'loaded', status: 'offline', present: true }))).toBeNull();
 	});
 });
