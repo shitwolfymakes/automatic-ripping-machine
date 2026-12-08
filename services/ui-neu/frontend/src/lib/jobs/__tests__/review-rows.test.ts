@@ -27,6 +27,7 @@ describe('review-rows mappers', () => {
 			titleClass: null,
 			classRef: null,
 			classLabel: null,
+			sizeLabel: '-',
 			trackId: 'trk_9',
 			title: 'Main',
 			year: 2001,
@@ -110,6 +111,7 @@ describe('review-rows mappers', () => {
 			titleClass: null,
 			classRef: null,
 			classLabel: null,
+			sizeLabel: '-',
 			trackId: null,
 			title: null,
 			year: null,
@@ -118,6 +120,15 @@ describe('review-rows mappers', () => {
 			role: null,
 			excluded: false
 		});
+	});
+	it('sizes a track by its actual size, else the scan estimate', () => {
+		const base = { id: 't', index: 0, source_ref: 's' };
+		expect(trackToRow({ ...base, size_bytes: 2048 } as any).sizeLabel).toBe('2 KB');
+		expect(trackToRow({ ...base, expected_size_bytes: 2048 } as any).sizeLabel).toBe('~2 KB');
+	});
+	it('sizes a scanned title by its estimate', () => {
+		expect(scanTitleToRow({ index: 0, duration_seconds: 1, size_bytes: 2048 } as any).sizeLabel).toBe('~2 KB');
+		expect(scanTitleToRow({ index: 0, duration_seconds: 1, size_bytes: null } as any).sizeLabel).toBe('-');
 	});
 	it('scanTitleToRow falls back to the title number without a source_file', () => {
 		const r = scanTitleToRow({ index: 0, duration_seconds: 10 } as any);
