@@ -897,7 +897,7 @@ async def accept_identity_suggestion(
     dispatcher: MetadataDispatcher = Depends(get_dispatcher),
 ) -> ResolveResponse:
     """Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a
-    shortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; D64: the operator's pick
+    shortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; the operator's pick
     is a confirmation, applied exactly like a held hit).
 
     Applies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the

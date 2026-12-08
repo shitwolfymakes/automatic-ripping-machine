@@ -1,4 +1,4 @@
-"""MetadataDispatcher.identify end to end for the spec's example discs: mocked provider responses (through
+"""MetadataDispatcher.identify end to end for real example discs: mocked provider responses (through
 httpx.MockTransport), the weighted search and its decision, the call budget and the cache."""
 
 from __future__ import annotations

@@ -282,7 +282,7 @@ async def test_budget_counts_mirror_the_spec_worst_case() -> None:
     assert Budget().list_left + Budget().detail_left + Budget().retry_left == 16
 
 
-# --- year retry (D70) -------------------------------------------------------------------------------------------------
+# --- year retry -------------------------------------------------------------------------------------------------------
 
 
 async def test_a_trusted_year_that_no_result_carries_triggers_one_filtered_tmdb_retry() -> None:

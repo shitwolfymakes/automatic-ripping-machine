@@ -126,7 +126,7 @@ function evidenceLines(match: IdentifyMatch): string[] {
 	return lines;
 }
 
-/** Why the explained candidate scored as it did (spec 6), or null when the search stored no candidate. */
+/** Why the explained candidate scored as it did, or null when the search stored no candidate. */
 export function matchExplanation(match: IdentifyMatch | null): MatchExplanation | null {
 	const c = match ? explainedCandidate(match) : null;
 	if (!match || !c) return null;
