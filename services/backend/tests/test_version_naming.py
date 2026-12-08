@@ -183,7 +183,7 @@ def test_a_variant_with_an_intro_is_named_so() -> None:
 
 def test_an_angle_with_a_malformed_ref_counts_as_the_base_angle() -> None:
     tracks = [_track(0, "a.mpls"), _track(1, "a.mpls:x", TitleClass.ANGLE, "a.mpls")]
-    assert _names(tracks) == {0: "Angle 1", 1: "Angle 1 2"}
+    assert _names(tracks) == {0: "Angle 1", 1: "Angle 1 1"}
 
 
 def test_view_and_angle_axes_combine() -> None:
@@ -351,4 +351,12 @@ def test_names_in_a_set_are_unique() -> None:
         _track(0, "a.mpls", TitleClass.EDITION, edition="Cut"),
         _track(1, "b.mpls", TitleClass.EDITION, edition="Cut"),
     ]
-    assert _names(tracks) == {0: "Cut", 1: "Cut 2"}
+    assert _names(tracks) == {0: "Cut", 1: "Cut 1"}
+
+
+def test_repeated_name_takes_the_shown_track_number() -> None:
+    tracks = [
+        _track(0, "a.mpls", TitleClass.EDITION, edition="Main"),
+        _track(5, "b.mpls", TitleClass.EDITION, edition="Main"),
+    ]
+    assert _names(tracks) == {0: "Main", 5: "Main 5"}
