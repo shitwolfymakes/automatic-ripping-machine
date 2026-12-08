@@ -21,6 +21,7 @@ from arm_common.enums import (
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta
+from arm_common.schemas.sessions import ParkedApplicationView
 
 
 class ResolveMatch(BaseModel):
@@ -240,11 +241,13 @@ class JobView(BaseModel):
     media_type: MediaType | None = None
     season: int | None = None
     pending_session_id: str | None = None
-    # Sessions applied to this job that are parked (waiting_identify): pre-rip
-    # they fan out at rip-complete; post-rip something else holds them (e.g.
-    # transcoding disabled). Filled by GET /api/jobs and GET /api/jobs/{id}
-    # only; other endpoints returning a JobView leave it empty.
-    parked_session_ids: list[str] = []
+    # Session applications parked on this job (waiting_identify), oldest
+    # first: pre-rip they fan out at rip-complete; post-rip something holds
+    # them, named by `reason` when the operator can act on it (transcoding
+    # off, no device for the encoder, output path collisions). Filled by
+    # GET /api/jobs and GET /api/jobs/{id} only; other endpoints returning a
+    # JobView leave it empty.
+    parked_applications: list[ParkedApplicationView] = []
     disc_number: int | None = None
     disc_total: int | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).

@@ -4,8 +4,7 @@
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
-	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { parkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
@@ -24,6 +23,7 @@
 	import JobInfoForm from '../jobs/JobInfoForm.svelte';
 	import ReviewTracksTable from '../jobs/ReviewTracksTable.svelte';
 	import IdentitySuggestionBanner from '../jobs/IdentitySuggestionBanner.svelte';
+	import ParkedSessionNotes from '../jobs/ParkedSessionNotes.svelte';
 	import MediaTypeSwitch from '../episodes/MediaTypeSwitch.svelte';
 	import EpisodeMatchPanel from '../episodes/EpisodeMatchPanel.svelte';
 	import { EpisodeMatching, watchEpisodeMatching } from '$lib/stores/episode-matching.svelte';
@@ -122,7 +122,8 @@
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
 	);
 	let sourceRow = $derived(reviewSourceRow(displayJob, drive));
-	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames, $transcodeRuntimeEnabled));
+	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames));
+	let hasParkedNotes = $derived(parkedNotes(displayJob, reviewData.sessionNames).length > 0);
 	let appliedSession = $derived(appliedSessionName(parkedLine, jobMeta.pending_session_id, reviewData.sessionNames));
 
 	// Header phase pill. For a post-rip job that already HAS a session pending but
@@ -250,8 +251,19 @@
 			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
 		{/if}
 
+		{#if hasParkedNotes}
+			<div class="disc-review-widget-banner stack stack-sm">
+				<ParkedSessionNotes
+					job={displayJob}
+					sessionNames={reviewData.sessionNames}
+					canAct={$isAdmin}
+					onapplied={handleSessionApplied}
+				/>
+			</div>
+		{/if}
+
 		{#if suggestion}
-			<div class="disc-review-widget-suggestion">
+			<div class="disc-review-widget-banner">
 				<IdentitySuggestionBanner
 					job={displayJob}
 					canAct={$isAdmin}
@@ -389,7 +401,7 @@
 		box-shadow: var(--shadow-2);
 		background: var(--color-surface);
 	}
-	.disc-review-widget-suggestion {
+	.disc-review-widget-banner {
 		margin: 0 1rem 0.75rem;
 	}
 	/* :global: forwarded through PosterImage's class prop onto its own img */

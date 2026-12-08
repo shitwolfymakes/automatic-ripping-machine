@@ -17,6 +17,7 @@ from arm_common.enums import (
     IdentificationMode,
     MediaType,
     OutputMode,
+    ParkedReason,
     SessionApplicationStatus,
     TrackSelection,
     TranscodePool,
@@ -230,9 +231,34 @@ class CollisionInfo(BaseModel):
     existing_job_id: str | None = None
 
 
+class ParkedDetail(BaseModel):
+    """The detail behind a parked application's `parked_reason`, stored in
+    `SessionApplication.parked_detail`: the encoder no device can run
+    (encoder_unavailable), or the colliding output paths (collisions)."""
+
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
+class ParkedApplicationView(BaseModel):
+    """A session application parked on a job (waiting_identify), and why it is
+    held when that is a reason the operator can act on (`reason`, None
+    otherwise): the encoder no device can run, or the colliding paths."""
+
+    id: str
+    session_id: str
+    reason: ParkedReason | None = None
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
 class ApplySessionResponse(BaseModel):
     session_application: SessionApplicationView
     tasks: list[TranscodeTaskView]
+    # Set when the apply parked (before the rip, or before identify): the
+    # paths its outputs would collide with if they were filed now. A warning;
+    # the rip-complete fan-out runs the real check. A blocking collision is a
+    # 409 instead.
     collisions: list[CollisionInfo]
     idempotent: bool
 

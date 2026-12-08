@@ -26,11 +26,11 @@
 	import { wsClient } from '$lib/api/ws';
 	import { identitySuggestionOf } from '$lib/jobs/review';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
+	import ParkedSessionNotes from '$lib/components/jobs/ParkedSessionNotes.svelte';
 	import { isLive } from '$lib/jobs/status-groups';
 	import { applyNote, identifyNote } from '$lib/jobs/action-notes';
 	import { fetchSessions } from '$lib/api/sessions';
 	import { buildMetadataFields } from '$lib/jobs/fields';
-	import { transcodeRuntimeEnabled } from '$lib/stores/config';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
@@ -78,9 +78,7 @@
 	}
 
 	let sessionNames = $state(new Map<string, string>());
-	let metadataFields = $derived(
-		detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames, $transcodeRuntimeEnabled) : []
-	);
+	let metadataFields = $derived(detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames) : []);
 
 	function handleTitleApply() {
 		panels.active = null;
@@ -181,6 +179,9 @@
 					{actionNote}
 				</div>
 			{/if}
+
+			<!-- Why a parked session is held, and what releases it. -->
+			<ParkedSessionNotes {job} {sessionNames} canAct={$isAdmin && jobDetail.canApply} onapplied={handleApplied} />
 
 			<!-- Main header container -->
 			<div class="job-detail-header-card">

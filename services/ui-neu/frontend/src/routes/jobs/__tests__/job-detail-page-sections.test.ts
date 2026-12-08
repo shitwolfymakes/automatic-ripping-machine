@@ -822,9 +822,10 @@ describe('action note', () => {
 		updated_at: null
 	};
 
-	async function applyVia(resp: ApplySessionResponse) {
+	// The fixtures below are partial responses; a parked apply lists its collisions (none here).
+	async function applyVia(resp: object) {
 		vi.mocked(fetchSessions).mockResolvedValue([session]);
-		vi.mocked(applySession).mockResolvedValue(resp);
+		vi.mocked(applySession).mockResolvedValue({ collisions: [], ...resp } as unknown as ApplySessionResponse);
 		await fireEvent.click(await screen.findByTestId('apply-open'));
 		const select = await screen.findByTestId('apply-session-select');
 		await waitFor(() => expect(select.querySelector('option[value="ses_1"]')).not.toBeNull());

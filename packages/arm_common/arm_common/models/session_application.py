@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column
-from arm_common.enums import SessionApplicationStatus
+from arm_common.enums import ParkedReason, SessionApplicationStatus
 from arm_common.ulid import new_id
 
 
@@ -36,3 +36,10 @@ class SessionApplication(SQLModel, table=True):
     )
     created_at: datetime | None = Field(sa_column=created_at_column())
     completed_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
+    # Why a WAITING_IDENTIFY application is held, when it is held for a reason
+    # the operator can act on; None otherwise. Cleared when the application queues.
+    parked_reason: ParkedReason | None = Field(
+        default=None, sa_column=enum_column(ParkedReason, "parked_reason", nullable=True)
+    )
+    # The detail behind `parked_reason`, shaped as `arm_common.schemas.ParkedDetail`.
+    parked_detail: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))

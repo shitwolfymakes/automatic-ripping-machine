@@ -70,12 +70,12 @@ function stateLabel(job: JobView, parked: string | null): string {
 	return parked ? 'Waiting' : 'Waiting for session';
 }
 
-function stateFields(job: JobView, sessionNames?: Map<string, string>, transcodeEnabled = true): MetadataField[] {
+function stateFields(job: JobView, sessionNames?: Map<string, string>): MetadataField[] {
 	// A ripped job that is waiting for the operator is live (it can still change)
 	// but nothing is running, so it is neither "In progress" nor "Finished". A
 	// job with a parked session is not waiting for one: the Session row below
 	// names the session that is waiting.
-	const parked = parkedSessionLine(job, sessionNames ?? new Map(), transcodeEnabled);
+	const parked = parkedSessionLine(job, sessionNames ?? new Map());
 	const fields: MetadataField[] = [{ label: 'State', value: stateLabel(job, parked) }];
 	if (parked) fields.push({ label: 'Session', value: parked });
 	return fields;
@@ -161,13 +161,12 @@ function padToRow(fields: MetadataField[], width: number): MetadataField[] {
 export function buildMetadataFields(
 	job: JobView,
 	drives?: Record<string, DriveSummary> | null,
-	sessionNames?: Map<string, string>,
-	transcodeEnabled = true
+	sessionNames?: Map<string, string>
 ): MetadataField[] {
 	const tv = job.media_type === 'tv';
 	const fields = [
 		...baseFields(job, drives),
-		...stateFields(job, sessionNames, transcodeEnabled),
+		...stateFields(job, sessionNames),
 		...discPositionFields(job, tv),
 		...posterFields(job),
 		...metadataJsonFields(job, tv)

@@ -1,6 +1,7 @@
-// One-line summary of the sessions parked on a job.
-import type { JobView } from '$lib/types/api.gen';
+// What the job page and review card say about the sessions parked on a job.
+import type { CollisionInfo, JobView, ParkedApplicationView, ParkedReason } from '$lib/types/api.gen';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
+import { hasCrossJobCollision, hasDuplicateInRequest } from '$lib/sessions/apply-collisions';
 
 function shortSessionId(id: string): string {
 	return id.length > 15 ? `${id.slice(0, 15)}...` : id;
@@ -17,25 +18,84 @@ function parkedSuffix(status: JobView['status']): string {
 	return isPostRipStatus(status) ? 'waiting' : 'applies when the rip finishes';
 }
 
-// A ripped job's parked session waits on transcoding, which only these
-// statuses resume when it is switched back on; ripped_awaiting_identify waits on identity.
-const RESUMES_WITH_TRANSCODING: ReadonlySet<JobView['status']> = new Set(['ripped', 'ripped_partial']);
-
 /**
  * "Name[, Name], applies when the rip finishes" pre-rip, "..., waiting" post-rip,
- * "...: Transcoding is currently unavailable. ..." post-rip with transcoding off,
  * "..., not applied, ..." once the rip failed or the job was abandoned; null if none parked.
+ * Why a post-rip session waits is told by its note (parkedNotes).
  */
 export function parkedSessionLine(
-	job: Pick<JobView, 'parked_session_ids' | 'status'>,
-	names: Map<string, string>,
-	transcodeEnabled = true
+	job: Pick<JobView, 'parked_applications' | 'status'>,
+	names: Map<string, string>
 ): string | null {
-	const ids = job.parked_session_ids ?? [];
-	if (ids.length === 0) return null;
-	const label = ids.map((id) => sessionDisplayName(id, names)).join(', ');
-	if (!transcodeEnabled && RESUMES_WITH_TRANSCODING.has(job.status)) {
-		return `${label}: Transcoding is currently unavailable. Please enable to resume.`;
-	}
+	const parked = job.parked_applications ?? [];
+	if (parked.length === 0) return null;
+	const label = parked.map((p) => sessionDisplayName(p.session_id, names)).join(', ');
 	return `${label}, ${parkedSuffix(job.status)}`;
+}
+
+/** One parked session's note: why it is held and what releases it. */
+export interface ParkedNote {
+	/** The parked session application. */
+	applicationId: string;
+	sessionId: string;
+	reason: ParkedReason;
+	title: string;
+	body: string;
+	/** Where the operator releases it (Settings), when that is somewhere else. */
+	link: { href: string; label: string } | null;
+	/** The paths its outputs collide with (collisions only). */
+	collisions: CollisionInfo[];
+	/** Whether re-applying with overwrite can get past the collisions. */
+	canOverwrite: boolean;
+}
+
+const TRANSCODING_SETTINGS = '/settings#transcoding';
+
+function collisionsBody(collisions: CollisionInfo[], jobId: string): string {
+	if (hasDuplicateInRequest(collisions)) {
+		return 'Two or more tracks resolve to the same path. Apply a session whose template includes {track}.';
+	}
+	if (hasCrossJobCollision(collisions, jobId)) {
+		return "Another job holds this output. Remove that job's output, then apply the session again.";
+	}
+	return 'Overwrite the existing output, or remove it and apply the session again.';
+}
+
+function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: string, jobId: string): ParkedNote {
+	const base = { applicationId: parked.id, sessionId: parked.session_id, reason, collisions: [], canOverwrite: false };
+	if (reason === 'transcode_disabled') {
+		return {
+			...base,
+			title: `${name} is held: transcoding is off`,
+			body: 'It queues when transcoding is switched on in',
+			link: { href: TRANSCODING_SETTINGS, label: 'Settings > Transcoding' }
+		};
+	}
+	if (reason === 'encoder_unavailable') {
+		return {
+			...base,
+			title: `${name} is held: no GPU can run ${parked.encoder ?? 'its encoder'}`,
+			body: 'It queues when a GPU that offers this encoder is enabled or probed in',
+			link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
+		};
+	}
+	const collisions = parked.collisions ?? [];
+	return {
+		...base,
+		title: `${name} is held: its output already exists`,
+		body: collisionsBody(collisions, jobId),
+		link: null,
+		collisions,
+		canOverwrite: !hasDuplicateInRequest(collisions) && !hasCrossJobCollision(collisions, jobId)
+	};
+}
+
+/** A note for each parked session held for a reason the operator can act on, oldest first. */
+export function parkedNotes(
+	job: Pick<JobView, 'id' | 'parked_applications'>,
+	names: Map<string, string>
+): ParkedNote[] {
+	return (job.parked_applications ?? []).flatMap((parked) =>
+		parked.reason ? [parkedNote(parked, parked.reason, sessionDisplayName(parked.session_id, names), job.id)] : []
+	);
 }
