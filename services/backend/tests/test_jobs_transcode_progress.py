@@ -719,80 +719,111 @@ def test_a_running_task_on_a_jobs_second_application_blocks_delete() -> None:
 _CANCEL_JOB = "job_01JZXR7K3M5Q8N4VWA00000020"
 
 
+class _StopDispatcher:
+    def __init__(self) -> None:
+        self.stopped: list[str] = []
+
+    def stop_in_background(self, task_id: str) -> None:
+        self.stopped.append(task_id)
+
+
 def _cancel_app(
-    monkeypatch: pytest.MonkeyPatch, statuses: dict[str, TranscodeTaskStatus]
-) -> tuple[FakeSession, FastAPI, str, list[str]]:
-    """A ripped job with one running application holding `statuses`; returns the ids handed to the dispatcher."""
+    statuses: dict[str, TranscodeTaskStatus], *, spawned: frozenset[str] = frozenset(), dispatcher: bool = True
+) -> tuple[FakeSession, FastAPI, str, _StopDispatcher]:
+    """A ripped job with one running application holding `statuses`; the tasks in `spawned` have a pool."""
     db = FakeSession()
     _seed_admin(db)
     db.rows["jobs"] = [_ripped_job(_CANCEL_JOB)]
     sa = _sa("sap_1", SessionApplicationStatus.RUNNING)
     sa.job_id = _CANCEL_JOB
     db.rows["session_applications"] = [sa]
-    db.rows["transcode_tasks"] = [_task(tid, "sap_1", st, 0) for tid, st in statuses.items()]
+    tasks = [_task(tid, "sap_1", st, 0) for tid, st in statuses.items()]
+    for t in tasks:
+        if t.id in spawned or t.status == TranscodeTaskStatus.IN_PROGRESS:
+            t.pool = TranscodePool.GPU
+    db.rows["transcode_tasks"] = tasks
     app, token = _make_app(db)
-    cancelled: list[str] = []
-    monkeypatch.setattr(jobs_router, "cancel_running_task", cancelled.append)
-    return db, app, token, cancelled
+    stopper = _StopDispatcher()
+    if dispatcher:
+        app.state.transcode_dispatcher = stopper
+    return db, app, token, stopper
 
 
-def test_cancel_transcodes_cancels_every_active_task_and_keeps_finished_ones(monkeypatch: pytest.MonkeyPatch) -> None:
-    db, app, token, cancelled = _cancel_app(
-        monkeypatch,
+def _statuses(db: FakeSession) -> dict[str, TranscodeTaskStatus]:
+    return {t.id: t.status for t in db.rows["transcode_tasks"]}
+
+
+def test_cancel_transcodes_stops_running_tasks_deletes_held_ones_and_keeps_finished_ones() -> None:
+    db, app, token, stopper = _cancel_app(
         {
             "txt_run": TranscodeTaskStatus.IN_PROGRESS,
-            "txt_q1": TranscodeTaskStatus.QUEUED,
-            "txt_q2": TranscodeTaskStatus.QUEUED,
+            "txt_spawned": TranscodeTaskStatus.QUEUED,
+            "txt_held": TranscodeTaskStatus.QUEUED,
             "txt_done": TranscodeTaskStatus.DONE,
             "txt_failed": TranscodeTaskStatus.FAILED,
         },
+        spawned=frozenset({"txt_spawned"}),
     )
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
     assert r.status_code == 200
     assert r.json()["id"] == _CANCEL_JOB
-    assert cancelled == ["txt_run"]
-    assert sorted(t.id for t in db.rows["transcode_tasks"]) == ["txt_done", "txt_failed", "txt_run"]
-    # The running task still holds the application open; its own cancel settles it.
-    assert db.rows["session_applications"][0].status == SessionApplicationStatus.RUNNING
+    assert stopper.stopped == ["txt_run", "txt_spawned"]
+    assert _statuses(db) == {
+        "txt_run": TranscodeTaskStatus.CANCELLED,
+        "txt_spawned": TranscodeTaskStatus.CANCELLED,
+        "txt_done": TranscodeTaskStatus.DONE,
+        "txt_failed": TranscodeTaskStatus.FAILED,
+    }
+    assert db.rows["transcode_tasks"][0].last_error == "Stopped by admin"
+    # No live task is left, so the application settled instead of waiting for the sweep.
+    assert db.rows["session_applications"][0].status != SessionApplicationStatus.RUNNING
 
 
-def test_cancel_transcodes_of_queued_tasks_settles_the_application_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cancel_transcodes_of_held_tasks_settles_the_application_cancelled() -> None:
     """The shared cancel path settles an application left with no task CANCELLED, never a FAILED husk."""
-    db, app, token, cancelled = _cancel_app(monkeypatch, {"txt_q": TranscodeTaskStatus.QUEUED})
+    db, app, token, stopper = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED}, dispatcher=False)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
     assert r.status_code == 200
-    assert cancelled == []
+    assert stopper.stopped == []
     assert db.rows["transcode_tasks"] == []
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.CANCELLED
 
 
-def test_cancel_transcodes_409_with_nothing_active(monkeypatch: pytest.MonkeyPatch) -> None:
-    db, app, token, cancelled = _cancel_app(monkeypatch, {"txt_done": TranscodeTaskStatus.DONE})
+def test_cancel_transcodes_with_a_running_task_needs_the_dispatcher() -> None:
+    db, app, token, _ = _cancel_app({"txt_run": TranscodeTaskStatus.IN_PROGRESS}, dispatcher=False)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 503
+    assert _statuses(db) == {"txt_run": TranscodeTaskStatus.IN_PROGRESS}
+
+
+def test_cancel_transcodes_409_with_nothing_active() -> None:
+    db, app, token, stopper = _cancel_app({"txt_done": TranscodeTaskStatus.DONE})
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
     assert r.status_code == 409
-    assert cancelled == []
+    assert stopper.stopped == []
     assert [t.id for t in db.rows["transcode_tasks"]] == ["txt_done"]
 
 
-def test_cancel_transcodes_unknown_job_404(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, app, token, _ = _cancel_app(monkeypatch, {})
+def test_cancel_transcodes_unknown_job_404() -> None:
+    _, app, token, _ = _cancel_app({})
     with TestClient(app) as client:
         r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000099/cancel-transcodes", headers=_auth(token))
     assert r.status_code == 404
 
 
-def test_job_actions_flip_with_active_transcodes(monkeypatch: pytest.MonkeyPatch) -> None:
-    _, app, token, _ = _cancel_app(monkeypatch, {"txt_q": TranscodeTaskStatus.QUEUED})
+def test_job_actions_flip_with_active_transcodes() -> None:
+    _, app, token, _ = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED})
     with TestClient(app) as client:
         r = client.get("/api/jobs", headers=_auth(token))
     actions = r.json()[0]["actions"]
     assert actions["can_cancel_transcode"] is True
     assert actions["can_delete"] is False
 
-    _, app, token, _ = _cancel_app(monkeypatch, {"txt_done": TranscodeTaskStatus.DONE})
+    _, app, token, _ = _cancel_app({"txt_done": TranscodeTaskStatus.DONE})
     with TestClient(app) as client:
         r = client.get("/api/jobs", headers=_auth(token))
     actions = r.json()[0]["actions"]

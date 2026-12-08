@@ -13,7 +13,8 @@
 	import { slide } from 'svelte/transition';
 	import { isAdmin } from '$lib/stores/auth';
 	import { errorMessage } from '$lib/utils/errors';
-	import { deleteTranscoderJob } from '$lib/api/transcoder';
+	import { deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
+	import { canStopTask } from '$lib/transcode/task-actions';
 	import { addToast } from '$lib/stores/toast.svelte';
 	import ConfirmDialog from '../shared/ConfirmDialog.svelte';
 
@@ -57,7 +58,8 @@
 		confirmingCancel = false;
 		cancelling = true;
 		try {
-			await deleteTranscoderJob(job.id);
+			// A running task is stopped and kept as cancelled; a held queued one has no transcoder and is removed.
+			await (canStopTask(job) ? stopTranscoderJob(job.id) : deleteTranscoderJob(job.id));
 			onrefresh?.();
 		} catch (e) {
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });

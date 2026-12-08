@@ -1734,7 +1734,7 @@
           "jobs"
         ],
         "summary": "Cancel Job Transcodes",
-        "description": "Cancel every queued or running transcode task of the job, through the shared cancel path a disabled\ntrack's tasks take (`task_cancel`): a queued one (dispatcher-held included) is deleted at once, a running\none is handed to the dispatcher's `cancel_running` once this commits. Each delete settles its application,\nCANCELLED once no task is left. 409 when none is queued or running.",
+        "description": "Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)\nis stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds\nhas no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). 409 when none\nis queued or running; 503 when a running one cannot be stopped for want of a dispatcher.",
         "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
         "security": [
           {

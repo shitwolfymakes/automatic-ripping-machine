@@ -177,9 +177,9 @@
 	{@const id = pendingDeleteId}
 	<ConfirmDialog
 		open
-		title={pendingCancel ? 'Cancel transcode task' : 'Delete transcode task'}
-		message={pendingCancel ? 'Cancel this transcode task?' : 'Delete this transcode task?'}
-		confirmLabel={pendingCancel ? 'Cancel task' : 'Delete'}
+		title="Delete transcode task"
+		message="Delete this transcode task?"
+		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => confirmDelete(id)}
 		oncancel={() => (pendingDeleteId = null)}

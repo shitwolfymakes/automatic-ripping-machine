@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
 from sqlalchemy import ColumnElement, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -41,8 +41,9 @@ from arm_backend.transcode_apply import emit_session_outcome
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
 from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
-from arm_backend.task_cancel import cancel_live_tasks
-from arm_backend.transcode_dispatcher import cancel_running_task
+from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -272,30 +273,50 @@ async def abandon_job(
     return job
 
 
+def _stop_dispatcher(request: Request) -> TranscodeDispatcher:
+    """The dispatcher that stops running tasks; 503 when the backend runs without one."""
+    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
+    if dispatcher is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcode dispatcher unavailable; cannot stop a running task",
+        )
+    return dispatcher
+
+
 @router.post("/{job_id}/cancel-transcodes", response_model=JobView)
 async def cancel_job_transcodes(
     job_id: JobIdParam,
-    _: User = Depends(require_writer),
+    request: Request,
+    user: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> JobView:
-    """Cancel every queued or running transcode task of the job, through the shared cancel path a disabled
-    track's tasks take (`task_cancel`): a queued one (dispatcher-held included) is deleted at once, a running
-    one is handed to the dispatcher's `cancel_running` once this commits. Each delete settles its application,
-    CANCELLED once no task is left. 409 when none is queued or running."""
+    """Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)
+    is stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds
+    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). 409 when none
+    is queued or running; 503 when a running one cannot be stopped for want of a dispatcher."""
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
-    live = [t for t in tasks if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)]
-    if not live:
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
+    if not running and not held:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
-    running = await cancel_live_tasks(db, hub, live)
+    dispatcher = _stop_dispatcher(request) if running else None
+    # Stopped first, so the deletes below find no live task left and settle the application.
+    stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
+    for task in held:
+        await delete_task_row(db, hub, task)
     await db.commit()
-    for task_id in running:
-        cancel_running_task(task_id)
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
     await db.refresh(job)
-    log_job_transcodes_cancelled(job, len(live))
+    log_job_transcodes_cancelled(job, len(running) + len(held))
     return (await job_list_views(db, [job]))[0]
 
 

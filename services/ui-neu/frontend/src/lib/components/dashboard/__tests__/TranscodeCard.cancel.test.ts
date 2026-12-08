@@ -11,10 +11,13 @@ vi.mock('$lib/stores/auth', async () => {
 	const _role = writable<string | null>('admin');
 	return { role: { subscribe: _role.subscribe }, isAdmin: derived(_role, (r) => r === 'admin') };
 });
-vi.mock('$lib/api/transcoder', () => ({ deleteTranscoderJob: vi.fn(() => Promise.resolve()) }));
+vi.mock('$lib/api/transcoder', () => ({
+	deleteTranscoderJob: vi.fn(() => Promise.resolve()),
+	stopTranscoderJob: vi.fn(() => Promise.resolve())
+}));
 vi.mock('$lib/stores/toast.svelte', () => ({ addToast: vi.fn() }));
 
-import { deleteTranscoderJob } from '$lib/api/transcoder';
+import { deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
 import { addToast } from '$lib/stores/toast.svelte';
 
 function task(overrides: Partial<TranscodeTaskView> = {}): TranscodeTaskView {
@@ -42,18 +45,27 @@ describe('TranscodeCard cancel', () => {
 		vi.clearAllMocks();
 	});
 
-	it.each(['in_progress', 'queued'] as const)(
-		'cancels a %s task through the delete API after the confirm',
-		async (status) => {
-			const onrefresh = vi.fn();
-			renderComponent(TranscodeCard, { props: { job: task({ status }), onrefresh } });
-			await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-			expect(deleteTranscoderJob).not.toHaveBeenCalled();
-			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel task' }));
-			await waitFor(() => expect(deleteTranscoderJob).toHaveBeenCalledWith('t-9'));
-			expect(onrefresh).toHaveBeenCalled();
-		}
-	);
+	it.each([
+		['in_progress', null],
+		['queued', 'gpu']
+	] as const)('stops a running %s task after the confirm', async (status, pool) => {
+		const onrefresh = vi.fn();
+		renderComponent(TranscodeCard, { props: { job: task({ status, pool }), onrefresh } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		expect(stopTranscoderJob).not.toHaveBeenCalled();
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel task' }));
+		await waitFor(() => expect(stopTranscoderJob).toHaveBeenCalledWith('t-9'));
+		expect(deleteTranscoderJob).not.toHaveBeenCalled();
+		expect(onrefresh).toHaveBeenCalled();
+	});
+
+	it('removes a queued task the dispatcher holds after the confirm', async () => {
+		renderComponent(TranscodeCard, { props: { job: task({ status: 'queued', pool: null }) } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel task' }));
+		await waitFor(() => expect(deleteTranscoderJob).toHaveBeenCalledWith('t-9'));
+		expect(stopTranscoderJob).not.toHaveBeenCalled();
+	});
 
 	it('offers no Cancel on a finished task', () => {
 		renderComponent(TranscodeCard, { props: { job: task({ status: 'done' }) } });
@@ -61,7 +73,7 @@ describe('TranscodeCard cancel', () => {
 	});
 
 	it('toasts when the cancel fails', async () => {
-		vi.mocked(deleteTranscoderJob).mockRejectedValueOnce(new Error('dispatcher unavailable'));
+		vi.mocked(stopTranscoderJob).mockRejectedValueOnce(new Error('dispatcher unavailable'));
 		renderComponent(TranscodeCard, { props: { job: task() } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel task' }));

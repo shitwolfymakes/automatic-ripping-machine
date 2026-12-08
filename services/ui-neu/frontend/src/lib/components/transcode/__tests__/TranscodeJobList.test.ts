@@ -99,16 +99,8 @@ describe('TranscodeJobList actions', () => {
 	});
 
 	it('calls ondelete with the id of a task', async () => {
-		const { ondelete } = renderList({ jobs: [makeTask({ id: 't-7', status: 'done' })] });
+		const { ondelete } = renderList({ jobs: [makeTask({ id: 't-7' })] });
 		await fireEvent.click(screen.getByText('Delete'));
 		expect(ondelete).toHaveBeenCalledWith('t-7');
-	});
-});
-
-describe('TranscodeJobList cancel', () => {
-	it('calls ondelete with the id of a queued task through its Cancel', async () => {
-		const { ondelete } = renderList({ jobs: [makeTask({ id: 't-8', status: 'queued' })] });
-		await fireEvent.click(screen.getByText('Cancel'));
-		expect(ondelete).toHaveBeenCalledWith('t-8');
 	});
 });
