@@ -1,6 +1,6 @@
 import { describe, it, expect, vi } from 'vitest';
 import type { MetadataCandidate } from '$lib/types/api.gen';
-import { IMDB_LOOKUP, MetadataSearch, type SearchMessages } from '../metadata-search.svelte';
+import { IMDB_LOOKUP, MetadataSearch, appendCandidates, type SearchMessages } from '../metadata-search.svelte';
 
 const MESSAGES: SearchMessages = { empty: 'nothing', failed: 'broke' };
 const candidate = (title: string) => ({ title }) as unknown as MetadataCandidate;
@@ -84,5 +84,171 @@ describe('MetadataSearch', () => {
 describe('IMDB_LOOKUP', () => {
 	it('carries the IMDb lookup lines', () => {
 		expect(IMDB_LOOKUP).toEqual({ empty: 'No match found for that IMDb ID.', failed: 'IMDb lookup failed' });
+	});
+});
+
+describe('appendCandidates', () => {
+	const c = (title: string, provider_id: string | null) => ({ title, provider_id }) as unknown as MetadataCandidate;
+
+	it('appends the new rows after the existing ones', () => {
+		expect(appendCandidates([c('a', '1')], [c('b', '2')]).map((x) => x.title)).toEqual(['a', 'b']);
+	});
+
+	it('skips a row whose provider id is already listed', () => {
+		expect(appendCandidates([c('a', '1')], [c('a again', '1'), c('b', '2')]).map((x) => x.title)).toEqual(['a', 'b']);
+	});
+
+	it('skips a repeat within the new page', () => {
+		expect(appendCandidates([], [c('b', '2'), c('b again', '2')]).map((x) => x.title)).toEqual(['b']);
+	});
+
+	it('keeps rows without a provider id', () => {
+		expect(appendCandidates([c('a', null)], [c('b', null)])).toHaveLength(2);
+	});
+});
+
+describe('MetadataSearch paging', () => {
+	const page = (titles: string[], has_more: boolean) => ({ candidates: titles.map(candidate), has_more });
+
+	it('takes hasMore from the first page', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		expect(s.hasMore).toBe(true);
+	});
+
+	it('asks for the page after the last and hands over its rows', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		const request = vi.fn().mockResolvedValue(page(['b'], true));
+		const onmore = vi.fn();
+		await s.loadMore(request, 'broke', onmore);
+		await s.loadMore(request, 'broke', onmore);
+		expect(request.mock.calls.map((c) => c[0])).toEqual([2, 3]);
+		expect(onmore).toHaveBeenCalledTimes(2);
+	});
+
+	it('is loading while the page is pending', async () => {
+		const s = new MetadataSearch();
+		let resolve!: (v: ReturnType<typeof page>) => void;
+		const pending = s.loadMore(
+			() => new Promise((r) => (resolve = r)),
+			'broke',
+			() => {}
+		);
+		expect(s.loadingMore).toBe(true);
+		resolve(page([], false));
+		await pending;
+		expect(s.loadingMore).toBe(false);
+	});
+
+	it('stops paging when the provider says so or the page is empty', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		await s.loadMore(
+			() => Promise.resolve(page(['b'], false)),
+			'broke',
+			() => {}
+		);
+		expect(s.hasMore).toBe(false);
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		await s.loadMore(
+			() => Promise.resolve(page([], true)),
+			'broke',
+			() => {}
+		);
+		expect(s.hasMore).toBe(false);
+	});
+
+	it('a new run starts over at page 1', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		await s.loadMore(
+			() => Promise.resolve(page(['b'], true)),
+			'broke',
+			() => {}
+		);
+		await s.run(
+			() => Promise.resolve(page(['c'], true)),
+			MESSAGES,
+			() => {}
+		);
+		const request = vi.fn().mockResolvedValue(page([], false));
+		await s.loadMore(request, 'broke', () => {});
+		expect(request).toHaveBeenCalledWith(2);
+	});
+
+	it('a failed page sets the error and keeps the button', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		await s.loadMore(
+			() => Promise.reject('x'),
+			'broke',
+			() => {}
+		);
+		expect(s.error).toBe('broke');
+		expect(s.hasMore).toBe(true);
+		expect(s.loadingMore).toBe(false);
+	});
+
+	it('reset forgets the paging state', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		s.reset();
+		expect(s.hasMore).toBe(false);
+	});
+
+	it('drops a page that lands after the results were reset', async () => {
+		const s = new MetadataSearch();
+		await s.run(
+			() => Promise.resolve(page(['a'], true)),
+			MESSAGES,
+			() => {}
+		);
+		let resolve!: (v: ReturnType<typeof page>) => void;
+		let reject!: (e: unknown) => void;
+		const onmore = vi.fn();
+		const pending = s.loadMore(() => new Promise((r) => (resolve = r)), 'broke', onmore);
+		s.reset();
+		resolve(page(['stale'], true));
+		await pending;
+		expect(onmore).not.toHaveBeenCalled();
+		expect(s.hasMore).toBe(false);
+		expect(s.loadingMore).toBe(false);
+		const failing = s.loadMore(() => new Promise((_r, j) => (reject = j)), 'broke', onmore);
+		s.reset();
+		reject(new Error('stale failure'));
+		await failing;
+		expect(s.error).toBeNull();
+		const request = vi.fn().mockResolvedValue(page([], false));
+		await s.loadMore(request, 'broke', () => {});
+		expect(request).toHaveBeenCalledWith(2);
 	});
 });

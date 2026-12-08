@@ -4288,6 +4288,10 @@ export type MetadataSearchResponse = {
      * Detail
      */
     detail?: string | null;
+    /**
+     * Has More
+     */
+    has_more?: boolean;
 };
 
 /**
@@ -11127,9 +11131,9 @@ export type SearchMetadataApiMetadataSearchGetData = {
          */
         provider?: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb' | null;
         /**
-         * Year
+         * Page
          */
-        year?: number | null;
+        page?: number;
     };
     url: '/api/metadata/search';
 };
@@ -11256,6 +11260,10 @@ export type SearchMusicApiMetadataMusicSearchGetData = {
          * Status
          */
         status?: string | null;
+        /**
+         * Page
+         */
+        page?: number;
     };
     url: '/api/metadata/music/search';
 };

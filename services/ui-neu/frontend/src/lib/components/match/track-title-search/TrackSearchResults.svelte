@@ -4,7 +4,7 @@
 	import PosterImage from '../../shared/PosterImage.svelte';
 
 	interface Props {
-		/** The search's results; the first 8 are drawn. */
+		/** The search's results. */
 		results: MetadataCandidate[];
 		/** A card was clicked. */
 		onselect: (result: MetadataCandidate) => void;
@@ -14,7 +14,7 @@
 </script>
 
 <div class="flex flex-wrap items-stretch gap-1.5">
-	{#each results.slice(0, 8) as result, i (i)}
+	{#each results as result, i (i)}
 		<button
 			type="button"
 			onclick={() => onselect(result)}
