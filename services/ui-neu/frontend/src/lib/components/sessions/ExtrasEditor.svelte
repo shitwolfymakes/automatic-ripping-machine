@@ -5,6 +5,7 @@
 		allOnPreset,
 		extrasRoles,
 		matchingPreset,
+		type ExtrasMediaType,
 		type ExtrasPresetName,
 		type ExtrasTemplates
 	} from '../../sessions/extras-presets';
@@ -15,6 +16,8 @@
 	interface Props {
 		/** One template per extra role. */
 		templates: ExtrasTemplates;
+		/** The session's media type: a film's extras sit beside the film, a show's in the show folder. */
+		mediaType: ExtrasMediaType;
 		/** The presets that fit the session's transcode step. */
 		presets: ExtrasPresetSet;
 		hasTranscodePreset: boolean;
@@ -22,7 +25,7 @@
 		disabled?: boolean;
 	}
 
-	let { templates, presets, hasTranscodePreset, onchange, disabled = false }: Props = $props();
+	let { templates, mediaType, presets, hasTranscodePreset, onchange, disabled = false }: Props = $props();
 
 	const CHOICES: { value: ExtrasPresetName | 'custom'; label: string }[] = [
 		{ value: 'folders', label: 'Folders' },
@@ -66,8 +69,10 @@
 		</button>
 	</div>
 	<p class="field-help">
-		Folders puts each kind in its own folder beside the film. Suffix names the file with Plex's ending instead, which
-		Plex only reads when the folder holds one movie file; use folders when you keep several versions.
+		Folders puts each kind in its own folder in the {mediaType === 'tv' ? 'show' : 'film'}'s folder. Suffix names the
+		file with Plex's ending instead, which Plex only reads when the folder holds one {mediaType === 'tv'
+			? 'show'
+			: 'movie file; use folders when you keep several versions'}.
 	</p>
 	{#each roles as role (role)}
 		{@const choice = choiceOf(role)}
@@ -90,7 +95,7 @@
 			<OutputPathField
 				id={`sb-extras-${role}`}
 				value={templates[role]}
-				mediaType="movie"
+				{mediaType}
 				scope="extra"
 				has_transcode_preset={hasTranscodePreset}
 				disabled={disabled || choice !== 'custom'}

@@ -11676,7 +11676,7 @@
         ],
         "title": "ExtrasPresetSet"
       },
-      "ExtrasPresetsResponse": {
+      "ExtrasPresetVariants": {
         "properties": {
           "transcode": {
             "$ref": "#/components/schemas/ExtrasPresetSet"
@@ -11689,6 +11689,22 @@
         "required": [
           "transcode",
           "rip_only"
+        ],
+        "title": "ExtrasPresetVariants"
+      },
+      "ExtrasPresetsResponse": {
+        "properties": {
+          "movie": {
+            "$ref": "#/components/schemas/ExtrasPresetVariants"
+          },
+          "tv": {
+            "$ref": "#/components/schemas/ExtrasPresetVariants"
+          }
+        },
+        "type": "object",
+        "required": [
+          "movie",
+          "tv"
         ],
         "title": "ExtrasPresetsResponse"
       },

@@ -1,9 +1,9 @@
-"""Per-session extras templates (D82): `sessions.extras_templates`.
+"""Per-session extras templates: `sessions.extras_templates`.
 
 One path template per extra role (trailer, featurette, deleted_scene,
 behind_the_scenes, interview, short, extra), as a JSONB map keyed by role.
 Movie sessions carry the full map; every other media type stays NULL. Every
-existing movie session, built-in or user-made, gets the folder defaults (D90):
+existing movie session, built-in or user-made, gets the folder defaults:
 the seeder only inserts missing rows, so it cannot reach the ones already in the
 database. The templates are written out here, not imported, so the migration
 keeps meaning what it meant when it shipped.

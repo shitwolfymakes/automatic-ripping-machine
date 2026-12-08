@@ -7,9 +7,10 @@ import { previewTemplate } from '$lib/api/sessions';
 import ExtrasEditor from '../ExtrasEditor.svelte';
 import { EXTRAS_PRESETS } from '../../../sessions/__tests__/extras-fixture';
 
-const presets = EXTRAS_PRESETS.transcode;
+const presets = EXTRAS_PRESETS.movie.transcode;
 const props = (over = {}) => ({
 	templates: { ...presets.folders },
+	mediaType: 'movie',
 	presets,
 	hasTranscodePreset: true,
 	onchange: vi.fn(),
@@ -84,4 +85,21 @@ it('offers the extra title as a token chip on a Custom row and inserts it', asyn
 	await fireEvent.click(within(row).getByRole('button', { name: 'Custom' }));
 	await fireEvent.click(within(row).getByRole('button', { name: '{extra_title}' }));
 	expect(onchange).toHaveBeenLastCalledWith({ ...presets.folders, short: `${presets.folders.short}{extra_title}` });
+});
+
+it("previews a show's extras against the TV tokens", async () => {
+	const tv = EXTRAS_PRESETS.tv.transcode;
+	renderComponent(
+		ExtrasEditor,
+		props({ mediaType: 'tv', presets: tv, templates: { ...tv.folders, trailer: '{show}/mine' } })
+	);
+	await vi.waitFor(() =>
+		expect(previewTemplate).toHaveBeenCalledWith(
+			expect.objectContaining({ template: '{show}/mine', media_type: 'tv', scope: 'extra' })
+		)
+	);
+	expect(screen.getByText(/in the show's folder/)).toBeInTheDocument();
+	const row = screen.getByTestId('extras-row-trailer');
+	expect(within(row).getByRole('button', { name: '{show}' })).toBeInTheDocument();
+	expect(within(row).getByRole('button', { name: '{extra_title}' })).toBeInTheDocument();
 });
