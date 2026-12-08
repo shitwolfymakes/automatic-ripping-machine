@@ -69,20 +69,37 @@ def _refuse_unrippable_tick(track: Track, edit: TrackEditRequest, unrippable: fr
 _MAKE_KEPT_CLASSES = frozenset({TitleClass.DECOY, TitleClass.DUPLICATE})
 
 
-def _refuse_make_kept(track: Track, edit: TrackEditRequest) -> None:
-    """422 for "use as the film" on a title that is not a decoy or a copy."""
-    if edit.make_kept and track.title_class not in _MAKE_KEPT_CLASSES:
+def _refuse_make_kept(track: Track, edit: TrackEditRequest, unrippable: frozenset[str]) -> None:
+    """422 for "use as the film" on a title that is not a decoy or a copy, or that MakeMKV does not list."""
+    if not edit.make_kept:
+        return
+    if track.title_class not in _MAKE_KEPT_CLASSES:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="Only a decoy or a copy can be made the kept title.",
         )
+    if track.source_ref in unrippable:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="MakeMKV does not list this title, so it cannot be the kept title.",
+        )
+
+
+def _refuse_two_picks(picked: list[Track]) -> None:
+    """422 for a request that makes two different titles the kept title of one group."""
+    owners: dict[str | None, str] = {}
+    for track in picked:
+        if owners.setdefault(track.title_class_ref, track.id) != track.id:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Pick one kept title per group."
+            )
 
 
 async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
     """Make `picked` the kept title of its group: recorded as the operator's choice (`title_class` in the
     track's provenance, replacing an earlier pick of the group), the group's classes swapped, and the
-    operator's own ticks on the two titles dropped so the rip preset's version rule ticks the new film. Returns the ids of
-    every track whose row changed."""
+    operator's own ticks on the two titles dropped so the rip preset's version rule ticks the new film.
+    Returns the ids of every track whose row changed."""
     if not policy_applies(job):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -147,15 +164,16 @@ async def _apply_track_edits(db: AsyncSession, job: Job, edits: list[TrackEditRe
                 detail=f"unknown track_id {edit.track_id} for job {job.id}",
             )
         _refuse_unrippable_tick(track, edit, unrippable)
-        _refuse_make_kept(track, edit)
+        _refuse_make_kept(track, edit, unrippable)
         if _apply_track_edit(job, track, edit):
             identity_touched = True
         db.add(track)
         edited_track_ids.append(track.id)
-    for edit in edits:
-        if edit.make_kept:
-            edited_track_ids.extend(await _apply_make_kept(db, job, by_id[edit.track_id], rows))
-            identity_touched = True
+    picked = list({e.track_id: by_id[e.track_id] for e in edits if e.make_kept}.values())
+    _refuse_two_picks(picked)
+    for track in picked:
+        edited_track_ids.extend(await _apply_make_kept(db, job, track, rows))
+        identity_touched = True
     return edited_track_ids, identity_touched
 
 

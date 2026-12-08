@@ -396,8 +396,11 @@ def promote(
     """`verdicts` (`source_ref` -> class and the ref of the kept title it points at) after the operator makes
     the decoy or copy at `ref` the kept title: it takes the old keeper's class and ref, the old keeper becomes
     its decoy, and every title that pointed at the old keeper points at `ref`. Loops and repeats stay as they
-    are (they point at nothing, or at an extra). Nothing changes when `ref` is not a decoy or a copy."""
-    title_class, old = verdicts[ref]
+    are (they point at nothing, or at an extra). Nothing changes when `ref` is not classified or is not a decoy or a copy."""
+    found = verdicts.get(ref)
+    if found is None:
+        return dict(verdicts)
+    title_class, old = found
     if old is None or title_class not in (TitleClass.DECOY, TitleClass.DUPLICATE):
         return dict(verdicts)
     swapped = {

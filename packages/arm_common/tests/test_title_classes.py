@@ -9,7 +9,6 @@ import pytest
 from arm_common import TitleClass
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
-    promote,
     ALTERNATE_CLASSES,
     KEPT_CLASSES,
     MAIN_FEATURE_MIN_SECONDS,
@@ -21,6 +20,7 @@ from arm_common.title_classes import (
     _playlist_covers_raw,
     classify_titles,
     pick_representative,
+    promote,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "scan_titles" / "bd_decoy_playlists.json"
@@ -493,3 +493,7 @@ def test_promote_swaps_keeper_and_repoints():
 
 def test_promote_leaves_a_kept_title_alone():
     assert promote(_JOHN_WICK, "00006.mpls") == _JOHN_WICK
+
+
+def test_promote_ignores_an_unclassified_ref():
+    assert promote(_JOHN_WICK, "00999.mpls") == _JOHN_WICK

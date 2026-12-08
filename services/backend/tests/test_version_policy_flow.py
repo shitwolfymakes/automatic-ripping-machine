@@ -16,7 +16,7 @@ from arm_backend.version_policy import prefers_stereo_3d, selection_policy, vers
 from arm_common import DiscType, Job, JobStatus, MediaType, Session, TrackStatus, TranscodePreset
 from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.models import Track
-from arm_common.schemas import ScanResult
+from arm_common.schemas import ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
@@ -434,9 +434,7 @@ async def test_applying_a_session_without_a_hub_still_recomputes() -> None:
 # --- "use as the film" ---
 
 
-def _decoy_scan() -> ScanResult:
-    from arm_common.schemas import ScanTitle
-
+def _decoy_scan(extra_decoy: bool = False) -> ScanResult:
     def playlist(index: int, clips: list[int]) -> ScanTitle:
         return ScanTitle(
             index=index,
@@ -448,7 +446,14 @@ def _decoy_scan() -> ScanResult:
         )
 
     clips = list(range(1, 21))
-    return ScanResult(disc_type=DiscType.BLURAY, titles=[playlist(1, clips), playlist(2, clips[::-1])])
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            playlist(1, clips),
+            playlist(2, clips[::-1]),
+            *([playlist(3, clips[1:] + clips[:1])] if extra_decoy else []),
+        ],
+    )
 
 
 def test_make_kept_moves_the_film() -> None:
@@ -494,3 +499,26 @@ def test_make_kept_refuses_a_kept_title() -> None:
     r = _patch(app, token, {"tracks": [{"track_id": film.id, "make_kept": True}]})
     assert r.status_code == 422
     assert r.json()["detail"] == "Only a decoy or a copy can be made the kept title."
+
+
+def test_make_kept_refuses_an_unlisted_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    monkeypatch.setattr("arm_backend.identity.manual_edits.unrippable_refs", lambda scan: frozenset({"2"}))
+    decoy = _by_ref(db)["2"]
+    r = _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "MakeMKV does not list this title, so it cannot be the kept title."
+    assert decoy.title_class is TitleClass.DECOY
+
+
+def test_make_kept_refuses_two_picks_for_one_group() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(extra_decoy=True), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    tracks = _by_ref(db)
+    body = {"tracks": [{"track_id": tracks[r].id, "make_kept": True} for r in ("2", "3")]}
+    r = _patch(app, token, body)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Pick one kept title per group."
