@@ -21,6 +21,6 @@ def rip_outcome_counts(tracks: Sequence[Track]) -> tuple[int, int, int]:
 
 
 def every_title_cancelled(tracks: Sequence[Track]) -> bool:
-    """Whether the operator cancelled every title the rip was for (D95): a cancelled title leaves the kept tracks,
+    """Whether the operator cancelled every title the rip was for: a cancelled title leaves the kept tracks,
     so none is left and at least one was cancelled."""
     return not kept_tracks(tracks) and any(t.status == TrackStatus.CANCELLED for t in tracks)

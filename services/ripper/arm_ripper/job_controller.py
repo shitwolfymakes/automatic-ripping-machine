@@ -323,7 +323,7 @@ class JobController:
 
     def _on_track_cancel_rip(self, envelope: WSEnvelope) -> None:
         """Drop the payload's track from the rip under way, when that rip is of the payload's job: cancelled by the
-        operator (D95), or skipped when it was unticked before a per-title rip reached it."""
+        operator, or skipped when it was unticked before a per-title rip reached it."""
         payload = _command_payload(envelope)
         job_id, track_id = payload.get("job_id"), payload.get("track_id")
         outcome = payload.get("outcome")

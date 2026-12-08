@@ -1,4 +1,4 @@
-"""Cancelling one title mid-rip (D95), driven through the job controller's `track.cancel_rip` command.
+"""Cancelling one title mid-rip, driven through the job controller's `track.cancel_rip` command.
 
 Per title, the title being ripped has its makemkvcon stopped and the rip moves on; a queued one is skipped. One
 `mkv all` run is never stopped: the cancelled title's output is discarded once the run ends.

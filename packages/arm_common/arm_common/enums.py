@@ -202,7 +202,7 @@ class TrackStatus(StrEnum):
     FAILED = "failed"
     # Unticked before a per-title rip reached it: never read, so no file will exist.
     SKIPPED = "skipped"
-    # Cancelled by the operator mid-rip (D95): its run was killed, or its output discarded. Neither a rip nor a
+    # Cancelled by the operator mid-rip: its run was killed, or its output discarded. Neither a rip nor a
     # failure; the title is excluded from the rip's outcome and gets no transcode.
     CANCELLED = "cancelled"
 
