@@ -9,6 +9,7 @@ import pytest
 from arm_common import TitleClass
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
+    promote,
     ALTERNATE_CLASSES,
     KEPT_CLASSES,
     MAIN_FEATURE_MIN_SECONDS,
@@ -465,3 +466,30 @@ def test_a_film_reusing_a_spacer_clip_is_not_a_loop():
 def test_a_play_all_reusing_an_opening_clip_is_not_a_loop():
     verdicts = classify_titles([title(1, 4500, [9, 1, 9, 2, 9, 3])])
     assert verdicts[1].title_class is not TitleClass.LOOP
+
+
+_JOHN_WICK = {
+    "00006.mpls": (TitleClass.PRIMARY, None),
+    "00014.mpls": (TitleClass.DECOY, "00006.mpls"),
+    "00456.mpls": (TitleClass.VARIANT, "00006.mpls"),
+    "00276.mpls": (TitleClass.DUPLICATE, "00006.mpls"),
+    "00812.mpls": (TitleClass.DUPLICATE, "00006.mpls"),
+    "00900.mpls": (TitleClass.LOOP, None),
+    "00901.mpls": (TitleClass.REPEAT, "00102.mpls"),
+}
+
+
+def test_promote_swaps_keeper_and_repoints():
+    after = promote(_JOHN_WICK, "00014.mpls")
+    assert after["00014.mpls"] == (TitleClass.PRIMARY, None)
+    assert after["00006.mpls"] == (TitleClass.DECOY, "00014.mpls")
+    assert after["00456.mpls"] == (TitleClass.VARIANT, "00014.mpls")
+    assert after["00276.mpls"] == (TitleClass.DUPLICATE, "00014.mpls")
+    assert after["00812.mpls"] == (TitleClass.DUPLICATE, "00014.mpls")
+    assert after["00900.mpls"] == _JOHN_WICK["00900.mpls"]
+    assert after["00901.mpls"] == _JOHN_WICK["00901.mpls"]
+    assert _JOHN_WICK["00014.mpls"] == (TitleClass.DECOY, "00006.mpls")
+
+
+def test_promote_leaves_a_kept_title_alone():
+    assert promote(_JOHN_WICK, "00006.mpls") == _JOHN_WICK

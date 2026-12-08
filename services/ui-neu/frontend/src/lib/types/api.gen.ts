@@ -5848,6 +5848,10 @@ export type TrackEditRequest = {
      */
     custom_filename?: string | null;
     /**
+     * Make Kept
+     */
+    make_kept?: boolean | null;
+    /**
      * Revert Fields
      */
     revert_fields?: Array<'role' | 'title' | 'edition' | 'season' | 'episode_number' | 'episode_number_end' | 'episode_name' | 'custom_filename' | 'excluded'>;

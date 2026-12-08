@@ -6,6 +6,7 @@ from sqlmodel import col, select
 
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import (
+    MANUAL,
     record_manual_job,
     record_manual_track,
     revert_manual_track,
@@ -15,10 +16,11 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.title_map_service import rippable_refs, stored_scan, unrippable_refs
 from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
-from arm_common import Job
+from arm_common import Job, TitleClass
 from arm_common.models import Track
 from arm_common.schemas import JobUpdateRequest, TrackEditRequest
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS
+from arm_common.title_classes import promote
 
 # Resolver-owned attributes on TrackEditRequest / JobUpdateRequest: an edit to
 # one of these becomes a `manual` identity proposal (with provenance) instead
@@ -42,7 +44,7 @@ def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
 
 def _apply_track_edit(job: Job, track: Track, edit: TrackEditRequest) -> bool:
     identity_touched = False
-    data = edit.model_dump(exclude_unset=True, exclude={"track_id", "revert_fields"})
+    data = edit.model_dump(exclude_unset=True, exclude={"track_id", "revert_fields", "make_kept"})
     identity = {k: v for k, v in data.items() if k in _IDENTITY_TRACK_ATTRS}
     for key, value in data.items():
         if key not in _IDENTITY_TRACK_ATTRS:
@@ -62,6 +64,49 @@ def _refuse_unrippable_tick(track: Track, edit: TrackEditRequest, unrippable: fr
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"MakeMKV won't rip playlist {track.source_ref}; it cannot be included",
         )
+
+
+_MAKE_KEPT_CLASSES = frozenset({TitleClass.DECOY, TitleClass.DUPLICATE})
+
+
+def _refuse_make_kept(track: Track, edit: TrackEditRequest) -> None:
+    """422 for "use as the film" on a title that is not a decoy or a copy."""
+    if edit.make_kept and track.title_class not in _MAKE_KEPT_CLASSES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Only a decoy or a copy can be made the kept title.",
+        )
+
+
+async def _apply_make_kept(db: AsyncSession, job: Job, picked: Track, rows: list[Track]) -> set[str]:
+    """Make `picked` the kept title of its group: recorded as the operator's choice (`title_class` in the
+    track's provenance, replacing an earlier pick of the group), the group's classes swapped, and the
+    operator's own ticks on the two titles dropped so the rip preset's version rule ticks the new film. Returns the ids of
+    every track whose row changed."""
+    if not policy_applies(job):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"job {job.id} is not a video disc that has yet to start; its kept title cannot change",
+        )
+    old = picked.title_class_ref
+    group = [t for t in rows if t.source_ref == old or t.title_class_ref == old]
+    for track in group:
+        provenance = {k: v for k, v in (track.identity_provenance or {}).items() if k != "title_class"}
+        track.identity_provenance = provenance or None
+    picked.identity_provenance = {**(picked.identity_provenance or {}), "title_class": MANUAL}
+    verdicts = {t.source_ref: (t.title_class, t.title_class_ref) for t in rows if t.title_class is not None}
+    for track in rows:
+        if track.source_ref in (old, picked.source_ref):
+            revert_manual_track(job, track.source_ref, ["excluded"])
+    for ref, found in promote(verdicts, picked.source_ref).items():
+        by_ref = next(t for t in rows if t.source_ref == ref)
+        by_ref.title_class, by_ref.title_class_ref = found
+        db.add(by_ref)
+    changed = {t.id for t in group}
+    scan = stored_scan(job)
+    if scan is not None:
+        changed |= await recompute_ticks(db, job, rows, scan, rippable=rippable_refs(scan))
+    return changed
 
 
 async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | None) -> bool:
@@ -102,10 +147,15 @@ async def _apply_track_edits(db: AsyncSession, job: Job, edits: list[TrackEditRe
                 detail=f"unknown track_id {edit.track_id} for job {job.id}",
             )
         _refuse_unrippable_tick(track, edit, unrippable)
+        _refuse_make_kept(track, edit)
         if _apply_track_edit(job, track, edit):
             identity_touched = True
         db.add(track)
         edited_track_ids.append(track.id)
+    for edit in edits:
+        if edit.make_kept:
+            edited_track_ids.extend(await _apply_make_kept(db, job, by_id[edit.track_id], rows))
+            identity_touched = True
     return edited_track_ids, identity_touched
 
 

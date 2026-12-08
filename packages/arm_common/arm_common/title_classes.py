@@ -388,3 +388,21 @@ def classify_titles(
     classed = _repeats(structured, classed, unlisted)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
+
+
+def promote(
+    verdicts: Mapping[str, tuple[TitleClass, str | None]], ref: str
+) -> dict[str, tuple[TitleClass, str | None]]:
+    """`verdicts` (`source_ref` -> class and the ref of the kept title it points at) after the operator makes
+    the decoy or copy at `ref` the kept title: it takes the old keeper's class and ref, the old keeper becomes
+    its decoy, and every title that pointed at the old keeper points at `ref`. Loops and repeats stay as they
+    are (they point at nothing, or at an extra). Nothing changes when `ref` is not a decoy or a copy."""
+    title_class, old = verdicts[ref]
+    if old is None or title_class not in (TitleClass.DECOY, TitleClass.DUPLICATE):
+        return dict(verdicts)
+    swapped = {
+        other: (c, ref if of == old and c not in NOT_CONTENT_CLASSES else of) for other, (c, of) in verdicts.items()
+    }
+    swapped[ref] = verdicts[old][0], verdicts[old][1]
+    swapped[old] = TitleClass.DECOY, ref
+    return swapped

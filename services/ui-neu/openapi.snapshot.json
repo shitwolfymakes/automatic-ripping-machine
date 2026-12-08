@@ -18785,6 +18785,17 @@
             ],
             "title": "Custom Filename"
           },
+          "make_kept": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Make Kept"
+          },
           "revert_fields": {
             "items": {
               "type": "string",

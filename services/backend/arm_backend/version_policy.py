@@ -16,7 +16,7 @@ from typing import TypedDict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.identity.proposals import preferred_titles, record_preset_selection, revert_manual_track
+from arm_backend.identity.proposals import MANUAL, preferred_titles, record_preset_selection, revert_manual_track
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
 from arm_backend.track_selection import preset_ticks, title_classes
 from arm_backend.transcode_apply import is_passthrough_preset
@@ -24,7 +24,7 @@ from arm_common import DiscType, Job, Session, TranscodePreset
 from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
-from arm_common.title_classes import TitleClass, TitleVerdict, version_sets
+from arm_common.title_classes import TitleClass, TitleVerdict, promote, version_sets
 
 
 def ticks_one_version(job: Job) -> bool:
@@ -114,10 +114,34 @@ async def recompute_ticks(
     ticks = preset_ticks(scan, preset, preferred=preferred, rippable=rippable, **policy)
     if ticks is None:
         return set()
+    columns = title_classes(scan, preferred=preferred, prefer_stereo_3d=policy["prefer_stereo_3d"])
+    ticks, columns = _with_operator_picks(tracks, ticks, columns)
     record_preset_selection(job, {t.source_ref: t.source_ref in ticks for t in tracks}, now=datetime.now(timezone.utc))
-    return _refresh_classes(
-        tracks, title_classes(scan, preferred=preferred, prefer_stereo_3d=policy["prefer_stereo_3d"])
-    )
+    return _refresh_classes(tracks, columns)
+
+
+def _with_operator_picks(
+    tracks: Sequence[Track],
+    ticks: frozenset[str],
+    columns: dict[str, tuple[TitleClass | None, str | None]],
+) -> tuple[frozenset[str], dict[str, tuple[TitleClass | None, str | None]]]:
+    """The classifier's verdicts and the preset's ticks with the operator's "use as the film" picks applied:
+    each picked title takes its keeper's class and tick, and the keeper becomes its decoy."""
+    for track in tracks:
+        if (track.identity_provenance or {}).get("title_class") != MANUAL:
+            continue
+        found = columns.get(track.source_ref)
+        if found is None or found[0] is None or found[1] is None:
+            continue
+        keeper = found[1]
+        verdicts = {ref: (cls, of) for ref, (cls, of) in columns.items() if cls is not None}
+        promoted = promote(verdicts, track.source_ref)
+        if promoted[track.source_ref] == verdicts[track.source_ref]:
+            continue
+        columns = {**columns, **promoted}
+        if keeper in ticks:
+            ticks = (ticks - {keeper}) | {track.source_ref}
+    return ticks, columns
 
 
 def _refresh_classes(tracks: Sequence[Track], columns: dict[str, tuple[TitleClass | None, str | None]]) -> set[str]:
