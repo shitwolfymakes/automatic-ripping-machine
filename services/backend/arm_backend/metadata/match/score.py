@@ -22,17 +22,17 @@ WEIGHT_RUNTIME = 20.0
 WEIGHT_KIND = 10.0
 WEIGHT_AGREEMENT = 10.0
 
-# Number rule factors (spec 4.1).
+# Number rule factors.
 NUMBERS_DIFFER = 0.3
 NUMBERS_PARTIAL = 0.6
 DISC_NUMBER_MISSING = 0.6
 CANDIDATE_SEQUEL_NUMBER = 0.7
 
-# Year distance factors (spec 4.2): festival vs release year is one apart.
+# Year distance factors: festival vs release year is one apart.
 YEAR_ONE_APART = 0.5
 YEAR_FAR_DISTANCE = 3
 
-# Runtime tolerances (spec 4.3, D65): full inside max(3 min, 3 %), zero at 10 %, -0.5 at 25 %, -1 beyond.
+# Runtime tolerances: full inside max(3 min, 3 %), zero at 10 %, -0.5 at 25 %, -1 beyond.
 RUNTIME_FLAT_MINUTES = 3.0
 RUNTIME_FLAT_SHARE = 0.03
 RUNTIME_ZERO_SHARE = 0.10

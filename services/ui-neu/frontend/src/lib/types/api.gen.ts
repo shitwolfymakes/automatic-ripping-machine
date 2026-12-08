@@ -2576,7 +2576,7 @@ export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
 /**
  * IdentifyMatch
  *
- * Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a
+ * Why the weighted search decided what it did. `candidates` holds at most five, best first; for a
  * shortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never
  * re-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low.
  */

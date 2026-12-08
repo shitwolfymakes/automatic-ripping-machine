@@ -1,5 +1,5 @@
 // Test mirrors of what the weighted identify stores in `metadata_json.identify_match` and the shortlist
-// suggestion, shaped like the three real discs the spec works through.
+// suggestion, shaped like three real discs.
 import type { IdentifyMatch, IdentitySuggestion, MatchCandidate } from '$lib/types/api.gen';
 
 const THRESHOLDS = { accept: 65, margin: 10, floor: 40, title_min: 0.7 };

@@ -415,7 +415,7 @@ class IdentifyFlow:
             self.attempts.extend(self.dispatcher.last_attempts)
 
     def _exact(self, scan: ScanResult, hit: MetadataResult, how: str) -> Identification:
-        """A hit found by an exact route (TheDiscDB, fingerprint): it wins, with its text score stored (D68)."""
+        """A hit found by an exact route (TheDiscDB, fingerprint): it wins, with its text score stored."""
         return self.dispatcher.explain_exact(
             scan, hit, how=how, hint_ids=[h.id for h in self.hints], iso_name=self.iso_name
         )
@@ -643,7 +643,7 @@ class IdentifyFlow:
     async def _hold_shortlist(
         self, job: Job, cfg: Config, scan: ScanResult, match: IdentifyMatch, miss_title: str | None
     ) -> None:
-        """Several close titles fit: the operator picks one (D67). The disc follows the video miss path (it waits
+        """Several close titles fit: the operator picks one. The disc follows the video miss path (it waits
         with `block_on_miss`, else it rips unidentified) and the shortlist rides on the job for the card. Nothing
         from a candidate reaches the job's identity."""
         job.metadata_json = suggest_shortlist(job.metadata_json, match, now=datetime.now(timezone.utc))

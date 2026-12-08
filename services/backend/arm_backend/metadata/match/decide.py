@@ -1,4 +1,4 @@
-"""Accept, shortlist or no match, from ranked candidate scores (D62).
+"""Accept, shortlist or no match, from ranked candidate scores.
 
     accept     S1 >= 65 and S1 - S2 >= 10 and T1 >= 0.7  (S2 = 0 when alone)
     shortlist  not accept and S1 >= 40: up to 5 candidates with S >= 40 and S >= S1 - 25
@@ -30,7 +30,7 @@ class Thresholds:
     title_min: float = 0.7
     max_shortlist: int = 5
     band: float = 25.0
-    # An exact hit whose text scores below this gets the `text_disagrees` note (D68).
+    # An exact hit whose text scores below this gets the `text_disagrees` note.
     text_disagrees_below: float = 20.0
 
 

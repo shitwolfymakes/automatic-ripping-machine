@@ -1,4 +1,4 @@
-"""The weighted search's breakdown as the job's `identify_match` section, and its log line (spec 6). Pure."""
+"""The weighted search's breakdown as the job's `identify_match` section, and its log line. Pure."""
 
 from __future__ import annotations
 
