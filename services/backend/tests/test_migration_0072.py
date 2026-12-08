@@ -7,7 +7,7 @@ from __future__ import annotations
 from arm_common import SessionApplication
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0059_task_side_gpu_claims"
+_PARENT = "0071_tick_one_version"
 _REV = "0072_session_application_parked_reason"
 
 
