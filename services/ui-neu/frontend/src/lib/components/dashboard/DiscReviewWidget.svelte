@@ -16,7 +16,7 @@
 		previouslyRippedJobId,
 		reviewPhaseBadge
 	} from '$lib/jobs/review';
-	import { appliedSessionName, reviewSourceRow, reviewStatusLabel } from '$lib/jobs/review-card';
+	import { appliedSessionName, reviewSourceRow, reviewStatusLabel, startBlockedReason } from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
 	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
@@ -106,6 +106,9 @@
 	// "Apply session" is primary.
 	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
 
+	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason.
+	let titlesRead = $derived(reviewData.detail?.titles_read);
+	let startBlocked = $derived(startBlockedReason(titlesRead?.state));
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
 	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
@@ -135,7 +138,8 @@
 			suggestion: !!suggestion,
 			reviewGate: isReviewGate,
 			postRip: isPostRip,
-			rippedNeedsIdentity
+			rippedNeedsIdentity,
+			titles: titlesRead?.state
 		})
 	);
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
@@ -266,6 +270,11 @@
 					{appliedSession}
 					onopenseason={sections.openSeason}
 					onopenepisodes={() => sections.open('episodes')}
+					canEditVersions={$isAdmin && canStart && !rippedNeedsIdentity}
+					onsetversions={async (one) => {
+						await actions.setVersions(displayJob, one);
+						reviewData.loadDetail();
+					}}
 				/>
 			</div>
 		</div>
@@ -301,6 +310,12 @@
 			</div>
 		{/if}
 
+		{#if titlesRead?.state === 'failed'}
+			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
+				{titlesRead.message ?? 'MakeMKV could not read this disc.'} Cancel discards this job.
+			</p>
+		{/if}
+
 		<!-- Error banner -->
 		{#if actions.errorMessage}
 			<div class="alert alert-danger disc-review-widget-error">
@@ -322,6 +337,7 @@
 			{isMusic}
 			{isPostRip}
 			{canStart}
+			{startBlocked}
 			{episodeRow}
 			previouslyRipped={!!previousId}
 			{fromIso}

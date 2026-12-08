@@ -86,6 +86,23 @@ describe('ripPlanSummary', () => {
 		expect(s).toMatchObject({ bytes: 30 * GB, mode: 'mkv_all' });
 	});
 
+	it('leaves out the titles MakeMKV cannot rip: no read writes them, and auto does not count them as unticked', () => {
+		const all = tracks([10 * GB, 20 * GB, 30 * GB], [true, true, false]);
+		all[2] = { ...all[2], unrippable: true };
+		expect(ripPlanSummary(all, job('auto'))).toEqual({
+			titles: 2,
+			ticked: 2,
+			bytes: 30 * GB,
+			unticked: 0,
+			mode: 'mkv_all',
+			started: false
+		});
+	});
+
+	it('is null when MakeMKV can rip none of the titles', () => {
+		expect(ripPlanSummary([createTrack({ unrippable: true })], job('mkv_all'))).toBeNull();
+	});
+
 	it('counts every title for the mkv all method', () => {
 		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), job('mkv_all'));
 		expect(s).toMatchObject({ ticked: 1, bytes: 30 * GB, unticked: 1, mode: 'mkv_all' });
