@@ -34,7 +34,8 @@ EDITION_MIN_OVERLAP = 0.5
 # Cuts closer than this are not called editions.
 EDITION_MIN_DELTA_SECONDS = 180
 MAIN_FEATURE_MIN_SECONDS = 45 * 60
-# A title that plays one clip this many times is a menu or screensaver loop.
+# A title of at most this many distinct clips, one of them played this many times, is a menu or screensaver loop.
+LOOP_MAX_DISTINCT_CLIPS = 2
 LOOP_MIN_REPEATS = 3
 
 
@@ -136,11 +137,16 @@ def _demote_groups(
     return result
 
 
+def _is_loop(title: ScanTitle) -> bool:
+    counts = Counter(title.segment_map or [])
+    return len(counts) <= LOOP_MAX_DISTINCT_CLIPS and max(counts.values(), default=0) >= LOOP_MIN_REPEATS
+
+
 def _loops(titles: Sequence[ScanTitle], classed: _Classed) -> _Classed:
-    """Structured titles that play one clip LOOP_MIN_REPEATS or more times."""
+    """Structured titles of at most LOOP_MAX_DISTINCT_CLIPS clips, one played LOOP_MIN_REPEATS or more times."""
     result = dict(classed)
     for title in titles:
-        if title.index not in result and max(Counter(title.segment_map or []).values(), default=0) >= LOOP_MIN_REPEATS:
+        if title.index not in result and _is_loop(title):
             result[title.index] = TitleVerdict(title.index, TitleClass.LOOP, None)
     return result
 

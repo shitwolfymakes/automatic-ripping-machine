@@ -454,3 +454,14 @@ def test_listed_episode_inside_a_play_all_stays_kept():
 def test_not_content_classes_are_neither_kept_nor_alternates():
     assert NOT_CONTENT_CLASSES == {TitleClass.LOOP, TitleClass.REPEAT}
     assert not NOT_CONTENT_CLASSES & (KEPT_CLASSES | ALTERNATE_CLASSES)
+
+
+def test_a_film_reusing_a_spacer_clip_is_not_a_loop():
+    clips = [c for n in range(1, 21) for c in (n, 99)]
+    verdicts = classify_titles([title(1, FEATURE, clips)])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_play_all_reusing_an_opening_clip_is_not_a_loop():
+    verdicts = classify_titles([title(1, 4500, [9, 1, 9, 2, 9, 3])])
+    assert verdicts[1].title_class is not TitleClass.LOOP
