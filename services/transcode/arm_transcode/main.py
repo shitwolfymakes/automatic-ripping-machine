@@ -36,12 +36,13 @@ import ssl
 import sys
 import tempfile
 import threading
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from pathlib import Path, PurePosixPath
 from types import TracebackType
 
-from arm_common import configure_service_logging, with_log_context
+from arm_common import configure_service_logging, log_event, with_log_context
 from arm_common.encoders import EncoderSpec
 from arm_common.schemas.handbrake import HandbrakeSettings
 from arm_common.schemas import (
@@ -410,7 +411,6 @@ async def _report_complete(
         size_bytes=size,
         duration_seconds=duration,
     )
-    logger.debug("task complete output=%s size=%d", relative, size)
 
 
 _COVER_SUFFIXES = {"image/jpeg": ".jpg", "image/png": ".png"}
@@ -425,7 +425,7 @@ async def _download_cover_art(api: BackendClient, task_id: str, workdir: Path) -
         logger.warning("cover art download failed; encoding without it: %s", exc)
         return None
     if fetched is None:
-        logger.info("no cover art for this track")
+        logger.debug("no cover art for this track")
         return None
     content, content_type = fetched
     suffix = _COVER_SUFFIXES.get(content_type)
@@ -448,6 +448,42 @@ async def _cover_art_file(api: BackendClient, task_id: str, *, wanted: bool) -> 
         return
     with tempfile.TemporaryDirectory(prefix="arm-cover-") as workdir:
         yield await _download_cover_art(api, task_id, Path(workdir))
+
+
+def _elapsed(started: float) -> float:
+    """Seconds since the `time.monotonic()` reading `started`, to one decimal."""
+    return round(time.monotonic() - started, 1)
+
+
+def _log_claimed(
+    task_id: str,
+    registered: RegisterTranscoderResponse,
+    preset: TranscodePresetView,
+    raw_input: Path,
+    final_output: Path,
+) -> None:
+    """Log the claimed task and the encode it starts, at info, so a task's lifecycle reads without debug logging."""
+    track = registered.source_track
+    log_event(
+        logger,
+        "transcode.claimed",
+        f"transcode task claimed: track {track.index} ({track.kind}), source {raw_input}",
+        task_id=task_id,
+        track_index=track.index,
+        track_kind=str(track.kind),
+        source_path=str(raw_input),
+        output_path=str(final_output),
+    )
+    ref = f" ({preset.preset_ref})" if preset.preset_ref else ""
+    log_event(
+        logger,
+        "transcode.started",
+        f"transcode started: tool {preset.tool.value}, preset {preset.name!r}{ref}",
+        task_id=task_id,
+        tool=preset.tool.value,
+        preset=preset.name,
+        preset_ref=preset.preset_ref,
+    )
 
 
 async def _encode_and_report(
@@ -480,6 +516,8 @@ async def _encode_and_report(
     tool = preset.tool
     duration = registered.source_track.duration_seconds
 
+    _log_claimed(task_id, registered, preset, raw_input, final_output)
+    started = time.monotonic()
     state = ProgressState()
     try:
         async with (
@@ -500,12 +538,26 @@ async def _encode_and_report(
     except EncodeStopped:
         if stop.claim_lost:
             return 0
-        logger.info("task cancelled cleanly")
+        log_event(
+            logger,
+            "transcode.cancelled",
+            "transcode cancelled by user",
+            task_id=task_id,
+            elapsed_seconds=_elapsed(started),
+        )
         await flush_logs()
         await api.fail(task_id, last_error="cancelled by user")
         return 0
     except Exception as exc:
-        logger.exception("encoder failed: %s", exc)
+        logger.error(
+            "transcode failed: %s",
+            exc,
+            exc_info=True,
+            extra={
+                "event": "transcode.failed",
+                "fields": {"task_id": task_id, "reason": _clip_error(str(exc)), "elapsed_seconds": _elapsed(started)},
+            },
+        )
         await flush_logs()
         await api.fail(task_id, last_error=_clip_error(str(exc)))
         return 1
@@ -520,6 +572,16 @@ async def _encode_and_report(
             planned_output=planned_output,
             size=size,
             duration=duration,
+        )
+        elapsed = _elapsed(started)
+        log_event(
+            logger,
+            "transcode.completed",
+            f"transcode completed in {elapsed}s: {final_output} ({size} bytes)",
+            task_id=task_id,
+            output_path=str(final_output),
+            size_bytes=size,
+            elapsed_seconds=elapsed,
         )
         return 0
 
