@@ -1,7 +1,7 @@
 """iso_name joins the disc-hint sources, on by default
 
 Revision ID: 0079_iso_name_hint_source
-Revises: 0072_parked_reason
+Revises: 0075_tv_session_extras_templates
 """
 
 from typing import Union
@@ -10,7 +10,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0079_iso_name_hint_source"
-down_revision: Union[str, None] = "0072_parked_reason"
+down_revision: Union[str, None] = "0075_tv_session_extras_templates"
 branch_labels: Union[str, None] = None
 depends_on: Union[str, None] = None
 
