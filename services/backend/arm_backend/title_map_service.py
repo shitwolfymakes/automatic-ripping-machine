@@ -117,7 +117,7 @@ def job_stereo_3d_refs(job: Job) -> frozenset[str]:
 
 def keep_3d_refs(scan: ScanResult | None, tracks: Sequence[Track], prefers_3d: bool) -> list[str]:
     """The `source_ref`s of the rip's ticked tracks whose MVC dependent view the ripper must keep: 3D titles of a job
-    that keeps 3D (D60: no transcode), in track order. MakeMKV leaves the dependent view out unless told otherwise."""
+    that keeps 3D (no transcode), in track order. MakeMKV leaves the dependent view out unless told otherwise."""
     if scan is None or not prefers_3d:
         return []
     stereo = stereo_3d_refs(scan)

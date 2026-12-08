@@ -46,7 +46,7 @@
 	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
 	let editEpisodeName = $state(track.episode_name ?? '');
 
-	// D98: a typed edition always reaches the file names.
+	// A typed edition always reaches the file names.
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 
 	function chooseMode(next: Mode) {
