@@ -40,6 +40,10 @@
 	let presetsLoading = $state(true);
 	let selected = $state<string>('');
 	let collisions = $state<CollisionInfo[]>([]);
+	// A park whose outputs would collide once filed: the apply landed, and the
+	// dialog stays open to warn before reporting it (Apply), or to re-apply it
+	// with overwrite.
+	let parked = $state<ApplySessionResponse | null>(null);
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
 
@@ -107,11 +111,22 @@
 			});
 	});
 
+	// The collisions view's Cancel; parked, its Apply: the park stands, so report it.
+	function closeCollisions(): void {
+		if (parked) onapplied(parked);
+		else onclose();
+	}
+
 	async function applyOnce(overwrite: boolean): Promise<void> {
 		submitting = true;
 		error = null;
 		try {
 			const resp = await applySession(job.id, { session_id: selected, overwrite });
+			if (!overwrite && resp.collisions.length > 0) {
+				parked = resp;
+				collisions = resp.collisions;
+				return;
+			}
 			onapplied(resp);
 		} catch (e) {
 			const found = collisionsFromApplyError(e);
@@ -193,7 +208,14 @@
 				</button>
 			</div>
 		{:else}
-			<ApplySessionCollisions {collisions} jobId={job.id} {submitting} {onclose} onoverwrite={() => applyOnce(true)} />
+			<ApplySessionCollisions
+				{collisions}
+				jobId={job.id}
+				{submitting}
+				parked={parked !== null}
+				onclose={closeCollisions}
+				onoverwrite={() => applyOnce(true)}
+			/>
 		{/if}
 	</div>
 </div>

@@ -311,6 +311,16 @@ describe('ApplySessionDialog branches', () => {
 		});
 	});
 
+	describe('preset lists failing', () => {
+		it('still lists the sessions, and the recipe falls back to preset ids', async () => {
+			fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_a', name: 'Alpha', rip_preset_id: 'rip_1' })]);
+			fetchRipPresetsMock.mockRejectedValue(new Error('network down'));
+			renderDialog();
+			await pickSession(/Alpha/, 'ses_a');
+			await waitFor(() => expect(screen.getByTestId('recipe-rip-preset')).toHaveTextContent('rip_1'));
+		});
+	});
+
 	describe('apply failures', () => {
 		async function applyWith(rejection: unknown) {
 			fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_a', name: 'Alpha' })]);
