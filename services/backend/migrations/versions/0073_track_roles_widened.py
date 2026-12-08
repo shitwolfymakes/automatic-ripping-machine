@@ -1,4 +1,4 @@
-"""Track roles widened (D80): `other` is folded into `extra`.
+"""Track roles widened: `other` is folded into `extra`.
 
 `TrackRole` gains trailer / featurette / deleted_scene / behind_the_scenes /
 interview / short and loses `other`. `tracks.role` is a VARCHAR, so only stored

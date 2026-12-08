@@ -1,4 +1,4 @@
-"""Extras templates for TV sessions (D87): `sessions.extras_templates` on TV rows.
+"""Extras templates for TV sessions: `sessions.extras_templates` on TV rows.
 
 Movie sessions got the column in 0074. A TV session carries the same map, one
 path template per extra role, with the folders under the show's folder
