@@ -830,6 +830,30 @@ async def test_a_restart_resume_in_mkv_all_mode_reads_the_whole_disc_again(monke
     assert calls[0]["options"].per_title is False
 
 
+async def test_a_rip_start_with_a_settled_title_keeps_its_file_without_the_restart_flag(monkeypatch, env) -> None:
+    """A restart the boot probe did not resume reaches the rip through plain rip-start (the idle heartbeat): the
+    settled title's file stays, and the rip goes into a resume folder beside it."""
+    raw: Path = env["raw"]
+    tracks = [_settled(0, raw, expected=10), _sized(1, 100)]
+
+    calls = _script(monkeypatch, [_rip_unsettled])
+    await env["controller"]._execute_rip(
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            end_on_completion_message=False,
+            job_id=_JOB,
+            rip_preset_id="rpr",
+            tracks=tracks,
+            rip_invocation=RipInvocation.MKV_ALL,
+        ),
+    )
+
+    assert calls[0]["output_dir"] == raw / "resume-1"
+    assert (raw / "Disc_t00.mkv").exists()
+
+
 async def test_a_restart_resume_rips_into_the_first_unused_resume_folder(monkeypatch, env) -> None:
     raw: Path = env["raw"]
     tracks = [_settled(0, raw / "resume-1", expected=100), _sized(1, 10)]
