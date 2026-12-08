@@ -27,7 +27,8 @@ describe('tickMeaning', () => {
 		[null, 'awaiting_review', 'queued', 'transcode-only'],
 		['per_title', 'ripping', 'queued', 'transcode-only'],
 		['auto', 'ripped', 'done', 'transcode-only'],
-		['per_title', 'awaiting_review', 'skipped', 'not-ripped']
+		['per_title', 'awaiting_review', 'skipped', 'not-ripped'],
+		['per_title', 'ripping', 'cancelled', 'not-ripped']
 	] as const)('method %s, job %s, track %s is %s', (method, status, trackStatus, expected) => {
 		expect(tickMeaning({ status: trackStatus }, job(method, status))).toBe(expected);
 	});
@@ -36,7 +37,8 @@ describe('tickMeaning', () => {
 		['per_title', 'queued', 'transcode-only'],
 		['mkv_all', 'done', 'transcode-only'],
 		['per_title', 'skipped', 'not-ripped'],
-		['mkv_all', 'skipped', 'not-ripped']
+		['mkv_all', 'skipped', 'not-ripped'],
+		['mkv_all', 'cancelled', 'not-ripped']
 	] as const)('after Start froze %s, track %s is %s', (invocation, trackStatus, expected) => {
 		expect(tickMeaning({ status: trackStatus }, ran(invocation))).toBe(expected);
 	});
@@ -50,7 +52,7 @@ describe('tickTitle', () => {
 	it('words each meaning', () => {
 		expect(tickTitle('rip-and-transcode')).toBe('Rip and transcode this title');
 		expect(tickTitle('transcode-only')).toBe('Include this title in the transcode');
-		expect(tickTitle('not-ripped')).toBe('Not ripped: it was unticked when the rip started');
+		expect(tickTitle('not-ripped')).toBe('Not ripped: it was unticked or cancelled before it was read');
 	});
 });
 

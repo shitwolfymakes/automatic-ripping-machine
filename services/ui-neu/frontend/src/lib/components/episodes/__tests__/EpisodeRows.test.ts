@@ -53,6 +53,6 @@ describe('EpisodeRows include box', () => {
 	it('is disabled for a title that was not ripped', () => {
 		const b = box('skipped', { status: 'ripped', rip_invocation: 'per_title' });
 		expect(b).toBeDisabled();
-		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked when the rip started');
+		expect(b).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
 	});
 });
