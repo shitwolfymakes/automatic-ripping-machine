@@ -2,6 +2,7 @@
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import { canNameVersion } from '$lib/jobs/edition';
 	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
+	import { factChips, trackToRow } from '$lib/jobs/review-rows';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { cancelTrackRip } from '$lib/api/jobs';
 	import { addToast } from '$lib/stores/toast.svelte';
@@ -113,6 +114,7 @@
 						{job}
 						{track}
 						classLabel={titleClassLabel(track, refIndex)}
+						chips={factChips(trackToRow(track, refIndex))}
 						nameable={canNameVersion(track, tracks)}
 						{preview}
 						{tracksAreSeries}
