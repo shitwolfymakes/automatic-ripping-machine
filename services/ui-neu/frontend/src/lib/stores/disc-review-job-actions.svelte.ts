@@ -1,8 +1,18 @@
-// The review card's job actions: cancel, delete, start the rip and pause
-// the countdown, with each one's busy flag, the delete confirmation and
-// the error banner's message.
-import type { JobView } from '$lib/types/api.gen';
-import { abandonJob, deleteJob, patchJob, startWaitingJob, pauseWaitingJob, resolveJob } from '$lib/api/jobs';
+// The review card's job actions: cancel, delete, start the rip, pause the
+// countdown and the outcomes of a failed MakeMKV title read, with each one's
+// busy flag, the delete confirmation and the error banner's message.
+import type { JobView, TitlesReadView, WholeDiscRipRequest } from '$lib/types/api.gen';
+import {
+	abandonJob,
+	deleteJob,
+	patchJob,
+	startWaitingJob,
+	pauseWaitingJob,
+	resolveJob,
+	retryTitlesRead,
+	ripWholeDisc
+} from '$lib/api/jobs';
+import { ApiError } from '$lib/api/client';
 import { cancelIsoRip } from '$lib/api/iso';
 import { errorMessage } from '$lib/utils/errors';
 
@@ -24,6 +34,10 @@ export class DiscReviewJobActions {
 	deleting = $state(false);
 	starting = $state(false);
 	pauseBusy = $state(false);
+	retryingTitles = $state(false);
+	// A title read this card asked for: the card shows it pending, not failed,
+	// until the backend's state catches up.
+	titlesRetryPending = $state(false);
 	confirmDelete = $state(false);
 	// Cancel abandons, which the remove_raw_on_abandon setting may turn into
 	// removing the partial rip, so it asks first like Delete.
@@ -129,6 +143,43 @@ export class DiscReviewJobActions {
 		} finally {
 			this.starting = false;
 		}
+	};
+
+	// Read the titles again. The card stays, its title read pending. A 409
+	// whose reload finds the read pending means a read is already running, so
+	// the card shows it pending instead of an error.
+	retryTitles = async (
+		job: JobView | undefined,
+		reload: () => Promise<TitlesReadView['state'] | undefined>
+	): Promise<void> => {
+		if (!job) return;
+		this.retryingTitles = true;
+		this.errorMessage = null;
+		try {
+			await retryTitlesRead(job.id);
+			this.titlesRetryPending = true;
+			await reload();
+			this.#done.refresh();
+		} catch (e) {
+			await this.#retryRefused(e, reload);
+		} finally {
+			this.retryingTitles = false;
+		}
+	};
+
+	#retryRefused = async (e: unknown, reload: () => Promise<TitlesReadView['state'] | undefined>): Promise<void> => {
+		if (e instanceof ApiError && e.status === 409 && (await reload()) === 'pending') {
+			this.titlesRetryPending = true;
+			return;
+		}
+		this.errorMessage = errorMessage(e, 'Failed to retry the title read');
+	};
+
+	// Copy the whole disc as a data disc or an ISO image; the card leaves the
+	// dashboard as the rip starts.
+	ripWholeDisc = async (job: JobView | undefined, copyAs: WholeDiscRipRequest['copy_as']): Promise<void> => {
+		if (!job) return;
+		await this.#launch(() => ripWholeDisc(job.id, copyAs));
 	};
 
 	setPaused = async (job: JobView | undefined, paused: boolean): Promise<void> => {

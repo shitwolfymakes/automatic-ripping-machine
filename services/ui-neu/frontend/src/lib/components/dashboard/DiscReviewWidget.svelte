@@ -16,7 +16,14 @@
 		previouslyRippedJobId,
 		reviewPhaseBadge
 	} from '$lib/jobs/review';
-	import { appliedSessionName, reviewSourceRow, reviewStatusLabel, startBlockedReason } from '$lib/jobs/review-card';
+	import {
+		appliedSessionName,
+		cancelWording,
+		reviewSourceRow,
+		reviewStatusLabel,
+		startBlockedReason,
+		titlesFailedNote
+	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
 	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
@@ -109,6 +116,12 @@
 	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason.
 	let titlesRead = $derived(reviewData.detail?.titles_read);
 	let startBlocked = $derived(startBlockedReason(titlesRead?.state));
+	// A failed read swaps Start for its outcomes: retry, a whole-disc copy (at
+	// the review gate only) or eject, which is Cancel's abandon.
+	let titlesFailed = $derived(titlesRead?.state === 'failed');
+	let wholeDiscOffered = $derived(titlesFailed && isReviewGate);
+	let retryPending = $derived(actions.titlesRetryPending && titlesRead?.state === 'pending');
+	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
 	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
@@ -117,18 +130,19 @@
 	// completes that drive retires and reads as a plain drive, matching the
 	// card leaving the dashboard.
 	let fromIso = $derived(liveSource(drive) !== null);
+	// An ISO source has no tray, so Cancel ejects only a real disc.
+	let ejects = $derived(titlesFailed && !fromIso);
 
 	let jobMeta = $derived(readJobMetadata(displayJob.metadata_json, displayJob));
 
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
 	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
-	// The Cancel confirmation's wording: a held repeat disc is discarded, an ISO
-	// rip also loses its virtual drive, and either way the raw-files setting
-	// decides the partial rip.
-	let cancelVerb = $derived(previousId ? 'Discard' : 'Cancel');
-	let cancelQuestion = $derived(fromIso ? 'Cancel this rip and remove the virtual drive?' : `${cancelVerb} this job?`);
-	let cancelMessage = $derived(`${cancelQuestion} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`);
+	// The Cancel confirmation's wording; the raw-files setting decides the partial rip.
+	let cancelText = $derived(cancelWording({ ejects, previouslyRipped: !!previousId, fromIso }));
+	let cancelMessage = $derived(
+		`${cancelText.question} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`
+	);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(identitySuggestionOf(displayJob));
@@ -186,6 +200,12 @@
 			sections.close('episodes');
 		}
 		handleTitleApply();
+	}
+
+	// Reloads the card after a retry and answers where the title read now stands.
+	async function reloadTitlesRead() {
+		await reviewData.loadDetail();
+		return reviewData.detail?.titles_read?.state;
 	}
 
 	function handleSessionApplied() {
@@ -313,9 +333,10 @@
 			</div>
 		{/if}
 
-		{#if titlesRead?.state === 'failed'}
+		{#if titlesFailed}
 			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
-				{titlesRead.message ?? 'MakeMKV could not read this disc.'} Cancel discards this job.
+				{titlesRead?.message ?? 'MakeMKV could not read this disc.'}
+				{failedNote}
 			</p>
 		{/if}
 
@@ -344,9 +365,15 @@
 			{episodeRow}
 			previouslyRipped={!!previousId}
 			{fromIso}
+			{titlesFailed}
+			{retryPending}
+			{wholeDiscOffered}
+			{ejects}
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
+			onretrytitles={() => actions.retryTitles(job, reloadTitlesRead)}
+			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
 		/>
 
 		<!-- Expanded sections -->
@@ -422,9 +449,9 @@
 
 	<ConfirmDialog
 		open={actions.confirmCancel}
-		title={`${cancelVerb} job`}
+		title={cancelText.title}
 		message={cancelMessage}
-		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
+		confirmLabel={cancelText.confirmLabel}
 		variant="danger"
 		onconfirm={() => actions.cancel(job, fromIso)}
 		oncancel={() => (actions.confirmCancel = false)}

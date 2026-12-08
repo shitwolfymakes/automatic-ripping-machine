@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import type { JobView } from '$lib/types/api.gen';
 import {
 	appliedSessionName,
+	cancelWording,
 	discFactsLine,
 	episodeMatchingDetail,
 	matchDetailLine,
@@ -9,6 +10,7 @@ import {
 	reviewSourceRow,
 	reviewStatusLabel,
 	startBlockedReason,
+	titlesFailedNote,
 	type StatusLabelFlags
 } from '../review-card';
 import { createDriveSummary, createIsoDrive } from '$lib/__fixtures__/drive';
@@ -238,5 +240,59 @@ describe('appliedSessionName', () => {
 	});
 	it('shortens an unknown pending id longer than 15 characters', () => {
 		expect(appliedSessionName(null, 'ses_0123456789abcdef', names)).toBe('ses_0123456789a...');
+	});
+});
+
+describe('titlesFailedNote', () => {
+	it('adds nothing after the no_disc and drive_busy sentences, which name retry and eject', () => {
+		expect(titlesFailedNote('no_disc', true)).toBeNull();
+		expect(titlesFailedNote('drive_busy', false)).toBeNull();
+	});
+
+	it('names retry, the whole-disc copies and eject at the review gate', () => {
+		expect(titlesFailedNote('timed_out', true)).toBe(
+			'Retry the title read, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
+				'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
+		);
+	});
+
+	it('names retry and eject without the whole-disc copies', () => {
+		expect(titlesFailedNote(undefined, false)).toBe('Retry the title read, or eject to end this job.');
+	});
+});
+
+describe('cancelWording', () => {
+	const flags = { ejects: false, previouslyRipped: false, fromIso: false };
+
+	it('ejects a disc MakeMKV could not read', () => {
+		expect(cancelWording({ ...flags, ejects: true, previouslyRipped: true })).toEqual({
+			title: 'Eject disc',
+			question: 'Eject the disc and end this job?',
+			confirmLabel: 'Eject'
+		});
+	});
+
+	it('cancels a job', () => {
+		expect(cancelWording(flags)).toEqual({
+			title: 'Cancel job',
+			question: 'Cancel this job?',
+			confirmLabel: 'Cancel job'
+		});
+	});
+
+	it('discards a held repeat disc', () => {
+		expect(cancelWording({ ...flags, previouslyRipped: true })).toEqual({
+			title: 'Discard job',
+			question: 'Discard this job?',
+			confirmLabel: 'Discard'
+		});
+	});
+
+	it('names the virtual drive of an ISO rip', () => {
+		expect(cancelWording({ ...flags, fromIso: true, previouslyRipped: true })).toEqual({
+			title: 'Discard job',
+			question: 'Cancel this rip and remove the virtual drive?',
+			confirmLabel: 'Discard'
+		});
 	});
 });

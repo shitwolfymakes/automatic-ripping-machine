@@ -1,5 +1,5 @@
 // The review card's text, built from the job's state.
-import type { JobView, TitlesReadView } from '$lib/types/api.gen';
+import type { JobView, ScanFailureReason, TitlesReadView } from '$lib/types/api.gen';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import { videoTypeLabel } from '$lib/jobs/fields';
 import { providerLabel } from '$lib/settings/provider-labels';
@@ -41,6 +41,44 @@ export function startBlockedReason(titles: TitlesReadView['state'] | undefined):
 	if (titles === 'pending') return 'Waiting for MakeMKV to read the disc';
 	if (titles === 'failed') return 'MakeMKV could not read this disc';
 	return null;
+}
+
+// Failures whose backend sentence already tells the operator to retry or eject.
+const SELF_EXPLAINED_FAILURES: ReadonlySet<ScanFailureReason> = new Set(['no_disc', 'drive_busy']);
+
+/**
+ * What the operator can do about a failed title read, shown after the
+ * backend's sentence; null when that sentence already says it. The
+ * whole-disc copies are named only where they are offered.
+ */
+export function titlesFailedNote(reason: ScanFailureReason | undefined, wholeDisc: boolean): string | null {
+	if (reason && SELF_EXPLAINED_FAILURES.has(reason)) return null;
+	if (!wholeDisc) return 'Retry the title read, or eject to end this job.';
+	return (
+		'Retry the title read, rip the whole disc as a data disc or an ISO dump, or eject to end this job. ' +
+		'A whole-disc copy takes what the drive returns, so it may still be encrypted.'
+	);
+}
+
+/** The Cancel confirmation's wording. */
+export interface CancelWording {
+	title: string;
+	question: string;
+	confirmLabel: string;
+}
+
+/**
+ * Cancel ejects a disc MakeMKV could not read and discards a held repeat
+ * disc; an ISO rip's question names the virtual drive it removes.
+ */
+export function cancelWording(flags: { ejects: boolean; previouslyRipped: boolean; fromIso: boolean }): CancelWording {
+	if (flags.ejects) return { title: 'Eject disc', question: 'Eject the disc and end this job?', confirmLabel: 'Eject' };
+	const verb = flags.previouslyRipped ? 'Discard' : 'Cancel';
+	return {
+		title: `${verb} job`,
+		question: flags.fromIso ? 'Cancel this rip and remove the virtual drive?' : `${verb} this job?`,
+		confirmLabel: flags.previouslyRipped ? 'Discard' : 'Cancel job'
+	};
 }
 
 /**
