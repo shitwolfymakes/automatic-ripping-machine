@@ -38,21 +38,69 @@ _EXTRA_FOLDERS: dict[TrackRole, str] = {
     TrackRole.EXTRA: "Other",
 }
 
-# The "Folder" preset: every extra kind in its own folder beside the film. New movie sessions start from it.
-DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = {
-    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}} - {{transcode_slug}}.{{ext}}"
-    for role in EXTRA_ROLES
+# Plex's inline-extra suffix per kind: the file name must end with it (`Name-trailer.mkv`).
+_EXTRA_SUFFIXES: dict[TrackRole, str] = {
+    TrackRole.TRAILER: "-trailer",
+    TrackRole.FEATURETTE: "-featurette",
+    TrackRole.DELETED_SCENE: "-deleted",
+    TrackRole.BEHIND_THE_SCENES: "-behindthescenes",
+    TrackRole.INTERVIEW: "-interview",
+    TrackRole.SHORT: "-short",
+    TrackRole.EXTRA: "-other",
 }
 
+_MOVIE_DIR = "{title} ({year?})"
+
+
+def _folders_presets(*, with_preset: bool) -> dict[str, str]:
+    tail = " - {transcode_slug}.{ext}" if with_preset else ""
+    return {role.value: f"{_MOVIE_DIR}/{_EXTRA_FOLDERS[role]}/{{extra_title}}{tail}" for role in EXTRA_ROLES}
+
+
+def _suffix_presets(*, with_preset: bool) -> dict[str, str]:
+    head, tail = (" - {transcode_slug}", ".{ext}") if with_preset else ("", "")
+    return {role.value: f"{_MOVIE_DIR}/{{extra_title}}{head}{_EXTRA_SUFFIXES[role]}{tail}" for role in EXTRA_ROLES}
+
+
+# The "Folder" preset: every extra kind in its own folder beside the film. New movie sessions start from it.
+DEFAULT_EXTRAS_TEMPLATES: dict[str, str] = _folders_presets(with_preset=True)
+
 # The same folders for a session with no transcode preset, which has no `{transcode_slug}` or `{ext}`.
-DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = {
-    role.value: f"{{title}} ({{year?}})/{_EXTRA_FOLDERS[role]}/{{extra_title}}" for role in EXTRA_ROLES
-}
+DEFAULT_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _folders_presets(with_preset=False)
+
+# The "Suffix" preset: Plex's inline extras, beside the film with the kind as the file name's ending.
+SUFFIX_EXTRAS_TEMPLATES: dict[str, str] = _suffix_presets(with_preset=True)
+SUFFIX_EXTRAS_TEMPLATES_NO_PRESET: dict[str, str] = _suffix_presets(with_preset=False)
 
 
 def default_extras_templates(has_transcode_preset: bool) -> dict[str, str]:
     """A fresh copy of the folder defaults that fit a session with or without a transcode preset."""
     return dict(DEFAULT_EXTRAS_TEMPLATES if has_transcode_preset else DEFAULT_EXTRAS_TEMPLATES_NO_PRESET)
+
+
+def suffix_extras_templates(has_transcode_preset: bool) -> dict[str, str]:
+    """A fresh copy of the suffix preset that fits a session with or without a transcode preset."""
+    return dict(SUFFIX_EXTRAS_TEMPLATES if has_transcode_preset else SUFFIX_EXTRAS_TEMPLATES_NO_PRESET)
+
+
+def switch_extras_presets(
+    templates: dict[str, str], *, had_transcode_preset: bool, has_transcode_preset: bool
+) -> dict[str, str]:
+    """Move each template that is still a preset of the old variant (with or without a transcode preset) to the
+    same preset of the new one; a customised template is kept as it is."""
+    if had_transcode_preset == has_transcode_preset:
+        return dict(templates)
+    old_folders, new_folders = (default_extras_templates(v) for v in (had_transcode_preset, has_transcode_preset))
+    old_suffix, new_suffix = (suffix_extras_templates(v) for v in (had_transcode_preset, has_transcode_preset))
+    out: dict[str, str] = {}
+    for role, template in templates.items():
+        if template == old_folders.get(role):
+            out[role] = new_folders[role]
+        elif template == old_suffix.get(role):
+            out[role] = new_suffix[role]
+        else:
+            out[role] = template
+    return out
 
 
 # Per-media-type allowed tokens.

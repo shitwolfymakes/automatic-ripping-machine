@@ -1870,6 +1870,32 @@ export type ExternalIds = {
 };
 
 /**
+ * ExtrasPresetSet
+ */
+export type ExtrasPresetSet = {
+    /**
+     * Folders
+     */
+    folders: {
+        [key: string]: string;
+    };
+    /**
+     * Suffix
+     */
+    suffix: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * ExtrasPresetsResponse
+ */
+export type ExtrasPresetsResponse = {
+    transcode: ExtrasPresetSet;
+    rip_only: ExtrasPresetSet;
+};
+
+/**
  * FailTaskRequest
  */
 export type FailTaskRequest = {
@@ -9849,6 +9875,22 @@ export type NamingVariablesApiNamingVariablesGetResponses = {
 };
 
 export type NamingVariablesApiNamingVariablesGetResponse = NamingVariablesApiNamingVariablesGetResponses[keyof NamingVariablesApiNamingVariablesGetResponses];
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/naming/extras-presets';
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtrasPresetsResponse;
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponse = NamingExtrasPresetsApiNamingExtrasPresetsGetResponses[keyof NamingExtrasPresetsApiNamingExtrasPresetsGetResponses];
 
 export type JobNamingPreviewApiJobsJobIdNamingPreviewGetData = {
     body?: never;

@@ -833,3 +833,61 @@ def test_preview_template_with_extras_scope_knows_extra_title(signing_key: bytes
     assert ok.status_code == 200
     assert ok.json()["expansion"] == "Iron Man/Other/Theatrical Trailer.mkv"
     assert main.status_code == 422
+
+
+def test_patch_dropping_the_transcode_preset_moves_preset_extras_to_the_rip_only_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import (
+        DEFAULT_EXTRAS_TEMPLATES,
+        DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        suffix_extras_templates,
+    )
+
+    custom = "{title} ({year?})/My Trailers/{extra_title} - {transcode_slug}.{ext}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, "tpr_plex"
+    mine.extras_templates = {
+        **DEFAULT_EXTRAS_TEMPLATES,
+        "trailer": custom,
+        "short": suffix_extras_templates(True)["short"],
+    }
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    rip_only = {"transcode_preset_id": None, "output_path_template": "{title} ({year?})/{title}"}
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    # The custom trailer template uses tokens a rip-only session lacks, so it is validated and refused.
+    assert r.status_code == 422
+    assert "extras_templates[trailer]" in r.json()["detail"]
+
+    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES, "short": suffix_extras_templates(True)["short"]}
+    with TestClient(app) as client:
+        r = client.patch("/api/sessions/ses_mine", json=rip_only, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {
+        **DEFAULT_EXTRAS_TEMPLATES_NO_PRESET,
+        "short": suffix_extras_templates(False)["short"],
+    }
+
+
+def test_patch_gaining_a_transcode_preset_moves_rip_only_extras_to_the_matching_variant(signing_key: bytes) -> None:
+    from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_EXTRAS_TEMPLATES_NO_PRESET
+
+    custom = "{title} ({year?})/My Trailers/{extra_title}"
+    db = FakeSession()
+    _seed(db)
+    mine = _builtin_session()
+    mine.id, mine.is_builtin, mine.transcode_preset_id = "ses_mine", False, None
+    mine.output_path_template = "{title} ({year?})/{title}"
+    mine.extras_templates = {**DEFAULT_EXTRAS_TEMPLATES_NO_PRESET, "trailer": custom}
+    db.rows["sessions"].append(mine)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/sessions/ses_mine",
+            json={"transcode_preset_id": "tpr_plex", "output_path_template": "{title} - {transcode_slug}.{ext}"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["extras_templates"] == {**DEFAULT_EXTRAS_TEMPLATES, "trailer": custom}

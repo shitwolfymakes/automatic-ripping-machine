@@ -17,6 +17,7 @@ from arm_backend.db import get_session
 from arm_backend.path_template import (
     TemplateValidationError,
     default_extras_templates,
+    switch_extras_presets,
     expand_without_optional,
     validate_extras_templates,
     validate_template,
@@ -130,6 +131,18 @@ async def create_session(
     return row
 
 
+def _switch_extras_presets(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
+    """Gaining or losing a transcode preset, when the PATCH sends no extras map, moves the extras templates still on
+    a preset to the matching variant; the operator's own templates stay and are validated after."""
+    if "extras_templates" in fields or "transcode_preset_id" not in fields or row.extras_templates is None:
+        return
+    fields["extras_templates"] = switch_extras_presets(
+        row.extras_templates,
+        had_transcode_preset=row.transcode_preset_id is not None,
+        has_transcode_preset=has_transcode_preset,
+    )
+
+
 def _validate_updated_templates(row: Session, fields: dict[str, Any], *, has_transcode_preset: bool) -> None:
     """Validate the templates a PATCH touches, directly or through a changed transcode preset; 422 on failure."""
     try:
@@ -189,6 +202,7 @@ async def update_session(
             ),
         )
 
+    _switch_extras_presets(row, fields, has_transcode_preset=transcode_preset is not None)
     _validate_updated_templates(row, fields, has_transcode_preset=transcode_preset is not None)
 
     for key, value in fields.items():
