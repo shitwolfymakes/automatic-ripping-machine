@@ -87,6 +87,10 @@ export function abandonJob(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
 }
 
+export function cancelJobTranscodes(id: string): Promise<JobView> {
+	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
+}
+
 export function deleteJob(id: string, deleteRaw = false): Promise<void> {
 	const qs = deleteRaw ? '?delete_raw=true' : '';
 	return apiFetch<void>(`/api/jobs/${id}${qs}`, { method: 'DELETE' });

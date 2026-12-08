@@ -270,3 +270,9 @@ def log_session_completed(
             failed=failed,
             total=total,
         )
+
+
+def log_job_transcodes_cancelled(job: Job, count: int) -> None:
+    """The operator cancelled every running or queued transcode task of the job."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count)
