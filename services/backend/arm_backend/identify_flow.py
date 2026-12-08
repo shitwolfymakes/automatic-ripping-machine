@@ -664,7 +664,16 @@ class IdentifyFlow:
         self._log_miss(job, _blocked_miss_outcome(cfg))
 
     def _log_miss(self, job: Job, outcome: str) -> None:
-        provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
+        """The not-identified line: the weighted search's verdict when it decided the miss (its own shortlist
+        event for a shortlist), else the lookup attempt the miss ended on (a fingerprint or disc-id source, a
+        timeout)."""
+        if self.match is not None and self._is_shortlist():
+            job_events.log_shortlisted(job, self.match, outcome)
+            return
+        if self.match is not None and self.match.decision == "no_match":
+            provider, reason = job_events.weighted_miss_cause(self.match)
+        else:
+            provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
         job_events.log_not_identified(job, provider, reason, outcome)
 
     async def _park_video_miss(self, job: Job, cfg: Config, scan: ScanResult) -> None:
