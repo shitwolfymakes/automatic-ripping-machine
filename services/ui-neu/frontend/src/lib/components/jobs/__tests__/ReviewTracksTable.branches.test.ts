@@ -17,6 +17,7 @@ vi.mock('$lib/stores/auth', () => ({
 }));
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	updateTrack: vi.fn(() => Promise.resolve({})),
 	clearTrackTitle: vi.fn(() => Promise.resolve()),
 	searchMetadata: vi.fn(),
@@ -368,10 +369,9 @@ describe('ReviewTracksTable title search', () => {
 		expect(panel(1)).toBeInTheDocument();
 		expect(panel(2)).toBeInTheDocument();
 
-		await fireEvent.input(screen.getAllByRole('textbox', { name: 'Search title' })[0], { target: { value: 'query' } });
+		await fireEvent.input(screen.getAllByRole('textbox', { name: 'Title' })[0], { target: { value: 'query' } });
 		await fireEvent.click(screen.getAllByText('Search')[0]);
-		await fireEvent.click(await screen.findByText('Picked'));
-		await fireEvent.click(screen.getByText('Apply'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 
 		await waitFor(() => expect(panel(1)).toBeNull());
 		expect(panel(2)).toBeInTheDocument();
