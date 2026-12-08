@@ -230,6 +230,15 @@ class CollisionInfo(BaseModel):
     existing_job_id: str | None = None
 
 
+class ParkedDetail(BaseModel):
+    """The detail behind a parked application's `parked_reason`, stored in
+    `SessionApplication.parked_detail`: the encoder no device can run
+    (encoder_unavailable), or the colliding output paths (collisions)."""
+
+    encoder: str | None = None
+    collisions: list[CollisionInfo] = []
+
+
 class ApplySessionResponse(BaseModel):
     session_application: SessionApplicationView
     tasks: list[TranscodeTaskView]
