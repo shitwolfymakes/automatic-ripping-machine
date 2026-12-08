@@ -6414,7 +6414,7 @@ export type TrackStageView = {
 /**
  * TrackStatus
  */
-export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped';
+export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped' | 'cancelled';
 
 /**
  * TrackUpdateRequest
@@ -6572,6 +6572,10 @@ export type TrackView = {
         [key: string]: string;
     } | null;
     stage?: TrackStageView | null;
+    /**
+     * Can Cancel Rip
+     */
+    can_cancel_rip?: boolean;
 };
 
 /**
@@ -8187,6 +8191,40 @@ export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses = {
 };
 
 export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponse = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Track Id
+         */
+        track_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/tracks/{track_id}/cancel-rip';
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostError = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses = {
+    /**
+     * Successful Response
+     */
+    202: TrackView;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponse = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses];
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostData = {
     body?: never;

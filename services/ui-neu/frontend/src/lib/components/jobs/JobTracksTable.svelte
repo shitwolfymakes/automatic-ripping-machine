@@ -1,6 +1,10 @@
 <script lang="ts">
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
+	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { cancelTrackRip } from '$lib/api/jobs';
+	import { addToast } from '$lib/stores/toast.svelte';
+	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 
@@ -19,6 +23,8 @@
 		canEditSongs?: boolean;
 		onsongsave?: (index: number, raw: string) => Promise<void>;
 		onstageretried: () => void;
+		/** A title's rip cancel was accepted. */
+		onripcancelled?: () => void;
 	}
 
 	let {
@@ -33,7 +39,8 @@
 		musicTracks = [],
 		canEditSongs = false,
 		onsongsave,
-		onstageretried
+		onstageretried,
+		onripcancelled
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
@@ -44,6 +51,23 @@
 	const hasSessionApplication = $derived(job.transcode_progress != null || !!job.parked_applications?.length);
 
 	let editingTrackId = $state<string | null>(null);
+
+	// The title whose rip cancel waits on its confirm dialog, and the one in flight.
+	let confirmingCancel = $state<TrackView | null>(null);
+	let cancellingTrackId = $state<string | null>(null);
+
+	async function handleCancelRip(track: TrackView) {
+		confirmingCancel = null;
+		cancellingTrackId = track.id;
+		try {
+			await cancelTrackRip(job.id, track.id);
+			onripcancelled?.();
+		} catch (e) {
+			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
+		} finally {
+			cancellingTrackId = null;
+		}
+	}
 
 	function handleTrackTitleApply() {
 		editingTrackId = null;
@@ -101,12 +125,27 @@
 						{canEditSongs}
 						{onsongsave}
 						{onstageretried}
+						oncancelrip={() => (confirmingCancel = track)}
+						cancellingRip={cancellingTrackId === track.id}
 					/>
 				{/each}
 			</tbody>
 		</table>
 	</div>
 </section>
+
+{#if confirmingCancel}
+	{@const target = confirmingCancel}
+	<ConfirmDialog
+		open
+		title="Cancel title rip"
+		message={`Cancel the rip of track ${target.index}? Its file is discarded; the rest of the disc still rips.`}
+		confirmLabel="Cancel rip"
+		variant="danger"
+		onconfirm={() => handleCancelRip(target)}
+		oncancel={() => (confirmingCancel = null)}
+	/>
+{/if}
 
 <style>
 	.job-detail-section-title {
