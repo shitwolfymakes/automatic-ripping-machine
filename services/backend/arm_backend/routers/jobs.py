@@ -871,6 +871,21 @@ def _with_pick(metadata_json: dict[str, Any] | None, alternative: int | None) ->
     return md
 
 
+def _settle_accepted_hold(job: Job, cfg: Config | None, now: datetime) -> None:
+    """The status of a held disc whose suggestion was just accepted: released to rip when the review gate is off,
+    the gate's countdown when it is on, no countdown while paused. A previously-ripped hold still wins: identifying
+    the disc neither releases it nor starts a countdown; Rip again / Discard leave it."""
+    if previously_ripped_job_id(job.metadata_json) is not None or job.status != JobStatus.AWAITING_REVIEW:
+        return
+    paused = cfg is not None and bool(cfg.ripping_paused)
+    if cfg is not None and cfg.hold_for_review:
+        job.wait_start_time = None if paused else now
+    elif paused:
+        job.wait_start_time = None
+    else:
+        job.status = JobStatus.IDENTIFIED
+
+
 @router.post("/{job_id}/identity/accept", response_model=ResolveResponse)
 async def accept_identity_suggestion(
     job_id: JobIdParam,
@@ -912,18 +927,7 @@ async def accept_identity_suggestion(
     now = datetime.now(timezone.utc)
     job.metadata_json = _with_pick(job.metadata_json, alternative)
     apply_identity_result(job, result, now=now)
-    if previously_ripped_job_id(job.metadata_json) is not None:
-        # The previously-ripped hold still wins: identifying the disc neither
-        # releases it nor starts a countdown; Rip again / Discard leave it.
-        pass
-    elif job.status == JobStatus.AWAITING_REVIEW:
-        paused = cfg is not None and bool(cfg.ripping_paused)
-        if cfg is not None and cfg.hold_for_review:
-            job.wait_start_time = None if paused else now
-        elif paused:
-            job.wait_start_time = None
-        else:
-            job.status = JobStatus.IDENTIFIED
+    _settle_accepted_hold(job, cfg, now)
     # The hit's ids are a provider's, not the operator's: one in an odd format
     # is left out of the request rather than failing the accept.
     ids, dropped = ExternalIdsInput.well_formed(result.external_ids)
