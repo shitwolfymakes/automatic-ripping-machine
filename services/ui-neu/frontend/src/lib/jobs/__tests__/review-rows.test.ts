@@ -123,8 +123,8 @@ describe('review-rows mappers', () => {
 	});
 	it('sizes a track by its actual size, else the scan estimate', () => {
 		const base = { id: 't', index: 0, source_ref: 's' };
-		expect(trackToRow({ ...base, size_bytes: 2048 } as any).sizeLabel).toBe('2 KB');
-		expect(trackToRow({ ...base, expected_size_bytes: 2048 } as any).sizeLabel).toBe('~2 KB');
+		expect(trackToRow({ ...base, size_bytes: 2048 } as any, none).sizeLabel).toBe('2 KB');
+		expect(trackToRow({ ...base, expected_size_bytes: 2048 } as any, none).sizeLabel).toBe('~2 KB');
 	});
 	it('sizes a scanned title by its estimate', () => {
 		expect(scanTitleToRow({ index: 0, duration_seconds: 1, size_bytes: 2048 } as any).sizeLabel).toBe('~2 KB');
