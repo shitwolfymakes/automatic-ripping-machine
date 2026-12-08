@@ -15,6 +15,7 @@ argument.
 """
 
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections import Counter
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -33,6 +34,9 @@ EDITION_MIN_OVERLAP = 0.5
 # Cuts closer than this are not called editions.
 EDITION_MIN_DELTA_SECONDS = 180
 MAIN_FEATURE_MIN_SECONDS = 45 * 60
+# A title of at most this many distinct clips, one of them played this many times, is a menu or screensaver loop.
+LOOP_MAX_DISTINCT_CLIPS = 2
+LOOP_MIN_REPEATS = 3
 
 
 @dataclass(frozen=True)
@@ -45,6 +49,8 @@ class TitleVerdict:
 
 KEPT_CLASSES = frozenset({TitleClass.PRIMARY, TitleClass.EDITION})
 ALTERNATE_CLASSES = frozenset({TitleClass.ANGLE, TitleClass.SUBSET, TitleClass.VARIANT, TitleClass.VIEW})
+# Classes that are no content of the disc: never kept, never an alternate version.
+NOT_CONTENT_CLASSES = frozenset({TitleClass.LOOP, TitleClass.REPEAT})
 
 _Classed = dict[int, TitleVerdict]
 
@@ -127,7 +133,21 @@ def _demote_groups(
         keeper = pick_representative(group, preferred)
         for member in group:
             if member is not keeper:
-                result[member.index] = TitleVerdict(member.index, title_class, keeper.index)
+                result = _demote(result, member.index, title_class, keeper.index)
+    return result
+
+
+def _is_loop(title: ScanTitle) -> bool:
+    counts = Counter(title.segment_map or [])
+    return len(counts) <= LOOP_MAX_DISTINCT_CLIPS and max(counts.values(), default=0) >= LOOP_MIN_REPEATS
+
+
+def _loops(titles: Sequence[ScanTitle], classed: _Classed) -> _Classed:
+    """Structured titles of at most LOOP_MAX_DISTINCT_CLIPS clips, one played LOOP_MIN_REPEATS or more times."""
+    result = dict(classed)
+    for title in titles:
+        if title.index not in result and _is_loop(title):
+            result[title.index] = TitleVerdict(title.index, TitleClass.LOOP, None)
     return result
 
 
@@ -290,6 +310,23 @@ def _containment(
     return result
 
 
+def _repeats(titles: Sequence[ScanTitle], classed: _Classed, unlisted: Collection[int]) -> _Classed:
+    """A title MakeMKV leaves out, whose clips a kept title that MakeMKV lists
+    already plays, is a REPEAT of the kept title with the most clips (lowest
+    index on a tie)."""
+    result = dict(classed)
+    bases = [t for t in titles if t.index not in result and t.index not in unlisted]
+    for candidate in titles:
+        if candidate.index not in unlisted or candidate.index in result:
+            continue
+        clips = _clips(candidate)
+        holders = [t for t in bases if clips <= _clips(t)]
+        if holders:
+            base = min(holders, key=lambda t: (-len(_clips(t)), t.index))
+            result[candidate.index] = TitleVerdict(candidate.index, TitleClass.REPEAT, base.index)
+    return result
+
+
 def _is_edition_pair(a: ScanTitle, b: ScanTitle) -> bool:
     shared = len(_clips(a) & _clips(b)) / min(len(_clips(a)), len(_clips(b)))
     apart = abs(a.duration_seconds - b.duration_seconds) > EDITION_MIN_DELTA_SECONDS
@@ -331,18 +368,44 @@ def classify_titles(
     preferred: frozenset[int] = frozenset(),
     clip_seconds: Mapping[int, float] | None = None,
     prefer_stereo_3d: bool | None = None,
+    unlisted: Collection[int] = frozenset(),
 ) -> dict[int, TitleVerdict]:
     """A verdict for every title. Call only for Blu-ray scans. A title without
     a segment map takes part in no step and stays PRIMARY. `prefer_stereo_3d`
     is the 2D/3D rule's hook: which dimension of a twin pair stays kept (None:
-    the `pick_version` order decides)."""
+    the `pick_version` order decides). `unlisted` are the indexes of titles
+    MakeMKV's list leaves out."""
     ordered = sorted(titles, key=lambda t: t.index)
     structured = [t for t in ordered if t.segment_map]
-    classed = _exact_duplicates(structured, preferred)
+    loops = _loops(structured, {})
+    structured = [t for t in structured if t.index not in loops]
+    classed = loops | _exact_duplicates(structured, preferred)
     classed = _raw_stream_duplicates(ordered, classed, preferred, clip_seconds)
     classed = _decoy_groups(structured, classed, preferred)
     classed = _angles(structured, classed, preferred)
     classed = _views(structured, classed, preferred, prefer_stereo_3d)
     classed = _containment(structured, classed, clip_seconds)
+    classed = _repeats(structured, classed, unlisted)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
+
+
+def promote(
+    verdicts: Mapping[str, tuple[TitleClass, str | None]], ref: str
+) -> dict[str, tuple[TitleClass, str | None]]:
+    """`verdicts` (`source_ref` -> class and the ref of the kept title it points at) after the operator makes
+    the decoy or copy at `ref` the kept title: it takes the old keeper's class and ref, the old keeper becomes
+    its decoy, and every title that pointed at the old keeper points at `ref`. Loops and repeats stay as they
+    are (they point at nothing, or at an extra). Nothing changes when `ref` is not classified or is not a decoy or a copy."""
+    found = verdicts.get(ref)
+    if found is None:
+        return dict(verdicts)
+    title_class, old = found
+    if old is None or title_class not in (TitleClass.DECOY, TitleClass.DUPLICATE):
+        return dict(verdicts)
+    swapped = {
+        other: (c, ref if of == old and c not in NOT_CONTENT_CLASSES else of) for other, (c, of) in verdicts.items()
+    }
+    swapped[ref] = verdicts[old][0], verdicts[old][1]
+    swapped[old] = TitleClass.DECOY, ref
+    return swapped

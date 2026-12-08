@@ -451,3 +451,26 @@ def test_clip_durations_turn_a_long_looking_cut_into_a_variant():
     playlist = _playlist("00001.mpls", [1, 2, 3, 9], [2000.0, 2000.0, 1940.0, 60.0])
     with_clips = select_tracks(_JOB, _disclaimer_scan([playlist]), preset)
     assert [(t.index, t.title_class) for t in with_clips] == [(0, TitleClass.PRIMARY)]
+
+
+def _repeat_scan() -> ScanResult:
+    film = BdPlaylist(
+        name="00001.mpls", clips=[1, 2, 3, 4, 5], clip_seconds=[1200.0] * 5, duration_seconds=6000, chapter_count=10
+    )
+    repeat = BdPlaylist(name="00222.mpls", clips=[3], clip_seconds=[1200.0], duration_seconds=1200, chapter_count=1)
+    listed = [_bd_title(0, 6000, [1, 2, 3, 4, 5])]
+    listed[0].source_file = "00001.mpls"
+    return ScanResult(disc_type=DiscType.BLURAY, titles=listed, playlists=[film, repeat])
+
+
+def test_unlisted_titles_reach_the_classifier():
+    tracks = {t.source_ref: t for t in select_tracks_for_review(_JOB, _repeat_scan(), _preset(TrackSelection.ARCHIVE))}
+    assert tracks["00222.mpls"].title_class == TitleClass.REPEAT
+    assert tracks["00222.mpls"].title_class_ref == "00001.mpls"
+    assert tracks["00001.mpls"].title_class == TitleClass.PRIMARY
+
+
+def test_no_title_is_unlisted_before_makemkv_reports():
+    scan = _repeat_scan().model_copy(update={"titles": []})
+    tracks = {t.source_ref: t for t in select_tracks_for_review(_JOB, scan, _preset(TrackSelection.ARCHIVE))}
+    assert tracks["00222.mpls"].title_class == TitleClass.PRIMARY

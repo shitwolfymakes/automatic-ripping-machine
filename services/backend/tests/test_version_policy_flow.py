@@ -27,7 +27,7 @@ from arm_common import (
 )
 from arm_common.enums import ContainerFormat, TranscodeTool
 from arm_common.models import Track
-from arm_common.schemas import ScanResult
+from arm_common.schemas import ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
 from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_structure_scan
@@ -609,3 +609,96 @@ def test_a_media_type_change_leaves_a_policy_the_operator_set() -> None:
     assert r.status_code == 200, r.text
     assert job.tick_one_version is True
     assert _ticked(db) == {EXTRA, PICK}
+
+
+# --- "use as the film" ---
+
+
+def _decoy_scan(extra_decoy: bool = False) -> ScanResult:
+    def playlist(index: int, clips: list[int]) -> ScanTitle:
+        return ScanTitle(
+            index=index,
+            duration_seconds=7200,
+            chapter_count=10,
+            source_file=f"{index:05d}.mpls",
+            segment_count=len(clips),
+            segment_map=clips,
+        )
+
+    clips = list(range(1, 21))
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            playlist(1, clips),
+            playlist(2, clips[::-1]),
+            *([playlist(3, clips[1:] + clips[:1])] if extra_decoy else []),
+        ],
+    )
+
+
+def test_make_kept_moves_the_film() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), db=db)
+    hub = _Hub()
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=hub)
+    tracks = _by_ref(db)
+    film, decoy = tracks["1"], tracks["2"]
+    assert (film.title_class, decoy.title_class, decoy.title_class_ref) == (
+        TitleClass.PRIMARY,
+        TitleClass.DECOY,
+        film.source_ref,
+    )
+    assert _ticked(db) == {film.source_ref}
+
+    r = _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]})
+    assert r.status_code == 200, r.text
+
+    assert (decoy.title_class, decoy.title_class_ref) == (TitleClass.PRIMARY, None)
+    assert (decoy.identity_provenance or {}).get("title_class") == "manual"
+    assert (film.title_class, film.title_class_ref) == (TitleClass.DECOY, decoy.source_ref)
+    assert _ticked(db) == {decoy.source_ref}
+    assert {e["payload"]["track_id"] for e in hub.events if e["event_type"] == "track.updated"} >= {film.id, decoy.id}
+
+
+def test_make_kept_survives_the_next_recompute() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    decoy = _by_ref(db)["2"]
+    assert _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]}).status_code == 200
+    assert _patch(app, token, {"tick_one_version": False}).status_code == 200
+    assert _patch(app, token, {"tick_one_version": True}).status_code == 200
+    assert (decoy.title_class, _ticked(db)) == (TitleClass.PRIMARY, {"2"})
+
+
+def test_make_kept_refuses_a_kept_title() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    film = _by_ref(db)["1"]
+    r = _patch(app, token, {"tracks": [{"track_id": film.id, "make_kept": True}]})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Only a decoy or a copy can be made the kept title."
+
+
+def test_make_kept_refuses_an_unlisted_title(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    monkeypatch.setattr("arm_backend.identity.manual_edits.unrippable_refs", lambda scan: frozenset({"2"}))
+    decoy = _by_ref(db)["2"]
+    r = _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]})
+    assert r.status_code == 422
+    assert r.json()["detail"] == "MakeMKV does not list this title, so it cannot be the kept title."
+    assert decoy.title_class is TitleClass.DECOY
+
+
+def test_make_kept_refuses_two_picks_for_one_group() -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(extra_decoy=True), db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    tracks = _by_ref(db)
+    body = {"tracks": [{"track_id": tracks[r].id, "make_kept": True} for r in ("2", "3")]}
+    r = _patch(app, token, body)
+    assert r.status_code == 422
+    assert r.json()["detail"] == "Pick one kept title per group."

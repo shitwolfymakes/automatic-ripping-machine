@@ -6719,7 +6719,7 @@ export type TemplatePreviewResponse = {
  * What the classifier (arm_common.title_classes) decides about one scanned
  * Blu-ray title.
  */
-export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
+export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view' | 'loop' | 'repeat';
 
 /**
  * TitlesReadView
@@ -6882,6 +6882,10 @@ export type TrackEditRequest = {
      * Custom Filename
      */
     custom_filename?: string | null;
+    /**
+     * Make Kept
+     */
+    make_kept?: boolean | null;
     /**
      * Revert Fields
      */
