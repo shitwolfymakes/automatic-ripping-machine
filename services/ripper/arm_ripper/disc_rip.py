@@ -6,6 +6,7 @@ import logging
 from pathlib import Path
 
 from arm_common import DiscType, RipInvocation, TrackKind, TrackStatus, with_log_context
+from arm_common.rip_route import keeps_settled_titles
 from arm_common.schemas import RipStartResponse, TrackView
 from arm_ripper.backend_retry import BackendRetry
 from arm_ripper.drive_handle import DriveHandle
@@ -105,6 +106,7 @@ class DiscRip:
         disc_type: DiscType,
         device_path: str,
         rip_start: RipStartResponse,
+        restart_resume: bool = False,
     ) -> None:
         self._backend = backend
         self._ws = ws
@@ -120,11 +122,15 @@ class DiscRip:
         self._lost = asyncio.Event()
         # Track ids whose title the lost drive left unfinished, and the files
         # of every title that finished (kept across a resume). A rip resumed
-        # after a restart starts with the titles the backend kept DONE.
+        # after a restart starts with the titles the backend kept DONE; a rip
+        # that reads the whole disc again (CD, data, backup) keeps none of
+        # their files, since its settled tracks get new ones.
         self._unfinished: set[str] = set()
+        self._restart_resume = restart_resume
         settled = [t for t in self._tracks if t.status == TrackStatus.DONE]
         self._settled_at_start = len(settled)
-        self._kept: set[Path] = {Path(t.output_path) for t in settled if t.output_path is not None}
+        keeps = keeps_settled_titles(disc_type, [t.kind for t in self._tracks])
+        self._kept: set[Path] = {Path(t.output_path) for t in settled if keeps and t.output_path is not None}
         # IN_PROGRESS is sent once per track across every pass.
         self._started: set[str] = set()
         # The scan's minimum comes back on rip-start; an older backend sends
@@ -264,7 +270,9 @@ class DiscRip:
     async def run(self) -> None:
         """Rip the disc through its resumes, then finish it."""
         self._output_dir.mkdir(parents=True, exist_ok=True)
-        if self._settled_at_start:
+        # A restart the boot probe did not resume reaches here through plain rip-start (the idle heartbeat) with
+        # settled titles and no flag; their files must stay all the same.
+        if self._restart_resume or self._settled_at_start:
             self._prepare_restart_resume()
         while True:
             await self._run_pass()
@@ -287,7 +295,7 @@ class DiscRip:
         await self._finish()
 
     async def _run_pass(self) -> None:
-        """One pass over the disc on its current node (`mkv all`, or per title as `ARM_RIP_INVOCATION` says), with a
+        """One pass over the disc on its current node (`mkv all`, or per title as the job's rip invocation says), with a
         watcher that stops makemkvcon if the drive leaves that node (resumable rips only)."""
         watcher = asyncio.create_task(self._watch_drive(self._rip_path)) if self._resumable else None
         try:
@@ -310,17 +318,19 @@ class DiscRip:
                 watcher.cancel()
 
     def _prepare_restart_resume(self) -> None:
-        """Set up the first pass of a rip resumed after a restart: drop the files no settled title owns, rip into a
-        fresh resume folder."""
-        _remove_partial_outputs(self._output_dir, self._kept)
-        self._rip_dir = _next_resume_dir(self._output_dir)
+        """Set up the first pass of a rip resumed after a restart: drop everything no settled title owns (the title
+        the crash cut short, and whatever else the crashed pass left), and rip into a fresh resume folder beside the
+        kept files, or into the emptied job folder when none are kept."""
+        _remove_unkept(self._output_dir, self._kept)
+        if self._kept:
+            self._rip_dir = _next_resume_dir(self._output_dir)
         logger.info("resuming after a restart; %d title(s) already settled", self._settled_at_start)
 
     def _prepare_resume(self, returned: str) -> None:
         """Set up the next pass on the node the drive came back on: drop the partial files, skip every title already
         settled, and rip into a fresh resume folder."""
         self._resumes += 1
-        _remove_partial_outputs(self._output_dir, self._kept)
+        _remove_unkept(self._output_dir, self._kept)
         self._skip = {t.id for t in self._tracks} - self._unfinished
         self._unfinished.clear()
         self._lost.clear()
@@ -353,10 +363,15 @@ def _next_resume_dir(output_dir: Path) -> Path:
     return output_dir / f"resume-{n}"
 
 
-def _remove_partial_outputs(output_dir: Path, kept: set[Path]) -> None:
-    """Before a resume: delete every .mkv under the job's raw folder that no
-    finished title owns (the title the drive dropped mid-write, and anything a
-    stopped pass left behind)."""
-    for f in output_dir.rglob("*.mkv"):
-        if f not in kept:
-            f.unlink(missing_ok=True)
+def _remove_unkept(output_dir: Path, kept: set[Path]) -> None:
+    """Before a resume: delete every file under the job's raw folder that no
+    finished title owns (the title the drive dropped or the crash cut short
+    mid-write, and anything a stopped pass left behind), then the folders left
+    empty. The job folder itself stays."""
+    entries = sorted(output_dir.rglob("*"), key=lambda p: len(p.parts), reverse=True)
+    for entry in entries:
+        if entry.is_dir() and not entry.is_symlink():
+            if not any(entry.iterdir()):
+                entry.rmdir()
+        elif entry not in kept:
+            entry.unlink(missing_ok=True)

@@ -27,6 +27,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     OutputMode,
+    RipMethod,
     RipPreset,
     Session,
     TrackSelection,
@@ -385,6 +386,7 @@ def test_list_returns_driveview_with_null_tuning(signing_key: bytes) -> None:
         "rip_speed",
         "drive_mode",
         "uhd_capable",
+        "rip_method",
         "rip_end_on_completion_message",
         "prescan_timeout",
     ):
@@ -797,3 +799,34 @@ def test_drive_view_connection_from_by_id_prefix(by_id: str | None, expected: st
 
     d = Drive(id="drv_1", hostname="h", device_path="/dev/sr0", status=DriveStatus.ONLINE, by_id_name=by_id)
     assert drives_router._to_view(d, []).connection == expected
+
+
+def test_patch_rip_method_sets_and_clears_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        per_title = c.patch("/api/drives/drv_x", json={"rip_method": "per_title"}, headers=_auth(token))
+        cleared = c.patch("/api/drives/drv_x", json={"rip_method": None}, headers=_auth(token))
+    assert per_title.json()["rip_method"] == "per_title"
+    assert cleared.json()["rip_method"] is None
+    assert db.rows["drives"][0].rip_method is None
+
+
+def test_patch_without_rip_method_leaves_the_override(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["drives"][0].rip_method = RipMethod.MKV_ALL
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_speed": 4}, headers=_auth(token))
+    assert r.json()["rip_method"] == "mkv_all"
+
+
+def test_patch_invalid_rip_method_422(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/drives/drv_x", json={"rip_method": "sometimes"}, headers=_auth(token))
+    assert r.status_code == 422

@@ -20,7 +20,6 @@ from fastapi.testclient import TestClient
 
 import pytest
 
-from arm_backend.config import settings as _settings
 from arm_backend.db import get_session
 from arm_backend.metadata.base import MetadataResult
 from arm_backend import identify_flow, rip_preset_resolution
@@ -41,6 +40,7 @@ from arm_common import (
     MediaType,
     RetentionPolicy,
     RipInvocation,
+    RipMethod,
     RipPreset,
     Session,
     SessionApplication,
@@ -192,6 +192,8 @@ def _job(
     status: JobStatus,
     disc_type: DiscType = DiscType.DVD,
     meta: dict | None = None,
+    rip_method: RipMethod | None = None,
+    rip_invocation: RipInvocation | None = None,
 ) -> Job:
     return Job(
         id=job_id,
@@ -202,6 +204,8 @@ def _job(
         status=status,
         metadata_json=meta if meta is not None else {},
         resumed_from_crash=False,
+        rip_method=rip_method,
+        rip_invocation=rip_invocation,
     )
 
 
@@ -2212,11 +2216,17 @@ class _ServerDefaultsSession(FakeSession):
 
 
 def _rip_start_with(
-    preset: RipPreset, scan: dict[str, Any], *, disc_type: DiscType = DiscType.DVD
+    preset: RipPreset,
+    scan: dict[str, Any],
+    *,
+    disc_type: DiscType = DiscType.DVD,
+    rip_method: RipMethod | None = None,
 ) -> tuple[Any, FakeSession, _Hub]:
     db = _ServerDefaultsSession()
     db.rows["drives"] = [_drive()]
-    db.rows["jobs"] = [_job(status=JobStatus.IDENTIFIED, disc_type=disc_type, meta={"scan_result": scan})]
+    db.rows["jobs"] = [
+        _job(status=JobStatus.IDENTIFIED, disc_type=disc_type, meta={"scan_result": scan}, rip_method=rip_method)
+    ]
     db.rows["tracks"] = []
     db.rows["rip_presets"] = [preset]
     hub = _Hub()
@@ -2248,6 +2258,40 @@ def test_rip_start_main_feature_stores_every_dvd_title_with_the_rest_excluded(
     assert _response_excluded_by_index(r) == {1: True, 2: True, 3: False}
     assert _rip_started_count(hub) == 1
     assert any("tracks=1" in rec.getMessage() for rec in caplog.records if "rip-start" in rec.getMessage())
+
+
+@pytest.mark.parametrize(
+    ("method", "invocation", "rejected_status"),
+    [
+        (RipMethod.PER_TITLE, RipInvocation.PER_TITLE, "skipped"),
+        (RipMethod.MKV_ALL, RipInvocation.MKV_ALL, "queued"),
+        # The preset dropped two eligible titles: Auto reads per title, so they are never read.
+        (RipMethod.AUTO, RipInvocation.PER_TITLE, "skipped"),
+    ],
+)
+def test_rip_start_without_a_hold_freezes_the_plan_and_skips_the_presets_rejects_in_a_per_title_rip(
+    method: RipMethod, invocation: RipInvocation, rejected_status: str
+) -> None:
+    """Every DVD title is stored on a rip-start with no review hold; in a per-title rip the preset's rejects are
+    SKIPPED, as Start skips a held disc's unticked titles, so they are never read."""
+    preset = _selection_preset(TrackSelection.MAIN_FEATURE)
+    r, db, _hub = _rip_start_with(preset, _titled_scan({1: 600, 2: 300, 3: 7200}), rip_method=method)
+    assert r.status_code == 200, r.text
+    assert r.json()["rip_invocation"] == invocation.value
+    assert db.rows["jobs"][0].rip_invocation is invocation
+    assert {t["index"]: t["status"] for t in r.json()["tracks"]} == {
+        1: rejected_status,
+        2: rejected_status,
+        3: "queued",
+    }
+
+
+def test_rip_start_auto_without_a_hold_reads_the_whole_disc_when_the_preset_drops_only_short_titles() -> None:
+    preset = _selection_preset(TrackSelection.MAIN_FEATURE)
+    r, _db, _hub = _rip_start_with(preset, _titled_scan({1: 60, 2: 30, 3: 7200}), rip_method=RipMethod.AUTO)
+    assert r.status_code == 200, r.text
+    assert r.json()["rip_invocation"] == "mkv_all"
+    assert {t["index"]: t["status"] for t in r.json()["tracks"]} == {1: "queued", 2: "queued", 3: "queued"}
 
 
 def test_rip_start_custom_preset_keeps_the_titles_around_a_dropped_long_one() -> None:
@@ -4439,6 +4483,85 @@ def test_resume_returns_the_minimum_the_scan_listed_titles_with() -> None:
     assert _floor_of(db, "resume") == 45
 
 
+def _start_held_with_an_unticked_title(db: FakeSession, method: RipMethod) -> Track:
+    db.rows["drives"] = [_drive()]
+    scan = _titled_scan({1: 7200, 2: 7200})
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW, meta={"scan_result": scan}, rip_method=method)]
+    unticked = _track("trk_2", status=TrackStatus.QUEUED, index=2)
+    unticked.excluded = True
+    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED), unticked]
+    return unticked
+
+
+@pytest.mark.parametrize("method", [RipMethod.AUTO, RipMethod.PER_TITLE])
+def test_rip_start_existing_tracks_per_title_skips_the_unticked_titles(method: RipMethod) -> None:
+    """The countdown's auto-start reaches rip-start without the operator's Start; the unticked title is SKIPPED
+    in what the ripper receives, and a repeat call changes nothing."""
+    db = FakeSession()
+    unticked = _start_held_with_an_unticked_title(db, method)
+    for _ in range(2):
+        with TestClient(_make_app(db)) as client:
+            r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+        assert r.status_code == 200
+        assert {t["id"]: t["status"] for t in r.json()["tracks"]} == {"trk_1": "queued", "trk_2": "skipped"}
+        assert r.json()["rip_invocation"] == "per_title"
+    assert unticked.status == TrackStatus.SKIPPED
+
+
+def test_rip_start_existing_tracks_mkv_all_keeps_the_unticked_titles_queued() -> None:
+    db = FakeSession()
+    unticked = _start_held_with_an_unticked_title(db, RipMethod.MKV_ALL)
+    with TestClient(_make_app(db)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["rip_invocation"] == "mkv_all"
+    assert unticked.status == TrackStatus.QUEUED
+
+
+def test_rip_start_keeps_the_invocation_an_earlier_start_chose_whatever_the_settings_say() -> None:
+    db = FakeSession()
+    unticked = _start_held_with_an_unticked_title(db, RipMethod.PER_TITLE)
+    job = db.rows["jobs"][0]
+    job.rip_invocation = RipInvocation.MKV_ALL
+    db.rows["config"] = [_config()]
+    with TestClient(_make_app(db)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert r.json()["rip_invocation"] == "mkv_all"
+    assert unticked.status == TrackStatus.QUEUED
+
+
+def test_rip_complete_done_and_skipped_is_ripped_not_partial(monkeypatch: pytest.MonkeyPatch) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE), _track("t2", status=TrackStatus.SKIPPED, index=2)]
+    r = _rip_complete(db, _Hub(), monkeypatch)
+    assert r.status_code == 200
+    assert r.json()["status"] == "ripped"
+
+
+def test_the_ripper_job_response_carries_the_jobs_rip_method_and_invocation() -> None:
+    """A JobView built outside the list/detail views (here the ripper's get_job response) reports what the job
+    recorded."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["jobs"] = [
+        _job(status=JobStatus.RIPPING, rip_method=RipMethod.AUTO, rip_invocation=RipInvocation.PER_TITLE)
+    ]
+    with TestClient(_make_app(db)) as client:
+        r = client.get("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_SERVICE_AUTH)
+    assert r.json()["rip_method"] == "auto"
+    assert r.json()["rip_invocation"] == "per_title"
+
+
+def test_a_job_view_built_for_an_event_carries_the_jobs_rip_method_and_invocation() -> None:
+    view = JobView.model_validate(
+        _job(status=JobStatus.RIPPING, rip_method=RipMethod.PER_TITLE, rip_invocation=RipInvocation.PER_TITLE)
+    )
+    assert (view.rip_method, view.rip_invocation) == (RipMethod.PER_TITLE, RipInvocation.PER_TITLE)
+
+
 # --- job log context ----------------------------------------------------------
 
 _JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
@@ -4680,67 +4803,3 @@ def test_rip_complete_survives_a_failing_milestone_log(monkeypatch: pytest.Monke
     assert r.status_code == 200 and r.json()["status"] == "ripped"
     assert any(e["event_type"] == "rip.completed" for e in hub.events)
     assert job_log.lines(level="error")[-1]["msg"] == "could not log the rip.completed milestone"
-
-
-def _per_title(monkeypatch: pytest.MonkeyPatch, invocation: RipInvocation) -> None:
-    monkeypatch.setattr(_settings, "ARM_RIP_INVOCATION", invocation)
-
-
-def _start_held_with_an_unticked_title(db: FakeSession) -> Track:
-    db.rows["drives"] = [_drive()]
-    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW)]
-    unticked = _track("trk_2", status=TrackStatus.QUEUED, index=2)
-    unticked.excluded = True
-    db.rows["tracks"] = [_track("trk_1", status=TrackStatus.QUEUED), unticked]
-    return unticked
-
-
-def test_rip_start_existing_tracks_per_title_skips_the_unticked_titles(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The countdown's auto-start reaches rip-start without the operator's Start; the unticked title is SKIPPED
-    in what the ripper receives, and a repeat call changes nothing."""
-    _per_title(monkeypatch, RipInvocation.PER_TITLE)
-    db = FakeSession()
-    unticked = _start_held_with_an_unticked_title(db)
-    for _ in range(2):
-        with TestClient(_make_app(db)) as client:
-            r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
-        assert r.status_code == 200
-        assert {t["id"]: t["status"] for t in r.json()["tracks"]} == {"trk_1": "queued", "trk_2": "skipped"}
-    assert unticked.status == TrackStatus.SKIPPED
-
-
-def test_rip_start_existing_tracks_mkv_all_keeps_the_unticked_titles_queued(monkeypatch: pytest.MonkeyPatch) -> None:
-    _per_title(monkeypatch, RipInvocation.MKV_ALL)
-    db = FakeSession()
-    unticked = _start_held_with_an_unticked_title(db)
-    with TestClient(_make_app(db)) as client:
-        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
-    assert r.status_code == 200
-    assert unticked.status == TrackStatus.QUEUED
-
-
-def test_rip_complete_done_and_skipped_is_ripped_not_partial(monkeypatch: pytest.MonkeyPatch) -> None:
-    db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
-    db.rows["drives"] = [_drive()]
-    db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE), _track("t2", status=TrackStatus.SKIPPED, index=2)]
-    r = _rip_complete(db, _Hub(), monkeypatch)
-    assert r.status_code == 200
-    assert r.json()["status"] == "ripped"
-
-
-def test_the_ripper_job_response_carries_the_rip_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A JobView built outside the list/detail views (here the ripper's get_job response) reports the install's
-    setting, not the schema default."""
-    _per_title(monkeypatch, RipInvocation.PER_TITLE)
-    db = FakeSession()
-    db.rows["drives"] = [_drive()]
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
-    with TestClient(_make_app(db)) as client:
-        r = client.get("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_SERVICE_AUTH)
-    assert r.json()["rip_invocation"] == "per_title"
-
-
-def test_a_job_view_built_for_an_event_carries_the_rip_invocation(monkeypatch: pytest.MonkeyPatch) -> None:
-    _per_title(monkeypatch, RipInvocation.PER_TITLE)
-    assert JobView.model_validate(_job(status=JobStatus.RIPPING)).rip_invocation is RipInvocation.PER_TITLE

@@ -29,7 +29,8 @@ from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.rip_snapshot import skip_unticked
+from arm_backend.rip_preset_resolution import resolve_min_length_override
+from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.ws import WSHub
@@ -264,8 +265,8 @@ async def rip_start_review(
 
 async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     """AWAITING_REVIEW -> RIPPING, plus the `rip.start` command that unblocks
-    the parked ripper. In a per-title rip the unticked titles become SKIPPED
-    here: the ticks freeze at Start. Commits. 422 when every track is
+    the parked ripper. The rip method and the ticks pick the invocation here, and in a per-title rip the unticked
+    titles become SKIPPED: the ticks freeze at Start. Commits. 422 when every track is
     excluded. Starting a missed video disc with no held suggestion counts it
     as matched and releases a blocked miss, so the `unidentified` flag and the
     blocked-miss marker go and auto-apply runs once the rip finishes. Any
@@ -278,7 +279,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
             detail="at least one track must be kept (not excluded) to start the rip",
         )
 
-    await skip_unticked(db, job, settings.ARM_RIP_INVOCATION)
+    await freeze_rip_plan(db, job, await resolve_min_length_override(db, job))
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
     if job.disc_type in VIDEO_DISC_TYPES and identity_suggestion_of(job.metadata_json) is None:

@@ -15,6 +15,7 @@ Two surfaces:
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import errno
 import logging
 import os
@@ -32,7 +33,7 @@ from arm_common.enums import TrackKind, TrackStatus
 from arm_common.schemas import TrackView
 
 from arm_ripper.drive_status import probe_drive_media
-from arm_ripper.rip.dispatcher import NO_RIP_TOOL, _effective_disc_type, rip_all, rip_tool
+from arm_ripper.rip.dispatcher import NO_RIP_TOOL, rip_all, rip_tool
 from arm_ripper.rip.makemkv_rip import RipDiscResult
 from arm_ripper.rip.optical_rip import (
     _eligible_source_indexes,
@@ -844,6 +845,95 @@ async def test_rip_all_live_per_title_done_patches_via_streamer_callback(monkeyp
         by_track.setdefault(tid, []).append((kind, size))
     assert by_track["trk_0"] == [("start", None), ("done", 100)]
     assert by_track["trk_1"] == [("start", None), ("done", 200)]
+
+
+async def test_a_live_done_report_cancelled_mid_call_is_sent_after_the_rip(monkeypatch, tmp_path):
+    """A title's live DONE report that is cancelled while it waits (the output reader is cancelled at the drain
+    timeout, or when the drive drops, during a Backend outage) does not count as sent: the pass after the rip sends
+    it."""
+    first = tmp_path / "Disc_t00.mkv"
+    first.write_bytes(b"x" * 100)
+    (tmp_path / "Disc_t01.mkv").write_bytes(b"y" * 200)
+    blocked = asyncio.Event()
+
+    async def fake_rip_disc(*, on_title_start: Any, on_title_done: Any, **_kw: Any) -> RipDiscResult:
+        await on_title_start(0)
+        reader = asyncio.create_task(on_title_done(0))
+        await blocked.wait()
+        reader.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reader
+        return RipDiscResult(
+            overall_error=None,
+            titles={
+                0: RipResult(ok=True, output_path=first, size_bytes=100),
+                1: RipResult(ok=True, output_path=tmp_path / "Disc_t01.mkv", size_bytes=200),
+            },
+        )
+
+    monkeypatch.setattr(optical_rip_module, "rip_disc", fake_rip_disc)
+    done: list[str] = []
+
+    async def on_done(track: TrackView, result: RipResult) -> None:
+        if not done and not blocked.is_set():
+            blocked.set()
+            await asyncio.Event().wait()  # the Backend is down: the first live report never returns
+        done.append(track.id)
+
+    async def on_start(_track: TrackView) -> None:
+        return None
+
+    await rip_all(
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        tracks=[_track(0), _track(1)],
+        output_dir=tmp_path,
+        on_track_start=on_start,
+        on_track_done=on_done,
+        min_length_seconds=600,
+    )
+
+    assert sorted(done) == ["trk_0", "trk_1"]
+
+
+async def test_a_live_start_report_cancelled_mid_call_is_sent_before_the_done(monkeypatch, tmp_path):
+    """A live IN_PROGRESS report cancelled while it waits does not count as sent: the pass after the rip sends it
+    before the title's DONE, so the track never jumps from QUEUED to DONE."""
+    first = tmp_path / "Disc_t00.mkv"
+    first.write_bytes(b"x" * 100)
+    blocked = asyncio.Event()
+
+    async def fake_rip_disc(*, on_title_start: Any, **_kw: Any) -> RipDiscResult:
+        reader = asyncio.create_task(on_title_start(0))
+        await blocked.wait()
+        reader.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await reader
+        return RipDiscResult(overall_error=None, titles={0: RipResult(ok=True, output_path=first, size_bytes=100)})
+
+    monkeypatch.setattr(optical_rip_module, "rip_disc", fake_rip_disc)
+    events: list[str] = []
+
+    async def on_start(_track: TrackView) -> None:
+        if not blocked.is_set():
+            blocked.set()
+            await asyncio.Event().wait()  # the Backend is down: the first live report never returns
+        events.append("start")
+
+    async def on_done(_track: TrackView, _result: RipResult) -> None:
+        events.append("done")
+
+    await rip_all(
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        tracks=[_track(0)],
+        output_dir=tmp_path,
+        on_track_start=on_start,
+        on_track_done=on_done,
+        min_length_seconds=600,
+    )
+
+    assert events == ["start", "done"]
 
 
 async def test_rip_all_disc_error_keeps_already_done_tracks_done(monkeypatch, tmp_path):
@@ -1873,22 +1963,6 @@ def test_finished_file_is_none_and_warns_when_the_file_cannot_be_stat_ed(tmp_pat
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert warnings[0].getMessage().startswith(f"on_title_done: stat failed source_idx=0 path={dangling} err=")
-
-
-def test_effective_disc_type_is_data_when_every_track_is_a_full_disc_dump() -> None:
-    dump = _track(0, source_ref="full").model_copy(update={"kind": TrackKind.DATA_DUMP})
-
-    assert _effective_disc_type(DiscType.BLURAY, [dump]) == DiscType.DATA
-
-
-def test_effective_disc_type_keeps_the_scan_type_for_mixed_kinds() -> None:
-    dump = _track(0, source_ref="full").model_copy(update={"kind": TrackKind.DATA_DUMP})
-
-    assert _effective_disc_type(DiscType.BLURAY, [dump, _track(1)]) == DiscType.BLURAY
-
-
-def test_effective_disc_type_keeps_the_scan_type_without_tracks() -> None:
-    assert _effective_disc_type(DiscType.DVD, []) == DiscType.DVD
 
 
 def test_active_index_is_the_first_key_not_finished() -> None:

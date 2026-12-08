@@ -11,7 +11,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, UserRole
+from arm_common.enums import (
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    RetentionPolicy,
+    RipMethod,
+    UserRole,
+)
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
 
 
@@ -52,6 +59,7 @@ class ConfigView(BaseModel):
     auto_transcode_on_idle: bool
     auto_rip_on_insert: bool
     block_on_miss: bool
+    rip_method: RipMethod
     rip_end_on_completion_message: bool
     community_keydb_enabled: bool
     # Drive scanner tunables — operator-editable, read every tick.
@@ -113,6 +121,7 @@ class ConfigUpdateRequest(BaseModel):
     auto_transcode_on_idle: bool | None = None
     auto_rip_on_insert: bool | None = None
     block_on_miss: bool | None = None
+    rip_method: RipMethod | None = None
     rip_end_on_completion_message: bool | None = None
     community_keydb_enabled: bool | None = None
     drive_scan_interval_seconds: int | None = None

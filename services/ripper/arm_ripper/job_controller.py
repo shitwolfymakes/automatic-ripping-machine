@@ -475,7 +475,7 @@ class JobController:
         """Reboot recovery for a disc that was PAUSED in the review gate.
         Re-park the review wait so the operator can still Start it; on Start
         (-> ripping) or auto-start (-> identified), run the rip. Unlike
-        resume_inflight_job this does NOT wipe /raw or re-rip —
+        resume_inflight_job there is nothing to resume —
         the disc never ripped. A re-parked disc waits for an explicit Start; it
         does not auto-rip on boot even if its countdown had expired.
 
@@ -498,9 +498,11 @@ class JobController:
     async def resume_inflight_job(self, job: JobView, device_path: str) -> asyncio.Task[None] | None:
         """Drive a crash-recovered rip from the boot probe.
 
-        The backend's `/resume` endpoint resets tracks to QUEUED and
-        sets `resumed_from_crash=True`; we then run the same rip-loop
-        as a fresh disc would.
+        The backend's `/resume` endpoint resets the unsettled tracks to
+        QUEUED (a DONE track whose file is intact stays DONE) and sets
+        `resumed_from_crash=True`; the rip then runs as a restart resume:
+        it removes what no settled title owns from `/raw/<job_id>/` and
+        rips the rest.
 
         Holds the single-flight gate like `recover_held_job`, so a crash-resumed
         rip is abandonable via `job.abandoned` and makes `is_idle()` False (no
@@ -520,6 +522,7 @@ class JobController:
                 disc_type=job.disc_type,
                 device_path=device_path,
                 rip_start=rip_start,
+                restart_resume=True,
             )
 
         return self._start_pipeline(job.id, body, "crash resume")
@@ -531,8 +534,10 @@ class JobController:
         disc_type: DiscType,
         device_path: str,
         rip_start: RipStartResponse,
+        restart_resume: bool = False,
     ) -> None:
-        """Rip every title of the disc, report rip-complete and eject."""
+        """Rip every title of the disc, report rip-complete and eject. `restart_resume` is a rip the boot probe
+        resumed after a ripper restart."""
         await DiscRip(
             backend=self._backend,
             ws=self._ws,
@@ -544,4 +549,5 @@ class JobController:
             disc_type=disc_type,
             device_path=device_path,
             rip_start=rip_start,
+            restart_resume=restart_resume,
         ).run()
