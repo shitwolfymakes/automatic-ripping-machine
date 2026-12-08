@@ -22,10 +22,10 @@ from arm_backend.identity.proposals import record_preset_drop, revert_manual_tra
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
-from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan
+from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates
 from arm_common.models import Track
 from arm_common.schemas import ScanResult, ScanTitle, TitlesReport
-from arm_common.title_map import TitleMap, title_map_of
+from arm_common.title_map import TitleMap, map_titles
 
 logger = logging.getLogger("arm_backend.title_map_service")
 
@@ -46,6 +46,26 @@ def makemkv_failure(job: Job) -> str | None:
     """The reason MakeMKV could not read the job's disc, when it could not."""
     reason = (job.metadata_json or {}).get(MAKEMKV_FAILURE_KEY)
     return reason if isinstance(reason, str) else None
+
+
+def title_map_of(scan: ScanResult) -> TitleMap | None:
+    """The map from the scan's refs to MakeMKV's title numbers; None until MakeMKV's titles are in (and for any
+    scan that is not a structure scan)."""
+    if not is_structure_scan(scan) or not scan.titles:
+        return None
+    return map_titles(scan_candidates(scan), scan.titles)
+
+
+def rippable_refs(scan: ScanResult) -> frozenset[str] | None:
+    """The refs MakeMKV can rip; None when nothing restricts them (no map yet, or not a structure scan)."""
+    title_map = title_map_of(scan)
+    return None if title_map is None else frozenset(title_map.numbers)
+
+
+def unrippable_refs(scan: ScanResult) -> frozenset[str]:
+    """The refs MakeMKV did not list."""
+    title_map = title_map_of(scan)
+    return frozenset() if title_map is None else frozenset(title_map.unexposed)
 
 
 def start_blocker(job: Job) -> str | None:

@@ -15,8 +15,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from arm_common.disc_titles import is_structure_scan, scan_candidates, title_ref
-from arm_common.schemas import ScanResult, ScanTitle
+from arm_common.disc_titles import title_ref
+from arm_common.schemas import ScanTitle
 
 DURATION_TOLERANCE_SECONDS = 2
 
@@ -101,23 +101,3 @@ def map_titles(ours: Sequence[ScanTitle], makemkv: Sequence[ScanTitle]) -> Title
     makemkv_only = [title.index for title in leftover]
     unexposed = [_ref(title) for title in wanted.values() if _ref(title) not in numbers]
     return TitleMap(numbers, makemkv_only, unexposed)
-
-
-def title_map_of(scan: ScanResult) -> TitleMap | None:
-    """The map from the scan's refs to MakeMKV's title numbers; None until MakeMKV's titles are in (and for any
-    scan that is not a structure scan)."""
-    if not is_structure_scan(scan) or not scan.titles:
-        return None
-    return map_titles(scan_candidates(scan), scan.titles)
-
-
-def rippable_refs(scan: ScanResult) -> frozenset[str] | None:
-    """The refs MakeMKV can rip; None when nothing restricts them (no map yet, or not a structure scan)."""
-    title_map = title_map_of(scan)
-    return None if title_map is None else frozenset(title_map.numbers)
-
-
-def unrippable_refs(scan: ScanResult) -> frozenset[str]:
-    """The refs MakeMKV did not list."""
-    title_map = title_map_of(scan)
-    return frozenset() if title_map is None else frozenset(title_map.unexposed)

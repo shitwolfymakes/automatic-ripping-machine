@@ -12,8 +12,7 @@ from arm_backend.identity.proposals import (
 )
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.title_map_service import stored_scan
-from arm_common.title_map import rippable_refs, unrippable_refs
+from arm_backend.title_map_service import rippable_refs, stored_scan, unrippable_refs
 from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job

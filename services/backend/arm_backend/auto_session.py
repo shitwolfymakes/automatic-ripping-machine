@@ -40,8 +40,7 @@ from arm_backend.session_routing import (
 )
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.title_map_service import stored_scan
-from arm_common.title_map import rippable_refs
+from arm_backend.title_map_service import rippable_refs, stored_scan
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,

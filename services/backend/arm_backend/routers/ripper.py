@@ -32,10 +32,10 @@ from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
-from arm_common.title_map import rippable_refs
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
+    rippable_refs,
     start_blocker,
     stored_scan,
     title_numbers,
