@@ -6,7 +6,7 @@ the app layer) and `parked_detail` carries the detail behind it: the encoder
 no device can run, or the colliding output paths. Both stay NULL on rows
 parked for any other reason and are cleared when the application queues.
 
-Revision ID: 0072_session_application_parked_reason
+Revision ID: 0072_parked_reason
 Revises: 0071_tick_one_version
 Create Date: 2026-12-08
 """
@@ -17,7 +17,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
-revision: str = "0072_session_application_parked_reason"
+revision: str = "0072_parked_reason"
 down_revision: Union[str, None] = "0071_tick_one_version"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

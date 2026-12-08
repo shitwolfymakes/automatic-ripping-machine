@@ -1,4 +1,4 @@
-"""0072_session_application_parked_reason: two nullable columns saying why a
+"""0072_parked_reason: two nullable columns saying why a
 parked session application is held (transcoding off, no device for its
 encoder, or output path collisions) and the detail behind it."""
 
@@ -8,7 +8,7 @@ from arm_common import SessionApplication
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0071_tick_one_version"
-_REV = "0072_session_application_parked_reason"
+_REV = "0072_parked_reason"
 
 
 def test_0072_adds_both_nullable_columns() -> None:
