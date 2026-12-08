@@ -1,4 +1,4 @@
-"""Extras templates (D82-D84): routing by output category, the `{extra_title}` token, validation, defaults."""
+"""Extras templates: routing by output category, the `{extra_title}` token, validation, defaults."""
 
 from __future__ import annotations
 
