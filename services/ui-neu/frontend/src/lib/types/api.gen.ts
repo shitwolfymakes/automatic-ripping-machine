@@ -3227,6 +3227,7 @@ export type JobDetailView = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */
@@ -6570,6 +6571,25 @@ export type TemplatePreviewResponse = {
 export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
 
 /**
+ * TitlesReadView
+ *
+ * Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed
+ * reason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits
+ * for the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`).
+ */
+export type TitlesReadView = {
+    /**
+     * State
+     */
+    state: 'ready' | 'pending' | 'failed';
+    failure?: ScanFailure | null;
+    /**
+     * Message
+     */
+    message?: string | null;
+};
+
+/**
  * TitlesReport
  *
  * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
@@ -6986,6 +7006,14 @@ export type TrackView = {
     identity_provenance?: {
         [key: string]: string;
     } | null;
+    /**
+     * Stereo 3D
+     */
+    stereo_3d?: boolean;
+    /**
+     * Unrippable
+     */
+    unrippable?: boolean;
     stage?: TrackStageView | null;
     /**
      * Can Cancel Rip
@@ -7503,6 +7531,7 @@ export type JobDetailViewWritable = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */
