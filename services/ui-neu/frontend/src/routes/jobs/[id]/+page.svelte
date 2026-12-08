@@ -277,6 +277,7 @@
 					onexcludedchange={jobDetail.setExcluded}
 					excludeError={jobDetail.excludeError}
 					ontitleapplied={() => jobDetail.load()}
+					onripcancelled={() => jobDetail.load()}
 				/>
 			{/if}
 

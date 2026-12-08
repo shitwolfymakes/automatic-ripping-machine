@@ -22,6 +22,7 @@ from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
+from arm_backend.job_events import log_track_rip_cancelled
 from arm_backend.job_files import delete_job_files
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
@@ -29,9 +30,10 @@ from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.rip_item_cancel import command_drop, rip_cancellable
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
-from arm_backend.routers._params import JobIdParam
+from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -43,6 +45,7 @@ from arm_common import (
     JobStatus,
     MediaType,
     Session,
+    TrackStatus,
     TranscodeTaskStatus,
     User,
 )
@@ -64,6 +67,7 @@ from arm_common.schemas import (
     ResolveRequest,
     ResolveResponse,
     SessionApplicationView,
+    TrackView,
     TranscodeTaskView,
 )
 from arm_common.enums import (
@@ -232,6 +236,43 @@ async def abandon_job(
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
     return job
+
+
+@router.post("/{job_id}/tracks/{track_id}/cancel-rip", response_model=TrackView, status_code=status.HTTP_202_ACCEPTED)
+async def cancel_track_rip(
+    job_id: JobIdParam,
+    track_id: TrackIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> TrackView:
+    """Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
+    title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
+    Accepted, not done: the returned track is as it stands until the ripper acts."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    track = next((t for t in tracks if t.id == track_id), None)
+    if track is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown track_id {track_id} for job {job_id}"
+        )
+    if not rip_cancellable(job.status, track.status) or job.drive_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"only a title still to be ripped can be cancelled while the job rips "
+                f"(job {enum_value_str(job.status)}, track {enum_value_str(track.status)})"
+            ),
+        )
+    await command_drop(db, hub, job, track.id, TrackStatus.CANCELLED)
+    await db.commit()
+    log_track_rip_cancelled(job, track, tracks)
+    view = TrackView.model_validate(track)
+    view.can_cancel_rip = True
+    return view
 
 
 @router.post("/{job_id}/rip-start-review", response_model=JobView)
