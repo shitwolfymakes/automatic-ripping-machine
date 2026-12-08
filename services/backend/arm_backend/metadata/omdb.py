@@ -27,6 +27,20 @@ def _poster_url(poster: Any) -> str | None:
     return None
 
 
+_RUNTIME_MIN_RE = re.compile(r"(\d+)\s*min")
+_RUNTIME_HOUR_RE = re.compile(r"(\d+)\s*h")
+
+
+def omdb_runtime(runtime: Any) -> float | None:
+    """OMDb's `Runtime` text in minutes: "164 min", "2 h 44 min"; None for "N/A" or no text."""
+    if not isinstance(runtime, str):
+        return None
+    mins = _RUNTIME_MIN_RE.search(runtime)
+    hours = _RUNTIME_HOUR_RE.search(runtime)
+    total = (int(hours.group(1)) * 60 if hours else 0) + (int(mins.group(1)) if mins else 0)
+    return float(total) if total > 0 else None
+
+
 def omdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
     years = re.split(r"[–-]", str(payload.get("Year") or ""))
     votes = facts.count(None if payload.get("imdbVotes") == "N/A" else payload.get("imdbVotes"))
@@ -94,6 +108,7 @@ class OMDBClient:
             overview=first_str(body.get("Plot")),
             facts=omdb_facts(body, kind),
             provider_ref=first_str(body.get("imdbID")),
+            runtime_minutes=omdb_runtime(body.get("Runtime")),
         )
 
     async def search_candidates(
@@ -127,6 +142,7 @@ class OMDBClient:
                     poster_url=_poster_url(item.get("Poster")),
                     facts=omdb_facts(item, kind),
                     provider_ref=first_str(item.get("imdbID")),
+                    runtime_minutes=omdb_runtime(item.get("Runtime")),
                 )
             )
         return out
@@ -152,4 +168,5 @@ class OMDBClient:
             overview=first_str(body.get("Plot")),
             facts=omdb_facts(body, kind),
             provider_ref=first_str(body.get("imdbID")),
+            runtime_minutes=omdb_runtime(body.get("Runtime")),
         )

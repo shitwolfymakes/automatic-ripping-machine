@@ -105,6 +105,7 @@ def show_to_result(show: Any) -> MetadataResult | None:
         overview=facts.text(show.get("summary")),
         facts=tvmaze_facts(show),
         provider_ref=external_ids.tvmaze,
+        runtime_minutes=facts.minutes(show.get("averageRuntime")) or facts.minutes(show.get("runtime")),
     )
 
 

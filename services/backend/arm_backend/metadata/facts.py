@@ -38,6 +38,12 @@ def number(value: Any) -> float | None:
     return number if math.isfinite(number) else None
 
 
+def minutes(value: Any) -> float | None:
+    """A positive number of minutes, else None."""
+    n = number(value)
+    return n if n is not None and n > 0 else None
+
+
 def count(value: Any) -> int | None:
     n = number(value)
     return int(n) if n is not None else None
