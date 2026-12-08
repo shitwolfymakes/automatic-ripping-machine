@@ -43,7 +43,7 @@ from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.title_map_service import rippable_refs, stored_scan
+from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
@@ -620,7 +620,7 @@ async def _with_collision_warnings(
     identify) has no paths to check.
     """
     try:
-        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset)
+        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
     except TemplateValidationError:
         return parked
     collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
@@ -981,7 +981,7 @@ async def fan_out_tasks_for_application(
     # track excluded, or none match the session's media_type/track-kind
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
-    resolved = compute_outputs(job, tracks, sess, transcode_preset)
+    resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)

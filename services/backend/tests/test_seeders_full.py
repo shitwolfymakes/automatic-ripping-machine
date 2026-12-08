@@ -269,7 +269,7 @@ async def test_run_seeders_syncs_builtin_session_templates(tmp_path: Path, monke
     await run_seeders(db)
 
     assert builtin.output_path_template == (
-        "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}"
+        "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) - {transcode_slug}.{ext}"
     )
     clone = next(s for s in db.rows["sessions"] if s.id == "ses_user_clone")
     assert clone.output_path_template == old
@@ -306,6 +306,6 @@ async def test_run_seeders_adds_the_bd_backup_builtins(tmp_path: Path, monkeypat
 def test_builtin_archive_templates_carry_the_duration() -> None:
     archive = next(r for r in seeders.SESSIONS if r["id"] == "ses_builtin_movie_archive")
     assert archive["output_path_template"] == (
-        "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?})"
+        "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?})"
         " ({duration_human}) - {transcode_slug}.{ext}"
     )
