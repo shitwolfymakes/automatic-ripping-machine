@@ -84,9 +84,7 @@ def test_identify_with_a_structure_scan_parks_the_card_with_tracks_keyed_by_titl
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["rip_presets"] = [_movie_preset()]
     hub = _Hub()
-    app = _make_app(
-        db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})), hub=hub
-    )
+    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")), hub=hub)
     scan = br3d_structure_scan()
     with TestClient(app) as client:
         r = client.post(
@@ -122,7 +120,7 @@ def test_identify_with_a_structure_scan_and_thediscdb_claims_keys_them_by_ref() 
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(hold_for_review=True, thediscdb_enabled=True)]
     db.rows["rip_presets"] = [_movie_preset()]
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
+    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")))
     app.state.thediscdb = _Store()
     scan = br3d_structure_scan().model_copy(
         update={"fingerprints": [DiscFingerprintInput(algo="thediscdb", value="ABC")]}

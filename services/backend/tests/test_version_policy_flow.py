@@ -77,7 +77,7 @@ def _identify(db: FakeSession, scan: ScanResult, **config: Any) -> Any:
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["config"][0].tick_one_version = config.get("tick_one_version", True)
 
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie", payload={})))
+    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")))
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
