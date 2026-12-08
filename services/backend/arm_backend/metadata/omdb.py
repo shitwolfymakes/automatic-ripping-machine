@@ -78,39 +78,6 @@ class OMDBClient:
         body = await self._service.get_json(_base_url(), params={"apikey": self._api_key, **params})
         return object_body(body, self._service.name)
 
-    async def lookup_by_title(
-        self,
-        title: str,
-        year: int | None = None,
-        kind: Literal["movie", "tv"] = "movie",
-    ) -> MetadataResult:
-        params: dict[str, Any] = {"t": title, "type": _OMDB_TYPE[kind]}
-        if year is not None:
-            params["y"] = year
-
-        body = await self._get_json(params)
-        if body.get("Response") != "True":
-            raise LookupMiss(f"omdb miss: {body.get('Error', 'unknown')}")
-
-        title_val = body.get("Title")
-        year_str = body.get("Year") or ""
-        year_val = year_from(year_str)
-        if not title_val:
-            raise LookupError("omdb hit missing title")
-
-        return MetadataResult(
-            title=title_val,
-            year=year_val,
-            kind=kind,
-            raw=body,
-            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
-            poster_url=_poster_url(body.get("Poster")),
-            overview=first_str(body.get("Plot")),
-            facts=omdb_facts(body, kind),
-            provider_ref=first_str(body.get("imdbID")),
-            runtime_minutes=omdb_runtime(body.get("Runtime")),
-        )
-
     async def search_candidates(
         self,
         title: str,

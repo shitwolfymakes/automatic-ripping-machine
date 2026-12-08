@@ -19,81 +19,11 @@ async def http_client():
 
 
 @respx.mock
-async def test_tmdb_movie_hit(http_client):
-    respx.get("https://api.themoviedb.org/3/search/movie").mock(
-        return_value=httpx.Response(
-            200,
-            json={"results": [{"title": "The Matrix", "release_date": "1999-03-31", "id": 603}]},
-        )
-    )
-    client = TMDBClient("v4-bearer-key", svc("tmdb", http_client))
-    result = await client.search_movie("the matrix", 1999)
-    assert result.title == "The Matrix"
-    assert result.year == 1999
-    assert result.kind == "movie"
-    assert result.raw["id"] == 603
-
-    request = respx.calls.last.request
-    assert request.headers["Authorization"] == "Bearer v4-bearer-key"
-    assert "v4-bearer-key" not in str(request.url)
-
-
-@respx.mock
-async def test_tmdb_movie_miss(http_client):
-    respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(200, json={"results": []}))
-    client = TMDBClient("k", svc("tmdb", http_client))
-    with pytest.raises(LookupError):
-        await client.search_movie("nope")
-
-
-@respx.mock
 async def test_tmdb_auth_failed(http_client):
     respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(401))
     client = TMDBClient("k", svc("tmdb", http_client))
     with pytest.raises(LookupError):
-        await client.search_movie("x")
-
-
-@respx.mock
-async def test_omdb_hit(http_client):
-    respx.get("https://www.omdbapi.com/").mock(
-        return_value=httpx.Response(
-            200,
-            json={"Response": "True", "Title": "Some Movie", "Year": "2010", "imdbID": "tt0000001"},
-        )
-    )
-    client = OMDBClient("k", svc("omdb", http_client))
-    result = await client.lookup_by_title("Some Movie", 2010)
-    assert result.title == "Some Movie"
-    assert result.year == 2010
-
-
-@respx.mock
-async def test_omdb_lookup_by_title_tv_kind_maps_to_series_type(http_client):
-    """Our `kind="tv"` isn't a valid OMDb `type=` value (movie/series/
-    episode) — it must map to `type=series` on the wire, while the returned
-    MetadataResult.kind stays "tv"."""
-    route = respx.get("https://www.omdbapi.com/").mock(
-        return_value=httpx.Response(
-            200,
-            json={"Response": "True", "Title": "Lost", "Year": "2004"},
-        )
-    )
-    client = OMDBClient("k", svc("omdb", http_client))
-    result = await client.lookup_by_title("lost", kind="tv")
-    assert result.title == "Lost"
-    assert result.kind == "tv"
-    assert route.calls.last.request.url.params["type"] == "series"
-
-
-@respx.mock
-async def test_omdb_miss(http_client):
-    respx.get("https://www.omdbapi.com/").mock(
-        return_value=httpx.Response(200, json={"Response": "False", "Error": "not found"})
-    )
-    client = OMDBClient("k", svc("omdb", http_client))
-    with pytest.raises(LookupError):
-        await client.lookup_by_title("nope")
+        await client.search_movie_candidates("x")
 
 
 @respx.mock
@@ -435,12 +365,12 @@ async def test_omdb_lookup_by_imdb_id(http_client):
 
 
 # ---------------------------------------------------------------------------
-# Coverage gap tests — lookup_by_title error branches
+# Coverage gap tests — OMDb error branches
 # ---------------------------------------------------------------------------
 
 
 @respx.mock
-async def test_omdb_lookup_by_title_timeout_raises(http_client):
+async def test_omdb_search_candidates_timeout_raises(http_client):
 
     def _raise_timeout(request):
         raise httpx.TimeoutException("timed out", request=request)
@@ -448,11 +378,11 @@ async def test_omdb_lookup_by_title_timeout_raises(http_client):
     respx.get("https://www.omdbapi.com/").mock(side_effect=_raise_timeout)
     client = OMDBClient("k", svc("omdb", http_client))
     with pytest.raises(LookupTimeout):
-        await client.lookup_by_title("x")
+        await client.search_candidates("x")
 
 
 @respx.mock
-async def test_omdb_lookup_by_title_transport_error_raises(http_client):
+async def test_omdb_search_candidates_transport_error_raises(http_client):
 
     def _raise_transport(request):
         raise httpx.ConnectError("conn refused", request=request)
@@ -460,45 +390,34 @@ async def test_omdb_lookup_by_title_transport_error_raises(http_client):
     respx.get("https://www.omdbapi.com/").mock(side_effect=_raise_transport)
     client = OMDBClient("k", svc("omdb", http_client))
     with pytest.raises(LookupError):
-        await client.lookup_by_title("x")
+        await client.search_candidates("x")
 
 
 @respx.mock
-async def test_omdb_lookup_by_title_401_raises(http_client):
+async def test_omdb_search_candidates_401_raises(http_client):
 
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(401))
     client = OMDBClient("k", svc("omdb", http_client))
     with pytest.raises(LookupError, match="omdb auth failed"):
-        await client.lookup_by_title("x")
+        await client.search_candidates("x")
 
 
 @respx.mock
-async def test_omdb_lookup_by_title_5xx_raises(http_client):
+async def test_omdb_search_candidates_5xx_raises(http_client):
 
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(503))
     client = OMDBClient("k", svc("omdb", http_client))
     with pytest.raises(LookupError, match="omdb status=503"):
-        await client.lookup_by_title("x")
+        await client.search_candidates("x")
 
 
 @respx.mock
-async def test_omdb_lookup_by_title_non200_raises(http_client):
+async def test_omdb_search_candidates_non200_raises(http_client):
 
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(404))
     client = OMDBClient("k", svc("omdb", http_client))
     with pytest.raises(LookupError, match="omdb not found"):
-        await client.lookup_by_title("x")
-
-
-@respx.mock
-async def test_omdb_lookup_by_title_missing_title_raises(http_client):
-
-    respx.get("https://www.omdbapi.com/").mock(
-        return_value=httpx.Response(200, json={"Response": "True", "Title": "", "Year": "2000"})
-    )
-    client = OMDBClient("k", svc("omdb", http_client))
-    with pytest.raises(LookupError, match="missing title"):
-        await client.lookup_by_title("x")
+        await client.search_candidates("x")
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +426,7 @@ async def test_omdb_lookup_by_title_missing_title_raises(http_client):
 
 # Note: the shared transport/status branches (timeout, transport error, 401,
 # 5xx, non-200) live in OMDBClient._get_json and are covered once by the
-# lookup_by_title_*_raises tests above. search_candidates / lookup_by_imdb_id
+# search_candidates_*_raises tests above. search_candidates / lookup_by_imdb_id
 # only need their own BEHAVIOR tests (empty-vs-raise, skip, kind inference).
 
 
@@ -729,56 +648,6 @@ async def test_tmdb_get_results_timeout_raises(http_client):
     client = TMDBClient("k", svc("tmdb", http_client))
     with pytest.raises(LookupTimeout):
         await client.search_movie_candidates("x")
-
-
-@respx.mock
-async def test_tmdb_search_movie_top_hit_with_year(http_client):
-    # Covers single-hit search_movie + the year-param branch.
-    respx.get("https://api.themoviedb.org/3/search/movie").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "results": [
-                    {"title": "Iron Man", "release_date": "2008-05-02", "id": 1726},
-                ]
-            },
-        )
-    )
-    client = TMDBClient("k", svc("tmdb", http_client))
-    result = await client.search_movie("iron man", 2008)
-    assert result.title == "Iron Man"
-    assert result.year == 2008
-    assert "year=2008" in str(respx.calls.last.request.url)
-
-
-@respx.mock
-async def test_tmdb_search_tv_top_hit(http_client):
-    # Covers single-hit search_tv path.
-    respx.get("https://api.themoviedb.org/3/search/tv").mock(
-        return_value=httpx.Response(
-            200,
-            json={
-                "results": [
-                    {"name": "The Expanse", "first_air_date": "2015-12-14", "id": 63639},
-                ]
-            },
-        )
-    )
-    client = TMDBClient("k", svc("tmdb", http_client))
-    result = await client.search_tv("expanse")
-    assert result.title == "The Expanse"
-    assert result.kind == "tv"
-
-
-@respx.mock
-async def test_tmdb_search_top_result_missing_title_raises(http_client):
-    # Covers the _search "top result missing title" branch.
-    respx.get("https://api.themoviedb.org/3/search/movie").mock(
-        return_value=httpx.Response(200, json={"results": [{"release_date": "1999-01-01", "id": 1}]})
-    )
-    client = TMDBClient("k", svc("tmdb", http_client))
-    with pytest.raises(LookupError, match="missing title"):
-        await client.search_movie("x")
 
 
 @respx.mock
@@ -1644,7 +1513,7 @@ async def test_tmdb_503_then_200_is_retried(http_client):
     route = respx.get("https://api.themoviedb.org/3/search/movie").mock(
         side_effect=[httpx.Response(503), httpx.Response(200, json={"results": [{"title": "Dune", "id": 1}]})]
     )
-    result = await TMDBClient("k", svc("tmdb", http_client)).search_movie("dune")
+    [result] = await TMDBClient("k", svc("tmdb", http_client)).search_movie_candidates("dune", enrich=False)
     assert result.title == "Dune"
     assert route.call_count == 2
 
@@ -1657,7 +1526,7 @@ async def test_omdb_503_then_200_is_retried(http_client):
             httpx.Response(200, json={"Response": "True", "Title": "Dune", "Year": "1984"}),
         ]
     )
-    result = await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("dune")
+    result = await OMDBClient("k", svc("omdb", http_client)).lookup_by_imdb_id("tt0087182")
     assert result.title == "Dune"
     assert route.call_count == 2
 
@@ -1678,10 +1547,10 @@ async def test_tmdb_never_logs_api_key(http_client, caplog):
     caplog.set_level(logging.DEBUG)
     respx.get("https://api.themoviedb.org/3/search/movie").mock(side_effect=_leaky)
     with pytest.raises(LookupError) as exc:
-        await TMDBClient(_SECRET, svc("tmdb", http_client)).search_movie("x")
+        await TMDBClient(_SECRET, svc("tmdb", http_client)).search_movie_candidates("x", enrich=False)
     respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(401))
     with pytest.raises(LookupError) as auth:
-        await TMDBClient(_SECRET, svc("tmdb", http_client)).search_movie("x")
+        await TMDBClient(_SECRET, svc("tmdb", http_client)).search_movie_candidates("x", enrich=False)
     assert str(exc.value) == "tmdb transport error: ConnectError"
     assert _SECRET not in _our_log(caplog)
     assert "auth_failed provider=" in _our_log(caplog)
@@ -1693,10 +1562,10 @@ async def test_omdb_never_logs_api_key(http_client, caplog):
     caplog.set_level(logging.DEBUG)
     respx.get("https://www.omdbapi.com/").mock(side_effect=_leaky)
     with pytest.raises(LookupError) as exc:
-        await OMDBClient(_SECRET, svc("omdb", http_client)).lookup_by_title("x")
+        await OMDBClient(_SECRET, svc("omdb", http_client)).search_candidates("x")
     respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(401))
     with pytest.raises(LookupError) as auth:
-        await OMDBClient(_SECRET, svc("omdb", http_client)).lookup_by_title("x")
+        await OMDBClient(_SECRET, svc("omdb", http_client)).search_candidates("x")
     assert str(exc.value) == "omdb transport error: ConnectError"
     assert _SECRET not in _our_log(caplog)
     assert "auth_failed provider=" in _our_log(caplog)
@@ -1704,16 +1573,11 @@ async def test_omdb_never_logs_api_key(http_client, caplog):
 
 
 @respx.mock
-async def test_empty_results_and_omdb_not_found_are_misses(http_client):
-    respx.get("https://api.themoviedb.org/3/search/movie").mock(return_value=httpx.Response(200, json={"results": []}))
-    with pytest.raises(LookupMiss, match="tmdb movie no results"):
-        await TMDBClient("k", svc("tmdb", http_client)).search_movie("x")
+async def test_omdb_not_found_is_a_miss(http_client):
     respx.get("https://www.omdbapi.com/").mock(
         return_value=httpx.Response(200, json={"Response": "False", "Error": "Movie not found!"})
     )
     with pytest.raises(LookupMiss, match="omdb miss: Movie not found!"):
-        await OMDBClient("k", svc("omdb", http_client)).lookup_by_title("x")
-    with pytest.raises(LookupMiss, match="omdb miss"):
         await OMDBClient("k", svc("omdb", http_client)).lookup_by_imdb_id("tt1")
 
 
@@ -1744,7 +1608,6 @@ async def test_omdb_ids(http_client):
         )
     )
     client = OMDBClient("k", svc("omdb", http_client))
-    assert (await client.lookup_by_title("The Matrix")).external_ids == ExternalIds(imdb="tt1")
     assert (await client.lookup_by_imdb_id("tt1")).external_ids == ExternalIds(imdb="tt1")
     found, no_id = await client.search_candidates("matrix")
     assert found.external_ids == ExternalIds(imdb="tt1")

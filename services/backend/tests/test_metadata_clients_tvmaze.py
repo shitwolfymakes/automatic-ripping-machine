@@ -10,7 +10,7 @@ import pytest  # noqa: E402
 import respx  # noqa: E402
 
 from arm_backend.external_http import LookupError, LookupMiss, LookupTimeout  # noqa: E402
-from arm_backend.metadata.tvmaze import TVMazeClient, _externals_to_ids, show_to_result, title_is_close  # noqa: E402
+from arm_backend.metadata.tvmaze import TVMazeClient, _externals_to_ids, show_to_result  # noqa: E402
 from arm_common.schemas import ExternalIds  # noqa: E402
 from tests._services import svc  # noqa: E402
 
@@ -49,18 +49,10 @@ def test_show_to_result_tolerates_missing_fields():
 
 
 @respx.mock
-async def test_search_show_uses_singlesearch(http_client):
-    route = respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, json=_SHOW))
-    result = await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
-    assert result.title == "Lost" and result.external_ids.tvmaze == "4607"
-    assert route.calls.last.request.url.params["q"] == "lost"
-
-
-@respx.mock
-async def test_search_show_404_is_a_lookup_error(http_client):
-    respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(404, json={"name": "Not Found"}))
+async def test_search_candidates_404_is_a_lookup_error(http_client):
+    respx.get(f"{_BASE}/search/shows").mock(return_value=httpx.Response(404, json={"name": "Not Found"}))
     with pytest.raises(LookupError):
-        await TVMazeClient(svc("tvmaze", http_client)).search_show("nothing here")
+        await TVMazeClient(svc("tvmaze", http_client)).search_candidates("nothing here")
 
 
 @respx.mock
@@ -82,9 +74,9 @@ async def test_lookup_by_imdb_id_follows_redirects(http_client):
 
 @respx.mock
 async def test_timeout_and_transport_errors(http_client):
-    respx.get(f"{_BASE}/singlesearch/shows").mock(side_effect=httpx.ReadTimeout("slow"))
+    respx.get(f"{_BASE}/search/shows").mock(side_effect=httpx.ReadTimeout("slow"))
     with pytest.raises(LookupTimeout):
-        await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
+        await TVMazeClient(svc("tvmaze", http_client)).search_candidates("lost")
     respx.get(f"{_BASE}/search/shows").mock(side_effect=httpx.ConnectError("down"))
     with pytest.raises(LookupError):
         await TVMazeClient(svc("tvmaze", http_client)).search_candidates("lost")
@@ -93,32 +85,11 @@ async def test_timeout_and_transport_errors(http_client):
         await TVMazeClient(svc("tvmaze", http_client)).lookup_by_imdb_id("tt1")
 
 
-def test_title_is_close_rules():
-    assert title_is_close("the.office!", "The Office")
-    assert title_is_close("lost", "Lost")
-    assert title_is_close("the office", "The Office (US)")
-    assert title_is_close("heat", "Heat of the Night")  # deliberate: whole-word containment
-    assert not title_is_close("blade runner 1982", "Lost")
-    assert not title_is_close("", "Lost")
-    assert not title_is_close("lost", "")
-    assert title_is_close("君の名は", "君の名は")
-    assert title_is_close("Война и мир", "война и мир")
-    assert title_is_close("Amélie", "Amélie")
-    assert title_is_close("amelie", "Amélie")  # pinned: difflib ratio is above 0.75
-
-
 @respx.mock
-async def test_search_show_rejects_a_far_match(http_client):
-    respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, json=_SHOW))
-    with pytest.raises(LookupError, match="not close"):
-        await TVMazeClient(svc("tvmaze", http_client)).search_show("blade runner")
-
-
-@respx.mock
-async def test_search_show_non_json_body_is_a_lookup_error(http_client):
-    respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, content=b"<html>"))
+async def test_search_candidates_non_json_body_is_a_lookup_error(http_client):
+    respx.get(f"{_BASE}/search/shows").mock(return_value=httpx.Response(200, content=b"<html>"))
     with pytest.raises(LookupError):
-        await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
+        await TVMazeClient(svc("tvmaze", http_client)).search_candidates("lost")
 
 
 @respx.mock
@@ -172,10 +143,10 @@ async def test_show_details_missing_name_is_a_lookup_error(http_client):
 
 @respx.mock
 async def test_tvmaze_503_then_200_is_retried(http_client):
-    route = respx.get(f"{_BASE}/singlesearch/shows").mock(
-        side_effect=[httpx.Response(503), httpx.Response(200, json=_SHOW)]
+    route = respx.get(f"{_BASE}/search/shows").mock(
+        side_effect=[httpx.Response(503), httpx.Response(200, json=[{"score": 1.0, "show": _SHOW}])]
     )
-    result = await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
+    [result] = await TVMazeClient(svc("tvmaze", http_client)).search_candidates("lost")
     assert result.title == "Lost" and route.call_count == 2
 
 
@@ -189,13 +160,6 @@ async def test_tvmaze_404_is_a_miss_and_redirects_are_followed(http_client):
     respx.get(f"{_BASE}/shows/9").mock(return_value=httpx.Response(404))
     with pytest.raises(LookupMiss, match="tvmaze not found"):
         await TVMazeClient(svc("tvmaze", http_client)).show_details("9")
-
-
-@respx.mock
-async def test_search_show_nameless_hit_is_a_lookup_error(http_client):
-    respx.get(f"{_BASE}/singlesearch/shows").mock(return_value=httpx.Response(200, json={"id": 9}))
-    with pytest.raises(LookupError, match="hit missing name"):
-        await TVMazeClient(svc("tvmaze", http_client)).search_show("lost")
 
 
 @respx.mock
