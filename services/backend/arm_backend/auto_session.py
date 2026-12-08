@@ -524,9 +524,8 @@ async def _apply_session_internal(
 
     tracks = await job_tracks(db, job)
 
-    outcome = await fan_out_tasks_for_application(
+    outcome = await _fan_out_apply(
         db,
-        application=await _parked_after_rip(db, session_id, job),
         job=job,
         sess=sess,
         rip_preset=rip_preset,
@@ -556,6 +555,43 @@ async def _apply_session_internal(
 
     if outcome.skipped_reason == "no_tracks":
         return await _with_collision_warnings(db, outcome, job, sess, transcode_preset)
+    return outcome
+
+
+async def _fan_out_apply(
+    db: AsyncSession,
+    *,
+    job: Job,
+    sess: Session,
+    rip_preset: RipPreset,
+    transcode_preset: TranscodePreset | None,
+    tracks: list[Track],
+    hub: WSHub | None,
+    source: ApplySource,
+    overwrite: bool,
+    created_by_user_id: str | None,
+) -> ApplySessionOutcome:
+    """Fan an apply out, filling the session's row already parked on a ripped job (`_parked_after_rip`).
+
+    A repeat apply that parks that row again created nothing, so it is idempotent like a repeat park that found
+    the row itself; the fan-out alone reads a handed-in row as a drain's, which is not.
+    """
+    reparked = await _parked_after_rip(db, sess.id, job)
+    outcome = await fan_out_tasks_for_application(
+        db,
+        application=reparked,
+        job=job,
+        sess=sess,
+        rip_preset=rip_preset,
+        transcode_preset=transcode_preset,
+        tracks=tracks,
+        hub=hub,
+        source=source,
+        overwrite=overwrite,
+        created_by_user_id=created_by_user_id,
+    )
+    if reparked is not None and outcome.application is reparked and not outcome.tasks:
+        outcome = outcome._replace(idempotent=True)
     return outcome
 
 
