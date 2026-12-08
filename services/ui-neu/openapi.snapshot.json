@@ -10058,17 +10058,6 @@
             ],
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "anyOf": [
               {
@@ -10434,10 +10423,6 @@
             "type": "integer",
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "type": "boolean",
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "$ref": "#/components/schemas/PreviouslyRippedAction"
           },
@@ -10618,7 +10603,6 @@
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
-          "tick_one_version",
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
@@ -14712,6 +14696,9 @@
             "type": "array",
             "title": "Tracks"
           },
+          "titles_read": {
+            "$ref": "#/components/schemas/TitlesReadView"
+          },
           "fingerprints": {
             "items": {
               "$ref": "#/components/schemas/DiscFingerprintView"
@@ -14733,7 +14720,8 @@
         "type": "object",
         "required": [
           "job",
-          "tracks"
+          "tracks",
+          "titles_read"
         ],
         "title": "JobDetailView"
       },
@@ -14757,6 +14745,11 @@
           "blocked_miss": {
             "type": "boolean",
             "title": "Blocked Miss",
+            "default": false
+          },
+          "versions_overridden": {
+            "type": "boolean",
+            "title": "Versions Overridden",
             "default": false
           }
         },
@@ -16628,7 +16621,7 @@
           "preset"
         ],
         "title": "MissTitlesKept",
-        "description": "Which titles an unidentified disc keeps: every title, or what the routed\nsession's rip preset would keep."
+        "description": "Which titles an unidentified disc keeps: every film, or what the routed\nsession's rip preset would keep."
       },
       "MkdirRequest": {
         "properties": {
@@ -18723,6 +18716,13 @@
             },
             "type": "object",
             "title": "Title Numbers"
+          },
+          "keep_3d_refs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Keep 3D Refs"
           }
         },
         "type": "object",
@@ -19347,6 +19347,11 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version",
+            "default": true
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19579,6 +19584,17 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19713,6 +19729,10 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19795,6 +19815,7 @@
           "transcode_preset_id",
           "output_path_template",
           "extras_templates",
+          "tick_one_version",
           "overrides_json",
           "music_tag_fields",
           "music_cover_size",
@@ -20873,6 +20894,46 @@
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
       },
+      "TitlesReadView": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "TitlesReadView",
+        "description": "Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed\nreason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits\nfor the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`)."
+      },
       "TitlesReport": {
         "properties": {
           "titles": {
@@ -21844,6 +21905,16 @@
             ],
             "title": "Identity Provenance"
           },
+          "stereo_3d": {
+            "type": "boolean",
+            "title": "Stereo 3D",
+            "default": false
+          },
+          "unrippable": {
+            "type": "boolean",
+            "title": "Unrippable",
+            "default": false
+          },
           "stage": {
             "anyOf": [
               {
@@ -21868,6 +21939,17 @@
                 "type": "null"
               }
             ]
+          },
+          "version_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Name"
           }
         },
         "type": "object",

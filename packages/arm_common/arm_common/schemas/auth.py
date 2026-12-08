@@ -19,6 +19,7 @@ from arm_common.enums import (
     UserRole,
 )
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
+from arm_common.schemas.ripper import ScanFailure
 
 
 class LoginRequest(BaseModel):
@@ -38,9 +39,21 @@ class PasswordChangeRequest(BaseModel):
     new_password: str = Field(min_length=8)
 
 
+class TitlesReadView(BaseModel):
+    """Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed
+    reason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits
+    for the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`)."""
+
+    state: Literal["ready", "pending", "failed"]
+    failure: ScanFailure | None = None
+    # The sentence that tells the operator why MakeMKV failed and what to try; set with `failure`.
+    message: str | None = None
+
+
 class JobDetailView(BaseModel):
     job: JobView
     tracks: list[TrackView]
+    titles_read: TitlesReadView
     fingerprints: list[DiscFingerprintView] = Field(default_factory=list)
     # The earlier rip this held disc matched (metadata previously_ripped);
     # None when there is none or it has since been deleted.
@@ -99,7 +112,6 @@ class ConfigView(BaseModel):
     ripping_paused: bool
     hold_for_review: bool
     manual_wait_seconds: int
-    tick_one_version: bool
     on_previously_ripped: PreviouslyRippedAction
     miss_media_type: MissMediaType
     miss_titles_kept: MissTitlesKept
@@ -159,7 +171,6 @@ class ConfigUpdateRequest(BaseModel):
     ripping_paused: bool | None = None
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
-    tick_one_version: bool | None = None
     on_previously_ripped: PreviouslyRippedAction | None = None
     miss_media_type: MissMediaType | None = None
     miss_titles_kept: MissTitlesKept | None = None

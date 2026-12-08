@@ -78,6 +78,23 @@ afterEach(() => {
 });
 
 describe('JobTracksTable', () => {
+	it('offers an edition name on each version of the film, the pick included, and not on a lone title', () => {
+		renderTable([
+			createTrack({ id: 'trk_1', index: 1, title: null, source_ref: '00800.mpls' }),
+			createTrack({
+				id: 'trk_2',
+				index: 2,
+				title: null,
+				source_ref: '00801.mpls',
+				title_class: 'angle',
+				title_class_ref: '00800.mpls'
+			}),
+			createTrack({ id: 'trk_3', index: 3, title: null, source_ref: '00803.mpls' })
+		]);
+		const named = trackRows().map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
+		expect(named).toEqual([true, true, false]);
+	});
+
 	it('titles the table with the track count', () => {
 		renderTable(series());
 		expect(screen.getByText('Tracks (3)')).toBeInTheDocument();
@@ -215,6 +232,7 @@ describe('JobTracksTable', () => {
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderTable(two());
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByText('Picked'));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));

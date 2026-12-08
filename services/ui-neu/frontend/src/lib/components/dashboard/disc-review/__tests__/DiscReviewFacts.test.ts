@@ -3,7 +3,9 @@
 // these values is null where it renders. The IMDb id in both links and the
 // match detail (each inside its own #if), the miss line (inside `#if isMusic &&
 // missLine`, and with a fallback text in the TV row), the season number, and
-// the unmatched and total title counts.
+// the unmatched and total title counts. The Versions select's `value={...}`
+// compiles to a guard that skips an unchanged value; no test re-renders it
+// with the same value.
 // The review card's facts list, rendered with plain props.
 //
 // Branch not forced here: the Disc row's `{#if discLine}` never turns false,
@@ -17,6 +19,7 @@ import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
+import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -33,6 +36,8 @@ interface FactsOptions {
 	appliedSession?: string | null;
 	onopenseason?: () => void;
 	onopenepisodes?: () => void;
+	canEditVersions?: boolean;
+	onsetversions?: (one: boolean) => void;
 }
 
 function renderFacts(job: JobView, options: FactsOptions = {}) {
@@ -481,5 +486,66 @@ describe('DiscReviewFacts: the weighted match', () => {
 			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), numbers differ.'
 		);
 		expect(screen.queryByTestId('match-why')).toBeNull();
+	});
+});
+
+describe('DiscReviewFacts: Versions row', () => {
+	afterEach(cleanup);
+	const tracks = () => bladeRunnerTracks();
+
+	it('is absent when the disc holds no version of the film twice', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: [] });
+		expect(screen.queryByTestId('versions-row')).toBeNull();
+	});
+
+	it('reads One per film by default, as text for a viewer', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByText('One per film')).toBeInTheDocument();
+		expect(screen.queryByRole('combobox')).toBeNull();
+	});
+
+	it('reads Every version when the job ticks them all', () => {
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByText('Every version')).toBeInTheDocument();
+	});
+
+	it('says the value is from the session until the operator changes it', () => {
+		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
+		expect(within(screen.getByTestId('versions-row')).getByTestId('versions-hint')).toHaveTextContent(
+			'from the session'
+		);
+	});
+
+	it('says the value was changed for this job once the operator set it', () => {
+		const job = createJob({
+			status: 'awaiting_review',
+			tick_one_version: false,
+			metadata_json: { flags: { versions_overridden: true } }
+		});
+		renderFacts(job, { tracks: tracks() });
+		expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
+	});
+
+	it('selects Every version for an admin when the job ticks them all', () => {
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
+			tracks: tracks(),
+			canEditVersions: true
+		});
+		expect(screen.getByRole('combobox', { name: 'Versions to rip' })).toHaveValue('all');
+	});
+
+	it('is a select for an admin, and a change reports the new policy', async () => {
+		const onsetversions = vi.fn();
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
+			tracks: tracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		const select = screen.getByRole('combobox', { name: 'Versions to rip' });
+		expect(select).toHaveValue('one');
+		await fireEvent.change(select, { target: { value: 'all' } });
+		expect(onsetversions).toHaveBeenCalledWith(false);
+		await fireEvent.change(select, { target: { value: 'one' } });
+		expect(onsetversions).toHaveBeenLastCalledWith(true);
 	});
 });

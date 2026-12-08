@@ -106,6 +106,6 @@ export function createTrack(overrides: Partial<TrackView> = {}): TrackView {
 }
 
 export function createJobDetail(overrides: Partial<JobDetailView> = {}): JobDetailView {
-	const { tracks = [], fingerprints = [], ...jobOverrides } = overrides;
-	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints };
+	const { tracks = [], fingerprints = [], titles_read = { state: 'ready' }, ...jobOverrides } = overrides;
+	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints, titles_read };
 }

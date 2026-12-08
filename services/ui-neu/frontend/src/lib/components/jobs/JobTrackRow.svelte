@@ -9,11 +9,14 @@
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
 	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
+	import EditionField from '$lib/components/jobs/EditionField.svelte';
+	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
 	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
+	import { editionEdited } from '$lib/jobs/edition';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -25,6 +28,8 @@
 		track: TrackView;
 		/** What the classifier made of this title, or null for a plain one. */
 		classLabel: TitleClassLabel | null;
+		/** The title is one version of a film the disc holds more than once: an admin can name it. */
+		nameable?: boolean;
 		preview: NamingPreviewItem | undefined;
 		tracksAreSeries: boolean;
 		editing: boolean;
@@ -45,7 +50,7 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
-		/** A field of the track was saved from the row (its category): reload the job. */
+		/** A field of the track was saved from the row (its category or edition name): reload the job. */
 		ontrackedited: () => void;
 	}
 
@@ -53,6 +58,7 @@
 		job,
 		track,
 		classLabel,
+		nameable = false,
 		preview,
 		tracksAreSeries,
 		editing,
@@ -142,9 +148,6 @@
 									class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
 								>
 							{/if}
-							{#if track.edition}
-								<span class="job-detail-track-meta-pill">{track.edition}</span>
-							{/if}
 							{#if classLabel}
 								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 							{/if}
@@ -158,6 +161,18 @@
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+			{/if}
+			{#if track.edition || (nameable && $isAdmin)}
+				<div class="job-detail-track-category" data-testid="track-edition">
+					<EditionField
+						jobId={job.id}
+						trackId={track.id}
+						edition={track.edition}
+						edited={editionEdited(track)}
+						canEdit={$isAdmin}
+						onsaved={ontrackedited}
+					/>
+				</div>
 			{/if}
 			{#if $isAdmin}
 				<div class="job-detail-track-category" data-testid="track-category-select">
@@ -187,7 +202,15 @@
 		title={preview?.output_name ?? ''}
 	>
 		{#if preview?.output_name}
-			<span>{preview.output_name}</span>
+			<FilenameEditor
+				jobId={job.id}
+				trackId={track.id}
+				trackIndex={track.index}
+				name={preview.output_name}
+				custom={!!track.custom_filename}
+				canEdit={$isAdmin && !isSongRow}
+				onsaved={ontrackedited}
+			/>
 			{#if track.custom_filename}
 				<span class="ml-1 badge badge-sm badge-warning">custom</span>
 			{/if}

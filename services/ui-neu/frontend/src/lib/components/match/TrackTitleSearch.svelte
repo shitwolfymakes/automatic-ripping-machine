@@ -2,12 +2,14 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
-	import { trackTitleBody } from '$lib/jobs/track-edit';
+	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
 	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
-	import TrackOutputOptions from './track-title-search/TrackOutputOptions.svelte';
 	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
 	import { isSeriesKind } from '$lib/match/match';
 	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
+	import { searchProviders, keyedSources } from '$lib/stores/config';
+	import { SEARCH_SOURCES, chooseSource, searchPlaceholder } from '$lib/settings/search-providers';
+	import { plural } from '$lib/utils/plural';
 
 	interface Props {
 		jobId: string;
@@ -22,7 +24,9 @@
 
 	let { jobId, track, mediaType = null, onapply, onclear, onclose }: Props = $props();
 
-	let query = $state(track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? ''));
+	// The search box opens blank and nothing is searched until the operator asks.
+	let query = $state('');
+	let searched = $state('');
 	let yearInput = $state(track.year != null ? String(track.year) : '');
 	let imdbInput = $state('');
 	// The Year field as a search filter: a four-digit year, else none.
@@ -37,6 +41,18 @@
 	let feedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
 
 	let isSeries = $derived(track.role != null ? track.role === 'episode' : mediaType === 'tv');
+	let searchType = $derived<'movie' | 'tv'>(isSeries ? 'tv' : 'movie');
+	let sourceOptions = $derived(SEARCH_SOURCES[searchType]);
+	let source = $derived(chooseSource(sourceOptions, null, $searchProviders[searchType], $keyedSources));
+	let providerLabel = $derived(sourceOptions.find((o) => o.id === source)?.label);
+
+	// Match searches a provider; Manual sets the title by hand.
+	type Mode = 'match' | 'manual';
+	const MODES: { value: Mode; label: string }[] = [
+		{ value: 'match', label: 'Match' },
+		{ value: 'manual', label: 'Manual' }
+	];
+	let mode = $state<Mode>('match');
 
 	// Editable fields populated from the selected candidate
 	let editTitle = $state('');
@@ -44,29 +60,34 @@
 	let editType = $state<'movie' | 'series'>('movie');
 	let editPosterUrl = $state('');
 	let editEdition = $state('');
-	// Set by hand: the edit fields open without a search result.
-	let byHand = $state(false);
+	// The episode, saved with the title on a series track; seeded once from the track.
+	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
+	let editEpisodeName = $state(track.episode_name ?? '');
 
 	const TEXT_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
+	// D98: a typed edition always reaches the file names.
+	const EDITION_HELP = 'Names this version in the rows and in output file names.';
+
+	function chooseMode(next: Mode) {
+		if (next === mode) return;
+		mode = next;
+		detail = null;
+		if (next === 'manual') openByHand();
+	}
 
 	function openByHand() {
-		detail = null;
-		results = [];
-		editTitle = query.trim();
+		editTitle = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
 		editYear = yearInput.trim();
 		editType = isSeries ? 'series' : 'movie';
 		editPosterUrl = '';
 		editEdition = track.edition ?? '';
-		byHand = true;
 	}
 
 	function closeEditor() {
 		detail = null;
-		byHand = false;
 	}
 
 	async function handleSearch() {
-		byHand = false;
 		const imdb = imdbInput.trim();
 		if (imdb) {
 			results = [];
@@ -82,8 +103,9 @@
 		}
 		if (!query.trim()) return;
 		detail = null;
+		searched = query.trim();
 		await search.run(
-			() => searchMetadata(query.trim(), undefined, undefined, parsedSearchYear),
+			() => searchMetadata(searched, searchType, source, parsedSearchYear),
 			TEXT_SEARCH,
 			(found) => (results = found)
 		);
@@ -104,17 +126,16 @@
 		applying = true;
 		feedback = null;
 		try {
-			await updateTrack(
-				jobId,
-				track.id,
-				trackTitleBody({
+			await updateTrack(jobId, track.id, {
+				...trackTitleBody({
 					title: editTitle,
 					year: editYear,
 					type: editType,
 					posterUrl: editPosterUrl,
 					edition: editEdition
-				})
-			);
+				}),
+				...(isSeries && trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
+			});
 			feedback = { type: 'success', message: 'Track title updated' };
 			onapply?.();
 		} catch (e) {
@@ -143,6 +164,8 @@
 	function handleSearchKeydown(e: KeyboardEvent) {
 		if (e.key === 'Enter') handleSearch();
 	}
+
+	let editorOpen = $derived(mode === 'manual' || detail !== null);
 </script>
 
 <div class="stack-sm stack panel-section">
@@ -162,77 +185,91 @@
 				</button>
 			{/if}
 			{#if onclose}
-				<button type="button" onclick={onclose} title="Close" class="btn btn-icon">
+				<button type="button" onclick={onclose} title="Close" aria-label="Close" class="btn btn-icon">
 					<Glyph name="x" class="h-4 w-4" />
 				</button>
 			{/if}
 		</div>
 	</div>
 
-	<!-- Search form -->
-	<div class="flex flex-wrap gap-1.5">
-		<input
-			type="text"
-			bind:value={query}
-			onkeydown={handleSearchKeydown}
-			placeholder="Title..."
-			class="field-control flex-1 track-title-search-min"
-		/>
-		<input
-			type="text"
-			bind:value={yearInput}
-			onkeydown={handleSearchKeydown}
-			placeholder="Year"
-			class="field-control w-16"
-		/>
-		<input
-			type="text"
-			bind:value={imdbInput}
-			onkeydown={handleSearchKeydown}
-			placeholder="tt..."
-			class="field-control w-28"
-		/>
-		<button
-			type="button"
-			onclick={handleSearch}
-			disabled={search.searching || (!query.trim() && !imdbInput.trim())}
-			class="btn btn-primary track-title-search-btn track-title-search-action-btn"
-		>
-			{search.searching ? '...' : 'Search'}
-		</button>
-		<button type="button" onclick={openByHand} class="btn track-title-search-action-btn">Set by hand</button>
+	<!-- Match or Manual, on its own row -->
+	<div class="tabs tabs-pills" role="radiogroup" aria-label="Title source">
+		{#each MODES as option (option.value)}
+			<button
+				type="button"
+				role="radio"
+				class="tabs-tab"
+				aria-checked={mode === option.value}
+				data-selected={mode === option.value}
+				onclick={() => chooseMode(option.value)}>{option.label}</button
+			>
+		{/each}
 	</div>
 
-	<!-- Track output options: custom filename + (series) episode -->
-	<TrackOutputOptions {jobId} {track} {isSeries} onfeedback={(f) => (feedback = f)} onsaved={() => onapply?.()} />
+	{#if mode === 'match'}
+		<div class="flex flex-wrap gap-1.5">
+			<input
+				type="text"
+				bind:value={query}
+				onkeydown={handleSearchKeydown}
+				placeholder={searchPlaceholder(providerLabel)}
+				aria-label="Search title"
+				class="field-control flex-1 track-title-search-min"
+			/>
+			<input
+				type="text"
+				bind:value={yearInput}
+				onkeydown={handleSearchKeydown}
+				placeholder="Year"
+				class="field-control w-16"
+			/>
+			<input
+				type="text"
+				bind:value={imdbInput}
+				onkeydown={handleSearchKeydown}
+				placeholder="tt..."
+				class="field-control w-28"
+			/>
+			<button
+				type="button"
+				onclick={handleSearch}
+				disabled={search.searching || (!query.trim() && !imdbInput.trim())}
+				class="btn btn-primary track-title-search-btn track-title-search-action-btn"
+			>
+				{search.searching ? '...' : 'Search'}
+			</button>
+		</div>
 
-	<!-- The outcome line sits in the editor's Apply row while it is open, here otherwise -->
-	{#if !detail && feedback}
-		<p class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</p>
-	{/if}
+		{#if search.error}
+			{#if search.error.toLowerCase().includes('api key')}
+				<div class="alert alert-warning">
+					<p>{search.error}</p>
+					<p class="mt-0.5 track-title-search-alert-hint">
+						Configure API keys in <a href="/settings" class="track-title-search-alert-link">Settings</a>.
+					</p>
+				</div>
+			{:else}
+				<div class="flex items-center gap-3">
+					<p class="field-help">{search.error}</p>
+				</div>
+			{/if}
+		{/if}
 
-	{#if search.error}
-		{#if search.error.toLowerCase().includes('api key')}
-			<div class="alert alert-warning">
-				<p>{search.error}</p>
-				<p class="mt-0.5 track-title-search-alert-hint">
-					Configure API keys in <a href="/settings" class="track-title-search-alert-link">Settings</a>.
-				</p>
-			</div>
-		{:else}
-			<div class="flex items-center gap-3">
-				<p class="field-help">{search.error}</p>
-			</div>
+		{#if !detail && results.length > 0}
+			<p class="eyebrow">
+				{results.length}
+				{plural(results.length, 'result', 'results')} for {searched}{providerLabel ? ` on ${providerLabel}` : ''}
+			</p>
+			<TrackSearchResults {results} onselect={handleSelect} />
 		{/if}
 	{/if}
 
-	<!-- Results -->
-	{#if !detail && results.length > 0}
-		<TrackSearchResults {results} onselect={handleSelect} />
+	<!-- The outcome line sits in the editor's Apply row while it is open, here otherwise -->
+	{#if !editorOpen && feedback}
+		<p class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</p>
 	{/if}
 
-	<!-- Detail / Edit -->
-	{#if detail || byHand}
+	{#if editorOpen}
 		<div class="stack-sm stack">
 			<div class="grid grid-cols-2 gap-2">
 				<label class="field col-span-2">
@@ -251,15 +288,28 @@
 					</select>
 				</label>
 				<label class="field col-span-2">
-					<span class="field-label track-title-search-tiny-label">Edition</span>
-					<input type="text" bind:value={editEdition} />
-				</label>
-				<label class="field col-span-2">
 					<span class="field-label track-title-search-tiny-label">Poster URL</span>
 					<input type="text" bind:value={editPosterUrl} placeholder="https://..." />
 				</label>
+				<div class="field col-span-2">
+					<label class="field">
+						<span class="field-label track-title-search-tiny-label">Edition</span>
+						<input type="text" bind:value={editEdition} aria-describedby="edition-help-{track.id}" />
+					</label>
+					<span id="edition-help-{track.id}" class="field-help">{EDITION_HELP}</span>
+				</div>
+				{#if isSeries}
+					<label class="field">
+						<span class="field-label track-title-search-tiny-label">Episode</span>
+						<input type="text" bind:value={editEpisodeNum} placeholder="Episode #" />
+					</label>
+					<label class="field">
+						<span class="field-label track-title-search-tiny-label">Episode name</span>
+						<input type="text" bind:value={editEpisodeName} placeholder="Episode name" />
+					</label>
+				{/if}
 			</div>
-			<div class="flex items-center gap-2">
+			<div class="flex flex-wrap items-center gap-2">
 				<button
 					type="button"
 					onclick={applyFromDetail}
@@ -268,7 +318,10 @@
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
-				{#if results.length > 0 || byHand}
+				{#if !editTitle.trim()}
+					<span class="field-help">Add a title to apply.</span>
+				{/if}
+				{#if detail && results.length > 0}
 					<button type="button" onclick={closeEditor} class="btn btn-ghost track-title-search-back-btn"> Back </button>
 				{/if}
 				{#if feedback}

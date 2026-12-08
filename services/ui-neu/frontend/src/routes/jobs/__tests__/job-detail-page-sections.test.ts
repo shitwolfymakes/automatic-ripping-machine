@@ -134,6 +134,7 @@ function detailOf(job: Partial<JobView> = {}, tracks?: TrackView[], extra: Parti
 		job: createJob({ id: JOB, title: 'Test Movie', year: 2024, status: 'ripped', disc_type: 'bluray', ...job }),
 		tracks: tracks ?? [createTrack({ id: 'trk_1', status: 'done' })],
 		fingerprints: [],
+		titles_read: { state: 'ready' },
 		...extra
 	};
 }
@@ -811,6 +812,7 @@ describe('action note', () => {
 		transcode_preset_id: null,
 		output_path_template: '{title}/{title}.mkv',
 		extras_templates: null,
+		tick_one_version: true,
 		overrides_json: null,
 		music_tag_fields: [],
 		music_cover_size: '500',
@@ -1350,6 +1352,7 @@ describe('tracks table', () => {
 			loadJobPage();
 			await screen.findByText('Tracks (1)');
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByText('Picked'));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));

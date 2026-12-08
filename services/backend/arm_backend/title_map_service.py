@@ -22,10 +22,10 @@ from arm_backend.identity.proposals import record_preset_drop, revert_manual_tra
 from arm_backend.version_policy import recompute_ticks
 from arm_backend.ws import WSHub
 from arm_common import Job
-from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates
+from arm_common.disc_titles import MAKEMKV_FAILURE_KEY, is_structure_scan, scan_candidates, title_ref
 from arm_common.enums import TrackKind
 from arm_common.models import Track
-from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReport
+from arm_common.schemas import ScanFailure, ScanResult, ScanTitle, TitlesReadView, TitlesReport
 from arm_common.title_map import TitleMap, map_titles
 
 logger = logging.getLogger("arm_backend.title_map_service")
@@ -69,14 +69,36 @@ def unrippable_refs(scan: ScanResult) -> frozenset[str]:
     return frozenset() if title_map is None else frozenset(title_map.unexposed)
 
 
-def start_blocker(job: Job, tracks: Sequence[Track]) -> str | None:
-    """Why the rip cannot run yet, as the detail the ripper's rip-start answers with; None when it can. Only a
-    structure scan without MakeMKV's titles is blocked: pending while MakeMKV reads, or failed. A rip that dumps
-    the whole disc (`tracks` one data dump) names no titles, so MakeMKV's list does not hold it."""
+def stereo_3d_refs(scan: ScanResult) -> frozenset[str]:
+    """The refs of a structure scan's titles that play a 3D view; empty for any other scan."""
+    if not is_structure_scan(scan):
+        return frozenset()
+    return frozenset(title_ref(t.source_file or "", t.angle) for t in scan_candidates(scan) if t.stereo_3d)
+
+
+def _waits_for_titles(job: Job, tracks: Sequence[Track]) -> bool:
+    """Whether the rip needs MakeMKV's title list that the job does not have yet. Only a structure scan without
+    MakeMKV's titles does: pending while MakeMKV reads, or failed. A rip that dumps the whole disc (`tracks` one
+    data dump) names no titles, so MakeMKV's list does not hold it."""
     scan = stored_scan(job)
     if scan is None or not is_structure_scan(scan) or scan.titles:
-        return None
-    if tracks and all(t.kind == TrackKind.DATA_DUMP for t in tracks):
+        return False
+    return not (tracks and all(t.kind == TrackKind.DATA_DUMP for t in tracks))
+
+
+def titles_read_view(job: Job, tracks: Sequence[Track]) -> TitlesReadView:
+    """The card's view of MakeMKV's title read: ready, pending, or failed with its typed reason (the message is the
+    caller's to fill in)."""
+    if not _waits_for_titles(job, tracks):
+        return TitlesReadView(state="ready")
+    failure = makemkv_failure(job)
+    return TitlesReadView(state="pending") if failure is None else TitlesReadView(state="failed", failure=failure)
+
+
+def start_blocker(job: Job, tracks: Sequence[Track]) -> str | None:
+    """Why the rip cannot run yet, as the detail the ripper's rip-start answers with; None when it can (the rule
+    of `_waits_for_titles`)."""
+    if not _waits_for_titles(job, tracks):
         return None
     failure = makemkv_failure(job)
     return TITLES_PENDING if failure is None else f"makemkv_failed: {failure.reason.value}: {failure.detail}"
@@ -85,6 +107,21 @@ def start_blocker(job: Job, tracks: Sequence[Track]) -> str | None:
 def clear_makemkv_failure(job: Job) -> None:
     """Forget why MakeMKV could not read the job's disc, so its title read reads as pending again."""
     job.metadata_json = {k: v for k, v in (job.metadata_json or {}).items() if k != MAKEMKV_FAILURE_KEY}
+
+
+def job_stereo_3d_refs(job: Job) -> frozenset[str]:
+    """`stereo_3d_refs` of the job's stored scan; empty when it has none."""
+    scan = stored_scan(job)
+    return frozenset() if scan is None else stereo_3d_refs(scan)
+
+
+def keep_3d_refs(scan: ScanResult | None, tracks: Sequence[Track], prefers_3d: bool) -> list[str]:
+    """The `source_ref`s of the rip's ticked tracks whose MVC dependent view the ripper must keep: 3D titles of a job
+    that keeps 3D (D60: no transcode), in track order. MakeMKV leaves the dependent view out unless told otherwise."""
+    if scan is None or not prefers_3d:
+        return []
+    stereo = stereo_3d_refs(scan)
+    return [t.source_ref for t in tracks if t.source_ref in stereo and not t.excluded]
 
 
 def title_numbers(scan: ScanResult | None, tracks: Sequence[Track]) -> dict[str, int]:

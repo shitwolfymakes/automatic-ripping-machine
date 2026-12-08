@@ -1,5 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -8,9 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.config import settings
+from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.output_category import output_category
+from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.version_naming import version_names
 from arm_common import (
     DiscFingerprint,
     Job,
@@ -34,6 +38,7 @@ from arm_common.schemas import (
     PreviousRipView,
     RipProgressSummary,
     TrackStageView,
+    TitlesReadView,
     TrackView,
     TranscodeProgressSummary,
 )
@@ -275,10 +280,18 @@ def _track_view(
     stages: dict[str, TrackStage],
     job_status: JobStatus | None = None,
     media_type: MediaType | None = None,
+    stereo_3d: frozenset[str] = frozenset(),
+    unrippable: frozenset[str] = frozenset(),
+    version_name: str | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
-    whether its rip can be cancelled, and its output category on a job of `media_type`."""
+    whether its rip can be cancelled, its output category on a job of `media_type`, the review facts of the
+    job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name among the kept
+    versions of the film."""
     tv = TrackView.model_validate(track)
+    tv.version_name = version_name
+    tv.stereo_3d = track.source_ref in stereo_3d
+    tv.unrippable = track.source_ref in unrippable
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
@@ -290,6 +303,14 @@ def _track_view(
         tv.transcode_fps = task.fps
         tv.transcode_avg_fps = task.avg_fps
     return tv
+
+
+def _titles_read(job: Job, tracks: Sequence[Track]) -> TitlesReadView:
+    """The job's title read state, with the sentence that explains a MakeMKV failure."""
+    read = titles_read_view(job, tracks)
+    if read.failure is not None:
+        read.message = scan_failure_text(read.failure)
+    return read
 
 
 async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
@@ -320,9 +341,17 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     job_view.parked_applications = _parked_applications(sas)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
+    scan = stored_scan(job)
+    stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
+    unrippable = frozenset() if scan is None else unrippable_refs(scan)
+    names = version_names(tracks, stereo_3d)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task, stages, job.status, job.media_type) for t in tracks],
+        tracks=[
+            _track_view(t, latest_task, stages, job.status, job.media_type, stereo_3d, unrippable, names.get(t.id))
+            for t in tracks
+        ],
+        titles_read=_titles_read(job, tracks),
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )

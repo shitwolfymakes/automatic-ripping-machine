@@ -776,10 +776,6 @@ export type ConfigUpdateRequest = {
      * Manual Wait Seconds
      */
     manual_wait_seconds?: number | null;
-    /**
-     * Tick One Version
-     */
-    tick_one_version?: boolean | null;
     on_previously_ripped?: PreviouslyRippedAction | null;
     miss_media_type?: MissMediaType | null;
     miss_titles_kept?: MissTitlesKept | null;
@@ -980,10 +976,6 @@ export type ConfigView = {
      * Manual Wait Seconds
      */
     manual_wait_seconds: number;
-    /**
-     * Tick One Version
-     */
-    tick_one_version: boolean;
     on_previously_ripped: PreviouslyRippedAction;
     miss_media_type: MissMediaType;
     miss_titles_kept: MissTitlesKept;
@@ -3227,6 +3219,7 @@ export type JobDetailView = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */
@@ -3254,6 +3247,10 @@ export type JobFlags = {
      * Blocked Miss
      */
     blocked_miss?: boolean;
+    /**
+     * Versions Overridden
+     */
+    versions_overridden?: boolean;
     [key: string]: unknown;
 };
 
@@ -4236,7 +4233,7 @@ export type MissMediaType = 'movie' | 'tv';
 /**
  * MissTitlesKept
  *
- * Which titles an unidentified disc keeps: every title, or what the routed
+ * Which titles an unidentified disc keeps: every film, or what the routed
  * session's rip preset would keep.
  */
 export type MissTitlesKept = 'all' | 'preset';
@@ -5397,6 +5394,10 @@ export type RipStartResponse = {
     title_numbers?: {
         [key: string]: number;
     };
+    /**
+     * Keep 3D Refs
+     */
+    keep_3d_refs?: Array<string>;
 };
 
 /**
@@ -5747,6 +5748,10 @@ export type SessionCreateRequest = {
         [key: string]: string;
     } | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5832,6 +5837,10 @@ export type SessionUpdateRequest = {
         [key: string]: string;
     } | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
@@ -5889,6 +5898,10 @@ export type SessionView = {
     extras_templates: {
         [key: string]: string;
     } | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version: boolean;
     /**
      * Overrides Json
      */
@@ -6570,6 +6583,25 @@ export type TemplatePreviewResponse = {
 export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view';
 
 /**
+ * TitlesReadView
+ *
+ * Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed
+ * reason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits
+ * for the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`).
+ */
+export type TitlesReadView = {
+    /**
+     * State
+     */
+    state: 'ready' | 'pending' | 'failed';
+    failure?: ScanFailure | null;
+    /**
+     * Message
+     */
+    message?: string | null;
+};
+
+/**
  * TitlesReport
  *
  * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
@@ -6986,12 +7018,24 @@ export type TrackView = {
     identity_provenance?: {
         [key: string]: string;
     } | null;
+    /**
+     * Stereo 3D
+     */
+    stereo_3d?: boolean;
+    /**
+     * Unrippable
+     */
+    unrippable?: boolean;
     stage?: TrackStageView | null;
     /**
      * Can Cancel Rip
      */
     can_cancel_rip?: boolean;
     category?: TrackRole | null;
+    /**
+     * Version Name
+     */
+    version_name?: string | null;
 };
 
 /**
@@ -7503,6 +7547,7 @@ export type JobDetailViewWritable = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */

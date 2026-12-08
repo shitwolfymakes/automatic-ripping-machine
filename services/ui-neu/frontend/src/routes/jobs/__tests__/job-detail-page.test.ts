@@ -46,7 +46,8 @@ const { buildDetail } = vi.hoisted(() => {
 					status: 'done'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' }
 		})
 	};
 });
@@ -232,6 +233,7 @@ describe('Job Detail Page', () => {
 			transcode_preset_id: null,
 			output_path_template: '{title}/{title}.mkv',
 			extras_templates: null,
+			tick_one_version: true,
 			overrides_json: null,
 			music_tag_fields: [],
 			music_cover_size: '500',

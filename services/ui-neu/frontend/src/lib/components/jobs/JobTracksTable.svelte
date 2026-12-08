@@ -1,5 +1,6 @@
 <script lang="ts">
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
+	import { canNameVersion } from '$lib/jobs/edition';
 	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import { cancelTrackRip } from '$lib/api/jobs';
@@ -112,6 +113,7 @@
 						{job}
 						{track}
 						classLabel={titleClassLabel(track, refIndex)}
+						nameable={canNameVersion(track, tracks)}
 						{preview}
 						{tracksAreSeries}
 						editing={editingTrackId === track.id}

@@ -43,8 +43,8 @@ from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
-from arm_backend.title_map_service import rippable_refs, stored_scan
-from arm_backend.version_policy import recompute_ticks
+from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
+from arm_backend.version_policy import adopt_session_versions, recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
@@ -377,6 +377,8 @@ async def _park_waiting_identify(
     if hold is not None:
         record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
+    await db.flush()
+    await adopt_session_versions(db, job)
     await db.commit()
     await db.refresh(application)
     return ApplySessionOutcome(
@@ -423,15 +425,15 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
         )
 
 
-async def _refresh_version_ticks(
-    db: AsyncSession, hub: WSHub | None, job: Job, sess: Session, tracks: list[Track]
-) -> None:
-    """A session applied before the rip decides whether the disc transcodes (D60), which moves the
-    2D/3D pick: recompute the job's ticks with that session as the transcode signal."""
+async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
+    """A session applied (parked) before the rip decides whether the disc transcodes (D60), which moves the
+    2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session. The parked
+    session is also the one whose versions default the job takes, unless the operator set it on the card."""
+    await adopt_session_versions(db, job)
     scan = stored_scan(job)
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
         return
-    reclassified = await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan), sess=sess)
+    reclassified = await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
     resolved = await resolve_job(db, job)
     if hub is not None:
         outcome = ResolveOutcome(changed=resolved.changed, track_ids=resolved.track_ids | reclassified)
@@ -544,7 +546,7 @@ async def _apply_session_internal(
         # passed in, but the helper made no unflushed writes to it here.
         return outcome
 
-    await _refresh_version_ticks(db, hub, job, sess, tracks)
+    await _refresh_version_ticks(db, hub, job, tracks)
     await db.commit()
     if outcome.application is not None:  # pragma: no branch — error branches early-return above
         await db.refresh(outcome.application)
@@ -622,7 +624,7 @@ async def _with_collision_warnings(
     identify) has no paths to check.
     """
     try:
-        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset)
+        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
     except TemplateValidationError:
         return parked
     collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
@@ -983,7 +985,7 @@ async def fan_out_tasks_for_application(
     # track excluded, or none match the session's media_type/track-kind
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
-    resolved = compute_outputs(job, tracks, sess, transcode_preset)
+    resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)

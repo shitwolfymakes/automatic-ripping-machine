@@ -405,17 +405,6 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
-        key="tick_one_version",
-        group="Ripping",
-        tier="operator",
-        label="Tick one version of the film",
-        help="The default for new discs. When a disc has the same film more than once "
-        "(angles, 3D and 2D, a copy without chapters), only one starts ticked; you can "
-        "change it on each disc's review card. Exact copies and decoy playlists are always unticked.",
-        type="bool",
-        editable=True,
-    ),
-    ConfigFieldMeta(
         key="max_parallel_iso_rips",
         group="Ripping",
         tier="operator",
@@ -494,11 +483,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Defaults",
         tier="operator",
         label="Titles kept on an unidentified disc",
-        help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
-        "(for example only the main feature).",
+        help="All keeps every film for you to review (every edition, no duplicate or partial copies). "
+        "Preset keeps what the routed session's rip preset would (for example only the main feature).",
         type="enum",
         enum_values=[m.value for m in MissTitlesKept],
-        enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
+        enum_labels={"all": "Every film", "preset": "Same as the rip preset"},
         editable=True,
     ),
     # --- Notifications ---

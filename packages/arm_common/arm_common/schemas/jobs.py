@@ -503,6 +503,11 @@ class TrackView(BaseModel):
     custom_filename: str | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
     identity_provenance: dict[str, str] | None = None
+    # Review facts of a Blu-ray structure scan, display-only, set by get_job_detail: the title plays a 3D (MVC)
+    # view, and MakeMKV's title list does not include it (it cannot be ripped). The rip-start answer sets
+    # stereo_3d too: the ripper reads it to know which titles' scan size counts the dependent view.
+    stereo_3d: bool = False
+    unrippable: bool = False
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
     # Display-only, set by get_job_detail.
     stage: TrackStageView | None = None
@@ -512,6 +517,10 @@ class TrackView(BaseModel):
     # What the track's output is (the film, an episode, one kind of extra): its role, else the length rule of
     # `arm_backend.output_category`. Display-only, set by the job detail view; None elsewhere.
     category: TrackRole | None = None
+    # The name the track's output takes among the kept versions of one film ("Director's Cut", "3D"), from
+    # `arm_backend.version_naming`; None for a title that is no named version. Display-only, set by the job
+    # detail view.
+    version_name: str | None = None
 
 
 class RipStartResponse(BaseModel):
@@ -536,6 +545,10 @@ class RipStartResponse(BaseModel):
     # Structure-keyed tracks (`00334.mpls:2`) get theirs from the job's title map; every other track's ref is
     # its title number already.
     title_numbers: dict[str, int] = Field(default_factory=dict)
+    # The `source_ref`s of the ticked 3D titles whose MVC dependent view this rip must keep (D60: the job does not
+    # transcode). MakeMKV's default selection drops that view, so the ripper adds it for these titles; every other
+    # title rips under MakeMKV's own default.
+    keep_3d_refs: list[str] = Field(default_factory=list)
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine
