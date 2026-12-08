@@ -192,10 +192,7 @@ class _OpticalRip:
             # MakeMKV announced a title we didn't select (e.g. user
             # picked TRACKS mode but rip_disc rips all ≥ minlength).
             return
-        if title_idx in self._started:
-            return
-        self._started.add(title_idx)
-        await self._on_track_start(track)
+        await self._ensure_started(title_idx, track)
 
     def _on_title_progress(self, title_idx: int | None, fraction: float) -> None:
         """Hold the saving title's own fraction, with which title it is, for the disc-wide report that follows on the
@@ -273,8 +270,10 @@ class _OpticalRip:
             size_bytes=size,
             duration_seconds=track.duration_seconds or track.expected_duration_seconds,
         )
-        self._done_emitted.add(title_idx)
+        # Recorded only once the report returns: this runs in the output reader, which is cancelled at the drain
+        # timeout or when the drive drops, and a report cancelled mid-call must be sent by the pass after the rip.
         await self._on_track_done(track, result)
+        self._done_emitted.add(title_idx)
 
     async def _ensure_started(self, title_idx: int, track: TrackView) -> None:
         """Guarantee on_track_start has fired for this track before any
@@ -283,8 +282,9 @@ class _OpticalRip:
         transition from the post-rip attribution loop."""
         if title_idx in self._started:
             return
-        self._started.add(title_idx)
+        # Recorded once the report returns, like DONE: a start report cancelled with the output reader is sent again.
         await self._on_track_start(track)
+        self._started.add(title_idx)
 
     async def run(self) -> None:
         """Run makemkvcon once, then report every ticked (not SKIPPED) track exactly once."""
