@@ -36,7 +36,7 @@ from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.rip_preset_resolution import resolve_min_length_override
 from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
-from arm_backend.session_drain import settle_cancelled_application
+from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
 from arm_backend.transcode_apply import emit_session_outcome
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import cancel_job_staging, wake_active_stager
@@ -294,21 +294,26 @@ async def cancel_job_transcodes(
 ) -> JobView:
     """Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)
     is stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds
-    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). 409 when none
-    is queued or running; 503 when a running one cannot be stopped for want of a dispatcher."""
+    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session
+    parked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there
+    is nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher."""
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
     running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
     held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
-    if not running and not held:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
     dispatcher = _stop_dispatcher(request) if running else None
     # Stopped first, so the deletes below find no live task left and settle the application.
     stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
     for task in held:
         await delete_task_row(db, hub, task)
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    if not running and not held and not parked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
     await db.commit()
     for one in stopped:
         await after_stop_commit(db, one)
@@ -316,7 +321,7 @@ async def cancel_job_transcodes(
         for one in stopped:
             dispatcher.stop_in_background(one.task.id)
     await db.refresh(job)
-    log_job_transcodes_cancelled(job, len(running) + len(held))
+    log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
     return (await job_list_views(db, [job]))[0]
 
 

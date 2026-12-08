@@ -799,6 +799,30 @@ def test_cancel_transcodes_with_a_running_task_needs_the_dispatcher() -> None:
     assert _statuses(db) == {"txt_run": TranscodeTaskStatus.IN_PROGRESS}
 
 
+def test_cancel_transcodes_withdraws_a_parked_session_as_cancelled() -> None:
+    """A session parked on the job (waiting for identify) would transcode later: the cancel withdraws it too."""
+    db, app, token, stopper = _cancel_app({"txt_q": TranscodeTaskStatus.QUEUED})
+    parked = _sa("sap_parked", SessionApplicationStatus.WAITING_IDENTIFY)
+    parked.job_id = _CANCEL_JOB
+    db.rows["session_applications"].append(parked)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 200
+    assert parked.status == SessionApplicationStatus.CANCELLED
+    assert db.rows["transcode_tasks"] == []
+
+
+def test_cancel_transcodes_of_only_a_parked_session_withdraws_it() -> None:
+    db, app, token, _ = _cancel_app({"txt_done": TranscodeTaskStatus.DONE})
+    parked = _sa("sap_parked", SessionApplicationStatus.WAITING_IDENTIFY)
+    parked.job_id = _CANCEL_JOB
+    db.rows["session_applications"].append(parked)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{_CANCEL_JOB}/cancel-transcodes", headers=_auth(token))
+    assert r.status_code == 200
+    assert parked.status == SessionApplicationStatus.CANCELLED
+
+
 def test_cancel_transcodes_409_with_nothing_active() -> None:
     db, app, token, stopper = _cancel_app({"txt_done": TranscodeTaskStatus.DONE})
     with TestClient(app) as client:

@@ -1734,7 +1734,7 @@
           "jobs"
         ],
         "summary": "Cancel Job Transcodes",
-        "description": "Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)\nis stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds\nhas no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). 409 when none\nis queued or running; 503 when a running one cannot be stopped for want of a dispatcher.",
+        "description": "Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)\nis stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds\nhas no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session\nparked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there\nis nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher.",
         "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
         "security": [
           {
