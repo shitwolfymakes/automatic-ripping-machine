@@ -7,11 +7,11 @@
 	import MatchResultRow from './MatchResultRow.svelte';
 	import MatchDetailPane from './MatchDetailPane.svelte';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 
 	interface Props {
 		results: MetadataCandidate[];
 		query: string;
-		year: string;
 		providerLabel: string;
 		canUse: boolean;
 		useLabel: string;
@@ -21,10 +21,28 @@
 		onuse: (c: MetadataCandidate) => void;
 		/** Rendered in the pane, given the selected row (details merged in). */
 		children?: Snippet<[MetadataCandidate]>;
+		/** The provider has a next page for this search: "Load more" ends the list. */
+		canLoadMore: boolean;
+		/** The next page is being fetched. */
+		loadingMore: boolean;
+		onloadmore: () => void;
 	}
 
-	let { results, query, year, providerLabel, canUse, useLabel, applying, onclose, onselect, onuse, children }: Props =
-		$props();
+	let {
+		results,
+		query,
+		providerLabel,
+		canUse,
+		useLabel,
+		applying,
+		onclose,
+		onselect,
+		onuse,
+		children,
+		canLoadMore,
+		loadingMore,
+		onloadmore
+	}: Props = $props();
 
 	let selectedIndex = $state(0);
 	const cache = new MatchDetailsCache();
@@ -33,10 +51,15 @@
 	let selectedKey = $derived(selectedRow ? candidateKey(selectedRow) : null);
 	let merged = $derived(selectedRow ? cache.merged(selectedRow) : null);
 
-	// A new result list starts on its first row.
+	// A new result list starts on its first row; a list that only grew (a
+	// loaded page appended to the rows shown) keeps the selection.
+	let shown: MetadataCandidate[] = [];
 	$effect(() => {
 		const list = results;
 		untrack(() => {
+			const appended = shown.length > 0 && shown.every((row, i) => list[i] === row);
+			shown = list;
+			if (appended) return;
 			cache.reset();
 			if (list.length) select(0);
 		});
@@ -57,7 +80,7 @@
 	<div class="match-picker-head">
 		<span class="match-picker-count"
 			>{results.length}
-			{plural(results.length, 'result', 'results')} for {query}{year ? ` (${year})` : ''} on {providerLabel}</span
+			{plural(results.length, 'result', 'results')} for {query} on {providerLabel}</span
 		>
 		<CloseButton label="Close results" onclick={onclose} />
 	</div>
@@ -66,6 +89,9 @@
 			{#each results as row, i (i)}
 				<MatchResultRow candidate={row} selected={i === selectedIndex} onselect={() => select(i)} />
 			{/each}
+			{#if canLoadMore}
+				<LoadMoreButton loading={loadingMore} onclick={onloadmore} />
+			{/if}
 		</div>
 		{#if merged && selectedKey}
 			<div class="match-picker-pane">

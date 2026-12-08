@@ -243,7 +243,7 @@
 		<!-- Expanded detail -->
 		{#if expanded}
 			<div transition:slide={{ duration: 200 }} class="job-active-row-expanded">
-				<ActiveJobRowDetails {job} {typeConfig} {active} {sample} colorVar={accentVar} />
+				<ActiveJobRowDetails {job} {typeConfig} />
 			</div>
 		{/if}
 	</div>

@@ -21,6 +21,7 @@ vi.mock('$lib/stores/auth', async () => {
 });
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
 	clearTrackTitle: vi.fn(),
@@ -93,6 +94,17 @@ describe('JobTracksTable', () => {
 		]);
 		const named = trackRows().map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
 		expect(named).toEqual([true, true, false]);
+	});
+
+	it('labels each row like the review card: angle, 3D and an unrippable title', () => {
+		renderTable([
+			createTrack({ id: 'trk_1', index: 1, title: 'Film', source_ref: '00800.mpls:2', stereo_3d: true }),
+			createTrack({ id: 'trk_2', index: 2, title: null, source_ref: '00801.mpls', unrippable: true })
+		]);
+		const [first, second] = trackRows().map((r) => cellOf(r, 'Title'));
+		expect(within(first).getByTestId('track-angle')).toHaveTextContent('Angle 2');
+		expect(within(first).getByTestId('track-3d')).toBeInTheDocument();
+		expect(within(second).getByTestId('track-unrippable')).toHaveTextContent("MakeMKV can't rip this");
 	});
 
 	it('titles the table with the track count', () => {
@@ -232,12 +244,11 @@ describe('JobTracksTable', () => {
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderTable(two());
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
-			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByText('Picked'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(ontitleapplied).toHaveBeenCalledTimes(1));
-			await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument());
+			await waitFor(() => expect(screen.queryByRole('button', { name: 'Use this match' })).not.toBeInTheDocument());
 		});
 
 		it('opens nothing when a guest clicks a title cell', async () => {

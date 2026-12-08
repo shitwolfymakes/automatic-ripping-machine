@@ -15,6 +15,7 @@ vi.mock('$lib/stores/auth', async () => {
 });
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	updateTrack: vi.fn(() => Promise.resolve({})),
 	patchJob: vi.fn(() => Promise.resolve({})),
 	clearTrackTitle: vi.fn(),
@@ -137,6 +138,9 @@ describe('ReviewTracksTable', () => {
 		expect(updateTrack).toHaveBeenCalledWith(expect.anything(), 'trk_0', { excluded: true });
 	});
 
+	// The search box is also labelled Title; the edit field has no aria-label.
+	const editTitle = () => screen.getAllByLabelText('Title').find((el) => !el.hasAttribute('aria-label')) as HTMLElement;
+
 	it('keeps a typed title and edition in the open editor when the tracks reload', async () => {
 		vi.mocked(searchMetadata).mockResolvedValue({
 			candidates: [{ title: 'Picked', year: 2024, kind: 'movie', poster_url: null, provider_id: 'tt1111' }]
@@ -147,15 +151,14 @@ describe('ReviewTracksTable', () => {
 			props: { job, tracks, isVideo: true, isMusic: false }
 		});
 		await fireEvent.click(screen.getByTitle('Search title'));
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 		await fireEvent.click(screen.getByText('Search'));
-		await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
-		await fireEvent.click(screen.getByText('Picked'));
-		await fireEvent.input(screen.getByLabelText('Title'), { target: { value: 'Typed Title' } });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Edit before using' }));
+		await fireEvent.input(editTitle(), { target: { value: 'Typed Title' } });
 		await fireEvent.input(screen.getByLabelText('Edition'), { target: { value: 'Typed Cut' } });
 		// The dashboard card reloads the job detail on each job event: new track objects.
 		await rerender({ job, tracks: tracks.map((t) => ({ ...t })), isVideo: true, isMusic: false });
-		expect(screen.getByLabelText('Title')).toHaveValue('Typed Title');
+		expect(editTitle()).toHaveValue('Typed Title');
 		expect(screen.getByLabelText('Edition')).toHaveValue('Typed Cut');
 	});
 

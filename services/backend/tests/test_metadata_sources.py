@@ -80,11 +80,11 @@ async def test_tmdb_adapter_delegates_by_kind(monkeypatch):
         def __init__(self, api_key, http):
             calls.append(("init", api_key))
 
-        async def search_movie_candidates(self, title, year=None, limit=10, *, enrich=True):
+        async def search_movie_candidates(self, title, year=None, limit=10, *, enrich=True, page=1):
             calls.append(("movie_cands", title, year, limit, enrich))
             return []
 
-        async def search_tv_candidates(self, title, limit=10, *, enrich=True):
+        async def search_tv_candidates(self, title, limit=10, *, enrich=True, page=1):
             calls.append(("tv_cands", title, limit, enrich))
             return []
 
@@ -117,7 +117,7 @@ async def test_omdb_adapter_prefers_env_override_and_passes_kind(monkeypatch):
         def __init__(self, api_key, http):
             calls.append(("init", api_key))
 
-        async def search_candidates(self, title, kind="movie", limit=10):
+        async def search_candidates(self, title, kind="movie", limit=10, page=1):
             calls.append(("cands", title, kind, limit))
             return []
 
@@ -216,7 +216,7 @@ async def test_tvdb_adapter_is_tv_only_and_passes_the_key_session(monkeypatch):
         def __init__(self, session):
             sessions_seen.append(session)
 
-        async def search_candidates(self, title, limit=10):
+        async def search_candidates(self, title, limit=10, page=1):
             calls.append(("cands", title, limit))
             return []
 
@@ -248,7 +248,7 @@ async def test_tvdb_adapter_follows_the_shared_session_per_key(monkeypatch):
         def __init__(self, session):
             sessions_seen.append(session)
 
-        async def search_candidates(self, title, limit=10):
+        async def search_candidates(self, title, limit=10, page=1):
             return []
 
     monkeypatch.setattr(sources_mod, "TVDBClient", FakeTVDB)

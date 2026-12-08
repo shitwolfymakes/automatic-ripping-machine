@@ -292,13 +292,18 @@ def _dumps_whole_disc(scan: ScanResult, rip_preset: RipPreset) -> bool:
     return rip_preset.output_mode == OutputMode.ISO and scan.disc_type in (DiscType.DVD, DiscType.BLURAY)
 
 
+def backup_needs_bluray(rip_preset: RipPreset, disc_type: DiscType) -> bool:
+    """Whether the preset is a FOLDER (decrypted backup) one and the disc is not a Blu-ray."""
+    return rip_preset.output_mode == OutputMode.FOLDER and disc_type != DiscType.BLURAY
+
+
 def _whole_disc_tracks(job_id: str, scan: ScanResult, rip_preset: RipPreset) -> list[Track] | None:
     """The single track for a preset that takes the disc whole, or None when
     the preset selects titles. A FOLDER preset backs up a Blu-ray and refuses
     any other disc."""
+    if backup_needs_bluray(rip_preset, scan.disc_type):
+        raise DiscBackupNeedsBluray(f"disc backup needs a Blu-ray, not disc_type={scan.disc_type.value}")
     if rip_preset.output_mode == OutputMode.FOLDER:
-        if scan.disc_type != DiscType.BLURAY:
-            raise DiscBackupNeedsBluray(f"disc backup needs a Blu-ray, not disc_type={scan.disc_type.value}")
         return [_whole_disc_track(job_id, TrackKind.DISC_BACKUP)]
     if _dumps_whole_disc(scan, rip_preset):
         return [_whole_disc_track(job_id, TrackKind.DATA_DUMP)]

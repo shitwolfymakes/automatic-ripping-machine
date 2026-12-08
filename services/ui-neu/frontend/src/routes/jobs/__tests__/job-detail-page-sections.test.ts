@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../[id]/+page.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createTrack } from '$lib/__fixtures__/job';
 import type {
 	ApplySessionResponse,
 	JobDetailView,
@@ -38,6 +38,7 @@ vi.mock('$lib/stores/auth', async () => {
 });
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	fetchJob: vi.fn(),
 	fetchNamingPreview: vi.fn(),
 	updateTrack: vi.fn(),
@@ -135,6 +136,7 @@ function detailOf(job: Partial<JobView> = {}, tracks?: TrackView[], extra: Parti
 		tracks: tracks ?? [createTrack({ id: 'trk_1', status: 'done' })],
 		fingerprints: [],
 		titles_read: { state: 'ready' },
+		decision: createDecision(),
 		...extra
 	};
 }
@@ -1143,8 +1145,7 @@ describe('tracks table', () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[1], 'Title');
-		// The year follows the title with no space: pinned as rendered today.
-		expect(text(cell)).toBe('Test Movie(2024)');
+		expect(text(cell)).toBe('Test Movie (2024)');
 		expect(cell.querySelector('img')).toBeNull();
 	});
 
@@ -1352,12 +1353,11 @@ describe('tracks table', () => {
 			loadJobPage();
 			await screen.findByText('Tracks (1)');
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
-			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByText('Picked'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalled());
-			await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument());
+			await waitFor(() => expect(screen.queryByRole('button', { name: 'Use this match' })).not.toBeInTheDocument());
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 		});
 

@@ -239,12 +239,12 @@ export function searchMetadata(
 	query: string,
 	type?: 'movie' | 'tv',
 	provider?: MatchProvider,
-	year?: number | null
+	page = 1
 ): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ title: query });
 	if (type) params.set('type', type);
 	if (provider) params.set('provider', provider);
-	if (year != null) params.set('year', String(year));
+	if (page > 1) params.set('page', String(page));
 	return apiFetch<MetadataSearchResponse>(`/api/metadata/search?${params}`);
 }
 
@@ -275,7 +275,8 @@ export function searchMusicMetadata(
 		format?: string;
 		country?: string;
 		status?: string;
-	}
+	},
+	page = 1
 ): Promise<MetadataSearchResponse> {
 	const params = new URLSearchParams({ query });
 	if (opts?.artist) params.set('artist', opts.artist);
@@ -284,6 +285,7 @@ export function searchMusicMetadata(
 	if (opts?.format) params.set('format', opts.format);
 	if (opts?.country) params.set('country', opts.country);
 	if (opts?.status) params.set('status', opts.status);
+	if (page > 1) params.set('page', String(page));
 	return apiFetch<MetadataSearchResponse>(`/api/metadata/music/search?${params}`);
 }
 

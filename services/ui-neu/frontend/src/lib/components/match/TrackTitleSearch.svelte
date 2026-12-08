@@ -3,13 +3,12 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import type { TrackView, MetadataCandidate, MediaType } from '$lib/types/api.gen';
 	import { trackEpisodeBody, trackTitleBody } from '$lib/jobs/track-edit';
-	import { searchMetadata, fetchMediaDetail, clearTrackTitle, updateTrack } from '$lib/api/jobs';
-	import TrackSearchResults from './track-title-search/TrackSearchResults.svelte';
-	import { isSeriesKind } from '$lib/match/match';
-	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
-	import { searchProviders, keyedSources } from '$lib/stores/config';
-	import { SEARCH_SOURCES, chooseSource, searchPlaceholder } from '$lib/settings/search-providers';
-	import { plural } from '$lib/utils/plural';
+	import type { TitleApplyValues } from '$lib/jobs/resolve';
+	import { clearTrackTitle, updateTrack } from '$lib/api/jobs';
+	import { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
+	import TitleSearchPanel from './TitleSearchPanel.svelte';
+	import EditBeforeUsing from './EditBeforeUsing.svelte';
+	import TitleEditFields from './TitleEditFields.svelte';
 
 	interface Props {
 		jobId: string;
@@ -24,29 +23,14 @@
 
 	let { jobId, track, mediaType = null, onapply, onclear, onclose }: Props = $props();
 
-	// The search box opens blank and nothing is searched until the operator asks.
-	let query = $state('');
-	let searched = $state('');
-	let yearInput = $state(track.year != null ? String(track.year) : '');
-	let imdbInput = $state('');
-	// The Year field as a search filter: a four-digit year, else none.
-	let parsedSearchYear = $derived(/^\d{4}$/.test(yearInput.trim()) ? Number(yearInput.trim()) : null);
-	const search = new MetadataSearch();
-	let results = $state<MetadataCandidate[]>([]);
-
-	let detail = $state<MetadataCandidate | null>(null);
-
 	let applying = $state(false);
 	let clearing = $state(false);
 	let feedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
 
 	let isSeries = $derived(track.role != null ? track.role === 'episode' : mediaType === 'tv');
-	let searchType = $derived<'movie' | 'tv'>(isSeries ? 'tv' : 'movie');
-	let sourceOptions = $derived(SEARCH_SOURCES[searchType]);
-	let source = $derived(chooseSource(sourceOptions, null, $searchProviders[searchType], $keyedSources));
-	let providerLabel = $derived(sourceOptions.find((o) => o.id === source)?.label);
 
-	// Match searches a provider; Manual sets the title by hand.
+	// Match searches a provider with the standard title search; Manual sets
+	// the title by hand.
 	type Mode = 'match' | 'manual';
 	const MODES: { value: Mode; label: string }[] = [
 		{ value: 'match', label: 'Match' },
@@ -54,84 +38,46 @@
 	];
 	let mode = $state<Mode>('match');
 
-	// Editable fields populated from the selected candidate
-	let editTitle = $state('');
-	let editYear = $state('');
-	let editType = $state<'movie' | 'series'>('movie');
-	let editPosterUrl = $state('');
-	let editEdition = $state('');
-	// The episode, saved with the title on a series track; seeded once from the track.
+	// "Edit before using" on a match, and the Manual fields: the job title
+	// search's four fields, plus the track's edition and, on a series track,
+	// its episode. Those three are seeded once from the track.
+	const draft = new TitleEditDraft();
+	let editEdition = $state(track.edition ?? '');
 	let editEpisodeNum = $state(track.episode_number != null ? String(track.episode_number) : '');
 	let editEpisodeName = $state(track.episode_name ?? '');
 
-	const TEXT_SEARCH: SearchMessages = { empty: 'No results found.', failed: 'Search failed' };
 	// D98: a typed edition always reaches the file names.
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 
 	function chooseMode(next: Mode) {
 		if (next === mode) return;
 		mode = next;
-		detail = null;
+		draft.close();
+		feedback = null;
 		if (next === 'manual') openByHand();
 	}
 
 	function openByHand() {
-		editTitle = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
-		editYear = yearInput.trim();
-		editType = isSeries ? 'series' : 'movie';
-		editPosterUrl = '';
-		editEdition = track.edition ?? '';
+		draft.title = track.title || (track.source_ref?.replace(/\.\w+$/, '') ?? '');
+		draft.year = track.year != null ? String(track.year) : '';
+		draft.type = isSeries ? 'series' : 'movie';
+		draft.posterUrl = '';
 	}
 
-	function closeEditor() {
-		detail = null;
-	}
-
-	async function handleSearch() {
-		const imdb = imdbInput.trim();
-		if (imdb) {
-			results = [];
-			detail = null;
-			await search.run(
-				() => fetchMediaDetail(imdb),
-				IMDB_LOOKUP,
-				(found) => {
-					if (found[0]) handleSelect(found[0]);
-				}
-			);
+	async function save(v: TitleApplyValues) {
+		if (!v.title) {
+			feedback = { type: 'error', message: 'Title is required' };
 			return;
 		}
-		if (!query.trim()) return;
-		detail = null;
-		searched = query.trim();
-		await search.run(
-			() => searchMetadata(searched, searchType, source, parsedSearchYear),
-			TEXT_SEARCH,
-			(found) => (results = found)
-		);
-	}
-
-	// Fills the edit fields once, when a result is opened, so a reload that
-	// hands in a new track object leaves what the operator typed alone.
-	function handleSelect(result: MetadataCandidate) {
-		detail = result;
-		editTitle = result.title;
-		editYear = result.year != null ? String(result.year) : '';
-		editType = isSeriesKind(result.kind) ? 'series' : 'movie';
-		editPosterUrl = result.poster_url ?? '';
-		editEdition = track.edition ?? '';
-	}
-
-	async function applyFromDetail() {
 		applying = true;
 		feedback = null;
 		try {
 			await updateTrack(jobId, track.id, {
 				...trackTitleBody({
-					title: editTitle,
-					year: editYear,
-					type: editType,
-					posterUrl: editPosterUrl,
+					title: v.title,
+					year: v.year,
+					type: v.isSeries ? 'series' : 'movie',
+					posterUrl: v.poster ?? '',
 					edition: editEdition
 				}),
 				...(isSeries && trackEpisodeBody({ episodeNumber: editEpisodeNum, episodeName: editEpisodeName }))
@@ -145,14 +91,25 @@
 		}
 	}
 
+	function useMatch(c: MetadataCandidate) {
+		return save(draft.values(c));
+	}
+
+	function applyByHand() {
+		return save({
+			title: draft.title.trim(),
+			year: draft.year,
+			isSeries: draft.type === 'series',
+			poster: draft.posterUrl
+		});
+	}
+
 	async function handleClear() {
 		clearing = true;
 		feedback = null;
 		try {
 			await clearTrackTitle(jobId, track.id);
 			feedback = { type: 'success', message: 'Reverted to job title' };
-			detail = null;
-			results = [];
 			onclear?.();
 		} catch (e) {
 			feedback = { type: 'error', message: errorMessage(e, 'Clear failed') };
@@ -160,12 +117,6 @@
 			clearing = false;
 		}
 	}
-
-	function handleSearchKeydown(e: KeyboardEvent) {
-		if (e.key === 'Enter') handleSearch();
-	}
-
-	let editorOpen = $derived(mode === 'manual' || detail !== null);
 </script>
 
 <div class="stack-sm stack panel-section">
@@ -207,141 +158,67 @@
 	</div>
 
 	{#if mode === 'match'}
-		<div class="flex flex-wrap gap-1.5">
-			<input
-				type="text"
-				bind:value={query}
-				onkeydown={handleSearchKeydown}
-				placeholder={searchPlaceholder(providerLabel)}
-				aria-label="Search title"
-				class="field-control flex-1 track-title-search-min"
-			/>
-			<input
-				type="text"
-				bind:value={yearInput}
-				onkeydown={handleSearchKeydown}
-				placeholder="Year"
-				class="field-control w-16"
-			/>
-			<input
-				type="text"
-				bind:value={imdbInput}
-				onkeydown={handleSearchKeydown}
-				placeholder="tt..."
-				class="field-control w-28"
-			/>
-			<button
-				type="button"
-				onclick={handleSearch}
-				disabled={search.searching || (!query.trim() && !imdbInput.trim())}
-				class="btn btn-primary track-title-search-btn track-title-search-action-btn"
-			>
-				{search.searching ? '...' : 'Search'}
-			</button>
-		</div>
-
-		{#if search.error}
-			{#if search.error.toLowerCase().includes('api key')}
-				<div class="alert alert-warning">
-					<p>{search.error}</p>
-					<p class="mt-0.5 track-title-search-alert-hint">
-						Configure API keys in <a href="/settings" class="track-title-search-alert-link">Settings</a>.
-					</p>
-				</div>
-			{:else}
-				<div class="flex items-center gap-3">
-					<p class="field-help">{search.error}</p>
-				</div>
-			{/if}
-		{/if}
-
-		{#if !detail && results.length > 0}
-			<p class="eyebrow">
-				{results.length}
-				{plural(results.length, 'result', 'results')} for {searched}{providerLabel ? ` on ${providerLabel}` : ''}
-			</p>
-			<TrackSearchResults {results} onselect={handleSelect} />
-		{/if}
-	{/if}
-
-	<!-- The outcome line sits in the editor's Apply row while it is open, here otherwise -->
-	{#if !editorOpen && feedback}
-		<p class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</p>
-	{/if}
-
-	{#if editorOpen}
+		<!-- The search box opens blank and nothing is searched until the operator asks.
+		     Only an admin opens this editor, so Use is always offered. -->
+		<TitleSearchPanel
+			searchType={isSeries ? 'tv' : 'movie'}
+			initialQuery=""
+			canUse={true}
+			useLabel="Use this match"
+			{applying}
+			onuse={useMatch}
+			onreset={draft.close}
+		>
+			{#snippet detail(current: MetadataCandidate)}
+				<EditBeforeUsing {draft} candidate={current} extra={trackFields} />
+			{/snippet}
+		</TitleSearchPanel>
+	{:else}
 		<div class="stack-sm stack">
-			<div class="grid grid-cols-2 gap-2">
-				<label class="field col-span-2">
-					<span class="field-label track-title-search-tiny-label">Title</span>
-					<input type="text" bind:value={editTitle} />
-				</label>
-				<label class="field">
-					<span class="field-label track-title-search-tiny-label">Year</span>
-					<input type="text" bind:value={editYear} />
-				</label>
-				<label class="field">
-					<span class="field-label track-title-search-tiny-label">Type</span>
-					<select bind:value={editType}>
-						<option value="movie">Movie</option>
-						<option value="series">Series</option>
-					</select>
-				</label>
-				<label class="field col-span-2">
-					<span class="field-label track-title-search-tiny-label">Poster URL</span>
-					<input type="text" bind:value={editPosterUrl} placeholder="https://..." />
-				</label>
-				<div class="field col-span-2">
-					<label class="field">
-						<span class="field-label track-title-search-tiny-label">Edition</span>
-						<input type="text" bind:value={editEdition} aria-describedby="edition-help-{track.id}" />
-					</label>
-					<span id="edition-help-{track.id}" class="field-help">{EDITION_HELP}</span>
-				</div>
-				{#if isSeries}
-					<label class="field">
-						<span class="field-label track-title-search-tiny-label">Episode</span>
-						<input type="text" bind:value={editEpisodeNum} placeholder="Episode #" />
-					</label>
-					<label class="field">
-						<span class="field-label track-title-search-tiny-label">Episode name</span>
-						<input type="text" bind:value={editEpisodeName} placeholder="Episode name" />
-					</label>
-				{/if}
-			</div>
+			<TitleEditFields {draft} extra={trackFields} />
 			<div class="flex flex-wrap items-center gap-2">
 				<button
 					type="button"
-					onclick={applyFromDetail}
-					disabled={applying || !editTitle.trim()}
+					onclick={applyByHand}
+					disabled={applying || !draft.title.trim()}
 					class="btn track-title-search-success-btn track-title-search-action-btn"
 				>
 					{applying ? 'Applying...' : 'Apply'}
 				</button>
-				{#if !editTitle.trim()}
+				{#if !draft.title.trim()}
 					<span class="field-help">Add a title to apply.</span>
-				{/if}
-				{#if detail && results.length > 0}
-					<button type="button" onclick={closeEditor} class="btn btn-ghost track-title-search-back-btn"> Back </button>
-				{/if}
-				{#if feedback}
-					<span class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</span>
 				{/if}
 			</div>
 		</div>
 	{/if}
+
+	{#if feedback}
+		<p class="track-title-search-feedback" data-tone={feedback.type}>{feedback.message}</p>
+	{/if}
 </div>
 
+<!-- The track's own fields beside the title fields: its edition and, on a series track, its episode. -->
+{#snippet trackFields()}
+	<div class="field sm:col-span-2">
+		<label class="field">
+			<span class="field-label">Edition</span>
+			<input type="text" bind:value={editEdition} aria-describedby="edition-help-{track.id}" />
+		</label>
+		<span id="edition-help-{track.id}" class="field-help">{EDITION_HELP}</span>
+	</div>
+	{#if isSeries}
+		<label class="field">
+			<span class="field-label">Episode</span>
+			<input type="text" bind:value={editEpisodeNum} placeholder="Episode #" />
+		</label>
+		<label class="field">
+			<span class="field-label">Episode name</span>
+			<input type="text" bind:value={editEpisodeName} placeholder="Episode name" />
+		</label>
+	{/if}
+{/snippet}
+
 <style>
-	.track-title-search-min {
-		min-width: 150px;
-	}
-	/* the search button had a fixed width to keep the row stable between its
-	   'Search'/'...' label states */
-	.track-title-search-btn {
-		width: 62px;
-		justify-content: center;
-	}
 	/* the buttons are 0.5rem/0.25rem padding with text-xs (12px/16px) -
 	   .btn-sm's own padding (0.75rem/0.25rem) and line-height (inherited
 	   1.25rem) both differ */
@@ -354,28 +231,6 @@
 	}
 	.btn-warning.track-title-search-action-btn {
 		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-warning) 30%, transparent);
-	}
-	.track-title-search-back-btn {
-		min-height: auto;
-		padding: 0.25rem 0.5rem;
-		font-size: 0.75rem;
-		line-height: 1rem;
-		border: 0;
-	}
-	.track-title-search-tiny-label {
-		font-size: 10px;
-		line-height: normal;
-	}
-	.track-title-search-alert-hint {
-		font-size: 0.75rem;
-		line-height: 1rem;
-		color: var(--color-on-warning-soft);
-	}
-	.track-title-search-alert-link {
-		text-decoration: underline;
-	}
-	.track-title-search-alert-link:hover {
-		text-decoration: none;
 	}
 	.track-title-search-success-btn {
 		border: 0;

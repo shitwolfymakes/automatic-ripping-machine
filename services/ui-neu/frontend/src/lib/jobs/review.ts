@@ -120,6 +120,15 @@ export function failedAttemptLines(
 
 const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id']);
 
+// Badge fill and the ink that reads on it (WCAG AA 4.5:1). White fails on the
+// amber, cyan and violet accents, so those take the dark ink.
+const ACCENT_AMBER = { accent: 'var(--color-accent-1)', ink: 'var(--color-on-frame-accent)' };
+const ACCENT_CYAN = { accent: 'var(--color-accent-4)', ink: 'var(--color-on-frame-accent)' };
+const ACCENT_VIOLET = { accent: 'var(--color-accent-3)', ink: 'var(--color-on-frame-accent)' };
+const PRIMARY = { accent: 'var(--color-primary)', ink: 'var(--color-on-primary)' };
+
+const badge = (label: string, c: { accent: string; ink: string }) => ({ label, ...c });
+
 /**
  * The header phase pill for any job rendered as a review card. Pre-rip statuses
  * map to REVIEW / IDENTIFY / READY; a post-rip job reads RIPPED | SESSION HELD
@@ -130,19 +139,18 @@ const CONFIRM_TITLE_STATUSES = new Set(['awaiting_review', 'awaiting_user_id']);
  * the dashboard section frames; `--color-violet-500` is undefined so its #hex is
  * authoritative.
  */
-export function reviewPhaseBadge(job: BadgeJob): { label: string; accent: string } {
+export function reviewPhaseBadge(job: BadgeJob): { label: string; accent: string; ink: string } {
 	const s = job.status?.toLowerCase() ?? '';
-	if (s === 'awaiting_review' && previouslyRippedJobId(job))
-		return { label: 'ALREADY RIPPED', accent: 'var(--color-accent-4)' };
+	if (s === 'awaiting_review' && previouslyRippedJobId(job)) return badge('ALREADY RIPPED', ACCENT_CYAN);
 	const rippedNeedsIdentity = isRippedAwaitingIdentity(job);
 	if ((CONFIRM_TITLE_STATUSES.has(s) || rippedNeedsIdentity) && identitySuggestionOf(job))
-		return { label: 'CONFIRM TITLE', accent: 'var(--color-accent-4)' };
-	if (s === 'awaiting_review') return { label: 'REVIEW', accent: 'var(--color-accent-1)' };
-	if (s === 'awaiting_user_id' || rippedNeedsIdentity) return { label: 'IDENTIFY', accent: 'var(--color-accent-4)' };
-	if (s === 'identified') return { label: 'READY', accent: 'var(--color-primary)' };
+		return badge('CONFIRM TITLE', ACCENT_CYAN);
+	if (s === 'awaiting_review') return badge('REVIEW', ACCENT_AMBER);
+	if (s === 'awaiting_user_id' || rippedNeedsIdentity) return badge('IDENTIFY', ACCENT_CYAN);
+	if (s === 'identified') return badge('READY', PRIMARY);
 	if (s === 'ripped' || s === 'ripped_partial') {
 		const held = (job.parked_applications ?? []).length > 0;
-		return { label: held ? 'RIPPED | SESSION HELD' : 'RIPPED | NEEDS SESSION', accent: 'var(--color-accent-3)' };
+		return badge(held ? 'RIPPED | SESSION HELD' : 'RIPPED | NEEDS SESSION', ACCENT_VIOLET);
 	}
-	return { label: s.toUpperCase(), accent: 'var(--color-primary)' };
+	return badge(s.toUpperCase(), PRIMARY);
 }
