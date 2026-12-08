@@ -223,7 +223,7 @@ def log_track_failed(job: Job, track: Track, tracks: Sequence[Track]) -> None:
 
 
 def log_track_rip_cancelled(job: Job, track: Track, tracks: Sequence[Track]) -> None:
-    """The operator cancelled one title of the rip under way (D95); the ripper stops or skips its read."""
+    """The operator cancelled one title of the rip under way; the ripper stops or skips its read."""
     label = track_label(job, track, tracks)
     with with_log_context(job_id=job.id, track_id=track.id):
         log_event(

@@ -246,7 +246,7 @@ async def cancel_track_rip(
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
 ) -> TrackView:
-    """Cancel one title's rip (D95). The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    """Cancel one title's rip. The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
     title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
     title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
     Accepted, not done: the returned track is as it stands until the ripper acts."""

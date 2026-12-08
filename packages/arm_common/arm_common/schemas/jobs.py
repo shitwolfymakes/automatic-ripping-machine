@@ -430,7 +430,7 @@ class TrackView(BaseModel):
     custom_filename: str | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
     identity_provenance: dict[str, str] | None = None
-    # The operator may cancel this title's rip (D95): the job is ripping and the title has not settled. Display-only,
+    # The operator may cancel this title's rip: the job is ripping and the title has not settled. Display-only,
     # set by get_job_detail; the cancel-rip endpoint enforces the same rule.
     can_cancel_rip: bool = False
 
