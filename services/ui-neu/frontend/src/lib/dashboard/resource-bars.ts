@@ -1,3 +1,6 @@
+import type { StorageRoot } from '$lib/types/api.gen';
+import { sharesRawDisk } from '$lib/dashboard/system-health';
+
 // Shared helpers for the system-resource panels (BottomStatsBar + SidebarStats).
 
 /** Usage-bar tone by percent + metric kind. Consumers set this as

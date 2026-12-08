@@ -82,3 +82,15 @@ def get_disk_usage(path: str) -> dict[str, float] | None:
     if entry and "total" in entry:
         return {k: entry[k] for k in ("total", "used", "free", "percent", "dev")}
     return None
+
+
+def get_device(path: str) -> int | None:
+    """Return the cached st_dev of *path*, or None on a cache miss.
+
+    Reads only the in-process cache, like `get_disk_usage`, so it never touches the mount.
+    """
+    with _cache_lock:
+        entry = _cache.get(path)
+    if entry and "dev" in entry:
+        return int(entry["dev"])
+    return None

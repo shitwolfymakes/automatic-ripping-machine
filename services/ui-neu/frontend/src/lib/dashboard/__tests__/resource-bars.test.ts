@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { storageRowLabel } from '../resource-bars';
+import { filesHref, storageRowLabel } from '../resource-bars';
 
 describe('storageRowLabel', () => {
 	it('names every folder on the filesystem', () => {
@@ -12,5 +12,15 @@ describe('storageRowLabel', () => {
 
 	it('shows a root it has no name for by its key', () => {
 		expect(storageRowLabel(['EXTRA_ROOT'])).toBe('EXTRA_ROOT');
+	});
+});
+
+describe('filesHref', () => {
+	it('links a known root to its files-browser root', () => {
+		expect(filesHref('RAW_ROOT')).toBe('/files?root=RAW');
+	});
+
+	it('falls back to /files for staging, which has no files-browser root', () => {
+		expect(filesHref('STAGING_ROOT')).toBe('/files');
 	});
 });

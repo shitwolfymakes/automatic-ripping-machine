@@ -324,4 +324,23 @@ def effective_staging_host_path(s: Settings) -> str:
     return _staging_location(s, s.ARM_HOST_RAW_PATH, os.path.normpath(s.ARM_HOST_STAGING_PATH))
 
 
+def root_host_path(name: str, s: Settings) -> str | None:
+    """The host-side bind source of a container root, or None when it is unknown.
+
+    Staging's host path is reported only once the host raw path is set: without it the
+    transcoder is not wired and `effective_staging_host_path` would name `/.staging`."""
+    match name:
+        case "MEDIA_ROOT":
+            host = s.ARM_HOST_MEDIA_PATH
+        case "RAW_ROOT":
+            host = s.ARM_HOST_RAW_PATH
+        case "LOG_DIR":
+            host = s.ARM_HOST_LOGS_PATH
+        case "STAGING_ROOT":
+            host = effective_staging_host_path(s) if s.ARM_HOST_RAW_PATH else ""
+        case _:
+            host = ""
+    return host or None
+
+
 settings = Settings()  # type: ignore[call-arg]  # fields loaded from env by pydantic-settings
