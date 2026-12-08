@@ -279,6 +279,7 @@
 					onexcludedchange={jobDetail.setExcluded}
 					excludeError={jobDetail.excludeError}
 					ontitleapplied={() => jobDetail.load()}
+					ontrackedited={() => jobDetail.load()}
 				/>
 			{/if}
 

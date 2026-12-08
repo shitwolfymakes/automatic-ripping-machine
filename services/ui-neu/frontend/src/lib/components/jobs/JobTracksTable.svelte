@@ -12,6 +12,8 @@
 		/** The last include toggle that failed, shown on its track's row. */
 		excludeError?: { trackId: string; message: string } | null;
 		ontitleapplied: () => void;
+		/** A track field was saved from its row: reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -21,7 +23,8 @@
 		previewByTrack,
 		onexcludedchange,
 		excludeError = null,
-		ontitleapplied
+		ontitleapplied,
+		ontrackedited
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
@@ -77,6 +80,7 @@
 						{onexcludedchange}
 						excludeError={excludeError?.trackId === track.id ? excludeError.message : null}
 						ontitleapplied={handleTrackTitleApply}
+						{ontrackedited}
 					/>
 				{/each}
 			</tbody>

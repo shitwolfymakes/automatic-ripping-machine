@@ -172,7 +172,12 @@ function cellOf(row: HTMLElement, label: string): HTMLElement {
 }
 const titleButtonOf = (row: HTMLElement) => within(cellOf(row, 'Title')).getByRole('button');
 
-const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
+// The category select's options are not part of a cell's own text.
+const text = (el: HTMLElement) => {
+	const copy = el.cloneNode(true) as HTMLElement;
+	copy.querySelectorAll('[data-testid="track-category-select"]').forEach((n) => n.remove());
+	return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
+};
 
 // A held identify suggestion: the banner's "Use this title" resolves the job.
 function heldDetail(): JobDetailView {

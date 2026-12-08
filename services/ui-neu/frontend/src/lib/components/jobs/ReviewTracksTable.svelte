@@ -15,6 +15,7 @@
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -82,6 +83,7 @@
 
 {#snippet trackRow(row: ReviewRow)}
 	{@const trackId = row.trackId}
+	{@const track = tracks.find((t) => t.id === trackId)}
 	<tr class="table-row" data-disabled={row.excluded}>
 		<td class="table-cell mono">{row.index}</td>
 		<td
@@ -104,6 +106,11 @@
 				>
 			{:else}
 				<span class="review-tracks-table-faint">-</span>
+			{/if}
+			{#if track && $isAdmin && isVideo}
+				<div class="mt-1">
+					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
+				</div>
 			{/if}
 		</td>
 		{#if isTv}
@@ -178,7 +185,6 @@
 			</td>
 		{/if}
 	</tr>
-	{@const track = tracks.find((t) => t.id === trackId)}
 	{#if isVideo && trackId && track && openSearchTrackIds.has(trackId)}
 		<tr>
 			<td colspan="99" class="px-3 py-2">
