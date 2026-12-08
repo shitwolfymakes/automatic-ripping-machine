@@ -147,6 +147,7 @@ describe('ReviewTracksTable', () => {
 			props: { job, tracks, isVideo: true, isMusic: false }
 		});
 		await fireEvent.click(screen.getByTitle('Search title'));
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
 		await fireEvent.click(screen.getByText('Search'));
 		await waitFor(() => expect(screen.getByText('Picked')).toBeInTheDocument());
 		await fireEvent.click(screen.getByText('Picked'));

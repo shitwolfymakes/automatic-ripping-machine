@@ -4,6 +4,7 @@
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
+	import { editionEdited } from '$lib/jobs/edition';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { UNRIPPABLE_LABEL } from '$lib/jobs/title-class';
 	import {
@@ -188,11 +189,11 @@
 
 {#snippet edition(member: VersionMember)}
 	<div class="version-set-item version-set-edition" data-testid="version-edition">
-		<span class="version-set-facts">Edition name</span>
 		<EditionField
 			jobId={job.id}
 			trackId={idOf(member)}
 			edition={trackOf(member)?.edition}
+			edited={editionEdited(trackOf(member))}
 			{canEdit}
 			onsaved={onrefresh}
 		/>
