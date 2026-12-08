@@ -21,7 +21,8 @@ import type {
 	ManualTriggerResponse,
 	RipAgainResponse,
 	TrackStageView,
-	TrackView
+	TrackView,
+	WholeDiscRipRequest
 } from '$lib/types/api.gen';
 import { apiFetch, apiFetchResponse, post } from './client';
 
@@ -373,4 +374,16 @@ export function startWaitingJob(id: string): Promise<JobView> {
 // countdown; paused=false resumes with a fresh countdown.
 export function pauseWaitingJob(id: string, paused = true): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/review-pause?paused=${paused}`, { method: 'POST' });
+}
+
+// Read the titles of a disc MakeMKV could not read again. 409 while a read is
+// already pending, 400 when the drive's last heartbeat has no disc ready.
+export function retryTitlesRead(id: string): Promise<JobView> {
+	return post<JobView>(`/api/jobs/${id}/titles/retry`);
+}
+
+// Rip a disc MakeMKV could not read whole with dd: as a data disc or as one
+// ISO image. Only for a disc held at the review gate.
+export function ripWholeDisc(id: string, copyAs: WholeDiscRipRequest['copy_as']): Promise<JobView> {
+	return post<JobView>(`/api/jobs/${id}/rip-whole-disc`, { copy_as: copyAs } satisfies WholeDiscRipRequest);
 }

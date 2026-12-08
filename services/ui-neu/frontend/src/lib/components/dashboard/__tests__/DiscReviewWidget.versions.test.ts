@@ -3,10 +3,11 @@
 // Open arm the coverage tool reports that is Svelte's: the failure alert's
 // `{titlesRead.message ?? '...'}` compiles to a further `?? ''` that never runs.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { bladeRunnerDetail } from '../../../__fixtures__/version-sets';
-import { patchJob, startWaitingJob } from '$lib/api/jobs';
+import { abandonJob, patchJob, retryTitlesRead, ripWholeDisc, startWaitingJob } from '$lib/api/jobs';
+import { ApiError } from '$lib/api/client';
 import type { JobDetailView, TitlesReadView } from '$lib/types/api.gen';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -18,6 +19,9 @@ vi.mock('$lib/stores/auth', async () => {
 const server = vi.hoisted(() => ({ detail: null as unknown as JobDetailView }));
 
 vi.mock('$lib/api/jobs', () => ({
+	abandonJob: vi.fn(() => Promise.resolve({})),
+	retryTitlesRead: vi.fn(() => Promise.resolve({})),
+	ripWholeDisc: vi.fn(() => Promise.resolve({})),
 	fetchJob: vi.fn(() => Promise.resolve(server.detail)),
 	fetchNamingPreview: vi.fn(() => Promise.resolve({ items: [] })),
 	patchJob: vi.fn(() => Promise.resolve({})),
@@ -76,16 +80,100 @@ describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
 		const alert = await screen.findByTestId('makemkv-failure');
 		expect(alert).toHaveClass('alert');
 		expect(alert).toHaveTextContent('MakeMKV took too long to read this disc and was stopped.');
-		expect(alert).toHaveTextContent('Cancel discards this job.');
+		expect(alert).toHaveTextContent('Retry the title read, rip the whole disc as a data disc or an ISO dump');
 		expect(screen.getByText('MakeMKV cannot read this disc')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Start rip' })).toBeDisabled();
-		expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled();
+		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+		expect(screen.getByRole('button', { name: 'Retry title read' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Rip as data disc' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'ISO dump' })).toBeEnabled();
+		expect(screen.getByRole('button', { name: 'Eject' })).toBeEnabled();
 		expect(startWaitingJob).not.toHaveBeenCalled();
 	});
 
 	it('falls back to a plain sentence when the backend sent none', async () => {
 		show(load({ state: 'failed' }));
 		expect(await screen.findByTestId('makemkv-failure')).toHaveTextContent('MakeMKV could not read this disc.');
+	});
+});
+
+const timedOut: TitlesReadView = {
+	state: 'failed',
+	failure: { reason: 'timed_out', detail: 'timed out', output_tail: [] },
+	message: 'MakeMKV took too long to read this disc and was stopped.'
+};
+
+describe('DiscReviewWidget, the outcomes of a failed title read', () => {
+	it('retries the read and shows the retry pending once the card reloads', async () => {
+		const job = load(timedOut);
+		show(job);
+		const retry = await screen.findByRole('button', { name: 'Retry title read' });
+		load({ state: 'pending' });
+		await fireEvent.click(retry);
+		expect(retryTitlesRead).toHaveBeenCalledWith(job.id);
+		expect(await screen.findByRole('button', { name: 'Retry pending...' })).toBeDisabled();
+		expect(screen.getByText('Reading titles with MakeMKV...')).toBeInTheDocument();
+		expect(screen.queryByTestId('makemkv-failure')).toBeNull();
+	});
+
+	it('shows a read already running as pending when the backend refuses the retry', async () => {
+		vi.mocked(retryTitlesRead).mockRejectedValueOnce(new ApiError(409, 'already pending', {}));
+		show(load(timedOut));
+		const retry = await screen.findByRole('button', { name: 'Retry title read' });
+		load({ state: 'pending' });
+		await fireEvent.click(retry);
+		expect(await screen.findByRole('button', { name: 'Retry pending...' })).toBeDisabled();
+		expect(screen.queryByText('already pending')).toBeNull();
+	});
+
+	it("shows the backend's sentence when the retry cannot run", async () => {
+		vi.mocked(retryTitlesRead).mockRejectedValueOnce(new ApiError(400, 'no disc loaded in the drive', {}));
+		show(load(timedOut));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Retry title read' }));
+		expect(await screen.findByText('no disc loaded in the drive')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Retry title read' })).toBeEnabled();
+	});
+
+	it.each([
+		['Rip as data disc', 'data'],
+		['ISO dump', 'iso']
+	] as const)('%s copies the whole disc', async (name, copyAs) => {
+		const job = load(timedOut);
+		show(job);
+		await fireEvent.click(await screen.findByRole('button', { name }));
+		await waitFor(() => expect(ripWholeDisc).toHaveBeenCalledWith(job.id, copyAs));
+	});
+
+	it("shows only the backend's sentence for a disc that left the drive", async () => {
+		const message =
+			'The disc is no longer in the drive, so MakeMKV could not read it. Put it back and retry, or eject to end this job.';
+		show(
+			load({
+				state: 'failed',
+				failure: { reason: 'no_disc', detail: 'gone', output_tail: [] },
+				message
+			})
+		);
+		const alert = await screen.findByTestId('makemkv-failure');
+		expect(alert.textContent?.trim()).toBe(message);
+	});
+
+	it('offers no whole-disc copy off the review gate', async () => {
+		show(load(timedOut, { status: 'awaiting_user_id' }));
+		expect(await screen.findByRole('button', { name: 'Retry title read' })).toBeEnabled();
+		expect(screen.queryByRole('button', { name: 'Rip as data disc' })).toBeNull();
+		expect(await screen.findByTestId('makemkv-failure')).toHaveTextContent(
+			'Retry the title read, or eject to end this job.'
+		);
+	});
+
+	it('ejects through the abandon confirmation', async () => {
+		const job = load(timedOut);
+		show(job);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Eject' }));
+		const dialog = await screen.findByRole('dialog');
+		expect(dialog).toHaveTextContent('Eject the disc and end this job?');
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Eject' }));
+		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith(job.id));
 	});
 });
 

@@ -26,7 +26,9 @@ import {
 	pauseWaitingJob,
 	ripAgain,
 	retryTrackStage,
-	cancelTrackRip
+	cancelTrackRip,
+	retryTitlesRead,
+	ripWholeDisc
 } from '../jobs';
 
 const mockApiFetch = vi.mocked(apiFetch);
@@ -144,6 +146,20 @@ describe('retryTrackStage', () => {
 	it('POSTs /api/jobs/{job}/tracks/{track}/stage/retry', async () => {
 		await retryTrackStage('job_1', 'trk_1');
 		expect(vi.mocked(post)).toHaveBeenCalledWith('/api/jobs/job_1/tracks/trk_1/stage/retry');
+	});
+});
+
+describe('retryTitlesRead', () => {
+	it('POSTs /api/jobs/{id}/titles/retry', async () => {
+		await retryTitlesRead('job_1');
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/titles/retry');
+	});
+});
+
+describe('ripWholeDisc', () => {
+	it.each(['data', 'iso'] as const)('POSTs /api/jobs/{id}/rip-whole-disc with copy_as %s', async (copyAs) => {
+		await ripWholeDisc('job_1', copyAs);
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/rip-whole-disc', { copy_as: copyAs });
 	});
 });
 
