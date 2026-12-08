@@ -14,11 +14,17 @@ from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_item_cancel import skip_unticked_mid_rip
 from arm_backend.title_map_service import rippable_refs, stored_scan, unrippable_refs
-from arm_backend.version_policy import policy_applies, recompute_ticks, withdraw_manual_ticks
+from arm_backend.version_policy import (
+    adopt_session_versions,
+    policy_applies,
+    recompute_ticks,
+    withdraw_manual_ticks,
+)
 from arm_backend.ws import WSHub
 from arm_common import Job, TrackStatus
 from arm_common.models import Track
 from arm_common.schemas import JobUpdateRequest, TrackEditRequest
+from arm_common.schemas.job_metadata import with_flags
 from arm_common.schemas.identity import JOB_CLAIM_FIELDS, TRACK_CLAIM_FIELDS
 
 # Resolver-owned attributes on TrackEditRequest / JobUpdateRequest: an edit to
@@ -88,13 +94,22 @@ async def _apply_version_toggle(db: AsyncSession, job: Job, previous: bool | Non
             status_code=status.HTTP_409_CONFLICT,
             detail=f"job {job.id} is not a video disc that has yet to start; it has no version policy to change",
         )
+    # The operator's own choice: a later change of session no longer re-derives it.
+    job.metadata_json = with_flags(job.metadata_json, versions_overridden=True)
     if job.tick_one_version == previous:
         return False
+    return await _recompute_version_ticks(db, job, withdraw=True)
+
+
+async def _recompute_version_ticks(db: AsyncSession, job: Job, *, withdraw: bool) -> bool:
+    """Re-record the preset's ticks under the job's policy; `withdraw` first drops the operator's ticks on every
+    member of a version set. Returns whether a claim changed."""
     scan = stored_scan(job)
     if scan is None:
         return False
     tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
-    withdraw_manual_ticks(job, tracks)
+    if withdraw:
+        withdraw_manual_ticks(job, tracks)
     await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
     return True
 
@@ -164,6 +179,10 @@ async def apply_manual_edits(
     db.add(job)
     if "tick_one_version" in req.model_fields_set:
         job_identity_touched = await _apply_version_toggle(db, job, previous_policy) or job_identity_touched
+    elif "media_type" in req.model_fields_set and await adopt_session_versions(db, job):
+        # The new media type can route another session, with another versions default; the operator's own
+        # ticks stay.
+        job_identity_touched = await _recompute_version_ticks(db, job, withdraw=False) or job_identity_touched
 
     edited_track_ids: list[str] = []
     track_identity_touched = False

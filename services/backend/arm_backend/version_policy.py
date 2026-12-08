@@ -1,7 +1,9 @@
 """The "one version of the film" policy of a video job: what starts ticked when a disc holds the same
 film more than once (angles, 3D and 2D, a copy without chapters).
 
-The policy is `Job.tick_one_version`, snapshotted from `Config.tick_one_version` at creation. The ticks
+The policy is `Job.tick_one_version`, taken from the job's session (`Session.tick_one_version`, true with no
+session) at identify and again whenever the session changes before Start, unless the operator set it on the
+card (the `versions_overridden` flag). The ticks
 it yields are never written to a track: they are the rip preset's lowest-tier `selected` claims, so an
 operator's own tick (a `manual` claim) wins and the resolver turns the claims into `Track.excluded`.
 `recompute_ticks` re-records those claims; the callers resolve afterwards.
@@ -25,12 +27,18 @@ from arm_common import DiscType, Job, Session, SessionApplication, SessionApplic
 from arm_common.enums import PRE_RIP_JOB_STATUSES, VIDEO_DISC_TYPES
 from arm_common.models import Track
 from arm_common.schemas import ScanResult
+from arm_common.schemas.job_metadata import flag_is_set
 from arm_common.title_classes import TitleClass
 
 
 def ticks_one_version(job: Job) -> bool:
     """The job's policy; a job that never snapshotted one (not a video disc) takes the default."""
     return job.tick_one_version is not False
+
+
+def versions_overridden(job: Job) -> bool:
+    """Whether the operator set this job's policy on the review card; a change of session leaves it alone."""
+    return flag_is_set(job.metadata_json, "versions_overridden")
 
 
 def policy_applies(job: Job) -> bool:
@@ -82,6 +90,20 @@ class SelectionPolicy(TypedDict):
 
     tick_one_version: bool
     prefer_stereo_3d: bool | None
+
+
+async def adopt_session_versions(db: AsyncSession, job: Job) -> bool:
+    """Take the job's policy from the session it will use (its `effective_session`; true with none), for a
+    video job before Start whose policy the operator has not set. Returns whether the value changed; the
+    caller recomputes the ticks and resolves."""
+    if not policy_applies(job) or versions_overridden(job):
+        return False
+    sess = await effective_session(db, job)
+    value = True if sess is None else sess.tick_one_version
+    if job.tick_one_version == value:
+        return False
+    job.tick_one_version = value
+    return True
 
 
 async def selection_policy(db: AsyncSession, job: Job) -> SelectionPolicy:
