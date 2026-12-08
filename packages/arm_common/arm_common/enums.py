@@ -303,6 +303,17 @@ class SessionApplicationStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
+class ParkedReason(StrEnum):
+    """What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."""
+
+    # Transcoding is switched off in Settings; switching it on redrains the application.
+    TRANSCODE_DISABLED = "transcode_disabled"
+    # No usable device verifies the session's pinned encoder; enabling or probing one redrains it.
+    ENCODER_UNAVAILABLE = "encoder_unavailable"
+    # Its output paths are already on disk or claimed by another live task; overwrite or remove them.
+    COLLISIONS = "collisions"
+
+
 class TranscodeTaskStatus(StrEnum):
     QUEUED = "queued"
     IN_PROGRESS = "in_progress"
