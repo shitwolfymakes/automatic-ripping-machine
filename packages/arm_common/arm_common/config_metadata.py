@@ -124,8 +124,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Read from the disc in this order, before ARM identifies it.",
         type="ranked",
         editable=True,
-        enum_values=["bd_title", "label"],
-        enum_labels={"bd_title": "Blu-ray disc title", "label": "Disc volume label"},
+        enum_values=["bd_title", "iso_name", "label"],
+        enum_labels={"bd_title": "Blu-ray disc title", "iso_name": "ISO file name", "label": "Disc volume label"},
     ),
     ConfigFieldMeta(
         key="episode_match_tolerance_seconds",
@@ -154,6 +154,19 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
+        key="episode_auto_pick_best",
+        group="Identification",
+        tier="operator",
+        label="Pick the best close TV match",
+        help=(
+            "When several TV titles fit a disc closely, apply the top one instead of waiting for you to choose. "
+            "ARM still holds the disc when the top two score the same or the top title does not fit the disc's "
+            "name well. Needs Apply confident matches on."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="movie_sources",
         group="Identification",
         tier="operator",
@@ -173,6 +186,19 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help=(
             "When off, a movie match waits on the job page for you to confirm it and the disc is held with no "
             "countdown. Ripping › Review first still holds every disc."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="movie_auto_pick_best",
+        group="Identification",
+        tier="operator",
+        label="Pick the best close movie match",
+        help=(
+            "When several movie titles fit a disc closely, apply the top one instead of waiting for you to choose. "
+            "ARM still holds the disc when the top two score the same or the top title does not fit the disc's "
+            "name well. Needs Apply confident movie matches on."
         ),
         type="bool",
         editable=True,

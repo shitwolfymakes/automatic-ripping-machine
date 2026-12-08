@@ -25,6 +25,8 @@ from arm_backend.db import get_session
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.metadata.base import MatchKind, MetadataResult
 from arm_backend import identify_flow, rip_preset_resolution
+from arm_backend.metadata.dispatcher import Identification
+
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
 from arm_common import (
@@ -111,17 +113,20 @@ class _Dispatcher:
         self.last_attempts: list[dict[str, Any]] = []
         self.calls: list[str] = []
 
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
         self.calls.append("identify")
         self.received_kwargs = _kw
         self.last_attempts = list(self.attempts)
         if self.raise_timeout:
             raise asyncio.TimeoutError
-        return self.result
+        return Identification(self.result)
 
     async def identify_from_fingerprint(self, _scan: Any, _cfg: Any) -> MetadataResult | None:
         self.calls.append("identify_from_fingerprint")
         return self.fingerprint_result
+
+    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
+        return Identification(hit)
 
 
 @pytest.fixture
@@ -160,6 +165,8 @@ def _config(
     movie_auto_apply: bool = True,
     episode_auto_apply: bool = True,
     music_auto_apply: bool = True,
+    movie_auto_pick_best: bool = False,
+    episode_auto_pick_best: bool = False,
     miss_media_type: MissMediaType = MissMediaType.MOVIE,
     miss_titles_kept: MissTitlesKept = MissTitlesKept.ALL,
 ) -> Config:
@@ -176,6 +183,8 @@ def _config(
         movie_auto_apply=movie_auto_apply,
         episode_auto_apply=episode_auto_apply,
         music_auto_apply=music_auto_apply,
+        movie_auto_pick_best=movie_auto_pick_best,
+        episode_auto_pick_best=episode_auto_pick_best,
         miss_media_type=miss_media_type,
         miss_titles_kept=miss_titles_kept,
         **({"disc_hint_sources": disc_hint_sources} if disc_hint_sources is not None else {}),
@@ -1320,10 +1329,10 @@ def test_identify_real_dispatch_timeout_keeps_the_partial_attempts(monkeypatch: 
         def last_attempts(self, value: list[dict[str, Any]]) -> None:
             pass
 
-        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
             attempts_var.set([_MISS])
             await asyncio.sleep(5)
-            return None
+            return Identification(None)
 
     monkeypatch.setattr(identify_flow, "DISPATCH_TIMEOUT_SECONDS", 0.05)
     db = FakeSession()
@@ -1345,9 +1354,9 @@ def test_identify_walk_runs_inside_the_dispatch_deadline() -> None:
     seen: list[float | None] = []
 
     class _Probe(_Dispatcher):
-        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
             seen.append(time_left())
-            return None
+            return Identification(None)
 
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -1375,11 +1384,11 @@ def test_identify_hit_removes_stale_attempts() -> None:
     hit = MetadataResult(title="Heat", year=1995, kind="movie", provider="tmdb")
 
     class _Stale(_Dispatcher):
-        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+        async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
             for row in db.added:
                 if isinstance(row, Job):
                     row.metadata_json = {**(row.metadata_json or {}), "identify_attempts": [_MISS]}
-            return hit
+            return Identification(hit)
 
     out = _identify(_make_app(db, dispatcher=_Stale(hit, attempts=[])))
     assert "identify_attempts" not in out["metadata_json"]
@@ -1598,8 +1607,11 @@ class _ImdbExactDispatcher:
         self.kinds.append(kw.get("kind"))
         return self.result
 
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
         pytest.fail("dispatcher.identify must not be called when the exact TheDiscDB identity succeeds")
+
+    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
+        return Identification(hit)
 
 
 def _thediscdb_match() -> DiscMatch:
@@ -1835,8 +1847,11 @@ class _AllMissDispatcher:
     async def identify_from_imdb(self, _imdb_id: str, _cfg: Any, **_kw: Any) -> MetadataResult | None:
         return None
 
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> MetadataResult | None:
-        return None
+    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
+        return Identification(None)
+
+    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
+        return Identification(hit)
 
 
 def test_identify_thediscdb_match_survives_total_identify_miss() -> None:
@@ -3984,38 +3999,43 @@ def test_identify_disc_hint_sources_excludes_bd_title() -> None:
     assert sources["label"]["status"] == "ok"
 
 
-def test_identify_passes_hint_title_to_dispatcher() -> None:
-    """The BDMT-derived hint title reaches the dispatcher as title_hint."""
+def test_identify_on_a_virtual_drive_records_the_iso_name_claim() -> None:
+    """An ISO rip's drive carries the file's library path; identify reads its
+    stem as the iso_name hint source. The year it proposes stays a hint:
+    job.year is not written from it."""
     db = FakeSession()
-    db.rows["drives"] = [_drive()]
+    drive = _drive()
+    drive.kind = DriveKind.VIRTUAL
+    drive.source_path = "movies/Blade_Runner_2049_(2017)_[3D].iso"
+    db.rows["drives"] = [drive]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", raw={}))
-    app = _make_app(db, dispatcher=dispatcher)
+    app = _make_app(db, dispatcher=_Dispatcher(result=None))
     scan = _scan_dict("bluray")
-    scan["bd_meta"] = {"name": "Arrival"}
-    body = {"drive_id": "drv_x", "scan_result": scan}
+    scan["fingerprints"] = []
     with TestClient(app) as client:
-        r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
+        r = client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
     assert r.status_code == 200
-    assert dispatcher.received_kwargs.get("title_hint") == "arrival"
-    assert dispatcher.received_kwargs.get("title_hint_is_tv") is False
+    job = db.rows["jobs"][0]
+    entry = job.metadata_json["identity_claims"]["sources"]["iso_name"]
+    assert entry["status"] == "ok"
+    assert entry["inputs"] == {"source_name": "Blade_Runner_2049_(2017)_[3D]"}
+    assert entry["job"] == {"title": "blade runner 2049", "year": 2017}
+    assert job.year is None
 
 
-def test_identify_passes_title_hint_is_tv_true_for_season_label() -> None:
-    """A season-bearing label hint reaches the dispatcher as title_hint_is_tv=True."""
+def test_identify_on_an_optical_drive_skips_iso_name() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Lost", year=2004, kind="tv", raw={}))
-    app = _make_app(db, dispatcher=dispatcher)
-    scan = _scan_dict()
-    scan["volume_label"] = "LOST_S2D3"
-    body = {"drive_id": "drv_x", "scan_result": scan}
+    app = _make_app(db, dispatcher=_Dispatcher(result=None))
     with TestClient(app) as client:
-        r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("bluray")},
+            headers=_SERVICE_AUTH,
+        )
     assert r.status_code == 200
-    assert dispatcher.received_kwargs.get("title_hint") == "lost"
-    assert dispatcher.received_kwargs.get("title_hint_is_tv") is True
+    assert db.rows["jobs"][0].metadata_json["identity_claims"]["sources"]["iso_name"]["status"] == "skipped"
 
 
 def test_identify_without_bd_meta_key_still_uses_label() -> None:
@@ -4486,35 +4506,6 @@ def test_get_config_unknown_drive_falls_back_to_global() -> None:
     assert r.json()["auto_rip_on_insert"] is False
 
 
-def test_identify_asks_for_tv_first_when_the_disc_is_episodic() -> None:
-    """Kolchak: five ~51 minute titles and an extra, label without a season ->
-    identify must still search TV first (arm_common.disc_shape)."""
-    db = FakeSession()
-    db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Kolchak: The Night Stalker", year=1974, kind="tv", raw={}))
-    scan = _scan_dict("bluray")
-    scan["volume_label"] = "Kolchak The Night Stalker Disc 1"
-    scan["titles"] = [{"index": i, "duration_seconds": d} for i, d in enumerate((3093, 3033, 3092, 3070, 3078, 542))]
-    with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
-        r = client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
-    assert r.status_code == 200, r.text
-    assert dispatcher.received_kwargs["prefer_tv"] is True
-
-
-def test_identify_keeps_movie_first_for_a_feature_disc() -> None:
-    db = FakeSession()
-    db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config()]
-    dispatcher = _Dispatcher(MetadataResult(title="Arrival", year=2016, kind="movie", raw={}))
-    scan = _scan_dict("bluray")
-    scan["titles"] = [{"index": 0, "duration_seconds": 6960}, {"index": 1, "duration_seconds": 900}]
-    with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
-        r = client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
-    assert r.status_code == 200, r.text
-    assert dispatcher.received_kwargs["prefer_tv"] is False
-
-
 # --- coverage gaps: in-flight re-scan, multi-job current-job, orphaned job ---
 
 
@@ -4782,8 +4773,8 @@ def test_identify_miss_title_prefers_release_then_label() -> None:
         async def identify_from_imdb(self, *a: Any, **kw: Any) -> MetadataResult | None:
             return None
 
-        async def identify(self, *a: Any, **kw: Any) -> MetadataResult | None:
-            return None
+        async def identify(self, *a: Any, **kw: Any) -> Identification:
+            return Identification(None)
 
     app = _make_app(db, dispatcher=_AllMiss())
     app.state.thediscdb = _FakeStore(_thediscdb_match())
@@ -5347,3 +5338,37 @@ def test_rip_complete_survives_a_failing_milestone_log(monkeypatch: pytest.Monke
     assert r.status_code == 200 and r.json()["status"] == "ripped"
     assert any(e["event_type"] == "rip.completed" for e in hub.events)
     assert job_log.lines(level="error")[-1]["msg"] == "could not log the rip.completed milestone"
+
+
+def test_identify_passes_the_enabled_hint_sources_to_the_dispatcher() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(disc_hint_sources=["label", "iso_name"])]
+    dispatcher = _Dispatcher(None)
+    with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("bluray")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    # The setting is a set; the dispatcher gets it in the hint order, and bd_title (switched off) is absent.
+    assert dispatcher.received_kwargs["hint_ids"] == ["iso_name", "label"]
+    assert dispatcher.received_kwargs["iso_name"] is None
+
+
+def test_identify_passes_an_iso_rips_file_name_to_the_dispatcher() -> None:
+    db = FakeSession()
+    drive = _drive()
+    drive.kind = DriveKind.VIRTUAL
+    drive.source_path = "movies/Blade_Runner_2049_(2017)_[3D].iso"
+    db.rows["drives"] = [drive]
+    db.rows["config"] = [_config()]
+    dispatcher = _Dispatcher(None)
+    scan = _scan_dict("bluray")
+    scan["fingerprints"] = []
+    with TestClient(_make_app(db, dispatcher=dispatcher)) as client:
+        r = client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
+    assert r.status_code == 200
+    assert dispatcher.received_kwargs["iso_name"] == "Blade_Runner_2049_(2017)_[3D]"
+    assert dispatcher.received_kwargs["hint_ids"] == ["bd_title", "iso_name", "label"]

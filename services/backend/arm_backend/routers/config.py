@@ -32,10 +32,12 @@ from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import (
     crc64service_enabled,
     episode_auto_apply,
+    episode_auto_pick_best,
     episode_sources_setting,
     episode_tolerance,
     hint_sources_setting,
     movie_auto_apply,
+    movie_auto_pick_best,
     movie_sources_setting,
     music_auto_apply,
     music_sources_setting,
@@ -98,6 +100,7 @@ def _to_view(cfg: Config) -> ConfigView:
         disc_hint_sources=list(hint_sources_setting(cfg)),
         episode_match_tolerance_seconds=episode_tolerance(cfg),
         episode_auto_apply=episode_auto_apply(cfg),
+        episode_auto_pick_best=episode_auto_pick_best(cfg),
         ripping_paused=bool(cfg.ripping_paused),
         # bool()/int() coerce the None a bare in-memory Config carries (DB-level
         # server_default only) for rows/fixtures predating these columns.
@@ -136,6 +139,7 @@ def _to_view(cfg: Config) -> ConfigView:
         search_provider_tv=search_provider_setting(cfg, "tv"),
         search_provider_music=search_provider_setting(cfg, "music"),
         movie_auto_apply=movie_auto_apply(cfg),
+        movie_auto_pick_best=movie_auto_pick_best(cfg),
         music_auto_apply=music_auto_apply(cfg),
         crc64service_enabled=crc64service_enabled(cfg),
         makemkv_key_valid=cfg.makemkv_key_valid,

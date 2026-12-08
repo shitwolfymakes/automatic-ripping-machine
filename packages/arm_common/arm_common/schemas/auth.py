@@ -95,6 +95,7 @@ class ConfigView(BaseModel):
     disc_hint_sources: list[str]
     episode_match_tolerance_seconds: int
     episode_auto_apply: bool
+    episode_auto_pick_best: bool
     ripping_paused: bool
     hold_for_review: bool
     manual_wait_seconds: int
@@ -114,6 +115,7 @@ class ConfigView(BaseModel):
     search_provider_tv: str
     search_provider_music: str
     movie_auto_apply: bool
+    movie_auto_pick_best: bool
     music_auto_apply: bool
     crc64service_enabled: bool
     makemkv_key_valid: bool | None = None
@@ -153,6 +155,7 @@ class ConfigUpdateRequest(BaseModel):
     disc_hint_sources: list[str] | None = None
     episode_match_tolerance_seconds: int | None = None
     episode_auto_apply: bool | None = None
+    episode_auto_pick_best: bool | None = None
     ripping_paused: bool | None = None
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
@@ -170,6 +173,7 @@ class ConfigUpdateRequest(BaseModel):
     search_provider_tv: str | None = None
     search_provider_music: str | None = None
     movie_auto_apply: bool | None = None
+    movie_auto_pick_best: bool | None = None
     music_auto_apply: bool | None = None
     crc64service_enabled: bool | None = None
 

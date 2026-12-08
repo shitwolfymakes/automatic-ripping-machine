@@ -73,6 +73,11 @@
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
+    "config.episode_auto_pick_best": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Identification"
+    },
     "config.episode_match_tolerance_seconds": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -147,6 +152,11 @@
       "section": "Rip / transcode behaviour"
     },
     "config.movie_auto_apply": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Identification"
+    },
+    "config.movie_auto_pick_best": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Identification"

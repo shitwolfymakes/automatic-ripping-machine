@@ -19,6 +19,9 @@ The bag holds four kinds of content, and this module gives each a home:
   tried and its outcome (`{source, step, kind, outcome, detail}` plus `reason`,
   why the call failed, on any timeout or error; at most 20);
   the review card says why the match missed. Dropped on a hit or a resolve.
+- `identify_match` — the weighted title search's breakdown (evidence, queries, call counts, the scored
+  candidates and why the top one won). Written on every automatic video identify (accepted, shortlisted,
+  no match or exact hit) and replaced by the next one; a shortlist's rows are its leading candidates.
 - `provider_raw` — everything a provider returned, keyed by provider name.
   Data for the raw viewer and future backfills, never read for behaviour.
   Rows migrated from the old top-level merge keep theirs under `"legacy"`.
@@ -181,14 +184,34 @@ class TocCandidate(BaseModel):
     artist: str | None = None
 
 
+class SuggestionCandidate(BaseModel):
+    """One row of a shortlist. It carries no provider record: accepting it asks the provider for the title again by
+    `ids`, so the job's metadata does not grow by five payloads."""
+
+    title: str
+    year: int | None = None
+    kind: Literal["movie", "tv"]
+    runtime: float | None = None
+    # Every provider that returned it, and the best-ranked one (asked first on accept).
+    providers: list[str] = Field(default_factory=list)
+    provider: str | None = None
+    ids: dict[str, str] = Field(default_factory=dict)
+    score: float
+
+
 class IdentitySuggestion(BaseModel):
-    """A confident online match identify did not apply because the media
-    type's "Apply confident matches" switch is off. The job keeps its miss title and the `unidentified` flag and
-    waits in AWAITING_REVIEW with no countdown until the operator accepts
-    it (POST /api/jobs/{id}/identity/accept) or identifies the disc another
-    way (any resolve clears this section)."""
+    """A match identify did not apply: a confident one the media type's "Apply confident matches" switch held
+    (`auto_apply_off`, `ambiguous_toc`), or a shortlist of close ones (`close`; `alternatives` are its rows, best
+    first, and the top-level fields repeat the first). The job keeps its miss title and the `unidentified` flag and
+    waits until the operator accepts it (POST /api/jobs/{id}/identity/accept, with `alternative` for a shortlist) or
+    identifies the disc another way (any resolve clears this section). A held job waits in AWAITING_REVIEW with no
+    countdown; a shortlist with `block_on_miss` off lets the disc rip unidentified and keeps the section."""
 
     model_config = ConfigDict(extra="allow")
+
+    reason: Literal["auto_apply_off", "close", "ambiguous_toc"] = "auto_apply_off"
+    score: float | None = None
+    alternatives: list[SuggestionCandidate] = Field(default_factory=list)
 
     provider: str
     title: str
@@ -230,6 +253,105 @@ def _is_attempt(entry: Any) -> bool:
     return True
 
 
+class MatchTitle(BaseModel):
+    """One disc text the search read: where it came from, as written, and the title left once noise was stripped."""
+
+    source: str
+    text: str
+    core: str
+    # Format and edition words stripped from the tail: counted when a candidate has them, free when not.
+    optional: list[str] = Field(default_factory=list)
+
+
+class MatchYear(BaseModel):
+    year: int
+    sources: list[str]
+    reliability: float
+
+
+class MatchEvidence(BaseModel):
+    titles: list[MatchTitle] = Field(default_factory=list)
+    years: list[MatchYear] = Field(default_factory=list)
+    # Numbers a candidate title must carry (`2049` in Blade Runner 2049).
+    numbers: list[str] = Field(default_factory=list)
+    runtime_min: list[float] = Field(default_factory=list)
+    runtime_source: Literal["structure", "titles", "episodes"] | None = None
+    p_tv: float
+    kind_reasons: list[str] = Field(default_factory=list)
+
+
+class MatchQuery(BaseModel):
+    text: str
+    kinds: list[Literal["movie", "tv"]]
+
+
+class MatchCalls(BaseModel):
+    list: int = 0
+    detail: int = 0
+    # Answers served from the cache: no provider call.
+    cached: int = 0
+
+
+class MatchParts(BaseModel):
+    """The weighted parts of a candidate's score; they add up to `score`."""
+
+    title: float
+    year: float
+    runtime: float
+    kind: float
+    agreement: float
+
+
+class MatchCandidate(BaseModel):
+    title: str
+    year: int | None = None
+    kind: Literal["movie", "tv"]
+    runtime: float | None = None
+    # Every provider that returned it, and the best-ranked one (whose own record an accept applies).
+    providers: list[str] = Field(default_factory=list)
+    provider: str | None = None
+    ids: dict[str, str] = Field(default_factory=dict)
+    score: float
+    parts: MatchParts
+    # `numbers_differ`, `numbers_partial`, `disc_number_missing`, `candidate_sequel_number`, `year_mismatch`,
+    # `runtime_far`, `edition_tolerance`, `text_disagrees`.
+    flags: list[str] = Field(default_factory=list)
+
+
+class MatchThresholds(BaseModel):
+    accept: float
+    margin: float
+    floor: float
+    title_min: float
+
+
+class IdentifyMatch(BaseModel):
+    """Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a
+    shortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never
+    re-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."""
+
+    model_config = ConfigDict(extra="allow")
+
+    version: Literal[1] = 1
+    decision: Literal["accept", "shortlist", "no_match", "exact"]
+    exact: Literal["thediscdb", "fingerprint"] | None = None
+    text_disagrees: bool = False
+    # A shortlist whose top row clears the guards for the "pick the best" switch: no tie with the runner-up, and a
+    # title that fits (`thresholds.title_min`).
+    pickable: bool = False
+    evidence: MatchEvidence
+    queries: list[MatchQuery] = Field(default_factory=list)
+    calls: MatchCalls = Field(default_factory=MatchCalls)
+    candidates: list[MatchCandidate] = Field(default_factory=list)
+    shortlist: int = 0
+    # The shortlist row the operator picked: its breakdown is the one that explains the applied title.
+    picked: int | None = None
+    # `picked` was set by identify (the "pick the best" switch), not by the operator.
+    auto_picked: bool = False
+    runner_up: float | None = None
+    thresholds: MatchThresholds
+
+
 class JobMetadata(BaseModel):
     model_config = ConfigDict(extra="allow")
 
@@ -256,6 +378,8 @@ class JobMetadata(BaseModel):
     # n = "<folder> (n)"), so later sessions and retries for that folder land
     # in the same one and a renamed folder is numbered afresh.
     default_album_indexes: dict[str, int] = Field(default_factory=dict)
+    # The weighted search's breakdown, kept after an apply (unlike the miss attempts above).
+    identify_match: IdentifyMatch | None = None
     provider_raw: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
     @field_validator("identify_attempts", mode="before")

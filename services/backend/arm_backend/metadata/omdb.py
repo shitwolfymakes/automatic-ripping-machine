@@ -27,6 +27,20 @@ def _poster_url(poster: Any) -> str | None:
     return None
 
 
+_RUNTIME_MIN_RE = re.compile(r"(\d+)\s*min")
+_RUNTIME_HOUR_RE = re.compile(r"(\d+)\s*h")
+
+
+def omdb_runtime(runtime: Any) -> float | None:
+    """OMDb's `Runtime` text in minutes: "164 min", "2 h 44 min"; None for "N/A" or no text."""
+    if not isinstance(runtime, str):
+        return None
+    mins = _RUNTIME_MIN_RE.search(runtime)
+    hours = _RUNTIME_HOUR_RE.search(runtime)
+    total = (int(hours.group(1)) * 60 if hours else 0) + (int(mins.group(1)) if mins else 0)
+    return float(total) if total > 0 else None
+
+
 def omdb_facts(payload: dict[str, Any], kind: str) -> IdentityFacts:
     years = re.split(r"[–-]", str(payload.get("Year") or ""))
     votes = facts.count(None if payload.get("imdbVotes") == "N/A" else payload.get("imdbVotes"))
@@ -64,38 +78,6 @@ class OMDBClient:
         body = await self._service.get_json(_base_url(), params={"apikey": self._api_key, **params})
         return object_body(body, self._service.name)
 
-    async def lookup_by_title(
-        self,
-        title: str,
-        year: int | None = None,
-        kind: Literal["movie", "tv"] = "movie",
-    ) -> MetadataResult:
-        params: dict[str, Any] = {"t": title, "type": _OMDB_TYPE[kind]}
-        if year is not None:
-            params["y"] = year
-
-        body = await self._get_json(params)
-        if body.get("Response") != "True":
-            raise LookupMiss(f"omdb miss: {body.get('Error', 'unknown')}")
-
-        title_val = body.get("Title")
-        year_str = body.get("Year") or ""
-        year_val = year_from(year_str)
-        if not title_val:
-            raise LookupError("omdb hit missing title")
-
-        return MetadataResult(
-            title=title_val,
-            year=year_val,
-            kind=kind,
-            raw=body,
-            external_ids=ExternalIds(imdb=first_str(body.get("imdbID"))),
-            poster_url=_poster_url(body.get("Poster")),
-            overview=first_str(body.get("Plot")),
-            facts=omdb_facts(body, kind),
-            provider_ref=first_str(body.get("imdbID")),
-        )
-
     async def search_candidates(
         self,
         title: str,
@@ -127,6 +109,7 @@ class OMDBClient:
                     poster_url=_poster_url(item.get("Poster")),
                     facts=omdb_facts(item, kind),
                     provider_ref=first_str(item.get("imdbID")),
+                    runtime_minutes=omdb_runtime(item.get("Runtime")),
                 )
             )
         return out
@@ -152,4 +135,5 @@ class OMDBClient:
             overview=first_str(body.get("Plot")),
             facts=omdb_facts(body, kind),
             provider_ref=first_str(body.get("imdbID")),
+            runtime_minutes=omdb_runtime(body.get("Runtime")),
         )

@@ -33,7 +33,7 @@ from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import preferred_titles, record_preset
 from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.routers._deps import get_dispatcher, get_hub, get_stage_runner
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
@@ -114,11 +114,6 @@ def _rip_preset_or_http(exc: RipPresetUnavailable) -> HTTPException:
         status.HTTP_422_UNPROCESSABLE_CONTENT if exc.reason == "no_default" else status.HTTP_500_INTERNAL_SERVER_ERROR
     )
     return HTTPException(status_code=code, detail=exc.detail)
-
-
-def _get_dispatcher(request: Request) -> MetadataDispatcher:
-    dispatcher: MetadataDispatcher = request.app.state.dispatcher
-    return dispatcher
 
 
 @router.get("/config", response_model=RipperConfigView, dependencies=[Depends(require_service_token)])
@@ -389,7 +384,7 @@ async def identify(
     req: IdentifyRequest,
     request: Request,
     session: AsyncSession = Depends(get_session),
-    dispatcher: MetadataDispatcher = Depends(_get_dispatcher),
+    dispatcher: MetadataDispatcher = Depends(get_dispatcher),
     hub: WSHub = Depends(get_hub),
     stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
 ) -> Job:

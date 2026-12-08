@@ -16,6 +16,7 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
+import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -431,5 +432,54 @@ describe('DiscReviewFacts', () => {
 			renderFacts(gate('mkv_all'), { tracks: [createTrack({ kind: 'audio_track' })], isReviewGate: true });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
 		});
+	});
+});
+
+describe('DiscReviewFacts: the weighted match', () => {
+	afterEach(cleanup);
+
+	it('Why this match breaks an accepted match into its parts and evidence', () => {
+		renderFacts(
+			createJob({
+				title: 'Blade Runner 2049',
+				metadata_json: { identity: { provider: 'tmdb' }, identify_match: BLADE_RUNNER_ACCEPTED } as never
+			})
+		);
+		const why = screen.getByTestId('match-why');
+		expect(within(why).getByText('Why this match')).toBeInTheDocument();
+		expect(why).toHaveTextContent('Runtime 20.0, runtime 164 vs disc 163 min');
+		expect(why).toHaveTextContent('Year 2017 from the file name');
+	});
+
+	it('says when the top row of a close shortlist was applied automatically', () => {
+		renderFacts(
+			createJob({
+				status: 'identified',
+				title: 'Blade Runner 2049',
+				year: 2017,
+				metadata_json: {
+					identity: { provider: 'tmdb' },
+					identify_match: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
+				} as never
+			})
+		);
+		expect(screen.getByTestId('match-why')).toHaveTextContent('ARM applied the top one');
+	});
+
+	it('a miss names the closest rejected candidate and offers no breakdown', () => {
+		renderFacts(
+			createJob({
+				status: 'awaiting_user_id',
+				title: 'BLADE_RUNNER_2049',
+				metadata_json: {
+					identify_match: BLADE_RUNNER_NO_MATCH,
+					identify_attempts: [{ source: 'tmdb', step: 'title', outcome: 'miss', detail: 'x' }]
+				} as never
+			})
+		);
+		expect(screen.getByTestId('identify-miss-reason')).toHaveTextContent(
+			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), numbers differ.'
+		);
+		expect(screen.queryByTestId('match-why')).toBeNull();
 	});
 });

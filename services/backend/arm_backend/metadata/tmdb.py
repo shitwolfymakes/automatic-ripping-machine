@@ -61,6 +61,23 @@ class _TypedFields(NamedTuple):
     overview: str | None
     facts: IdentityFacts
     provider_ref: str | None
+    runtime_minutes: float | None
+    original_title: str | None
+
+
+def tmdb_runtime(payload: dict[str, Any], kind: Literal["movie", "tv"]) -> float | None:
+    """A film's `runtime`, or a show's episode length: its first `episode_run_time`, else its last aired episode's."""
+    if kind == "movie":
+        return facts.minutes(payload.get("runtime"))
+    episode = payload.get("episode_run_time")
+    if isinstance(episode, list) and episode:
+        return facts.minutes(episode[0])
+    return facts.minutes(facts.as_dict(payload.get("last_episode_to_air")).get("runtime"))
+
+
+def _original_title(payload: dict[str, Any], kind: Literal["movie", "tv"], title: str | None) -> str | None:
+    original = first_str(payload.get("original_title" if kind == "movie" else "original_name"))
+    return original if original != title else None
 
 
 class TMDBClient:
@@ -109,14 +126,17 @@ class TMDBClient:
             overview=typed.overview,
             facts=typed.facts,
             provider_ref=typed.provider_ref,
+            runtime_minutes=typed.runtime_minutes,
+            original_title=typed.original_title,
         )
 
     @staticmethod
     def _typed_fields(payload: dict[str, Any], kind: Literal["movie", "tv"], external: Any) -> _TypedFields:
         """The typed fields of a TMDb record: its ids (its own id, whether that
         names a movie or a show, plus the IMDb and TVDB ids of its `external_ids`
-        body), its poster URL, its overview, its facts and `provider_ref`. Called
-        after every step that replaces the payload's inputs to them."""
+        body), its poster URL, its overview, its facts, `provider_ref`, its runtime
+        and its original title. Called after every step that replaces the
+        payload's inputs to them."""
         ids = TMDBClient._id_map(external) if isinstance(external, dict) else {}
         tmdb = first_str(payload.get("id"))
         external_ids = ExternalIds(
@@ -131,27 +151,20 @@ class TMDBClient:
             first_str(payload.get("overview")),
             tmdb_facts(payload, kind),
             tmdb,
+            tmdb_runtime(payload, kind),
+            _original_title(payload, kind, first_str(payload.get("title" if kind == "movie" else "name"))),
         )
 
-    async def search_movie(self, title: str, year: int | None = None) -> MetadataResult:
-        params: dict[str, Any] = {"query": title}
-        if year is not None:
-            params["year"] = year
-        return await self._search("movie", params, kind="movie")
-
-    async def search_tv(self, title: str) -> MetadataResult:
-        return await self._search("tv", {"query": title}, kind="tv")
-
     async def search_movie_candidates(
-        self, title: str, year: int | None = None, limit: int = 10
+        self, title: str, year: int | None = None, limit: int = 10, *, enrich: bool = True
     ) -> list[MetadataResult]:
         params: dict[str, Any] = {"query": title}
         if year is not None:
             params["year"] = year
-        return await self._search_candidates("movie", params, kind="movie", limit=limit)
+        return await self._search_candidates("movie", params, kind="movie", limit=limit, enrich=enrich)
 
-    async def search_tv_candidates(self, title: str, limit: int = 10) -> list[MetadataResult]:
-        return await self._search_candidates("tv", {"query": title}, kind="tv", limit=limit)
+    async def search_tv_candidates(self, title: str, limit: int = 10, *, enrich: bool = True) -> list[MetadataResult]:
+        return await self._search_candidates("tv", {"query": title}, kind="tv", limit=limit, enrich=enrich)
 
     async def _search_candidates(
         self,
@@ -160,6 +173,7 @@ class TMDBClient:
         *,
         kind: Literal["movie", "tv"],
         limit: int,
+        enrich: bool = True,
     ) -> list[MetadataResult]:
         results = await self._get_results(endpoint, params)
         out: list[MetadataResult] = []
@@ -167,6 +181,8 @@ class TMDBClient:
             parsed = self._parse_one(top, kind)
             if parsed is not None:
                 out.append(parsed)
+        if not enrich:
+            return out
         # One detail call per candidate (external ids + credits appended); the call
         # carries the facts the match picker shows. A TV row takes the latest
         # season's `credits`, not `aggregate_credits`: a long-running show's
@@ -218,6 +234,8 @@ class TMDBClient:
         result.overview = typed.overview
         result.facts = typed.facts
         result.provider_ref = typed.provider_ref
+        result.runtime_minutes = typed.runtime_minutes
+        result.original_title = typed.original_title
 
     async def detail_result(self, tmdb_id: int | str, kind: Literal["movie", "tv"]) -> MetadataResult:
         """One title's full record as a MetadataResult (details endpoint)."""
@@ -269,18 +287,3 @@ class TMDBClient:
                 raise LookupError("tmdb find result missing title")
             return self._with_imdb_id(parsed, imdb_id)
         raise LookupMiss(f"tmdb find no results for {imdb_id}")
-
-    async def _search(
-        self,
-        endpoint: str,
-        params: dict[str, Any],
-        *,
-        kind: Literal["movie", "tv"],
-    ) -> MetadataResult:
-        results = await self._get_results(endpoint, params)
-        if not results:
-            raise LookupMiss(f"tmdb {endpoint} no results")
-        parsed = self._parse_one(results[0], kind)
-        if parsed is None:
-            raise LookupError(f"tmdb {endpoint} top result missing title")
-        return parsed

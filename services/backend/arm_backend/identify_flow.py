@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
+from typing import TypeVar
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -15,22 +16,20 @@ from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.external_http import call_deadline
-from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
+from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS, Identification
+from arm_backend.metadata.match.explain import log_line
 from arm_backend.metadata.volume_label import normalize_volume_label
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
     resolve_rip_preset_for_job,
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_common.disc_shape import looks_episodic
-from arm_common.disc_titles import scan_candidates
-from arm_backend.identity.apply import apply_identity_result, suggest_identity
+from arm_backend.identity.apply import apply_identity_result, shortlist_rows, suggest_identity, suggest_shortlist
 from arm_backend.identity.episode_stage import is_tv_candidate
-from arm_backend.identity.hints import hint_is_tv, hint_title
-from arm_backend.identity.pipeline import resolve_job, run_disc_hints
+from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
-from arm_backend.identity.sources.registry import auto_apply_for, enabled_hint_sources
+from arm_backend.identity.sources.registry import auto_apply_for, auto_pick_best_for, enabled_hint_sources
 from arm_backend.identity.sources.thediscdb import (
     SOURCE_ID as THEDISCDB,
     build_claims,
@@ -74,6 +73,7 @@ from arm_common.schemas import (
     IdentifyAttempt,
     IdentifyRequest,
     ScanResult,
+    IdentifyMatch,
 )
 
 logger = logging.getLogger("arm_backend.identify_flow")
@@ -162,6 +162,8 @@ def _video_miss_title(scan: ScanResult, miss_title: str | None) -> str | None:
 # A miss stores at most this many dispatcher attempts (metadata_json.identify_attempts).
 MAX_IDENTIFY_ATTEMPTS = 20
 
+_T = TypeVar("_T")
+
 
 class UnknownDriveError(Exception):
     """The request names no enrolled drive."""
@@ -249,7 +251,10 @@ class IdentifyFlow:
         self.prior_status: JobStatus | None = None
         self.hints: tuple[Source, ...] = ()
         self.thediscdb_match: DiscMatch | None = None
+        self.iso_name: str | None = None
         self.result: MetadataResult | None = None
+        # Why the weighted search decided as it did (None for a CD or a whole-dispatch timeout).
+        self.match: IdentifyMatch | None = None
         self.timed_out = False
         self.attempts: list[IdentifyAttempt] = []
         self.waits_for_identify = False
@@ -403,13 +408,19 @@ class IdentifyFlow:
             else:
                 job.pending_session_id = self.req.pending_session_id
 
-    async def _collected(self, call: Awaitable[MetadataResult | None]) -> MetadataResult | None:
+    async def _collected(self, call: Awaitable[_T]) -> _T:
         try:
             return await call
         finally:
             self.attempts.extend(self.dispatcher.last_attempts)
 
-    async def _walk_sources(self, job: Job, cfg: Config, scan: ScanResult) -> MetadataResult | None:
+    def _exact(self, scan: ScanResult, hit: MetadataResult, how: str) -> Identification:
+        """A hit found by an exact route (TheDiscDB, fingerprint): it wins, with its text score stored (D68)."""
+        return self.dispatcher.explain_exact(
+            scan, hit, how=how, hint_ids=[h.id for h in self.hints], iso_name=self.iso_name
+        )
+
+    async def _walk_sources(self, cfg: Config, scan: ScanResult) -> Identification:
         release: MetadataResult | None = None
         if self.thediscdb_match is not None:
             imdb = external_imdb_id(self.thediscdb_match)
@@ -421,25 +432,22 @@ class IdentifyFlow:
                     # Held, not returned yet: the fingerprint database
                     # below needs no key either, so a keyless install
                     # would otherwise never reach the one source it can
-                    # use. The fuzzy title search IS skipped — it would
-                    # outrank this exact content-hash match.
+                    # use. The weighted title search IS skipped: it would
+                    # re-rank this exact content-hash match.
                     release = release_result(self.thediscdb_match, imdb)
                 else:
                     exact = await self._collected(self.dispatcher.identify_from_imdb(imdb, cfg, kind=kind))
                     if exact is not None:
-                        return exact
+                        return self._exact(scan, exact, "thediscdb")
         if release is not None:
-            return await self._collected(self.dispatcher.identify_from_fingerprint(scan, cfg)) or release
-        return await self._collected(
-            self.dispatcher.identify(
-                scan,
-                cfg,
-                title_hint=hint_title(job, self.hints),
-                title_hint_is_tv=hint_is_tv(job, self.hints),
-                # Several same-length episode titles and no feature: a TV
-                # disc, whatever the label says (arm_common.disc_shape).
-                prefer_tv=looks_episodic(scan_candidates(scan)),
+            fingerprint = await self._collected(self.dispatcher.identify_from_fingerprint(scan, cfg))
+            return (
+                self._exact(scan, fingerprint, "fingerprint")
+                if fingerprint
+                else self._exact(scan, release, "thediscdb")
             )
+        return await self._collected(
+            self.dispatcher.identify(scan, cfg, hint_ids=[h.id for h in self.hints], iso_name=self.iso_name)
         )
 
     async def _dispatch(self, job: Job, cfg: Config, scan: ScanResult) -> None:
@@ -455,13 +463,13 @@ class IdentifyFlow:
             # the context when a call runs. The wait_for timeout is only a
             # safety net.
             with call_deadline(DISPATCH_TIMEOUT_SECONDS):
-                self.result = await asyncio.wait_for(
-                    self._walk_sources(job, cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS
-                )
+                identification = await asyncio.wait_for(self._walk_sources(cfg, scan), timeout=DISPATCH_TIMEOUT_SECONDS)
+            self.result, self.match = identification.result, identification.match
             self.timed_out = False
         except asyncio.TimeoutError:
             logger.info("identify dispatch_timeout")
             self.result = None
+            self.match = None
             self.timed_out = True
             self.attempts.append(
                 {
@@ -485,14 +493,23 @@ class IdentifyFlow:
         )
         return bdmt_name or release_title or scan.volume_label
 
-    def _record_miss_attempts(self, job: Job) -> None:
+    def _record_identify_sections(self, job: Job) -> None:
         # The miss reasons belong to a miss only; any hit (applied or held)
-        # leaves no list behind.
-        metadata = {k: v for k, v in (job.metadata_json or {}).items() if k != "identify_attempts"}
-        if self.result is None:
+        # leaves no list behind. The match breakdown is the opposite: it is
+        # kept after an apply, and a re-identify replaces it.
+        metadata = {
+            k: v for k, v in (job.metadata_json or {}).items() if k not in ("identify_attempts", "identify_match")
+        }
+        if self.result is None and not self._is_shortlist():
             # The most recent ones; a whole-dispatch timeout entry is last.
             metadata["identify_attempts"] = self.attempts[-MAX_IDENTIFY_ATTEMPTS:]
+        if self.match is not None:
+            metadata["identify_match"] = self.match.model_dump(mode="json", exclude_none=True)
+            logger.info(log_line(job.id, self.match))
         job.metadata_json = metadata
+
+    def _is_shortlist(self) -> bool:
+        return self.match is not None and self.match.decision == "shortlist" and self.match.shortlist > 0
 
     async def _save(self, job: Job, scan: ScanResult) -> None:
         job.metadata_json = {
@@ -583,7 +600,14 @@ class IdentifyFlow:
         # countdown") and stays unidentified until they accept or
         # resolve it. The review gate's own countdown never starts here.
         job.title = miss_title
-        job.metadata_json = suggest_identity(job.metadata_json, result, now=datetime.now(timezone.utc))
+        top = self.match.candidates[0] if self.match is not None and self.match.candidates else None
+        job.metadata_json = suggest_identity(
+            job.metadata_json,
+            result,
+            now=datetime.now(timezone.utc),
+            reason="ambiguous_toc" if ambiguous_toc else "auto_apply_off",
+            score=top.score if top is not None else None,
+        )
         job.status = JobStatus.AWAITING_REVIEW
         job.wait_start_time = None
         # The kind is the ROUTING input, not an identity claim: it is what
@@ -616,6 +640,15 @@ class IdentifyFlow:
             job.title = miss_title
             self._apply_plain_miss(job, cfg)
 
+    async def _hold_shortlist(
+        self, job: Job, cfg: Config, scan: ScanResult, match: IdentifyMatch, miss_title: str | None
+    ) -> None:
+        """Several close titles fit: the operator picks one (D67). The disc follows the video miss path (it waits
+        with `block_on_miss`, else it rips unidentified) and the shortlist rides on the job for the card. Nothing
+        from a candidate reaches the job's identity."""
+        job.metadata_json = suggest_shortlist(job.metadata_json, match, now=datetime.now(timezone.utc))
+        await self._apply_miss(job, cfg, scan, miss_title)
+
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
         # A non-video disc other than an audio CD (see _apply_cd_miss):
         # blocking waits for the operator to identify it; otherwise it rips
@@ -631,7 +664,16 @@ class IdentifyFlow:
         self._log_miss(job, _blocked_miss_outcome(cfg))
 
     def _log_miss(self, job: Job, outcome: str) -> None:
-        provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
+        """The not-identified line: the weighted search's verdict when it decided the miss (its own shortlist
+        event for a shortlist), else the lookup attempt the miss ended on (a fingerprint or disc-id source, a
+        timeout)."""
+        if self.match is not None and self._is_shortlist():
+            job_events.log_shortlisted(job, self.match, outcome)
+            return
+        if self.match is not None and self.match.decision == "no_match":
+            provider, reason = job_events.weighted_miss_cause(self.match)
+        else:
+            provider, reason = job_events.miss_cause(self.attempts[-1] if self.attempts else None)
         job_events.log_not_identified(job, provider, reason, outcome)
 
     async def _park_video_miss(self, job: Job, cfg: Config, scan: ScanResult) -> None:
@@ -684,10 +726,29 @@ class IdentifyFlow:
         }
         job_events.log_identify_held(job, job_events.previously_ripped_reason(previous.id))
 
+    async def _auto_pick_best(self, job: Job, cfg: Config) -> None:
+        """A close shortlist whose top row clears the guards (no tie, a fitting title) and whose media type has the
+        "pick the best" switch on: ask the provider for the top row, as an accept of `alternative=0` does, and let it
+        stand as the hit. Any miss leaves the shortlist for the operator."""
+        match = self.match
+        if self.result is not None or match is None or not self._is_shortlist() or not match.pickable:
+            return
+        top = shortlist_rows(match)[0]
+        if not auto_pick_best_for(cfg, top.kind):
+            return
+        found = await self.dispatcher.refetch(top, cfg)
+        if found is None:
+            logger.info("identify: auto-pick of %r found no provider record; shortlist kept", top.title)
+            return
+        self.result = found
+        self.match = match.model_copy(update={"picked": 0, "auto_picked": True})
+        job_events.log_auto_picked(job, top.title, top.year, top.score)
+
     async def _identify_new_disc(self, job: Job, cfg: Config, scan: ScanResult) -> None:
         await self._dispatch(job, cfg, scan)
+        await self._auto_pick_best(job, cfg)
         miss_title = self._miss_title(scan)
-        self._record_miss_attempts(job)
+        self._record_identify_sections(job)
 
         result = self.result
         ambiguous_toc = self._is_ambiguous_toc(result)
@@ -695,6 +756,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif self.match is not None and self._is_shortlist():
+            await self._hold_shortlist(job, cfg, scan, self.match, miss_title)
         elif job.disc_type == DiscType.CD:
             self._apply_cd_miss(job, miss_title)
         else:
@@ -740,9 +803,9 @@ class IdentifyFlow:
 
         self.job = job = await self._reuse_or_create_job(drive, cfg, scan)
         with with_log_context(job_id=job.id):
-            return await self._identify_job(job, cfg, scan)
+            return await self._identify_job(job, drive, cfg, scan)
 
-    async def _identify_job(self, job: Job, cfg: Config, scan: ScanResult) -> Job:
+    async def _identify_job(self, job: Job, drive: Drive, cfg: Config, scan: ScanResult) -> Job:
         if scan.failure is not None:
             await self._fail_scan(job, scan.failure)
             return job
@@ -750,11 +813,12 @@ class IdentifyFlow:
         await self._persist_fingerprints(job, scan)
 
         self.hints = enabled_hint_sources(cfg)
+        self.iso_name = source_name_of(drive)
         if not self.already_identified:
-            # Offline disc hints (volume label, Blu-ray BDMT title): season / disc /
+            # Offline disc hints (volume label, Blu-ray BDMT title, ISO file name): season / disc /
             # total proposals plus a cleaner search title for the dispatcher, in
             # the operator's configured source order.
-            run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints)
+            run_disc_hints(job, scan, now=datetime.now(timezone.utc), sources=self.hints, source_name=self.iso_name)
 
         self.thediscdb_match = None
         if not self.already_identified and cfg.thediscdb_enabled:
