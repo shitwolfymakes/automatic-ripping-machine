@@ -6,7 +6,7 @@
 	import { patchJob } from '$lib/api/jobs';
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
-	import { copiesText, familyHeading, playlistOf } from '$lib/jobs/title-class';
+	import { copiesText, familyHeading, manualEdits, playlistOf } from '$lib/jobs/title-class';
 	import { familyAnchor, type TitleFamily } from '$lib/jobs/title-groups';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
@@ -28,6 +28,8 @@
 	const PAGE = 5;
 
 	let heading = $derived(familyHeading(family));
+	// A hand-set tick or category on any title of the family: the group's reset undoes it, so the line says so.
+	let changed = $derived(family.members.some((t) => manualEdits(t).length > 0));
 	let showAll = $state(false);
 	let shown = $derived(showAll ? family.members : family.members.slice(0, PAGE));
 	let busy = $state(false);
@@ -54,6 +56,9 @@
 			<span class="review-tracks-table-title">{heading.title}</span>
 		</button>
 		<span class="review-tracks-table-muted">{heading.reason}</span>
+		{#if changed}
+			<span class="badge badge-sm badge-warning" data-testid="family-changed">Changed by you</span>
+		{/if}
 	</div>
 	{#if open}
 		<div class="mt-2">

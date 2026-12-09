@@ -342,6 +342,16 @@ describe('TitleGroupTable', () => {
 			expect(onrefresh).not.toHaveBeenCalled();
 		});
 
+		it("marks a family's heading when the only edit is on one of its titles", () => {
+			show('feature', edited(133, { excluded: 'manual' }));
+			expect(reset()).not.toBeNull();
+			const badge = within(familyOf('versions')).getByTestId('family-changed');
+			expect(badge).toHaveTextContent('Changed by you');
+			expect(badge).toHaveClass('badge', 'badge-sm', 'badge-warning');
+			expect(within(familyOf('skipped')).queryByText('Changed by you')).toBeNull();
+			expect(screen.queryByTestId('track-changed')).toBeNull();
+		});
+
 		it('gives a guest the mark without the reset', () => {
 			show('extras', edited(132, { excluded: 'manual' }), false);
 			expect(screen.getByText('Changed by you')).toBeInTheDocument();

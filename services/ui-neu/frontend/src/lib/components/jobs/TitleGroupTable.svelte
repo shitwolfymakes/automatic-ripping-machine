@@ -150,6 +150,7 @@
 	{@const reason = notContent ? notContentText(track, refIndex).detail : keptReason(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
 	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
+	{@const edits = manualEdits(track)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
 		<td class="table-cell">
@@ -181,12 +182,12 @@
 					{/if}
 				</div>
 			{/if}
-			{#if label || facts.length > 0 || track.version_name || manualEdits(track).length > 0}
+			{#if label || facts.length > 0 || track.version_name || edits.length > 0}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
 					{#if track.version_name}
 						<span class="badge badge-sm" data-testid="track-feature-label">{track.version_name}</span>
 					{/if}
-					{#if manualEdits(track).length > 0}
+					{#if edits.length > 0}
 						<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
 					{/if}
 					{#if label}
