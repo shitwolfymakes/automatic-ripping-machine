@@ -23,7 +23,8 @@ import {
 	triggerManual,
 	startWaitingJob,
 	pauseWaitingJob,
-	ripAgain
+	ripAgain,
+	cancelTrackRip
 } from '../jobs';
 
 const mockApiFetch = vi.mocked(apiFetch);
@@ -229,5 +230,12 @@ describe('fetchAllJobs', () => {
 		const all = await fetchAllJobs();
 		expect(mockApiFetchResponse).toHaveBeenCalledTimes(2);
 		expect(all.total).toBe(500);
+	});
+});
+
+describe('cancelTrackRip', () => {
+	it('posts to the track cancel-rip URL', async () => {
+		await cancelTrackRip('job_1', 'trk_2');
+		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/tracks/trk_2/cancel-rip', { method: 'POST' });
 	});
 });
