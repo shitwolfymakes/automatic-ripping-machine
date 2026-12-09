@@ -60,6 +60,15 @@ describe('TitleGroupTable', () => {
 		expect(within(first).getByRole('link', { name: 'Choose another' })).toBeInTheDocument();
 	});
 
+	it('gives no reason to an extra pointed at only by a copy and a repeat', () => {
+		// The backend once sent one for #132; the card still leaves it out, as the extra has no decoys.
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, title_class_reason: 'first_listed' as const } : t
+		);
+		show('extras', tracks);
+		expect(within(rowOf(132)).queryByTestId('track-reason')).toBeNull();
+	});
+
 	it('heading counts "1 of 302 titles rip"', () => {
 		show('feature');
 		expect(screen.getByRole('heading', { name: /Feature/ })).toBeInTheDocument();

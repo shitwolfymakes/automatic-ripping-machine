@@ -107,11 +107,12 @@ const KEPT_BECAUSE: Record<string, string> = {
 
 /**
  * Why a kept title was chosen over the playlists with the same clips; `groupSize` is the kept row plus
- * its decoys. Null when no reason is recorded.
+ * its decoys (copies, repeats and alternates are not counted). Null when no reason is recorded or the
+ * kept title has no decoys to be chosen over.
  */
 export function keptReasonText(track: Pick<TrackView, 'title_class_reason'>, groupSize: number): string | null {
 	const reason = track.title_class_reason;
-	if (!reason) return null;
+	if (!reason || groupSize < 2) return null;
 	if (reason === 'operator') return 'Chosen by you.';
 	const because = KEPT_BECAUSE[reason];
 	return because ? `Kept out of ${groupSize} playlists with the same clips, ${because}` : null;

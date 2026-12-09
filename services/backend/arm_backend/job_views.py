@@ -293,11 +293,12 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
-def pointed_at_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
-    """The titles that point at each kept title, by the kept title's ref."""
+def decoy_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
+    """The decoys of each kept title, by the kept title's ref: with the kept title, the group of playlists with
+    the same clips the classifier picked it from. Copies, repeats and alternates are not part of that pick."""
     groups: dict[str, list[Track]] = {}
     for t in tracks:
-        if t.title_class_ref is not None:
+        if t.title_class == TitleClass.DECOY and t.title_class_ref is not None:
             groups.setdefault(t.title_class_ref, []).append(t)
     return groups
 
@@ -305,7 +306,7 @@ def pointed_at_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
 def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozenset[str]) -> KeptBy | None:
     """Why `track` won its group, in the order the classifier keeps one: the operator's choice, being the only
     title of the group with a playlist name, being the only one TheDiscDB calls the main movie, else it was
-    listed first. None for a title that is not a kept title of a group."""
+    listed first. None for a title that is not a kept title of a group of two or more (it has no decoys)."""
     if track.title_class not in (TitleClass.PRIMARY, TitleClass.EDITION) or track.source_ref not in groups:
         return None
     if (track.identity_provenance or {}).get("title_class") == MANUAL:
@@ -321,7 +322,7 @@ def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozens
 
 def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
     """The reason of every kept title that has one, by track id."""
-    groups = pointed_at_groups(tracks)
+    groups = decoy_groups(tracks)
     reasons = ((t.id, kept_reason(t, groups, preferred)) for t in tracks)
     return {track_id: reason for track_id, reason in reasons if reason is not None}
 
