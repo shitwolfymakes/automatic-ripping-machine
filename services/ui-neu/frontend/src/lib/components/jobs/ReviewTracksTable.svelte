@@ -48,6 +48,8 @@
 	let groups = $derived(grouped ? groupTitles(tracks) : []);
 	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks) : []);
 	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
+	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
+	let tvExtras = $derived(new Set(tvGroups.find((g) => g.key === 'extras')?.families ?? []));
 	let listed = $derived(
 		tvGroups.length
 			? tvGroups
@@ -273,7 +275,14 @@
 								{#each parent ? familiesOf(tvGroups, parent) : [] as family (familyAnchor(family))}
 									<tr>
 										<td colspan="99" class="table-cell"
-											><TitleFamilyLine {family} {job} {tracks} canEdit={$isAdmin} {onrefresh} /></td
+											><TitleFamilyLine
+												{family}
+												{job}
+												{tracks}
+												canEdit={$isAdmin}
+												{onrefresh}
+												inExtras={tvExtras.has(family)}
+											/></td
 										>
 									</tr>
 								{/each}

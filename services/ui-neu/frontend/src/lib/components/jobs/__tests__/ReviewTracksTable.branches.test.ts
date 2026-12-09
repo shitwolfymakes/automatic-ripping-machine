@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { MetadataCandidate, ScanTitle, TrackView } from '$lib/types/api.gen';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import { createJob } from '../../../__fixtures__/job';
@@ -479,6 +479,21 @@ describe('ReviewTracksTable title classes', () => {
 			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
 			// An episode sits in the extras group, where a copy is a family of its own.
 			expect(lines).toEqual([expect.stringContaining('3 decoy playlists'), expect.stringContaining('1 copy of #0')]);
+		});
+
+		it('offers Keep this one in the family of an episode, which is not the film', async () => {
+			renderTable({ tracks });
+			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'skipped')!;
+			await fireEvent.click(within(family).getAllByRole('button')[0]);
+			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(3);
+			expect(within(family).queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		});
+
+		it('offers Use as the film in the family of a main title', async () => {
+			renderTable({ tracks: [{ ...episode, role: 'main', category: 'main' }, decoy(1)] });
+			const family = screen.getByTestId('title-family');
+			await fireEvent.click(within(family).getAllByRole('button')[0]);
+			expect(within(family).getByRole('button', { name: 'Use as the film' })).toBeInTheDocument();
 		});
 
 		it('keeps the episode number input working', async () => {
