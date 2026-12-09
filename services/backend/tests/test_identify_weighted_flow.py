@@ -6,13 +6,22 @@ from typing import Any
 
 import httpx
 from arm_common import DriveKind
-from arm_common.schemas import BdDiscMeta, ExternalIds, IdentifyMatch, MatchEvidence, MatchParts, MatchThresholds
+from arm_common.schemas import (
+    BdDiscMeta,
+    ExternalIds,
+    IdentifyMatch,
+    MatchEvidence,
+    MatchParts,
+    MatchQuery,
+    MatchThresholds,
+)
 from arm_common.schemas.job_metadata import MatchCandidate
 from fastapi.testclient import TestClient
 
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.dispatcher import Identification, MetadataDispatcher
 from tests._fakes import FakeSession
+from tests._logs import LineCapture
 from tests._provider_fakes import fake_sources
 from tests._services import make_dispatcher
 from tests.bd_structure_scans import br3d_structure_scan
@@ -307,3 +316,53 @@ def test_a_thediscdb_hit_the_disc_text_contradicts_still_applies_and_is_flagged(
     assert out["title"] == "Cats"  # the content hash wins; the scorer never vetoes it
     match = out["metadata_json"]["identify_match"]
     assert match["text_disagrees"] is True and "text_disagrees" in match["candidates"][0]["flags"]
+
+
+# --- the job log's not-identified line ---------------------------------------------------------------------------
+
+
+def test_a_no_match_miss_line_names_the_searched_title_and_the_closest_candidate(job_log: LineCapture) -> None:
+    match = _match(
+        "no_match",
+        _candidate("Blade Runner 2099", 2026, -2.0),
+        queries=[MatchQuery(text="Blade Runner", kinds=["movie"])],
+    )
+    _post(_db(), _Weighted(None, match))
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["fields"] == {
+        "provider": "tmdb",
+        "reason": 'no close match for "Blade Runner"; closest: Blade Runner 2099 (2026), score -2',
+    }
+    assert missed["msg"].endswith("; waiting for review")
+
+
+def test_a_no_match_with_no_query_or_candidate_says_so(job_log: LineCapture) -> None:
+    _post(_db(), _Weighted(None, _match("no_match")))
+    [missed] = job_log.lines(event="identify.missed")
+    assert missed["fields"] == {"provider": None, "reason": "no close match"}
+
+
+def test_a_shortlist_logs_its_own_event(job_log: LineCapture) -> None:
+    _post(_db(block_on_miss=False), _Weighted(None, _total_recall()))
+    assert job_log.lines(event="identify.missed") == []
+    [line] = job_log.lines(event="identify.shortlisted")
+    assert line["fields"]["shortlist"] == 2
+    assert (
+        line["msg"] == "shortlisted: 2 close candidates; best: Total Recall (1990), score 72; ripping as unidentified"
+    )
+
+
+def test_a_shortlist_line_names_the_searched_title_and_the_blocked_outcome(job_log: LineCapture) -> None:
+    match = _match(
+        "shortlist",
+        _candidate("Total Recall", 1990, 72.0),
+        _candidate("Total Recall", 2012, 69.5),
+        shortlist=2,
+        queries=[MatchQuery(text="Total Recall", kinds=["movie"])],
+    )
+    _post(_db(), _Weighted(None, match))
+    [line] = job_log.lines(event="identify.shortlisted")
+    assert line["msg"] == (
+        'shortlisted: 2 close candidates for "Total Recall"; best: Total Recall (1990), score 72; waiting for review'
+    )
+    assert line["fields"] == {"provider": "tmdb", "searched": "Total Recall", "shortlist": 2}
