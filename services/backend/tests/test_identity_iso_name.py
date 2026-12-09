@@ -56,6 +56,11 @@ def test_run_proposes_season_and_disc() -> None:
     assert claims.job.model_dump(exclude_unset=True) == {"season": 2, "disc_number": 3, "title": "lost"}
 
 
+def test_run_proposes_disc_total() -> None:
+    claims = ISO_NAME.run(_ctx("Firefly_D2_OF_4"))
+    assert claims.job.model_dump(exclude_unset=True) == {"disc_number": 2, "disc_total": 4, "title": "firefly"}
+
+
 def test_run_drops_a_part_marker_only_title() -> None:
     claims = ISO_NAME.run(_ctx("LOTR_FELLOWSHIP_P1"))
     assert claims.job.model_dump(exclude_unset=True) == {"disc_number": 1}
