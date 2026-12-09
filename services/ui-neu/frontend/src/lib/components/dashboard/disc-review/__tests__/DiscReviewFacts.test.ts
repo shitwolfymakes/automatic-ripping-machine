@@ -20,6 +20,7 @@ import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
+import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -400,13 +401,13 @@ describe('DiscReviewFacts', () => {
 
 		it('says what a per-title rip writes, without a warning', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('warns that mkv all still rips the unticked titles', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips all 4 titles, about 40 GB. 2 transcode.');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			const warning = screen.getByTestId('rip-warning');
 			expect(warning).toHaveClass('alert', 'alert-warning');
 			expect(warning).toHaveTextContent(
@@ -416,7 +417,7 @@ describe('DiscReviewFacts', () => {
 
 		it('says auto reads per title while a title is unticked', () => {
 			renderFacts(gate('auto'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
@@ -425,6 +426,11 @@ describe('DiscReviewFacts', () => {
 			renderFacts(gate('mkv_all'), { tracks: ticked, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toBeInTheDocument();
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
+		});
+
+		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
+			renderFacts(gate('per_title'), { tracks: johnWickTracks(), isReviewGate: true });
+			expect(within(screen.getByTestId('rip-row')).getByText('10 of 314, about 44.1 GB')).toBeInTheDocument();
 		});
 
 		it('is hidden off the review gate', () => {
@@ -501,7 +507,7 @@ describe('DiscReviewFacts: Versions row', () => {
 	it('reads One per film by default, as text for a viewer', () => {
 		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
 		expect(within(screen.getByTestId('versions-row')).getByText('One per film')).toBeInTheDocument();
-		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(screen.queryByRole('radiogroup')).toBeNull();
 	});
 
 	it('reads Every version when the job ticks them all', () => {
@@ -526,26 +532,36 @@ describe('DiscReviewFacts: Versions row', () => {
 		expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
 	});
 
-	it('selects Every version for an admin when the job ticks them all', () => {
+	it('Versions is a two-way switch for an admin, checked on Every version when the job ticks them all', () => {
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
 			canEditVersions: true
 		});
-		expect(screen.getByRole('combobox', { name: 'Versions to rip' })).toHaveValue('all');
+		const group = screen.getByRole('radiogroup', { name: 'Versions to rip' });
+		expect(within(group).getAllByRole('radio')).toHaveLength(2);
+		expect(within(group).getByRole('radio', { name: 'Every version' })).toBeChecked();
+		expect(within(group).getByRole('radio', { name: 'One per film' })).not.toBeChecked();
+		// the reason follows the switch
+		expect(group.nextElementSibling).toBe(screen.getByTestId('versions-hint'));
 	});
 
-	it('is a select for an admin, and a change reports the new policy', async () => {
+	it('reports the new policy when the switch changes', async () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
 			tracks: tracks(),
 			canEditVersions: true,
 			onsetversions
 		});
-		const select = screen.getByRole('combobox', { name: 'Versions to rip' });
-		expect(select).toHaveValue('one');
-		await fireEvent.change(select, { target: { value: 'all' } });
+		expect(screen.getByRole('radio', { name: 'One per film' })).toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
 		expect(onsetversions).toHaveBeenCalledWith(false);
-		await fireEvent.change(select, { target: { value: 'one' } });
+		cleanup();
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
+			tracks: tracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
 		expect(onsetversions).toHaveBeenLastCalledWith(true);
 	});
 });

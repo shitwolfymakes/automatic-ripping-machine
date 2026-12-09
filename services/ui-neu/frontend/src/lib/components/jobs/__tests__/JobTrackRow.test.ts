@@ -297,16 +297,11 @@ describe('JobTrackRow', () => {
 		it('shows the chips that tell a title apart, with their tone', () => {
 			const chips: RowChip[] = [
 				{ testid: 'track-angle', text: 'Angle 2', tone: 'info' },
-				{ testid: 'track-unrippable', text: "MakeMKV can't rip this", tone: 'warning' }
+				{ testid: 'track-unrippable', text: "Not in MakeMKV's list", tone: 'warning' }
 			];
 			renderRow(pilot(), { chips });
 			expect(within(cell('Title')).getByTestId('track-angle')).toHaveClass('chip', 'chip-sm', 'chip-info');
 			expect(within(cell('Title')).getByTestId('track-unrippable')).toHaveClass('chip-warning');
-		});
-
-		it('gives a plain chip no tone class', () => {
-			renderRow(pilot(), { chips: [{ testid: 'track-x', text: 'X', tone: 'plain' }] });
-			expect(within(cell('Title')).getByTestId('track-x').className).not.toMatch(/chip-(plain|info|warning)/);
 		});
 
 		it('labels an untitled track like a titled one: chips, class label and category', () => {

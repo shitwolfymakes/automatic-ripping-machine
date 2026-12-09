@@ -42,14 +42,12 @@ export function tickTitle(meaning: TickMeaning): string {
 export interface RipPlanSummary {
 	/** Every title of the disc. */
 	titles: number;
-	/** Titles ticked (not left out of the transcode). */
-	ticked: number;
 	/** Bytes the rip writes, or null when any counted title has no size. */
 	bytes: number | null;
 	unticked: number;
 	/** How the rip reads the disc: the invocation Start recorded, else the one Start would pick now. */
 	mode: RipInvocation;
-	/** The rip has started: the line then only speaks of the transcode. */
+	/** The rip has started: ticks then only decide the transcode. */
 	started: boolean;
 }
 
@@ -87,23 +85,11 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 	const mode = invocationOf(job, started, unticked);
 	return {
 		titles: rippable.length,
-		ticked: ticked.length,
 		bytes: totalBytes(mode === 'per_title' ? ticked : rippable),
 		unticked,
 		mode,
 		started
 	};
-}
-
-function sizeClause(bytes: number | null): string {
-	return bytes == null ? '' : `, about ${formatBytes(bytes)}`;
-}
-
-/** The totals line: what the rip writes before Start, what transcodes after. */
-export function ripPlanLine(s: RipPlanSummary): string {
-	if (s.started) return `${s.ticked} of ${s.titles} titles transcode`;
-	if (s.mode === 'per_title') return `Rips ${s.ticked} of ${s.titles} titles${sizeClause(s.bytes)}`;
-	return `Rips all ${s.titles} titles${sizeClause(s.bytes)}. ${s.ticked} transcode.`;
 }
 
 /** Before Start, the notice for unticked titles an `mkv all` read still writes to raw; else null. */

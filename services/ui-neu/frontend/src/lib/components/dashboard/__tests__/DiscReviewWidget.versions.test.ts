@@ -66,6 +66,15 @@ describe('DiscReviewWidget, MakeMKV still reading the titles', () => {
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Start rip' })).toBeEnabled());
 		expect(screen.getByText('Ready: Review & Start')).toBeInTheDocument();
 	});
+
+	it('tells the titles panel the groups wait on MakeMKV, and drops the line once it is in', async () => {
+		show(load({ state: 'pending' }));
+		expect(await screen.findByTestId('titles-pending')).toHaveClass('alert-info');
+		cleanup();
+		show(load({ state: 'ready' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Start rip' })).toBeEnabled());
+		expect(screen.queryByTestId('titles-pending')).toBeNull();
+	});
 });
 
 describe('DiscReviewWidget, MakeMKV could not read the disc', () => {
@@ -180,9 +189,8 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 describe('DiscReviewWidget, versions of the film', () => {
 	it('shows the Versions row with the job policy and saves a change as a job field', async () => {
 		show(load({ state: 'ready' }, { tick_one_version: true }));
-		const select = await screen.findByRole('combobox', { name: 'Versions to rip' });
-		expect(select).toHaveValue('one');
-		await fireEvent.change(select, { target: { value: 'all' } });
+		expect(await screen.findByRole('radio', { name: 'One per film' })).toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_1', { tick_one_version: false }));
 	});
 
@@ -190,15 +198,13 @@ describe('DiscReviewWidget, versions of the film', () => {
 		show(load({ state: 'ready' }, { status: 'ripped', metadata_json: { flags: { unidentified: true } } }));
 		const row = await screen.findByTestId('versions-row');
 		expect(row).toHaveTextContent('One per film');
-		expect(screen.queryByRole('combobox', { name: 'Versions to rip' })).toBeNull();
+		expect(screen.queryByRole('radiogroup', { name: 'Versions to rip' })).toBeNull();
 	});
 
-	it('shows the versions as one row and its choice in the Info table', async () => {
+	it('shows the versions as one family line in the Titles panel, open by default for a movie at review', async () => {
 		show(load({ state: 'ready' }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
-		const summary = await screen.findByRole('button', { name: /6 versions of the film: keeping #3/ });
-		await fireEvent.click(summary);
-		expect(screen.getByRole('radio', { name: /Angle 2/ })).toBeInTheDocument();
-		expect(screen.getByText('00334.mpls:2')).toBeInTheDocument();
+		const families = await screen.findAllByTestId('title-family');
+		expect(families[0]).toHaveTextContent('5 other versions of the film');
+		expect(screen.queryByText('00334.mpls:2')).toBeNull();
 	});
 });

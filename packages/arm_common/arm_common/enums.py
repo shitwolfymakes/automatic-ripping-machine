@@ -322,6 +322,19 @@ class TitleClass(StrEnum):
     REPEAT = "repeat"
 
 
+class KeptBy(StrEnum):
+    """Why a kept title won its group of titles that play the same feature."""
+
+    # It is the only one with a playlist name.
+    PLAYLIST_NAME = "playlist_name"
+    # TheDiscDB calls it the main movie.
+    THEDISCDB = "thediscdb"
+    # Nothing set it apart: the lowest-numbered title.
+    FIRST_LISTED = "first_listed"
+    # The operator made it the kept title.
+    OPERATOR = "operator"
+
+
 class MediaType(StrEnum):
     MOVIE = "movie"
     TV = "tv"

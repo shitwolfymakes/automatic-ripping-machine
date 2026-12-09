@@ -1,5 +1,5 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
-import { UNRIPPABLE_LABEL, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { NOT_LISTED_LABEL, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
 import { TRACK_ROLE_LABEL, extraRoleLabel } from './track-roles';
@@ -114,7 +114,7 @@ export function nonEpisode(row: { role: string | null; episodeNumber: number | n
 export interface RowChip {
 	testid: string;
 	text: string;
-	tone: 'plain' | 'info' | 'warning';
+	tone: 'info' | 'warning';
 }
 
 type FactRow = Pick<ReviewRow, 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>;
@@ -128,13 +128,6 @@ export function factChips(row: FactRow): RowChip[] {
 	const chips: RowChip[] = [];
 	if (row.angle && !row.classLabel) chips.push({ testid: 'track-angle', text: `Angle ${row.angle}`, tone: 'info' });
 	if (row.stereo3d) chips.push({ testid: 'track-3d', text: '3D', tone: 'info' });
-	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: UNRIPPABLE_LABEL, tone: 'warning' });
+	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: NOT_LISTED_LABEL, tone: 'warning' });
 	return chips;
-}
-
-/** The review card's chips: what a film's row is (`categoryText`), then the fact chips. */
-export function rowChips(row: FactRow & Pick<ReviewRow, 'category' | 'versionName'>, isTv: boolean): RowChip[] {
-	const category = categoryText(row, isTv);
-	const lead: RowChip[] = category ? [{ testid: 'track-feature-label', text: category, tone: 'plain' }] : [];
-	return [...lead, ...factChips(row)];
 }

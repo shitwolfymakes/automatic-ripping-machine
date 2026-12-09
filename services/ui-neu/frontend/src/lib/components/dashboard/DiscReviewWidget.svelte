@@ -70,6 +70,13 @@
 
 	const reviewData = new DiscReviewData(() => job?.id);
 	const sections = new ReviewSections();
+	// The first time a movie reaches review, its titles open (once per card).
+	let titlesOpenedByDefault = false;
+	$effect(() => {
+		if (titlesOpenedByDefault || job?.status !== 'awaiting_review' || job.media_type !== 'movie') return;
+		titlesOpenedByDefault = true;
+		sections.openByDefault('titles');
+	});
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 	// "Matching episodes..." while the Backend re-matches after a series pick or a
 	// flip to TV; job.identity_updated for this job (or a timeout) ends it.
@@ -88,6 +95,8 @@
 	let isMusic = $derived(job?.disc_type === 'cd');
 	let isData = $derived(job?.disc_type === 'data');
 	let isVideo = $derived(!isMusic && !isData);
+	// Video and music discs always have a titles panel; a data disc only once it has tracks or scanned titles.
+	let hasTitles = $derived(isVideo || isMusic || tracks.length > 0 || scanTitles.length > 0);
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
 	// `job` prop, so the poster/title update immediately without a full dashboard
 	// refresh. Falls back to the prop before the first detail load. Only read
@@ -359,6 +368,7 @@
 			{actions}
 			{isVideo}
 			{isMusic}
+			{hasTitles}
 			{isPostRip}
 			{canStart}
 			{startBlocked}
@@ -407,6 +417,30 @@
 			</div>
 		{/if}
 
+		{#if sections.isOpen('titles') && hasTitles}
+			<!-- Scanned titles (pre-rip) / tracks (post-rip) -->
+			<div class="disc-review-widget-panel">
+				{#if reviewData.initialLoading}
+					<p class="disc-review-widget-loading">Loading...</p>
+				{:else}
+					<ReviewTracksTable
+						{job}
+						{tracks}
+						{scanTitles}
+						{isVideo}
+						{isTv}
+						{isMusic}
+						fileNames={reviewData.fileNames}
+						titlesPending={titlesRead?.state === 'pending'}
+						onrefresh={() => {
+							onrefresh?.();
+							reviewData.loadDetail();
+						}}
+					/>
+				{/if}
+			</div>
+		{/if}
+
 		{#if sections.isOpen('info')}
 			<JobInfoForm
 				{job}
@@ -420,26 +454,6 @@
 					reviewData.loadDetail();
 				}}
 			/>
-			<!-- Scanned titles (pre-rip) / tracks (post-rip) live at the bottom of the Info tab -->
-			<div class="disc-review-widget-panel-top">
-				{#if reviewData.initialLoading}
-					<p class="disc-review-widget-loading">Loading...</p>
-				{:else}
-					<ReviewTracksTable
-						{job}
-						{tracks}
-						{scanTitles}
-						{isVideo}
-						{isTv}
-						{isMusic}
-						fileNames={reviewData.fileNames}
-						onrefresh={() => {
-							onrefresh?.();
-							reviewData.loadDetail();
-						}}
-					/>
-				{/if}
-			</div>
 		{/if}
 	</div>
 
@@ -587,8 +601,5 @@
 	.disc-review-widget-panel {
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
-	}
-	.disc-review-widget-panel-top {
-		border-top: 1px solid var(--color-border);
 	}
 </style>

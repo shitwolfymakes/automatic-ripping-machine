@@ -1,0 +1,385 @@
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
+import { patchJob, updateTrack } from '$lib/api/jobs';
+import TitleGroupTable from '../TitleGroupTable.svelte';
+import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
+import type { TrackView } from '$lib/types/api.gen';
+import { createJob, createTrack } from '../../../__fixtures__/job';
+import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+
+vi.mock('$lib/stores/auth', async () => {
+	const { readable } = await import('svelte/store');
+	return { isAdmin: readable(true), isAuthenticated: readable(true), authStore: readable({ role: 'admin' }) };
+});
+
+vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
+	updateTrack: vi.fn(() => Promise.resolve({})),
+	patchJob: vi.fn(() => Promise.resolve({})),
+	clearTrackTitle: vi.fn(),
+	searchMetadata: vi.fn(),
+	fetchMediaDetail: vi.fn()
+}));
+
+const job = createJob({
+	id: 'job_john_wick',
+	media_type: 'movie',
+	title: 'John Wick',
+	year: 2014,
+	status: 'awaiting_review',
+	rip_method: 'per_title'
+});
+
+function show(key: GroupKey, tracks: TrackView[] = johnWickTracks(), canEdit = true) {
+	const onrefresh = vi.fn();
+	const group = groupTitles(tracks).find((g) => g.key === key)!;
+	renderComponent(TitleGroupTable, { props: { group, job, tracks, canEdit, isTv: false, onrefresh } });
+	return onrefresh;
+}
+
+const bodyRows = () => screen.getAllByRole('row').slice(1);
+const openNotContent = () => fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
+const familyOf = (kind: string) => screen.getAllByTestId('title-family').find((f) => f.dataset.kind === kind)!;
+const toggleOf = (kind: string) => within(familyOf(kind)).getAllByRole('button')[0];
+const rowOf = (index: number) => bodyRows().find((r) => within(r).queryByText(String(index), { selector: 'td' }))!;
+
+beforeEach(() => {
+	vi.mocked(patchJob).mockResolvedValue({} as never);
+});
+afterEach(() => {
+	cleanup();
+	vi.clearAllMocks();
+});
+
+describe('TitleGroupTable', () => {
+	it('renders the film first with its reason', () => {
+		show('feature');
+		const first = bodyRows()[0];
+		expect(first).toHaveTextContent('John Wick (2014)');
+		expect(first).toHaveTextContent('Kept out of 299 playlists with the same clips, because MakeMKV lists it first.');
+		expect(within(first).getByRole('link', { name: 'Choose another' })).toBeInTheDocument();
+	});
+
+	it('gives no reason to an extra pointed at only by a copy and a repeat', () => {
+		// The backend once sent one for #132; the card still leaves it out, as the extra has no decoys.
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, title_class_reason: 'first_listed' as const } : t
+		);
+		show('extras', tracks);
+		expect(within(rowOf(132)).queryByTestId('track-reason')).toBeNull();
+	});
+
+	it('heading counts "1 of 302 titles rip"', () => {
+		show('feature');
+		expect(screen.getByRole('heading', { name: /Feature/ })).toBeInTheDocument();
+		expect(screen.getByText('1 of 302 titles rip')).toBeInTheDocument();
+	});
+
+	it('draws the seven columns with the Rip header', () => {
+		show('feature');
+		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Title', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+	});
+
+	it('year has a space', () => {
+		show('feature');
+		expect(screen.getByText('John Wick (2014)')).toBeInTheDocument();
+		expect(screen.queryByText(/John Wick\(2014\)/)).toBeNull();
+	});
+
+	it('names an extra by its playlist, with its length and size', () => {
+		show('extras');
+		const row = rowOf(132);
+		expect(row).toHaveTextContent('SF_also_from_lge_0');
+		expect(row).toHaveTextContent('8m 1s');
+		expect(within(row).getByRole('combobox', { name: 'Category for track 132' })).toBeInTheDocument();
+	});
+
+	it("unlisted rows say Not in MakeMKV's list and have no tick box", async () => {
+		show('not-content');
+		await openNotContent();
+		const row = rowOf(0);
+		expect(row).toHaveTextContent("Not in MakeMKV's list");
+		expect(row).toHaveTextContent("Can't rip");
+		expect(within(row).queryByRole('checkbox')).toBeNull();
+		expect(row).toHaveTextContent('Loop');
+	});
+
+	it('decoy and copy rows have no category', () => {
+		// A decoy whose film is not listed stands as a row of its own; unticked, so no category select.
+		const tracks = johnWickTracks().filter((t) => t.source_ref !== '00006.mpls');
+		show('feature', tracks);
+		const decoy = rowOf(2);
+		expect(within(decoy).queryByRole('combobox')).toBeNull();
+		const copy = rowOf(72);
+		expect(within(copy).queryByRole('combobox')).toBeNull();
+	});
+
+	it('no row is faded', () => {
+		show(
+			'feature',
+			johnWickTracks().filter((t) => t.source_ref !== '00006.mpls')
+		);
+		for (const row of bodyRows()) expect(row).not.toHaveAttribute('data-disabled');
+	});
+
+	it('wears class labels as small badges in the Title cell', () => {
+		show(
+			'feature',
+			johnWickTracks().filter((t) => t.source_ref !== '00006.mpls')
+		);
+		const label = within(rowOf(2)).getByTestId('track-class-label');
+		expect(label).toHaveClass('badge', 'badge-sm');
+		expect(label.closest('td')).toBe(rowOf(2).querySelectorAll('td')[1]);
+	});
+
+	it('lists each family as one line under the table', () => {
+		show('feature');
+		const families = screen.getAllByTestId('title-family');
+		expect(families.map((f) => f.textContent?.replace(/\s+/g, ' ').trim())).toEqual([
+			expect.stringContaining('1 other version of the film'),
+			expect.stringContaining('298 decoy playlists and 2 copies')
+		]);
+	});
+
+	it('select-all in Extras is indeterminate when 1 of the 9 is unticked, and a click ticks all 9 in one patchJob call', async () => {
+		const tracks = johnWickTracks().map((t) => (t.index === 215 ? { ...t, excluded: true } : t));
+		const onrefresh = show('extras', tracks);
+		const all = screen.getByRole('checkbox', { name: 'Rip every title in Extras' }) as HTMLInputElement;
+		expect(all.indeterminate).toBe(true);
+		expect(all).not.toBeChecked();
+		await fireEvent.click(all);
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: 'trk_215', excluded: false }] });
+		expect(updateTrack).not.toHaveBeenCalled();
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('select-all unticks every rippable kept row when all are ticked', async () => {
+		show('extras');
+		const all = screen.getByRole('checkbox', { name: 'Rip every title in Extras' }) as HTMLInputElement;
+		expect(all).toBeChecked();
+		expect(all.indeterminate).toBe(false);
+		await fireEvent.click(all);
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		const edits = vi.mocked(patchJob).mock.calls[0][1].tracks!;
+		expect(edits).toHaveLength(9);
+		expect(edits.every((e) => e.excluded === true)).toBe(true);
+	});
+
+	it('select-all skips unlisted rows and family members', async () => {
+		// The film's other version (#133) and its copies are family members; #0 and #222 are unlisted.
+		const tracks = johnWickTracks().map((t) => ({ ...t, excluded: true }));
+		show('feature', tracks);
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Rip every title in Feature' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
+		expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: 'trk_1', excluded: false }] });
+	});
+
+	it('shows a failed select-all and does not refresh', async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		const onrefresh = show('extras');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Rip every title in Extras' }));
+		expect(await screen.findByText(/boom/)).toBeInTheDocument();
+		expect(onrefresh).not.toHaveBeenCalled();
+	});
+
+	it('Not content has no select-all', async () => {
+		show('not-content');
+		await openNotContent();
+		expect(screen.queryByRole('checkbox', { name: /Rip every title/ })).toBeNull();
+		expect(screen.getByRole('columnheader', { name: 'Rip' })).toBeInTheDocument();
+	});
+
+	it('gives a guest the plain Rip header and no boxes', () => {
+		show('extras', johnWickTracks(), false);
+		expect(screen.queryByRole('checkbox')).toBeNull();
+		expect(screen.getByRole('columnheader', { name: 'Rip' })).toBeInTheDocument();
+	});
+
+	it('the row box ticks one title', async () => {
+		const onrefresh = show('extras');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 132' }));
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_john_wick', 'trk_132', { excluded: true }));
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('families start closed and open on click', async () => {
+		show('feature');
+		for (const kind of ['versions', 'skipped']) {
+			expect(toggleOf(kind)).toHaveAttribute('aria-expanded', 'false');
+			expect(within(familyOf(kind)).queryByRole('table')).toBeNull();
+		}
+		await fireEvent.click(toggleOf('skipped'));
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		expect(within(familyOf('skipped')).getByRole('table')).toBeInTheDocument();
+		await fireEvent.click(toggleOf('versions'));
+		expect(within(familyOf('versions')).getAllByRole('radio').length).toBeGreaterThan(0);
+		await fireEvent.click(toggleOf('skipped'));
+		expect(within(familyOf('skipped')).queryByRole('table')).toBeNull();
+	});
+
+	it('Choose another opens the skipped family', async () => {
+		show('feature');
+		await fireEvent.click(screen.getByRole('link', { name: 'Choose another' }));
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+	});
+
+	it('the decoy list shows 5 then all', async () => {
+		show('feature');
+		await fireEvent.click(toggleOf('skipped'));
+		const list = within(familyOf('skipped'));
+		const headers = list.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Playlist', 'Length', '']);
+		expect(list.getAllByRole('row').slice(1)).toHaveLength(5);
+		expect(list.getByText('Showing 5 of 300')).toBeInTheDocument();
+		await fireEvent.click(list.getByRole('button', { name: 'Show all 300' }));
+		expect(list.getAllByRole('row').slice(1)).toHaveLength(300);
+		expect(list.queryByRole('button', { name: /Show all/ })).toBeNull();
+	});
+
+	it('Use as the film sends make_kept for that track and refreshes', async () => {
+		const tracks = johnWickTracks();
+		const onrefresh = show('feature', tracks);
+		await fireEvent.click(toggleOf('skipped'));
+		const row = within(familyOf('skipped'))
+			.getAllByRole('row')
+			.slice(1)
+			.find((r) => within(r).queryByRole('button'))!;
+		const index = Number(within(row).getAllByRole('cell')[0].textContent);
+		const picked = tracks.find((t) => t.index === index)!;
+		await fireEvent.click(within(row).getByRole('button', { name: 'Use as the film' }));
+		await waitFor(() =>
+			expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: picked.id, make_kept: true }] })
+		);
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it("Use as the film shows the server's refusal and does not refresh", async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('Pick one kept title per group.'));
+		const onrefresh = show('feature');
+		await fireEvent.click(toggleOf('skipped'));
+		await fireEvent.click(within(familyOf('skipped')).getAllByRole('button', { name: 'Use as the film' })[0]);
+		expect(await within(familyOf('skipped')).findByText('Pick one kept title per group.')).toHaveClass('field-error');
+		expect(onrefresh).not.toHaveBeenCalled();
+	});
+
+	it('a guest sees the decoy list without Use as the film', async () => {
+		show('feature', johnWickTracks(), false);
+		await fireEvent.click(toggleOf('skipped'));
+		expect(within(familyOf('skipped')).queryByRole('button', { name: 'Use as the film' })).toBeNull();
+	});
+
+	it('a copies family opens to one sentence', async () => {
+		show('extras');
+		await fireEvent.click(toggleOf('copies'));
+		expect(familyOf('copies')).toHaveTextContent('#214 plays the same clips in the same order as #132.');
+		expect(within(familyOf('copies')).queryByRole('table')).toBeNull();
+	});
+
+	it('not content opens from its heading', async () => {
+		show('not-content');
+		const toggle = screen.getByRole('button', { name: /Not content/ });
+		expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.queryByRole('table')).toBeNull();
+		expect(screen.getByText('0 of 2 titles rip')).toBeInTheDocument();
+		await fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Title', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+		expect(bodyRows()).toHaveLength(2);
+	});
+
+	it('the row boxes wait while a select-all is saving', async () => {
+		let settle: (v: never) => void = () => {};
+		vi.mocked(patchJob).mockImplementationOnce(() => new Promise((r) => (settle = r)));
+		show('extras');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Rip every title in Extras' }));
+		expect(screen.getByRole('checkbox', { name: 'Include track 132' })).toBeDisabled();
+		settle({} as never);
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Include track 132' })).not.toBeDisabled());
+	});
+
+	describe('changed by you', () => {
+		const edited = (index: number, provenance: Record<string, string>) =>
+			johnWickTracks().map((t) => (t.index === index ? { ...t, identity_provenance: provenance } : t));
+		const reset = () => screen.queryByRole('button', { name: "Reset to the session's rule" });
+
+		it('marks a hand-edited title and resets the group with its manual fields', async () => {
+			const tracks = edited(132, { excluded: 'manual', role: 'manual', title: 'manual' });
+			const onrefresh = show('extras', tracks);
+			const badge = within(rowOf(132)).getByText('Changed by you');
+			expect(badge).toHaveClass('badge', 'badge-sm', 'badge-warning');
+			expect(
+				within(screen.getByRole('heading')).getByRole('button', { name: "Reset to the session's rule" })
+			).toHaveClass('btn-link');
+			await fireEvent.click(reset()!);
+			const id = tracks.find((t) => t.index === 132)!.id;
+			await waitFor(() =>
+				expect(patchJob).toHaveBeenCalledWith('job_john_wick', {
+					tracks: [{ track_id: id, revert_fields: ['excluded', 'role'] }]
+				})
+			);
+			await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+		});
+
+		it('has no mark or reset for the kept-title pick or a source-set field', () => {
+			show('extras', edited(132, { title_class: 'manual', excluded: 'tmdb' }));
+			expect(screen.queryByText('Changed by you')).toBeNull();
+			expect(reset()).toBeNull();
+		});
+
+		it('resets only the group the edit is in', () => {
+			show('feature', edited(132, { excluded: 'manual' }));
+			expect(reset()).toBeNull();
+		});
+
+		it('shows a failed reset and does not refresh', async () => {
+			vi.mocked(patchJob).mockRejectedValueOnce(new Error('Not allowed now.'));
+			const onrefresh = show('extras', edited(132, { excluded: 'manual' }));
+			await fireEvent.click(reset()!);
+			expect(await screen.findByText('Failed to reset the titles: Not allowed now.')).toHaveClass('field-error');
+			expect(onrefresh).not.toHaveBeenCalled();
+		});
+
+		it("marks a family's heading when the only edit is on one of its titles", () => {
+			show('feature', edited(133, { excluded: 'manual' }));
+			expect(reset()).not.toBeNull();
+			const badge = within(familyOf('versions')).getByTestId('family-changed');
+			expect(badge).toHaveTextContent('Changed by you');
+			expect(badge).toHaveClass('badge', 'badge-sm', 'badge-warning');
+			expect(within(familyOf('skipped')).queryByText('Changed by you')).toBeNull();
+			expect(screen.queryByTestId('track-changed')).toBeNull();
+		});
+
+		it('gives a guest the mark without the reset', () => {
+			show('extras', edited(132, { excluded: 'manual' }), false);
+			expect(screen.getByText('Changed by you')).toBeInTheDocument();
+			expect(reset()).toBeNull();
+		});
+	});
+
+	it('an extras family offers Keep this one instead of Use as the film', async () => {
+		const tracks = [
+			createTrack({ id: 'trk_10', index: 10, source_ref: '10', kind: 'video_title', category: 'extra' }),
+			createTrack({
+				id: 'trk_11',
+				index: 11,
+				source_ref: '11',
+				kind: 'video_title',
+				category: 'extra',
+				title_class: 'decoy',
+				title_class_ref: '10',
+				excluded: true
+			})
+		];
+		show('extras', tracks);
+		await fireEvent.click(toggleOf('skipped'));
+		const family = within(familyOf('skipped'));
+		await fireEvent.click(family.getByRole('button', { name: 'Keep this one' }));
+		expect(family.queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		await waitFor(() =>
+			expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: 'trk_11', make_kept: true }] })
+		);
+	});
+});

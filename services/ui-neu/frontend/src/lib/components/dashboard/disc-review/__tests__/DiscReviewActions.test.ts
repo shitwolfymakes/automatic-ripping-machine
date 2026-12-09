@@ -39,6 +39,7 @@ interface Options {
 	job?: JobView;
 	isVideo?: boolean;
 	isMusic?: boolean;
+	hasTitles?: boolean;
 	isPostRip?: boolean;
 	canStart?: boolean;
 	startBlocked?: string | null;
@@ -83,6 +84,7 @@ function setup(options: Options = {}) {
 		actions,
 		isVideo: options.isVideo ?? false,
 		isMusic: options.isMusic ?? false,
+		hasTitles: options.hasTitles ?? options.isVideo ?? options.isMusic ?? false,
 		isPostRip: options.isPostRip ?? false,
 		canStart: options.canStart ?? false,
 		startBlocked: options.startBlocked ?? null,
@@ -144,6 +146,29 @@ describe('DiscReviewActions: Search', () => {
 	it('shows no Search for a data disc', () => {
 		setup();
 		expect(maybeBtn('Search')).toBeNull();
+	});
+});
+
+describe('DiscReviewActions: Titles', () => {
+	it('toggles the titles section for a video disc, after Search', async () => {
+		const { sections } = setup({ isVideo: true });
+		const labels = screen.getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(labels.indexOf('Titles')).toBe(labels.indexOf('Search') + 1);
+		expect(btn('Titles')).toHaveAttribute('aria-pressed', 'false');
+		await fireEvent.click(btn('Titles'));
+		expect(sections.isOpen('titles')).toBe(true);
+		await waitFor(() => expect(btn('Titles')).toHaveAttribute('aria-pressed', 'true'));
+	});
+
+	it('shows Titles for a music disc, and for a data disc only when it has titles', () => {
+		setup({ isMusic: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup({ hasTitles: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup();
+		expect(maybeBtn('Titles')).toBeNull();
 	});
 });
 

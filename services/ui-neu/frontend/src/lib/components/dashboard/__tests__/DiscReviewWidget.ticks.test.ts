@@ -41,20 +41,18 @@ function video(i: number, excluded: boolean) {
 describe('DiscReviewWidget tick counts', () => {
 	afterEach(() => cleanup());
 
-	it('updates the Rip row and the totals line right after a title is unticked', async () => {
+	it('updates the Rip row and the titles summary right after a title is unticked', async () => {
 		server.tracks = [video(0, false), video(1, false), video(2, true), video(3, true)];
 		renderComponent(DiscReviewWidget, {
 			props: { job: createJob({ status: 'awaiting_review', rip_method: 'mkv_all' }), paused: false }
 		});
-		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent(/Rips all 4 titles.*2 transcode/));
-		await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
-		await waitFor(() =>
-			expect(screen.getByTestId('rip-plan-line')).toHaveTextContent(/Rips all 4 titles.*2 transcode/)
-		);
+		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 1.9 GB'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
+		await waitFor(() => expect(screen.getByTestId('title-summary')).toHaveTextContent('2 to rip, about 1.9 GB'));
 
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 1' }));
 
-		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent(/Rips all 4 titles.*1 transcode/));
-		expect(screen.getByTestId('rip-plan-line')).toHaveTextContent(/Rips all 4 titles.*1 transcode/);
+		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent('1 of 4, about 953.7 MB'));
+		expect(screen.getByTestId('title-summary')).toHaveTextContent('1 to rip, about 953.7 MB');
 	});
 });

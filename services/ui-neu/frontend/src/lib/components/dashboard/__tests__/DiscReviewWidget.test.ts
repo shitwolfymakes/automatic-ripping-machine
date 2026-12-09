@@ -78,9 +78,9 @@ describe('DiscReviewWidget', () => {
 	describe('tracks', () => {
 		it('renders the v3 tracks table from data.tracks', async () => {
 			renderWidget();
-			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			// The tracks table lives in the Titles panel — open it first.
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => {
 				expect(screen.getByText('Main')).toBeInTheDocument();
 				expect(screen.getByText('t00.mkv')).toBeInTheDocument();
@@ -149,6 +149,74 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => {
 				expect(screen.getByLabelText('Title')).toBeInTheDocument();
 			});
+		});
+	});
+
+	describe('titles panel', () => {
+		it('opens Titles by default at review for a movie', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'true');
+			expect(await screen.findByText('Main')).toBeInTheDocument();
+		});
+
+		it('does not open Titles by default for a movie that is not awaiting review', async () => {
+			renderWidget({ status: 'identified', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('opens Titles when a disc that was scanning reaches review as a movie', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() =>
+				expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'true')
+			);
+		});
+
+		it('keeps Info when the operator opened it before the disc reached review', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toHaveAttribute('aria-pressed', 'true'));
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('does not reopen Titles after the operator closes it', async () => {
+			const { rerender } = renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie', title: 'Other' }),
+				paused: false,
+				drive: null
+			});
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('Info no longer shows the tracks table', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByLabelText('Title')).toBeInTheDocument());
+			expect(screen.queryByText('Main')).not.toBeInTheDocument();
+			expect(screen.queryByText('t00.mkv')).not.toBeInTheDocument();
+		});
+
+		it('a TV job shows the plain tracks table in Titles', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'tv' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+			await fireEvent.click(btn);
+			expect(await screen.findByText('Main')).toBeInTheDocument();
 		});
 	});
 

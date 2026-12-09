@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { MetadataCandidate, ScanTitle, TrackView } from '$lib/types/api.gen';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import { createJob } from '../../../__fixtures__/job';
@@ -189,18 +189,17 @@ describe('ReviewTracksTable episode cell', () => {
 		expect(screen.queryByTestId('track-episode-name')).toBeNull();
 	});
 
-	it('disables the input and marks the row on an excluded track', () => {
+	it('disables the input on an excluded track, without fading the row', () => {
 		renderTable({ tracks: [track({ role: 'episode', excluded: true })] });
 		const input = screen.getByPlaceholderText('--');
 		expect(input).toBeDisabled();
-		expect(input.closest('tr')).toHaveAttribute('data-disabled', 'true');
+		expect(input.closest('tr')).not.toHaveAttribute('data-disabled');
 	});
 
-	it('leaves the input enabled and the row unmarked on an included track', () => {
+	it('leaves the input enabled on an included track', () => {
 		renderTable({ tracks: [track({ role: 'episode' })] });
 		const input = screen.getByPlaceholderText('--');
 		expect(input).toBeEnabled();
-		expect(input.closest('tr')).toHaveAttribute('data-disabled', 'false');
 	});
 });
 
@@ -429,13 +428,14 @@ describe('ReviewTracksTable title classes', () => {
 					source_ref: '1',
 					source_file: '00294.m2ts',
 					title_class: 'duplicate',
-					title_class_ref: '0'
+					title_class_ref: '9'
 				})
 			]
 		});
+		// A copy whose title is not listed stands as a row of its own.
 		expect(screen.getByText('00800.mpls')).toBeInTheDocument();
 		expect(screen.getByText(/00294\.m2ts/)).toBeInTheDocument();
-		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of #0 (stream file)');
+		expect(screen.getByTestId('track-class-label')).toHaveTextContent('Copy of title 9 (stream file)');
 	});
 
 	it('styles an edition label as info and a copy as plain', () => {
@@ -443,7 +443,7 @@ describe('ReviewTracksTable title classes', () => {
 			tracks: [
 				main,
 				track({ id: 'e', index: 1, source_ref: '1', title_class: 'edition', duration_seconds: 60 }),
-				track({ id: 'c', index: 2, source_ref: '2', title_class: 'duplicate', title_class_ref: '0' })
+				track({ id: 'c', index: 2, source_ref: '2', title_class: 'duplicate', title_class_ref: '9' })
 			]
 		});
 		const [edition, copy] = screen.getAllByTestId('track-class-label');
@@ -451,29 +451,64 @@ describe('ReviewTracksTable title classes', () => {
 		expect(copy).not.toHaveClass('chip-info');
 	});
 
-	it('lists two decoys as ordinary rows', () => {
-		renderTable({ tracks: [main, decoy(1), decoy(2)] });
-		expect(screen.queryByRole('button', { name: /decoy playlists/ })).toBeNull();
-		expect(screen.getAllByTestId('track-class-label')).toHaveLength(2);
-	});
+	describe('an episode with decoys and a copy', () => {
+		const episode = track({
+			id: 'ep',
+			index: 0,
+			source_ref: '0',
+			playlist_name: '00800.mpls',
+			title_class: 'primary',
+			role: 'episode',
+			category: 'episode'
+		});
+		const copy = track({
+			id: 'cp',
+			index: 4,
+			source_ref: '4',
+			title_class: 'duplicate',
+			title_class_ref: '0',
+			excluded: true
+		});
+		const tracks = [episode, decoy(1), decoy(2), decoy(3), copy];
 
-	it('collapses three decoys behind a disclosure and expands them with their checkboxes', async () => {
-		renderTable({ tracks: [main, decoy(1), decoy(2), decoy(3)] });
-		const toggle = screen.getByRole('button', { name: '3 decoy playlists of #0 (unticked)' });
-		expect(toggle).toHaveAttribute('aria-expanded', 'false');
-		expect(screen.queryByTestId('track-class-label')).toBeNull();
-		await fireEvent.click(toggle);
-		expect(toggle).toHaveAttribute('aria-expanded', 'true');
-		expect(screen.getAllByTestId('track-class-label')).toHaveLength(3);
-		expect(screen.getByLabelText('Include track 2')).not.toBeChecked();
-		await fireEvent.click(screen.getByLabelText('Include track 2'));
-		expect(mockUpdate).toHaveBeenCalledWith('job_1', 'd2', { excluded: false });
-		await fireEvent.click(toggle);
-		expect(screen.queryByTestId('track-class-label')).toBeNull();
-	});
+		it('shows the episode as the one row and its decoys and copy as family lines, not rows', () => {
+			renderTable({ tracks });
+			expect(screen.getByRole('heading', { name: 'Tracks (1)' })).toBeInTheDocument();
+			expect(screen.getAllByRole('checkbox', { name: /Include track/ })).toHaveLength(1);
+			expect(screen.queryByTestId('track-class-label')).toBeNull();
+			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
+			// An episode sits in the extras group, where a copy is a family of its own.
+			expect(lines).toEqual([expect.stringContaining('3 decoy playlists'), expect.stringContaining('1 copy of #0')]);
+		});
 
-	it('says how many decoys are ticked', () => {
-		renderTable({ tracks: [main, decoy(1, { excluded: false }), decoy(2), decoy(3)] });
-		expect(screen.getByRole('button', { name: '3 decoy playlists of #0 (1 ticked)' })).toBeInTheDocument();
+		it('offers Keep this one in the family of an episode, which is not the film', async () => {
+			renderTable({ tracks });
+			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'skipped')!;
+			await fireEvent.click(within(family).getAllByRole('button')[0]);
+			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(3);
+			expect(within(family).queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		});
+
+		it('offers Use as the film in the family of a main title', async () => {
+			renderTable({ tracks: [{ ...episode, role: 'main', category: 'main' }, decoy(1)] });
+			const family = screen.getByTestId('title-family');
+			await fireEvent.click(within(family).getAllByRole('button')[0]);
+			expect(within(family).getByRole('button', { name: 'Use as the film' })).toBeInTheDocument();
+		});
+
+		it('keeps the episode number input working', async () => {
+			renderTable({ tracks });
+			await fireEvent.change(screen.getByPlaceholderText('--'), { target: { value: '3' } });
+			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'ep', { episode_number: 3 });
+		});
+
+		it('puts not content in a group of its own, out of the episode table', async () => {
+			const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
+			renderTable({ tracks: [...tracks, loop] });
+			expect(screen.getByRole('heading', { name: 'Tracks (1)' })).toBeInTheDocument();
+			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
+			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent('Loop');
+			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent("Can't rip");
+		});
 	});
 });

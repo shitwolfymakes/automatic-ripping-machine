@@ -3,7 +3,6 @@
 // point at it are one set; the card shows the set as one choice. Pure: components render these.
 import type { TrackEditRequest, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec } from '$lib/utils/format';
-import type { DecoyGroup } from './title-class';
 import type { ReviewRow } from './review-rows';
 
 /** A title ref `00334.mpls` or `00334.mpls:2` (angle 2) split in two; null for a ref that is neither. */
@@ -27,16 +26,9 @@ export interface VersionMember {
 }
 
 export interface VersionSet {
-	versionSet: true;
 	pickRef: string;
-	/** What a decoy group looks for to sit after this set. */
-	sourceRef: string;
 	/** The pick first, then the alternates in row order. */
 	members: VersionMember[];
-}
-
-export function isVersionSet<T extends object>(item: T | VersionSet): item is VersionSet {
-	return 'versionSet' in item;
 }
 
 const ALTERNATE_KINDS: Record<string, VersionKind> = {
@@ -50,41 +42,18 @@ function memberOf(row: ReviewRow, kind: VersionKind): VersionMember {
 	return { row, kind, view: row.stereo3d ? '3d' : '2d', angle: row.angle };
 }
 
-function alternatesOf(rows: readonly ReviewRow[]): Map<string, ReviewRow[]> {
-	const byPick = new Map<string, ReviewRow[]>();
-	for (const row of rows) {
-		if (!row.titleClass || !(row.titleClass in ALTERNATE_KINDS) || !row.classRef) continue;
-		byPick.set(row.classRef, [...(byPick.get(row.classRef) ?? []), row]);
-	}
-	return byPick;
+/** Whether a class names a version of another title (an angle, a shorter cut, an extra intro, a 2D/3D twin). */
+export function isAlternateClass(titleClass: string | null | undefined): boolean {
+	return !!titleClass && titleClass in ALTERNATE_KINDS;
 }
 
-/**
- * Folds each pick and the alternates that point at it into one set, placed where the pick stood. An
- * alternate whose pick is not among the rows stays an ordinary row; decoy groups pass through.
- */
-export function groupVersions(
-	items: readonly (ReviewRow | DecoyGroup<ReviewRow>)[]
-): (ReviewRow | DecoyGroup<ReviewRow> | VersionSet)[] {
-	const rows = items.filter((i): i is ReviewRow => !('decoyGroup' in i));
-	const picks = new Map(rows.map((r) => [r.sourceRef, r]));
-	const alternates = alternatesOf(rows);
-	const folded = new Set<ReviewRow>();
-	const sets = new Map<string, VersionSet>();
-	for (const [ref, members] of alternates) {
-		const pick = picks.get(ref);
-		if (!pick) continue;
-		members.forEach((m) => folded.add(m));
-		const found = members.map((m) => memberOf(m, ALTERNATE_KINDS[m.titleClass as string]));
-		sets.set(ref, { versionSet: true, pickRef: ref, sourceRef: ref, members: [memberOf(pick, 'pick'), ...found] });
-	}
-	const out: (ReviewRow | DecoyGroup<ReviewRow> | VersionSet)[] = [];
-	for (const item of items) {
-		if ('decoyGroup' in item) out.push(item);
-		else if (sets.has(item.sourceRef)) out.push(sets.get(item.sourceRef) as VersionSet);
-		else if (!folded.has(item)) out.push(item);
-	}
-	return out;
+/** One set from a pick and the alternates that point at it, the alternates in the order given. */
+export function buildVersionSet(pick: ReviewRow, alternates: readonly ReviewRow[]): VersionSet {
+	const found = alternates.map((m) => memberOf(m, ALTERNATE_KINDS[m.titleClass as string]));
+	return {
+		pickRef: pick.sourceRef,
+		members: [memberOf(pick, 'pick'), ...found]
+	};
 }
 
 /** Whether the disc holds a film more than once: an alternate title points at a title that is listed. */
@@ -198,14 +167,6 @@ export function tickedMembers(set: VersionSet): VersionMember[] {
 	return set.members.filter((m) => !m.row.excluded);
 }
 
-/** The disclosure row's text: how many versions, and which ones are kept. */
-export function versionSummary(set: VersionSet): string {
-	const head = `${set.members.length} versions of the film`;
-	const kept = tickedMembers(set);
-	if (kept.length === 0) return `${head}: none kept`;
-	return `${head}: keeping ${kept.map((m) => `#${m.row.index}`).join(', ')}`;
-}
-
 function listed(parts: string[]): string {
 	if (parts.length < 2) return parts.join('');
 	return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`;
@@ -229,23 +190,30 @@ export function allVersionsLine(set: VersionSet): string {
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }
 
-/** The size of every member together; ~ when any is a scan estimate, - when none is known. */
-export function allVersionsSize(
+/** The pick that keeps every member: "Keep both" for a pair, "Keep all N" for more. */
+export function keepAllLabel(set: VersionSet): string {
+	return set.members.length === 2 ? 'Keep both' : `Keep all ${set.members.length}`;
+}
+
+/**
+ * The Keep row's sentence: the pick, the size of every member together (scan estimates included; left
+ * out when none is known), and what keeping several means for the files.
+ */
+export function keepAllLine(
 	set: VersionSet,
 	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
 ): string {
 	let total = 0;
 	let known = false;
-	let estimated = false;
 	for (const member of set.members) {
 		const track = tracks.find((t) => t.id === member.row.trackId);
 		const bytes = track?.size_bytes ?? track?.expected_size_bytes;
 		if (bytes == null) continue;
 		known = true;
-		estimated ||= track?.size_bytes == null;
 		total += bytes;
 	}
-	return known ? `${estimated ? '~' : ''}${formatBytes(total)}` : '-';
+	const size = known ? `, about ${formatBytes(total)}` : '';
+	return `${keepAllLabel(set)}${size}. Each then gets an edition name for its file.`;
 }
 
 /**

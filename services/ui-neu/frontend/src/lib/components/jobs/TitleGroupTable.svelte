@@ -1,0 +1,371 @@
+<script lang="ts">
+	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
+	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading.
+	import type { JobView, TrackView } from '$lib/types/api.gen';
+	import { patchJob, updateTrack } from '$lib/api/jobs';
+	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
+	import { formatTrackDuration } from '$lib/utils/format';
+	import { trackSizeLabel } from '$lib/jobs/track-fields';
+	import { categoryText, factChips, trackToRow } from '$lib/jobs/review-rows';
+	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import {
+		NOT_LISTED_LABEL,
+		keptReasonText,
+		manualEdits,
+		notContentText,
+		playlistOf,
+		refIndexOf,
+		titleClassLabel
+	} from '$lib/jobs/title-class';
+	import { familyAnchor, type GroupKey, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
+	import TitleFamilyLine from './TitleFamilyLine.svelte';
+	import TrackCategorySelect from './TrackCategorySelect.svelte';
+	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+
+	interface Props {
+		group: TitleGroup;
+		job: JobView;
+		/** Every title of the job: a class label names the row a title points at. */
+		tracks: TrackView[];
+		/** An admin may tick titles and pick categories; anyone else reads them. */
+		canEdit: boolean;
+		isTv: boolean;
+		onrefresh?: () => void;
+	}
+	let { group, job, tracks, canEdit, isTv, onrefresh }: Props = $props();
+
+	const GROUP_NAME: Record<GroupKey, string> = {
+		feature: 'Feature',
+		extras: 'Extras',
+		'not-content': 'Not content'
+	};
+
+	let name = $derived(GROUP_NAME[group.key]);
+	let refIndex = $derived(refIndexOf(tracks));
+	let notContent = $derived(group.key === 'not-content');
+
+	let error = $state<string | null>(null);
+	let busy = $state(false);
+	let openSearchIds = $state<Set<string>>(new Set());
+	/** Which family fold-outs are open, by their anchor. */
+	let openFamilies = $state<Record<string, boolean>>({});
+	let notContentOpen = $state(false);
+	let showTable = $derived(!notContent || notContentOpen);
+
+	function canRip(track: TrackView): boolean {
+		return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
+	}
+
+	// The select-all covers the kept rows that can rip; family members have their own choices.
+	let tickable = $derived(group.kept.filter(canRip));
+	let tickedCount = $derived(tickable.filter((t) => !t.excluded).length);
+	let allTicked = $derived(tickable.length > 0 && tickedCount === tickable.length);
+	let someTicked = $derived(tickedCount > 0 && !allTicked);
+	let showSelectAll = $derived(canEdit && !notContent && tickable.length > 0);
+
+	// Hand-set ticks and categories anywhere in the group, family members included: the reset undoes them all.
+	let edited = $derived(
+		[...group.kept, ...group.families.flatMap((f) => f.members)]
+			.map((t) => ({ track_id: t.id, revert_fields: manualEdits(t) }))
+			.filter((e) => e.revert_fields.length > 0)
+	);
+
+	async function resetToRule() {
+		busy = true;
+		error = null;
+		try {
+			await patchJob(job.id, { tracks: edited });
+			onrefresh?.();
+		} catch (e) {
+			error = `Failed to reset the titles: ${toErrorMessage(e, 'Unknown error')}`;
+		} finally {
+			busy = false;
+		}
+	}
+
+	function skippedOf(track: TrackView): TitleFamily | undefined {
+		return group.families.find((f) => f.kind === 'skipped' && f.parent.id === track.id);
+	}
+
+	function keptReason(track: TrackView): string | null {
+		const decoys = skippedOf(track)?.members.filter((t) => t.title_class === 'decoy').length ?? 0;
+		return keptReasonText(track, 1 + decoys);
+	}
+
+	/** The title's name: its own title, the playlist's name, else the job's title, with the year after a title. */
+	function nameOf(track: TrackView): string {
+		if (notContent) return notContentText(track, refIndex).title;
+		if (track.title) return track.year ? `${track.title} (${track.year})` : track.title;
+		if (track.playlist_name) return track.playlist_name;
+		const title = job.title || 'Untitled';
+		return job.year ? `${title} (${job.year})` : title;
+	}
+
+	async function setExcluded(track: TrackView, excluded: boolean) {
+		error = null;
+		try {
+			await updateTrack(job.id, track.id, { excluded });
+			onrefresh?.();
+		} catch (e) {
+			error = `Failed to update track: ${toErrorMessage(e, 'Unknown error')}`;
+		}
+	}
+
+	async function selectAll(input: HTMLInputElement) {
+		const excluded = allTicked;
+		const edits = tickable.filter((t) => (t.excluded ?? false) !== excluded).map((t) => ({ track_id: t.id, excluded }));
+		busy = true;
+		error = null;
+		try {
+			await patchJob(job.id, { tracks: edits });
+			onrefresh?.();
+		} catch (e) {
+			error = `Failed to update the titles: ${toErrorMessage(e, 'Unknown error')}`;
+			input.checked = allTicked;
+			input.indeterminate = someTicked;
+		} finally {
+			busy = false;
+		}
+	}
+
+	function toggleSearch(trackId: string) {
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- copy-on-write; reassigning the $state variable triggers updates
+		const next = new Set(openSearchIds);
+		if (next.has(trackId)) next.delete(trackId);
+		else next.add(trackId);
+		openSearchIds = next;
+	}
+
+	function handleTitleApply(trackId: string) {
+		openSearchIds = new Set([...openSearchIds].filter((id) => id !== trackId));
+		onrefresh?.();
+	}
+</script>
+
+{#snippet row(track: TrackView)}
+	{@const ticked = !track.excluded}
+	{@const label = titleClassLabel(track, refIndex)}
+	{@const facts = factChips(trackToRow(track, refIndex)).filter((c) => c.testid !== 'track-unrippable')}
+	{@const reason = notContent ? notContentText(track, refIndex).detail : keptReason(track)}
+	{@const skipped = notContent ? undefined : skippedOf(track)}
+	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
+	{@const edits = manualEdits(track)}
+	<tr class="table-row">
+		<td class="table-cell mono">{track.index}</td>
+		<td class="table-cell">
+			<div class="flex items-center gap-1.5">
+				<span class="review-tracks-table-title">{nameOf(track)}</span>
+				{#if !notContent}
+					<button
+						type="button"
+						onclick={() => toggleSearch(track.id)}
+						class="btn btn-icon review-tracks-table-search-btn"
+						aria-pressed={openSearchIds.has(track.id)}
+						title={openSearchIds.has(track.id) ? 'Close search' : 'Search title'}
+					>
+						<svg class="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="2">
+							<circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+						</svg>
+					</button>
+				{/if}
+			</div>
+			{#if reason}
+				<div class="review-tracks-table-muted" data-testid="track-reason">
+					{reason}
+					{#if skipped}
+						<a
+							class="btn-link"
+							href="#{familyAnchor(skipped)}"
+							onclick={() => (openFamilies[familyAnchor(skipped)] = true)}>Choose another</a
+						>
+					{/if}
+				</div>
+			{/if}
+			{#if label || facts.length > 0 || track.version_name || edits.length > 0}
+				<div class="flex flex-wrap items-center gap-1 mt-0.5">
+					{#if track.version_name}
+						<span class="badge badge-sm" data-testid="track-feature-label">{track.version_name}</span>
+					{/if}
+					{#if edits.length > 0}
+						<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
+					{/if}
+					{#if label}
+						<span class="badge badge-sm {label.tone === 'info' ? 'badge-info' : ''}" data-testid="track-class-label"
+							>{label.text}</span
+						>
+					{/if}
+					{#each facts as chip (chip.testid)}
+						<span class="badge badge-sm badge-info" data-testid={chip.testid}>{chip.text}</span>
+					{/each}
+				</div>
+			{/if}
+		</td>
+		<td class="table-cell">
+			{#if ticked && !track.unrippable}
+				{#if canEdit}
+					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
+				{:else if category}
+					<span class="review-tracks-table-secondary">{category}</span>
+				{/if}
+			{/if}
+		</td>
+		<td class="table-cell review-tracks-table-secondary">
+			{formatTrackDuration(track.duration_seconds ?? track.expected_duration_seconds)}
+		</td>
+		<td class="table-cell mono review-tracks-table-secondary">{trackSizeLabel(track)}</td>
+		<td class="table-cell">
+			{#if track.unrippable}
+				<span class="review-tracks-table-muted">Can't rip</span>
+			{:else if canEdit}
+				{@const meaning = tickMeaning(track, job)}
+				<input
+					type="checkbox"
+					aria-label="Include track {track.index}"
+					checked={ticked}
+					onchange={(e) => setExcluded(track, !e.currentTarget.checked)}
+					title={tickTitle(meaning)}
+					disabled={busy || meaning === 'not-ripped'}
+				/>
+			{:else}
+				<span class="review-tracks-table-faint">{ticked ? 'Included' : 'Excluded'}</span>
+			{/if}
+		</td>
+		<td class="table-cell mono">
+			<div class="review-tracks-table-secondary">{playlistOf(track)}</div>
+			{#if track.unrippable}
+				<div class="review-tracks-table-muted">{NOT_LISTED_LABEL}</div>
+			{/if}
+		</td>
+	</tr>
+	{#if openSearchIds.has(track.id)}
+		<tr>
+			<td colspan="7" class="px-3 py-2">
+				<TrackTitleSearch
+					jobId={job.id}
+					{track}
+					mediaType={job.media_type}
+					onapply={() => handleTitleApply(track.id)}
+					onclear={() => onrefresh?.()}
+					onclose={() => toggleSearch(track.id)}
+				/>
+			</td>
+		</tr>
+	{/if}
+{/snippet}
+
+<section data-testid="title-group-{group.key}">
+	<h4 class="mb-2 review-tracks-table-heading">
+		{#if notContent}
+			<button
+				type="button"
+				class="btn btn-ghost btn-sm"
+				aria-expanded={notContentOpen}
+				onclick={() => (notContentOpen = !notContentOpen)}
+			>
+				<Glyph name="chevron-right" class="chevron" />
+				{name}
+			</button>
+		{:else}
+			{name}
+		{/if}
+		<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
+		{#if canEdit && edited.length > 0}
+			<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
+				>Reset to the session's rule</button
+			>
+		{/if}
+	</h4>
+	{#if error}
+		<p class="field-error mb-2">{error}</p>
+	{/if}
+	{#if showTable}
+		<div class="overflow-x-auto review-tracks-table-scroll">
+			<table class="table review-tracks-table title-group-table">
+				<colgroup>
+					<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
+					<col class="title-group-col-num" />
+					<col class="title-group-col-title" />
+					<col class="title-group-col-category" />
+					<col class="title-group-col-length" />
+					<col class="title-group-col-size" />
+					<col class="title-group-col-rip" />
+					<col class="title-group-col-source" />
+				</colgroup>
+				<thead>
+					<tr>
+						<th class="table-header">#</th>
+						<th class="table-header">Title</th>
+						<th class="table-header">Category</th>
+						<th class="table-header">Length</th>
+						<th class="table-header">Size</th>
+						<th class="table-header">
+							{#if showSelectAll}
+								<span class="flex items-center gap-1.5">
+									<input
+										type="checkbox"
+										aria-label="Rip every title in {name}"
+										checked={allTicked}
+										indeterminate={someTicked}
+										disabled={busy}
+										onchange={(e) => selectAll(e.currentTarget)}
+									/>
+									Rip
+								</span>
+							{:else}
+								Rip
+							{/if}
+						</th>
+						<th class="table-header">Source</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each group.kept as track (track.id)}
+						{@render row(track)}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
+	{#each group.families as family (familyAnchor(family))}
+		<div class="mt-2">
+			<TitleFamilyLine
+				{family}
+				{job}
+				{tracks}
+				{canEdit}
+				{onrefresh}
+				inExtras={group.key === 'extras'}
+				bind:open={openFamilies[familyAnchor(family)]}
+			/>
+		</div>
+	{/each}
+</section>
+
+<style>
+	.title-group-table {
+		table-layout: fixed;
+		width: 100%;
+	}
+	.title-group-col-num {
+		width: 6%;
+	}
+	.title-group-col-title {
+		width: 30%;
+	}
+	.title-group-col-category {
+		width: 14%;
+	}
+	.title-group-col-length {
+		width: 11%;
+	}
+	.title-group-col-size {
+		width: 10%;
+	}
+	.title-group-col-rip {
+		width: 7%;
+	}
+	.title-group-col-source {
+		width: 22%;
+	}
+</style>
