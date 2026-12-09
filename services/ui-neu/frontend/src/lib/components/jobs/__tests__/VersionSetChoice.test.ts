@@ -248,7 +248,7 @@ describe('VersionSetChoice edition names', () => {
 		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
 	});
 
-	it('names the one kept version too, under the choice (D98)', async () => {
+	it('names the one kept version too, under the choice', async () => {
 		show(three());
 		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
 		expect(edits).toHaveLength(1);
