@@ -8,17 +8,28 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.auto_session import load_transcode_preset
 from arm_backend.config import settings
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
 from arm_backend.output_category import output_category
+from arm_backend.rip_preset_resolution import (
+    RipPresetUnavailable,
+    min_length_override_from_session,
+    rip_preset_id_from_session,
+    rip_preset_reason_from_session,
+)
+from arm_backend.session_routing import SessionDecision, auto_apply_held_back, decide_session, routing_media_type
+from arm_backend.track_selection import backup_needs_bluray
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
 from arm_backend.version_naming import version_names
 from arm_common import (
     DiscFingerprint,
     Job,
     JobStatus,
+    RipPreset,
+    Session,
     SessionApplication,
     SessionApplicationStatus,
     Track,
@@ -26,20 +37,27 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType
-from arm_common.models import TranscodeTask
+from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, TranscodeTool
+from arm_common.models import TranscodePreset, TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
+    AfterRipView,
+    AutomaticDecisionView,
+    DecisionWarning,
     DiscFingerprintView,
+    JobDecisionView,
     JobDetailView,
     JobView,
     ParkedApplicationView,
     ParkedDetail,
     PreviousRipView,
+    RipPresetDecisionView,
     RipProgressSummary,
+    SessionDecisionView,
     TrackStageView,
     TitlesReadView,
     TrackView,
+    TranscodePresetDecisionView,
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
@@ -354,6 +372,104 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         titles_read=_titles_read(job, tracks),
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
+        decision=await _job_decision_view(session, job),
+    )
+
+
+async def _load_session(db: AsyncSession, session_id: str | None) -> Session | None:
+    if session_id is None:
+        return None
+    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
+
+
+def _session_decision_view(sess: Session | None, decision: SessionDecision) -> SessionDecisionView | None:
+    if sess is None:
+        return None
+    return SessionDecisionView(
+        id=sess.id,
+        name=sess.name,
+        media_type=sess.media_type,
+        reason=decision.reason,
+        notes=list(decision.notes),
+        is_builtin=sess.is_builtin,
+    )
+
+
+async def _automatic_view(
+    db: AsyncSession, job: Job, decision: SessionDecision, sess: Session | None
+) -> AutomaticDecisionView:
+    """What routing gives with the pick ignored; the routed decision itself when the job has no pick."""
+    if job.pending_session_id:
+        decision = await decide_session(db, job, ignore_pick=True)
+        sess = await _load_session(db, decision.session_id)
+    return AutomaticDecisionView(
+        id=sess.id if sess else None,
+        name=sess.name if sess else None,
+        reason=decision.reason,
+        notes=list(decision.notes),
+    )
+
+
+async def _governing_rip_preset(db: AsyncSession, job: Job, sess: Session | None) -> RipPreset | None:
+    """The rip preset row that governs the job's rip, None when none resolves."""
+    try:
+        preset_id = rip_preset_id_from_session(sess, job.disc_type)
+    except RipPresetUnavailable:
+        return None
+    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+
+
+def _rip_preset_decision_view(preset: RipPreset | None, sess: Session | None) -> RipPresetDecisionView | None:
+    if preset is None:
+        return None
+    return RipPresetDecisionView(
+        id=preset.id,
+        name=preset.name,
+        reason=rip_preset_reason_from_session(sess),
+        track_selection=preset.track_selection,
+        output_mode=preset.output_mode,
+        min_length_seconds=min_length_override_from_session(sess),
+    )
+
+
+def _transcode_preset_decision_view(preset: TranscodePreset | None) -> TranscodePresetDecisionView | None:
+    if preset is None:
+        return None
+    return TranscodePresetDecisionView(
+        id=preset.id,
+        name=preset.name,
+        tool=preset.tool,
+        container=preset.container,
+        passthrough=preset.tool == TranscodeTool.NONE,
+    )
+
+
+def _decision_warnings(job: Job, sess: Session | None, rip_preset: RipPreset | None) -> list[DecisionWarning]:
+    warnings: list[DecisionWarning] = []
+    if sess is None:
+        warnings.append(DecisionWarning(code="no_session"))
+    if rip_preset is not None and backup_needs_bluray(rip_preset, job.disc_type):
+        warnings.append(DecisionWarning(code="needs_bluray"))
+    return warnings
+
+
+async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
+    """What routing decided for the job: session (and the Automatic alternative to a pick), the rip
+    preset and transcode preset it brings, whether rip-complete may queue it, and the warnings."""
+    decision = await decide_session(db, job)
+    sess = await _load_session(db, decision.session_id)
+    rip_preset = await _governing_rip_preset(db, job, sess)
+    transcode_preset = await load_transcode_preset(db, sess) if sess is not None else None
+    held_back = await auto_apply_held_back(db, job)
+    return JobDecisionView(
+        session=_session_decision_view(sess, decision),
+        automatic=await _automatic_view(db, job, decision, sess),
+        routing_media_type=routing_media_type(job),
+        disc_type=job.disc_type,
+        rip_preset=_rip_preset_decision_view(rip_preset, sess),
+        transcode_preset=_transcode_preset_decision_view(transcode_preset),
+        after_rip=AfterRipView(auto=held_back is None, held_back=held_back),
+        warnings=_decision_warnings(job, sess, rip_preset),
     )
 
 
