@@ -58,6 +58,10 @@ class MetadataResult:
     music: MusicMeta | None = None
     disc_number: int | None = None
     toc_candidates: list[TocCandidate] = field(default_factory=list)
+    # The length the provider states, in minutes: a film's run, or a show's episode length. None when it states none.
+    runtime_minutes: float | None = None
+    # The title in its original language when the provider sends one that differs from `title` (TMDb).
+    original_title: str | None = None
 
     @property
     def provider_id(self) -> str | None:

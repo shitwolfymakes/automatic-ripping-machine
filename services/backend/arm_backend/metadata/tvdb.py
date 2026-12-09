@@ -91,6 +91,7 @@ def series_to_result(entry: Any) -> MetadataResult | None:
         overview=first_str(entry.get("overview")),
         facts=tvdb_facts(entry),
         provider_ref=first_str(entry.get("id")),
+        runtime_minutes=facts.minutes(entry.get("averageRuntime")) or facts.minutes(entry.get("runtime")),
     )
 
 
