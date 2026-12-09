@@ -11,7 +11,6 @@ import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 import { summaryLine } from '$lib/jobs/title-class';
-import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -335,19 +334,8 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 			});
 		const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
 
-		it('warns that a whole-disc rip still writes the unticked titles, between the summary and the groups', () => {
+		it('leaves the whole-disc warning to the card facts, which show it with the panel closed', () => {
 			render('mkv_all');
-			const warning = screen.getByTestId('rip-warning');
-			expect(warning).toHaveClass('alert', 'alert-warning');
-			const expected = ripPlanWarning(ripPlanSummary(johnWickTracks(), { ...job, rip_method: 'mkv_all' })!)!;
-			expect(warning).toHaveTextContent(expected);
-			expect(warning).toHaveTextContent('All 309 titles still rip');
-			expect(before(screen.getByTestId('title-summary'), warning)).toBe(true);
-			expect(before(warning, screen.getByTestId('title-group-feature'))).toBe(true);
-		});
-
-		it('has no whole-disc warning when the rip reads only the ticked titles', () => {
-			render('per_title');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 

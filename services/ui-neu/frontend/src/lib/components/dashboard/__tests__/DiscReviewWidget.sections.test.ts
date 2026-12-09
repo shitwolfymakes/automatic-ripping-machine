@@ -210,6 +210,26 @@ describe('DiscReviewWidget sections', () => {
 		});
 	});
 
+	describe('whole-disc rip warning', () => {
+		const someUnticked = () => tvTracks(3, 3).map((t, i) => ({ ...t, excluded: i === 2 }));
+		const titlesPanel = () => document.querySelector('.review-tracks-table-wrap');
+
+		it('shows on a TV card with the Titles section closed', async () => {
+			renderCard({ ...TV_SOURCE_OK, rip_method: 'mkv_all' }, { tracks: someUnticked() });
+			const warning = await screen.findByTestId('rip-warning');
+			expect(warning).toHaveClass('alert', 'alert-warning');
+			expect(warning).toHaveTextContent('All 3 titles still rip');
+			expect(titlesPanel()).toBeNull();
+		});
+
+		it('shows once on a movie card, whose Titles section opens', async () => {
+			renderCard({ media_type: 'movie', rip_method: 'mkv_all' }, { tracks: someUnticked() });
+			await screen.findByTestId('rip-warning');
+			await waitFor(() => expect(titlesPanel()).not.toBeNull());
+			expect(screen.getAllByTestId('rip-warning')).toHaveLength(1);
+		});
+	});
+
 	describe('match row', () => {
 		const IMDB = { identity: { external_ids: { imdb: 'tt0071049' } } };
 

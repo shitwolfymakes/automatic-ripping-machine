@@ -7,7 +7,7 @@
 	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
-	import { ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
@@ -58,11 +58,6 @@
 			: rows
 	);
 	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
-	// A whole-disc read still writes the unticked titles; the warning says so before Start.
-	let planWarning = $derived.by(() => {
-		const plan = ripPlanSummary(tracks, job);
-		return plan ? ripPlanWarning(plan) : null;
-	});
 
 	let openSearchTrackIds = $state<Set<string>>(new Set());
 	let errorMessage = $state<string | null>(null);
@@ -230,9 +225,6 @@
 {/snippet}
 
 {#snippet banners()}
-	{#if planWarning}
-		<p class="alert alert-warning mb-2" data-testid="rip-warning">{planWarning}</p>
-	{/if}
 	{#if titlesPending && tracks.length > 0}
 		<p class="alert alert-info mb-2" data-testid="titles-pending">
 			Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it
