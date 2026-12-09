@@ -114,3 +114,15 @@ describe('readJobMetadata — video_type falls back to job.media_type', () => {
 		expect(readJobMetadata({}).video_type).toBeUndefined();
 	});
 });
+
+describe('readJobMetadata: versions_overridden', () => {
+	it('is set when the operator chose the versions on the card', () => {
+		expect(readJobMetadata({ flags: { versions_overridden: true } }).versions_overridden).toBe(true);
+	});
+
+	it('is absent when the flag is unset or not true', () => {
+		expect(readJobMetadata({ flags: { versions_overridden: false } })).toEqual({});
+		expect(readJobMetadata({ flags: { blocked_miss: true } })).toEqual({});
+		expect(readJobMetadata({})).toEqual({});
+	});
+});

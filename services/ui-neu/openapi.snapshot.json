@@ -10058,17 +10058,6 @@
             ],
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "anyOf": [
               {
@@ -10434,10 +10423,6 @@
             "type": "integer",
             "title": "Manual Wait Seconds"
           },
-          "tick_one_version": {
-            "type": "boolean",
-            "title": "Tick One Version"
-          },
           "on_previously_ripped": {
             "$ref": "#/components/schemas/PreviouslyRippedAction"
           },
@@ -10618,7 +10603,6 @@
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
-          "tick_one_version",
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
@@ -14762,6 +14746,11 @@
             "type": "boolean",
             "title": "Blocked Miss",
             "default": false
+          },
+          "versions_overridden": {
+            "type": "boolean",
+            "title": "Versions Overridden",
+            "default": false
           }
         },
         "additionalProperties": true,
@@ -16632,7 +16621,7 @@
           "preset"
         ],
         "title": "MissTitlesKept",
-        "description": "Which titles an unidentified disc keeps: every title, or what the routed\nsession's rip preset would keep."
+        "description": "Which titles an unidentified disc keeps: every film, or what the routed\nsession's rip preset would keep."
       },
       "MkdirRequest": {
         "properties": {
@@ -19358,6 +19347,11 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version",
+            "default": true
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19590,6 +19584,17 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19724,6 +19729,10 @@
             ],
             "title": "Extras Templates"
           },
+          "tick_one_version": {
+            "type": "boolean",
+            "title": "Tick One Version"
+          },
           "overrides_json": {
             "anyOf": [
               {
@@ -19806,6 +19815,7 @@
           "transcode_preset_id",
           "output_path_template",
           "extras_templates",
+          "tick_one_version",
           "overrides_json",
           "music_tag_fields",
           "music_cover_size",
