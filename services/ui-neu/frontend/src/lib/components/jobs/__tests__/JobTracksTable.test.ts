@@ -95,6 +95,17 @@ describe('JobTracksTable', () => {
 		expect(named).toEqual([true, true, false]);
 	});
 
+	it('labels each row like the review card: angle, 3D and an unrippable title', () => {
+		renderTable([
+			createTrack({ id: 'trk_1', index: 1, title: 'Film', source_ref: '00800.mpls:2', stereo_3d: true }),
+			createTrack({ id: 'trk_2', index: 2, title: null, source_ref: '00801.mpls', unrippable: true })
+		]);
+		const [first, second] = trackRows().map((r) => cellOf(r, 'Title'));
+		expect(within(first).getByTestId('track-angle')).toHaveTextContent('Angle 2');
+		expect(within(first).getByTestId('track-3d')).toBeInTheDocument();
+		expect(within(second).getByTestId('track-unrippable')).toHaveTextContent("MakeMKV can't rip this");
+	});
+
 	it('titles the table with the track count', () => {
 		renderTable(series());
 		expect(screen.getByText('Tracks (3)')).toBeInTheDocument();

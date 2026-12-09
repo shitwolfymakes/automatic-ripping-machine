@@ -22,12 +22,15 @@
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import type { RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
 		job: JobView;
 		track: TrackView;
 		/** What the classifier made of this title, or null for a plain one. */
 		classLabel: TitleClassLabel | null;
+		/** Angle, 3D, unrippable: what tells this title from the others on the disc. */
+		chips?: RowChip[];
 		/** The title is one version of a film the disc holds more than once: an admin can name it. */
 		nameable?: boolean;
 		preview: NamingPreviewItem | undefined;
@@ -58,6 +61,7 @@
 		job,
 		track,
 		classLabel,
+		chips = [],
 		nameable = false,
 		preview,
 		tracksAreSeries,
@@ -112,10 +116,31 @@
 {/snippet}
 
 {#snippet untitledText()}
-	<span class="job-detail-track-untitled"
-		>{job.title || 'Untitled'}{#if job.year}
-			({job.year}){/if}</span
-	>
+	<span class="job-detail-track-untitled">{(job.title || 'Untitled') + (job.year ? ` (${job.year})` : '')}</span>
+{/snippet}
+
+{#snippet pills()}
+	<div class="mt-0.5 flex flex-wrap items-center gap-1">
+		{#if track.imdb_id}
+			<a
+				href="https://www.imdb.com/title/{track.imdb_id}"
+				target="_blank"
+				rel="noopener noreferrer"
+				class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
+			>
+		{/if}
+		{#each chips as chip (chip.testid)}
+			<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
+				>{chip.text}</span
+			>
+		{/each}
+		{#if classLabel}
+			<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
+		{/if}
+		{#if track.category && !$isAdmin}
+			<span class="job-detail-track-meta-pill" data-testid="track-category">{TRACK_ROLE_LABEL[track.category]}</span>
+		{/if}
+	</div>
 {/snippet}
 
 <tr class="table-row" data-disabled={track.excluded}>
@@ -139,28 +164,12 @@
 					{/if}
 					<div>
 						{@render editTrigger(titleText)}
-						<div class="mt-0.5 flex flex-wrap items-center gap-1">
-							{#if track.imdb_id}
-								<a
-									href="https://www.imdb.com/title/{track.imdb_id}"
-									target="_blank"
-									rel="noopener noreferrer"
-									class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
-								>
-							{/if}
-							{#if classLabel}
-								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
-							{/if}
-							{#if track.category && !$isAdmin}
-								<span class="job-detail-track-meta-pill" data-testid="track-category"
-									>{TRACK_ROLE_LABEL[track.category]}</span
-								>
-							{/if}
-						</div>
+						{@render pills()}
 					</div>
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+				{@render pills()}
 			{/if}
 			{#if track.edition || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">

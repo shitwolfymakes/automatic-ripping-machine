@@ -1,5 +1,5 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
-import { sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { UNRIPPABLE_LABEL, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
 import { TRACK_ROLE_LABEL, extraRoleLabel } from './track-roles';
@@ -109,4 +109,32 @@ export function categoryText(row: Pick<ReviewRow, 'category' | 'versionName'>, i
 /** The role's label for a row placed without an episode number, else null. */
 export function nonEpisode(row: { role: string | null; episodeNumber: number | null }): string | null {
 	return row.episodeNumber == null && row.role ? extraRoleLabel(row.role) : null;
+}
+
+export interface RowChip {
+	testid: string;
+	text: string;
+	tone: 'plain' | 'info' | 'warning';
+}
+
+type FactRow = Pick<ReviewRow, 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>;
+
+/**
+ * The chips that tell a title from its siblings on the disc: the angle a ref names when the class label
+ * does not, 3D, and a title MakeMKV cannot rip. The job page's Tracks table shows these beside its own
+ * category label.
+ */
+export function factChips(row: FactRow): RowChip[] {
+	const chips: RowChip[] = [];
+	if (row.angle && !row.classLabel) chips.push({ testid: 'track-angle', text: `Angle ${row.angle}`, tone: 'info' });
+	if (row.stereo3d) chips.push({ testid: 'track-3d', text: '3D', tone: 'info' });
+	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: UNRIPPABLE_LABEL, tone: 'warning' });
+	return chips;
+}
+
+/** The review card's chips: what a film's row is (`categoryText`), then the fact chips. */
+export function rowChips(row: FactRow & Pick<ReviewRow, 'category' | 'versionName'>, isTv: boolean): RowChip[] {
+	const category = categoryText(row, isTv);
+	const lead: RowChip[] = category ? [{ testid: 'track-feature-label', text: category, tone: 'plain' }] : [];
+	return [...lead, ...factChips(row)];
 }
