@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from arm_backend.auto_session import _refresh_version_ticks, apply_session_internal
 from arm_backend.identity.proposals import claims_of, record_manual_track
 from arm_backend.track_selection import select_tracks_for_review
-from arm_backend.version_policy import prefers_stereo_3d, selection_policy, version_set_refs
+from arm_backend.version_policy import _with_operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
 from arm_common import (
     DiscType,
     Job,
@@ -702,3 +702,35 @@ def test_make_kept_refuses_two_picks_for_one_group() -> None:
     r = _patch(app, token, body)
     assert r.status_code == 422
     assert r.json()["detail"] == "Pick one kept title per group."
+
+
+@pytest.mark.parametrize("status", [JobStatus.RIPPING, JobStatus.RIPPED])
+def test_make_kept_is_refused_once_the_rip_has_started(status: JobStatus) -> None:
+    db = FakeSession()
+    _structure_job(_decoy_scan(), status=status, db=db)
+    app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
+    decoy = _by_ref(db)["2"]
+    r = _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]})
+    assert r.status_code == 409
+    assert r.json()["detail"] == f"job {JOB_ID} is not a video disc that has yet to start; its kept title cannot change"
+    assert decoy.title_class is TitleClass.DECOY
+
+
+def _picked(ref: str) -> Track:
+    return Track(id=f"trk_{ref}", job_id=JOB_ID, source_ref=ref, identity_provenance={"title_class": "manual"})
+
+
+def test_an_operator_pick_the_classifier_now_keeps_changes_nothing() -> None:
+    columns: dict[str, tuple[TitleClass | None, str | None]] = {
+        "1": (TitleClass.PRIMARY, None),
+        "2": (TitleClass.DECOY, "1"),
+    }
+    assert _with_operator_picks([_picked("1")], frozenset({"1"}), columns) == (frozenset({"1"}), columns)
+
+
+def test_an_operator_pick_on_a_title_that_is_no_decoy_or_copy_changes_nothing() -> None:
+    columns: dict[str, tuple[TitleClass | None, str | None]] = {
+        "1": (TitleClass.PRIMARY, None),
+        "2": (TitleClass.ANGLE, "1"),
+    }
+    assert _with_operator_picks([_picked("2")], frozenset({"1"}), columns) == (frozenset({"1"}), columns)
