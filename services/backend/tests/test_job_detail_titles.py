@@ -124,3 +124,17 @@ def test_a_makemkv_scan_flags_no_track(signing_key: bytes) -> None:
     assert body["titles_read"] == {"state": "ready", "failure": None, "message": None}
     assert body["tracks"]
     assert not any(t["stereo_3d"] or t["unrippable"] for t in body["tracks"])
+
+
+def test_a_job_keeping_one_version_names_none(signing_key: bytes) -> None:
+    assert not any(t["version_name"] for t in _detail(signing_key, br3d_structure_scan())["tracks"])
+
+
+def test_each_kept_version_of_the_film_carries_its_name(signing_key: bytes) -> None:
+    db = _held_db(br3d_structure_scan())
+    for track in db.rows["tracks"]:
+        if track.source_ref == OTHER_ANGLE:
+            track.excluded = False
+    tracks = _by_ref(_get_detail(signing_key, db))
+    assert (tracks[PICK]["version_name"], tracks[OTHER_ANGLE]["version_name"]) == ("Angle 1", "Angle 2")
+    assert tracks[EXTRA]["version_name"] is None

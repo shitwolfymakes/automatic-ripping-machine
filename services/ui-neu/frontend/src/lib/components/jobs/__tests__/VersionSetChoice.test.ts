@@ -3,7 +3,7 @@
 // length | size line); every arm of the component's own expressions runs below.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
-import { patchJob } from '$lib/api/jobs';
+import { patchJob, updateTrack } from '$lib/api/jobs';
 import VersionSetChoice from '../VersionSetChoice.svelte';
 import { groupVersions, isVersionSet, type VersionSet } from '$lib/jobs/version-sets';
 import { refIndexOf } from '$lib/jobs/title-class';
@@ -12,7 +12,7 @@ import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { createJob } from '../../../__fixtures__/job';
 import type { TrackView } from '$lib/types/api.gen';
 
-vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn() }));
+vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
 
 const THREE = ['00334.mpls:1', '00334.mpls:2', '00342.mpls'];
 
@@ -44,6 +44,7 @@ const three = () => bladeRunnerTracks().filter((t) => THREE.includes(t.source_re
 
 beforeEach(() => {
 	vi.mocked(patchJob).mockResolvedValue({} as never);
+	vi.mocked(updateTrack).mockResolvedValue({} as never);
 });
 afterEach(() => {
 	cleanup();
@@ -213,5 +214,37 @@ describe('VersionSetChoice', () => {
 		tracks[1].title_class_ref = '00343.mpls:1';
 		show(tracks);
 		expect(screen.queryByText('3D titles keep their 3D only with a passthrough session.')).toBeNull();
+	});
+});
+
+describe('VersionSetChoice edition names', () => {
+	const allKept = () => three().map((t) => ({ ...t, excluded: false }));
+
+	it('names a kept version in place when more than one is kept', async () => {
+		const onrefresh = show(allKept());
+		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
+		expect(edits).toHaveLength(3);
+		await fireEvent.click(edits[1]);
+		const input = screen.getByRole('textbox', { name: 'Edition name' });
+		await fireEvent.input(input, { target: { value: 'Theatrical' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() =>
+			expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_4', { edition: 'Theatrical' })
+		);
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('shows a stored name read-only to a reader', () => {
+		show(
+			allKept().map((t) => (t.id === 'trk_3' ? { ...t, edition: 'Theatrical 3D' } : t)),
+			{ canEdit: false }
+		);
+		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
+	});
+
+	it('offers no name while one version is kept', () => {
+		show(three());
+		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
 	});
 });

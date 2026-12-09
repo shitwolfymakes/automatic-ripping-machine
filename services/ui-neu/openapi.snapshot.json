@@ -21929,6 +21929,17 @@
                 "type": "null"
               }
             ]
+          },
+          "version_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version Name"
           }
         },
         "type": "object",
