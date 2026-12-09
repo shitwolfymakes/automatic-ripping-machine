@@ -7,7 +7,7 @@
 	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
-	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
@@ -22,9 +22,21 @@
 		isMusic: boolean;
 		/** The generated file name per track id, when a session names them: shown as the episode. */
 		fileNames?: Map<string, string>;
+		/** MakeMKV is still reading its own title list: the groups come from the disc structure alone. */
+		titlesPending?: boolean;
 		onrefresh?: () => void;
 	}
-	let { job, tracks, scanTitles = [], isVideo, isTv, isMusic, fileNames = new Map(), onrefresh }: Props = $props();
+	let {
+		job,
+		tracks,
+		scanTitles = [],
+		isVideo,
+		isTv,
+		isMusic,
+		fileNames = new Map(),
+		titlesPending = false,
+		onrefresh
+	}: Props = $props();
 
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
 	let refIndex = $derived(refIndexOf(tracks));
@@ -46,6 +58,11 @@
 			: rows
 	);
 	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
+	// A whole-disc read still writes the unticked titles; the warning says so before Start.
+	let planWarning = $derived.by(() => {
+		const plan = ripPlanSummary(tracks, job);
+		return plan ? ripPlanWarning(plan) : null;
+	});
 
 	let openSearchTrackIds = $state<Set<string>>(new Set());
 	let errorMessage = $state<string | null>(null);
@@ -212,18 +229,32 @@
 	{/if}
 {/snippet}
 
+{#snippet banners()}
+	{#if planWarning}
+		<p class="alert alert-warning mb-2" data-testid="rip-warning">{planWarning}</p>
+	{/if}
+	{#if titlesPending && tracks.length > 0}
+		<p class="alert alert-info mb-2" data-testid="titles-pending">
+			Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it
+			leaves out then lose their tick box.
+		</p>
+	{/if}
+{/snippet}
+
 <div class="review-tracks-table-wrap">
 	{#if errorMessage}
 		<p class="field-error mb-2">{errorMessage}</p>
 	{/if}
 	{#if grouped}
 		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+		{@render banners()}
 		<div class="flex flex-col gap-4">
 			{#each groups as group (group.key)}
 				<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} isTv={false} {onrefresh} />
 			{/each}
 		</div>
 	{:else if rows.length > 0}
+		{@render banners()}
 		<div>
 			<h4 class="mb-2 review-tracks-table-heading">
 				{tracks.length ? 'Tracks' : 'Scanned titles'} ({listed.length})

@@ -4,7 +4,7 @@ import { patchJob, updateTrack } from '$lib/api/jobs';
 import TitleGroupTable from '../TitleGroupTable.svelte';
 import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
 import type { TrackView } from '$lib/types/api.gen';
-import { createJob } from '../../../__fixtures__/job';
+import { createJob, createTrack } from '../../../__fixtures__/job';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -289,5 +289,78 @@ describe('TitleGroupTable', () => {
 		expect(screen.getByRole('checkbox', { name: 'Include track 132' })).toBeDisabled();
 		settle({} as never);
 		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Include track 132' })).not.toBeDisabled());
+	});
+
+	describe('changed by you', () => {
+		const edited = (index: number, provenance: Record<string, string>) =>
+			johnWickTracks().map((t) => (t.index === index ? { ...t, identity_provenance: provenance } : t));
+		const reset = () => screen.queryByRole('button', { name: "Reset to the session's rule" });
+
+		it('marks a hand-edited title and resets the group with its manual fields', async () => {
+			const tracks = edited(132, { excluded: 'manual', role: 'manual', title: 'manual' });
+			const onrefresh = show('extras', tracks);
+			const badge = within(rowOf(132)).getByText('Changed by you');
+			expect(badge).toHaveClass('badge', 'badge-sm', 'badge-warning');
+			expect(
+				within(screen.getByRole('heading')).getByRole('button', { name: "Reset to the session's rule" })
+			).toHaveClass('btn-link');
+			await fireEvent.click(reset()!);
+			const id = tracks.find((t) => t.index === 132)!.id;
+			await waitFor(() =>
+				expect(patchJob).toHaveBeenCalledWith('job_john_wick', {
+					tracks: [{ track_id: id, revert_fields: ['excluded', 'role'] }]
+				})
+			);
+			await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+		});
+
+		it('has no mark or reset for the kept-title pick or a source-set field', () => {
+			show('extras', edited(132, { title_class: 'manual', excluded: 'tmdb' }));
+			expect(screen.queryByText('Changed by you')).toBeNull();
+			expect(reset()).toBeNull();
+		});
+
+		it('resets only the group the edit is in', () => {
+			show('feature', edited(132, { excluded: 'manual' }));
+			expect(reset()).toBeNull();
+		});
+
+		it('shows a failed reset and does not refresh', async () => {
+			vi.mocked(patchJob).mockRejectedValueOnce(new Error('Not allowed now.'));
+			const onrefresh = show('extras', edited(132, { excluded: 'manual' }));
+			await fireEvent.click(reset()!);
+			expect(await screen.findByText('Failed to reset the titles: Not allowed now.')).toHaveClass('field-error');
+			expect(onrefresh).not.toHaveBeenCalled();
+		});
+
+		it('gives a guest the mark without the reset', () => {
+			show('extras', edited(132, { excluded: 'manual' }), false);
+			expect(screen.getByText('Changed by you')).toBeInTheDocument();
+			expect(reset()).toBeNull();
+		});
+	});
+
+	it('an extras family offers Keep this one instead of Use as the film', async () => {
+		const tracks = [
+			createTrack({ id: 'trk_10', index: 10, source_ref: '10', kind: 'video_title', category: 'extra' }),
+			createTrack({
+				id: 'trk_11',
+				index: 11,
+				source_ref: '11',
+				kind: 'video_title',
+				category: 'extra',
+				title_class: 'decoy',
+				title_class_ref: '10',
+				excluded: true
+			})
+		];
+		show('extras', tracks);
+		await fireEvent.click(toggleOf('skipped'));
+		const family = within(familyOf('skipped'));
+		await fireEvent.click(family.getByRole('button', { name: 'Keep this one' }));
+		expect(family.queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		await waitFor(() =>
+			expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: 'trk_11', make_kept: true }] })
+		);
 	});
 });

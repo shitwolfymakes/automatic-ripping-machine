@@ -20,8 +20,10 @@
 		canEdit: boolean;
 		onrefresh?: () => void;
 		open?: boolean;
+		/** A family under an extra keeps one of its titles rather than choosing the film. */
+		inExtras?: boolean;
 	}
-	let { family, job, tracks, canEdit, onrefresh, open = $bindable() }: Props = $props();
+	let { family, job, tracks, canEdit, onrefresh, open = $bindable(), inExtras = false }: Props = $props();
 
 	const PAGE = 5;
 
@@ -31,7 +33,7 @@
 	let busy = $state(false);
 	let error = $state<string | null>(null);
 
-	async function useAsFilm(track: TrackView) {
+	async function keepTitle(track: TrackView) {
 		busy = true;
 		error = null;
 		try {
@@ -83,8 +85,8 @@
 										{#if track.unrippable}
 											<span class="review-tracks-table-muted">Can't rip</span>
 										{:else if canEdit}
-											<button type="button" class="btn btn-sm" disabled={busy} onclick={() => useAsFilm(track)}
-												>Use as the film</button
+											<button type="button" class="btn btn-sm" disabled={busy} onclick={() => keepTitle(track)}
+												>{inExtras ? 'Keep this one' : 'Use as the film'}</button
 											>
 										{/if}
 									</td>

@@ -399,33 +399,20 @@ describe('DiscReviewFacts', () => {
 		);
 		const gate = (rip_method: JobView['rip_method']) => createJob({ status: 'awaiting_review', rip_method });
 
-		it('says what a per-title rip writes, without a warning', () => {
+		it('says what a per-title rip writes', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
-		it('warns that mkv all still rips the unticked titles', () => {
+		it('leaves the whole-disc warning to the titles panel', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			const warning = screen.getByTestId('rip-warning');
-			expect(warning).toHaveClass('alert', 'alert-warning');
-			expect(warning).toHaveTextContent(
-				'All 4 titles still rip (about 40 GB). Unticked titles are only left out of the transcode.'
-			);
+			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('says auto reads per title while a title is unticked', () => {
 			renderFacts(gate('auto'), { tracks: four, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
-		});
-
-		it('has no warning when mkv all has every title ticked', () => {
-			const ticked = four.map((t) => ({ ...t, excluded: false }));
-			renderFacts(gate('mkv_all'), { tracks: ticked, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toBeInTheDocument();
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
@@ -436,7 +423,6 @@ describe('DiscReviewFacts', () => {
 		it('is hidden off the review gate', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: false });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('is hidden for a disc without video titles', () => {

@@ -2,7 +2,7 @@
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { ripCountText } from '$lib/jobs/title-class';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
@@ -79,7 +79,6 @@
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
-	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
 	let ripLine = $derived(plan ? ripCountText(titleSummary(groupTitles(tracks))) : '');
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
@@ -248,9 +247,6 @@
 		</div>
 	{/if}
 </dl>
-{#if planWarning}
-	<p class="alert alert-warning" data-testid="rip-warning">{planWarning}</p>
-{/if}
 
 <style>
 	/* One aligned label column for every fact (a single grid, so the labels

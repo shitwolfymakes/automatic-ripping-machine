@@ -66,6 +66,15 @@ describe('DiscReviewWidget, MakeMKV still reading the titles', () => {
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Start rip' })).toBeEnabled());
 		expect(screen.getByText('Ready: Review & Start')).toBeInTheDocument();
 	});
+
+	it('tells the titles panel the groups wait on MakeMKV, and drops the line once it is in', async () => {
+		show(load({ state: 'pending' }));
+		expect(await screen.findByTestId('titles-pending')).toHaveClass('alert-info');
+		cleanup();
+		show(load({ state: 'ready' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Start rip' })).toBeEnabled());
+		expect(screen.queryByTestId('titles-pending')).toBeNull();
+	});
 });
 
 describe('DiscReviewWidget, MakeMKV could not read the disc', () => {

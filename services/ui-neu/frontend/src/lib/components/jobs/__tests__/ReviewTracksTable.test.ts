@@ -5,12 +5,13 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
-import type { TrackView } from '$lib/types/api.gen';
+import type { JobView, TrackView } from '$lib/types/api.gen';
 import { createJob } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 import { summaryLine } from '$lib/jobs/title-class';
+import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -316,5 +317,52 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 			['Feature 1 of 302 titles rip', 'Extras 9 of 10 titles rip', 'Not content 0 of 2 titles rip']
 		);
 		expect(screen.queryByTestId('rip-plan-line')).toBeNull();
+	});
+
+	describe('panel banners', () => {
+		const PENDING =
+			'Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it leaves out then lose their tick box.';
+		const render = (ripMethod: JobView['rip_method'], titlesPending = false) =>
+			renderComponent(ReviewTracksTable, {
+				props: {
+					job: { ...job, rip_method: ripMethod },
+					tracks: johnWickTracks(),
+					isVideo: true,
+					isTv: false,
+					isMusic: false,
+					titlesPending
+				}
+			});
+		const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+
+		it('warns that a whole-disc rip still writes the unticked titles, between the summary and the groups', () => {
+			render('mkv_all');
+			const warning = screen.getByTestId('rip-warning');
+			expect(warning).toHaveClass('alert', 'alert-warning');
+			const expected = ripPlanWarning(ripPlanSummary(johnWickTracks(), { ...job, rip_method: 'mkv_all' })!)!;
+			expect(warning).toHaveTextContent(expected);
+			expect(warning).toHaveTextContent('All 309 titles still rip');
+			expect(before(screen.getByTestId('title-summary'), warning)).toBe(true);
+			expect(before(warning, screen.getByTestId('title-group-feature'))).toBe(true);
+		});
+
+		it('has no whole-disc warning when the rip reads only the ticked titles', () => {
+			render('per_title');
+			expect(screen.queryByTestId('rip-warning')).toBeNull();
+		});
+
+		it('says MakeMKV is still reading while its title list is pending', () => {
+			render('per_title', true);
+			const info = screen.getByTestId('titles-pending');
+			expect(info).toHaveClass('alert', 'alert-info');
+			expect(info).toHaveTextContent(PENDING);
+			expect(before(screen.getByTestId('title-summary'), info)).toBe(true);
+			expect(before(info, screen.getByTestId('title-group-feature'))).toBe(true);
+		});
+
+		it('drops the pending line once MakeMKV has its list', () => {
+			render('per_title', false);
+			expect(screen.queryByTestId('titles-pending')).toBeNull();
+		});
 	});
 });

@@ -4,6 +4,7 @@ import {
 	familyHeading,
 	isRawStream,
 	keptReasonText,
+	manualEdits,
 	refIndexOf,
 	refText,
 	notContentText,
@@ -227,5 +228,18 @@ describe('review card copy on the John Wick disc', () => {
 			title: 'Repeated clip',
 			detail: 'One clip that #132 already plays'
 		});
+	});
+});
+
+describe('manualEdits', () => {
+	it('lists the tick and the category when the operator set them by hand', () => {
+		expect(manualEdits({ identity_provenance: { role: 'manual', excluded: 'manual' } })).toEqual(['excluded', 'role']);
+	});
+
+	it('ignores the kept-title pick and fields a source set', () => {
+		expect(manualEdits({ identity_provenance: { title_class: 'manual', excluded: 'tmdb', title: 'manual' } })).toEqual(
+			[]
+		);
+		expect(manualEdits({ identity_provenance: null })).toEqual([]);
 	});
 });

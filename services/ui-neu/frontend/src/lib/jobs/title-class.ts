@@ -117,6 +117,16 @@ export function keptReasonText(track: Pick<TrackView, 'title_class_reason'>, gro
 	return because ? `Kept out of ${groupSize} playlists with the same clips, ${because}` : null;
 }
 
+const RESETTABLE = ['excluded', 'role'] as const;
+export type ResettableField = (typeof RESETTABLE)[number];
+
+/** The tick and category the operator set by hand on a title, which the session's rule would otherwise set.
+ *  The kept-title pick is not one: it is swapped back with the family's own button. */
+export function manualEdits(track: Pick<TrackView, 'identity_provenance'>): ResettableField[] {
+	const provenance = track.identity_provenance ?? {};
+	return RESETTABLE.filter((field) => provenance[field] === 'manual');
+}
+
 /** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted. */
 export function summaryLine(s: TitleSummary): string[] {
 	const parts = [plural(s.total, 'title', 'titles') + ' on the disc'];

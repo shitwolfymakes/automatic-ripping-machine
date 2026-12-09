@@ -431,6 +431,7 @@
 						{isTv}
 						{isMusic}
 						fileNames={reviewData.fileNames}
+						titlesPending={titlesRead?.state === 'pending'}
 						onrefresh={() => {
 							onrefresh?.();
 							reviewData.loadDetail();

@@ -11,6 +11,7 @@
 	import {
 		NOT_LISTED_LABEL,
 		keptReasonText,
+		manualEdits,
 		notContentText,
 		playlistOf,
 		refIndexOf,
@@ -62,6 +63,26 @@
 	let allTicked = $derived(tickable.length > 0 && tickedCount === tickable.length);
 	let someTicked = $derived(tickedCount > 0 && !allTicked);
 	let showSelectAll = $derived(canEdit && !notContent && tickable.length > 0);
+
+	// Hand-set ticks and categories anywhere in the group, family members included: the reset undoes them all.
+	let edited = $derived(
+		[...group.kept, ...group.families.flatMap((f) => f.members)]
+			.map((t) => ({ track_id: t.id, revert_fields: manualEdits(t) }))
+			.filter((e) => e.revert_fields.length > 0)
+	);
+
+	async function resetToRule() {
+		busy = true;
+		error = null;
+		try {
+			await patchJob(job.id, { tracks: edited });
+			onrefresh?.();
+		} catch (e) {
+			error = `Failed to reset the titles: ${toErrorMessage(e, 'Unknown error')}`;
+		} finally {
+			busy = false;
+		}
+	}
 
 	function skippedOf(track: TrackView): TitleFamily | undefined {
 		return group.families.find((f) => f.kind === 'skipped' && f.parent.id === track.id);
@@ -160,10 +181,13 @@
 					{/if}
 				</div>
 			{/if}
-			{#if label || facts.length > 0 || track.version_name}
+			{#if label || facts.length > 0 || track.version_name || manualEdits(track).length > 0}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
 					{#if track.version_name}
 						<span class="badge badge-sm" data-testid="track-feature-label">{track.version_name}</span>
+					{/if}
+					{#if manualEdits(track).length > 0}
+						<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
 					{/if}
 					{#if label}
 						<span class="badge badge-sm {label.tone === 'info' ? 'badge-info' : ''}" data-testid="track-class-label"
@@ -245,6 +269,11 @@
 			{name}
 		{/if}
 		<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
+		{#if canEdit && edited.length > 0}
+			<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
+				>Reset to the session's rule</button
+			>
+		{/if}
 	</h4>
 	{#if error}
 		<p class="field-error mb-2">{error}</p>
@@ -299,7 +328,15 @@
 	{/if}
 	{#each group.families as family (familyAnchor(family))}
 		<div class="mt-2">
-			<TitleFamilyLine {family} {job} {tracks} {canEdit} {onrefresh} bind:open={openFamilies[familyAnchor(family)]} />
+			<TitleFamilyLine
+				{family}
+				{job}
+				{tracks}
+				{canEdit}
+				{onrefresh}
+				inExtras={group.key === 'extras'}
+				bind:open={openFamilies[familyAnchor(family)]}
+			/>
 		</div>
 	{/each}
 </section>
