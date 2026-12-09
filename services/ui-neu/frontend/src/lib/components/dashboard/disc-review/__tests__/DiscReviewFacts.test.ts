@@ -507,7 +507,7 @@ describe('DiscReviewFacts: Versions row', () => {
 	it('reads One per film by default, as text for a viewer', () => {
 		renderFacts(createJob({ status: 'awaiting_review' }), { tracks: tracks() });
 		expect(within(screen.getByTestId('versions-row')).getByText('One per film')).toBeInTheDocument();
-		expect(screen.queryByRole('combobox')).toBeNull();
+		expect(screen.queryByRole('radiogroup')).toBeNull();
 	});
 
 	it('reads Every version when the job ticks them all', () => {
@@ -532,26 +532,36 @@ describe('DiscReviewFacts: Versions row', () => {
 		expect(screen.getByTestId('versions-hint')).toHaveTextContent('changed for this job');
 	});
 
-	it('selects Every version for an admin when the job ticks them all', () => {
+	it('Versions is a two-way switch for an admin, checked on Every version when the job ticks them all', () => {
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
 			canEditVersions: true
 		});
-		expect(screen.getByRole('combobox', { name: 'Versions to rip' })).toHaveValue('all');
+		const group = screen.getByRole('radiogroup', { name: 'Versions to rip' });
+		expect(within(group).getAllByRole('radio')).toHaveLength(2);
+		expect(within(group).getByRole('radio', { name: 'Every version' })).toBeChecked();
+		expect(within(group).getByRole('radio', { name: 'One per film' })).not.toBeChecked();
+		// the reason follows the switch
+		expect(group.nextElementSibling).toBe(screen.getByTestId('versions-hint'));
 	});
 
-	it('is a select for an admin, and a change reports the new policy', async () => {
+	it('reports the new policy when the switch changes', async () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
 			tracks: tracks(),
 			canEditVersions: true,
 			onsetversions
 		});
-		const select = screen.getByRole('combobox', { name: 'Versions to rip' });
-		expect(select).toHaveValue('one');
-		await fireEvent.change(select, { target: { value: 'all' } });
+		expect(screen.getByRole('radio', { name: 'One per film' })).toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
 		expect(onsetversions).toHaveBeenCalledWith(false);
-		await fireEvent.change(select, { target: { value: 'one' } });
+		cleanup();
+		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
+			tracks: tracks(),
+			canEditVersions: true,
+			onsetversions
+		});
+		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
 		expect(onsetversions).toHaveBeenLastCalledWith(true);
 	});
 });

@@ -1,12 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
 	allVersionsLine,
-	allVersionsSize,
 	angleChoices,
 	anglesOf,
 	choiceEdits,
 	foldedChoice,
 	hasVersionSets,
+	keepAllLabel,
+	keepAllLine,
 	otherMembers,
 	parseTitleRef,
 	tickedMembers,
@@ -328,20 +329,28 @@ describe('All versions', () => {
 		expect(allVersionsLine(set)).toBe('Keeps every version of this film');
 	});
 
-	it('adds the sizes up, ~ while any is a scan estimate', () => {
-		const tracks = threeVersions();
-		const set = setOf(tracks);
-		expect(allVersionsSize(set, tracks)).toBe('~111.8 GB');
-		const ripped = tracks.map((t) => ({ ...t, size_bytes: 1_000_000_000 }));
-		expect(allVersionsSize(set, ripped)).toBe('2.8 GB');
+	it('names the pick that keeps them all: both for two, all N for more', () => {
+		expect(keepAllLabel(setOf(threeVersions()))).toBe('Keep all 3');
+		const pair = bladeRunnerTracks().filter((t) => ['trk_3', 'trk_6'].includes(t.id));
+		expect(keepAllLabel(setOf(pair))).toBe('Keep both');
 	});
 
-	it('skips a size it does not know, and says - when it knows none', () => {
+	it('adds the sizes up into the Keep line, scan estimates included', () => {
 		const tracks = threeVersions();
 		const set = setOf(tracks);
-		expect(allVersionsSize(set, tracks.slice(1))).toBe('~74.5 GB');
+		expect(keepAllLine(set, tracks)).toBe('Keep all 3, about 111.8 GB. Each then gets an edition name for its file.');
+		const ripped = tracks.map((t) => ({ ...t, size_bytes: 1_000_000_000 }));
+		expect(keepAllLine(set, ripped)).toBe('Keep all 3, about 2.8 GB. Each then gets an edition name for its file.');
+	});
+
+	it('skips a size it does not know, and leaves the size out when it knows none', () => {
+		const tracks = threeVersions();
+		const set = setOf(tracks);
+		expect(keepAllLine(set, tracks.slice(1))).toBe(
+			'Keep all 3, about 74.5 GB. Each then gets an edition name for its file.'
+		);
 		const unknown = tracks.map((t) => ({ ...t, size_bytes: null, expected_size_bytes: null }));
-		expect(allVersionsSize(set, unknown)).toBe('-');
+		expect(keepAllLine(set, unknown)).toBe('Keep all 3. Each then gets an edition name for its file.');
 	});
 });
 

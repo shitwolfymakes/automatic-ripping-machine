@@ -9,10 +9,11 @@
 	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import {
 		allVersionsLine,
-		allVersionsSize,
 		angleChoices,
 		choiceEdits,
 		foldedChoice,
+		keepAllLabel,
+		keepAllLine,
 		otherMembers,
 		tickedMembers,
 		versionChips,
@@ -50,7 +51,12 @@
 	let hasAxes = $derived(views.length > 1 || angles.length > 1);
 	let has3d = $derived(set.members.some((m) => m.view === '3d'));
 	let onGrid = $derived(current !== null && !allTicked && !others.includes(current));
-	let soleKept = $derived(!multi && !allTicked ? current : null);
+	// The kept versions lead the table; the rest follow in the set's order.
+	let ordered = $derived([...ticked, ...set.members.filter((m) => m.row.excluded)]);
+	// Edition names matter once several versions reach the files.
+	let showEditions = $derived(ticked.length > 1);
+	// A pair's Keep both row already keeps more than one.
+	let offerMulti = $derived(set.members.length > 2);
 
 	function idOf(member: VersionMember): string {
 		return member.row.trackId as string;
@@ -110,94 +116,87 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
-	// A typed edition always reaches the file names, with one version kept or several.
 	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 </script>
 
-{#snippet facts(member: VersionMember)}
-	<span class="version-set-facts">
-		{formatTrackDuration(member.row.durationSeconds)} | {member.row.sizeLabel}
-	</span>
-{/snippet}
-
-{#snippet detail(member: VersionMember)}
-	<span class="version-set-detail">
-		{#if member.row.unrippable}
-			<span class="chip chip-sm chip-warning">{NOT_LISTED_LABEL}</span>
-		{:else}
-			<span class="version-set-line">{versionLine(set, member)}</span>
-		{/if}
-		<span class="version-set-source mono">{member.row.sourceRef}</span>
-		{#if member.row.classLabel}
-			<span class="chip chip-sm">{member.row.classLabel.text}</span>
-		{/if}
-	</span>
-{/snippet}
-
-{#snippet chips(member: VersionMember)}
-	{#each versionChips(set, member) as chip (chip)}
-		<span class="chip chip-sm chip-info">{chip}</span>
-	{/each}
-{/snippet}
-
-{#snippet fullRow(member: VersionMember, kind: 'radio' | 'checkbox')}
-	<label class="version-set-item" data-testid="version-member">
-		{#if kind === 'radio'}
-			<input
-				type="radio"
-				name="{groupName}-pick"
-				aria-label={label(member)}
-				checked={current === member}
-				disabled={locked(member)}
-				onchange={() => choose(member)}
-			/>
-		{:else}
-			<input
-				type="checkbox"
-				aria-label={label(member)}
-				checked={!member.row.excluded}
-				disabled={locked(member)}
-				onchange={(e) => toggleMember(member, e.currentTarget.checked)}
-			/>
-		{/if}
-		<span class="mono">#{member.row.index}</span>
-		{@render chips(member)}
-		{@render facts(member)}
-		{@render detail(member)}
-	</label>
-{/snippet}
-
-{#snippet allRow(kind: 'radio' | 'checkbox')}
-	<fieldset class="version-set-group">
-		<legend class="version-set-legend">All versions</legend>
-		<label class="version-set-item" data-testid="version-all">
-			<input
-				type={kind}
-				name={kind === 'radio' ? `${groupName}-pick` : undefined}
-				aria-label="All versions"
-				checked={allTicked}
-				disabled={set.members.some(locked)}
-				onchange={(e) => (kind === 'radio' ? chooseAll() : toggleAll(e.currentTarget.checked))}
-			/>
-			<span class="chip chip-sm chip-info">{set.members.length} titles</span>
-			<span class="version-set-facts">{allVersionsSize(set, tracks)} in total</span>
-			<span class="version-set-line">{allVersionsLine(set)}</span>
-			<span class="mono">{set.members.map((m) => `#${m.row.index}`).join(', ')}</span>
-		</label>
-	</fieldset>
-{/snippet}
-
-{#snippet edition(member: VersionMember)}
-	<div class="version-set-item version-set-edition" data-testid="version-edition">
-		<EditionField
-			jobId={job.id}
-			trackId={idOf(member)}
-			edition={trackOf(member)?.edition}
-			edited={editionEdited(trackOf(member))}
-			{canEdit}
-			onsaved={onrefresh}
+{#snippet pick(member: VersionMember)}
+	{#if member.row.unrippable}
+		<span class="review-tracks-table-muted">Can't rip</span>
+	{:else if multi}
+		<input
+			type="checkbox"
+			aria-label={label(member)}
+			checked={!member.row.excluded}
+			disabled={locked(member)}
+			onchange={(e) => toggleMember(member, e.currentTarget.checked)}
 		/>
-	</div>
+	{:else}
+		<input
+			type="radio"
+			name="{groupName}-pick"
+			aria-label={label(member)}
+			checked={current === member}
+			disabled={locked(member)}
+			onchange={() => choose(member)}
+		/>
+	{/if}
+{/snippet}
+
+{#snippet memberRow(member: VersionMember)}
+	<tr class="table-row" data-selected={!member.row.excluded} data-testid="version-member">
+		<td class="table-cell">
+			<div class="flex flex-wrap items-center gap-1.5">
+				<span class="mono review-tracks-table-faint">#{member.row.index}</span>
+				{#each versionChips(set, member) as chip (chip)}
+					<span class="badge badge-sm badge-info">{chip}</span>
+				{/each}
+				<span class="review-tracks-table-title">{versionLine(set, member)}</span>
+			</div>
+			{#if member.row.classLabel}
+				<div class="mt-0.5"><span class="badge badge-sm">{member.row.classLabel.text}</span></div>
+			{/if}
+			{#if showEditions && !member.row.excluded}
+				<div class="mt-1" data-testid="version-edition">
+					<EditionField
+						jobId={job.id}
+						trackId={idOf(member)}
+						edition={trackOf(member)?.edition}
+						edited={editionEdited(trackOf(member))}
+						{canEdit}
+						onsaved={onrefresh}
+					/>
+				</div>
+			{/if}
+		</td>
+		<td class="table-cell review-tracks-table-secondary">{formatTrackDuration(member.row.durationSeconds)}</td>
+		<td class="table-cell mono review-tracks-table-secondary">{member.row.sizeLabel}</td>
+		<td class="table-cell">{@render pick(member)}</td>
+		<td class="table-cell mono">
+			<div class="review-tracks-table-secondary">{member.row.sourceRef}</div>
+			{#if member.row.unrippable}
+				<div class="review-tracks-table-muted">{NOT_LISTED_LABEL}</div>
+			{/if}
+		</td>
+	</tr>
+{/snippet}
+
+{#snippet axis(legend: string, name: string, choices: { text: string; target: VersionMember; checked: boolean }[])}
+	<fieldset class="version-set-group">
+		<legend class="version-set-legend">{legend}</legend>
+		{#each choices as { text, target, checked } (text)}
+			<label class="version-set-item">
+				<input
+					type="radio"
+					name="{groupName}-{name}"
+					aria-label={text}
+					{checked}
+					disabled={locked(target)}
+					onchange={() => choose(target)}
+				/>
+				<span>{text}</span>
+			</label>
+		{/each}
+	</fieldset>
 {/snippet}
 
 <div class="version-set" data-testid="version-set-choice">
@@ -205,81 +204,89 @@
 		<h5 class="eyebrow">Which version of the film to keep</h5>
 		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
 	</div>
-	{@render allRow(multi ? 'checkbox' : 'radio')}
-	{#if multi}
-		{#each set.members as member (idOf(member))}
-			{@render fullRow(member, 'checkbox')}
-			{@render edition(member)}
-		{/each}
-		<p class="field-help">{EDITION_HELP}</p>
-	{:else if hasAxes}
-		{#if views.length > 1}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">View</legend>
-				{#each views as { value: view, target } (view)}
-					<label class="version-set-item">
-						<input
-							type="radio"
-							name="{groupName}-view"
-							aria-label={viewText(view)}
-							checked={onGrid && anchor.view === view}
-							disabled={locked(target)}
-							onchange={() => choose(target)}
-						/>
-						<span>{viewText(view)}</span>
-						{@render facts(target)}{@render detail(target)}
-					</label>
+	<div class="overflow-x-auto review-tracks-table-scroll">
+		<table class="table review-tracks-table version-set-table">
+			<colgroup>
+				<!-- The title-group grid without its # and Category columns. -->
+				<col class="version-set-col-title" />
+				<col class="version-set-col-length" />
+				<col class="version-set-col-size" />
+				<col class="version-set-col-rip" />
+				<col class="version-set-col-source" />
+			</colgroup>
+			<thead>
+				<tr>
+					<th class="table-header">Title</th>
+					<th class="table-header">Length</th>
+					<th class="table-header">Size</th>
+					<th class="table-header">Rip</th>
+					<th class="table-header">Source</th>
+				</tr>
+			</thead>
+			<tbody>
+				{#each ordered as member (idOf(member))}
+					{@render memberRow(member)}
 				{/each}
-			</fieldset>
+				<tr class="table-row" data-selected={allTicked} data-testid="version-all">
+					<td class="table-cell">
+						<div class="review-tracks-table-title">{keepAllLine(set, tracks)}</div>
+						<div class="review-tracks-table-muted">{allVersionsLine(set)}</div>
+					</td>
+					<td class="table-cell"></td>
+					<td class="table-cell"></td>
+					<td class="table-cell">
+						<input
+							type={multi ? 'checkbox' : 'radio'}
+							name={multi ? undefined : `${groupName}-pick`}
+							aria-label={keepAllLabel(set)}
+							checked={allTicked}
+							disabled={set.members.some(locked)}
+							onchange={(e) => (multi ? toggleAll(e.currentTarget.checked) : chooseAll())}
+						/>
+					</td>
+					<td class="table-cell"></td>
+				</tr>
+			</tbody>
+		</table>
+	</div>
+	{#if showEditions}
+		<p class="field-help">{EDITION_HELP}</p>
+	{/if}
+	{#if !multi && hasAxes}
+		<!-- Quick switches across the grid: a view keeps the current angle, an angle keeps the current view. -->
+		{#if views.length > 1}
+			{@render axis(
+				'View',
+				'view',
+				views.map(({ value, target }) => ({
+					text: viewText(value),
+					target,
+					checked: onGrid && anchor.view === value
+				}))
+			)}
 		{/if}
 		{#if angles.length > 1}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">Angle</legend>
-				{#each angles as { value: angle, target } (idOf(target))}
-					<label class="version-set-item">
-						<input
-							type="radio"
-							name="{groupName}-angle"
-							aria-label="Angle {angle}"
-							checked={onGrid && anchor === target}
-							disabled={locked(target)}
-							onchange={() => choose(target)}
-						/>
-						<span>Angle {angle}</span>
-						{@render facts(target)}{@render detail(target)}
-					</label>
-				{/each}
-			</fieldset>
+			{@render axis(
+				'Angle',
+				'angle',
+				angles.map(({ value, target }) => ({ text: `Angle ${value}`, target, checked: onGrid && anchor === target }))
+			)}
 		{/if}
-		{#if others.length > 0}
-			<fieldset class="version-set-group">
-				<legend class="version-set-legend">Other versions</legend>
-				{#each others as member (idOf(member))}
-					{@render fullRow(member, 'radio')}
-				{/each}
-			</fieldset>
-		{/if}
-	{:else}
-		{#each set.members as member (idOf(member))}
-			{@render fullRow(member, 'radio')}
-		{/each}
-	{/if}
-	{#if soleKept}
-		{@render edition(soleKept)}
-		<p class="field-help">{EDITION_HELP}</p>
 	{/if}
 
-	<label class="version-set-item">
-		<input
-			type="checkbox"
-			aria-label="Keep more than one"
-			checked={multi}
-			disabled={!canEdit || busy}
-			onchange={(e) => toggleMulti(e.currentTarget.checked)}
-		/>
-		<span>Keep more than one</span>
-		{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
-	</label>
+	{#if offerMulti}
+		<label class="version-set-item">
+			<input
+				type="checkbox"
+				aria-label="Keep more than one"
+				checked={multi}
+				disabled={!canEdit || busy}
+				onchange={(e) => toggleMulti(e.currentTarget.checked)}
+			/>
+			<span>Keep more than one</span>
+			{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
+		</label>
+	{/if}
 
 	{#if has3d}
 		<p class="alert alert-info">3D titles keep their 3D only with a passthrough session.</p>
@@ -294,6 +301,24 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
+	}
+	.version-set-table {
+		table-layout: fixed;
+	}
+	.version-set-col-title {
+		width: 50%;
+	}
+	.version-set-col-length {
+		width: 11%;
+	}
+	.version-set-col-size {
+		width: 10%;
+	}
+	.version-set-col-rip {
+		width: 7%;
+	}
+	.version-set-col-source {
+		width: 22%;
 	}
 	.version-set-group {
 		display: flex;
@@ -315,22 +340,5 @@
 		align-items: baseline;
 		gap: 0.25rem 0.5rem;
 		min-width: 0;
-	}
-	.version-set-edition {
-		margin-left: 1.5rem;
-		font-size: 0.75rem;
-	}
-	.version-set-facts,
-	.version-set-line {
-		color: var(--color-text-secondary);
-	}
-	.version-set-detail {
-		display: inline-flex;
-		flex-wrap: wrap;
-		gap: 0.25rem 0.5rem;
-		min-width: 0;
-	}
-	.version-set-source {
-		color: var(--color-text-muted);
 	}
 </style>

@@ -9,6 +9,7 @@
 	import { identifyMatchOf } from '$lib/jobs/match-explain';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import MatchWhy from '$lib/components/jobs/MatchWhy.svelte';
+	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import {
 		discFactsLine,
 		episodeMatchingDetail,
@@ -83,6 +84,10 @@
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
+	const VERSION_OPTIONS = [
+		{ value: 'one', text: 'One per film' },
+		{ value: 'all', text: 'Every version' }
+	];
 </script>
 
 {#snippet failedAttempts()}
@@ -210,15 +215,12 @@
 			<dt>Versions</dt>
 			<dd>
 				{#if canEditVersions}
-					<select
-						class="field-control"
-						aria-label="Versions to rip"
+					<SegmentedSwitch
+						label="Versions to rip"
+						options={VERSION_OPTIONS}
 						value={oneVersion ? 'one' : 'all'}
-						onchange={(e) => onsetversions?.(e.currentTarget.value === 'one')}
-					>
-						<option value="one">One per film</option>
-						<option value="all">Every version</option>
-					</select>
+						onchange={(v) => onsetversions?.(v === 'one')}
+					/>
 				{:else}
 					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
 				{/if}

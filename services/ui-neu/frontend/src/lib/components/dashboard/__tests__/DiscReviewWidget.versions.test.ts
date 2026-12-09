@@ -180,9 +180,8 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 describe('DiscReviewWidget, versions of the film', () => {
 	it('shows the Versions row with the job policy and saves a change as a job field', async () => {
 		show(load({ state: 'ready' }, { tick_one_version: true }));
-		const select = await screen.findByRole('combobox', { name: 'Versions to rip' });
-		expect(select).toHaveValue('one');
-		await fireEvent.change(select, { target: { value: 'all' } });
+		expect(await screen.findByRole('radio', { name: 'One per film' })).toBeChecked();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Every version' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_1', { tick_one_version: false }));
 	});
 
@@ -190,7 +189,7 @@ describe('DiscReviewWidget, versions of the film', () => {
 		show(load({ state: 'ready' }, { status: 'ripped', metadata_json: { flags: { unidentified: true } } }));
 		const row = await screen.findByTestId('versions-row');
 		expect(row).toHaveTextContent('One per film');
-		expect(screen.queryByRole('combobox', { name: 'Versions to rip' })).toBeNull();
+		expect(screen.queryByRole('radiogroup', { name: 'Versions to rip' })).toBeNull();
 	});
 
 	it('shows the versions as one family line in the Titles panel, open by default for a movie at review', async () => {

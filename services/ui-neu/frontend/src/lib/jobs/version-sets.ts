@@ -190,23 +190,30 @@ export function allVersionsLine(set: VersionSet): string {
 	return parts.length ? `${head}: ${listed(parts)}` : head;
 }
 
-/** The size of every member together; ~ when any is a scan estimate, - when none is known. */
-export function allVersionsSize(
+/** The pick that keeps every member: "Keep both" for a pair, "Keep all N" for more. */
+export function keepAllLabel(set: VersionSet): string {
+	return set.members.length === 2 ? 'Keep both' : `Keep all ${set.members.length}`;
+}
+
+/**
+ * The Keep row's sentence: the pick, the size of every member together (scan estimates included; left
+ * out when none is known), and what keeping several means for the files.
+ */
+export function keepAllLine(
 	set: VersionSet,
 	tracks: readonly Pick<TrackView, 'id' | 'size_bytes' | 'expected_size_bytes'>[]
 ): string {
 	let total = 0;
 	let known = false;
-	let estimated = false;
 	for (const member of set.members) {
 		const track = tracks.find((t) => t.id === member.row.trackId);
 		const bytes = track?.size_bytes ?? track?.expected_size_bytes;
 		if (bytes == null) continue;
 		known = true;
-		estimated ||= track?.size_bytes == null;
 		total += bytes;
 	}
-	return known ? `${estimated ? '~' : ''}${formatBytes(total)}` : '-';
+	const size = known ? `, about ${formatBytes(total)}` : '';
+	return `${keepAllLabel(set)}${size}. Each then gets an edition name for its file.`;
 }
 
 /**

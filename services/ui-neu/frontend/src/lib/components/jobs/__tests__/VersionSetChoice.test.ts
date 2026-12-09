@@ -1,9 +1,8 @@
 // Open arms the coverage tool reports in VersionSetChoice.svelte are the compiler's `?? ''` fallbacks of
-// interpolated text and attributes (`name="{groupName}-view"`, `name="{groupName}-pick"`, `Angle {angle}`,
-// `#{member.row.index}`, `{set.members.length} titles`, the length | size line); every arm of the component's own
-// expressions runs below.
+// interpolated text and attributes (`name="{groupName}-pick"`, `name="{groupName}-{name}"`,
+// `#{member.row.index}`); every arm of the component's own expressions runs below.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { patchJob, updateTrack } from '$lib/api/jobs';
 import VersionSetChoice from '../VersionSetChoice.svelte';
 import type { VersionSet } from '$lib/jobs/version-sets';
@@ -55,8 +54,8 @@ afterEach(() => {
 describe('VersionSetChoice', () => {
 	it('lists the angles and the other versions as radios, with the kept one checked', () => {
 		show(three());
-		expect(screen.getByRole('radio', { name: /Angle 1/ })).toBeChecked();
-		expect(screen.getByRole('radio', { name: /Angle 2/ })).not.toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 2' })).not.toBeChecked();
 		expect(screen.getByRole('radio', { name: /#5/ })).not.toBeChecked();
 		expect(screen.getByText('Same film, 1:49 shorter')).toBeInTheDocument();
 		expect(screen.getByText('Same film, other angle')).toBeInTheDocument();
@@ -65,7 +64,7 @@ describe('VersionSetChoice', () => {
 
 	it('saves a choice as one PATCH that ticks it and unticks the others', async () => {
 		const onrefresh = show(three());
-		await fireEvent.click(screen.getByRole('radio', { name: /Angle 2/ }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
 		expect(patchJob).toHaveBeenCalledWith('job_1', {
 			tracks: [
@@ -111,8 +110,8 @@ describe('VersionSetChoice', () => {
 
 	it('shows the angle choice of the chosen view', () => {
 		show(bladeRunnerTracks());
-		expect(screen.getByRole('radio', { name: /Angle 1/ })).toBeChecked();
-		expect(screen.getByRole('radio', { name: /Angle 2/ })).not.toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Angle 2' })).not.toBeChecked();
 	});
 
 	it('lists a lone view and a lone angle as plain radios', () => {
@@ -121,8 +120,9 @@ describe('VersionSetChoice', () => {
 			{ ...bladeRunnerTracks()[5], title_class_ref: '00334.mpls:1' }
 		] as TrackView[];
 		show(tracks);
-		// the two versions and the All versions pick
+		// the two versions and the Keep both pick; Keep both covers keeping more than one
 		expect(screen.getAllByRole('radio')).toHaveLength(3);
+		expect(screen.queryByRole('checkbox', { name: 'Keep more than one' })).toBeNull();
 	});
 
 	it('keeps more than one through checkboxes, and ticking one saves the whole list', async () => {
@@ -153,12 +153,12 @@ describe('VersionSetChoice', () => {
 		tracks[1].unrippable = true;
 		tracks[2].status = 'skipped';
 		show(tracks, { status: 'ripping' });
-		expect(screen.getByRole('radio', { name: /Angle 2/ })).toBeDisabled();
+		expect(screen.getByRole('radio', { name: 'Angle 2' })).toBeDisabled();
 		expect(screen.getByRole('radio', { name: /#5/ })).toBeDisabled();
-		expect(screen.getByRole('radio', { name: /Angle 1/ })).not.toBeDisabled();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).not.toBeDisabled();
 		expect(screen.getByText("Not in MakeMKV's list")).toBeInTheDocument();
-		// All versions cannot keep a title that will not rip
-		expect(screen.getByRole('radio', { name: 'All versions' })).toBeDisabled();
+		// Keep all cannot keep a title that will not rip
+		expect(screen.getByRole('radio', { name: 'Keep all 3' })).toBeDisabled();
 	});
 
 	it('is read-only for a non-admin', () => {
@@ -177,7 +177,7 @@ describe('VersionSetChoice', () => {
 	it('shows a failed save and stays on the choice', async () => {
 		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
 		const onrefresh = show(three());
-		await fireEvent.click(screen.getByRole('radio', { name: /Angle 2/ }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Angle 2' }));
 		expect(await screen.findByText(/boom/)).toBeInTheDocument();
 		expect(onrefresh).not.toHaveBeenCalled();
 	});
@@ -191,7 +191,7 @@ describe('VersionSetChoice', () => {
 		const tracks = three().map((t) => ({ ...t, excluded: true }));
 		show(tracks);
 		for (const radio of screen.getAllByRole('radio')) expect(radio).not.toBeChecked();
-		expect(screen.getByRole('radio', { name: /Angle 1/ })).toBeEnabled();
+		expect(screen.getByRole('radio', { name: 'Angle 1' })).toBeEnabled();
 	});
 
 	it('unticking a box in checkbox mode saves the list without it', async () => {
@@ -207,7 +207,7 @@ describe('VersionSetChoice', () => {
 		const tracks = bladeRunnerTracks().filter((t) => ['00334.mpls:1', '00343.mpls:1'].includes(t.source_ref));
 		show(tracks);
 		expect(screen.getByRole('radio', { name: '3D' })).toBeChecked();
-		expect(screen.queryByRole('radio', { name: /Angle/ })).toBeNull();
+		expect(screen.queryByRole('radio', { name: /^Angle/ })).toBeNull();
 		expect(screen.queryByText('Other versions')).toBeNull();
 	});
 
@@ -225,10 +225,11 @@ describe('VersionSetChoice edition names', () => {
 	const allKept = () => three().map((t) => ({ ...t, excluded: false }));
 	const twoKept = () => three().map((t) => ({ ...t, excluded: t.id === 'trk_5' }));
 
-	it('names each version in place when more than one is kept', async () => {
+	it('names each kept version in its row when more than one is kept', async () => {
 		const onrefresh = show(twoKept());
 		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
-		expect(edits).toHaveLength(3);
+		expect(edits).toHaveLength(2);
+		expect(edits[1].closest('tr')).toHaveTextContent('00334.mpls:2');
 		await fireEvent.click(edits[1]);
 		const input = screen.getByRole('textbox', { name: 'Edition name' });
 		await fireEvent.input(input, { target: { value: 'Theatrical' } });
@@ -248,22 +249,23 @@ describe('VersionSetChoice edition names', () => {
 		expect(screen.getByText('Theatrical 3D')).toBeInTheDocument();
 	});
 
-	it('names the one kept version too, under the choice', async () => {
+	it('edition field appears only when both are kept', () => {
 		show(three());
-		const edits = screen.getAllByRole('button', { name: 'Edit Edition name' });
-		expect(edits).toHaveLength(1);
-		expect(screen.getByTestId('version-edition')).toBeInTheDocument();
-		await fireEvent.click(edits[0]);
-		const input = screen.getByRole('textbox', { name: 'Edition name' });
-		await fireEvent.input(input, { target: { value: '3D' } });
-		await fireEvent.keyDown(input, { key: 'Enter' });
-		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_3', { edition: '3D' }));
+		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+		expect(screen.queryByTestId('version-edition')).toBeNull();
+		expect(screen.queryByText('Names this version in the rows and in output file names.')).toBeNull();
+		cleanup();
+		const pair = bladeRunnerTracks()
+			.filter((t) => ['trk_3', 'trk_6'].includes(t.id))
+			.map((t) => ({ ...t, excluded: false }));
+		show(pair);
+		expect(screen.getByRole('radio', { name: 'Keep both' })).toBeChecked();
+		expect(screen.getAllByTestId('version-edition')).toHaveLength(2);
+		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
 	});
 
-	it('offers no name while All versions is picked, until Keep more than one names each', async () => {
+	it('names every version once all are kept', () => {
 		show(allKept());
-		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		expect(screen.getAllByRole('button', { name: 'Edit Edition name' })).toHaveLength(3);
 	});
 });
@@ -274,31 +276,48 @@ const keptIds = (call = 0) =>
 	(vi.mocked(patchJob).mock.calls[call][1].tracks ?? []).filter((e) => e.excluded === false).map((e) => e.track_id);
 
 describe('VersionSetChoice, the panel', () => {
-	it('explains the choice and shows the edition help whether one version is kept or several', async () => {
+	it('explains the choice', () => {
 		show(neon());
 		expect(screen.getByText('Which version of the film to keep')).toBeInTheDocument();
 		expect(
 			screen.getByText('Keep all of them, or pick a view and an angle, or one of the other versions.')
 		).toBeInTheDocument();
-		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
-		expect(screen.getByText('Names this version in the rows and in output file names.')).toBeInTheDocument();
 	});
 
-	it('offers All versions with its count, size, sentence and members', () => {
+	it('chooser lists the kept version first and Keep both last', () => {
+		const pair = bladeRunnerTracks()
+			.filter((t) => ['trk_3', 'trk_6'].includes(t.id))
+			.map((t) => ({ ...t, excluded: t.id === 'trk_3', expected_size_bytes: 31 * 1024 ** 3 }));
+		show(pair);
+		const rows = screen.getAllByRole('row').slice(1);
+		expect(rows).toHaveLength(3);
+		expect(rows[0]).toHaveTextContent('00343.mpls:1');
+		expect(rows[0]).toHaveAttribute('data-selected', 'true');
+		expect(within(rows[0]).getByRole('radio')).toBeChecked();
+		expect(rows[1]).toHaveTextContent('00334.mpls:1');
+		expect(rows[1]).toHaveAttribute('data-selected', 'false');
+		expect(rows[2]).toHaveTextContent('Keep both, about 62 GB. Each then gets an edition name for its file.');
+		expect(within(rows[2]).getByRole('radio', { name: 'Keep both' })).not.toBeChecked();
+		// the Rip column holds the radio
+		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['Title', 'Length', 'Size', 'Rip', 'Source']);
+		expect(within(rows[0]).getAllByRole('cell')[headers.indexOf('Rip')]).toContainElement(
+			within(rows[0]).getByRole('radio')
+		);
+	});
+
+	it('offers Keep all with its count, size and what it keeps', () => {
 		show(neon());
 		const all = screen.getByTestId('version-all');
-		expect(all).toHaveTextContent('5 titles');
-		expect(all).toHaveTextContent(/~[\d.]+ GB in total/);
+		expect(all).toHaveTextContent(/Keep all 5, about [\d.]+ GB\. Each then gets an edition name for its file\./);
 		expect(all).toHaveTextContent(
 			'Keeps every version of this film: both views, both angles, the shorter cut and the one with the extra intro'
 		);
-		expect(all).toHaveTextContent('#3, #4, #5, #6, #7');
 	});
 
-	it('ticks every member from All versions, in one PATCH, without touching the policy', async () => {
+	it('ticks every member from Keep all, in one PATCH, without touching the policy', async () => {
 		show(neon());
-		await fireEvent.click(screen.getByRole('radio', { name: 'All versions' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Keep all 5' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
 		expect(Object.keys(vi.mocked(patchJob).mock.calls[0][1])).toEqual(['tracks']);
 		expect(keptIds()).toEqual(['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7']);
@@ -306,11 +325,12 @@ describe('VersionSetChoice, the panel', () => {
 
 	it('shows each row with its length, size, role, source ref and class label', () => {
 		show(neon());
-		const angle = screen.getByRole('radio', { name: 'Angle 2' }).closest('label') as HTMLElement;
+		const angle = screen.getByRole('radio', { name: /^#4 / }).closest('tr') as HTMLElement;
 		expect(angle).toHaveTextContent('Same film, other angle');
 		expect(angle).toHaveTextContent('00334.mpls:2');
 		expect(angle).toHaveTextContent('Angle 2 of #3');
-		expect(angle).toHaveTextContent(/\d+h \d+m \d+s \|/);
+		expect(angle).toHaveTextContent(/\d+h \d+m \d+s/);
+		expect(angle).toHaveTextContent(/[\d.]+ GB/);
 	});
 
 	it('shows how an other version differs from the main version', () => {
@@ -350,33 +370,33 @@ describe('VersionSetChoice, the panel', () => {
 		expect(keptIds()).toEqual(['trk_4']);
 	});
 
-	it('shows All versions picked as a radio, with no view or angle checked', () => {
+	it('shows Keep all picked as a radio, with no view or angle checked', () => {
 		show(neon().map((t) => ({ ...t, excluded: false })));
-		expect(screen.getByRole('radio', { name: 'All versions' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Keep all 5' })).toBeChecked();
 		expect(screen.getByRole('radio', { name: '3D' })).not.toBeChecked();
 		expect(screen.getByRole('checkbox', { name: 'Keep more than one' })).not.toBeChecked();
 	});
 
-	it('shows the hint and checkboxes under Keep more than one, All versions included', async () => {
+	it('shows the hint and checkboxes under Keep more than one, Keep all included', async () => {
 		show(neon());
 		expect(screen.queryByText('Tick every version to keep.')).toBeNull();
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		expect(screen.getByText('Tick every version to keep.')).toBeInTheDocument();
-		expect(screen.getByRole('checkbox', { name: 'All versions' })).not.toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'Keep all 5' })).not.toBeChecked();
 		expect(screen.queryAllByRole('radio')).toHaveLength(0);
 	});
 
-	it('ticks and unticks All versions in checkbox mode; unticking keeps the main version', async () => {
+	it('ticks and unticks Keep all in checkbox mode; unticking keeps the main version', async () => {
 		show(neon());
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'All versions' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep all 5' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
 		expect(keptIds()).toEqual(['trk_3', 'trk_4', 'trk_5', 'trk_6', 'trk_7']);
 		cleanup();
 		vi.clearAllMocks();
 		show(neon().map((t) => ({ ...t, excluded: false })));
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'All versions' }));
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep all 5' }));
 		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(1));
 		expect(keptIds()).toEqual(['trk_3']);
 	});
@@ -391,7 +411,7 @@ describe('VersionSetChoice, the panel', () => {
 		expect(keptIds()).toEqual(['trk_3']);
 	});
 
-	it('folds only an other version back to that version, and leaves All versions alone', async () => {
+	it('folds only an other version back to that version, and leaves Keep all alone', async () => {
 		const tracks = neon();
 		tracks.find((t) => t.id === 'trk_3')!.excluded = true;
 		for (const id of ['trk_5', 'trk_7']) tracks.find((t) => t.id === id)!.excluded = false;
@@ -405,6 +425,6 @@ describe('VersionSetChoice, the panel', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Keep more than one' }));
 		expect(patchJob).not.toHaveBeenCalled();
-		expect(screen.getByRole('radio', { name: 'All versions' })).toBeChecked();
+		expect(screen.getByRole('radio', { name: 'Keep all 5' })).toBeChecked();
 	});
 });
