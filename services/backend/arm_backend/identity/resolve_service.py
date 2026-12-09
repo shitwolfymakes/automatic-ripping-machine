@@ -6,6 +6,9 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from arm_backend.constants import CONFIG_SINGLETON_ID
 
 from arm_backend.identity.ids import current_ids
 from arm_backend.identity.pipeline import resolve_job
@@ -19,7 +22,7 @@ from arm_backend.session_drain import (
     log_queued_applications,
 )
 from arm_backend.ws import WSHub
-from arm_common import Job, JobStatus, MediaType, with_log_context
+from arm_common import Config, Job, JobStatus, MediaType, with_log_context
 from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES, DiscType
 from arm_common.schemas import JobView, ResolveFanOutOutcomeView, ResolveMatch, ResolveRequest, ResolveResponse
 from arm_common.schemas.job_metadata import ExternalIds, JobIdentity, JobMetadata, flag_is_set, without_flags
@@ -195,10 +198,11 @@ def _apply_match_poster(job: Job, match: ResolveMatch, show_changed: bool) -> No
 def _clear_spent_markers(new_metadata: dict[str, Any], *, keep_match: bool) -> dict[str, Any]:
     """The merged bag without what a resolve makes moot, whatever the job's
     status: the `unidentified` flag (the operator has identified the disc),
-    a held suggestion, the automatic match's miss reasons, and the automatic
+    a blocked miss's marker (it no longer waits for an identity), a held
+    suggestion, the automatic match's miss reasons, and the automatic
     search's breakdown unless the identity applied is one of its own
     candidates (`keep_match`)."""
-    cleared = without_flags(new_metadata, "unidentified")
+    cleared = without_flags(new_metadata, "unidentified", "blocked_miss")
     cleared.pop("identity_suggestion", None)
     cleared.pop("identify_attempts", None)
     if not keep_match:
@@ -382,6 +386,14 @@ async def resolve_identity(
         )
 
 
+async def _keep_on_card(session: AsyncSession, job: Job) -> None:
+    """A missed video disc parked on its card until identified: identified now, it stays on the card for Start, with
+    the review gate's countdown when the gate is on (none while ripping is paused; un-pause stamps one)."""
+    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    counts_down = cfg is not None and cfg.hold_for_review and not cfg.ripping_paused
+    job.wait_start_time = datetime.now(UTC) if counts_down else None
+
+
 async def _resolve_identity(
     session: AsyncSession,
     job: Job,
@@ -396,7 +408,11 @@ async def _resolve_identity(
     if before_identity is None:
         before_identity = identity_snapshot(job)
 
+    # Read before the marker is cleared just below.
+    blocked_miss = job.status == JobStatus.AWAITING_REVIEW and flag_is_set(job.metadata_json, "blocked_miss")
     rip_waited_for_identity = _apply_resolve(job, req, keep_match=keep_match)
+    if blocked_miss:
+        await _keep_on_card(session, job)
     await resolve_job(session, job, hub=hub)
     session.add(job)
 
