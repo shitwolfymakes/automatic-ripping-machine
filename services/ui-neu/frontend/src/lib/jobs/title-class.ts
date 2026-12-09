@@ -1,5 +1,6 @@
 import type { TitleClass, TrackView } from '$lib/types/api.gen';
-import { formatTrackDuration } from '$lib/utils/format';
+import { formatBytes, formatMinSec, formatTrackDuration } from '$lib/utils/format';
+import type { TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
 
 /** A disc with at least this many decoy rows collapses them into one disclosure row. */
@@ -23,7 +24,7 @@ type LabelTrack = Pick<
 >;
 
 /** The label of a title MakeMKV's list does not hold: it is on the disc but cannot be ripped. */
-export const UNRIPPABLE_LABEL = "MakeMKV can't rip this";
+export const NOT_LISTED_LABEL = "Not in MakeMKV's list";
 
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
@@ -74,7 +75,12 @@ export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleCla
 		case 'decoy':
 			return { text: `Decoy playlist of ${of}`, tone: 'muted' };
 		case 'variant':
-			return { text: `${of} with an extra intro`, tone: 'muted' };
+			return {
+				text: track.playlist_name
+					? `${of} with an extra clip; the disc names it ${track.playlist_name}`
+					: `${of} with an extra clip`,
+				tone: 'muted'
+			};
 		case 'angle': {
 			const angle = parseTitleRef(track.source_ref)?.angle;
 			return { text: angle ? `Angle ${angle} of ${of}` : `Other angle of ${of}`, tone: 'muted' };
@@ -142,4 +148,100 @@ export function groupDecoys<T extends Classed>(rows: readonly T[], min: number):
 	}
 	for (const [ref, group] of groups) if (!placed.has(ref)) out.push(group);
 	return out;
+}
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+const KEPT_BECAUSE: Record<string, string> = {
+	first_listed: 'because MakeMKV lists it first.',
+	playlist_name: 'because the disc names it.',
+	thediscdb: 'because TheDiscDB names it the film.'
+};
+
+/**
+ * Why a kept title was chosen over the playlists with the same clips; `groupSize` is the kept row plus
+ * its decoys. Null when no reason is recorded.
+ */
+export function keptReasonText(track: Pick<TrackView, 'title_class_reason'>, groupSize: number): string | null {
+	const reason = track.title_class_reason;
+	if (!reason) return null;
+	if (reason === 'operator') return 'Chosen by you.';
+	const because = KEPT_BECAUSE[reason];
+	return because ? `Kept out of ${groupSize} playlists with the same clips, ${because}` : null;
+}
+
+/** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted. */
+export function summaryLine(s: TitleSummary): string[] {
+	const parts = [plural(s.total, 'title', 'titles') + ' on the disc'];
+	if (s.toRip > 0) parts.push(`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`);
+	if (s.otherVersions > 0) parts.push(`${plural(s.otherVersions, 'other version', 'other versions')} of the film`);
+	if (s.skipped > 0) {
+		const left = [
+			s.decoys > 0 ? plural(s.decoys, 'decoy', 'decoys') : '',
+			s.copies > 0 ? plural(s.copies, 'copy', 'copies') : '',
+			s.notContent > 0 ? `${s.notContent} not content` : ''
+		].filter(Boolean);
+		parts.push(`${s.skipped} skipped: ${left.join(', ')}`);
+	}
+	return parts;
+}
+
+function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {
+	return t.duration_seconds ?? t.expected_duration_seconds ?? 0;
+}
+
+/** "SPBD Copy Disclaimer Playlist" -> "copy disclaimer": the words between a leading code and "Playlist". */
+function nameWords(name: string | null | undefined): string | null {
+	const words = /^\S+\s+(.+?)\s+Playlist$/i.exec(name?.trim() ?? '')?.[1];
+	return words ? words.toLowerCase() : null;
+}
+
+function versionsReason(f: TitleFamily): string {
+	const variant = f.members[0];
+	const extra = formatMinSec(Math.max(0, secondsOf(variant) - secondsOf(f.parent)), 1);
+	const what = nameWords(variant.playlist_name);
+	const lead = what ? `with a ${extra} ${what} in front` : `with ${extra} extra in front`;
+	const ripped = f.members.some((m) => !m.excluded);
+	return `${lead}. ${ripped ? 'Ripped: every version' : 'Not ripped: one per film'}`;
+}
+
+/** A family's heading line and what follows it. */
+export function familyHeading(f: TitleFamily): { title: string; reason: string } {
+	switch (f.kind) {
+		case 'versions':
+			return {
+				title: `${plural(f.members.length, 'other version', 'other versions')} of the film`,
+				reason: versionsReason(f)
+			};
+		case 'skipped': {
+			const copies = f.members.filter((t) => t.title_class === 'duplicate').length;
+			const decoys = f.members.length - copies;
+			const title = [
+				decoys > 0 ? plural(decoys, 'decoy playlist', 'decoy playlists') : '',
+				copies > 0 ? plural(copies, 'copy', 'copies') : ''
+			]
+				.filter(Boolean)
+				.join(' and ');
+			return { title, reason: 'Never ripped' };
+		}
+		case 'copies':
+			return {
+				title: `${plural(f.members.length, 'copy', 'copies')} of #${f.parent.index}`,
+				reason: 'the same clips in the same order. Never ripped'
+			};
+	}
+}
+
+/** What a not-content row is: a loop or a clip another title already plays. */
+export function notContentText(
+	track: Pick<TrackView, 'title_class' | 'title_class_ref'>,
+	refIndex: RefIndex
+): { title: string; detail: string } {
+	if (track.title_class === 'repeat') {
+		return {
+			title: 'Repeated clip',
+			detail: `One clip that ${refText(track.title_class_ref, refIndex)} already plays`
+		};
+	}
+	return { title: 'Loop', detail: 'One short clip played over and over' };
 }

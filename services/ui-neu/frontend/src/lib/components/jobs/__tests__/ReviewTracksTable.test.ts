@@ -254,7 +254,7 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		// 00095: a long primary MakeMKV does not list
 		const first = withText('00095.mpls')!;
 		expect(first).toHaveTextContent('Main feature');
-		expect(first).toHaveTextContent("MakeMKV can't rip this");
+		expect(first).toHaveTextContent("Not in MakeMKV's list");
 		expect(first.querySelector('input[type="checkbox"]')).toBeDisabled();
 		// 00102: a short primary is an extra
 		expect(withText('00102.mpls')).toHaveTextContent('Extra');

@@ -6,7 +6,7 @@
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
-	import { UNRIPPABLE_LABEL } from '$lib/jobs/title-class';
+	import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import {
 		allVersionsLine,
 		allVersionsSize,
@@ -123,7 +123,7 @@
 {#snippet detail(member: VersionMember)}
 	<span class="version-set-detail">
 		{#if member.row.unrippable}
-			<span class="chip chip-sm chip-warning">{UNRIPPABLE_LABEL}</span>
+			<span class="chip chip-sm chip-warning">{NOT_LISTED_LABEL}</span>
 		{:else}
 			<span class="version-set-line">{versionLine(set, member)}</span>
 		{/if}

@@ -10,7 +10,7 @@
 		isDecoyGroup,
 		refIndexOf,
 		refText,
-		UNRIPPABLE_LABEL
+		NOT_LISTED_LABEL
 	} from '$lib/jobs/title-class';
 	import { groupVersions, isVersionSet, versionSummary } from '$lib/jobs/version-sets';
 	import { formatTrackDuration } from '$lib/utils/format';
@@ -176,7 +176,7 @@
 					aria-label="Include track {row.index}"
 					checked={!row.excluded}
 					onchange={(e) => handleTrackFieldUpdate(track.id, 'excluded', !e.currentTarget.checked)}
-					title={row.unrippable ? UNRIPPABLE_LABEL : tickTitle(meaning)}
+					title={row.unrippable ? NOT_LISTED_LABEL : tickTitle(meaning)}
 					disabled={meaning === 'not-ripped' || row.unrippable}
 				/>
 			{:else if trackId}

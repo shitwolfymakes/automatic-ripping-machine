@@ -156,7 +156,7 @@ describe('VersionSetChoice', () => {
 		expect(screen.getByRole('radio', { name: /Angle 2/ })).toBeDisabled();
 		expect(screen.getByRole('radio', { name: /#5/ })).toBeDisabled();
 		expect(screen.getByRole('radio', { name: /Angle 1/ })).not.toBeDisabled();
-		expect(screen.getByText("MakeMKV can't rip this")).toBeInTheDocument();
+		expect(screen.getByText("Not in MakeMKV's list")).toBeInTheDocument();
 		// All versions cannot keep a title that will not rip
 		expect(screen.getByRole('radio', { name: 'All versions' })).toBeDisabled();
 	});

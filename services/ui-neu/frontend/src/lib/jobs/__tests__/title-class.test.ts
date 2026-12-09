@@ -2,16 +2,22 @@ import { describe, it, expect } from 'vitest';
 import {
 	DECOY_GROUP_MIN,
 	decoyGroupText,
+	familyHeading,
 	groupDecoys,
 	isDecoyGroup,
 	isRawStream,
+	keptReasonText,
 	refIndexOf,
 	refText,
+	notContentText,
 	sourceName,
+	summaryLine,
 	titleClassLabel,
-	UNRIPPABLE_LABEL
+	NOT_LISTED_LABEL
 } from '../title-class';
 import type { TitleClass } from '$lib/types/api.gen';
+import { groupTitles, titleSummary } from '../title-groups';
+import { johnWickTracks } from './fixtures/john-wick';
 
 const idx = (ref: string) => (ref === '0' ? 0 : null);
 
@@ -72,7 +78,7 @@ describe('titleClassLabel', () => {
 	});
 	it('labels a decoy and a variant, falling back for an unknown ref', () => {
 		expect(label({ title_class: 'decoy', title_class_ref: '0' })?.text).toBe('Decoy playlist of #0');
-		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 with an extra intro');
+		expect(label({ title_class: 'variant', title_class_ref: '0' })?.text).toBe('#0 with an extra clip');
 		expect(label({ title_class: 'decoy', title_class_ref: '5' })?.text).toBe('Decoy playlist of title 5');
 	});
 });
@@ -103,9 +109,9 @@ describe('titleClassLabel for the version classes', () => {
 	});
 });
 
-describe('UNRIPPABLE_LABEL', () => {
-	it('says MakeMKV cannot rip it', () => {
-		expect(UNRIPPABLE_LABEL).toBe("MakeMKV can't rip this");
+describe('NOT_LISTED_LABEL', () => {
+	it('says the title is not on the list', () => {
+		expect(NOT_LISTED_LABEL).toBe("Not in MakeMKV's list");
 	});
 });
 
@@ -174,5 +180,89 @@ describe('groupDecoys', () => {
 		];
 		const out = groupDecoys(rows, 3);
 		expect(out.map((o) => (isDecoyGroup(o) ? `g${o.ref}` : o.n))).toEqual([4, 5, 'g9']);
+	});
+});
+
+describe('variant label', () => {
+	const label = (o: object) => titleClassLabel(o as never, idx);
+	it('adds the name the disc gives the variant', () => {
+		expect(
+			label({ title_class: 'variant', title_class_ref: '0', playlist_name: 'SPBD Copy Disclaimer Playlist' })?.text
+		).toBe('#0 with an extra clip; the disc names it SPBD Copy Disclaimer Playlist');
+	});
+});
+
+describe('review card copy on the John Wick disc', () => {
+	const tracks = johnWickTracks();
+	const groups = groupTitles(tracks);
+	const refIndex = refIndexOf(tracks);
+	const film = tracks.find((t) => t.index === 1)!;
+	const familyOf = (kind: string, group = 'feature') =>
+		groups.find((g) => g.key === group)!.families.find((f) => f.kind === kind)!;
+
+	it('keptReasonText names the reason for each source', () => {
+		expect(keptReasonText(film, 299)).toBe(
+			'Kept out of 299 playlists with the same clips, because MakeMKV lists it first.'
+		);
+		const as = (title_class_reason: never) => keptReasonText({ title_class_reason }, 299);
+		expect(as('playlist_name' as never)).toBe(
+			'Kept out of 299 playlists with the same clips, because the disc names it.'
+		);
+		expect(as('thediscdb' as never)).toBe(
+			'Kept out of 299 playlists with the same clips, because TheDiscDB names it the film.'
+		);
+		expect(as('operator' as never)).toBe('Chosen by you.');
+		expect(as(null as never)).toBeNull();
+	});
+
+	it('summaryLine states the counts and leaves out zeros', () => {
+		expect(summaryLine(titleSummary(groups))).toEqual([
+			'314 titles on the disc',
+			'10 to rip, about 44.1 GB',
+			'1 other version of the film',
+			'303 skipped: 298 decoys, 3 copies, 2 not content'
+		]);
+		expect(
+			summaryLine({
+				total: 1,
+				toRip: 0,
+				toRipBytes: 0,
+				otherVersions: 0,
+				decoys: 0,
+				copies: 0,
+				notContent: 0,
+				skipped: 0
+			})
+		).toEqual(['1 title on the disc']);
+	});
+
+	it('familyHeading words each family from its data', () => {
+		expect(familyHeading(familyOf('versions'))).toEqual({
+			title: '1 other version of the film',
+			reason: 'with a 1:00 copy disclaimer in front. Not ripped: one per film'
+		});
+		expect(familyHeading(familyOf('skipped'))).toEqual({
+			title: '298 decoy playlists and 2 copies',
+			reason: 'Never ripped'
+		});
+		expect(familyHeading(familyOf('copies', 'extras'))).toEqual({
+			title: '1 copy of #132',
+			reason: 'the same clips in the same order. Never ripped'
+		});
+	});
+
+	it('the versions reason falls back without a usable name and follows the tick', () => {
+		const f = familyOf('versions');
+		const nameless = { ...f, members: [{ ...f.members[0], playlist_name: null, excluded: false }] };
+		expect(familyHeading(nameless).reason).toBe('with 1:00 extra in front. Ripped: every version');
+	});
+
+	it('notContentText names loops and repeats', () => {
+		const by = (i: number) => tracks.find((t) => t.index === i)!;
+		expect(notContentText(by(0), refIndex)).toEqual({ title: 'Loop', detail: 'One short clip played over and over' });
+		expect(notContentText(by(222), refIndex)).toEqual({
+			title: 'Repeated clip',
+			detail: 'One clip that #132 already plays'
+		});
 	});
 });

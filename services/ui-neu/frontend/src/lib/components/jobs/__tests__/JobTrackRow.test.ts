@@ -297,7 +297,7 @@ describe('JobTrackRow', () => {
 		it('shows the chips that tell a title apart, with their tone', () => {
 			const chips: RowChip[] = [
 				{ testid: 'track-angle', text: 'Angle 2', tone: 'info' },
-				{ testid: 'track-unrippable', text: "MakeMKV can't rip this", tone: 'warning' }
+				{ testid: 'track-unrippable', text: "Not in MakeMKV's list", tone: 'warning' }
 			];
 			renderRow(pilot(), { chips });
 			expect(within(cell('Title')).getByTestId('track-angle')).toHaveClass('chip', 'chip-sm', 'chip-info');

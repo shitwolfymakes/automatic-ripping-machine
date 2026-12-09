@@ -260,7 +260,7 @@ describe('rowChips and factChips', () => {
 		expect(chips).toEqual([
 			{ testid: 'track-angle', text: 'Angle 2', tone: 'info' },
 			{ testid: 'track-3d', text: '3D', tone: 'info' },
-			{ testid: 'track-unrippable', text: "MakeMKV can't rip this", tone: 'warning' }
+			{ testid: 'track-unrippable', text: "Not in MakeMKV's list", tone: 'warning' }
 		]);
 		expect(factChips(row({ angle: 2, classLabel: { text: 'Angle 2 of 2', tone: 'info' } }))).toEqual([]);
 	});
