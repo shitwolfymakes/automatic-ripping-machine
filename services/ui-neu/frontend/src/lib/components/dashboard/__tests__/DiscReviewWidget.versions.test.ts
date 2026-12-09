@@ -193,9 +193,8 @@ describe('DiscReviewWidget, versions of the film', () => {
 		expect(screen.queryByRole('combobox', { name: 'Versions to rip' })).toBeNull();
 	});
 
-	it('shows the versions as one row and its choice in the Info table', async () => {
+	it('shows the versions as one row and its choice in the Titles panel, open by default for a movie at review', async () => {
 		show(load({ state: 'ready' }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
 		const summary = await screen.findByRole('button', { name: /6 versions of the film: keeping #3/ });
 		await fireEvent.click(summary);
 		expect(screen.getByRole('radio', { name: /Angle 2/ })).toBeInTheDocument();

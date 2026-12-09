@@ -70,6 +70,8 @@
 
 	const reviewData = new DiscReviewData(() => job?.id);
 	const sections = new ReviewSections();
+	// A movie awaiting review opens on its titles.
+	if (job?.status === 'awaiting_review' && job.media_type === 'movie') sections.open('titles');
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 	// "Matching episodes..." while the Backend re-matches after a series pick or a
 	// flip to TV; job.identity_updated for this job (or a timeout) ends it.
@@ -407,21 +409,9 @@
 			</div>
 		{/if}
 
-		{#if sections.isOpen('info')}
-			<JobInfoForm
-				{job}
-				{isTv}
-				focusField={sections.infoFocus}
-				onsaved={(c) => {
-					if (isTv && (c.season || c.disc)) matching.start();
-				}}
-				onrefresh={() => {
-					onrefresh?.();
-					reviewData.loadDetail();
-				}}
-			/>
-			<!-- Scanned titles (pre-rip) / tracks (post-rip) live at the bottom of the Info tab -->
-			<div class="disc-review-widget-panel-top">
+		{#if sections.isOpen('titles') && (isVideo || isMusic)}
+			<!-- Scanned titles (pre-rip) / tracks (post-rip) -->
+			<div class="disc-review-widget-panel">
 				{#if reviewData.initialLoading}
 					<p class="disc-review-widget-loading">Loading...</p>
 				{:else}
@@ -440,6 +430,21 @@
 					/>
 				{/if}
 			</div>
+		{/if}
+
+		{#if sections.isOpen('info')}
+			<JobInfoForm
+				{job}
+				{isTv}
+				focusField={sections.infoFocus}
+				onsaved={(c) => {
+					if (isTv && (c.season || c.disc)) matching.start();
+				}}
+				onrefresh={() => {
+					onrefresh?.();
+					reviewData.loadDetail();
+				}}
+			/>
 		{/if}
 	</div>
 
@@ -587,8 +592,5 @@
 	.disc-review-widget-panel {
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
-	}
-	.disc-review-widget-panel-top {
-		border-top: 1px solid var(--color-border);
 	}
 </style>

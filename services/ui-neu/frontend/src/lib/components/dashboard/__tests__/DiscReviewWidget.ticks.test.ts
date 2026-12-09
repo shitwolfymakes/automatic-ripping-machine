@@ -47,7 +47,7 @@ describe('DiscReviewWidget tick counts', () => {
 			props: { job: createJob({ status: 'awaiting_review', rip_method: 'mkv_all' }), paused: false }
 		});
 		await waitFor(() => expect(screen.getByTestId('rip-row')).toHaveTextContent(/Rips all 4 titles.*2 transcode/));
-		await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 		await waitFor(() =>
 			expect(screen.getByTestId('rip-plan-line')).toHaveTextContent(/Rips all 4 titles.*2 transcode/)
 		);

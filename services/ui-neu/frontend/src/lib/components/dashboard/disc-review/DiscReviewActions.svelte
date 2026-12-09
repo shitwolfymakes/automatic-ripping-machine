@@ -117,6 +117,14 @@
 			aria-pressed={sections.isOpen('title')}>Search</button
 		>
 	{/if}
+	{#if isVideo || isMusic}
+		<button
+			type="button"
+			onclick={() => sections.toggle('titles')}
+			class="btn disc-review-widget-action-btn"
+			aria-pressed={sections.isOpen('titles')}>Titles</button
+		>
+	{/if}
 	{#if episodeRow && (episodeRow.state !== 'matched' || sections.isOpen('episodes'))}
 		<button
 			type="button"

@@ -147,6 +147,26 @@ describe('DiscReviewActions: Search', () => {
 	});
 });
 
+describe('DiscReviewActions: Titles', () => {
+	it('toggles the titles section for a video disc, after Search', async () => {
+		const { sections } = setup({ isVideo: true });
+		const labels = screen.getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(labels.indexOf('Titles')).toBe(labels.indexOf('Search') + 1);
+		expect(btn('Titles')).toHaveAttribute('aria-pressed', 'false');
+		await fireEvent.click(btn('Titles'));
+		expect(sections.isOpen('titles')).toBe(true);
+		await waitFor(() => expect(btn('Titles')).toHaveAttribute('aria-pressed', 'true'));
+	});
+
+	it('shows Titles for a music disc and not for a data disc', () => {
+		setup({ isMusic: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup();
+		expect(maybeBtn('Titles')).toBeNull();
+	});
+});
+
 describe('DiscReviewActions: Episodes', () => {
 	it('is hidden for a null row', () => {
 		setup({ episodeRow: null });

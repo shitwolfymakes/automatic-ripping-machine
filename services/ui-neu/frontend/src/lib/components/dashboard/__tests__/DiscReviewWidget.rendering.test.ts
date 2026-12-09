@@ -282,8 +282,8 @@ describe('DiscReviewWidget', () => {
 			);
 			renderWidget({ disc_type: 'bluray' });
 			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => {
 				expect(screen.getByText('Demon in Lace')).toBeInTheDocument();
 				expect(screen.getByText('Kolchak_t00.mkv')).toBeInTheDocument();
@@ -298,8 +298,8 @@ describe('DiscReviewWidget', () => {
 			);
 			renderWidget({ id: 'job_3', disc_type: 'bluray', media_type: 'tv' });
 			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => expect(screen.getByText('Ep')).toBeInTheDocument());
 			const epInput = screen.getByPlaceholderText('--');
 			await fireEvent.change(epInput, { target: { value: '7' } });
@@ -396,8 +396,8 @@ describe('DiscReviewWidget', () => {
 		);
 		renderWidget({ status: 'awaiting_user_id' });
 		// The tracks table lives at the bottom of the Info tab — open it first.
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-		await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 		await waitFor(() => expect(screen.getByText('Scanned titles (2)')).toBeInTheDocument());
 	});
 

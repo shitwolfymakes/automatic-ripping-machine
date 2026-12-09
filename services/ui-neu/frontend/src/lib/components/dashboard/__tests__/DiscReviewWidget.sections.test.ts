@@ -386,7 +386,7 @@ describe('DiscReviewWidget sections', () => {
 		it("puts the preview's file names in the tracks table", async () => {
 			mockPreview.mockResolvedValue({ items: [{ track_id: 'trk_1', output_name: 'Kolchak S01E01.mkv' }] } as never);
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByTestId('track-generated-name')).toHaveTextContent('Kolchak S01E01.mkv');
 		});
 
@@ -395,7 +395,7 @@ describe('DiscReviewWidget sections', () => {
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
 			await waitFor(() => expect(mockPreview).toHaveBeenCalled());
 			await new Promise((r) => setTimeout(r, 0));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByRole('table')).toBeInTheDocument();
 			expect(screen.queryByTestId('track-generated-name')).toBeNull();
 		});
