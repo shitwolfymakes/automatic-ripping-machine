@@ -175,7 +175,9 @@ describe('review card copy on the John Wick disc', () => {
 	it('keptReasonText gives no reason to a kept title with no decoys', () => {
 		expect(keptReasonText(film, 1)).toBeNull();
 		expect(keptReasonText({ title_class_reason: 'operator' }, 1)).toBeNull();
-		expect(keptReasonText(film, 2)).toBe('Kept out of 2 playlists with the same clips, because MakeMKV lists it first.');
+		expect(keptReasonText(film, 2)).toBe(
+			'Kept out of 2 playlists with the same clips, because MakeMKV lists it first.'
+		);
 	});
 
 	it('summaryLine states the counts and leaves out zeros', () => {
