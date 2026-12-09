@@ -1,4 +1,4 @@
-"""One weighted identify: evidence -> queries -> retrieve -> score -> decide, with the second-kind pass (spec 3, 5)."""
+"""One weighted identify: evidence -> queries -> retrieve -> score -> decide, with the second-kind pass."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from arm_backend.metadata.match.decide import (
     Decision,
     Thresholds,
     Verdict,
+    auto_pickable,
     decide,
     text_disagrees,
 )
@@ -78,6 +79,7 @@ async def identify_weighted(
         shortlist=_count(verdict),
         runner_up=verdict.runner_up_score,
         thresholds=thresholds,
+        pickable=auto_pickable(verdict, thresholds),
     )
     if verdict.decision is not Decision.ACCEPT or verdict.winner is None:
         return Weighted(None, match)
@@ -106,7 +108,7 @@ def explain_exact(
     ev: DiscEvidence, result: MetadataResult, how: str, thresholds: Thresholds = DEFAULT_THRESHOLDS
 ) -> IdentifyMatch | None:
     """The text score of an exact hit (TheDiscDB, fingerprint). It is never re-ranked: the hit applies either way,
-    and a very low score only sets `text_disagrees` for the card to say so (D68)."""
+    and a very low score only sets `text_disagrees` for the card to say so."""
     candidate = exact_candidate(result)
     if candidate is None:
         return None

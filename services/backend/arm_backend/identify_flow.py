@@ -24,12 +24,12 @@ from arm_backend.rip_preset_resolution import (
     resolve_rip_preset_for_job,
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.identity.apply import apply_identity_result, suggest_identity, suggest_shortlist
+from arm_backend.identity.apply import apply_identity_result, shortlist_rows, suggest_identity, suggest_shortlist
 from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
 from arm_backend.identity.sources.base import Source
-from arm_backend.identity.sources.registry import auto_apply_for, enabled_hint_sources
+from arm_backend.identity.sources.registry import auto_apply_for, auto_pick_best_for, enabled_hint_sources
 from arm_backend.identity.sources.thediscdb import (
     SOURCE_ID as THEDISCDB,
     build_claims,
@@ -415,7 +415,7 @@ class IdentifyFlow:
             self.attempts.extend(self.dispatcher.last_attempts)
 
     def _exact(self, scan: ScanResult, hit: MetadataResult, how: str) -> Identification:
-        """A hit found by an exact route (TheDiscDB, fingerprint): it wins, with its text score stored (D68)."""
+        """A hit found by an exact route (TheDiscDB, fingerprint): it wins, with its text score stored."""
         return self.dispatcher.explain_exact(
             scan, hit, how=how, hint_ids=[h.id for h in self.hints], iso_name=self.iso_name
         )
@@ -643,7 +643,7 @@ class IdentifyFlow:
     async def _hold_shortlist(
         self, job: Job, cfg: Config, scan: ScanResult, match: IdentifyMatch, miss_title: str | None
     ) -> None:
-        """Several close titles fit: the operator picks one (D67). The disc follows the video miss path (it waits
+        """Several close titles fit: the operator picks one. The disc follows the video miss path (it waits
         with `block_on_miss`, else it rips unidentified) and the shortlist rides on the job for the card. Nothing
         from a candidate reaches the job's identity."""
         job.metadata_json = suggest_shortlist(job.metadata_json, match, now=datetime.now(timezone.utc))
@@ -726,8 +726,27 @@ class IdentifyFlow:
         }
         job_events.log_identify_held(job, job_events.previously_ripped_reason(previous.id))
 
+    async def _auto_pick_best(self, job: Job, cfg: Config) -> None:
+        """A close shortlist whose top row clears the guards (no tie, a fitting title) and whose media type has the
+        "pick the best" switch on: ask the provider for the top row, as an accept of `alternative=0` does, and let it
+        stand as the hit. Any miss leaves the shortlist for the operator."""
+        match = self.match
+        if self.result is not None or match is None or not self._is_shortlist() or not match.pickable:
+            return
+        top = shortlist_rows(match)[0]
+        if not auto_pick_best_for(cfg, top.kind):
+            return
+        found = await self.dispatcher.refetch(top, cfg)
+        if found is None:
+            logger.info("identify: auto-pick of %r found no provider record; shortlist kept", top.title)
+            return
+        self.result = found
+        self.match = match.model_copy(update={"picked": 0, "auto_picked": True})
+        job_events.log_auto_picked(job, top.title, top.year, top.score)
+
     async def _identify_new_disc(self, job: Job, cfg: Config, scan: ScanResult) -> None:
         await self._dispatch(job, cfg, scan)
+        await self._auto_pick_best(job, cfg)
         miss_title = self._miss_title(scan)
         self._record_identify_sections(job)
 

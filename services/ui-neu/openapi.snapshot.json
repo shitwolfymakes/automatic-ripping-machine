@@ -1996,7 +1996,7 @@
           "jobs"
         ],
         "summary": "Accept Identity Suggestion",
-        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; D64: the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
+        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
         "operationId": "accept_identity_suggestion_api_jobs__job_id__identity_accept_post",
         "security": [
           {
@@ -9715,6 +9715,17 @@
             ],
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "anyOf": [
               {
@@ -9904,6 +9915,17 @@
               }
             ],
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "anyOf": [
@@ -10097,6 +10119,10 @@
             "type": "boolean",
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "type": "boolean",
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "type": "boolean",
             "title": "Ripping Paused"
@@ -10174,6 +10200,10 @@
           "movie_auto_apply": {
             "type": "boolean",
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "type": "boolean",
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "type": "boolean",
@@ -10285,6 +10315,7 @@
           "disc_hint_sources",
           "episode_match_tolerance_seconds",
           "episode_auto_apply",
+          "episode_auto_pick_best",
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
@@ -10303,6 +10334,7 @@
           "search_provider_tv",
           "search_provider_music",
           "movie_auto_apply",
+          "movie_auto_pick_best",
           "music_auto_apply",
           "crc64service_enabled",
           "updated_by_user_id",
@@ -13075,6 +13107,11 @@
             "title": "Text Disagrees",
             "default": false
           },
+          "pickable": {
+            "type": "boolean",
+            "title": "Pickable",
+            "default": false
+          },
           "evidence": {
             "$ref": "#/components/schemas/MatchEvidence"
           },
@@ -13111,6 +13148,11 @@
             ],
             "title": "Picked"
           },
+          "auto_picked": {
+            "type": "boolean",
+            "title": "Auto Picked",
+            "default": false
+          },
           "runner_up": {
             "anyOf": [
               {
@@ -13134,7 +13176,7 @@
           "thresholds"
         ],
         "title": "IdentifyMatch",
-        "description": "Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
+        "description": "Why the weighted search decided what it did. `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
       },
       "IdentifyRequest": {
         "properties": {

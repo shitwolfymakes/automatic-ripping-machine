@@ -1,7 +1,7 @@
-"""Collect the provider candidates a disc's queries find, merged across providers (spec 3).
+"""Collect the provider candidates a disc's queries find, merged across providers.
 
 One identify spends at most `MAX_LIST_CALLS` list searches, `MAX_DETAIL_CALLS` detail calls and one year-filtered
-TMDb retry (D63, D70). A list call is each query against each enabled source for a kind, through the providers'
+TMDb retry. A list call is each query against each enabled source for a kind, through the providers'
 own `search_candidates` capability; a detail call fills the runtime of a promising candidate that has none.
 Calls run in parallel through each provider's shared `ExternalHttp` handler (its rate limit and retries), each
 bounded by the provider call deadline, and a source that fails drops out of that step.
@@ -36,7 +36,7 @@ MAX_LIST_CALLS = 12
 MAX_DETAIL_CALLS = 3
 MAX_YEAR_RETRIES = 1
 LIST_LIMIT = 10
-# A candidate is worth a detail call only when its text, year and kind already score this much (spec 3.2).
+# A candidate is worth a detail call only when its text, year and kind already score this much.
 DETAIL_PRESCORE_MIN = 25.0
 # A year at least this reliable that no unfiltered result carries gets one year-filtered TMDb retry.
 YEAR_RETRY_MIN_RELIABILITY = 0.8
@@ -322,7 +322,7 @@ class Retriever:
         budget: Budget,
         groups: list[_Group],
     ) -> None:
-        """D70: one TMDb movie search filtered by a trusted year, when no unfiltered result carries that year."""
+        """One TMDb movie search filtered by a trusted year, when no unfiltered result carries that year."""
         strong = [y for y in ev.years if y.reliability >= YEAR_RETRY_MIN_RELIABILITY]
         tmdb = next((s for s in sources_for(cfg, "movie", self._sources) if s.id == "tmdb"), None)
         if not strong or not queries or tmdb is None or "movie" not in kinds or budget.retry_left <= 0:

@@ -234,6 +234,19 @@ def test_auto_apply_for_maps_each_kind_to_its_switch() -> None:
     assert auto_apply_for(None, "movie") is True
 
 
+def test_auto_pick_best_for_needs_the_kinds_auto_apply_and_its_own_switch() -> None:
+    from arm_backend.identity.sources.registry import auto_pick_best_for
+
+    cfg = Config(id=1, movie_auto_pick_best=True, episode_auto_pick_best=False, music_auto_apply=True)
+    assert auto_pick_best_for(cfg, "movie") is True
+    assert auto_pick_best_for(cfg, "tv") is False
+    # Music has no shortlist, and an unknown kind is never picked for.
+    assert auto_pick_best_for(cfg, "music") is False
+    assert auto_pick_best_for(cfg, "weird") is False
+    cfg.movie_auto_apply = False
+    assert auto_pick_best_for(cfg, "movie") is False
+
+
 def test_search_provider_need_not_be_on_the_ranked_list():
     """The automatic TV order (`episode_sources`) leaves OMDb off while
     `search_provider_tv` still offers it, so the box's provider is honoured

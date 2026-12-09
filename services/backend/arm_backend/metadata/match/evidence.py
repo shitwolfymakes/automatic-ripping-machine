@@ -28,7 +28,7 @@ from arm_backend.metadata.match.tokens import TRUNCATED_LABEL_LENGTH, ParsedTitl
 
 TITLE_SOURCES = ("bd_title", "iso_name", "label")
 
-# How far a year read from the text is trusted (spec 1.2).
+# How far a year read from the text is trusted.
 _PAREN_RELIABILITY = {"iso_name": 0.9, "bd_title": 0.8, "label": 0.3}
 _ISO_BARE_RELIABILITY = 0.5
 _BARE_RELIABILITY = 0.3
@@ -188,7 +188,7 @@ def _kind(
     parsed: Sequence[ParsedTitle],
     position: tuple[int | None, int | None],
 ) -> tuple[float, str]:
-    """The first signal that matches decides (spec 1.4); a feature outranks a disc marker."""
+    """The first signal that matches decides; a feature outranks a disc marker."""
     if looks_episodic(titles):
         return P_TV_EPISODIC, f"{len(_episode_seconds(titles))} episode-length titles"
     if any(p.season is not None for p in parsed):

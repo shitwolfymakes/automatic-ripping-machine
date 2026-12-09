@@ -223,6 +223,20 @@ def log_identify_held(job: Job, reason: str) -> None:
         log_event(logger, "identify.held", f"held: {reason}", reason=reason)
 
 
+def log_auto_picked(job: Job, title: str, year: int | None, score: float) -> None:
+    """The weighted search offered a close shortlist and the "pick the best" switch applied its top row."""
+    named = f"{title} ({year})" if year is not None else title
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "identify.auto_picked",
+            f"several titles fit closely; applied the top one, {named!r} (score {score:.0f})",
+            title=title,
+            year=year,
+            score=score,
+        )
+
+
 def log_disc_removed(job: Job) -> None:
     """The disc left the drive while the job waited to rip, so the job was abandoned."""
     with with_log_context(job_id=job.id):

@@ -1,4 +1,4 @@
-"""Accept, shortlist or no match, from ranked candidate scores (D62).
+"""Accept, shortlist or no match, from ranked candidate scores.
 
     accept     S1 >= 65 and S1 - S2 >= 10 and T1 >= 0.7  (S2 = 0 when alone)
     shortlist  not accept and S1 >= 40: up to 5 candidates with S >= 40 and S >= S1 - 25
@@ -30,7 +30,7 @@ class Thresholds:
     title_min: float = 0.7
     max_shortlist: int = 5
     band: float = 25.0
-    # An exact hit whose text scores below this gets the `text_disagrees` note (D68).
+    # An exact hit whose text scores below this gets the `text_disagrees` note.
     text_disagrees_below: float = 20.0
 
 
@@ -69,6 +69,16 @@ def decide(scored: Iterable[ScoredCandidate], thresholds: Thresholds = DEFAULT_T
     if accepted:
         return Verdict(Decision.ACCEPT, top, (), runner_up)
     return Verdict(Decision.SHORTLIST, top, _shortlist(ranked, thresholds), runner_up)
+
+
+def auto_pickable(verdict: Verdict, thresholds: Thresholds = DEFAULT_THRESHOLDS) -> bool:
+    """A shortlist whose top row may be applied without the operator: it leads the runner-up by some margin (a tie
+    stays a choice) and its title fits (`T1 >= title_min`, so runtime and year alone never pick a title)."""
+    top = verdict.winner
+    if verdict.decision is not Decision.SHORTLIST or top is None or not verdict.shortlist:
+        return False
+    runner_up = verdict.runner_up_score if verdict.runner_up_score is not None else 0.0
+    return top.score > runner_up and top.title_fit >= thresholds.title_min
 
 
 def text_disagrees(scored: ScoredCandidate, thresholds: Thresholds = DEFAULT_THRESHOLDS) -> bool:
