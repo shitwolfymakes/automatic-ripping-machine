@@ -15565,6 +15565,17 @@
         ],
         "title": "JobView"
       },
+      "KeptBy": {
+        "type": "string",
+        "enum": [
+          "playlist_name",
+          "thediscdb",
+          "first_listed",
+          "operator"
+        ],
+        "title": "KeptBy",
+        "description": "Why a kept title won its group of titles that play the same feature."
+      },
       "KeyCheckRequest": {
         "properties": {
           "value": {
@@ -22221,6 +22232,16 @@
             "type": "boolean",
             "title": "Unrippable",
             "default": false
+          },
+          "title_class_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/KeptBy"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "stage": {
             "anyOf": [

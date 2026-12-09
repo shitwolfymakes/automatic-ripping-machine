@@ -12,6 +12,7 @@ from arm_common.enums import (
     VIDEO_DISC_TYPES,
     DiscType,
     JobStatus,
+    KeptBy,
     MediaType,
     RipInvocation,
     RipMethod,
@@ -511,6 +512,9 @@ class TrackView(BaseModel):
     # stereo_3d too: the ripper reads it to know which titles' scan size counts the dependent view.
     stereo_3d: bool = False
     unrippable: bool = False
+    # Why this kept title won its group (set only on a kept title other titles point at). Display-only, set by
+    # get_job_detail.
+    title_class_reason: KeptBy | None = None
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
     # Display-only, set by get_job_detail.
     stage: TrackStageView | None = None

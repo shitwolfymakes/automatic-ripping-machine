@@ -10,6 +10,7 @@ from sqlmodel import col, select
 
 from arm_backend.auto_session import load_transcode_preset
 from arm_backend.config import settings
+from arm_backend.identity.proposals import MANUAL, preferred_titles
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
@@ -37,7 +38,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, MediaType, TranscodeTool
+from arm_common.enums import TERMINAL_JOB_STATUSES, KeptBy, MediaType, TitleClass, TranscodeTool
 from arm_common.models import TranscodePreset, TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -292,6 +293,32 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
+def pointed_at_refs(tracks: Sequence[Track]) -> frozenset[str]:
+    """The refs some other title points at: the kept titles that have a group."""
+    return frozenset(t.title_class_ref for t in tracks if t.title_class_ref is not None)
+
+
+def kept_reason(track: Track, pointed_at: frozenset[str], preferred: frozenset[str]) -> KeptBy | None:
+    """Why `track` won its group, in the order the classifier keeps one: the operator's choice, its playlist
+    name, TheDiscDB's main movie, else it was listed first. None for a title that is not a kept title of a group."""
+    if track.title_class not in (TitleClass.PRIMARY, TitleClass.EDITION) or track.source_ref not in pointed_at:
+        return None
+    if (track.identity_provenance or {}).get("title_class") == MANUAL:
+        return KeptBy.OPERATOR
+    if track.playlist_name:
+        return KeptBy.PLAYLIST_NAME
+    if track.source_ref in preferred:
+        return KeptBy.THEDISCDB
+    return KeptBy.FIRST_LISTED
+
+
+def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
+    """The reason of every kept title that has one, by track id."""
+    pointed_at = pointed_at_refs(tracks)
+    reasons = ((t.id, kept_reason(t, pointed_at, preferred)) for t in tracks)
+    return {track_id: reason for track_id, reason in reasons if reason is not None}
+
+
 def _track_view(
     track: Track,
     latest_task: dict[str, TranscodeTask],
@@ -301,6 +328,7 @@ def _track_view(
     stereo_3d: frozenset[str] = frozenset(),
     unrippable: frozenset[str] = frozenset(),
     version_name: str | None = None,
+    reason: KeptBy | None = None,
 ) -> TrackView:
     """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
     whether its rip can be cancelled, its output category on a job of `media_type`, the review facts of the
@@ -310,6 +338,7 @@ def _track_view(
     tv.version_name = version_name
     tv.stereo_3d = track.source_ref in stereo_3d
     tv.unrippable = track.source_ref in unrippable
+    tv.title_class_reason = reason
     tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
@@ -363,10 +392,21 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
     unrippable = frozenset() if scan is None else unrippable_refs(scan)
     names = version_names(tracks, stereo_3d)
+    reasons = kept_reasons(tracks, preferred_titles(job))
     return JobDetailView(
         job=job_view,
         tracks=[
-            _track_view(t, latest_task, stages, job.status, job.media_type, stereo_3d, unrippable, names.get(t.id))
+            _track_view(
+                t,
+                latest_task,
+                stages,
+                job.status,
+                job.media_type,
+                stereo_3d,
+                unrippable,
+                names.get(t.id),
+                reasons.get(t.id),
+            )
             for t in tracks
         ],
         titles_read=_titles_read(job, tracks),
