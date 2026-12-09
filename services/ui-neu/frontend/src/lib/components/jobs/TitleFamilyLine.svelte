@@ -1,18 +1,107 @@
 <script lang="ts">
-	// One family of titles hanging off a kept row, as one line: what the titles are and why they are
-	// left out. A versions family carries its `set`, the input VersionSetChoice takes.
-	import { familyHeading } from '$lib/jobs/title-class';
+	// One family of titles hanging off a kept row: a toggle naming the titles and why they are left out,
+	// and when open, the version chooser, the decoy list or the copies sentence. `open` may be bound so a
+	// kept row's "Choose another" can open its family.
+	import type { JobView, TrackView } from '$lib/types/api.gen';
+	import { patchJob } from '$lib/api/jobs';
+	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
+	import { formatTrackDuration } from '$lib/utils/format';
+	import { copiesText, familyHeading, playlistOf } from '$lib/jobs/title-class';
 	import { familyAnchor, type TitleFamily } from '$lib/jobs/title-groups';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
+	import VersionSetChoice from './VersionSetChoice.svelte';
 
 	interface Props {
 		family: TitleFamily;
+		job: JobView;
+		tracks: TrackView[];
+		/** An admin may pick another title as the film; anyone else reads the list. */
+		canEdit: boolean;
+		onrefresh?: () => void;
+		open?: boolean;
 	}
-	let { family }: Props = $props();
+	let { family, job, tracks, canEdit, onrefresh, open = $bindable() }: Props = $props();
+
+	const PAGE = 5;
 
 	let heading = $derived(familyHeading(family));
+	let showAll = $state(false);
+	let shown = $derived(showAll ? family.members : family.members.slice(0, PAGE));
+	let busy = $state(false);
+	let error = $state<string | null>(null);
+
+	async function useAsFilm(track: TrackView) {
+		busy = true;
+		error = null;
+		try {
+			await patchJob(job.id, { tracks: [{ track_id: track.id, make_kept: true }] });
+			onrefresh?.();
+		} catch (e) {
+			error = toErrorMessage(e, 'Unknown error');
+		} finally {
+			busy = false;
+		}
+	}
 </script>
 
 <div class="panel-section" id={familyAnchor(family)} data-testid="title-family" data-kind={family.kind}>
-	<span class="review-tracks-table-title">{heading.title}</span>
-	<span class="review-tracks-table-muted">{heading.reason}</span>
+	<div class="flex flex-wrap items-center gap-1.5">
+		<button type="button" class="btn btn-ghost btn-sm" aria-expanded={!!open} onclick={() => (open = !open)}>
+			<Glyph name="chevron-right" class="chevron" />
+			<span class="review-tracks-table-title">{heading.title}</span>
+		</button>
+		<span class="review-tracks-table-muted">{heading.reason}</span>
+	</div>
+	{#if open}
+		<div class="mt-2">
+			{#if error}
+				<p class="field-error mb-2">{error}</p>
+			{/if}
+			{#if family.kind === 'versions' && family.set}
+				<VersionSetChoice {job} set={family.set} {tracks} {canEdit} {onrefresh} />
+			{:else if family.kind === 'skipped'}
+				<div class="overflow-x-auto review-tracks-table-scroll">
+					<table class="table review-tracks-table">
+						<thead>
+							<tr>
+								<th class="table-header">#</th>
+								<th class="table-header">Playlist</th>
+								<th class="table-header">Length</th>
+								<th class="table-header"></th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each shown as track (track.id)}
+								<tr class="table-row">
+									<td class="table-cell mono">{track.index}</td>
+									<td class="table-cell mono review-tracks-table-secondary">{playlistOf(track)}</td>
+									<td class="table-cell review-tracks-table-secondary">
+										{formatTrackDuration(track.duration_seconds ?? track.expected_duration_seconds)}
+									</td>
+									<td class="table-cell">
+										{#if track.unrippable}
+											<span class="review-tracks-table-muted">Can't rip</span>
+										{:else if canEdit}
+											<button type="button" class="btn btn-sm" disabled={busy} onclick={() => useAsFilm(track)}
+												>Use as the film</button
+											>
+										{/if}
+									</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				{#if !showAll && family.members.length > PAGE}
+					<div class="mt-2 flex items-center gap-2">
+						<span class="review-tracks-table-muted">Showing {PAGE} of {family.members.length}</span>
+						<LoadMoreButton loading={false} label="Show all {family.members.length}" onclick={() => (showAll = true)} />
+					</div>
+				{/if}
+			{:else if family.kind === 'copies'}
+				<p class="review-tracks-table-secondary">{copiesText(family)}</p>
+			{/if}
+		</div>
+	{/if}
 </div>

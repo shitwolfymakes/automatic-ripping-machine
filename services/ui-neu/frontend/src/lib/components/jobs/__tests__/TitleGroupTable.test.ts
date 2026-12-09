@@ -33,11 +33,14 @@ const job = createJob({
 function show(key: GroupKey, tracks: TrackView[] = johnWickTracks(), canEdit = true) {
 	const onrefresh = vi.fn();
 	const group = groupTitles(tracks).find((g) => g.key === key)!;
-	renderComponent(TitleGroupTable, { props: { group, job, tracks, canEdit, onrefresh } });
+	renderComponent(TitleGroupTable, { props: { group, job, tracks, canEdit, isTv: false, onrefresh } });
 	return onrefresh;
 }
 
 const bodyRows = () => screen.getAllByRole('row').slice(1);
+const openNotContent = () => fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
+const familyOf = (kind: string) => screen.getAllByTestId('title-family').find((f) => f.dataset.kind === kind)!;
+const toggleOf = (kind: string) => within(familyOf(kind)).getAllByRole('button')[0];
 const rowOf = (index: number) => bodyRows().find((r) => within(r).queryByText(String(index), { selector: 'td' }))!;
 
 beforeEach(() => {
@@ -83,8 +86,9 @@ describe('TitleGroupTable', () => {
 		expect(within(row).getByRole('combobox', { name: 'Category for track 132' })).toBeInTheDocument();
 	});
 
-	it("unlisted rows say Not in MakeMKV's list and have no tick box", () => {
+	it("unlisted rows say Not in MakeMKV's list and have no tick box", async () => {
 		show('not-content');
+		await openNotContent();
 		const row = rowOf(0);
 		expect(row).toHaveTextContent("Not in MakeMKV's list");
 		expect(row).toHaveTextContent("Can't rip");
@@ -171,8 +175,9 @@ describe('TitleGroupTable', () => {
 		expect(onrefresh).not.toHaveBeenCalled();
 	});
 
-	it('Not content has no select-all', () => {
+	it('Not content has no select-all', async () => {
 		show('not-content');
+		await openNotContent();
 		expect(screen.queryByRole('checkbox', { name: /Rip every title/ })).toBeNull();
 		expect(screen.getByRole('columnheader', { name: 'Rip' })).toBeInTheDocument();
 	});
@@ -188,5 +193,101 @@ describe('TitleGroupTable', () => {
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 132' }));
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_john_wick', 'trk_132', { excluded: true }));
 		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it('families start closed and open on click', async () => {
+		show('feature');
+		for (const kind of ['versions', 'skipped']) {
+			expect(toggleOf(kind)).toHaveAttribute('aria-expanded', 'false');
+			expect(within(familyOf(kind)).queryByRole('table')).toBeNull();
+		}
+		await fireEvent.click(toggleOf('skipped'));
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		expect(within(familyOf('skipped')).getByRole('table')).toBeInTheDocument();
+		await fireEvent.click(toggleOf('versions'));
+		expect(within(familyOf('versions')).getAllByRole('radio').length).toBeGreaterThan(0);
+		await fireEvent.click(toggleOf('skipped'));
+		expect(within(familyOf('skipped')).queryByRole('table')).toBeNull();
+	});
+
+	it('Choose another opens the skipped family', async () => {
+		show('feature');
+		await fireEvent.click(screen.getByRole('link', { name: 'Choose another' }));
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+	});
+
+	it('the decoy list shows 5 then all', async () => {
+		show('feature');
+		await fireEvent.click(toggleOf('skipped'));
+		const list = within(familyOf('skipped'));
+		const headers = list.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Playlist', 'Length', '']);
+		expect(list.getAllByRole('row').slice(1)).toHaveLength(5);
+		expect(list.getByText('Showing 5 of 300')).toBeInTheDocument();
+		await fireEvent.click(list.getByRole('button', { name: 'Show all 300' }));
+		expect(list.getAllByRole('row').slice(1)).toHaveLength(300);
+		expect(list.queryByRole('button', { name: /Show all/ })).toBeNull();
+	});
+
+	it('Use as the film sends make_kept for that track and refreshes', async () => {
+		const tracks = johnWickTracks();
+		const onrefresh = show('feature', tracks);
+		await fireEvent.click(toggleOf('skipped'));
+		const row = within(familyOf('skipped'))
+			.getAllByRole('row')
+			.slice(1)
+			.find((r) => within(r).queryByRole('button'))!;
+		const index = Number(within(row).getAllByRole('cell')[0].textContent);
+		const picked = tracks.find((t) => t.index === index)!;
+		await fireEvent.click(within(row).getByRole('button', { name: 'Use as the film' }));
+		await waitFor(() =>
+			expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: picked.id, make_kept: true }] })
+		);
+		await waitFor(() => expect(onrefresh).toHaveBeenCalled());
+	});
+
+	it("Use as the film shows the server's refusal and does not refresh", async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('Pick one kept title per group.'));
+		const onrefresh = show('feature');
+		await fireEvent.click(toggleOf('skipped'));
+		await fireEvent.click(within(familyOf('skipped')).getAllByRole('button', { name: 'Use as the film' })[0]);
+		expect(await within(familyOf('skipped')).findByText('Pick one kept title per group.')).toHaveClass('field-error');
+		expect(onrefresh).not.toHaveBeenCalled();
+	});
+
+	it('a guest sees the decoy list without Use as the film', async () => {
+		show('feature', johnWickTracks(), false);
+		await fireEvent.click(toggleOf('skipped'));
+		expect(within(familyOf('skipped')).queryByRole('button', { name: 'Use as the film' })).toBeNull();
+	});
+
+	it('a copies family opens to one sentence', async () => {
+		show('extras');
+		await fireEvent.click(toggleOf('copies'));
+		expect(familyOf('copies')).toHaveTextContent('#214 plays the same clips in the same order as #132.');
+		expect(within(familyOf('copies')).queryByRole('table')).toBeNull();
+	});
+
+	it('not content opens from its heading', async () => {
+		show('not-content');
+		const toggle = screen.getByRole('button', { name: /Not content/ });
+		expect(toggle).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.queryByRole('table')).toBeNull();
+		expect(screen.getByText('0 of 2 titles rip')).toBeInTheDocument();
+		await fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Title', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+		expect(bodyRows()).toHaveLength(2);
+	});
+
+	it('the row boxes wait while a select-all is saving', async () => {
+		let settle: (v: never) => void = () => {};
+		vi.mocked(patchJob).mockImplementationOnce(() => new Promise((r) => (settle = r)));
+		show('extras');
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Rip every title in Extras' }));
+		expect(screen.getByRole('checkbox', { name: 'Include track 132' })).toBeDisabled();
+		settle({} as never);
+		await waitFor(() => expect(screen.getByRole('checkbox', { name: 'Include track 132' })).not.toBeDisabled());
 	});
 });

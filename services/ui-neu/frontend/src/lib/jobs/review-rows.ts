@@ -114,7 +114,7 @@ export function nonEpisode(row: { role: string | null; episodeNumber: number | n
 export interface RowChip {
 	testid: string;
 	text: string;
-	tone: 'plain' | 'info' | 'warning';
+	tone: 'info' | 'warning';
 }
 
 type FactRow = Pick<ReviewRow, 'angle' | 'classLabel' | 'stereo3d' | 'unrippable'>;

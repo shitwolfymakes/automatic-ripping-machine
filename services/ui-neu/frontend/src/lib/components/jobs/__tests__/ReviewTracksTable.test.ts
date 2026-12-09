@@ -1,6 +1,6 @@
 // Open arms the coverage tool reports that are Svelte's, not the component's: each text `{...}`
 // compiles to `(...) ?? ''`, and none of these is null where it renders (among them a row's
-// `Angle {row.angle}` chip and a version set's `{summary}` row).
+// `Angle {row.angle}` chip).
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
@@ -199,8 +199,9 @@ describe('ReviewTracksTable', () => {
 			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
 		});
 
-		it('shows the size column in every group', () => {
+		it('shows the size column in every group', async () => {
 			render({ status: 'awaiting_review', rip_method: 'per_title' }, four());
+			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
 			expect(screen.getAllByRole('columnheader', { name: 'Size' })).toHaveLength(3);
 			expect(screen.getAllByText('~10 GB')).toHaveLength(4);
 		});

@@ -91,6 +91,12 @@ export function sourceName(
 	return track.playlist_name || track.source_file || track.source_ref;
 }
 
+/** The playlist (or stream file) a title plays; an angle keeps its whole ref so two angles differ. */
+export function playlistOf(track: Pick<TrackView, 'source_ref' | 'source_file'>): string {
+	if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
+	return track.source_file || track.source_ref;
+}
+
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const KEPT_BECAUSE: Record<string, string> = {
@@ -177,6 +183,14 @@ export function familyHeading(f: TitleFamily): { title: string; reason: string }
 				reason: 'the same clips in the same order. Never ripped'
 			};
 	}
+}
+
+/** A copies family's one sentence: "#214 plays the same clips in the same order as #132." */
+export function copiesText(f: Pick<TitleFamily, 'parent' | 'members'>): string {
+	const refs = f.members.map((t) => `#${t.index}`);
+	const names = refs.length > 1 ? `${refs.slice(0, -1).join(', ')} and ${refs.at(-1)}` : refs[0];
+	const verb = refs.length === 1 ? 'plays' : 'play';
+	return `${names} ${verb} the same clips in the same order as #${f.parent.index}.`;
 }
 
 /** What a not-content row is: a loop or a clip another title already plays. */

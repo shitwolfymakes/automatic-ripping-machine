@@ -304,11 +304,6 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Title')).getByTestId('track-unrippable')).toHaveClass('chip-warning');
 		});
 
-		it('gives a plain chip no tone class', () => {
-			renderRow(pilot(), { chips: [{ testid: 'track-x', text: 'X', tone: 'plain' }] });
-			expect(within(cell('Title')).getByTestId('track-x').className).not.toMatch(/chip-(plain|info|warning)/);
-		});
-
 		it('labels an untitled track like a titled one: chips, class label and category', () => {
 			setRole('guest');
 			renderRow(failed(), {

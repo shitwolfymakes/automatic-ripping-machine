@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
+	copiesText,
 	familyHeading,
 	isRawStream,
 	keptReasonText,
@@ -210,6 +211,13 @@ describe('review card copy on the John Wick disc', () => {
 		const f = familyOf('versions');
 		const nameless = { ...f, members: [{ ...f.members[0], playlist_name: null, excluded: false }] };
 		expect(familyHeading(nameless).reason).toBe('with 1:00 extra in front. Ripped: every version');
+	});
+
+	it('copiesText names each copy and the title it copies', () => {
+		expect(copiesText(familyOf('copies', 'extras'))).toBe('#214 plays the same clips in the same order as #132.');
+		const f = familyOf('copies', 'extras');
+		const two = { ...f, members: [f.members[0], { ...f.members[0], index: 215 }] };
+		expect(copiesText(two)).toBe('#214 and #215 play the same clips in the same order as #132.');
 	});
 
 	it('notContentText names loops and repeats', () => {

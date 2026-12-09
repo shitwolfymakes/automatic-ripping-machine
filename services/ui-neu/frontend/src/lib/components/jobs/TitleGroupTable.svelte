@@ -1,6 +1,6 @@
 <script lang="ts">
-	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a line
-	// per family of titles hanging off a kept row.
+	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
+	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading.
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob, updateTrack } from '$lib/api/jobs';
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
@@ -8,12 +8,19 @@
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { categoryText, factChips, trackToRow } from '$lib/jobs/review-rows';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
-	import { NOT_LISTED_LABEL, keptReasonText, notContentText, refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
-	import { parseTitleRef } from '$lib/jobs/version-sets';
+	import {
+		NOT_LISTED_LABEL,
+		keptReasonText,
+		notContentText,
+		playlistOf,
+		refIndexOf,
+		titleClassLabel
+	} from '$lib/jobs/title-class';
 	import { familyAnchor, type GroupKey, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
+	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	interface Props {
 		group: TitleGroup;
@@ -22,9 +29,10 @@
 		tracks: TrackView[];
 		/** An admin may tick titles and pick categories; anyone else reads them. */
 		canEdit: boolean;
+		isTv: boolean;
 		onrefresh?: () => void;
 	}
-	let { group, job, tracks, canEdit, onrefresh }: Props = $props();
+	let { group, job, tracks, canEdit, isTv, onrefresh }: Props = $props();
 
 	const GROUP_NAME: Record<GroupKey, string> = {
 		feature: 'Feature',
@@ -39,6 +47,10 @@
 	let error = $state<string | null>(null);
 	let busy = $state(false);
 	let openSearchIds = $state<Set<string>>(new Set());
+	/** Which family fold-outs are open, by their anchor. */
+	let openFamilies = $state<Record<string, boolean>>({});
+	let notContentOpen = $state(false);
+	let showTable = $derived(!notContent || notContentOpen);
 
 	function canRip(track: TrackView): boolean {
 		return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
@@ -67,12 +79,6 @@
 		if (track.playlist_name) return track.playlist_name;
 		const title = job.title || 'Untitled';
 		return job.year ? `${title} (${job.year})` : title;
-	}
-
-	/** The playlist (or stream file) a title plays; an angle keeps its whole ref so two angles differ. */
-	function playlistOf(track: TrackView): string {
-		if (parseTitleRef(track.source_ref)?.angle) return track.source_ref;
-		return track.source_file || track.source_ref;
 	}
 
 	async function setExcluded(track: TrackView, excluded: boolean) {
@@ -146,7 +152,11 @@
 				<div class="review-tracks-table-muted" data-testid="track-reason">
 					{reason}
 					{#if skipped}
-						<a class="btn-link" href="#{familyAnchor(skipped)}">Choose another</a>
+						<a
+							class="btn-link"
+							href="#{familyAnchor(skipped)}"
+							onclick={() => (openFamilies[familyAnchor(skipped)] = true)}>Choose another</a
+						>
 					{/if}
 				</div>
 			{/if}
@@ -169,7 +179,7 @@
 		<td class="table-cell">
 			{#if ticked && !track.unrippable}
 				{#if canEdit}
-					<TrackCategorySelect jobId={job.id} {track} isTv={false} onsaved={onrefresh} />
+					<TrackCategorySelect jobId={job.id} {track} {isTv} onsaved={onrefresh} />
 				{:else if category}
 					<span class="review-tracks-table-secondary">{category}</span>
 				{/if}
@@ -190,7 +200,7 @@
 					checked={ticked}
 					onchange={(e) => setExcluded(track, !e.currentTarget.checked)}
 					title={tickTitle(meaning)}
-					disabled={meaning === 'not-ripped'}
+					disabled={busy || meaning === 'not-ripped'}
 				/>
 			{:else}
 				<span class="review-tracks-table-faint">{ticked ? 'Included' : 'Excluded'}</span>
@@ -221,60 +231,76 @@
 
 <section data-testid="title-group-{group.key}">
 	<h4 class="mb-2 review-tracks-table-heading">
-		{name}
+		{#if notContent}
+			<button
+				type="button"
+				class="btn btn-ghost btn-sm"
+				aria-expanded={notContentOpen}
+				onclick={() => (notContentOpen = !notContentOpen)}
+			>
+				<Glyph name="chevron-right" class="chevron" />
+				{name}
+			</button>
+		{:else}
+			{name}
+		{/if}
 		<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
 	</h4>
 	{#if error}
 		<p class="field-error mb-2">{error}</p>
 	{/if}
-	<div class="overflow-x-auto review-tracks-table-scroll">
-		<table class="table review-tracks-table title-group-table">
-			<colgroup>
-				<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
-				<col class="title-group-col-num" />
-				<col class="title-group-col-title" />
-				<col class="title-group-col-category" />
-				<col class="title-group-col-length" />
-				<col class="title-group-col-size" />
-				<col class="title-group-col-rip" />
-				<col class="title-group-col-source" />
-			</colgroup>
-			<thead>
-				<tr>
-					<th class="table-header">#</th>
-					<th class="table-header">Title</th>
-					<th class="table-header">Category</th>
-					<th class="table-header">Length</th>
-					<th class="table-header">Size</th>
-					<th class="table-header">
-						{#if showSelectAll}
-							<span class="flex items-center gap-1.5">
-								<input
-									type="checkbox"
-									aria-label="Rip every title in {name}"
-									checked={allTicked}
-									indeterminate={someTicked}
-									disabled={busy}
-									onchange={(e) => selectAll(e.currentTarget)}
-								/>
+	{#if showTable}
+		<div class="overflow-x-auto review-tracks-table-scroll">
+			<table class="table review-tracks-table title-group-table">
+				<colgroup>
+					<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
+					<col class="title-group-col-num" />
+					<col class="title-group-col-title" />
+					<col class="title-group-col-category" />
+					<col class="title-group-col-length" />
+					<col class="title-group-col-size" />
+					<col class="title-group-col-rip" />
+					<col class="title-group-col-source" />
+				</colgroup>
+				<thead>
+					<tr>
+						<th class="table-header">#</th>
+						<th class="table-header">Title</th>
+						<th class="table-header">Category</th>
+						<th class="table-header">Length</th>
+						<th class="table-header">Size</th>
+						<th class="table-header">
+							{#if showSelectAll}
+								<span class="flex items-center gap-1.5">
+									<input
+										type="checkbox"
+										aria-label="Rip every title in {name}"
+										checked={allTicked}
+										indeterminate={someTicked}
+										disabled={busy}
+										onchange={(e) => selectAll(e.currentTarget)}
+									/>
+									Rip
+								</span>
+							{:else}
 								Rip
-							</span>
-						{:else}
-							Rip
-						{/if}
-					</th>
-					<th class="table-header">Source</th>
-				</tr>
-			</thead>
-			<tbody>
-				{#each group.kept as track (track.id)}
-					{@render row(track)}
-				{/each}
-			</tbody>
-		</table>
-	</div>
+							{/if}
+						</th>
+						<th class="table-header">Source</th>
+					</tr>
+				</thead>
+				<tbody>
+					{#each group.kept as track (track.id)}
+						{@render row(track)}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{/if}
 	{#each group.families as family (familyAnchor(family))}
-		<div class="mt-2"><TitleFamilyLine {family} /></div>
+		<div class="mt-2">
+			<TitleFamilyLine {family} {job} {tracks} {canEdit} {onrefresh} bind:open={openFamilies[familyAnchor(family)]} />
+		</div>
 	{/each}
 </section>
 

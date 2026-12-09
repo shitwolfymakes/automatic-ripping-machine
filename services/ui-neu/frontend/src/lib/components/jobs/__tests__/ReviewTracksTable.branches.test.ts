@@ -487,10 +487,11 @@ describe('ReviewTracksTable title classes', () => {
 			expect(mockUpdate).toHaveBeenCalledWith('job_1', 'ep', { episode_number: 3 });
 		});
 
-		it('puts not content in a group of its own, out of the episode table', () => {
+		it('puts not content in a group of its own, out of the episode table', async () => {
 			const loop = track({ id: 'lp', index: 9, source_ref: '9', title_class: 'loop', unrippable: true });
 			renderTable({ tracks: [...tracks, loop] });
 			expect(screen.getByRole('heading', { name: 'Tracks (1)' })).toBeInTheDocument();
+			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
 			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent('Loop');
 			expect(screen.getByTestId('title-group-not-content')).toHaveTextContent("Can't rip");
 		});

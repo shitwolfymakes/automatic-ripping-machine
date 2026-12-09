@@ -111,9 +111,7 @@
 			{#if trackId}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
 					{#each factChips(row) as chip (chip.testid)}
-						<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
-							>{chip.text}</span
-						>
+						<span class="chip chip-sm chip-{chip.tone}" data-testid={chip.testid}>{chip.text}</span>
 					{/each}
 				</div>
 			{/if}
@@ -222,7 +220,7 @@
 		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
 		<div class="flex flex-col gap-4">
 			{#each groups as group (group.key)}
-				<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} {onrefresh} />
+				<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} isTv={false} {onrefresh} />
 			{/each}
 		</div>
 	{:else if rows.length > 0}
@@ -251,7 +249,9 @@
 								{@const parent = tracks.find((t) => t.id === row.trackId)}
 								{#each parent ? familiesOf(tvGroups, parent) : [] as family (familyAnchor(family))}
 									<tr>
-										<td colspan="99" class="table-cell"><TitleFamilyLine {family} /></td>
+										<td colspan="99" class="table-cell"
+											><TitleFamilyLine {family} {job} {tracks} canEdit={$isAdmin} {onrefresh} /></td
+										>
 									</tr>
 								{/each}
 							{/if}
@@ -261,7 +261,7 @@
 			</div>
 			{#if tvNotContent}
 				<div class="mt-4">
-					<TitleGroupTable group={tvNotContent} {job} {tracks} canEdit={$isAdmin} {onrefresh} />
+					<TitleGroupTable group={tvNotContent} {job} {tracks} canEdit={$isAdmin} {isTv} {onrefresh} />
 				</div>
 			{/if}
 		</div>
