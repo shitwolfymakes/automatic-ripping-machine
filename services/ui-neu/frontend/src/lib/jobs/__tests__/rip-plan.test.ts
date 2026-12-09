@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { createTrack } from '$lib/__fixtures__/job';
-import { ripPlanLine, ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle, type RipPlanSummary } from '../rip-plan';
+import { ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle, type RipPlanSummary } from '../rip-plan';
 
 type Job = Parameters<typeof tickMeaning>[1];
 
@@ -73,7 +73,7 @@ describe('ripPlanSummary', () => {
 
 	it('counts only the ticked titles for the per-title method', () => {
 		const s = ripPlanSummary(tracks([10 * GB, 20 * GB, 30 * GB], [true, false, true]), job('per_title'));
-		expect(s).toEqual({ titles: 3, ticked: 2, bytes: 40 * GB, unticked: 1, mode: 'per_title', started: false });
+		expect(s).toEqual({ titles: 3, bytes: 40 * GB, unticked: 1, mode: 'per_title', started: false });
 	});
 
 	it('reads per title in auto when a title is unticked, as Start will', () => {
@@ -91,7 +91,6 @@ describe('ripPlanSummary', () => {
 		all[2] = { ...all[2], unrippable: true };
 		expect(ripPlanSummary(all, job('auto'))).toEqual({
 			titles: 2,
-			ticked: 2,
 			bytes: 30 * GB,
 			unticked: 0,
 			mode: 'mkv_all',
@@ -105,7 +104,7 @@ describe('ripPlanSummary', () => {
 
 	it('counts every title for the mkv all method', () => {
 		const s = ripPlanSummary(tracks([10 * GB, 20 * GB], [true, false]), job('mkv_all'));
-		expect(s).toMatchObject({ ticked: 1, bytes: 30 * GB, unticked: 1, mode: 'mkv_all' });
+		expect(s).toMatchObject({ bytes: 30 * GB, unticked: 1, mode: 'mkv_all' });
 	});
 
 	it('reads the whole disc for a job with no method', () => {
@@ -138,34 +137,11 @@ describe('ripPlanSummary', () => {
 
 const summary = (o: Partial<RipPlanSummary>): RipPlanSummary => ({
 	titles: 4,
-	ticked: 2,
 	bytes: 58.3 * GB,
 	unticked: 2,
 	mode: 'per_title',
 	started: false,
 	...o
-});
-
-describe('ripPlanLine', () => {
-	it('states the per-title rip', () => {
-		expect(ripPlanLine(summary({}))).toBe('Rips 2 of 4 titles, about 58.3 GB');
-	});
-
-	it('states the mkv all rip with the transcode count', () => {
-		expect(ripPlanLine(summary({ mode: 'mkv_all', bytes: 116.6 * GB }))).toBe(
-			'Rips all 4 titles, about 116.6 GB. 2 transcode.'
-		);
-	});
-
-	it('drops the size clause when a size is unknown', () => {
-		expect(ripPlanLine(summary({ bytes: null }))).toBe('Rips 2 of 4 titles');
-		expect(ripPlanLine(summary({ mode: 'mkv_all', bytes: null }))).toBe('Rips all 4 titles. 2 transcode.');
-	});
-
-	it('speaks only of the transcode after Start', () => {
-		expect(ripPlanLine(summary({ started: true }))).toBe('2 of 4 titles transcode');
-		expect(ripPlanLine(summary({ started: true, mode: 'mkv_all' }))).toBe('2 of 4 titles transcode');
-	});
 });
 
 describe('ripPlanWarning', () => {
@@ -183,7 +159,7 @@ describe('ripPlanWarning', () => {
 
 	it('is null for per-title mode, for nothing unticked and after Start', () => {
 		expect(ripPlanWarning(summary({}))).toBeNull();
-		expect(ripPlanWarning(summary({ mode: 'mkv_all', unticked: 0, ticked: 4 }))).toBeNull();
+		expect(ripPlanWarning(summary({ mode: 'mkv_all', unticked: 0 }))).toBeNull();
 		expect(ripPlanWarning(summary({ mode: 'mkv_all', started: true }))).toBeNull();
 	});
 });

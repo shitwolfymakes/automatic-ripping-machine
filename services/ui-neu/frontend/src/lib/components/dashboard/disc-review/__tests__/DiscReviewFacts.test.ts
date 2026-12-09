@@ -20,6 +20,7 @@ import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
+import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -400,13 +401,13 @@ describe('DiscReviewFacts', () => {
 
 		it('says what a per-title rip writes, without a warning', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
 		it('warns that mkv all still rips the unticked titles', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips all 4 titles, about 40 GB. 2 transcode.');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			const warning = screen.getByTestId('rip-warning');
 			expect(warning).toHaveClass('alert', 'alert-warning');
 			expect(warning).toHaveTextContent(
@@ -416,7 +417,7 @@ describe('DiscReviewFacts', () => {
 
 		it('says auto reads per title while a title is unticked', () => {
 			renderFacts(gate('auto'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Rips 2 of 4 titles, about 20 GB');
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
@@ -425,6 +426,11 @@ describe('DiscReviewFacts', () => {
 			renderFacts(gate('mkv_all'), { tracks: ticked, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toBeInTheDocument();
 			expect(screen.queryByTestId('rip-warning')).toBeNull();
+		});
+
+		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
+			renderFacts(gate('per_title'), { tracks: johnWickTracks(), isReviewGate: true });
+			expect(within(screen.getByTestId('rip-row')).getByText('10 of 314, about 44.1 GB')).toBeInTheDocument();
 		});
 
 		it('is hidden off the review gate', () => {

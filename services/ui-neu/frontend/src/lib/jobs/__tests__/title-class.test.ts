@@ -1,21 +1,17 @@
 import { describe, it, expect } from 'vitest';
 import {
-	DECOY_GROUP_MIN,
-	decoyGroupText,
 	familyHeading,
-	groupDecoys,
-	isDecoyGroup,
 	isRawStream,
 	keptReasonText,
 	refIndexOf,
 	refText,
 	notContentText,
+	ripCountText,
 	sourceName,
 	summaryLine,
 	titleClassLabel,
 	NOT_LISTED_LABEL
 } from '../title-class';
-import type { TitleClass } from '$lib/types/api.gen';
 import { groupTitles, titleSummary } from '../title-groups';
 import { johnWickTracks } from './fixtures/john-wick';
 
@@ -132,54 +128,13 @@ describe('sourceName', () => {
 	});
 });
 
-describe('decoyGroupText', () => {
-	it('says unticked, or how many are ticked, and pluralises', () => {
-		expect(decoyGroupText(298, 0, '#0')).toBe('298 decoy playlists of #0 (unticked)');
-		expect(decoyGroupText(3, 2, '#0')).toBe('3 decoy playlists of #0 (2 ticked)');
-		expect(decoyGroupText(1, 0, '#0')).toBe('1 decoy playlist of #0 (unticked)');
+describe('ripCountText', () => {
+	it('reads what rips out of every title, with the size', () => {
+		expect(ripCountText(titleSummary(groupTitles(johnWickTracks())))).toBe('10 of 314, about 44.1 GB');
 	});
-});
-
-describe('groupDecoys', () => {
-	const row = (n: number, titleClass: TitleClass | null, classRef: string | null = null) => ({
-		n,
-		titleClass,
-		classRef,
-		sourceRef: String(n)
-	});
-	it('exports a threshold of 3', () => {
-		expect(DECOY_GROUP_MIN).toBe(3);
-	});
-	it('leaves rows alone below the threshold', () => {
-		const rows = [row(0, 'primary'), row(1, 'decoy', '0'), row(2, 'decoy', '0')];
-		expect(groupDecoys(rows, 3)).toEqual(rows);
-	});
-	it('collapses at the threshold into one group right after the title it copies', () => {
-		const rows = [
-			row(0, 'primary'),
-			row(1, 'decoy', '0'),
-			row(2, 'edition'),
-			row(3, 'decoy', '0'),
-			row(4, 'decoy', '0')
-		];
-		const out = groupDecoys(rows, 3);
-		expect(out).toHaveLength(3);
-		expect(out[0]).toBe(rows[0]);
-		expect(isDecoyGroup(out[1])).toBe(true);
-		expect(out[1]).toMatchObject({ ref: '0', members: [rows[1], rows[3], rows[4]] });
-		expect(out[2]).toBe(rows[2]);
-		expect(isDecoyGroup(out[0])).toBe(false);
-	});
-	it('puts a group last when the title it copies is not a row, and keeps groups per ref', () => {
-		const rows = [
-			row(1, 'decoy', '9'),
-			row(2, 'decoy', '9'),
-			row(3, 'decoy', '9'),
-			row(4, 'primary'),
-			row(5, 'decoy', null)
-		];
-		const out = groupDecoys(rows, 3);
-		expect(out.map((o) => (isDecoyGroup(o) ? `g${o.ref}` : o.n))).toEqual([4, 5, 'g9']);
+	it('leaves the size off when none is known', () => {
+		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
+		expect(ripCountText(s)).toBe('10 of 314');
 	});
 });
 

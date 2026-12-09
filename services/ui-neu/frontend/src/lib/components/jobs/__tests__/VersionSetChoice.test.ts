@@ -6,9 +6,8 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
 import { patchJob, updateTrack } from '$lib/api/jobs';
 import VersionSetChoice from '../VersionSetChoice.svelte';
-import { groupVersions, isVersionSet, type VersionSet } from '$lib/jobs/version-sets';
-import { refIndexOf } from '$lib/jobs/title-class';
-import { trackToRow } from '$lib/jobs/review-rows';
+import type { VersionSet } from '$lib/jobs/version-sets';
+import { groupTitles } from '$lib/jobs/title-groups';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { createJob } from '../../../__fixtures__/job';
 import type { TrackView } from '$lib/types/api.gen';
@@ -18,8 +17,9 @@ vi.mock('$lib/api/jobs', () => ({ patchJob: vi.fn(), updateTrack: vi.fn() }));
 const THREE = ['00334.mpls:1', '00334.mpls:2', '00342.mpls'];
 
 function setOf(tracks: TrackView[]): VersionSet {
-	const refIndex = refIndexOf(tracks);
-	const found = groupVersions(tracks.map((t) => trackToRow(t, refIndex))).find(isVersionSet);
+	const found = groupTitles(tracks)
+		.flatMap((g) => g.families)
+		.find((f) => f.kind === 'versions')?.set;
 	if (!found) throw new Error('no set');
 	return found;
 }

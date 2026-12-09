@@ -189,18 +189,17 @@ describe('ReviewTracksTable episode cell', () => {
 		expect(screen.queryByTestId('track-episode-name')).toBeNull();
 	});
 
-	it('disables the input and marks the row on an excluded track', () => {
+	it('disables the input on an excluded track, without fading the row', () => {
 		renderTable({ tracks: [track({ role: 'episode', excluded: true })] });
 		const input = screen.getByPlaceholderText('--');
 		expect(input).toBeDisabled();
-		expect(input.closest('tr')).toHaveAttribute('data-disabled', 'true');
+		expect(input.closest('tr')).not.toHaveAttribute('data-disabled');
 	});
 
-	it('leaves the input enabled and the row unmarked on an included track', () => {
+	it('leaves the input enabled on an included track', () => {
 		renderTable({ tracks: [track({ role: 'episode' })] });
 		const input = screen.getByPlaceholderText('--');
 		expect(input).toBeEnabled();
-		expect(input.closest('tr')).toHaveAttribute('data-disabled', 'false');
 	});
 });
 
@@ -451,29 +450,10 @@ describe('ReviewTracksTable title classes', () => {
 		expect(copy).not.toHaveClass('chip-info');
 	});
 
-	it('lists two decoys as ordinary rows', () => {
-		renderTable({ tracks: [main, decoy(1), decoy(2)] });
-		expect(screen.queryByRole('button', { name: /decoy playlists/ })).toBeNull();
-		expect(screen.getAllByTestId('track-class-label')).toHaveLength(2);
-	});
-
-	it('collapses three decoys behind a disclosure and expands them with their checkboxes', async () => {
+	it('lists three decoys as ordinary rows', () => {
 		renderTable({ tracks: [main, decoy(1), decoy(2), decoy(3)] });
-		const toggle = screen.getByRole('button', { name: '3 decoy playlists of #0 (unticked)' });
-		expect(toggle).toHaveAttribute('aria-expanded', 'false');
-		expect(screen.queryByTestId('track-class-label')).toBeNull();
-		await fireEvent.click(toggle);
-		expect(toggle).toHaveAttribute('aria-expanded', 'true');
 		expect(screen.getAllByTestId('track-class-label')).toHaveLength(3);
+		expect(screen.queryByRole('button', { name: /decoy playlists/ })).toBeNull();
 		expect(screen.getByLabelText('Include track 2')).not.toBeChecked();
-		await fireEvent.click(screen.getByLabelText('Include track 2'));
-		expect(mockUpdate).toHaveBeenCalledWith('job_1', 'd2', { excluded: false });
-		await fireEvent.click(toggle);
-		expect(screen.queryByTestId('track-class-label')).toBeNull();
-	});
-
-	it('says how many decoys are ticked', () => {
-		renderTable({ tracks: [main, decoy(1, { excluded: false }), decoy(2), decoy(3)] });
-		expect(screen.getByRole('button', { name: '3 decoy playlists of #0 (1 ticked)' })).toBeInTheDocument();
 	});
 });

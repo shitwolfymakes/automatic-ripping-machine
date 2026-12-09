@@ -6,31 +6,25 @@ import {
 	anglesOf,
 	choiceEdits,
 	foldedChoice,
-	groupVersions,
 	hasVersionSets,
-	isVersionSet,
 	otherMembers,
 	parseTitleRef,
 	tickedMembers,
 	versionChips,
 	versionLine,
-	versionSummary,
 	viewChoices,
 	type VersionSet
 } from '../version-sets';
-import { groupDecoys, refIndexOf } from '../title-class';
-import { trackToRow, type ReviewRow } from '../review-rows';
+import { groupTitles } from '../title-groups';
+import type { ReviewRow } from '../review-rows';
 import { bladeRunnerTracks } from '../../__fixtures__/version-sets';
 import { createTrack } from '../../__fixtures__/job';
 import type { TrackView } from '$lib/types/api.gen';
 
-function rowsOf(tracks: TrackView[]): ReviewRow[] {
-	const refIndex = refIndexOf(tracks);
-	return tracks.map((t) => trackToRow(t, refIndex));
-}
-
 function setOf(tracks: TrackView[]): VersionSet {
-	const found = groupVersions(rowsOf(tracks)).find(isVersionSet);
+	const found = groupTitles(tracks)
+		.flatMap((g) => g.families)
+		.find((f) => f.kind === 'versions')?.set;
 	if (!found) throw new Error('no set');
 	return found;
 }
@@ -50,13 +44,11 @@ describe('parseTitleRef', () => {
 	});
 });
 
-describe('groupVersions', () => {
-	it('folds the alternates of a pick into one set at the pick position', () => {
-		const items = groupVersions(rowsOf(bladeRunnerTracks()));
-		const sets = items.filter(isVersionSet);
-		expect(sets).toHaveLength(1);
-		expect(sets[0].pickRef).toBe('00334.mpls:1');
-		expect(sets[0].members.map((m) => [m.row.index, m.kind])).toEqual([
+describe('buildVersionSet', () => {
+	it('puts the pick first, then its alternates in row order', () => {
+		const set = setOf(bladeRunnerTracks());
+		expect(set.pickRef).toBe('00334.mpls:1');
+		expect(set.members.map((m) => [m.row.index, m.kind])).toEqual([
 			[3, 'pick'],
 			[4, 'angle'],
 			[5, 'subset'],
@@ -64,42 +56,6 @@ describe('groupVersions', () => {
 			[7, 'variant'],
 			[11, 'angle']
 		]);
-	});
-	it('keeps every other row, in order, and none of the folded members', () => {
-		const items = groupVersions(rowsOf(bladeRunnerTracks()));
-		const flat = items.map((i) => (isVersionSet(i) ? `set:${i.pickRef}` : 'decoyGroup' in i ? 'decoys' : i.sourceRef));
-		expect(flat).toEqual([
-			'00095.mpls',
-			'00096.mpls',
-			'00102.mpls',
-			'set:00334.mpls:1',
-			'00400.mpls',
-			'00103.mpls',
-			'00500.mpls'
-		]);
-	});
-	it('passes a decoy group through where it stands', () => {
-		const rows = rowsOf(bladeRunnerTracks());
-		const withGroup = groupDecoys(rows, 1);
-		const items = groupVersions(withGroup);
-		expect(items.some((i) => 'decoyGroup' in i)).toBe(true);
-		expect(items.filter(isVersionSet)).toHaveLength(1);
-	});
-	it('leaves an alternate whose pick is not among the rows as an ordinary row', () => {
-		const orphan = createTrack({
-			id: 'x',
-			index: 0,
-			source_ref: 'a.mpls',
-			title_class: 'angle',
-			title_class_ref: 'gone'
-		});
-		const items = groupVersions(rowsOf([orphan]));
-		expect(items.filter(isVersionSet)).toHaveLength(0);
-		expect(items).toHaveLength(1);
-	});
-	it('makes no set of rows with no alternates', () => {
-		const rows = rowsOf([createTrack({ id: 'a', index: 0, source_ref: '0', title_class: 'primary' })]);
-		expect(groupVersions(rows).filter(isVersionSet)).toHaveLength(0);
 	});
 });
 
@@ -255,21 +211,7 @@ describe('labels', () => {
 	});
 });
 
-describe('versionSummary and ticks', () => {
-	it('names the one kept version by its number', () => {
-		const set = setOf(threeVersions());
-		expect(versionSummary(set)).toBe('3 versions of the film: keeping #3');
-	});
-	it('names how many are kept when more than one is', () => {
-		const tracks = threeVersions();
-		tracks[1].excluded = false;
-		expect(versionSummary(setOf(tracks))).toBe('3 versions of the film: keeping #3, #4');
-	});
-	it('says none is kept', () => {
-		const tracks = threeVersions();
-		tracks[0].excluded = true;
-		expect(versionSummary(setOf(tracks))).toBe('3 versions of the film: none kept');
-	});
+describe('ticks', () => {
 	it('lists the ticked members', () => {
 		expect(tickedMembers(setOf(threeVersions())).map((m) => m.row.index)).toEqual([3]);
 	});
@@ -341,8 +283,8 @@ describe('edges of the choice and the labels', () => {
 		expect(versionLine(set, set.members[1])).toBe('Same film');
 	});
 
-	it('names the one kept version by its number when it has neither angle nor view', () => {
-		expect(versionSummary(setOf(plainPair()))).toBe('2 versions of the film: keeping #1');
+	it('lists the one kept version when it has neither angle nor view', () => {
+		expect(tickedMembers(setOf(plainPair())).map((m) => m.row.index)).toEqual([1]);
 	});
 });
 

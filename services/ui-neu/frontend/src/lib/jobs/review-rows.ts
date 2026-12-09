@@ -131,10 +131,3 @@ export function factChips(row: FactRow): RowChip[] {
 	if (row.unrippable) chips.push({ testid: 'track-unrippable', text: NOT_LISTED_LABEL, tone: 'warning' });
 	return chips;
 }
-
-/** The review card's chips: what a film's row is (`categoryText`), then the fact chips. */
-export function rowChips(row: FactRow & Pick<ReviewRow, 'category' | 'versionName'>, isTv: boolean): RowChip[] {
-	const category = categoryText(row, isTv);
-	const lead: RowChip[] = category ? [{ testid: 'track-feature-label', text: category, tone: 'plain' }] : [];
-	return [...lead, ...factChips(row)];
-}

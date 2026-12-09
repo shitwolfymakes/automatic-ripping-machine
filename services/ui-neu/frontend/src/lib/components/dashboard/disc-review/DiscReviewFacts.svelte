@@ -2,7 +2,9 @@
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { ripPlanLine, ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripCountText } from '$lib/jobs/title-class';
+	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
 	import { identifyMatchOf } from '$lib/jobs/match-explain';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
@@ -77,6 +79,7 @@
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
+	let ripLine = $derived(plan ? ripCountText(titleSummary(groupTitles(tracks))) : '');
 	// A job with no policy of its own ticks one version, as the backend reads it.
 	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
@@ -230,7 +233,7 @@
 		<div class="disc-review-widget-row" data-testid="rip-row">
 			<dt>Rip</dt>
 			<dd>
-				<span class="disc-review-widget-value" title={ripPlanLine(plan)}>{ripPlanLine(plan)}</span>
+				<span class="disc-review-widget-value" title={ripLine}>{ripLine}</span>
 			</dd>
 		</div>
 	{/if}

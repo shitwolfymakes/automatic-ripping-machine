@@ -1,10 +1,7 @@
-import type { TitleClass, TrackView } from '$lib/types/api.gen';
+import type { TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec, formatTrackDuration } from '$lib/utils/format';
 import type { TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
-
-/** A disc with at least this many decoy rows collapses them into one disclosure row. */
-export const DECOY_GROUP_MIN = 3;
 
 export interface TitleClassLabel {
 	text: string;
@@ -28,18 +25,6 @@ export const NOT_LISTED_LABEL = "Not in MakeMKV's list";
 
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
-
-export interface DecoyGroup<T> {
-	decoyGroup: true;
-	ref: string | null;
-	members: T[];
-}
-
-interface Classed {
-	titleClass: TitleClass | null;
-	classRef: string | null;
-	sourceRef: string;
-}
 
 /** The lookup `titleClassLabel` needs, built from the tracks of one job. */
 export function refIndexOf(tracks: readonly Pick<TrackView, 'source_ref' | 'index'>[]): RefIndex {
@@ -106,50 +91,6 @@ export function sourceName(
 	return track.playlist_name || track.source_file || track.source_ref;
 }
 
-/** The disclosure row's text: "298 decoy playlists of #0 (unticked)", or "(N ticked)" when some are on. */
-export function decoyGroupText(count: number, ticked: number, of: string): string {
-	const noun = count === 1 ? 'decoy playlist' : 'decoy playlists';
-	return `${count} ${noun} of ${of} (${ticked > 0 ? `${ticked} ticked` : 'unticked'})`;
-}
-
-export function isDecoyGroup<T>(item: T | DecoyGroup<T>): item is DecoyGroup<T> {
-	return (item as DecoyGroup<T>).decoyGroup === true;
-}
-
-function decoyCounts<T extends Classed>(rows: readonly T[]): Map<string | null, T[]> {
-	const byRef = new Map<string | null, T[]>();
-	for (const row of rows) {
-		if (row.titleClass !== 'decoy') continue;
-		byRef.set(row.classRef, [...(byRef.get(row.classRef) ?? []), row]);
-	}
-	return byRef;
-}
-
-/**
- * Collapses the decoys that copy one title into a single group once there are
- * `min` or more of them. The group sits right after the title it copies, else
- * at the end; smaller sets stay as ordinary rows.
- */
-export function groupDecoys<T extends Classed>(rows: readonly T[], min: number): (T | DecoyGroup<T>)[] {
-	const groups = new Map<string | null, DecoyGroup<T>>();
-	for (const [ref, members] of decoyCounts(rows)) {
-		if (members.length >= min) groups.set(ref, { decoyGroup: true, ref, members });
-	}
-	const out: (T | DecoyGroup<T>)[] = [];
-	const placed = new Set<string | null>();
-	for (const row of rows) {
-		if (row.titleClass === 'decoy' && groups.has(row.classRef)) continue;
-		out.push(row);
-		const group = groups.get(row.sourceRef);
-		if (group) {
-			out.push(group);
-			placed.add(row.sourceRef);
-		}
-	}
-	for (const [ref, group] of groups) if (!placed.has(ref)) out.push(group);
-	return out;
-}
-
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 const KEPT_BECAUSE: Record<string, string> = {
@@ -184,6 +125,12 @@ export function summaryLine(s: TitleSummary): string[] {
 		parts.push(`${s.skipped} skipped: ${left.join(', ')}`);
 	}
 	return parts;
+}
+
+/** The card's facts Rip line: "10 of 314, about 44.1 GB"; the size is left off when none is known. */
+export function ripCountText(s: TitleSummary): string {
+	const size = s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
+	return `${s.toRip} of ${s.total}${size}`;
 }
 
 function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {
