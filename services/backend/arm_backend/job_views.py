@@ -293,29 +293,36 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
-def pointed_at_refs(tracks: Sequence[Track]) -> frozenset[str]:
-    """The refs some other title points at: the kept titles that have a group."""
-    return frozenset(t.title_class_ref for t in tracks if t.title_class_ref is not None)
+def pointed_at_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
+    """The titles that point at each kept title, by the kept title's ref."""
+    groups: dict[str, list[Track]] = {}
+    for t in tracks:
+        if t.title_class_ref is not None:
+            groups.setdefault(t.title_class_ref, []).append(t)
+    return groups
 
 
-def kept_reason(track: Track, pointed_at: frozenset[str], preferred: frozenset[str]) -> KeptBy | None:
-    """Why `track` won its group, in the order the classifier keeps one: the operator's choice, its playlist
-    name, TheDiscDB's main movie, else it was listed first. None for a title that is not a kept title of a group."""
-    if track.title_class not in (TitleClass.PRIMARY, TitleClass.EDITION) or track.source_ref not in pointed_at:
+def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozenset[str]) -> KeptBy | None:
+    """Why `track` won its group, in the order the classifier keeps one: the operator's choice, being the only
+    title of the group with a playlist name, being the only one TheDiscDB calls the main movie, else it was
+    listed first. None for a title that is not a kept title of a group."""
+    if track.title_class not in (TitleClass.PRIMARY, TitleClass.EDITION) or track.source_ref not in groups:
         return None
     if (track.identity_provenance or {}).get("title_class") == MANUAL:
         return KeptBy.OPERATOR
-    if track.playlist_name:
+    members = [track, *groups[track.source_ref]]
+    named = [m for m in members if m.playlist_name]
+    if named == [track]:
         return KeptBy.PLAYLIST_NAME
-    if track.source_ref in preferred:
+    if [m for m in members if m.source_ref in preferred] == [track]:
         return KeptBy.THEDISCDB
     return KeptBy.FIRST_LISTED
 
 
 def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
     """The reason of every kept title that has one, by track id."""
-    pointed_at = pointed_at_refs(tracks)
-    reasons = ((t.id, kept_reason(t, pointed_at, preferred)) for t in tracks)
+    groups = pointed_at_groups(tracks)
+    reasons = ((t.id, kept_reason(t, groups, preferred)) for t in tracks)
     return {track_id: reason for track_id, reason in reasons if reason is not None}
 
 
