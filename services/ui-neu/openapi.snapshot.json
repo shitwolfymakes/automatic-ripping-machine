@@ -1996,7 +1996,7 @@
           "jobs"
         ],
         "summary": "Accept Identity Suggestion",
-        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; D64: the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
+        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
         "operationId": "accept_identity_suggestion_api_jobs__job_id__identity_accept_post",
         "security": [
           {
@@ -13176,7 +13176,7 @@
           "thresholds"
         ],
         "title": "IdentifyMatch",
-        "description": "Why the weighted search decided what it did (spec 6). `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
+        "description": "Why the weighted search decided what it did. `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
       },
       "IdentifyRequest": {
         "properties": {
