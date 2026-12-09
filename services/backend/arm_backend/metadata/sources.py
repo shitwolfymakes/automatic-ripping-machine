@@ -49,8 +49,8 @@ class OnlineSource(Protocol):
 
     # Capabilities are optional methods; `capability()` finds them. Each takes
     # `cfg` first. Names and signatures:
-    #   search_title(cfg, kind, title, year) -> MetadataResult | None
     #   search_candidates(cfg, kind, title, limit=10, *, enrich=True) -> list[MetadataResult]
+    #     (TMDb also takes `year=`, a movie search filter the weighted search retries with)
     #     `enrich=False` skips any per-row detail call the search box wants (TMDb's); automatic
     #     identify scores the bare list and asks for details only for the rows that need them.
     #   lookup_imdb(cfg, imdb_id) -> MetadataResult | None
@@ -100,10 +100,6 @@ class TmdbSource(_Adapter):
     def _client(self, cfg: Config) -> TMDBClient:
         return TMDBClient(self._key(cfg), self._service)
 
-    async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
-        client = self._client(cfg)
-        return await (client.search_tv(title) if kind == "tv" else client.search_movie(title, year))
-
     async def search_candidates(
         self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, year: int | None = None
     ) -> list[MetadataResult]:
@@ -128,9 +124,6 @@ class OmdbSource(_Adapter):
     def _client(self, cfg: Config) -> OMDBClient:
         return OMDBClient(self._key(cfg), self._service)
 
-    async def search_title(self, cfg: Config, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
-        return await self._client(cfg).lookup_by_title(title, year, kind=kind)
-
     async def search_candidates(
         self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
     ) -> list[MetadataResult]:
@@ -148,11 +141,6 @@ class TvmazeSource(_Adapter):
 
     id = ExternalService.TVMAZE
     media_types = frozenset({"tv"})
-
-    async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
-        if kind != "tv":
-            return None
-        return await TVMazeClient(self._service).search_show(title)
 
     async def search_candidates(
         self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
@@ -185,11 +173,6 @@ class TvdbSource(_Adapter):
         provider), so a fresh client per call costs no extra POST /login. A key
         saved after boot gets a new session on the next call."""
         return TVDBClient(self._sessions.for_key(self._key(cfg)))
-
-    async def search_title(self, cfg: Config | None, kind: Kind, title: str, year: int | None) -> MetadataResult | None:
-        if kind != "tv":
-            return None
-        return await self._client(cfg).search_series(title)
 
     async def search_candidates(
         self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
