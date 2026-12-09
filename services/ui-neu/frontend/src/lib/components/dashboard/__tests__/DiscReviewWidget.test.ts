@@ -166,6 +166,43 @@ describe('DiscReviewWidget', () => {
 			expect(btn).toHaveAttribute('aria-pressed', 'false');
 		});
 
+		it('opens Titles when a disc that was scanning reaches review as a movie', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() =>
+				expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'true')
+			);
+		});
+
+		it('keeps Info when the operator opened it before the disc reached review', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toHaveAttribute('aria-pressed', 'true'));
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('does not reopen Titles after the operator closes it', async () => {
+			const { rerender } = renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie', title: 'Other' }),
+				paused: false,
+				drive: null
+			});
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
 		it('Info no longer shows the tracks table', async () => {
 			renderWidget({ status: 'awaiting_review', media_type: 'movie' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));

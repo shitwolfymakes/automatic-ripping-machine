@@ -39,6 +39,7 @@ interface Options {
 	job?: JobView;
 	isVideo?: boolean;
 	isMusic?: boolean;
+	hasTitles?: boolean;
 	isPostRip?: boolean;
 	canStart?: boolean;
 	startBlocked?: string | null;
@@ -83,6 +84,7 @@ function setup(options: Options = {}) {
 		actions,
 		isVideo: options.isVideo ?? false,
 		isMusic: options.isMusic ?? false,
+		hasTitles: options.hasTitles ?? options.isVideo ?? options.isMusic ?? false,
 		isPostRip: options.isPostRip ?? false,
 		canStart: options.canStart ?? false,
 		startBlocked: options.startBlocked ?? null,
@@ -158,8 +160,11 @@ describe('DiscReviewActions: Titles', () => {
 		await waitFor(() => expect(btn('Titles')).toHaveAttribute('aria-pressed', 'true'));
 	});
 
-	it('shows Titles for a music disc and not for a data disc', () => {
+	it('shows Titles for a music disc, and for a data disc only when it has titles', () => {
 		setup({ isMusic: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup({ hasTitles: true });
 		expect(btn('Titles')).toBeInTheDocument();
 		cleanup();
 		setup();

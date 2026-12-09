@@ -17,6 +17,8 @@
 		isVideo: boolean;
 		/** Whether the disc is a music CD. */
 		isMusic: boolean;
+		/** Whether the card has titles or tracks to show; the Titles button needs them. */
+		hasTitles: boolean;
 		/** Whether the disc already ripped and awaits a transcode session. */
 		isPostRip: boolean;
 		/** Whether the rip can be started from the card; on a ripped disc this saves the identity. */
@@ -55,6 +57,7 @@
 		actions,
 		isVideo,
 		isMusic,
+		hasTitles,
 		isPostRip,
 		canStart,
 		startBlocked = null,
@@ -117,7 +120,7 @@
 			aria-pressed={sections.isOpen('title')}>Search</button
 		>
 	{/if}
-	{#if isVideo || isMusic}
+	{#if hasTitles}
 		<button
 			type="button"
 			onclick={() => sections.toggle('titles')}
