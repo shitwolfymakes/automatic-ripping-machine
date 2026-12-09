@@ -221,6 +221,10 @@ class TitleClass(StrEnum):
     SUBSET = "subset"
     # The kept title's clips in the other dimension (the 2D twin of a 3D title, or the reverse).
     VIEW = "view"
+    # One or two short clips played over and over.
+    LOOP = "loop"
+    # A title MakeMKV leaves out whose clips a kept title already plays.
+    REPEAT = "repeat"
 
 
 class MediaType(StrEnum):
