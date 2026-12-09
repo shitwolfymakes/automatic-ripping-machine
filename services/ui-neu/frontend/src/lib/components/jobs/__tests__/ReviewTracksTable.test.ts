@@ -263,7 +263,7 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 
 	it('folds the versions of the film into one row that names the one kept', () => {
 		movie(bladeRunnerTracks());
-		expect(screen.getByRole('button', { name: /6 versions of the film: keeping #3 \(Angle 1, 3D\)/ })).toHaveAttribute(
+		expect(screen.getByRole('button', { name: /6 versions of the film: keeping #3$/ })).toHaveAttribute(
 			'aria-expanded',
 			'false'
 		);
