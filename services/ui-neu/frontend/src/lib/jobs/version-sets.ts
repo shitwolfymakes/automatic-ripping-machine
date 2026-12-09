@@ -50,6 +50,22 @@ function memberOf(row: ReviewRow, kind: VersionKind): VersionMember {
 	return { row, kind, view: row.stereo3d ? '3d' : '2d', angle: row.angle };
 }
 
+/** Whether a class names a version of another title (an angle, a shorter cut, an extra intro, a 2D/3D twin). */
+export function isAlternateClass(titleClass: string | null | undefined): boolean {
+	return !!titleClass && titleClass in ALTERNATE_KINDS;
+}
+
+/** One set from a pick and the alternates that point at it, the alternates in the order given. */
+export function buildVersionSet(pick: ReviewRow, alternates: readonly ReviewRow[]): VersionSet {
+	const found = alternates.map((m) => memberOf(m, ALTERNATE_KINDS[m.titleClass as string]));
+	return {
+		versionSet: true,
+		pickRef: pick.sourceRef,
+		sourceRef: pick.sourceRef,
+		members: [memberOf(pick, 'pick'), ...found]
+	};
+}
+
 function alternatesOf(rows: readonly ReviewRow[]): Map<string, ReviewRow[]> {
 	const byPick = new Map<string, ReviewRow[]>();
 	for (const row of rows) {
@@ -75,8 +91,7 @@ export function groupVersions(
 		const pick = picks.get(ref);
 		if (!pick) continue;
 		members.forEach((m) => folded.add(m));
-		const found = members.map((m) => memberOf(m, ALTERNATE_KINDS[m.titleClass as string]));
-		sets.set(ref, { versionSet: true, pickRef: ref, sourceRef: ref, members: [memberOf(pick, 'pick'), ...found] });
+		sets.set(ref, buildVersionSet(pick, members));
 	}
 	const out: (ReviewRow | DecoyGroup<ReviewRow> | VersionSet)[] = [];
 	for (const item of items) {
