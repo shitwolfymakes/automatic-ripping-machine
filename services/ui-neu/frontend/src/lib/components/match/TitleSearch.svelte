@@ -7,7 +7,12 @@
 	import { searchProviders, keyedSources } from '$lib/stores/config';
 	import { SEARCH_SOURCES, chooseSource, type SearchSource } from '$lib/settings/search-providers';
 	import TitleSourcePicker from './title-search/TitleSourcePicker.svelte';
-	import { MetadataSearch, IMDB_LOOKUP, type SearchMessages } from '$lib/stores/metadata-search.svelte';
+	import {
+		MetadataSearch,
+		IMDB_LOOKUP,
+		appendCandidates,
+		type SearchMessages
+	} from '$lib/stores/metadata-search.svelte';
 	import { TitleEditDraft } from '$lib/stores/title-edit-draft.svelte';
 	import { TitleMatchApply } from '$lib/stores/title-match-apply.svelte';
 
@@ -56,7 +61,6 @@
 	});
 
 	let query = $state(job.title || '');
-	let yearInput = $state(job.year != null ? String(job.year) : '');
 	let imdbInput = $state('');
 	const search = new MetadataSearch();
 	let results = $state<MetadataCandidate[]>([]);
@@ -77,7 +81,14 @@
 		selectedIndex = index;
 	}
 
+	// The query and provider the listed results came from; "Load more" pages
+	// that search, and is offered only while the form still matches it.
+	let searched = $state<{ query: string; source: SearchSource | undefined }>({ query: '', source: undefined });
+	let canLoadMore = $derived(search.hasMore && searched.query === query.trim() && searched.source === source);
+
 	function closeResults() {
+		search.reset();
+		searched = { query: '', source: undefined };
 		results = [];
 		listGen++;
 		selectedIndex = -1;
@@ -85,7 +96,6 @@
 	}
 
 	let providerLabel = $derived(sourceOptions.find((o) => o.id === source)?.label ?? '');
-	let parsedSearchYear = $derived(/^\d{4}$/.test(yearInput.trim()) ? Number(yearInput.trim()) : null);
 
 	const TEXT_SEARCH: SearchMessages = {
 		empty: 'No results found. Try a different search term.',
@@ -106,10 +116,21 @@
 		}
 		if (!query.trim()) return;
 		closeResults();
+		const asked = { query: query.trim(), source };
+		searched = asked;
 		await search.run(
-			() => searchMetadata(query.trim(), searchType, source, parsedSearchYear),
+			() => searchMetadata(asked.query, searchType, asked.source),
 			TEXT_SEARCH,
 			(found) => (results = found)
+		);
+	}
+
+	async function handleLoadMore() {
+		const { query: q, source: s } = searched;
+		await search.loadMore(
+			(page) => searchMetadata(q, searchType, s, page),
+			TEXT_SEARCH.failed,
+			(found) => (results = appendCandidates(results, found))
 		);
 	}
 
@@ -159,13 +180,6 @@
 		</div>
 		<input
 			type="text"
-			bind:value={yearInput}
-			onkeydown={handleSearchKeydown}
-			placeholder="Year"
-			class="field-control w-28"
-		/>
-		<input
-			type="text"
 			bind:value={imdbInput}
 			onkeydown={handleSearchKeydown}
 			placeholder="IMDb ID (tt...)"
@@ -200,7 +214,6 @@
 		<MatchPicker
 			{results}
 			query={query.trim()}
-			year={yearInput.trim()}
 			{providerLabel}
 			canUse={$isAdmin}
 			useLabel={canResolve ? 'Use this match' : 'Use poster'}
@@ -208,6 +221,9 @@
 			onclose={closeResults}
 			onselect={handlePickerSelect}
 			onuse={applyResult}
+			{canLoadMore}
+			loadingMore={search.loadingMore}
+			onloadmore={handleLoadMore}
 		>
 			{#snippet children(current: MetadataCandidate)}
 				{#if $isAdmin}

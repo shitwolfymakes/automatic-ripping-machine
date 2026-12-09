@@ -57,3 +57,5 @@ class MetadataReleaseDetail(BaseModel):
 class MetadataSearchResponse(BaseModel):
     candidates: list[MetadataCandidate]
     detail: str | None = None
+    # True when the provider can page and this page came back full.
+    has_more: bool = False

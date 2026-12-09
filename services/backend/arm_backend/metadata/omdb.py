@@ -83,13 +83,15 @@ class OMDBClient:
         title: str,
         kind: Literal["movie", "tv"] = "movie",
         limit: int = 10,
+        page: int = 1,
     ) -> list[MetadataResult]:
         """Return up to `limit` candidates for an interactive search (OMDB `s=`).
 
-        OMDB's `s=` returns at most 10 results per page; `limit` is applied
-        client-side on top of that, so the effective cap is min(limit, 10).
+        OMDB's `s=` returns at most 10 results per page (`page=` picks the page);
+        `limit` is applied client-side on top of that, so the effective cap is
+        min(limit, 10).
         """
-        body = await self._get_json({"s": title, "type": _OMDB_TYPE[kind]})
+        body = await self._get_json({"s": title, "type": _OMDB_TYPE[kind], "page": page})
         if body.get("Response") != "True":
             return []  # "Movie not found!" etc. — a real empty result, not an error
         out: list[MetadataResult] = []
