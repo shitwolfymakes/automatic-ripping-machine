@@ -8,6 +8,7 @@ vi.mock('$lib/api/client', () => ({
 
 import { apiFetch, apiFetchResponse, post } from '$lib/api/client';
 import {
+	acceptIdentitySuggestion,
 	fetchJobs,
 	fetchJobsPage,
 	fetchAllJobs,
@@ -232,5 +233,14 @@ describe('fetchAllJobs', () => {
 		const all = await fetchAllJobs();
 		expect(mockApiFetchResponse).toHaveBeenCalledTimes(2);
 		expect(all.total).toBe(500);
+	});
+});
+
+describe('acceptIdentitySuggestion', () => {
+	it('POSTs no body for a held match, and the picked row of a shortlist', async () => {
+		await acceptIdentitySuggestion('job_1');
+		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', undefined);
+		await acceptIdentitySuggestion('job_1', 1);
+		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', { alternative: 1 });
 	});
 });

@@ -24,7 +24,7 @@ from arm_backend.rip_preset_resolution import (
     resolve_rip_preset_for_job,
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.identity.apply import apply_identity_result, suggest_identity
+from arm_backend.identity.apply import apply_identity_result, suggest_identity, suggest_shortlist
 from arm_backend.identity.episode_stage import is_tv_candidate
 from arm_backend.identity.pipeline import resolve_job, run_disc_hints, source_name_of
 from arm_backend.identity.proposals import preferred_titles, put_source, record_preset
@@ -500,13 +500,16 @@ class IdentifyFlow:
         metadata = {
             k: v for k, v in (job.metadata_json or {}).items() if k not in ("identify_attempts", "identify_match")
         }
-        if self.result is None:
+        if self.result is None and not self._is_shortlist():
             # The most recent ones; a whole-dispatch timeout entry is last.
             metadata["identify_attempts"] = self.attempts[-MAX_IDENTIFY_ATTEMPTS:]
         if self.match is not None:
             metadata["identify_match"] = self.match.model_dump(mode="json", exclude_none=True)
             logger.info(log_line(job.id, self.match))
         job.metadata_json = metadata
+
+    def _is_shortlist(self) -> bool:
+        return self.match is not None and self.match.decision == "shortlist" and self.match.shortlist > 0
 
     async def _save(self, job: Job, scan: ScanResult) -> None:
         job.metadata_json = {
@@ -597,7 +600,14 @@ class IdentifyFlow:
         # countdown") and stays unidentified until they accept or
         # resolve it. The review gate's own countdown never starts here.
         job.title = miss_title
-        job.metadata_json = suggest_identity(job.metadata_json, result, now=datetime.now(timezone.utc))
+        top = self.match.candidates[0] if self.match is not None and self.match.candidates else None
+        job.metadata_json = suggest_identity(
+            job.metadata_json,
+            result,
+            now=datetime.now(timezone.utc),
+            reason="ambiguous_toc" if ambiguous_toc else "auto_apply_off",
+            score=top.score if top is not None else None,
+        )
         job.status = JobStatus.AWAITING_REVIEW
         job.wait_start_time = None
         # The kind is the ROUTING input, not an identity claim: it is what
@@ -629,6 +639,15 @@ class IdentifyFlow:
         else:
             job.title = miss_title
             self._apply_plain_miss(job, cfg)
+
+    async def _hold_shortlist(
+        self, job: Job, cfg: Config, scan: ScanResult, match: IdentifyMatch, miss_title: str | None
+    ) -> None:
+        """Several close titles fit: the operator picks one (D67). The disc follows the video miss path (it waits
+        with `block_on_miss`, else it rips unidentified) and the shortlist rides on the job for the card. Nothing
+        from a candidate reaches the job's identity."""
+        job.metadata_json = suggest_shortlist(job.metadata_json, match, now=datetime.now(timezone.utc))
+        await self._apply_miss(job, cfg, scan, miss_title)
 
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
         # A non-video disc other than an audio CD (see _apply_cd_miss):
@@ -709,6 +728,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif self.match is not None and self._is_shortlist():
+            await self._hold_shortlist(job, cfg, scan, self.match, miss_title)
         elif job.disc_type == DiscType.CD:
             self._apply_cd_miss(job, miss_title)
         else:
