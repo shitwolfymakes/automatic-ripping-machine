@@ -8,16 +8,10 @@
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { categoryText, factChips, trackToRow } from '$lib/jobs/review-rows';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
-	import {
-		NOT_LISTED_LABEL,
-		familyHeading,
-		keptReasonText,
-		notContentText,
-		refIndexOf,
-		titleClassLabel
-	} from '$lib/jobs/title-class';
+	import { NOT_LISTED_LABEL, keptReasonText, notContentText, refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import { parseTitleRef } from '$lib/jobs/version-sets';
-	import type { GroupKey, TitleFamily, TitleGroup } from '$lib/jobs/title-groups';
+	import { familyAnchor, type GroupKey, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
+	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 
@@ -56,10 +50,6 @@
 	let allTicked = $derived(tickable.length > 0 && tickedCount === tickable.length);
 	let someTicked = $derived(tickedCount > 0 && !allTicked);
 	let showSelectAll = $derived(canEdit && !notContent && tickable.length > 0);
-
-	function familyId(f: TitleFamily): string {
-		return `title-family-${f.parent.id}-${f.kind}`;
-	}
 
 	function skippedOf(track: TrackView): TitleFamily | undefined {
 		return group.families.find((f) => f.kind === 'skipped' && f.parent.id === track.id);
@@ -156,7 +146,7 @@
 				<div class="review-tracks-table-muted" data-testid="track-reason">
 					{reason}
 					{#if skipped}
-						<a class="btn-link" href="#{familyId(skipped)}">Choose another</a>
+						<a class="btn-link" href="#{familyAnchor(skipped)}">Choose another</a>
 					{/if}
 				</div>
 			{/if}
@@ -283,12 +273,8 @@
 			</tbody>
 		</table>
 	</div>
-	{#each group.families as family (familyId(family))}
-		{@const heading = familyHeading(family)}
-		<div class="panel-section mt-2" id={familyId(family)} data-testid="title-family">
-			<span class="review-tracks-table-title">{heading.title}</span>
-			<span class="review-tracks-table-muted">{heading.reason}</span>
-		</div>
+	{#each group.families as family (familyAnchor(family))}
+		<div class="mt-2"><TitleFamilyLine {family} /></div>
 	{/each}
 </section>
 

@@ -4,13 +4,14 @@
 	import { updateTrack } from '$lib/api/jobs';
 	import { trackToRow, scanTitleToRow, nonEpisode, factChips, type ReviewRow } from '$lib/jobs/review-rows';
 	import { refIndexOf, summaryLine, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
-	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
+	import { familiesOf, familyAnchor, groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
+	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -28,10 +29,22 @@
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
 	let refIndex = $derived(refIndexOf(tracks));
 	let rows = $derived(tracks.length ? tracks.map((t) => trackToRow(t, refIndex)) : scanTitles.map(scanTitleToRow));
-	// A film's materialized titles sit in the feature, extras and not-content groups; a series, a CD and
-	// the scanned titles keep the one table.
+	// A film's materialized titles sit in the feature, extras and not-content groups. A series keeps the one
+	// table with its episode column, its kept titles there with their families under them and not content
+	// in a group of its own; a CD and the scanned titles keep the plain table.
 	let grouped = $derived(isVideo && !isTv && tracks.length > 0);
 	let groups = $derived(grouped ? groupTitles(tracks) : []);
+	let tvGroups = $derived(isVideo && isTv && tracks.length > 0 ? groupTitles(tracks) : []);
+	let tvNotContent = $derived(tvGroups.find((g) => g.key === 'not-content' && g.kept.length > 0));
+	let listed = $derived(
+		tvGroups.length
+			? tvGroups
+					.filter((g) => g.key !== 'not-content')
+					.flatMap((g) => g.kept)
+					.sort((a, b) => a.index - b.index)
+					.map((t) => trackToRow(t, refIndex))
+			: rows
+	);
 	let summary = $derived(grouped ? summaryLine(titleSummary(groups)).join(' | ') : '');
 
 	let openSearchTrackIds = $state<Set<string>>(new Set());
@@ -215,7 +228,7 @@
 	{:else if rows.length > 0}
 		<div>
 			<h4 class="mb-2 review-tracks-table-heading">
-				{tracks.length ? 'Tracks' : 'Scanned titles'} ({rows.length})
+				{tracks.length ? 'Tracks' : 'Scanned titles'} ({listed.length})
 			</h4>
 			<div class="overflow-x-auto review-tracks-table-scroll">
 				<table class="table review-tracks-table">
@@ -232,12 +245,25 @@
 						</tr>
 					</thead>
 					<tbody>
-						{#each rows as row (row.trackId ?? `scan-${row.index}`)}
+						{#each listed as row (row.trackId ?? `scan-${row.index}`)}
 							{@render trackRow(row)}
+							{#if tvGroups.length}
+								{@const parent = tracks.find((t) => t.id === row.trackId)}
+								{#each parent ? familiesOf(tvGroups, parent) : [] as family (familyAnchor(family))}
+									<tr>
+										<td colspan="99" class="table-cell"><TitleFamilyLine {family} /></td>
+									</tr>
+								{/each}
+							{/if}
 						{/each}
 					</tbody>
 				</table>
 			</div>
+			{#if tvNotContent}
+				<div class="mt-4">
+					<TitleGroupTable group={tvNotContent} {job} {tracks} canEdit={$isAdmin} {onrefresh} />
+				</div>
+			{/if}
 		</div>
 	{:else}
 		<p class="review-tracks-table-empty">No tracks yet.</p>

@@ -58,7 +58,7 @@ function ticked(t: TrackView): boolean {
 	return !t.excluded;
 }
 
-function familiesOf(
+function familiesFor(
 	parent: TrackView,
 	rest: readonly TrackView[],
 	key: GroupKey,
@@ -92,10 +92,20 @@ export function groupTitles(tracks: readonly TrackView[]): TitleGroup[] {
 	const rest = tracks.filter((t) => !standsAlone(t));
 	return GROUP_KEYS.map((key) => {
 		const kept = rows.filter((t) => groupOf(t) === key);
-		const families = key === 'not-content' ? [] : kept.flatMap((t) => familiesOf(t, rest, key, refIndex));
+		const families = key === 'not-content' ? [] : kept.flatMap((t) => familiesFor(t, rest, key, refIndex));
 		const all = [...kept, ...families.flatMap((f) => f.members)];
 		return { key, kept, families, total: all.length, ripping: all.filter(ticked).length };
 	});
+}
+
+/** The element id of a family's line, which a kept row's "Choose another" links to. */
+export function familyAnchor(f: Pick<TitleFamily, 'kind' | 'parent'>): string {
+	return `title-family-${f.parent.id}-${f.kind}`;
+}
+
+/** The families hanging off one kept row, in group order. */
+export function familiesOf(groups: readonly TitleGroup[], parent: TrackView): TitleFamily[] {
+	return groups.flatMap((g) => g.families.filter((f) => f.parent.id === parent.id));
 }
 
 function sizeOf(t: TrackView): number {
