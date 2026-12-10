@@ -5926,7 +5926,7 @@ export type TrackKind = 'video_title' | 'audio_track' | 'data_dump' | 'disc_back
  * What one title on a disc is. Set by identity sources via the resolver
  * (arm_backend.identity) or by the operator.
  */
-export type TrackRole = 'main' | 'episode' | 'extra' | 'trailer' | 'other';
+export type TrackRole = 'main' | 'episode' | 'trailer' | 'featurette' | 'deleted_scene' | 'behind_the_scenes' | 'interview' | 'short' | 'extra';
 
 /**
  * TrackSelection

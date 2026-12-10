@@ -5,6 +5,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+import pytest
+
 
 from arm_backend.identity.sources.thediscdb import (
     build_claims,
@@ -44,12 +46,24 @@ def test_parse_duration_non_numeric_component_returns_none() -> None:
     assert parse_duration("aa:bb") is None
 
 
-def test_role_for_disc_type() -> None:
-    assert role_for_disc_type("MainMovie") is TrackRole.MAIN
-    assert role_for_disc_type("Episode") is TrackRole.EPISODE
-    assert role_for_disc_type("Trailer") is TrackRole.TRAILER
-    assert role_for_disc_type("Featurette") is TrackRole.EXTRA
-    assert role_for_disc_type("Nonsense") is TrackRole.OTHER
+@pytest.mark.parametrize(
+    ("type_name", "role"),
+    [
+        ("MainMovie", TrackRole.MAIN),
+        ("Episode", TrackRole.EPISODE),
+        ("Trailer", TrackRole.TRAILER),
+        ("Featurette", TrackRole.FEATURETTE),
+        ("DeletedScene", TrackRole.DELETED_SCENE),
+        ("BehindTheScenes", TrackRole.BEHIND_THE_SCENES),
+        ("Interview", TrackRole.INTERVIEW),
+        ("Short", TrackRole.SHORT),
+        ("Extra", TrackRole.EXTRA),
+        ("Nonsense", TrackRole.EXTRA),
+        ("", TrackRole.EXTRA),
+    ],
+)
+def test_role_for_disc_type(type_name: str, role: TrackRole) -> None:
+    assert role_for_disc_type(type_name) is role
 
 
 def test_build_claims_joins_by_source_file() -> None:
@@ -85,7 +99,7 @@ def test_build_claims_joins_by_source_file() -> None:
     assert result.tracks["0"].episode is None
     assert result.tracks["0"].filename == "Main.mkv"
     assert result.tracks["0"].selected is True
-    assert result.tracks["1"].role is TrackRole.EXTRA
+    assert result.tracks["1"].role is TrackRole.FEATURETTE
     assert "selected" not in result.tracks["1"].model_fields_set
     assert "2" not in result.tracks  # unmatched scan title untouched
 
@@ -222,7 +236,7 @@ def test_build_claims_non_dict_item_treated_as_missing() -> None:
         titles=[ScanTitle(index=0, duration_seconds=7894, source_file="00001.mpls")],
     )
     result = build_claims(match, scan, now=NOW)
-    assert result.tracks["0"].role is TrackRole.OTHER
+    assert result.tracks["0"].role is TrackRole.EXTRA
     assert result.tracks["0"].episode_name is None
 
 
@@ -244,7 +258,7 @@ def test_build_claims_selects_only_main_and_episodes() -> None:
         titles=[ScanTitle(index=0, duration_seconds=7894, source_file="00001.mpls")],
     )
     result = build_claims(match, scan, now=NOW)
-    assert result.tracks["0"].role is TrackRole.EXTRA
+    assert result.tracks["0"].role is TrackRole.FEATURETTE
     assert "selected" not in result.tracks["0"].model_fields_set
 
 
