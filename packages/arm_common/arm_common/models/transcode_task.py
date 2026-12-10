@@ -58,6 +58,12 @@ class TranscodeTask(SQLModel, table=True):
     pool: TranscodePool | None = Field(
         default=None, sa_column=enum_column(TranscodePool, "transcode_pool", nullable=True)
     )
+    # The claim outcome of the latest spawn, kept after the task ends (unlike
+    # gpu_id): the resolved catalog encoder id, the device path it ran on
+    # (NULL on the CPU), and why a GPU-capable profile fell back to the CPU.
+    encoder: str | None = Field(default=None)
+    encoder_device: str | None = Field(default=None)
+    cpu_fallback_reason: str | None = Field(default=None)
     claimed_by: str | None = Field(default=None)
     claim_heartbeat_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
     # When the current attempt was claimed; unlike claim_heartbeat_at it is not

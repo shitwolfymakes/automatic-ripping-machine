@@ -236,6 +236,11 @@ class TranscodeTaskView(BaseModel):
     # The pool the task occupies once spawned; a queued task with one has a
     # transcoder starting up, so it can be stopped like a running one.
     pool: TranscodePool | None = None
+    # The latest spawn's claim outcome: the catalog encoder it ran, the device
+    # path (null on the CPU), and why a GPU-capable profile fell back to the CPU.
+    encoder: str | None = None
+    encoder_device: str | None = None
+    cpu_fallback_reason: str | None = None
     output_path: str | None
     progress_pct: int
     attempts: int
