@@ -260,6 +260,10 @@ services:
     build:
       context: .
       dockerfile: services/ripper/Dockerfile
+      # MAKEMKV_LOCAL_DIR in .env: the build's last-resort source for the
+      # MakeMKV files (see .env.example); unset, an empty context.
+      additional_contexts:
+        makemkv-local: ${MAKEMKV_LOCAL_DIR:-docker-image://scratch}
     deploy:
       replicas: 0
 
