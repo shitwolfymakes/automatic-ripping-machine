@@ -39,11 +39,12 @@ from arm_backend.gpu_claim import (
     assignment_before_device_lookup,
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
+    cpu_fallback_reason,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
     invalid_families_or_failure,
-    issue_messages,
     pick_free_gpu,
+    record_assignment,
     release_gpu_for_task,
 )
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
@@ -66,7 +67,7 @@ from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
-from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
+from arm_backend.transcode_task_events import GpuWaitLog, announce_failed, announce_skipped_families
 from arm_backend.transcode_queue import LIVE_SLOT_STATUSES, live_slots, pool_limits, resolve_preset_for_task
 from arm_common import (
     Gpu,
@@ -361,6 +362,9 @@ class _SpawnPass:
         # Only now has the wait ended: an `any_*` task back from a GPU wait
         # may have fallen back to a full CPU pool and still be queued.
         self._dispatcher.gpu_waits.resumed(task_id)
+        if assignment.skipped:
+            # Logged once the task has its slot: a task held for a full pool claims again every tick.
+            await log_safely("transcode.encoder_skipped", announce_skipped_families(self._db, task, assignment.skipped))
         await self._spawn_claimed_task(task, task_id, assignment, pool)
 
     def _admit_to_pool(
@@ -379,6 +383,7 @@ class _SpawnPass:
             self._release_device(task, assignment)
             return None
         task.pool = pool
+        record_assignment(task, preset, assignment)
         self.budget.take(pool)
         return pool
 
@@ -925,7 +930,9 @@ class TranscodeDispatcher:
         if isinstance(decided, GpuAssignment):
             return decided
         assignment = await self._claim_device(db, task, preset, decided, invalid, live_claims)
-        self._log_skipped_families(task, invalid, assignment)
+        if assignment.action == "spawn" and invalid:
+            # A failed claim carries every family in its reason instead.
+            return assignment._replace(skipped=invalid)
         return assignment
 
     def _current_schema(self) -> HandbrakeSchema | None:
@@ -946,19 +953,23 @@ class TranscodeDispatcher:
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
-        all_gpus = (await db.execute(select(Gpu))).scalars().all()
-        self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
+        rows = (await db.execute(select(Gpu))).scalars().all()
+        self._enabled_gpu_vendors = _enabled_vendors(rows)
         # An `any_*` WebM preset must not land on a VAAPI device, whose
         # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
         # refused at create time).
-        all_gpus = [g for g in all_gpus if vendor_supports_container(g.vendor, preset.container)]
+        all_gpus = [g for g in rows if vendor_supports_container(g.vendor, preset.container)]
         all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
         eligible = [
             g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
         ]
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            assignment = assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            if assignment.action == "spawn":
+                # Only an `any_*` preset spawns from here, on its CPU encoder.
+                return assignment._replace(fallback_reason=cpu_fallback_reason(rows, codec, preset, invalid))
+            return assignment
         gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
@@ -975,17 +986,6 @@ class TranscodeDispatcher:
         the families the claim-time check found invalid (`invalid` is
         empty without a loaded schema)."""
         return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
-
-    def _log_skipped_families(
-        self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
-    ) -> None:
-        """Log each family the preset's settings ruled out, once for the
-        claim that spawns the task (a queued claim repeats every tick; a
-        failed one carries every family in its reason)."""
-        if assignment.action != "spawn":
-            return
-        for family, issues in invalid.items():
-            logger.info("skipping %s for task %s: %s", family, task.id, issue_messages(issues))
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
