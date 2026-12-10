@@ -24,6 +24,14 @@ set -euxo pipefail
 # makemkv.com. The GPG + sha256 verification below is identical for both
 # sources, so the mirror needs zero trust.
 #
+# Local directory (MAKEMKV_LOCAL_DIR, default /makemkv-local) — the LAST
+# fallback, after the mirror, for when every remote source is gone. The
+# Dockerfile bind-mounts the `makemkv-local` build context there, empty
+# unless the build passes one:
+#   docker buildx build --build-context makemkv-local=/path/to/dir ...
+# Same layout as the mirror; files may also sit flat in the directory
+# (the names already carry the version). Same verification as well.
+#
 # xtrace is suspended around password handling so the secret never lands in
 # build logs; it is passed to curl via --config for the same reason.
 { set +x; } 2>/dev/null
@@ -44,6 +52,7 @@ fi
 set -x
 
 UPSTREAM_BASE="https://www.makemkv.com/download"
+MAKEMKV_LOCAL_DIR="${MAKEMKV_LOCAL_DIR:-/makemkv-local}"
 
 fetch() { # fetch <url> [curl-args...] — the mirror auth header goes to the mirror only
     local url="$1"; shift
@@ -54,44 +63,64 @@ fetch() { # fetch <url> [curl-args...] — the mirror auth header goes to the mi
     fi
 }
 
-# fetch_any <file> <name> — download artifact <name> from upstream
-# ($UPSTREAM_BASE/<name>; makemkv.com keeps every release but the current one
-# under $UPSTREAM_BASE/old/, so a pinned MAKEMKV_VERSION resolves there), then
-# from the mirror ($MIRROR/<ver>/<name>), into <file>. Fails only when every
-# source fails. Needs MAKEMKV_VERSION.
+# fetch_any <file> <name> [sha256] — fetch artifact <name> into <file> from
+# upstream ($UPSTREAM_BASE/<name>; makemkv.com keeps older releases under
+# $UPSTREAM_BASE/old/), then the mirror ($MIRROR/<ver>/<name>), then the local
+# directory ($MAKEMKV_LOCAL_DIR/<ver>/<name> or $MAKEMKV_LOCAL_DIR/<name>).
+# A source only counts once its file checks out: against <sha256> when given,
+# otherwise it must name this version's oss tarball (the signed sha file).
+# makemkv.com answers a request for a release it no longer hosts by
+# redirecting to the current one, so a 200 alone proves nothing. Fails only
+# when no source has a good copy. Needs MAKEMKV_VERSION.
 fetch_any() {
-    local out="$1" name="$2" base
-    for base in "$UPSTREAM_BASE" "$UPSTREAM_BASE/old" ${MAKEMKV_MIRROR_URL:+"$MAKEMKV_MIRROR_URL/$MAKEMKV_VERSION"}; do
-        if fetch "$base/$name" -o "$out"; then
-            echo "fetched ${name} from ${base}"
+    local out="$1" name="$2" sha="${3:-}" src
+    for src in "$UPSTREAM_BASE/$name" "$UPSTREAM_BASE/old/$name" \
+        ${MAKEMKV_MIRROR_URL:+"$MAKEMKV_MIRROR_URL/$MAKEMKV_VERSION/$name"} \
+        "$MAKEMKV_LOCAL_DIR/$MAKEMKV_VERSION/$name" "$MAKEMKV_LOCAL_DIR/$name"; do
+        rm -f "$out"
+        if [[ "$src" == /* ]]; then
+            [[ -s "$src" ]] && cp "$src" "$out"
+        else
+            fetch "$src" -o "$out" || true
+        fi
+        if [[ ! -s "$out" ]]; then
+            echo "WARNING: ${src} unavailable" >&2
+        elif [[ -n "$sha" ]] && ! echo "$sha  $out" | sha256sum -c --quiet - >/dev/null 2>&1; then
+            echo "WARNING: ${src} does not match the signed sha256" >&2
+        elif [[ -z "$sha" ]] && ! grep -q "makemkv-oss-${MAKEMKV_VERSION}\.tar\.gz" "$out"; then
+            echo "WARNING: ${src} is not the ${MAKEMKV_VERSION} sha file" >&2
+        else
+            echo "fetched ${name} from ${src}"
             return 0
         fi
-        echo "WARNING: ${base}/${name} unavailable" >&2
-        rm -f "$out"
     done
+    rm -f "$out"
     return 1
 }
 
 # Version: an explicit MAKEMKV_VERSION (build arg) wins, so an image can pin a
 # known-good release when the current one misbehaves (2.0.0 segfaults opening
 # DVDFab UDF 2.50 Blu-ray images); otherwise upstream's download page, and the
-# mirror's LATEST only when upstream cannot be scraped.
+# mirror's LATEST only when upstream cannot be scraped, and the local
+# directory's LATEST only when the mirror cannot answer either.
 if [[ -n "${MAKEMKV_VERSION:-}" ]]; then
     echo "Building MakeMKV ${MAKEMKV_VERSION} (pinned by MAKEMKV_VERSION)"
 else
     MAKEMKV_VERSION="$(curl -fsSL "$UPSTREAM_BASE/" 2>/dev/null | grep -oP '[0-9]+\.[0-9]+\.[0-9]+' | head -n1 || true)"
 fi
-if [[ -n "$MAKEMKV_VERSION" ]]; then
-    echo "Building MakeMKV ${MAKEMKV_VERSION}"
-elif [[ -n "$MAKEMKV_MIRROR_URL" ]]; then
+if [[ -z "$MAKEMKV_VERSION" && -n "$MAKEMKV_MIRROR_URL" ]]; then
     echo "WARNING: makemkv.com unreachable; resolving the version from the mirror" >&2
-    MAKEMKV_VERSION="$(fetch "$MAKEMKV_MIRROR_URL/LATEST" | tr -d '[:space:]')"
-    test -n "$MAKEMKV_VERSION"
-    echo "Building MakeMKV ${MAKEMKV_VERSION} (version from mirror)"
-else
-    echo "FATAL: cannot resolve the MakeMKV version from makemkv.com and no mirror is configured" >&2
+    MAKEMKV_VERSION="$(fetch "$MAKEMKV_MIRROR_URL/LATEST" | tr -d '[:space:]' || true)"
+fi
+if [[ -z "$MAKEMKV_VERSION" && -s "$MAKEMKV_LOCAL_DIR/LATEST" ]]; then
+    echo "WARNING: no remote source answered; resolving the version from ${MAKEMKV_LOCAL_DIR}" >&2
+    MAKEMKV_VERSION="$(tr -d '[:space:]' < "$MAKEMKV_LOCAL_DIR/LATEST")"
+fi
+if [[ -z "$MAKEMKV_VERSION" ]]; then
+    echo "FATAL: cannot resolve the MakeMKV version from makemkv.com, the mirror or ${MAKEMKV_LOCAL_DIR}" >&2
     exit 1
 fi
+echo "Building MakeMKV ${MAKEMKV_VERSION}"
 
 work="$(mktemp -d)"
 cd "$work"
@@ -129,9 +158,9 @@ rm -rf "$GNUPGHOME" sha256sums.txt.sig
 
 PREFIX="/usr/local"
 for ball in makemkv-oss makemkv-bin; do
-    fetch_any "${ball}-${MAKEMKV_VERSION}.tar.gz" "${ball}-${MAKEMKV_VERSION}.tar.gz"
     expected="$(grep "  ${ball}-${MAKEMKV_VERSION}.tar.gz\$" sha256sums.txt | cut -d' ' -f1)"
     test -n "$expected"
+    fetch_any "${ball}-${MAKEMKV_VERSION}.tar.gz" "${ball}-${MAKEMKV_VERSION}.tar.gz" "$expected"
     echo "$expected  ${ball}-${MAKEMKV_VERSION}.tar.gz" | sha256sum -c -
 
     mkdir -p "$ball"

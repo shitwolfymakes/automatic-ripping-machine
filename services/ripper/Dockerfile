@@ -1,5 +1,11 @@
 # TODO(v3-release): pin both stages by @sha256:<digest> — see docs/developers/architecture/06-deployment.md
 
+# Last-resort local source for the MakeMKV tarballs, signed sha file and
+# sdf.bin, for when makemkv.com and the mirror both fail. Empty by default;
+# a build fills it from a host directory (layout: see install_makemkv.sh):
+#   docker buildx build --build-context makemkv-local=/path/to/dir ...
+FROM scratch AS makemkv-local
+
 # ---------- Stage 1: build MakeMKV from upstream signed tarballs ----------
 FROM python:3.14-slim-bookworm AS mkv-build
 
@@ -47,6 +53,7 @@ ARG MAKEMKV_VERSION=1.18.4
 
 COPY services/ripper/install/install_makemkv.sh /install_makemkv.sh
 RUN --mount=type=secret,id=makemkv_mirror_password \
+    --mount=type=bind,from=makemkv-local,target=/makemkv-local \
     chmod +x /install_makemkv.sh && /install_makemkv.sh
 
 # ccextractor is built in the same stage so MakeMKV can call it as
@@ -139,10 +146,12 @@ RUN chmod +x /usr/local/bin/update_sdf.sh
 # It lives in a seed dir, not in ~/.MakeMKV (a named volume since #701): the
 # entrypoint's seed_makemkv_sdf copies it in when the volume has none or the
 # seed is newer.
-# Upstream first, then the optional internal mirror last — same order as the
-# runtime script, so the build rides out a makemkv.com outage.
+# Upstream first, then the optional internal mirror — same order as the
+# runtime script, so the build rides out a makemkv.com outage — and the
+# makemkv-local build context's sdf.bin only when every remote fails.
 ARG MAKEMKV_MIRROR_URL=
 RUN --mount=type=secret,id=makemkv_mirror_password \
+    --mount=type=bind,from=makemkv-local,target=/makemkv-local \
     set -eu; \
     mkdir -p /usr/local/share/arm/makemkv-seed; \
     . /usr/local/bin/mirror_fetch.sh; \
@@ -157,8 +166,13 @@ RUN --mount=type=secret,id=makemkv_mirror_password \
         fi; \
         curl -fsSL --connect-timeout 15 --max-time 120 "$@" \
             -o /usr/local/share/arm/makemkv-seed/sdf.bin "$url" && break; \
-    done \
-    && test "$(stat -c %s /usr/local/share/arm/makemkv-seed/sdf.bin)" -ge 262144 \
+    done || true; \
+    if [ "$(stat -c %s /usr/local/share/arm/makemkv-seed/sdf.bin 2>/dev/null || echo 0)" -lt 262144 ] \
+        && [ -s /makemkv-local/sdf.bin ]; then \
+        echo "every remote sdf.bin source failed; using /makemkv-local/sdf.bin"; \
+        cp /makemkv-local/sdf.bin /usr/local/share/arm/makemkv-seed/sdf.bin; \
+    fi; \
+    test "$(stat -c %s /usr/local/share/arm/makemkv-seed/sdf.bin)" -ge 262144 \
     && touch /usr/local/share/arm/makemkv-seed/.sdf_refreshed
 
 COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /usr/local/bin/
