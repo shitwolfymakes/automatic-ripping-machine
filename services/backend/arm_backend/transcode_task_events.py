@@ -6,7 +6,7 @@ Message builders and emitters are pure; the `announce_*` coroutines load the tas
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import PurePosixPath
@@ -15,10 +15,13 @@ from typing import Literal, NamedTuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.gpu_claim import settings_issues
 from arm_backend.track_labels import TrackLabel, track_label, track_position
 from arm_backend.transcode_queue import resolve_preset_for_task
 from arm_common import Job, SessionApplication, Track, TranscodeTask, TranscodeTaskStatus
+from arm_common.encoders import PRESET_ENCODER_ID
 from arm_common.log_format import human_size, quarter_crossed
+from arm_common.schemas import SettingIssue
 from arm_common.logging import log_event, with_log_context
 
 logger = logging.getLogger("arm_backend.transcode_task_events")
@@ -37,11 +40,29 @@ def _shown_output(output: str) -> str:
     return output if name == output else f".../{name}"
 
 
-def transcode_started_message(label: TrackLabel | None, preset: str | None) -> str:
-    """`transcoding track 1/19 to FLAC`; a task without a preset copies the file as it is."""
+def transcode_started_message(label: TrackLabel | None, preset: str | None, task: TranscodeTask | None = None) -> str:
+    """`transcoding track 1/19 to FLAC`; a task without a preset copies the file as it is. A task
+    whose spawn recorded its encoder adds it and where it runs (`encoder_phrase`)."""
     if preset is None:
         return f"copying {_track_ref(label)} as is (no transcode preset)"
-    return f"transcoding {_track_ref(label)} to {preset}"
+    return f"transcoding {_track_ref(label)} to {preset}{encoder_phrase(task)}"
+
+
+def encoder_phrase(task: TranscodeTask | None) -> str:
+    """` with nvenc_h265 on nvidia://0`, ` with cpu_h265 on the CPU (GPU fallback: <reason>)`, or
+    nothing for a task with no recorded encoder (passthrough, abcde, or spawned before it was recorded)."""
+    if task is None or task.encoder is None:
+        return ""
+    encoder = "the HandBrake preset's own encoder" if task.encoder == PRESET_ENCODER_ID else task.encoder
+    if task.encoder_device is not None:
+        return f" with {encoder} on {task.encoder_device}"
+    fallback = f" (GPU fallback: {task.cpu_fallback_reason})" if task.cpu_fallback_reason else ""
+    return f" with {encoder} on the CPU{fallback}"
+
+
+def skipped_families_message(label: TrackLabel | None, invalid: Mapping[str, list[SettingIssue]]) -> str:
+    """`track 1/19: skipping encoders the profile's settings are invalid for: qsv_h265: <issues>`."""
+    return f"{_track_ref(label)}: skipping encoders the profile's settings are invalid for: {settings_issues(invalid)}"
 
 
 def transcode_progress_message(label: TrackLabel | None, percent: int) -> str:
@@ -85,11 +106,29 @@ def log_transcode_started(task: TranscodeTask, job: Job, tracks: Sequence[Track]
         log_event(
             logger,
             "transcode.started",
-            transcode_started_message(label, preset),
+            transcode_started_message(label, preset, task),
+            level=logging.WARNING if task.cpu_fallback_reason else logging.INFO,
             task_id=task.id,
             track_index=label.index if label is not None else None,
             track_total=label.total if label is not None else None,
             preset=preset,
+            encoder=task.encoder,
+            encoder_device=task.encoder_device,
+            cpu_fallback_reason=task.cpu_fallback_reason,
+        )
+
+
+def log_skipped_families(
+    task: TranscodeTask, job: Job, tracks: Sequence[Track], invalid: Mapping[str, list[SettingIssue]]
+) -> None:
+    label = _label(task, job, tracks)
+    with _task_context(task, job):
+        log_event(
+            logger,
+            "transcode.encoder_skipped",
+            skipped_families_message(label, invalid),
+            task_id=task.id,
+            families=list(invalid),
         )
 
 
@@ -168,6 +207,16 @@ async def announce_started(db: AsyncSession, task: TranscodeTask) -> None:
         return
     preset = await resolve_preset_for_task(db, task)
     log_transcode_started(task, *subject, preset=preset.name if preset is not None else None)
+
+
+async def announce_skipped_families(
+    db: AsyncSession, task: TranscodeTask, invalid: Mapping[str, list[SettingIssue]]
+) -> None:
+    """Log `transcode.encoder_skipped`: the encoder families the preset's settings ruled out for this claim."""
+    subject = await _subject(db, task)
+    if subject is None:
+        return
+    log_skipped_families(task, *subject, invalid)
 
 
 async def announce_progress(db: AsyncSession, task: TranscodeTask, previous_pct: int, current_pct: int) -> None:

@@ -311,3 +311,25 @@ describe('TranscodeJobCard transition', () => {
 		target.remove();
 	});
 });
+
+describe('TranscodeJobCard encoder choice', () => {
+	it('shows the encoder and device a task runs on', () => {
+		renderCard(makeTask({ status: 'in_progress', encoder: 'nvenc_h265', encoder_device: 'nvidia://0' }));
+		expect(screen.getByTestId('transcode-encoder').textContent).toBe('nvenc_h265 on nvidia://0');
+		expect(screen.queryByTestId('transcode-cpu-fallback')).toBeNull();
+	});
+
+	it('warns when a GPU-capable profile fell back to the CPU', () => {
+		renderCard(makeTask({ status: 'done', encoder: 'cpu_h265', cpu_fallback_reason: 'no GPU is enabled' }));
+		expect(screen.getByTestId('transcode-encoder').textContent).toBe('cpu_h265 on the CPU');
+		expect(screen.getByTestId('transcode-cpu-fallback').textContent).toBe(
+			'On the CPU instead of a GPU: no GPU is enabled'
+		);
+	});
+
+	it('shows neither without a recorded encoder', () => {
+		renderCard(makeTask());
+		expect(screen.queryByTestId('transcode-encoder')).toBeNull();
+		expect(screen.queryByTestId('transcode-cpu-fallback')).toBeNull();
+	});
+});
