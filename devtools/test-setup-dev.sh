@@ -353,6 +353,7 @@ absent  "release overlay hard-codes no SELinux relabel" "${RELABEL}" "${ROOT}/de
 absent  "template has no arm-ripper-srN"        'arm-ripper-sr'             "${TEMPLATE}"
 present "template has the arm-ripper service"   '^  arm-ripper:$'           "${TEMPLATE}"
 present "arm-ripper image defaults like transcode" 'ARM_RIPPER_IMAGE:-arm-ripper:latest' "${TEMPLATE}"
+present "arm-ripper build takes MAKEMKV_LOCAL_DIR" 'makemkv-local: \$\{MAKEMKV_LOCAL_DIR:-docker-image://scratch\}' "${TEMPLATE}"
 present "template has the arm-transcode-intel service" '^  arm-transcode-intel:$' "${TEMPLATE}"
 present "template has the arm-transcode-amd service"   '^  arm-transcode-amd:$'   "${TEMPLATE}"
 present "arm-transcode-intel image defaults to latest-intel" 'ARM_TRANSCODE_IMAGE_QSV:-arm-transcode:latest-intel' "${TEMPLATE}"
