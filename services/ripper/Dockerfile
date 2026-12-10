@@ -1,5 +1,11 @@
 # TODO(v3-release): pin both stages by @sha256:<digest> — see docs/developers/architecture/06-deployment.md
 
+# Last-resort local source for the MakeMKV tarballs, signed sha file and
+# sdf.bin, for when makemkv.com and the mirror both fail. Empty by default;
+# a build fills it from a host directory (layout: see install_makemkv.sh):
+#   docker buildx build --build-context makemkv-local=/path/to/dir ...
+FROM scratch AS makemkv-local
+
 # ---------- Stage 1: build MakeMKV from upstream signed tarballs ----------
 FROM python:3.14-slim-bookworm AS mkv-build
 
@@ -47,6 +53,7 @@ ARG MAKEMKV_VERSION=1.18.4
 
 COPY services/ripper/install/install_makemkv.sh /install_makemkv.sh
 RUN --mount=type=secret,id=makemkv_mirror_password \
+    --mount=type=bind,from=makemkv-local,target=/makemkv-local \
     chmod +x /install_makemkv.sh && /install_makemkv.sh
 
 # ccextractor is built in the same stage so MakeMKV can call it as
@@ -136,10 +143,12 @@ RUN chmod +x /usr/local/bin/update_sdf.sh
 
 # Bake a baseline MakeMKV SDF so protected-disc scans never hang on the
 # first-boot SDF download (the runtime update_sdf.sh keeps it current).
-# Upstream first, then the optional internal mirror last — same order as the
-# runtime script, so the build rides out a makemkv.com outage.
+# Upstream first, then the optional internal mirror — same order as the
+# runtime script, so the build rides out a makemkv.com outage — and the
+# makemkv-local build context's sdf.bin only when every remote fails.
 ARG MAKEMKV_MIRROR_URL=
 RUN --mount=type=secret,id=makemkv_mirror_password \
+    --mount=type=bind,from=makemkv-local,target=/makemkv-local \
     set -eu; \
     . /usr/local/bin/mirror_fetch.sh; \
     if [ -s /run/secrets/makemkv_mirror_password ]; then \
@@ -153,8 +162,13 @@ RUN --mount=type=secret,id=makemkv_mirror_password \
         fi; \
         curl -fsSL --connect-timeout 15 --max-time 120 "$@" \
             -o /home/arm/.MakeMKV/sdf.bin "$url" && break; \
-    done \
-    && test "$(stat -c %s /home/arm/.MakeMKV/sdf.bin)" -ge 262144 \
+    done || true; \
+    if [ "$(stat -c %s /home/arm/.MakeMKV/sdf.bin 2>/dev/null || echo 0)" -lt 262144 ] \
+        && [ -s /makemkv-local/sdf.bin ]; then \
+        echo "every remote sdf.bin source failed; using /makemkv-local/sdf.bin"; \
+        cp /makemkv-local/sdf.bin /home/arm/.MakeMKV/sdf.bin; \
+    fi; \
+    test "$(stat -c %s /home/arm/.MakeMKV/sdf.bin)" -ge 262144 \
     && touch /home/arm/.MakeMKV/.sdf_refreshed \
     && chown -R 1000:1000 /home/arm/.MakeMKV
 
