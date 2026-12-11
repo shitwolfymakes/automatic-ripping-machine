@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
-import type { MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+import type { ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 import TitleSearch from '../TitleSearch.svelte';
 import { createJob } from '../../../__fixtures__/job';
 
@@ -51,7 +51,7 @@ const providers = configStore.searchProviders as unknown as {
 
 const RESOLVED = { job: {}, fan_out: [] } as unknown as ResolveResponse;
 
-function cand(overrides: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function cand(overrides: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return { title: 'Result', year: 2024, kind: 'movie', poster_url: null, provider_id: 'tt1111', ...overrides };
 }
 
@@ -82,7 +82,7 @@ async function search() {
 }
 
 /** Render, search for `candidates`, and wait for the picker. */
-async function openResults(candidates: MetadataCandidate[], job = resolvable(), props: Props = {}) {
+async function openResults(candidates: ProviderRecordView[], job = resolvable(), props: Props = {}) {
 	mockSearch.mockResolvedValue({ candidates });
 	const view = renderComponent(TitleSearch, { props: { job, ...props } });
 	await search();
@@ -532,7 +532,8 @@ describe('TitleSearch branches', () => {
 					provider: 'tmdb',
 					poster_url: 'https://p/s.jpg',
 					external_ids: { imdb: 'tt1', tmdb: '2', tmdb_kind: 'tv', tvdb: '3', tvmaze: '4' },
-					facts
+					overview: 'Plot.',
+					extension: { kind: 'video', facts }
 				})
 			]);
 			await clickUse();
@@ -547,13 +548,14 @@ describe('TitleSearch branches', () => {
 					poster_url: 'https://p/s.jpg',
 					poster_is_manual: false,
 					poster_url_manual: null,
+					overview: 'Plot.',
 					facts
 				}
 			});
 			expect(mockUpdateTitle).not.toHaveBeenCalled();
 		});
 
-		it('the match path sends null for missing ids, facts and poster when external_ids is absent', async () => {
+		it('the match path sends no ids and null facts and poster when external_ids is absent', async () => {
 			await openResults([cand({ title: 'Film', year: 2001, kind: 'movie', provider: 'omdb', poster_url: null })]);
 			await clickUse();
 			await waitFor(() => expect(mockResolve).toHaveBeenCalled());
@@ -561,8 +563,15 @@ describe('TitleSearch branches', () => {
 				title: 'Film',
 				year: 2001,
 				media_type: 'movie',
-				external_ids: { imdb: null, tmdb: null, tmdb_kind: null, tvdb: null, tvmaze: null },
-				match: { provider: 'omdb', poster_url: null, poster_is_manual: false, poster_url_manual: null, facts: null }
+				external_ids: {},
+				match: {
+					provider: 'omdb',
+					poster_url: null,
+					poster_is_manual: false,
+					poster_url_manual: null,
+					overview: null,
+					facts: null
+				}
 			});
 		});
 
@@ -577,6 +586,7 @@ describe('TitleSearch branches', () => {
 				poster_url: 'https://p/auto.jpg',
 				poster_is_manual: true,
 				poster_url_manual: 'https://p/mine.jpg',
+				overview: null,
 				facts: null
 			});
 		});
@@ -753,7 +763,7 @@ describe('TitleSearch load more', () => {
 		renderComponent(TitleSearch, { props: { job: resolvable() } });
 		await search();
 		await screen.findByRole('heading', { name: 'One' });
-		let resolve!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		let resolve!: (v: { candidates: ProviderRecordView[]; has_more: boolean }) => void;
 		mockSearch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
 		await fireEvent.click(loadMore()!);
 		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();

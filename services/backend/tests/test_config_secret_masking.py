@@ -30,12 +30,11 @@ def signing_key() -> bytes:
 
 
 def _seed(db: FakeSession, **kwargs) -> None:
+    keys = {p: {"api_key": kwargs.pop(f"{p}_key")} for p in ("tmdb", "omdb", "tvdb") if f"{p}_key" in kwargs}
     row = Config(
         id=CONFIG_SINGLETON_ID,
-        tmdb_api_key=kwargs.pop("tmdb_api_key", None),
-        omdb_api_key=kwargs.pop("omdb_api_key", None),
+        provider_settings=keys,
         makemkv_key=kwargs.pop("makemkv_key", None),
-        musicbrainz_user_agent=None,
         auto_transcode_on_idle=False,
         auto_rip_on_insert=True,
         block_on_miss=True,
@@ -48,6 +47,10 @@ def _seed(db: FakeSession, **kwargs) -> None:
     db.rows.setdefault("users", []).append(
         User(id="usr_admin", username="admin", password_hash="x", password_must_change=False)
     )
+
+
+def _stored_key(db: FakeSession, provider: str) -> str | None:
+    return db.rows["config"][0].provider_settings.get(provider, {}).get("api_key")
 
 
 def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
@@ -69,78 +72,96 @@ def _auth(token: str) -> dict[str, str]:
 
 def test_get_config_masks_set_secrets(signing_key):
     db = FakeSession()
-    _seed(db, tmdb_api_key="sk-real", omdb_api_key="omdb-real", makemkv_key="M-real")
+    _seed(db, tmdb_key="sk-real", omdb_key="omdb-real", makemkv_key="M-real")
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/config", headers=_auth(token))
     body = r.json()
     assert r.status_code == 200, r.text
-    assert body["tmdb_api_key"] == HIDDEN_SECRET
-    assert body["omdb_api_key"] == HIDDEN_SECRET
+    assert body["provider_settings"]["tmdb"]["api_key"] == HIDDEN_SECRET
+    assert body["provider_settings"]["omdb"]["api_key"] == HIDDEN_SECRET
     assert body["makemkv_key"] == HIDDEN_SECRET
     assert body["search_provider_movie"] != HIDDEN_SECRET  # non-secret never masked
+    # Deployment configuration (a provider's API base URL) is no provider setting: never in the view.
+    assert body["provider_settings"]["tmdb"] == {"api_key": HIDDEN_SECRET}
+    assert "tvmaze" not in body["provider_settings"]
+
+
+def test_env_urls_with_credentials_appear_nowhere(signing_key, monkeypatch):
+    """A mirror URL may carry credentials; neither the config view nor the provider list ever shows an
+    env-overridable field."""
+    monkeypatch.setenv("ARM_TMDB_BASE_URL", "https://user:s3cret@mirror.lan/3")
+    monkeypatch.setenv("arm_tvmaze_base_url", "https://tv:s3cret@mirror.lan")
+    monkeypatch.setenv("ARM_THEDISCDB_PATH", "/srv/s3cret")
+    from arm_backend.routers import metadata as metadata_router
+
+    db = FakeSession()
+    _seed(db, tmdb_key="sk-real")
+    app, token = _make_app(signing_key, db)
+    app.include_router(metadata_router.router)
+    with TestClient(app) as c:
+        config = c.get("/api/config", headers=_auth(token))
+        providers = c.get("/api/metadata/providers", headers=_auth(token))
+    assert config.status_code == providers.status_code == 200
+    for body in (config.text, providers.text):
+        assert "s3cret" not in body and "mirror.lan" not in body and "base_url" not in body
 
 
 def test_get_config_unset_secret_is_null_not_hidden(signing_key):
     db = FakeSession()
-    _seed(db, tmdb_api_key=None)
+    _seed(db, tmdb_key=None)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/config", headers=_auth(token))
-    assert r.json()["tmdb_api_key"] is None
+    assert r.json()["provider_settings"]["tmdb"]["api_key"] is None
+    assert r.json()["provider_settings"]["tvdb"]["api_key"] is None
 
 
 def test_secret_keys_match_registry():
     from arm_backend.routers.config import _SECRET_KEYS
-    from arm_common.config_metadata import CONFIG_FIELD_META
-    from arm_common.schemas import ConfigView
 
-    expected = {m.key for m in CONFIG_FIELD_META if m.tier == "secret"} & set(ConfigView.model_fields)
-    assert _SECRET_KEYS == expected
-    assert {"tmdb_api_key", "omdb_api_key", "makemkv_key", "tvdb_api_key"} <= _SECRET_KEYS
+    # Provider keys are masked by their settings' `SecretStr` fields, not by this column list.
+    assert _SECRET_KEYS == {"makemkv_key"}
 
 
 def test_tvdb_api_key_is_masked(signing_key):
-    # tvdb_api_key is registry-secret (exposed on ConfigView + registered), so
-    # _SECRET_KEYS includes it and it masks on read for free.
-    from arm_common.secrets import HIDDEN_SECRET
-
     db = FakeSession()
-    _seed(db, tvdb_api_key="tvdb-real")
+    _seed(db, tvdb_key="tvdb-real")
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/config", headers=_auth(token))
-    assert r.json()["tvdb_api_key"] == HIDDEN_SECRET
+    assert r.json()["provider_settings"]["tvdb"]["api_key"] == HIDDEN_SECRET
+
+
+def _patch_key(signing_key: bytes, db: FakeSession, value: str | None) -> None:
+    app, token = _make_app(signing_key, db)
+    body = {"provider_settings": {"tmdb": {"api_key": value}}}
+    with TestClient(app) as c:
+        r = c.patch("/api/config", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
 
 
 def test_patch_hidden_preserves_stored_secret(signing_key):
     db = FakeSession()
-    _seed(db, tmdb_api_key="sk-real")
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as c:
-        r = c.patch("/api/config", json={"tmdb_api_key": HIDDEN_SECRET}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert db.rows["config"][0].tmdb_api_key == "sk-real"  # preserved, NOT "<hidden>"
+    _seed(db, tmdb_key="sk-real", omdb_key="omdb-real")
+    _patch_key(signing_key, db, HIDDEN_SECRET)
+    assert _stored_key(db, "tmdb") == "sk-real"  # preserved, NOT "<hidden>"
+    assert _stored_key(db, "omdb") == "omdb-real"  # a provider the body leaves out keeps its settings
 
 
 def test_patch_real_value_updates_secret(signing_key):
     db = FakeSession()
-    _seed(db, tmdb_api_key="sk-real")
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as c:
-        r = c.patch("/api/config", json={"tmdb_api_key": "sk-new"}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert db.rows["config"][0].tmdb_api_key == "sk-new"
+    _seed(db, tmdb_key="sk-real")
+    _patch_key(signing_key, db, "sk-new")
+    assert _stored_key(db, "tmdb") == "sk-new"
 
 
-def test_patch_empty_clears_secret(signing_key):
+@pytest.mark.parametrize("value", ["", None])
+def test_patch_empty_clears_secret(signing_key, value):
     db = FakeSession()
-    _seed(db, tmdb_api_key="sk-real")
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as c:
-        r = c.patch("/api/config", json={"tmdb_api_key": ""}, headers=_auth(token))
-    assert r.status_code == 200, r.text
-    assert (db.rows["config"][0].tmdb_api_key or "") == ""
+    _seed(db, tmdb_key="sk-real")
+    _patch_key(signing_key, db, value)
+    assert _stored_key(db, "tmdb") is None
 
 
 # --- timed review gate: un-pause resets held discs' countdown -----------------

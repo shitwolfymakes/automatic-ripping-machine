@@ -2,7 +2,8 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView } from '$lib/types/api.gen';
 	import { abandonJob, cancelJobTranscodes, deleteJob, ripAgain } from '$lib/api/jobs';
-	import { isRipped } from '$lib/jobs/status-groups';
+	import { reidentifyJob } from '$lib/api/identity';
+	import { isLive, isRipped } from '$lib/jobs/status-groups';
 	import { onDestroy } from 'svelte';
 	import { TimedFeedback } from '$lib/stores/timed-feedback.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
@@ -21,7 +22,9 @@
 	const feedback = new TimedFeedback(3000);
 	onDestroy(() => feedback.dispose());
 	// The destructive action waiting on its confirm dialog, if any.
-	let confirming = $state<'abandon' | 'cancel-transcode' | 'delete' | null>(null);
+	let confirming = $state<'reidentify' | 'abandon' | 'cancel-transcode' | 'delete' | null>(null);
+	// Re-identify's "discard my edits" option, reset each time its dialog opens.
+	let discardManual = $state(false);
 
 	let canAbandon = $derived(job.actions.can_abandon);
 	let canCancelTranscode = $derived(job.actions.can_cancel_transcode);
@@ -29,6 +32,10 @@
 	// A ripped disc that the previously-ripped setting would hold or reject
 	// on its next insert: let it through (or start the copy already held).
 	let canRipAgain = $derived(isRipped(job.status));
+	// Identify the disc again from its stored scan, on any job still in play;
+	// the backend refuses it while the disc rips.
+	let canReidentify = $derived(isLive(job));
+	let ripping = $derived(job.status === 'ripping');
 
 	function jobLabel(): string {
 		return job.title || job.id;
@@ -75,6 +82,18 @@
 		});
 	}
 
+	async function reidentify() {
+		await runAction('reidentify', 'Failed to re-identify', async () => {
+			await reidentifyJob(job.id, discardManual);
+			return 'Identified again';
+		});
+	}
+
+	function openReidentify() {
+		discardManual = false;
+		confirming = 'reidentify';
+	}
+
 	async function remove() {
 		await runAction('delete', 'Failed to delete', async () => {
 			await deleteJob(job.id);
@@ -88,17 +107,27 @@
 
 	// The confirm dialog's wording and the action it runs, per action.
 	const CONFIRMS = {
+		reidentify: {
+			title: 'Re-identify',
+			message: (label: string) =>
+				`Identify "${label}" again from its disc scan? Titles, episodes and roles you set yourself stay unless you discard them.`,
+			confirmLabel: 'Re-identify',
+			variant: 'primary',
+			run: reidentify
+		},
 		abandon: {
 			title: 'Abandon job',
 			message: (label: string) =>
 				`Abandon job "${label}"? ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`,
 			confirmLabel: 'Abandon',
+			variant: 'danger',
 			run: abandon
 		},
 		'cancel-transcode': {
 			title: 'Cancel transcode',
 			message: (label: string) => `Cancel the transcodes of job "${label}"?`,
 			confirmLabel: 'Cancel transcode',
+			variant: 'danger',
 			run: cancelTranscode
 		},
 		delete: {
@@ -106,9 +135,10 @@
 			message: (label: string) =>
 				`Delete job "${label}"? ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`,
 			confirmLabel: 'Delete',
+			variant: 'danger',
 			run: remove
 		}
-	};
+	} as const;
 
 	function confirmPending(kind: keyof typeof CONFIRMS) {
 		confirming = null;
@@ -116,8 +146,19 @@
 	}
 </script>
 
-{#if canAbandon || canCancelTranscode || canDelete || canRipAgain}
+{#if canAbandon || canCancelTranscode || canDelete || canRipAgain || canReidentify}
 	<div class="cluster job-actions-row">
+		{#if canReidentify}
+			<button
+				type="button"
+				onclick={openReidentify}
+				disabled={loading !== null || ripping}
+				class="btn btn-sm"
+				title={ripping ? 'Not while the disc is ripping' : 'Identify this disc again from its scan'}
+			>
+				{loading === 'reidentify' ? 'Identifying...' : 'Re-identify'}
+			</button>
+		{/if}
 		{#if canRipAgain}
 			<button
 				type="button"
@@ -174,10 +215,17 @@
 		title={CONFIRMS[kind].title}
 		message={CONFIRMS[kind].message(jobLabel())}
 		confirmLabel={CONFIRMS[kind].confirmLabel}
-		variant="danger"
+		variant={CONFIRMS[kind].variant}
 		onconfirm={() => confirmPending(kind)}
 		oncancel={() => (confirming = null)}
-	/>
+	>
+		{#if kind === 'reidentify'}
+			<label class="field field-row">
+				<input type="checkbox" bind:checked={discardManual} />
+				<span>Discard my edits</span>
+			</label>
+		{/if}
+	</ConfirmDialog>
 {/if}
 
 <style>

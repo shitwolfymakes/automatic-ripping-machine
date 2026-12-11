@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import logging
 import subprocess
-from functools import partial
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
@@ -17,20 +16,18 @@ from arm_backend.auth import declare_guest_reads
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.crash_recovery import sweep_in_flight_jobs
 from arm_backend.db import SessionLocal, StagerSessionLocal
-from arm_backend.external_http import build_service_http
-from arm_backend.metadata.sources import build_online_sources
-from arm_backend.metadata.tvdb_session import TvdbSessions
+from arm_backend.metadata.providers.registry import build_online_sources, build_service_http, build_sessions, specs
+from arm_backend.provider_jobs import start_scheduled_jobs, stop_scheduled_jobs
 from arm_backend.gpu_inventory import refresh_gpu_inventory
 from arm_backend.gpu_probe_runner import GpuProbeRunner
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore
-from arm_backend.identity.stage_runner import EpisodeStageRunner, build_providers
+from arm_backend.identify.wiring import build_identification
 from arm_backend import image_cache
 from arm_backend.disk_refresh import DiskRefresher
 from arm_backend.docker_factory import build_docker_client
 from arm_backend.drive_scanner import DriveScanner
 from arm_backend.log_tailer import LogTailer
-from arm_backend.metadata import MetadataDispatcher
 from arm_backend.notification_dispatcher import MessageDispatcher
 from arm_backend.notifications.apprise_listener import AppriseListener
 from arm_backend.notifications.apprise_notifier import RealAppriseNotifier
@@ -75,14 +72,13 @@ from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
 from arm_backend.session_drain import redrain_parked_applications
 from arm_backend.system_diagnostics import system_roots
-from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
 from arm_backend.stager import TrackStager, ensure_staging_root, set_active_stager, sweep_track_stages
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.transcode_log_ingest import IngestCursor
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
 from arm_backend.ws.router import router as ws_router
-from arm_common import Config, ExternalService, configure_service_logging
+from arm_common import Config, configure_service_logging
 
 configure_service_logging("arm-backend", level=settings.ARM_LOG_LEVEL)
 logger = logging.getLogger("arm_backend")
@@ -161,7 +157,7 @@ class _BackendServices:
     """The backend's long-running services: `start` brings them up in boot
     order and `stop` runs their shutdown steps in order."""
 
-    _thediscdb_refresh_task: asyncio.Task[None]
+    _scheduled_tasks: list[asyncio.Task[None]]
     _release_check_task: asyncio.Task[None]
     _dispatcher_task: asyncio.Task[None]
     _stager_task: asyncio.Task[None]
@@ -194,7 +190,7 @@ class _BackendServices:
         ensure_roots(default_roots())
         self._attach_request_services()
 
-        self._start_thediscdb()
+        self._start_scheduled_jobs()
 
         self._start_release_check()
 
@@ -216,14 +212,12 @@ class _BackendServices:
             "startup crash-recovery sweep failed: %s",
         )
 
-        # Episode stage startup sweep (Review Focus 5): schedule the background
-        # episode stage once for every TV-candidate job that never got an
-        # episode-source entry (e.g. the backend restarted between identify and
-        # the runner picking it up).
+        # Placement startup sweep: place every identified job that holds no placement yet (the backend
+        # restarted between identify and the runner picking it up).
         await _startup_sweep(
-            self._app.state.episode_stage.sweep_startup,
-            "backend startup: scheduled episode stage for %d job(s)",
-            "startup episode-stage sweep failed: %s",
+            self._app.state.placement.sweep_startup,
+            "backend startup: scheduled placement for %d job(s)",
+            "startup placement sweep failed: %s",
         )
 
         await self._load_handbrake_schema_store()
@@ -270,7 +264,7 @@ class _BackendServices:
         self._start_drive_scanner()
 
         self._shutdown_steps = [
-            ("thediscdb refresh", self._stop_thediscdb_refresh),
+            ("provider scheduled jobs", self._stop_scheduled_jobs),
             ("release check", self._stop_release_check),
             ("disk refresher", self._stop_disk_refresher),
             ("log tailer", self._stop_log_tailer),
@@ -284,8 +278,8 @@ class _BackendServices:
             # Before the dispatcher: the stager stops at a chunk boundary and needs the DB.
             ("track stager", self._stop_stager),
             ("transcode dispatcher", self._stop_transcode_dispatcher),
-            ("episode stage runner", self._app.state.episode_stage.shutdown),
-            ("metadata dispatcher", self._app.state.dispatcher.aclose),
+            ("placement runner", self._app.state.placement.shutdown),
+            ("metadata http client", self._app.state.http.aclose),
         ]
 
     def _attach_request_services(self) -> None:
@@ -293,33 +287,27 @@ class _BackendServices:
         http = httpx.AsyncClient(timeout=httpx.Timeout(connect=5.0, read=10.0, write=10.0, pool=10.0))
         self._app.state.http = http
         self._app.state.started_at = datetime.now(UTC)
-        # One handler per external service, shared by the dispatcher and the
-        # episode runner: rate limit, cache and backoff state live in it.
+        # One handler per external service, shared by every provider's online source and episode provider:
+        # rate limit, cache and backoff state live in it.
         services = build_service_http(http)
-        self._app.state.external_http = services
-        # One TVDB login per key, shared by the title-search client and the
-        # episode provider.
-        tvdb_sessions = TvdbSessions(services[ExternalService.TVDB])
-        self._app.state.tvdb_sessions = tvdb_sessions
-        self._app.state.dispatcher = MetadataDispatcher(http, services, build_online_sources(services, tvdb_sessions))
+        # Each provider's shared session (one login per key), used by both its
+        # title-search source and its episode provider.
+        provider_sessions = build_sessions(services)
+        self._app.state.provider_sessions = provider_sessions
+        online_sources = build_online_sources(services, provider_sessions)
+        # The online sources the metadata routes and identify both search.
+        self._app.state.online_sources = online_sources
         self._app.state.ws_hub = WSHub()
         self._app.state.transcode_log_cursor = IngestCursor()
-        # Background episode stage runs off the
-        # request path, triggered by identify/resolve/PATCH (routers) and the
-        # startup sweep below.
-        self._app.state.episode_stage = EpisodeStageRunner(
-            SessionLocal,
-            services,
-            self._app.state.ws_hub,
-            providers_factory=partial(build_providers, tvdb_sessions=tvdb_sessions),
+        # Identification: the orchestrator runs on the request path; placement runs in the background, triggered
+        # by identify, operator edits and the startup sweep.
+        self._app.state.identify, self._app.state.placement = build_identification(
+            SessionLocal, self._app.state.ws_hub, services, provider_sessions, online_sources
         )
 
-    def _start_thediscdb(self) -> None:
-        """Open the TheDiscDB snapshot and start its daily refresh loop."""
-        from arm_backend.identity.sources.thediscdb_snapshot import SnapshotStore
-
-        self._app.state.thediscdb = SnapshotStore(Path(settings.ARM_THEDISCDB_PATH))
-        self._thediscdb_refresh_task = asyncio.create_task(thediscdb_refresh_loop(self._app))
+    def _start_scheduled_jobs(self) -> None:
+        """Start every provider's background jobs (such as a snapshot refresh)."""
+        self._scheduled_tasks = start_scheduled_jobs(self._app.state.http)
 
     def _start_release_check(self) -> None:
         """Start the six-hourly latest-release check the version endpoint reads."""
@@ -492,12 +480,8 @@ class _BackendServices:
         self._disk_refresher_task = asyncio.create_task(self._disk_refresher.run())
         self._app.state.disk_refresher = self._disk_refresher
 
-    async def _stop_thediscdb_refresh(self) -> None:
-        self._thediscdb_refresh_task.cancel()
-        try:
-            await asyncio.wait_for(self._thediscdb_refresh_task, timeout=10.0)
-        except TimeoutError, asyncio.CancelledError:  # cancellation is the expected path
-            pass
+    async def _stop_scheduled_jobs(self) -> None:
+        await stop_scheduled_jobs(self._scheduled_tasks)
 
     async def _stop_release_check(self) -> None:
         self._release_check_task.cancel()
@@ -617,6 +601,10 @@ app.include_router(images_router.router)
 app.include_router(themes_router.router)
 app.include_router(settings_router.router)
 app.include_router(system_router.router)
+# Each provider's own routes.
+for _provider in specs():
+    if _provider.router is not None:
+        app.include_router(_provider.router)
 app.include_router(setup_router.router)
 app.include_router(files_router.router)
 app.include_router(users_router.router)

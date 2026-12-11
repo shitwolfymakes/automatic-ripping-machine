@@ -45,3 +45,6 @@ class MatchResult:
     # way is also valid and fits about as well (within AMBIGUITY_WINDOW_S):
     # the positions were decided by the anchor / list order, not by runtimes.
     ambiguous: bool = False
+    # Total cost of the best alignment that differs from the chosen one by barring
+    # one matched title from its episode; None when there is no such alternative.
+    runner_up_cost: float | None = None

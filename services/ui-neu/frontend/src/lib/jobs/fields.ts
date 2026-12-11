@@ -1,4 +1,6 @@
 import type { JobView, RipInvocation, RipMethod } from '$lib/types/api.gen';
+import { providerIdLink } from '$lib/settings/provider-labels';
+import { metadataProviders } from '$lib/stores/metadata-providers.svelte';
 import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata, type JobMetadata } from '$lib/jobs/metadata';
 import { discTypeLabel } from '$lib/jobs/type';
@@ -111,18 +113,17 @@ function posterFields(job: JobView): MetadataField[] {
 	return [];
 }
 
+/** One cell per provider id the job has, in the provider list's order, labelled and linked as the list says. A CD
+ * shows only the ids of music providers; a disc only those of the others. */
 function externalIdFields(md: JobMetadata, discType: JobView['disc_type']): MetadataField[] {
-	const fields: MetadataField[] = [];
-	if (md.imdb_id && discType !== 'cd') {
-		fields.push({ label: 'IMDb', value: md.imdb_id, link: `https://www.imdb.com/title/${md.imdb_id}` });
-	}
-	if (md.tmdb_id) {
-		fields.push({ label: 'TMDB', value: md.tmdb_id, link: `https://www.themoviedb.org/movie/${md.tmdb_id}` });
-	}
-	if (md.tvdb_id) {
-		fields.push({ label: 'TVDB', value: md.tvdb_id, link: `https://www.thetvdb.com/dereferrer/series/${md.tvdb_id}` });
-	}
-	return fields;
+	const ids = md.external_ids ?? {};
+	const music = discType === 'cd';
+	return metadataProviders.list
+		.filter((p) => p.id_key && ids[p.id_key] && p.kinds.includes('music') === music)
+		.map((p) => {
+			const id = ids[p.id_key as string];
+			return { label: p.id_label ?? p.label, value: id, link: providerIdLink(p, id, ids) };
+		});
 }
 
 function metadataJsonFields(job: JobView, tv: boolean): MetadataField[] {

@@ -17,7 +17,6 @@ import uvicorn
 
 from arm_backend import docker_factory, gpu_inventory
 from arm_backend import main as main_mod
-from arm_backend import thediscdb_schedule
 from arm_backend.ripper_manager import ReconcileSummary, RipperManager
 from arm_backend.system_diagnostics import system_roots
 from arm_common import Config, configure_service_logging
@@ -218,214 +217,6 @@ async def test_refresh_gpu_inventory_respects_existing_rows(monkeypatch: pytest.
     assert hub.events == []
 
 
-async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
-    """With the feature enabled and no local index, the loop refreshes once,
-    stamps thediscdb_refreshed_at on the singleton Config, commits, then
-    parks on its daily sleep."""
-    import asyncio
-    from pathlib import Path
-
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
-    from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config
-
-    from tests._fakes import FakeSession
-
-    cfg = Config(
-        id=CONFIG_SINGLETON_ID,
-        auto_transcode_on_idle=False,
-        auto_rip_on_insert=True,
-        block_on_miss=True,
-        community_keydb_enabled=True,
-        makemkv_sdf_enabled=True,
-        hold_for_review=False,
-        ripping_paused=False,
-        thediscdb_enabled=True,
-        thediscdb_refresh_days=7,
-        thediscdb_refreshed_at=None,
-        manual_wait_seconds=60,
-    )
-    db = FakeSession()
-    db.rows["config"] = [cfg]
-    monkeypatch.setattr(thediscdb_schedule, "SessionLocal", lambda: _SessionCtx(db))
-    monkeypatch.setattr(thediscdb_schedule.settings, "ARM_THEDISCDB_PATH", str(tmp_path))
-
-    calls: list[tuple[object, Path]] = []
-
-    async def _fake_refresh(http: object, path: Path) -> int:
-        calls.append((http, path))
-        return 3
-
-    monkeypatch.setattr(thediscdb_refresh, "refresh", _fake_refresh)
-
-    real_sleep = asyncio.sleep
-
-    async def _sleep(delay: float, *a: object, **k: object) -> None:
-        if delay >= 24 * 3600:  # the loop's daily park: end the test here
-            raise asyncio.CancelledError
-        await real_sleep(delay, *a, **k)
-
-    monkeypatch.setattr(asyncio, "sleep", _sleep)
-
-    app = FastAPI()
-    app.state.http = object()
-    app.state.thediscdb = snap.SnapshotStore(Path(str(tmp_path)))  # no index on disk → stale
-
-    with pytest.raises(asyncio.CancelledError):
-        await thediscdb_schedule.thediscdb_refresh_loop(app)
-
-    assert calls == [(app.state.http, Path(str(tmp_path)))]
-    assert cfg.thediscdb_refreshed_at is not None
-    assert cfg in db.added
-
-
-async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
-    """With the feature disabled the loop skips the refresh and parks on its
-    daily sleep."""
-    import asyncio
-    from pathlib import Path
-
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
-    from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config
-
-    from tests._fakes import FakeSession
-
-    cfg = Config(
-        id=CONFIG_SINGLETON_ID,
-        auto_transcode_on_idle=False,
-        auto_rip_on_insert=True,
-        block_on_miss=True,
-        community_keydb_enabled=True,
-        makemkv_sdf_enabled=True,
-        hold_for_review=False,
-        ripping_paused=False,
-        thediscdb_enabled=False,
-        thediscdb_refresh_days=7,
-        thediscdb_refreshed_at=None,
-        manual_wait_seconds=60,
-    )
-    db = FakeSession()
-    db.rows["config"] = [cfg]
-    monkeypatch.setattr(thediscdb_schedule, "SessionLocal", lambda: _SessionCtx(db))
-    monkeypatch.setattr(thediscdb_schedule.settings, "ARM_THEDISCDB_PATH", str(tmp_path))
-
-    calls: list[tuple[object, Path]] = []
-
-    async def _fake_refresh(http: object, path: Path) -> int:
-        calls.append((http, path))
-        return 3
-
-    monkeypatch.setattr(thediscdb_refresh, "refresh", _fake_refresh)
-
-    real_sleep = asyncio.sleep
-
-    async def _sleep(delay: float, *a: object, **k: object) -> None:
-        if delay >= 24 * 3600:  # the loop's daily park: end the test here
-            raise asyncio.CancelledError
-        await real_sleep(delay, *a, **k)
-
-    monkeypatch.setattr(asyncio, "sleep", _sleep)
-
-    app = FastAPI()
-    app.state.http = object()
-    app.state.thediscdb = snap.SnapshotStore(Path(str(tmp_path)))
-
-    with pytest.raises(asyncio.CancelledError):
-        await thediscdb_schedule.thediscdb_refresh_loop(app)
-
-    assert calls == []
-    assert cfg.thediscdb_refreshed_at is None
-    assert cfg not in db.added
-
-
-async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.MonkeyPatch, tmp_path: object) -> None:
-    """An enabled feature with an index on disk refreshed an hour ago is not
-    stale, so the loop just sleeps."""
-    import asyncio
-    import types
-    from datetime import UTC, datetime, timedelta
-
-    from fastapi import FastAPI
-
-    from arm_backend.identity.sources import thediscdb_refresh
-    from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config
-
-    from tests._fakes import FakeSession
-
-    refreshed_at = datetime.now(UTC) - timedelta(hours=1)
-    cfg = Config(
-        id=CONFIG_SINGLETON_ID,
-        auto_transcode_on_idle=False,
-        auto_rip_on_insert=True,
-        block_on_miss=True,
-        community_keydb_enabled=True,
-        makemkv_sdf_enabled=True,
-        hold_for_review=False,
-        ripping_paused=False,
-        thediscdb_enabled=True,
-        thediscdb_refresh_days=7,
-        thediscdb_refreshed_at=refreshed_at,
-        manual_wait_seconds=60,
-    )
-    db = FakeSession()
-    db.rows["config"] = [cfg]
-    monkeypatch.setattr(thediscdb_schedule, "SessionLocal", lambda: _SessionCtx(db))
-    monkeypatch.setattr(thediscdb_schedule.settings, "ARM_THEDISCDB_PATH", str(tmp_path))
-
-    calls: list[tuple[object, Path]] = []
-
-    async def _fake_refresh(http: object, path: Path) -> int:
-        calls.append((http, path))
-        return 3
-
-    monkeypatch.setattr(thediscdb_refresh, "refresh", _fake_refresh)
-
-    real_sleep = asyncio.sleep
-
-    async def _sleep(delay: float, *a: object, **k: object) -> None:
-        if delay >= 24 * 3600:  # the loop's daily park: end the test here
-            raise asyncio.CancelledError
-        await real_sleep(delay, *a, **k)
-
-    monkeypatch.setattr(asyncio, "sleep", _sleep)
-
-    app = FastAPI()
-    app.state.http = object()
-    app.state.thediscdb = types.SimpleNamespace(exists=lambda: True)
-
-    with pytest.raises(asyncio.CancelledError):
-        await thediscdb_schedule.thediscdb_refresh_loop(app)
-
-    assert calls == []
-    assert cfg.thediscdb_refreshed_at == refreshed_at
-    assert cfg not in db.added
-
-
-async def test_thediscdb_refresh_loop_survives_an_error(monkeypatch: pytest.MonkeyPatch, caplog) -> None:
-    """A failing pass is logged and the loop sleeps until the next one. Pinned
-    here because the e2e boot only reaches this line when its refresh happens
-    to fail (no network), which made coverage environment-dependent."""
-    import asyncio
-
-    def _broken_session() -> object:
-        raise RuntimeError("db down")
-
-    async def _stop(_seconds: float) -> None:
-        raise asyncio.CancelledError
-
-    monkeypatch.setattr(thediscdb_schedule, "SessionLocal", _broken_session)
-    monkeypatch.setattr(thediscdb_schedule.asyncio, "sleep", _stop)
-    with pytest.raises(asyncio.CancelledError):
-        await thediscdb_schedule.thediscdb_refresh_loop(object())  # type: ignore[arg-type]
-    assert "thediscdb: refresh loop error: db down" in caplog.text
-
-
 def test_ensure_roots_never_raises(tmp_path, caplog) -> None:
     """A root that cannot be created (here: under a regular file) is logged,
     not raised, so a broken mount never crash-loops the API."""
@@ -576,8 +367,8 @@ def _stub_boot_except_ripper_and_crash_sweep(
     dispatcher = SimpleNamespace(sweeps=SimpleNamespace(sweep_arm_inprogress=_async_zero))
 
     def _attach() -> None:
-        services._app.state.episode_stage = SimpleNamespace(sweep_startup=_async_zero, shutdown=_async_zero)
-        services._app.state.dispatcher = SimpleNamespace(aclose=_async_zero)
+        services._app.state.placement = SimpleNamespace(sweep_startup=_async_zero, shutdown=_async_zero)
+        services._app.state.http = SimpleNamespace(aclose=_async_zero)
         services._app.state.ws_hub = object()
 
     for name in ("_run_migrations", "ensure_roots", "default_roots"):
@@ -593,7 +384,7 @@ def _stub_boot_except_ripper_and_crash_sweep(
     monkeypatch.setattr(main_mod.image_cache, "startup_scan", _noop)
     monkeypatch.setattr(services, "_attach_request_services", _attach)
     for name in (
-        "_start_thediscdb",
+        "_start_scheduled_jobs",
         "_start_release_check",
         "_start_transcode_dispatcher",
         "_start_stager",
@@ -749,26 +540,30 @@ async def test_disk_refresher_probes_exactly_the_roots_the_stats_show(
     assert _RecordingRefresher.paths == list(system_roots(app).values())  # type: ignore[arg-type]
 
 
-async def test_dispatcher_and_episode_runner_share_one_handler_per_service() -> None:
-    from arm_backend.external_http import SERVICE_POLICIES
+async def test_metadata_routes_identify_and_placement_share_one_handler_per_service() -> None:
+    from arm_backend.metadata.providers.registry import specs
 
     app = SimpleNamespace(state=SimpleNamespace())
     main_mod._BackendServices(app)._attach_request_services()  # type: ignore[arg-type]
     try:
-        services = app.state.external_http
-        assert set(services) == set(SERVICE_POLICIES)
-        assert app.state.episode_stage._services is services
-        assert app.state.dispatcher.sources["tmdb"]._service is services["tmdb"]
-        assert app.state.dispatcher.sources["musicbrainz"]._service is services["musicbrainz"]
+        assert not hasattr(app.state, "external_http")
+        sources = app.state.online_sources
+        assert set(sources) == {s.id for s in specs() if s.online_source is not None}
+        assert sources["tmdb"]._service.name == "tmdb"
+        assert sources["musicbrainz"]._service.name == "musicbrainz"
         # One TVDB session holder feeds both the title-search source and the
         # episode provider, so the two share a login.
-        sessions = app.state.tvdb_sessions
-        assert app.state.dispatcher.sources["tvdb"]._sessions is sessions
-        runner_tvdb = next(
-            p
-            for p in app.state.episode_stage._providers_for(Config(id=1, tvdb_api_key="k"))
-            if p.source_id == "episodes_tvdb"
+        sessions = app.state.provider_sessions["tvdb"]
+        assert app.state.online_sources["tvdb"]._sessions is sessions
+        providers = app.state.placement.providers(
+            Config(id=1, provider_settings={"tmdb": {"api_key": "t"}, "tvdb": {"api_key": "k"}})
         )
-        assert runner_tvdb._session is sessions.for_key("k")
+        assert providers["tvdb"]._session is sessions.for_key("k")  # type: ignore[attr-defined]
+        assert providers["tmdb"].http is sources["tmdb"]._service
+        # The orchestrator searches the same online sources the metadata routes read.
+        identify_providers = app.state.identify._providers_factory(
+            Config(id=1, provider_settings={"tmdb": {"api_key": "t"}})
+        )
+        assert identify_providers._sources["tmdb"] is app.state.online_sources["tmdb"]
     finally:
         await app.state.http.aclose()

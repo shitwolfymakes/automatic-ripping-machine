@@ -8,9 +8,9 @@ from fastapi.testclient import TestClient
 
 from arm_common import RipMethod
 from tests._fakes import FakeSession
+from tests._identify_app import FakeWork
 from tests.test_ripper_router import (
     _config,
-    _Dispatcher,
     _drive,
     _make_app,
     _movie_preset,
@@ -28,7 +28,7 @@ def _identify(disc_type: str, *, global_method: RipMethod, drive_method: RipMeth
     cfg = _config()
     cfg.rip_method = global_method
     db.rows["config"] = [cfg]
-    with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
+    with TestClient(_make_app(db, work=FakeWork())) as client:
         r = client.post(
             "/api/ripper/identify",
             json={"drive_id": "drv_x", "scan_result": _scan_dict(disc_type)},

@@ -1,6 +1,6 @@
 // The seasons a job's episode source lists, fetched once per job and
 // source: what the Fix match form and the per-row season selects offer.
-import { fetchSeasons, type EpisodeSource } from '$lib/api/identity';
+import { fetchSeasons } from '$lib/api/identity';
 
 export class SeasonList {
 	/** The source's seasons: [] while they load, null when they could not
@@ -11,7 +11,7 @@ export class SeasonList {
 	/** Fetches the job's seasons from the source, unless they are the
 	 * ones already loaded or loading. A failure leaves the list null and
 	 * lets the next call try again. */
-	follow = (jobId: string, source: EpisodeSource): void => {
+	follow = (jobId: string, source: string): void => {
 		const key = `${jobId}:${source}`;
 		if (key === this.#key) return;
 		this.#key = key;

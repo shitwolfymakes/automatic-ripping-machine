@@ -15,7 +15,7 @@ const mockSave = vi.mocked(saveArmConfig);
 function settingsData(config: Record<string, unknown> = {}): SettingsData {
 	return {
 		config,
-		schema: { groups: [{ name: 'Keys', fields: [{ key: 'tmdb_api_key', tier: 'secret' }] }] },
+		schema: { groups: [{ name: 'Keys', fields: [{ key: 'provider_settings.tmdb.api_key', tier: 'secret' }] }] },
 		infra: {},
 		arm_config: {}
 	} as unknown as SettingsData;
@@ -97,8 +97,12 @@ describe('LoadedSettings', () => {
 
 		it('folds the saved values into config and masks a secret', async () => {
 			const loaded = await loadedWith({ keep: 'x' });
-			loaded.foldSaved({ a: 1, tmdb_api_key: 'secret' });
-			expect(loaded.settings?.config).toEqual({ keep: 'x', a: 1, tmdb_api_key: '<hidden>' });
+			loaded.foldSaved({ a: 1, 'provider_settings.tmdb.api_key': 'secret' });
+			expect(loaded.settings?.config).toEqual({
+				keep: 'x',
+				a: 1,
+				provider_settings: { tmdb: { api_key: '<hidden>' } }
+			});
 		});
 	});
 

@@ -15,35 +15,43 @@ master toggle. New URLs should be added as channels via /api/notifications.
 """
 
 import logging
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from typing import Any, Literal
+from typing import Any
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import create_model
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import effective_transcode_capable, settings, stages_copy
 from arm_backend.config_effects import reresolve_identity
-from arm_backend.config_row import load_config_or_none
+from arm_backend.routers._deps import get_identify
+from arm_backend.config_row import load_config_for_update, load_config_or_none
 from arm_backend.config_validation import reject_non_editable_keys, validate_config_update
 from arm_backend.db import get_session
-from arm_backend.identity.sources.registry import (
-    crc64service_enabled,
-    episode_auto_apply,
-    episode_auto_pick_best,
+from arm_backend.identify.settings import (
     episode_sources_setting,
     episode_tolerance,
     hint_sources_setting,
-    movie_auto_apply,
-    movie_auto_pick_best,
     movie_sources_setting,
-    music_auto_apply,
     music_sources_setting,
     search_provider_setting,
+    sources_setting,
+    switch,
+    SOURCES_SETTING,
 )
 from arm_backend.key_checks import check_online_key, makemkv_key_status
+from arm_backend.metadata.providers.registry import spec, with_capability
+from arm_backend.metadata.providers.settings import (
+    ProviderSettings,
+    ProviderSettingsUpdate,
+    apply_settings_update,
+    settings_view,
+)
+from arm_backend.metadata.providers.settings_model import key_value
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.notifications.url_composer import redact_apprise_url
 from arm_backend.session_drain import redrain_parked_applications
@@ -52,8 +60,8 @@ from arm_common.config_metadata import CONFIG_FIELD_META
 from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
 from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
-    ConfigUpdateRequest,
-    ConfigView,
+    ConfigUpdateRequest as CommonConfigUpdateRequest,
+    ConfigView as CommonConfigView,
     KeyCheckRequest,
     KeyCheckResponse,
     no_countdown_reason,
@@ -64,10 +72,15 @@ router = APIRouter(prefix="/api/config", tags=["config"])
 
 logger = logging.getLogger("arm_backend.routers.config")
 
+# The config view and PATCH body with `provider_settings` typed per registered provider.
+ConfigView = create_model("ConfigView", __base__=CommonConfigView, provider_settings=(ProviderSettings, ...))
+ConfigUpdateRequest = create_model(
+    "ConfigUpdateRequest", __base__=CommonConfigUpdateRequest, provider_settings=(ProviderSettingsUpdate | None, None)
+)
+
 # Secret-tier config fields, derived from the registry so a future secret field
 # auto-masks. The `& ConfigView.model_fields` guard keeps masking aligned to what's
-# actually exposed: e.g. when tvdb_api_key gains its registry+ConfigView entry,
-# it masks automatically; a secret-tier field not yet on ConfigView is skipped.
+# actually exposed. A provider's secrets are masked by its settings (`SecretStr` fields).
 _SECRET_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if m.tier == "secret") & set(ConfigView.model_fields)
 
 
@@ -76,13 +89,10 @@ def _int_or(value: int | None, default: int) -> int:
     return int(value) if value is not None else default
 
 
-def _to_view(cfg: Config) -> ConfigView:
+def _to_view(cfg: Config) -> CommonConfigView:
     view = ConfigView(
-        tmdb_api_key=cfg.tmdb_api_key,
-        omdb_api_key=cfg.omdb_api_key,
-        tvdb_api_key=cfg.tvdb_api_key,
         makemkv_key=cfg.makemkv_key,
-        musicbrainz_user_agent=cfg.musicbrainz_user_agent,
+        provider_settings=settings_view(cfg),
         auto_transcode_on_idle=cfg.auto_transcode_on_idle,
         auto_rip_on_insert=cfg.auto_rip_on_insert,
         block_on_miss=cfg.block_on_miss,
@@ -94,13 +104,12 @@ def _to_view(cfg: Config) -> ConfigView:
         # consumers' fixtures, so they don't need it.
         community_keydb_enabled=bool(cfg.community_keydb_enabled),
         makemkv_sdf_enabled=bool(cfg.makemkv_sdf_enabled),
-        thediscdb_enabled=bool(cfg.thediscdb_enabled),
-        thediscdb_refresh_days=_int_or(cfg.thediscdb_refresh_days, 7),
         episode_sources=list(episode_sources_setting(cfg)),
         disc_hint_sources=list(hint_sources_setting(cfg)),
         episode_match_tolerance_seconds=episode_tolerance(cfg),
-        episode_auto_apply=episode_auto_apply(cfg),
-        episode_auto_pick_best=episode_auto_pick_best(cfg),
+        episode_auto_apply=switch(cfg, "episode_auto_apply"),
+        tv_auto_apply=switch(cfg, "tv_auto_apply"),
+        tv_auto_pick_best=switch(cfg, "tv_auto_pick_best"),
         ripping_paused=bool(cfg.ripping_paused),
         # bool()/int() coerce the None a bare in-memory Config carries (DB-level
         # server_default only) for rows/fixtures predating these columns.
@@ -137,10 +146,9 @@ def _to_view(cfg: Config) -> ConfigView:
         search_provider_movie=search_provider_setting(cfg, "movie"),
         search_provider_tv=search_provider_setting(cfg, "tv"),
         search_provider_music=search_provider_setting(cfg, "music"),
-        movie_auto_apply=movie_auto_apply(cfg),
-        movie_auto_pick_best=movie_auto_pick_best(cfg),
-        music_auto_apply=music_auto_apply(cfg),
-        crc64service_enabled=crc64service_enabled(cfg),
+        movie_auto_apply=switch(cfg, "movie_auto_apply"),
+        movie_auto_pick_best=switch(cfg, "movie_auto_pick_best"),
+        music_auto_apply=switch(cfg, "music_auto_apply"),
         makemkv_key_valid=cfg.makemkv_key_valid,
         makemkv_key_state=cfg.makemkv_key_state,
         makemkv_key_checked_at=cfg.makemkv_key_checked_at,
@@ -154,8 +162,10 @@ def _to_view(cfg: Config) -> ConfigView:
     return view
 
 
-async def _load_config(session: AsyncSession) -> Config:
-    cfg = await load_config_or_none(session)
+async def _load_config(
+    session: AsyncSession, load: Callable[[AsyncSession], Awaitable[Config | None]] = load_config_or_none
+) -> Config:
+    cfg = await load(session)
     if cfg is None:
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="config singleton missing")
     return cfg
@@ -165,7 +175,7 @@ async def _load_config(session: AsyncSession) -> Config:
 async def get_config(
     _: User = Depends(require_jwt),
     session: AsyncSession = Depends(get_session),
-) -> ConfigView:
+) -> CommonConfigView:
     return _to_view(await _load_config(session))
 
 
@@ -207,7 +217,12 @@ def _identity_sources_changed(cfg: Config, fields: dict[str, Any]) -> bool:
     # Which sources may contribute to a job's identity changed: the resolver
     # only consults the setting when it runs, so re-run it for live jobs
     # after the commit or a disabled source's fields stay on them.
-    return any(key in fields and fields[key] != getattr(cfg, key) for key in _IDENTITY_SOURCE_KEYS)
+    return any(key in fields and fields[key] != _current_value(cfg, key) for key in _IDENTITY_SOURCE_KEYS)
+
+
+def _current_value(cfg: Config, key: str) -> Any:
+    """A setting as identification reads it: a provider list resolved (a NULL list is the registered order)."""
+    return list(sources_setting(cfg, key)) if key in SOURCES_SETTING.values() else getattr(cfg, key)
 
 
 def _makemkv_key_changed(cfg: Config, fields: dict[str, Any]) -> bool:
@@ -240,21 +255,25 @@ async def _restart_held_countdowns(session: AsyncSession) -> None:
 
 @router.patch("", response_model=ConfigView)
 async def update_config(
-    req: ConfigUpdateRequest,
+    req: ConfigUpdateRequest,  # type: ignore[valid-type]
     request: Request,
     user: User = Depends(require_writer),
     session: AsyncSession = Depends(get_session),
-) -> ConfigView:
+) -> CommonConfigView:
     # FastAPI has already validated the body into `req` (a ConfigUpdateRequest),
     # so a non-object body is rejected with 422 before we get here — `raw` is
     # always a dict. We re-read the raw body because `req` silently drops unknown
     # keys, so model_dump() would never reveal a forbidden (infra/non-editable) key.
     raw = await request.json()
     reject_non_editable_keys(raw)
-    cfg = await _load_config(session)
-    fields = req.model_dump(exclude_unset=True)
+    # Read afresh and locked: the provider settings are one JSON column, and only the providers and fields this
+    # body carries are merged into it (`apply_settings_update`), so a concurrent save of other settings survives.
+    cfg = await _load_config(session, load_config_for_update)
+    fields = req.model_dump(exclude_unset=True)  # type: ignore[attr-defined]
     _drop_masked_secrets(fields)
     validate_config_update(fields, raw, cfg)
+    # Stored by its own provider settings below, never as a column write.
+    fields.pop("provider_settings", None)
     _require_transcode_capable(fields)
 
     unpausing = _is_unpausing(cfg, fields)
@@ -263,6 +282,7 @@ async def update_config(
     makemkv_key_changed = _makemkv_key_changed(cfg, fields)
 
     _apply_update(cfg, fields, user, makemkv_key_changed)
+    apply_settings_update(cfg, req.provider_settings)  # type: ignore[attr-defined]
     if unpausing:
         await _restart_held_countdowns(session)
 
@@ -274,9 +294,7 @@ async def update_config(
             session, getattr(request.app.state, "ws_hub", None), trigger="transcode re-enable"
         )
     if identity_sources_changed:
-        await reresolve_identity(
-            session, getattr(request.app.state, "ws_hub", None), getattr(request.app.state, "episode_stage", None)
-        )
+        await reresolve_identity(session, get_identify(request))
     return view
 
 
@@ -285,23 +303,36 @@ async def update_config(
 _IDENTITY_SOURCE_KEYS = ("episode_sources", "disc_hint_sources", "movie_sources", "music_sources")
 
 
-_KEY_ATTR = {"tmdb": "tmdb_api_key", "omdb": "omdb_api_key", "tvdb": "tvdb_api_key", "makemkv": "makemkv_key"}
+# The Config column of each checkable key that is not a provider's: a provider's key is its settings' own.
+_KEY_ATTR = {"makemkv": "makemkv_key"}
+
+
+def _checkable(name: str) -> None:
+    """Refuse a key name that is neither MakeMKV's nor a provider's that declares a key check."""
+    if name not in _KEY_ATTR and name not in {s.id for s in with_capability("key_check")}:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"no key check for {name}")
+
+
+def _stored_key(cfg: Config, name: str) -> str:
+    provider = spec(name)
+    return key_value(cfg, provider) if provider is not None else getattr(cfg, _KEY_ATTR[name]) or ""
 
 
 @router.post("/keys/{name}/check", response_model=KeyCheckResponse)
 async def check_key(
-    name: Literal["tmdb", "omdb", "tvdb", "makemkv"],
+    name: str,
     body: KeyCheckRequest,
     request: Request,
     _: User = Depends(require_writer),
     session: AsyncSession = Depends(get_session),
 ) -> KeyCheckResponse:
+    _checkable(name)
     cfg = await _load_config(session)
 
-    stored_key = getattr(cfg, _KEY_ATTR[name]) or ""
+    stored_key = _stored_key(cfg, name)
     unsaved_value = body.value if isinstance(body.value, str) and body.value else None
 
-    if name == "makemkv":
+    if name in _KEY_ATTR:
         return makemkv_key_status(cfg, stored_key, unsaved_value)
 
     key = unsaved_value or stored_key

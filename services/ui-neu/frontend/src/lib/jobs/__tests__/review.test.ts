@@ -1,13 +1,19 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { BLADE_RUNNER_NO_MATCH } from '$lib/__fixtures__/identify-match';
+import {
+	BLADE_RUNNER_HELD,
+	BLADE_RUNNER_NO_MATCH,
+	TOTAL_RECALL_SHORTLIST,
+	report
+} from '$lib/__fixtures__/identify-report';
 import {
 	failedAttemptLines,
-	identitySuggestionOf,
+	heldReportOf,
 	isCdMusicBrainzMiss,
 	isIdentifyMiss,
 	isRippedAwaitingIdentity,
+	isShortlist,
 	missReason,
 	reviewPhaseBadge
 } from '$lib/jobs/review';
@@ -59,70 +65,71 @@ describe('reviewPhaseBadge', () => {
 	});
 });
 
-const SUGGESTION = {
-	provider: 'tmdb',
-	title: 'Iron Man',
-	year: 2008,
-	kind: 'movie',
-	poster_url: null,
-	external_ids: {},
-	overview: null,
-	payload: {},
-	suggested_at: '2026-10-15T10:00:00Z'
-};
 const heldJob = (status: string, extra: Record<string, unknown> = {}) =>
 	({
 		status,
 		title: 'MY_DISC',
 		transcode_progress: null,
-		metadata_json: { identity_suggestion: SUGGESTION, flags: { unidentified: true }, ...extra }
+		metadata_json: { identify_report: BLADE_RUNNER_HELD, flags: { unidentified: true }, ...extra }
 	}) as any;
 
-describe('reviewPhaseBadge with an identity suggestion', () => {
-	it('awaiting_review + suggestion -> CONFIRM TITLE', () => {
+describe('reviewPhaseBadge with a held match', () => {
+	it('awaiting_review + held -> CONFIRM TITLE', () => {
 		const b = reviewPhaseBadge(heldJob('awaiting_review'));
 		expect(b.label).toBe('CONFIRM TITLE');
 		expect(b.accent).toBe('var(--color-accent-4)');
 	});
-	it('awaiting_user_id + suggestion -> CONFIRM TITLE', () => {
+	it('awaiting_user_id + held -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('awaiting_user_id')).label).toBe('CONFIRM TITLE');
 	});
-	it('ripped_awaiting_identify + suggestion -> CONFIRM TITLE', () => {
+	it('ripped_awaiting_identify + held -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('ripped_awaiting_identify')).label).toBe('CONFIRM TITLE');
 	});
-	it('unidentified ripped_partial + suggestion -> CONFIRM TITLE', () => {
+	it('unidentified ripped_partial + held -> CONFIRM TITLE', () => {
 		expect(reviewPhaseBadge(heldJob('ripped_partial')).label).toBe('CONFIRM TITLE');
 	});
-	it('previously ripped still wins over a suggestion', () => {
+	it('previously ripped still wins over a held match', () => {
 		const b = reviewPhaseBadge(heldJob('awaiting_review', { previously_ripped: { job_id: 'job_old' } }));
 		expect(b.label).toBe('ALREADY RIPPED');
 	});
-	it('a suggestion on another status does not change its badge', () => {
+	it('a held match on another status does not change its badge', () => {
 		expect(reviewPhaseBadge(heldJob('identified')).label).toBe('READY');
 	});
 });
 
-describe('identitySuggestionOf', () => {
-	it('returns the held suggestion', () => {
-		expect(identitySuggestionOf(heldJob('awaiting_review'))?.title).toBe('Iron Man');
+describe('heldReportOf', () => {
+	it('returns the report while it holds a candidate', () => {
+		expect(heldReportOf(heldJob('awaiting_review'))?.held.title).toBe('Blade Runner 2049');
 	});
-	it('null when absent, null metadata, or no job', () => {
-		expect(identitySuggestionOf({ metadata_json: {} } as any)).toBeNull();
-		expect(identitySuggestionOf({ metadata_json: { identity_suggestion: null } } as any)).toBeNull();
-		expect(identitySuggestionOf({ metadata_json: null } as any)).toBeNull();
-		expect(identitySuggestionOf(null)).toBeNull();
-		expect(identitySuggestionOf(undefined)).toBeNull();
+	it('null when nothing is held, no report, null metadata, or no job', () => {
+		expect(heldReportOf({ metadata_json: { identify_report: report({ decision: 'accept' }) } })).toBeNull();
+		expect(heldReportOf({ metadata_json: {} } as any)).toBeNull();
+		expect(heldReportOf({ metadata_json: { identify_report: null } } as any)).toBeNull();
+		expect(heldReportOf({ metadata_json: null } as any)).toBeNull();
+		expect(heldReportOf(null)).toBeNull();
+		expect(heldReportOf(undefined)).toBeNull();
+	});
+});
+
+describe('isShortlist', () => {
+	it('is a close hold with rows to pick from', () => {
+		expect(isShortlist(TOTAL_RECALL_SHORTLIST)).toBe(true);
+	});
+	it('is not another hold, or a close hold with no rows', () => {
+		expect(isShortlist(BLADE_RUNNER_HELD)).toBe(false);
+		expect(isShortlist(report({ hold_reasons: ['close'] }))).toBe(false);
+		expect(isShortlist(report())).toBe(false);
 	});
 });
 
 describe('isCdMusicBrainzMiss', () => {
 	const cd = (metadata_json: unknown, disc_type = 'cd') => ({ disc_type, metadata_json }) as any;
-	it('is a CD flagged unidentified with no held suggestion', () => {
+	it('is a CD flagged unidentified with nothing held', () => {
 		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true } }))).toBe(true);
-		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: null }))).toBe(true);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identify_report: report() }))).toBe(true);
 	});
 	it('is not a CD MusicBrainz found but held for confirmation', () => {
-		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identity_suggestion: SUGGESTION }))).toBe(false);
+		expect(isCdMusicBrainzMiss(cd({ flags: { unidentified: true }, identify_report: BLADE_RUNNER_HELD }))).toBe(false);
 	});
 	it('is not a CD without the flag', () => {
 		expect(isCdMusicBrainzMiss(cd({ flags: {} }))).toBe(false);
@@ -163,104 +170,94 @@ describe('isRippedAwaitingIdentity', () => {
 	});
 });
 
-// One stored identify attempt.
-const a = (outcome: string, extra: Record<string, unknown> = {}) => ({
-	source: 'tmdb',
-	step: 'title',
-	kind: 'movie',
-	outcome,
-	detail: null,
+// One provider call of the identify report.
+const a = (status: string, extra: Record<string, unknown> = {}) => ({
+	provider: 'tmdb',
+	capability: 'search',
+	query: 'MY DISC',
+	status,
+	count: 0,
+	ms: 50,
 	...extra
 });
+// The identify walk's own deadline entry.
+const WALK_TIMEOUT = {
+	provider: 'identify',
+	capability: 'walk',
+	query: 'weighted_search',
+	status: 'timeout',
+	count: 0,
+	ms: 25000,
+	error: 'identify took longer than 25 s'
+};
+
+/** A missed job whose report made these calls (and searched `queries`). */
+const missed = (attempts: unknown[], over: Record<string, unknown> = {}, queries: string[] = []) =>
+	({
+		status: 'awaiting_user_id',
+		title: 'MY_DISC',
+		metadata_json: { flags: {}, identify_report: report({ attempts: attempts as never, queries }) },
+		...over
+	}) as any;
 
 describe('missReason', () => {
-	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
-		({
-			status: 'awaiting_user_id',
-			title: 'MY_DISC',
-			metadata_json: { flags: {}, identify_attempts: attempts },
-			...over
-		}) as any;
-
-	it('no attempts (an older job) gives no line', () => {
-		expect(missReason(missed(undefined))).toBeNull();
-		expect(missReason(missed(null))).toBeNull();
-		expect(missReason(missed([]))).toBeNull();
+	it('no report (an older job) gives no line', () => {
+		expect(missReason({ status: 'awaiting_user_id', title: 'X', metadata_json: {} } as any)).toBeNull();
 		expect(missReason({ status: 'awaiting_user_id', title: 'X', metadata_json: null } as any)).toBeNull();
 	});
 	it('a job that is not a miss gives no line', () => {
 		expect(missReason(missed([a('miss')], { status: 'awaiting_review' }))).toBeNull();
 	});
 	it('an unidentified job past the review gate still gets the line', () => {
-		const job = missed([a('miss', { detail: 'HEAT' })], {
-			status: 'identified',
-			metadata_json: { flags: { unidentified: true }, identify_attempts: [a('miss', { detail: 'HEAT' })] }
-		});
+		const job = missed([a('miss')], { status: 'identified' }, ['HEAT']);
+		job.metadata_json.flags = { unidentified: true };
 		expect(missReason(job)).toContain('"HEAT"');
 	});
-	it('any no_sources wins', () => {
-		expect(missReason(missed([a('miss'), a('no_sources', { source: null, kind: 'tv' })]))).toBe(
-			'No online source is switched on for this kind of disc.'
-		);
+	it('no provider asked at all: no source is on and set up', () => {
+		expect(missReason(missed([]))).toBe('No online source is switched on and set up for this kind of disc.');
+		const noAttempts = { status: 'awaiting_user_id', title: 'X', metadata_json: { identify_report: report() } } as any;
+		expect(missReason(noAttempts)).toBe('No online source is switched on and set up for this kind of disc.');
 	});
-	it('every attempt not_configured', () => {
-		expect(missReason(missed([a('not_configured'), a('not_configured', { source: 'omdb' })]))).toBe(
-			'No API keys are saved for the sources in your lists.'
-		);
-	});
-	it('a timeout with no miss', () => {
-		expect(missReason(missed([a('timeout'), a('error', { source: 'omdb' })]))).toBe(
+	it('a timeout with no miss, from a provider or the walk deadline', () => {
+		expect(missReason(missed([a('timeout'), a('error', { provider: 'omdb' })]))).toBe(
 			'The lookup timed out. Try the search below.'
 		);
-		expect(
-			missReason(
-				missed([
-					{ source: null, step: 'title', kind: null, outcome: 'timeout', detail: 'lookup took longer than 25 s' }
-				])
-			)
-		).toBe('The lookup timed out. Try the search below.');
+		expect(missReason(missed([WALK_TIMEOUT]))).toBe('The lookup timed out. Try the search below.');
 	});
-	it('otherwise names the last searched title', () => {
-		expect(
-			missReason(missed([a('miss', { detail: 'MY DISC' }), a('miss', { detail: 'MY DISC 2' }), a('timeout')]))
-		).toBe('No close match for "MY DISC 2". Try another source in the search below.');
-	});
-	it('names the closest rejected candidate and why, from the weighted search', () => {
-		const job = missed([a('miss', { detail: 'blade runner 2049 3d' })]);
-		job.metadata_json.identify_match = BLADE_RUNNER_NO_MATCH;
-		expect(missReason(job)).toBe(
-			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), numbers differ. Try another source in the search below.'
+	it('otherwise names the first searched title', () => {
+		expect(missReason(missed([a('miss'), a('timeout')], {}, ['MY DISC', 'MY DISC 2']))).toBe(
+			'No close match for "MY DISC". Try another source in the search below.'
 		);
 	});
-	it('a weighted miss with no rejected candidate names only the searched title', () => {
-		const job = missed([a('miss')]);
-		job.metadata_json.identify_match = { ...BLADE_RUNNER_NO_MATCH, candidates: [] };
+	it('names the closest rejected candidate and why', () => {
+		const job = missed([]);
+		job.metadata_json.identify_report = BLADE_RUNNER_NO_MATCH;
+		expect(missReason(job)).toBe(
+			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), a movie disc. Try another source in the search below.'
+		);
+	});
+	it('a miss with no rejected candidate names only the searched title', () => {
+		const job = missed([]);
+		job.metadata_json.identify_report = { ...BLADE_RUNNER_NO_MATCH, candidates: [] };
 		expect(missReason(job)).toBe('No close match for "Blade Runner 2049". Try another source in the search below.');
 	});
 	it('a CD miss has no source-switch hint', () => {
-		expect(missReason(missed([a('miss', { detail: 'ALBUM' })], { disc_type: 'cd' }))).toBe(
+		expect(missReason(missed([a('miss', { provider: 'musicbrainz' })], { disc_type: 'cd' }, ['ALBUM']))).toBe(
 			'No source found a close match for "ALBUM".'
 		);
 	});
-	it('falls back to the job title when no title attempt carries one', () => {
-		expect(missReason(missed([a('miss', { step: 'imdb', detail: 'tt1' })]))).toBe(
+	it('falls back to the job title when the report searched nothing', () => {
+		expect(missReason(missed([a('miss')]))).toBe(
 			'No close match for "MY_DISC". Try another source in the search below.'
 		);
-	});
-	it('the whole-dispatch timeout entry is not a searched title', () => {
-		const attempts = [
-			a('miss', { detail: 'HEAT' }),
-			{ source: null, step: 'title', kind: null, outcome: 'timeout', detail: 'lookup took longer than 25 s' }
-		];
-		expect(missReason(missed(attempts))).toBe('No close match for "HEAT". Try another source in the search below.');
 	});
 });
 
 describe('missing or unknown values', () => {
 	it('missReason names this disc when there is no searched title and no job title', () => {
-		const attempts = [{ source: 'tmdb', step: 'title', outcome: 'miss', detail: null }];
-		const noTitle = { status: 'awaiting_user_id', title: null, metadata_json: { identify_attempts: attempts } } as any;
-		expect(missReason(noTitle)).toBe('No close match for "this disc". Try another source in the search below.');
+		expect(missReason(missed([a('miss')], { title: null }))).toBe(
+			'No close match for "this disc". Try another source in the search below.'
+		);
 	});
 	it('reviewPhaseBadge of a job without a status has an empty label', () => {
 		expect(reviewPhaseBadge({ status: undefined, title: null, transcode_progress: null } as any)).toEqual({
@@ -272,50 +269,34 @@ describe('missing or unknown values', () => {
 });
 
 describe('failedAttemptLines', () => {
-	const missed = (attempts: unknown[] | null | undefined, over: Record<string, unknown> = {}) =>
-		({
-			status: 'awaiting_user_id',
-			metadata_json: { flags: {}, identify_attempts: attempts },
-			...over
-		}) as any;
-
-	it('names the provider and the reason of each timed out or errored attempt', () => {
+	it('names the provider and the error of each timed out or errored call', () => {
 		const job = missed([
-			a('timeout', { reason: 'no answer within 8 s' }),
-			a('error', { source: 'musicbrainz', reason: 'status=503' }),
-			a('miss', { source: 'omdb' })
+			a('timeout', { error: 'no answer within 8 s' }),
+			a('error', { provider: 'musicbrainz', error: 'status=503' }),
+			a('miss', { provider: 'omdb' })
 		]);
 		expect(failedAttemptLines(job)).toEqual(['TMDb: no answer within 8 s', 'MusicBrainz: status=503']);
 	});
 
-	it('prefers the reason over the detail', () => {
-		const job = missed([a('error', { reason: 'status=503', detail: 'tt0133093' })]);
-		expect(failedAttemptLines(job)).toEqual(['TMDb: status=503']);
+	it('falls back to the status, and to the raw id for an unknown provider', () => {
+		const job = missed([a('timeout', { provider: 'newprov' }), a('error', { provider: 'omdb', error: '' })]);
+		expect(failedAttemptLines(job)).toEqual(['newprov: timeout', 'OMDb: error']);
 	});
 
-	it('falls back to the detail, then the outcome, and to the raw id for an unknown provider', () => {
-		const job = missed([
-			a('error', { detail: 'tt0133093' }),
-			a('timeout', { source: 'newprov' }),
-			a('error', { source: 'omdb', reason: '' })
-		]);
-		expect(failedAttemptLines(job)).toEqual(['TMDb: tt0133093', 'newprov: timeout', 'OMDb: error']);
-	});
-
-	it('skips attempts without a source, such as the whole-dispatch timeout', () => {
-		expect(failedAttemptLines(missed([a('timeout', { source: null, detail: 'took longer than 30 s' })]))).toEqual([]);
+	it("skips the identify walk's own entries, such as its deadline", () => {
+		expect(failedAttemptLines(missed([WALK_TIMEOUT]))).toEqual([]);
 	});
 
 	it('drops repeated lines and keeps at most five', () => {
-		const same = [a('timeout', { reason: 'slow' }), a('timeout', { reason: 'slow' })];
+		const same = [a('timeout', { error: 'slow' }), a('timeout', { error: 'slow' })];
 		expect(failedAttemptLines(missed(same))).toEqual(['TMDb: slow']);
-		const many = Array.from({ length: 8 }, (_, i) => a('error', { reason: `r${i}` }));
+		const many = Array.from({ length: 8 }, (_, i) => a('error', { error: `r${i}` }));
 		expect(failedAttemptLines(missed(many))).toHaveLength(5);
 	});
 
-	it('is empty for a job that is not a miss or has no attempts', () => {
-		expect(failedAttemptLines(missed([a('error', { reason: 'x' })], { status: 'awaiting_review' }))).toEqual([]);
-		expect(failedAttemptLines(missed(undefined))).toEqual([]);
+	it('is empty for a job that is not a miss or has no report', () => {
+		expect(failedAttemptLines(missed([a('error', { error: 'x' })], { status: 'awaiting_review' }))).toEqual([]);
+		expect(failedAttemptLines({ status: 'awaiting_user_id', metadata_json: {} } as any)).toEqual([]);
 		expect(failedAttemptLines({ status: 'awaiting_user_id', metadata_json: null } as any)).toEqual([]);
 	});
 });

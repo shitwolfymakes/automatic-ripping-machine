@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { idLabel, idLink } from '$lib/settings/provider-labels';
+	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import type { Snippet } from 'svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
@@ -35,10 +37,10 @@
 	{/if}
 	{#if jobDetail.jobMeta.imdb_id && !jobDetail.isCdDisc}
 		<a
-			href="https://www.imdb.com/title/{jobDetail.jobMeta.imdb_id}"
+			href={idLink(CROSS_REFERENCE_ID, jobDetail.jobMeta.imdb_id)}
 			target="_blank"
 			rel="noopener noreferrer"
-			class="badge badge-imdb job-detail-imdb-badge">IMDb</a
+			class="badge badge-imdb job-detail-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
 		>
 	{/if}
 

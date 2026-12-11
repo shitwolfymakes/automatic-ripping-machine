@@ -1,23 +1,25 @@
 <script lang="ts">
-	import type { IdentifyMatch } from '$lib/types/api.gen';
+	import type { IdentifyReport } from '$lib/types/api.gen';
 	import { matchExplanation } from '$lib/jobs/match-explain';
 
 	interface Props {
-		match: IdentifyMatch | null;
+		report: IdentifyReport | null;
+		/** The operator set the title by hand (a manual title claim). */
+		setByHand?: boolean;
 	}
 
-	let { match }: Props = $props();
+	let { report, setByHand = false }: Props = $props();
 
-	let why = $derived(matchExplanation(match));
+	let why = $derived(matchExplanation(report, setByHand));
 </script>
 
-{#if why && match}
+{#if why && report}
 	<details class="match-why" data-testid="match-why">
 		<summary>Why this match</summary>
-		{#if match.text_disagrees}
+		{#if report.text_disagrees}
 			<p class="alert alert-warning mt-2" role="note">The disc's text and runtime don't look like this title.</p>
 		{/if}
-		{#if match.auto_picked}
+		{#if report.auto_picked}
 			<p class="alert alert-info mt-2" role="note">
 				Several titles fit closely, so ARM applied the top one. Pick another from the title search if it is wrong.
 			</p>
@@ -33,6 +35,10 @@
 			{/each}
 		</ul>
 	</details>
+{:else if setByHand && report}
+	<p class="alert alert-info mt-2" role="note" data-testid="match-why-manual">
+		You set this title yourself; ARM's own match is not applied.
+	</p>
 {/if}
 
 <style>

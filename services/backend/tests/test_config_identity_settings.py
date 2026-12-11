@@ -18,6 +18,7 @@ from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_common import Config, User
 
 from tests._fakes import FakeSession
+from tests._identify_app import RecordingPlacement, orchestrator  # noqa: E402
 
 
 @pytest.fixture
@@ -29,9 +30,6 @@ def _seed(db: FakeSession) -> None:
     db.rows["config"] = [
         Config(
             id=CONFIG_SINGLETON_ID,
-            tmdb_api_key=None,
-            omdb_api_key=None,
-            musicbrainz_user_agent=None,
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
@@ -47,6 +45,7 @@ def _seed(db: FakeSession) -> None:
 def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     app = FastAPI()
     app.state.signing_key = signing_key
+    app.state.identify = orchestrator(None, RecordingPlacement())
     app.include_router(config_router.router)
 
     async def _override_session() -> FakeSession:
@@ -131,14 +130,14 @@ def test_patch_rejects_bad_identity_settings(signing_key: bytes, body: dict) -> 
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         before = (
-            list(_row(db).episode_sources),
+            _row(db).episode_sources,
             list(_row(db).disc_hint_sources),
             _row(db).episode_match_tolerance_seconds,
         )
         r = _patch(client, token, body)
         assert r.status_code == 400, r.text
         after = (
-            list(_row(db).episode_sources),
+            _row(db).episode_sources,
             list(_row(db).disc_hint_sources),
             _row(db).episode_match_tolerance_seconds,
         )
@@ -180,88 +179,65 @@ def _identity_jobs(db: FakeSession) -> None:
     ]
 
 
-class _Stage:
-    def __init__(self) -> None:
-        self.scheduled: list[str] = []
+class _Orchestrator:
+    """Records each job `replace` settles again (with its trigger); `fail` makes every replace raise."""
 
-    def schedule(self, job_id: str) -> None:
-        self.scheduled.append(job_id)
+    def __init__(self, *, fail: bool = False) -> None:
+        self.replaced: list[tuple[str, str]] = []
+        self.fail = fail
+
+    async def replace(self, _session: object, job: object, *, trigger: str) -> None:
+        self.replaced.append((job.id, trigger))  # type: ignore[attr-defined]
+        if self.fail:
+            raise RuntimeError("db exploded")
 
 
 @pytest.mark.parametrize("key", ["episode_sources", "disc_hint_sources"])
-def test_changing_identity_sources_re_resolves_live_jobs(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, key: str
-) -> None:
-    """The resolver reads the source settings only when it runs, so a
-    change re-runs it (and the episode stage) for live jobs and for ripped
-    jobs no session has been applied to yet; finished work is left alone."""
+def test_changing_identity_sources_re_resolves_live_jobs(signing_key: bytes, key: str) -> None:
+    """The resolver reads the source settings only when it runs, so a change settles and places again the live
+    jobs and the ripped jobs no session has been applied to yet; finished work is left alone."""
     db = FakeSession()
     _seed(db)
     _identity_jobs(db)
-    resolved: list[str] = []
-
-    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
-        from arm_backend.identity.pipeline import ResolveOutcome
-
-        resolved.append(job.id)
-        return ResolveOutcome(changed=0, track_ids=frozenset())
-
-    monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
     app, token = _make_app(signing_key, db)
-    stage = _Stage()
-    app.state.episode_stage = stage
+    app.state.identify = orchestrator = _Orchestrator()
     body = {"episode_sources": ["tvmaze"]} if key == "episode_sources" else {"disc_hint_sources": ["label"]}
     with TestClient(app) as client:
         r = _patch(client, token, body)
     assert r.status_code == 200, r.text  # type: ignore[attr-defined]
-    assert sorted(resolved) == ["job_live", "job_ripped_unapplied"]
-    assert sorted(stage.scheduled) == ["job_live", "job_ripped_unapplied"]
+    assert sorted(orchestrator.replaced) == [("job_live", "settings"), ("job_ripped_unapplied", "settings")]
 
 
-def test_identity_sources_patch_without_a_change_resolves_nothing(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_identity_sources_patch_without_a_change_resolves_nothing(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     _row(db).episode_sources = ["tvmaze"]
     _identity_jobs(db)
-    resolved: list[str] = []
-
-    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
-        resolved.append(job.id)
-
-    monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
     app, token = _make_app(signing_key, db)
+    app.state.identify = orchestrator = _Orchestrator()
     with TestClient(app) as client:
         r = _patch(client, token, {"episode_sources": ["tvmaze"], "episode_auto_apply": False})
     assert r.status_code == 200, r.text  # type: ignore[attr-defined]
-    assert resolved == []
+    assert orchestrator.replaced == []
 
 
-def test_a_failing_re_resolve_never_fails_the_patch(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_failing_re_resolve_never_fails_the_patch(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     _identity_jobs(db)
-    seen: list[str] = []
-
-    async def boom(_session, job, **_kw):  # type: ignore[no-untyped-def]
-        seen.append(job.id)
-        raise RuntimeError("db exploded")
-
-    monkeypatch.setattr(config_effects, "resolve_job", boom)
     app, token = _make_app(signing_key, db)
+    app.state.identify = orchestrator = _Orchestrator(fail=True)
     with TestClient(app) as client:
         r = _patch(client, token, {"disc_hint_sources": ["label"]})
     assert r.status_code == 200, r.text  # type: ignore[attr-defined]
-    assert sorted(seen) == ["job_live", "job_ripped_unapplied"]  # one failure did not stop the next
+    # One failure did not stop the next.
+    assert sorted(job_id for job_id, _ in orchestrator.replaced) == ["job_live", "job_ripped_unapplied"]
     assert _row(db).disc_hint_sources == ["label"]
 
 
 @pytest.mark.parametrize(
     ("body", "detail"),
     [
-        ({"thediscdb_refresh_days": None}, "thediscdb_refresh_days must be a positive integer"),
-        ({"thediscdb_refresh_days": 0}, "thediscdb_refresh_days must be a positive integer"),
         ({"manual_wait_seconds": None}, "manual_wait_seconds must be 0 or a positive integer"),
         ({"manual_wait_seconds": -5}, "manual_wait_seconds must be 0 or a positive integer"),
     ],
@@ -286,7 +262,6 @@ def test_not_null_int_settings_refuse_null_with_400(signing_key: bytes, body: di
         "block_on_miss",
         "community_keydb_enabled",
         "makemkv_sdf_enabled",
-        "thediscdb_enabled",
         "ripping_paused",
         "hold_for_review",
         "notifications_enabled",
@@ -309,12 +284,12 @@ def test_null_still_clears_a_nullable_setting(signing_key: bytes) -> None:
     """The NOT NULL guard only covers NOT NULL columns; a secret still clears."""
     db = FakeSession()
     _seed(db)
-    _row(db).tmdb_api_key = "old"
+    _row(db).makemkv_key = "old"
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
-        r = _patch(client, token, {"tmdb_api_key": None})
+        r = _patch(client, token, {"makemkv_key": None})
     assert r.status_code == 200, r.text  # type: ignore[attr-defined]
-    assert _row(db).tmdb_api_key is None
+    assert _row(db).makemkv_key is None
 
 
 def test_manual_wait_seconds_accepts_zero(signing_key: bytes) -> None:
@@ -329,27 +304,22 @@ def test_manual_wait_seconds_accepts_zero(signing_key: bytes) -> None:
 
 async def test_re_resolve_listing_failure_is_swallowed(monkeypatch: pytest.MonkeyPatch) -> None:
     """The PATCH has committed before the re-resolve runs; a failed job listing
-    is logged and nothing is resolved."""
+    is logged and nothing is settled."""
     db = FakeSession()
-    resolved: list[str] = []
 
     async def _raising_execute(_stmt: object) -> None:
         raise RuntimeError("db went away")
 
-    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
-        resolved.append(job.id)
-
     monkeypatch.setattr(db, "execute", _raising_execute)
-    monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
-    await config_effects.reresolve_identity(db, None, None)  # type: ignore[arg-type]
-    assert resolved == []
+    orchestrator = _Orchestrator()
+    await config_effects.reresolve_identity(db, orchestrator)  # type: ignore[arg-type]
+    assert orchestrator.replaced == []
 
 
 async def test_re_resolve_skips_a_job_deleted_after_the_listing(monkeypatch: pytest.MonkeyPatch) -> None:
     db = FakeSession()
     _identity_jobs(db)
     real_execute = db.execute
-    resolved: list[str] = []
 
     async def _execute(stmt: object) -> object:
         result = await real_execute(stmt)
@@ -357,34 +327,13 @@ async def test_re_resolve_skips_a_job_deleted_after_the_listing(monkeypatch: pyt
             db.rows["jobs"] = []  # every candidate deleted before its lock
         return result
 
-    async def fake_resolve(_session, job, **_kw):  # type: ignore[no-untyped-def]
-        resolved.append(job.id)
-
     monkeypatch.setattr(db, "execute", _execute)
-    monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
-    stage = _Stage()
-    await config_effects.reresolve_identity(db, None, stage)  # type: ignore[arg-type]
-    assert resolved == [] and stage.scheduled == []
+    orchestrator = _Orchestrator()
+    await config_effects.reresolve_identity(db, orchestrator)  # type: ignore[arg-type]
+    assert orchestrator.replaced == []
 
 
-async def test_re_resolve_emits_when_the_identity_changed(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A changed identity is committed then announced on the hub, per job."""
-    from arm_backend.identity.pipeline import ResolveOutcome
-
-    db = FakeSession()
-    _identity_jobs(db)
-    emitted: list[str] = []
-    hub = object()
-
-    async def fake_resolve(_session, _job, **_kw):  # type: ignore[no-untyped-def]
-        return ResolveOutcome(changed=1, track_ids=frozenset())
-
-    async def fake_emit(_session, got_hub, job, _resolved, *, sources):  # type: ignore[no-untyped-def]
-        assert got_hub is hub and sources == {}
-        emitted.append(job.id)
-
-    monkeypatch.setattr(config_effects, "resolve_job", fake_resolve)
-    monkeypatch.setattr(config_effects, "emit_identity_resolved", fake_emit)
-    await config_effects.reresolve_identity(db, hub, None)  # type: ignore[arg-type]
-    assert sorted(emitted) == ["job_live", "job_ripped_unapplied"]
-    assert db.committed == 4  # resolve + emit, per job
+async def test_re_resolve_with_no_live_job_settles_nothing() -> None:
+    orchestrator = _Orchestrator()
+    await config_effects.reresolve_identity(FakeSession(), orchestrator)  # type: ignore[arg-type]
+    assert orchestrator.replaced == []

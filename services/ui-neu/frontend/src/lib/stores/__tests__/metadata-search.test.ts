@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from 'vitest';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import { IMDB_LOOKUP, MetadataSearch, appendCandidates, type SearchMessages } from '../metadata-search.svelte';
 
 const MESSAGES: SearchMessages = { empty: 'nothing', failed: 'broke' };
-const candidate = (title: string) => ({ title }) as unknown as MetadataCandidate;
+const candidate = (title: string) => ({ title }) as unknown as ProviderRecordView;
 
 describe('MetadataSearch', () => {
 	it('starts idle with no error', () => {
@@ -14,7 +14,7 @@ describe('MetadataSearch', () => {
 
 	it('is searching while the request is pending and not after it resolves', async () => {
 		const s = new MetadataSearch();
-		let resolve!: (v: { candidates: MetadataCandidate[] }) => void;
+		let resolve!: (v: { candidates: ProviderRecordView[] }) => void;
 		const pending = s.run(
 			() => new Promise((r) => (resolve = r)),
 			MESSAGES,
@@ -29,7 +29,7 @@ describe('MetadataSearch', () => {
 	it('clears the previous error when a run starts', async () => {
 		const s = new MetadataSearch();
 		s.error = 'old';
-		let resolve!: (v: { candidates: MetadataCandidate[] }) => void;
+		let resolve!: (v: { candidates: ProviderRecordView[] }) => void;
 		const pending = s.run(
 			() => new Promise((r) => (resolve = r)),
 			MESSAGES,
@@ -88,7 +88,7 @@ describe('IMDB_LOOKUP', () => {
 });
 
 describe('appendCandidates', () => {
-	const c = (title: string, provider_id: string | null) => ({ title, provider_id }) as unknown as MetadataCandidate;
+	const c = (title: string, provider_id: string | null) => ({ title, provider_id }) as unknown as ProviderRecordView;
 
 	it('appends the new rows after the existing ones', () => {
 		expect(appendCandidates([c('a', '1')], [c('b', '2')]).map((x) => x.title)).toEqual(['a', 'b']);

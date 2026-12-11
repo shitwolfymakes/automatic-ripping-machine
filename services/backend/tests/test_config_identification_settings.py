@@ -19,6 +19,7 @@ from arm_backend.constants import CONFIG_SINGLETON_ID  # noqa: E402
 from arm_common import Config, User  # noqa: E402
 
 from tests._fakes import FakeSession  # noqa: E402
+from tests._identify_app import RecordingPlacement, orchestrator  # noqa: E402
 
 
 @pytest.fixture
@@ -26,12 +27,11 @@ def signing_key() -> bytes:
     return secrets.token_bytes(32)
 
 
-def _seed(db: FakeSession, **overrides: object) -> Config:
+def _seed(db: FakeSession, *, keys: tuple[str, ...] = (), **overrides: object) -> Config:
+    """The config row, with an API key set for each provider in `keys`."""
     row = Config(
         id=CONFIG_SINGLETON_ID,
-        tmdb_api_key=None,
-        omdb_api_key=None,
-        musicbrainz_user_agent=None,
+        provider_settings={p: {"api_key": "k"} for p in keys},
         auto_transcode_on_idle=False,
         auto_rip_on_insert=True,
         block_on_miss=True,
@@ -50,6 +50,7 @@ def _seed(db: FakeSession, **overrides: object) -> Config:
 def _make_app(signing_key: bytes, db: FakeSession) -> tuple[FastAPI, str]:
     app = FastAPI()
     app.state.signing_key = signing_key
+    app.state.identify = orchestrator(None, RecordingPlacement())
     app.include_router(config_router.router)
 
     async def _override() -> FakeSession:
@@ -76,10 +77,11 @@ def test_config_view_exposes_the_identification_settings(signing_key: bytes) -> 
     assert body["search_provider_tv"] == "tmdb"
     assert body["search_provider_music"] == "musicbrainz"
     assert body["movie_auto_apply"] is True
+    assert body["tv_auto_apply"] is True
     assert body["music_auto_apply"] is True
     assert body["movie_auto_pick_best"] is False
-    assert body["episode_auto_pick_best"] is False
-    assert body["crc64service_enabled"] is True
+    assert body["tv_auto_pick_best"] is False
+    assert body["provider_settings"]["arm_server"]["enabled"] is True
     assert "metadata_provider" not in body
 
 
@@ -93,10 +95,10 @@ def test_config_view_defaults_when_the_new_columns_are_none(signing_key: bytes) 
         "search_provider_tv",
         "search_provider_music",
         "movie_auto_apply",
+        "tv_auto_apply",
         "music_auto_apply",
         "movie_auto_pick_best",
-        "episode_auto_pick_best",
-        "crc64service_enabled",
+        "tv_auto_pick_best",
     ):
         setattr(row, key, None)
     app, token = _make_app(signing_key, db)
@@ -106,13 +108,13 @@ def test_config_view_defaults_when_the_new_columns_are_none(signing_key: bytes) 
     body = r.json()
     assert body["movie_sources"] == ["tmdb", "omdb"]
     assert body["search_provider_music"] == "musicbrainz"
-    assert body["crc64service_enabled"] is True
-    assert body["movie_auto_pick_best"] is False and body["episode_auto_pick_best"] is False
+    assert body["tv_auto_apply"] is True
+    assert body["movie_auto_pick_best"] is False and body["tv_auto_pick_best"] is False
 
 
 def test_patch_ranked_lists_and_toggles(signing_key: bytes) -> None:
     db = FakeSession()
-    _seed(db, tmdb_api_key="k", omdb_api_key="k")
+    _seed(db, keys=("tmdb", "omdb"))
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch(
@@ -120,7 +122,7 @@ def test_patch_ranked_lists_and_toggles(signing_key: bytes) -> None:
             json={
                 "movie_sources": ["omdb", "tmdb"],
                 "music_sources": [],
-                "crc64service_enabled": False,
+                "provider_settings": {"arm_server": {"enabled": False}},
             },
             headers=_auth(token),
         )
@@ -128,9 +130,11 @@ def test_patch_ranked_lists_and_toggles(signing_key: bytes) -> None:
     body = r.json()
     assert body["movie_sources"] == ["omdb", "tmdb"]
     assert body["music_sources"] == []
-    assert body["crc64service_enabled"] is False
+    assert body["provider_settings"]["arm_server"]["enabled"] is False
     row = db.rows["config"][0]
-    assert row.movie_sources == ["omdb", "tmdb"] and row.crc64service_enabled is False
+    assert row.movie_sources == ["omdb", "tmdb"] and row.provider_settings["arm_server"] == {"enabled": False}
+    # The other providers' settings are left as they were.
+    assert row.provider_settings["tmdb"] == {"api_key": "k"}
 
 
 def test_patch_auto_apply_toggles_false_round_trip(signing_key: bytes) -> None:
@@ -157,16 +161,19 @@ def test_patch_auto_pick_best_round_trip(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch(
-            "/api/config", json={"movie_auto_pick_best": True, "episode_auto_pick_best": True}, headers=_auth(token)
+            "/api/config",
+            json={"movie_auto_pick_best": True, "tv_auto_pick_best": True, "tv_auto_apply": False},
+            headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    assert r.json()["movie_auto_pick_best"] is True and r.json()["episode_auto_pick_best"] is True
+    assert r.json()["movie_auto_pick_best"] is True and r.json()["tv_auto_pick_best"] is True
     row = db.rows["config"][0]
-    assert row.movie_auto_pick_best is True and row.episode_auto_pick_best is True
+    assert row.movie_auto_pick_best is True and row.tv_auto_pick_best is True
+    assert r.json()["tv_auto_apply"] is False and row.tv_auto_apply is False
 
 
 @pytest.mark.parametrize(
-    "key", ["movie_auto_apply", "music_auto_apply", "movie_auto_pick_best", "episode_auto_pick_best"]
+    "key", ["movie_auto_apply", "tv_auto_apply", "music_auto_apply", "movie_auto_pick_best", "tv_auto_pick_best"]
 )
 def test_patch_auto_apply_toggle_null_is_rejected(signing_key: bytes, key: str) -> None:
     db = FakeSession()
@@ -187,12 +194,11 @@ def test_patch_auto_apply_toggle_null_is_rejected(signing_key: bytes, key: str) 
         ({"search_provider_movie": "netflix"}, "search_provider_movie must be one of tmdb, omdb"),
         ({"search_provider_movie": None}, "search_provider_movie must be one of tmdb, omdb"),
         ({"search_provider_music": "spotify"}, "search_provider_music must be one of musicbrainz"),
-        ({"crc64service_enabled": None}, "crc64service_enabled must be true or false"),
     ],
 )
 def test_patch_rejects_bad_identification_settings(signing_key: bytes, body: dict, detail: str) -> None:
     db = FakeSession()
-    _seed(db, tmdb_api_key="k", omdb_api_key="k")
+    _seed(db, keys=("tmdb", "omdb"))
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch("/api/config", json=body, headers=_auth(token))
@@ -202,7 +208,7 @@ def test_patch_rejects_bad_identification_settings(signing_key: bytes, body: dic
 
 def test_patch_search_provider_needs_its_key(signing_key: bytes) -> None:
     db = FakeSession()
-    _seed(db, tmdb_api_key="k", omdb_api_key=None)
+    _seed(db, keys=("tmdb",))
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch("/api/config", json={"search_provider_movie": "omdb"}, headers=_auth(token))
@@ -210,7 +216,9 @@ def test_patch_search_provider_needs_its_key(signing_key: bytes) -> None:
         assert r.json()["detail"] == "search_provider_movie: OMDb needs its API key"
         # The key sent in the same body counts (review focus 2).
         r = client.patch(
-            "/api/config", json={"search_provider_movie": "omdb", "omdb_api_key": "new-k"}, headers=_auth(token)
+            "/api/config",
+            json={"search_provider_movie": "omdb", "provider_settings": {"omdb": {"api_key": "new-k"}}},
+            headers=_auth(token),
         )
         assert r.status_code == 200, r.text
         assert r.json()["search_provider_movie"] == "omdb"
@@ -220,7 +228,11 @@ def test_patch_search_provider_needs_its_key(signing_key: bytes) -> None:
         r = client.patch("/api/config", json={"search_provider_tv": "tvdb"}, headers=_auth(token))
         assert r.status_code == 400, r.text
         assert r.json()["detail"] == "search_provider_tv: TVDB needs its API key"
-        r = client.patch("/api/config", json={"search_provider_tv": "tvdb", "tvdb_api_key": "k"}, headers=_auth(token))
+        r = client.patch(
+            "/api/config",
+            json={"search_provider_tv": "tvdb", "provider_settings": {"tvdb": {"api_key": "k"}}},
+            headers=_auth(token),
+        )
         assert r.status_code == 200, r.text
         r = client.patch("/api/config", json={"search_provider_tv": "tvmaze"}, headers=_auth(token))
         assert r.status_code == 200, r.text
@@ -228,11 +240,13 @@ def test_patch_search_provider_needs_its_key(signing_key: bytes) -> None:
 
 def test_patch_search_provider_rejects_a_key_cleared_in_the_same_body(signing_key: bytes) -> None:
     db = FakeSession()
-    _seed(db, tmdb_api_key="k", omdb_api_key="k")
+    _seed(db, keys=("tmdb", "omdb"))
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch(
-            "/api/config", json={"search_provider_movie": "omdb", "omdb_api_key": ""}, headers=_auth(token)
+            "/api/config",
+            json={"search_provider_movie": "omdb", "provider_settings": {"omdb": {"api_key": ""}}},
+            headers=_auth(token),
         )
     assert r.status_code == 400, r.text
     assert r.json()["detail"] == "search_provider_movie: OMDb needs its API key"
@@ -242,7 +256,7 @@ def test_patch_ranked_lists_do_not_require_keys(signing_key: bytes) -> None:
     """A ranked list may name an unkeyed source: the registry skips it at run
     time and the UI shows the "Needs key" chip (same rule as episode_sources)."""
     db = FakeSession()
-    _seed(db, tmdb_api_key=None, omdb_api_key=None)
+    _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.patch("/api/config", json={"movie_sources": ["omdb", "tmdb"]}, headers=_auth(token))
@@ -257,7 +271,7 @@ def test_changing_the_new_lists_re_resolves_live_jobs(
     _seed(db)
     resolved: list[str] = []
 
-    async def fake_reresolve(session, hub, stage_runner):  # type: ignore[no-untyped-def]
+    async def fake_reresolve(session, orchestrator):  # type: ignore[no-untyped-def]
         resolved.append(key)
 
     monkeypatch.setattr(config_router, "reresolve_identity", fake_reresolve)

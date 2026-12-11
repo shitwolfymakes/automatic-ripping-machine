@@ -1,6 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { videoTypeLabel, buildMetadataFields } from '../fields';
 import { createJob } from '$lib/__fixtures__/job';
+import { setMetadataProviders } from '$lib/stores/metadata-providers.svelte';
+import { METADATA_PROVIDERS } from '$lib/__fixtures__/metadata-providers';
 
 describe('videoTypeLabel', () => {
 	it('maps known types', () => {
@@ -51,21 +53,54 @@ describe('buildMetadataFields — promoted fields', () => {
 		).toBeUndefined();
 	});
 
-	it('promotes Type / IMDb (link) / TMDB (link) / TVDB (link) / Season from typed sections + the job columns', () => {
+	it('promotes Type / each provider id (labelled and linked from the provider list) / Season', () => {
+		const ids = { imdb: 'tt1234567', tmdb: '1399', tmdb_kind: 'tv', tvdb: '81189', tvmaze: '82', anidb: '5' };
 		const fields = buildMetadataFields(
+			createJob({ season: 2, media_type: 'tv', metadata_json: { identity: { provider: 'tmdb', external_ids: ids } } })
+		);
+		expect(fieldByLabel(fields, 'Type')?.value).toBe('Series');
+		expect(fieldByLabel(fields, 'IMDb')?.link).toBe('https://www.imdb.com/title/tt1234567/');
+		// The kind its kind key names picks TMDb's TV page.
+		expect(fieldByLabel(fields, 'TMDb')?.link).toBe('https://www.themoviedb.org/tv/1399');
+		expect(fieldByLabel(fields, 'TVDB')?.link).toBe('https://thetvdb.com/dereferrer/series/81189');
+		expect(fieldByLabel(fields, 'TVmaze')?.link).toBe('https://www.tvmaze.com/shows/82');
+		// An id no provider owns, and a kind tag, get no cell.
+		expect(fields.map((f) => f.value)).not.toContain('5');
+		expect(fields.map((f) => f.value)).not.toContain('tv');
+		expect(fieldByLabel(fields, 'Season')?.value).toBe('02');
+	});
+
+	it('shows an id whose kind is unknown without a link, and a CD only its music ids', () => {
+		const movie = buildMetadataFields(
+			createJob({ metadata_json: { identity: { provider: 'tmdb', external_ids: { tmdb: '603', imdb: 'tt1' } } } })
+		);
+		expect(fieldByLabel(movie, 'TMDb')).toMatchObject({ value: '603', link: undefined });
+		const cd = buildMetadataFields(
 			createJob({
-				season: 2,
-				media_type: 'tv',
+				disc_type: 'cd',
 				metadata_json: {
-					identity: { provider: 'tmdb', external_ids: { imdb: 'tt1234567', tmdb: '603', tvdb: '81189' } }
+					identity: { provider: 'musicbrainz', external_ids: { imdb: 'tt1', musicbrainz_release: 'mb1' } }
 				}
 			})
 		);
-		expect(fieldByLabel(fields, 'Type')?.value).toBe('Series');
-		expect(fieldByLabel(fields, 'IMDb')?.link).toBe('https://www.imdb.com/title/tt1234567');
-		expect(fieldByLabel(fields, 'TMDB')?.link).toBe('https://www.themoviedb.org/movie/603');
-		expect(fieldByLabel(fields, 'TVDB')?.link).toBe('https://www.thetvdb.com/dereferrer/series/81189');
-		expect(fieldByLabel(fields, 'Season')?.value).toBe('02');
+		expect(fieldByLabel(cd, 'IMDb')).toBeUndefined();
+		expect(fieldByLabel(cd, 'MusicBrainz')?.link).toBe('https://musicbrainz.org/release/mb1');
+	});
+
+	it('labels an id with its provider name when the list names no id label', () => {
+		setMetadataProviders([{ ...METADATA_PROVIDERS[2], id_label: null }]);
+		const fields = buildMetadataFields(
+			createJob({ metadata_json: { identity: { provider: 'tvmaze', external_ids: { tvmaze: '82' } } } })
+		);
+		expect(fieldByLabel(fields, 'TVmaze')?.value).toBe('82');
+	});
+
+	it('shows no id cells before the provider list loads', () => {
+		setMetadataProviders([]);
+		const fields = buildMetadataFields(
+			createJob({ metadata_json: { identity: { provider: 'tmdb', external_ids: { tmdb: '603' } } } })
+		);
+		expect(fields.map((f) => f.value)).not.toContain('603');
 	});
 
 	it('promotes Artist / Album', () => {
@@ -141,7 +176,7 @@ describe('buildMetadataFields — promoted fields', () => {
 
 	it('promotes nothing extra for a bare job (only base cells, padded)', () => {
 		const fields = buildMetadataFields(createJob({ metadata_json: {} }));
-		for (const label of ['Disc #', 'Poster', 'Type', 'IMDb', 'TMDB', 'TVDB', 'Season', 'Artist', 'Album', 'Titles']) {
+		for (const label of ['Disc #', 'Poster', 'Type', 'IMDb', 'TMDb', 'TVDB', 'Season', 'Artist', 'Album', 'Titles']) {
 			expect(fieldByLabel(fields, label)).toBeUndefined();
 		}
 		// Length is a multiple of 4 (pad preserved).

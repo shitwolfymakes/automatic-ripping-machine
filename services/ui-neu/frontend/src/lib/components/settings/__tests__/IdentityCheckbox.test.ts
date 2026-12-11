@@ -6,7 +6,7 @@ afterEach(cleanup);
 
 const props = (over: Record<string, unknown> = {}) => ({
 	label: 'Use TMDB',
-	docsId: 'config.thediscdb_enabled',
+	docsId: 'config.movie_auto_apply',
 	describedby: 'help-id',
 	checked: false,
 	disabled: false,
@@ -70,7 +70,7 @@ describe('IdentityCheckbox', () => {
 		const label = screen.getByText('Use TMDB');
 		expect(label).toHaveAttribute('for', box.id);
 		const link = screen.getByRole('link', { name: 'Docs for Use TMDB (opens in a new tab)' });
-		expect(link).toHaveAttribute('data-field-id', 'config.thediscdb_enabled');
+		expect(link).toHaveAttribute('data-field-id', 'config.movie_auto_apply');
 		expect(label).not.toContainElement(link);
 	});
 

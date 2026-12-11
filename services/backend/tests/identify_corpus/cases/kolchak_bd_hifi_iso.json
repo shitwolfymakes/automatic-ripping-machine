@@ -1,0 +1,198 @@
+{
+  "name": "kolchak_bd_hifi_iso",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": "Kolchak - The Night Stalker (1974 - 1975) - Disc 1 of 4 - BD50 - Untouched.iso",
+  "expected_confidence": "high",
+  "scan": {
+    "disc_type": "bluray",
+    "volume_label": "Kolchak - The Night Stalker (1974 - 1975) - Disc 1 of 4 - BD50 - Untouched",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 3062,
+        "chapter_count": 5,
+        "size_bytes": 6736400000,
+        "source_file": "00800.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          5
+        ]
+      },
+      {
+        "index": 1,
+        "duration_seconds": 3066,
+        "chapter_count": 5,
+        "size_bytes": 6745200000,
+        "source_file": "00801.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          1
+        ]
+      },
+      {
+        "index": 2,
+        "duration_seconds": 3071,
+        "chapter_count": 5,
+        "size_bytes": 6756200000,
+        "source_file": "00802.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          2
+        ]
+      },
+      {
+        "index": 3,
+        "duration_seconds": 3058,
+        "chapter_count": 5,
+        "size_bytes": 6727600000,
+        "source_file": "00803.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          3
+        ]
+      },
+      {
+        "index": 4,
+        "duration_seconds": 3080,
+        "chapter_count": 5,
+        "size_bytes": 6776000000,
+        "source_file": "00804.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          4
+        ]
+      }
+    ],
+    "playlists": [
+      {
+        "name": "00800.mpls",
+        "clips": [
+          5
+        ],
+        "clip_seconds": [
+          3062.0
+        ],
+        "duration_seconds": 3062,
+        "chapter_count": 5
+      },
+      {
+        "name": "00801.mpls",
+        "clips": [
+          1
+        ],
+        "clip_seconds": [
+          3066.0
+        ],
+        "duration_seconds": 3066,
+        "chapter_count": 5
+      },
+      {
+        "name": "00802.mpls",
+        "clips": [
+          2
+        ],
+        "clip_seconds": [
+          3071.0
+        ],
+        "duration_seconds": 3071,
+        "chapter_count": 5
+      },
+      {
+        "name": "00803.mpls",
+        "clips": [
+          3
+        ],
+        "clip_seconds": [
+          3058.0
+        ],
+        "duration_seconds": 3058,
+        "chapter_count": 5
+      },
+      {
+        "name": "00804.mpls",
+        "clips": [
+          4
+        ],
+        "clip_seconds": [
+          3080.0
+        ],
+        "duration_seconds": 3080,
+        "chapter_count": 5
+      }
+    ],
+    "clips": [
+      {
+        "number": 1,
+        "seconds": 3066.0,
+        "size_bytes": 6745200000
+      },
+      {
+        "number": 2,
+        "seconds": 3071.0,
+        "size_bytes": 6756200000
+      },
+      {
+        "number": 3,
+        "seconds": 3058.0,
+        "size_bytes": 6727600000
+      },
+      {
+        "number": 4,
+        "seconds": 3080.0,
+        "size_bytes": 6776000000
+      },
+      {
+        "number": 5,
+        "seconds": 3062.0,
+        "size_bytes": 6736400000
+      }
+    ]
+  },
+  "providers": "kolchak.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Kolchak: The Night Stalker",
+      "year": 1974,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "00801.mpls",
+        1,
+        1
+      ],
+      [
+        "00802.mpls",
+        1,
+        2
+      ],
+      [
+        "00803.mpls",
+        1,
+        3
+      ],
+      [
+        "00804.mpls",
+        1,
+        4
+      ],
+      [
+        "00800.mpls",
+        1,
+        5
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "miss",
+    "work": null,
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  }
+}

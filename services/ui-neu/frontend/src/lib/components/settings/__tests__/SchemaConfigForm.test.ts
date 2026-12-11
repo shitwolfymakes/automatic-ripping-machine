@@ -39,7 +39,7 @@ const GROUP: SettingsGroup = {
 			enum_values: ['tmdb', 'omdb']
 		},
 		{
-			key: 'tmdb_api_key',
+			key: 'provider_settings.tmdb.api_key',
 			group: 'Metadata',
 			tier: 'secret',
 			label: 'TMDb key',
@@ -60,7 +60,11 @@ const GROUP: SettingsGroup = {
 		}
 	]
 };
-const CONFIG = { search_provider_movie: 'tmdb', tmdb_api_key: '<hidden>', makemkv_key: '<hidden>' };
+const CONFIG = {
+	search_provider_movie: 'tmdb',
+	provider_settings: { tmdb: { api_key: '<hidden>' } },
+	makemkv_key: '<hidden>'
+};
 
 afterEach(() => {
 	cleanup();
@@ -141,7 +145,7 @@ describe('SchemaConfigForm', () => {
 		await waitFor(() => expect(saveArmConfig).toHaveBeenCalled());
 		const payload = saveArmConfig.mock.calls[0][0];
 		expect(payload.search_provider_movie).toBe('omdb');
-		expect('tmdb_api_key' in payload).toBe(false);
+		expect('provider_settings' in payload).toBe(false);
 	});
 
 	it('includes a secret in the payload when the user types a new value', async () => {
@@ -149,7 +153,7 @@ describe('SchemaConfigForm', () => {
 		await fireEvent.input(screen.getByLabelText(/^tmdb key$/i), { target: { value: 'new-key' } });
 		await fireEvent.click(screen.getByRole('button', { name: /save/i }));
 		await waitFor(() => expect(saveArmConfig).toHaveBeenCalled());
-		expect(saveArmConfig.mock.calls[0][0].tmdb_api_key).toBe('new-key');
+		expect(saveArmConfig.mock.calls[0][0]).toEqual({ provider_settings: { tmdb: { api_key: 'new-key' } } });
 	});
 
 	it('resends a reverted field on a second save instead of diffing against the stale original config', async () => {
@@ -185,14 +189,16 @@ describe('SchemaConfigForm', () => {
 		// '<hidden>', not the raw key just sent).
 		await fireEvent.click(screen.getByRole('button', { name: /save/i }));
 		await waitFor(() => expect(saveArmConfig).toHaveBeenCalledTimes(2));
-		expect('tmdb_api_key' in saveArmConfig.mock.calls[1][0]).toBe(false);
+		expect('provider_settings' in saveArmConfig.mock.calls[1][0]).toBe(false);
 	});
 });
 
 describe('SchemaConfigForm key-check button', () => {
 	function tmdbCheckButton() {
 		// The Test button sits in the key field's own control row.
-		return within(screen.getByTestId('setting-tmdb_api_key')).getByRole('button', { name: /^test(ing\.\.\.)?$/i });
+		return within(screen.getByTestId('setting-provider_settings.tmdb.api_key')).getByRole('button', {
+			name: /^test(ing\.\.\.)?$/i
+		});
 	}
 
 	it('calls checkApiKey with the unsaved value when the user typed a new key', async () => {
@@ -223,7 +229,9 @@ describe('SchemaConfigForm key-check button', () => {
 		await fireEvent.click(tmdbCheckButton());
 		expect(screen.getByRole('button', { name: /testing/i })).toBeDisabled();
 		resolve({ name: 'tmdb', status: 'ok', detail: null, checked_at: '2026-09-05T00:00:00Z' });
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent(/works/i));
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent(/works/i)
+		);
 	});
 
 	it('renders the invalid result with its detail', async () => {
@@ -237,7 +245,7 @@ describe('SchemaConfigForm key-check button', () => {
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
 		await fireEvent.click(tmdbCheckButton());
 		await waitFor(() =>
-			expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('TMDb rejected the key')
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('TMDb rejected the key')
 		);
 	});
 
@@ -251,7 +259,9 @@ describe('SchemaConfigForm key-check button', () => {
 		);
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
 		await fireEvent.click(tmdbCheckButton());
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent(/no key set/i));
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent(/no key set/i)
+		);
 	});
 
 	it('renders the unknown result with its detail', async () => {
@@ -270,7 +280,7 @@ describe('SchemaConfigForm key-check button', () => {
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
 		await fireEvent.click(tmdbCheckButton());
 		await waitFor(() =>
-			expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent(
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent(
 				'save the key; the ripper verifies it before the next rip'
 			)
 		);
@@ -287,7 +297,7 @@ describe('SchemaConfigForm key-check button', () => {
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
 		await fireEvent.click(tmdbCheckButton());
 		await waitFor(() =>
-			expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('transport error: boom')
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('transport error: boom')
 		);
 	});
 
@@ -301,7 +311,9 @@ describe('SchemaConfigForm key-check button', () => {
 		);
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
 		await fireEvent.click(tmdbCheckButton());
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent(/checked/i));
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent(/checked/i)
+		);
 	});
 
 	it('does not run any check on mount', async () => {
@@ -446,21 +458,27 @@ describe('SchemaConfigForm missing-key chip links', () => {
 		editable: true,
 		enum_values: ['tmdb', 'tvmaze', 'tvdb'],
 		enum_labels: { tmdb: 'TMDb', tvmaze: 'TVmaze', tvdb: 'TVDB' },
-		enum_requires: { tmdb: 'tmdb_api_key', tvdb: 'tvdb_api_key' }
+		enum_requires: { tmdb: 'provider_settings.tmdb.api_key', tvdb: 'provider_settings.tvdb.api_key' }
 	};
 	const TV_GROUP: SettingsGroup = { name: 'Metadata', fields: [EPISODE_SOURCES] };
 	const TV_CONFIG = { episode_sources: ['tmdb', 'tvmaze', 'tvdb'] };
 
 	it("links a missing key to the field's anchor when the form does not hold the key and no schema context is set", () => {
 		renderComponent(SchemaConfigForm, {
-			props: { group: TV_GROUP, config: { ...TV_CONFIG, tmdb_api_key: '<hidden>', tvdb_api_key: '' } }
+			props: {
+				group: TV_GROUP,
+				config: { ...TV_CONFIG, provider_settings: { tmdb: { api_key: '<hidden>' }, tvdb: { api_key: '' } } }
+			}
 		});
-		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute('href', '#setting-tvdb_api_key');
+		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute(
+			'href',
+			'#setting-provider_settings.tvdb.api_key'
+		);
 	});
 
 	it("deep-links a missing key to this form's own tab when the form holds the key", () => {
 		const keyField: ConfigFieldMeta = {
-			key: 'tvdb_api_key',
+			key: 'provider_settings.tvdb.api_key',
 			group: 'Transcoding',
 			tier: 'operator',
 			label: 'TVDB API key',
@@ -473,14 +491,17 @@ describe('SchemaConfigForm missing-key chip links', () => {
 			fields: [{ ...EPISODE_SOURCES, group: 'Transcoding' }, keyField]
 		};
 		renderComponent(SchemaConfigForm, {
-			props: { group, config: { episode_sources: ['tvdb'], tvdb_api_key: '' } }
+			props: { group, config: { episode_sources: ['tvdb'], provider_settings: { tvdb: { api_key: '' } } } }
 		});
-		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute('href', '#transcoding/tvdb_api_key');
+		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute(
+			'href',
+			'#transcoding/provider_settings.tvdb.api_key'
+		);
 	});
 
 	it("links a setup step's missing key to the field's anchor on the same step", () => {
 		const keyField: ConfigFieldMeta = {
-			key: 'tvdb_api_key',
+			key: 'provider_settings.tvdb.api_key',
 			group: 'Keys',
 			tier: 'secret',
 			label: 'TVDB API key',
@@ -490,9 +511,17 @@ describe('SchemaConfigForm missing-key chip links', () => {
 		};
 		const group: SettingsGroup = { name: 'setup:metadata', fields: [EPISODE_SOURCES, keyField] };
 		renderComponent(SchemaConfigForm, {
-			props: { group, config: { episode_sources: ['tvdb'], tvdb_api_key: '' }, deferred: true, bare: true }
+			props: {
+				group,
+				config: { episode_sources: ['tvdb'], provider_settings: { tvdb: { api_key: '' } } },
+				deferred: true,
+				bare: true
+			}
 		});
-		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute('href', '#setting-tvdb_api_key');
+		expect(screen.getByRole('link', { name: /Needs TVDB key/ })).toHaveAttribute(
+			'href',
+			'#setting-provider_settings.tvdb.api_key'
+		);
 	});
 });
 
@@ -546,18 +575,23 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 
 	it('deferred + bare: no title or Save row; save() writes the same payload Settings would', async () => {
 		const { component } = renderComponent(SchemaConfigForm, {
-			props: { group: GROUP, config: { ...CONFIG, tmdb_api_key: null }, deferred: true, bare: true }
+			props: {
+				group: GROUP,
+				config: { ...CONFIG, provider_settings: { tmdb: { api_key: null } } },
+				deferred: true,
+				bare: true
+			}
 		});
 		expect(screen.queryByRole('button', { name: /^save$/i })).toBeNull();
 		expect(screen.queryByRole('heading', { name: 'Metadata' })).toBeNull();
 		const form = component as unknown as FormApi;
 		expect(form.isDirty()).toBe(false);
-		expect(form.isSet('tmdb_api_key')).toBe(false);
+		expect(form.isSet('provider_settings.tmdb.api_key')).toBe(false);
 		await fireEvent.input(screen.getByLabelText(/^tmdb key$/i), { target: { value: 'abc' } });
 		expect(form.isDirty()).toBe(true);
-		expect(form.isSet('tmdb_api_key')).toBe(true);
+		expect(form.isSet('provider_settings.tmdb.api_key')).toBe(true);
 		expect(await form.save()).toBe(true);
-		expect(saveArmConfig).toHaveBeenCalledWith({ tmdb_api_key: 'abc' });
+		expect(saveArmConfig).toHaveBeenCalledWith({ provider_settings: { tmdb: { api_key: 'abc' } } });
 	});
 
 	it('deferred save() resolves false and shows the error inline', async () => {
@@ -574,17 +608,23 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 			props: { group: GROUP, config: CONFIG, deferred: true }
 		});
 		const form = component as unknown as FormApi;
-		expect(form.isSet('tmdb_api_key')).toBe(true);
-		await fireEvent.click(within(screen.getByTestId('setting-tmdb_api_key')).getByRole('button', { name: /remove/i }));
+		expect(form.isSet('provider_settings.tmdb.api_key')).toBe(true);
+		await fireEvent.click(
+			within(screen.getByTestId('setting-provider_settings.tmdb.api_key')).getByRole('button', { name: /remove/i })
+		);
 		expect(screen.getByText('Will be removed')).toBeInTheDocument();
-		expect(form.isSet('tmdb_api_key')).toBe(false);
+		expect(form.isSet('provider_settings.tmdb.api_key')).toBe(false);
 		await form.save();
-		expect(saveArmConfig).toHaveBeenCalledWith({ tmdb_api_key: null });
+		expect(saveArmConfig).toHaveBeenCalledWith({ provider_settings: { tmdb: { api_key: null } } });
 	});
 
 	it('Test is disabled when there is no key to test', () => {
-		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: { ...CONFIG, tmdb_api_key: null } } });
-		expect(within(screen.getByTestId('setting-tmdb_api_key')).getByRole('button', { name: /^test$/i })).toBeDisabled();
+		renderComponent(SchemaConfigForm, {
+			props: { group: GROUP, config: { ...CONFIG, provider_settings: { tmdb: { api_key: null } } } }
+		});
+		expect(
+			within(screen.getByTestId('setting-provider_settings.tmdb.api_key')).getByRole('button', { name: /^test$/i })
+		).toBeDisabled();
 	});
 
 	it("names the result: Key rejected / Couldn't reach {service}, with the server detail in mono", async () => {
@@ -596,9 +636,13 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 			)
 		);
 		renderComponent(SchemaConfigForm, { props: { group: GROUP, config: CONFIG } });
-		await fireEvent.click(within(screen.getByTestId('setting-tmdb_api_key')).getByRole('button', { name: /^test$/i }));
+		await fireEvent.click(
+			within(screen.getByTestId('setting-provider_settings.tmdb.api_key')).getByRole('button', { name: /^test$/i })
+		);
 		await fireEvent.click(within(screen.getByTestId('setting-makemkv_key')).getByRole('button', { name: /^test$/i }));
-		await waitFor(() => expect(screen.getByTestId('key-check-tmdb_api_key')).toHaveTextContent('Key rejected'));
+		await waitFor(() =>
+			expect(screen.getByTestId('key-check-provider_settings.tmdb.api_key')).toHaveTextContent('Key rejected')
+		);
 		expect(screen.getByText('HTTP 401')).toHaveClass('mono');
 		await waitFor(() =>
 			expect(screen.getByTestId('key-check-makemkv_key')).toHaveTextContent("Couldn't reach MakeMKV")

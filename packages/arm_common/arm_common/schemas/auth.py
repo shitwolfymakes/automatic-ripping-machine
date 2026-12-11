@@ -7,7 +7,7 @@ land in one place.
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -136,13 +136,13 @@ class JobDetailView(BaseModel):
 
 
 class ConfigView(BaseModel):
-    """`Config` row projected for the UI. `session_signing_key` is intentionally absent."""
+    """`Config` row projected for the UI. `session_signing_key` is intentionally absent.
 
-    tmdb_api_key: str | None
-    omdb_api_key: str | None
-    tvdb_api_key: str | None
+    `provider_settings` holds each metadata provider's settings by provider id; the backend serves this view with
+    the field narrowed to the typed settings its registered providers define."""
+
     makemkv_key: str | None
-    musicbrainz_user_agent: str | None
+    provider_settings: dict[str, Any]
     auto_transcode_on_idle: bool
     auto_rip_on_insert: bool
     block_on_miss: bool
@@ -177,13 +177,12 @@ class ConfigView(BaseModel):
     transcode_enabled: bool
     transcode_capable: bool
     makemkv_sdf_enabled: bool
-    thediscdb_enabled: bool
-    thediscdb_refresh_days: int
     episode_sources: list[str]
     disc_hint_sources: list[str]
     episode_match_tolerance_seconds: int
     episode_auto_apply: bool
-    episode_auto_pick_best: bool
+    tv_auto_apply: bool
+    tv_auto_pick_best: bool
     ripping_paused: bool
     hold_for_review: bool
     manual_wait_seconds: int
@@ -204,7 +203,6 @@ class ConfigView(BaseModel):
     movie_auto_apply: bool
     movie_auto_pick_best: bool
     music_auto_apply: bool
-    crc64service_enabled: bool
     makemkv_key_valid: bool | None = None
     makemkv_key_state: str | None = None
     makemkv_key_checked_at: datetime | None = None
@@ -215,11 +213,11 @@ class ConfigView(BaseModel):
 
 
 class ConfigUpdateRequest(BaseModel):
-    tmdb_api_key: str | None = None
-    omdb_api_key: str | None = None
-    tvdb_api_key: str | None = None
+    """A config PATCH body: only the fields sent change. `provider_settings` is narrowed by the backend, like
+    `ConfigView`'s."""
+
     makemkv_key: str | None = None
-    musicbrainz_user_agent: str | None = None
+    provider_settings: dict[str, Any] | None = None
     auto_transcode_on_idle: bool | None = None
     auto_rip_on_insert: bool | None = None
     block_on_miss: bool | None = None
@@ -236,13 +234,12 @@ class ConfigUpdateRequest(BaseModel):
     min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None
     makemkv_sdf_enabled: bool | None = None
-    thediscdb_enabled: bool | None = None
-    thediscdb_refresh_days: int | None = None
     episode_sources: list[str] | None = None
     disc_hint_sources: list[str] | None = None
     episode_match_tolerance_seconds: int | None = None
     episode_auto_apply: bool | None = None
-    episode_auto_pick_best: bool | None = None
+    tv_auto_apply: bool | None = None
+    tv_auto_pick_best: bool | None = None
     ripping_paused: bool | None = None
     hold_for_review: bool | None = None
     manual_wait_seconds: int | None = None
@@ -261,7 +258,6 @@ class ConfigUpdateRequest(BaseModel):
     movie_auto_apply: bool | None = None
     movie_auto_pick_best: bool | None = None
     music_auto_apply: bool | None = None
-    crc64service_enabled: bool | None = None
 
 
 class KeyCheckRequest(BaseModel):

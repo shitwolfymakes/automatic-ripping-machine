@@ -8,11 +8,19 @@ from sqlalchemy import inspect as sa_inspect
 from arm_common import Config
 from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
 
+from arm_backend.metadata.providers.settings import pending_setting
+from arm_backend.provider_fields import config_field_meta
+
 
 _NON_EDITABLE_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if not m.editable)
 
-_RANKED_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "ranked"}
-_ENUM_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "enum" and m.key != "on_previously_ripped"}
+
+def _ranked_meta() -> dict[str, ConfigFieldMeta]:
+    return {m.key: m for m in config_field_meta() if m.type == "ranked"}
+
+
+def _enum_meta() -> dict[str, ConfigFieldMeta]:
+    return {m.key: m for m in config_field_meta() if m.type == "enum" and m.key != "on_previously_ripped"}
 
 
 def reject_non_editable_keys(raw: dict[str, Any]) -> None:
@@ -36,14 +44,14 @@ def _validate_enum_field(key: str, meta: ConfigFieldMeta, fields: dict[str, Any]
     required = (meta.enum_requires or {}).get(value)
     if required:
         # The key sent in this body counts; otherwise the stored one.
-        present = fields[required] if required in fields else getattr(cfg, required, None)
+        present = pending_setting(cfg, fields.get("provider_settings"), required)
         if not (present or "").strip():
             label = (meta.enum_labels or {}).get(value, value)
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: {label} needs its API key")
 
 
 def _validate_enum_fields(fields: dict[str, Any], cfg: Config) -> None:
-    for key, meta in _ENUM_META.items():
+    for key, meta in _enum_meta().items():
         _validate_enum_field(key, meta, fields, cfg)
 
 
@@ -56,7 +64,6 @@ def _validate_positive_ints(fields: dict[str, Any]) -> None:
         "max_parallel_transcodes",
         "max_parallel_cpu_transcodes",
         "max_parallel_audio_transcodes",
-        "thediscdb_refresh_days",
     ):
         if key in fields and (fields[key] is None or fields[key] < 1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a positive integer")
@@ -126,7 +133,7 @@ def _validate_transcode_enabled_not_null(fields: dict[str, Any]) -> None:
 
 
 def _validate_ranked_fields(fields: dict[str, Any]) -> None:
-    for key, meta in _RANKED_META.items():
+    for key, meta in _ranked_meta().items():
         if key not in fields:
             continue
         values = fields[key]
@@ -160,11 +167,11 @@ def _validate_auto_apply_flags(fields: dict[str, Any]) -> None:
     # NOT NULL, so refuse it here rather than 500 on the commit.
     for key in (
         "episode_auto_apply",
-        "episode_auto_pick_best",
+        "tv_auto_apply",
+        "tv_auto_pick_best",
         "movie_auto_apply",
         "movie_auto_pick_best",
         "music_auto_apply",
-        "crc64service_enabled",
     ):
         if key in fields and fields[key] is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be true or false")

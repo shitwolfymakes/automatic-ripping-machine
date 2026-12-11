@@ -1,0 +1,8 @@
+{
+ "mode": "catalog",
+ "works": [
+  {"kind": "movie", "title": "1917", "date": "2019-12-25", "imdb": "tt8579674", "tmdb": 530915, "runtime": 119, "popularity": 80.0},
+  {"kind": "movie", "title": "1917", "date": "1998-01-01", "imdb": "tt0187520", "tmdb": 547730, "runtime": 95, "popularity": 0.6},
+  {"kind": "movie", "title": "1917: The Real Story", "date": "2019-12-10", "imdb": "tt11547140", "tmdb": 659986, "runtime": 45, "popularity": 1.2}
+ ]
+}

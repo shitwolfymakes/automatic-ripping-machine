@@ -1,0 +1,49 @@
+{
+  "name": "bare_season_1_disc_2",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "SEASON_1_DISC_2",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 2634,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2652,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2622,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 2640,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "bare_label.json",
+  "expected": {
+    "decision": "miss",
+    "work": null,
+    "season": 1,
+    "disc": 2,
+    "episode_order": null,
+    "shortlist": null
+  },
+  "old": {
+    "decision": "miss",
+    "work": null,
+    "season": null,
+    "disc": 2,
+    "episode_order": null,
+    "shortlist": null
+  }
+}

@@ -41,8 +41,7 @@ from arm_backend.session_routing import (
 )
 from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows
-from arm_backend.identity.events import emit_identity_resolved
-from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
+from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
 from arm_backend.version_policy import adopt_session_versions, recompute_ticks
 from arm_backend.transcode_apply import (
@@ -83,6 +82,9 @@ from arm_common.models._columns import enum_value_str
 from arm_common.schemas import ApplySkippedReason, CollisionInfo, ParkedDetail
 
 logger = logging.getLogger("arm_backend.auto_session")
+
+# The trigger a session apply settles the identity with.
+SESSION_TRIGGER = "session"
 
 
 _TRANSCODE_DISABLED_DETAIL = (
@@ -434,10 +436,7 @@ async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, 
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
         return
     reclassified = await recompute_ticks(db, job, tracks, scan, rippable=rippable_refs(scan))
-    resolved = await resolve_job(db, job)
-    if hub is not None:
-        outcome = ResolveOutcome(changed=resolved.changed, track_ids=resolved.track_ids | reclassified)
-        await emit_identity_resolved(db, hub, job, outcome, sources={})
+    await IdentifySettler(hub).settle(db, job, SESSION_TRIGGER, touched=reclassified)
 
 
 async def _apply_session_internal(

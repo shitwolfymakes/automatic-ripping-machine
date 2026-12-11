@@ -22,6 +22,7 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._identify_app import install
 
 _JOB = "job_01JZXR7K3M5Q8N4VWA00000001"
 _HEADERS = {"Authorization": "Bearer tok-service", "X-ARM-Hostname": "ripper-host"}
@@ -76,6 +77,7 @@ def _db(*, global_value: bool, drive_value: bool | None, status: JobStatus, with
 def _post(db: FakeSession, path: str) -> dict:
     app = FastAPI()
     app.state.ws_hub = _Hub()
+    install(app)
     app.include_router(ripper_router.router)
 
     async def _session() -> FakeSession:

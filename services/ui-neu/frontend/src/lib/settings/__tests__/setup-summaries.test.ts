@@ -17,11 +17,12 @@ const drive = (over: Partial<DriveView>): DriveView =>
 
 const gpu = (over: Partial<GpuView>): GpuView => ({ id: 'g1', enabled: true, ...over }) as unknown as GpuView;
 
-const config = (over: Partial<ConfigView>): ConfigView =>
+/** A config view with a saved (masked) API key for each provider in `keys`. */
+const config = (over: Partial<ConfigView>, keys: string[] = []): ConfigView =>
 	({
-		tmdb_api_key: null,
-		omdb_api_key: null,
-		tvdb_api_key: null,
+		provider_settings: Object.fromEntries(
+			['tmdb', 'omdb', 'tvdb'].map((id) => [id, { api_key: keys.includes(id) ? '<hidden>' : null }])
+		),
 		makemkv_key: null,
 		makemkv_key_valid: false,
 		auto_rip_on_insert: true,
@@ -97,23 +98,21 @@ describe('metadataSummary', () => {
 	});
 
 	it('counts one key in the singular and names the provider', () => {
-		expect(metadataSummary(config({ tmdb_api_key: 'k' }))).toBe('1 key saved. Titles looked up with TMDb.');
+		expect(metadataSummary(config({}, ['tmdb']))).toBe('1 key saved. Titles looked up with TMDb.');
 	});
 
 	it('counts several keys in the plural', () => {
-		expect(metadataSummary(config({ tmdb_api_key: 'k', omdb_api_key: 'o', tvdb_api_key: 't' }))).toBe(
-			'3 keys saved. Titles looked up with TMDb.'
-		);
+		expect(metadataSummary(config({}, ['tmdb', 'omdb', 'tvdb']))).toBe('3 keys saved. Titles looked up with TMDb.');
 	});
 
 	it('uses the chosen movie provider when it is keyed', () => {
-		expect(metadataSummary(config({ omdb_api_key: 'o', search_provider_movie: 'omdb' }))).toBe(
+		expect(metadataSummary(config({ search_provider_movie: 'omdb' }, ['omdb']))).toBe(
 			'1 key saved. Titles looked up with OMDb.'
 		);
 	});
 
 	it('leaves out the lookup sentence for a TVDb key only', () => {
-		expect(metadataSummary(config({ tvdb_api_key: 't' }))).toBe('1 key saved.');
+		expect(metadataSummary(config({}, ['tvdb']))).toBe('1 key saved.');
 	});
 });
 
@@ -157,7 +156,7 @@ describe('setupSummaries', () => {
 	const inputs = (over: Partial<SummaryInputs>): SummaryInputs => ({
 		view: setupView(),
 		drives: [drive({})],
-		config: config({ makemkv_key: 'T-abc', tmdb_api_key: 'k' }),
+		config: config({ makemkv_key: 'T-abc' }, ['tmdb']),
 		gpus: [gpu({})],
 		channelCount: 2,
 		transcoderEnabled: true,

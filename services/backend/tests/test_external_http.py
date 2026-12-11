@@ -1,6 +1,5 @@
 """ExternalHttp: rate limit, TTL cache, deadline-bounded retries, error mapping, backoff."""
 
-from arm_common import ExternalService
 import asyncio
 import logging
 import math
@@ -73,9 +72,7 @@ async def http_client():
 
 def make(http_client, clock, rand=lambda: 0.5, **kw) -> ExternalHttp:
     kw.setdefault("min_interval_s", 0.5)
-    return ExternalHttp(
-        http_client, ExternalService.TMDB, ServicePolicy(**kw), clock=clock.now, sleep=clock.sleep, rand=rand
-    )
+    return ExternalHttp(http_client, "tmdb", ServicePolicy(**kw), clock=clock.now, sleep=clock.sleep, rand=rand)
 
 
 @respx.mock
@@ -1039,8 +1036,10 @@ def test_admission(skip_until, probing, now, verdict) -> None:
 
 
 def test_build_service_http_one_handler_per_service() -> None:
-    from arm_backend.external_http import SERVICE_POLICIES, build_service_http
+    from arm_backend.metadata.providers.registry import build_service_http, specs
 
     services = build_service_http(httpx.AsyncClient())
-    assert set(services) == set(SERVICE_POLICIES)
-    assert len({id(h) for h in services.values()}) == len(SERVICE_POLICIES)
+    calling = [s for s in specs() if s.service is not None]
+    assert set(services) == {s.service for s in calling} and len(calling) < len(specs())
+    assert len({id(h) for h in services.values()}) == len(calling)
+    assert all(services[s.service]._policy is s.http_policy for s in calling)

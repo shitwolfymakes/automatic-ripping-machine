@@ -2,7 +2,14 @@
 // the tracks for the held disc, the two totals, the pairs for the title
 // mapping, and the PATCH that saves the cover and the titles. Pure, so each
 // rule is tested without the component.
-import type { JobUpdateRequest, MetadataReleaseDetail, MetadataReleaseTrack, TrackView } from '$lib/types/api.gen';
+import type {
+	JobUpdateRequest,
+	ProviderRecordView,
+	MetadataReleaseDetail,
+	MetadataReleaseTrack,
+	MusicRelease,
+	TrackView
+} from '$lib/types/api.gen';
 import { matchIndicator, type MatchKind } from '$lib/jobs/track-match';
 
 /** A disc track paired with the release track shown at the same position. */
@@ -10,6 +17,11 @@ export interface TrackPair {
 	disc: TrackView;
 	mb: MetadataReleaseTrack;
 	match: MatchKind;
+}
+
+/** A music search result's release facts; none for a result that carries no music release. */
+export function candidateRelease(candidate: ProviderRecordView): MusicRelease {
+	return candidate.extension?.kind === 'music' ? candidate.extension.release : {};
 }
 
 /**

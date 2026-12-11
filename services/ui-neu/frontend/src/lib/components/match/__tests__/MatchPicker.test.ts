@@ -14,9 +14,16 @@ const rows = [
 		kind: 'tv',
 		provider: 'tvmaze',
 		external_ids: { tvmaze: '1' },
-		facts: null
+		extension: null
 	},
-	{ title: 'The Night Stalker', year: 1972, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '2' }, facts: null }
+	{
+		title: 'The Night Stalker',
+		year: 1972,
+		kind: 'tv',
+		provider: 'tvmaze',
+		external_ids: { tvmaze: '2' },
+		extension: null
+	}
 ];
 const props = (o = {}) => ({
 	results: rows,
@@ -33,7 +40,14 @@ const props = (o = {}) => ({
 	...o
 });
 const detail = (title: string, cast: string[]) => ({
-	candidates: [{ title, kind: 'tv', provider: 'tvmaze', facts: { cast, genres: [], creators: [] } }]
+	candidates: [
+		{
+			title,
+			kind: 'tv',
+			provider: 'tvmaze',
+			extension: { kind: 'video' as const, facts: { cast, genres: [], creators: [] } }
+		}
+	]
 });
 
 describe('MatchPicker', () => {
@@ -121,7 +135,7 @@ describe('MatchPicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
 		expect(onuse.mock.calls[0][0]).toMatchObject({
 			external_ids: { tvmaze: '1' },
-			facts: { cast: ['Darren McGavin'] }
+			extension: { kind: 'video', facts: { cast: ['Darren McGavin'] } }
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Close results' }));
 		expect(onclose).toHaveBeenCalledOnce();
@@ -143,7 +157,7 @@ describe('MatchPicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /^The Night Stalker/ }));
 		await screen.findByText('cast2');
 		const fresh = [
-			{ title: 'Fresh', year: 2000, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '9' }, facts: null }
+			{ title: 'Fresh', year: 2000, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '9' }, extension: null }
 		];
 		onselect.mockClear();
 		await rerender(props({ onselect, results: fresh }));
@@ -168,7 +182,7 @@ describe('MatchPicker', () => {
 			kind: 'tv',
 			provider: 'tvmaze',
 			external_ids: { tvmaze: '9' },
-			facts: null
+			extension: null
 		};
 		await rerender(props({ onselect, results: [...rows, more] }));
 		await tick();

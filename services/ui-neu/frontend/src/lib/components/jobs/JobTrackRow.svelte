@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { idLabel, idLink } from '$lib/settings/provider-labels';
+	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
@@ -123,10 +125,10 @@
 	<div class="mt-0.5 flex flex-wrap items-center gap-1">
 		{#if track.imdb_id}
 			<a
-				href="https://www.imdb.com/title/{track.imdb_id}"
+				href={idLink(CROSS_REFERENCE_ID, track.imdb_id)}
 				target="_blank"
 				rel="noopener noreferrer"
-				class="badge badge-imdb job-detail-track-imdb-badge">IMDb</a
+				class="badge badge-imdb job-detail-track-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
 			>
 		{/if}
 		{#each chips as chip (chip.testid)}

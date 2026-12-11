@@ -1,0 +1,52 @@
+{
+  "name": "movie_the_matrix_ntsc",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "high",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "THE_MATRIX_NTSC",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 8178,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 184,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 95,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "movie_the_matrix.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "The Matrix",
+      "year": 1999,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "The Matrix",
+      "year": 1999,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  }
+}

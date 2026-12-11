@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
+from arm_backend.job_views import job_view
 from arm_backend.auth import (
     require_drive_owner_by_job,
     require_drive_owner_by_track,
@@ -19,7 +20,6 @@ from arm_backend.db import get_session
 from arm_backend.job_abandon import abandon_job_transition, abandons_on_disc_removal
 from arm_backend.early_staging import stage_finished_track
 from arm_backend.log_safely import log_safely, log_safely_sync
-from arm_backend.metadata import MetadataDispatcher
 from arm_backend.job_failure import fail_job, scan_failure_text
 from arm_backend.identify_flow import DiscAlreadyRippedError, IdentifyFlow, RippingPausedError, UnknownDriveError
 from arm_backend.rip_preset_resolution import (
@@ -29,11 +29,9 @@ from arm_backend.rip_preset_resolution import (
     rip_preset_id_from_session,
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.identity.episode_stage import is_tv_candidate
-from arm_backend.identity.pipeline import resolve_job
-from arm_backend.identity.proposals import preferred_titles, record_preset
-from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.routers._deps import get_dispatcher, get_hub, get_stage_runner
+from arm_backend.identify.orchestrator import IdentifyOrchestrator
+from arm_backend.identify.resolve.claims import preferred_titles, record_preset
+from arm_backend.routers._deps import get_hub, get_identify
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
@@ -384,20 +382,11 @@ PREVIOUSLY_RIPPED_REASON = "previously_ripped"
 @router.post("/identify", response_model=Job, dependencies=[Depends(require_service_token)])
 async def identify(
     req: IdentifyRequest,
-    request: Request,
     session: AsyncSession = Depends(get_session),
-    dispatcher: MetadataDispatcher = Depends(get_dispatcher),
     hub: WSHub = Depends(get_hub),
-    stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
 ) -> Job:
-    flow = IdentifyFlow(
-        req=req,
-        thediscdb_store=getattr(request.app.state, "thediscdb", None),
-        session=session,
-        dispatcher=dispatcher,
-        hub=hub,
-        stage_runner=stage_runner,
-    )
+    flow = IdentifyFlow(req=req, session=session, hub=hub, orchestrator=orchestrator)
     try:
         return await flow.run()
     except UnknownDriveError as exc:
@@ -415,11 +404,11 @@ async def identify(
 
 
 @router.get("/jobs/{job_id}", response_model=JobView, dependencies=[Depends(require_service_token)])
-async def get_job(job_id: str, session: AsyncSession = Depends(get_session)) -> Job:
+async def get_job(job_id: str, session: AsyncSession = Depends(get_session)) -> JobView:
     job = (await session.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
-    return job
+    return job_view(job)
 
 
 async def _routed_rip_choice(session: AsyncSession, job: Job) -> tuple[str, int | None, bool]:
@@ -565,14 +554,25 @@ async def _select_or_fail(
     return new_tracks
 
 
-async def _begin_rip(session: AsyncSession, job: Job, new_tracks: list[Track]) -> None:
+async def _begin_rip(
+    session: AsyncSession,
+    orchestrator: IdentifyOrchestrator,
+    job: Job,
+    new_tracks: list[Track],
+    min_length_seconds: int | None,
+) -> None:
+    """Store the tracks the rip takes and start it: settle the identity onto them (the status is RIPPING first,
+    so settling never moves it), freeze the rip plan from the settled ticks, commit, then place them. Every
+    DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now, as Start
+    skips the unticked titles of a held disc."""
     session.add_all(new_tracks)
     await session.flush()
     record_preset(job, new_tracks, now=datetime.now(timezone.utc))
-    await resolve_job(session, job)
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
-    await session.commit()
+    await orchestrator.replace(
+        session, job, trigger="rip_start", before_commit=lambda: freeze_rip_plan(session, job, min_length_seconds)
+    )
 
 
 async def _emit_rip_started(session: AsyncSession, hub: WSHub, job: Job, preset_id: str, track_count: int) -> None:
@@ -591,27 +591,12 @@ async def _emit_rip_started(session: AsyncSession, hub: WSHub, job: Job, preset_
     await session.commit()
 
 
-async def _announce_rip(
-    session: AsyncSession,
-    hub: WSHub,
-    stage_runner: EpisodeStageRunner | None,
-    job: Job,
-    preset_id: str,
-    tracks: Sequence[Track],
-) -> None:
-    """Emit rip.started for a rip this request began and schedule the
-    episode stage when the job may hold episodes."""
-    await _emit_rip_started(session, hub, job, preset_id, len(tracks))
-    if stage_runner is not None and is_tv_candidate(job, tracks):
-        stage_runner.schedule(job.id)
-
-
 @router.post("/jobs/{job_id}/rip-start", response_model=RipStartResponse)
 async def rip_start(
     job: Job = Depends(require_drive_owner_by_job),
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-    stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
 ) -> RipStartResponse:
     with with_log_context(job_id=job.id):
         existing = await _job_tracks(session, job.id)
@@ -628,18 +613,14 @@ async def rip_start(
             await freeze_rip_plan(session, job, min_length_seconds)
             await _ensure_ripping(session, job)
             if begins_rip:
-                await _announce_rip(session, hub, stage_runner, job, preset_id, kept_tracks(existing))
+                await _emit_rip_started(session, hub, job, preset_id, len(kept_tracks(existing)))
             return await _rip_start_response(session, job, preset_id, existing, min_length_seconds, prefers_3d)
 
         _require_startable(job)
         scan = _scan_of(job)
         preset = await _load_rip_preset(session, preset_id)
         new_tracks = await _select_or_fail(session, hub, job, scan, preset)
-        await _begin_rip(session, job, new_tracks)
-        # Every DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now,
-        # as Start skips the unticked titles of a held disc.
-        await freeze_rip_plan(session, job, min_length_seconds)
-        await session.commit()
+        await _begin_rip(session, orchestrator, job, new_tracks, min_length_seconds)
 
         refreshed = await _job_tracks(session, job.id)
         kept = kept_tracks(refreshed)
@@ -649,9 +630,7 @@ async def rip_start(
             len(kept),
         )
 
-        # Without the review hold, identify creates no Track rows, so the stage
-        # it scheduled saw nothing to match. The tracks appear here.
-        await _announce_rip(session, hub, stage_runner, job, preset_id, kept)
+        await _emit_rip_started(session, hub, job, preset_id, len(kept))
 
         return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds, prefers_3d)
 
@@ -662,11 +641,12 @@ async def post_titles(
     job: Job = Depends(require_drive_owner_by_job),
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
 ) -> None:
     """MakeMKV's titles for a disc whose card was posted from the playlist structure (or why it could not read
     the disc): stored in the job's scan, mapped onto the structure's title refs, unrippable refs unticked."""
     try:
-        await apply_titles_report(session, hub, job, req)
+        await apply_titles_report(session, orchestrator, job, req)
     except NotAStructureScan as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail="job has no structure scan to attach titles to"
@@ -729,7 +709,7 @@ async def resume(
     response_model=JobView,
     dependencies=[Depends(require_service_token)],
 )
-async def get_in_flight_job(drive_id: str, session: AsyncSession = Depends(get_session)) -> Job:
+async def get_in_flight_job(drive_id: str, session: AsyncSession = Depends(get_session)) -> JobView:
     """Boot-probe lookup. Returns the single RIPPING job assigned
     to this drive, if any. 404 if the drive is unknown or no in-flight job
     exists. Multiple matches (data-model violation) log + return the first.
@@ -754,7 +734,7 @@ async def get_in_flight_job(drive_id: str, session: AsyncSession = Depends(get_s
             len(rows),
             drive_id,
         )
-    return rows[0]
+    return job_view(rows[0])
 
 
 @router.get(
@@ -762,7 +742,7 @@ async def get_in_flight_job(drive_id: str, session: AsyncSession = Depends(get_s
     response_model=JobView,
     dependencies=[Depends(require_service_token)],
 )
-async def get_current_job(drive_id: str, session: AsyncSession = Depends(get_session)) -> Job:
+async def get_current_job(drive_id: str, session: AsyncSession = Depends(get_session)) -> JobView:
     """The drive's single non-terminal job, if any (any pre-rip status OR
     ripping). Lets an idle ripper re-acquire a disc whose resolution landed after
     the in-memory wait timed out. 404 when the drive is unknown or no live job."""
@@ -784,7 +764,7 @@ async def get_current_job(drive_id: str, session: AsyncSession = Depends(get_ses
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no current job on this drive")
     if len(rows) > 1:
         logger.error("data-model violation: %d non-terminal jobs on drive_id=%s; returning first", len(rows), drive_id)
-    return rows[0]
+    return job_view(rows[0])
 
 
 @router.get(
@@ -829,7 +809,7 @@ async def get_held_job(drive_id: str, session: AsyncSession = Depends(get_sessio
     # A hold with no countdown (previously ripped, a held suggestion, a
     # blocked miss) or a guessed episode placement waits for the operator
     # however it got there.
-    view = JobView.model_validate(rows[0])
+    view = job_view(rows[0])
     paused = (
         global_paused
         or bool(rows[0].manual_pause)
@@ -848,7 +828,7 @@ async def recovery_abandon(
     job_id: str,
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-) -> Job:
+) -> JobView:
     """Service-token abandon for ripper reboot recovery (timed review gate).
 
     A held disc that was only COUNTING DOWN (not paused) when the ripper restarted
@@ -869,7 +849,7 @@ async def recovery_abandon(
             )
         await abandon_job_transition(session, hub, job, command_ripper=False)
         await session.commit()
-        return job
+        return job_view(job)
 
 
 @router.post(
@@ -881,7 +861,7 @@ async def disc_removed(
     job_id: str,
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-) -> Job:
+) -> JobView:
     """The ripper saw the disc leave the drive while it waited on this job before its rip.
 
     A job still waiting to rip is abandoned, with no `job.abandoned` command (the
@@ -893,11 +873,11 @@ async def disc_removed(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     with with_log_context(job_id=job.id):
         if not abandons_on_disc_removal(job.status):
-            return job
+            return job_view(job)
         await abandon_job_transition(session, hub, job, command_ripper=False)
         await session.commit()
         job_events.log_disc_removed(job)
-        return job
+        return job_view(job)
 
 
 def _start_track(track: Track, req: TrackUpdateRequest) -> None:
@@ -1081,7 +1061,7 @@ async def rip_complete(
             await session.commit()
             await session.refresh(job)
             job_events.log_rip_all_cancelled(job)
-            return JobView.model_validate(job)
+            return job_view(job)
 
         job.status = _finished_status(job, done=done, failed=failed, total=total)
         if job.status == JobStatus.FAILED:
@@ -1131,7 +1111,7 @@ async def rip_complete(
             # that waits for identity gets this pass from resolve instead.
             await after_rip(session, job, hub)
 
-        return JobView.model_validate(job)
+        return job_view(job)
 
 
 def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStatus:

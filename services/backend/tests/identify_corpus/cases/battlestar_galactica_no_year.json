@@ -1,0 +1,76 @@
+{
+  "name": "battlestar_galactica_no_year",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "high",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "BATTLESTAR_GALACTICA_S1_D1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 2628,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2610,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2646,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 2634,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "battlestar_galactica.json",
+  "expected": {
+    "decision": "hold",
+    "work": null,
+    "season": 1,
+    "disc": 1,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Battlestar Galactica",
+        "year": 1978,
+        "kind": "tv"
+      },
+      {
+        "title": "Battlestar Galactica",
+        "year": 2004,
+        "kind": "tv"
+      }
+    ]
+  },
+  "old": {
+    "decision": "hold",
+    "work": null,
+    "season": 1,
+    "disc": 1,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Battlestar Galactica",
+        "year": 1978,
+        "kind": "tv"
+      },
+      {
+        "title": "Battlestar Galactica",
+        "year": 2004,
+        "kind": "tv"
+      },
+      {
+        "title": "Battlestar Galactica: Blood & Chrome",
+        "year": 2012,
+        "kind": "tv"
+      }
+    ]
+  }
+}

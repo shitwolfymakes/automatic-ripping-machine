@@ -1,29 +1,24 @@
+import { keyedProviders } from '$lib/settings/provider-settings';
 import type { KeyedSources } from '$lib/stores/config';
-
-export type SearchSource = 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+import { providerById, providersWith } from '$lib/stores/metadata-providers.svelte';
 
 export interface SearchSourceOption {
-	id: SearchSource;
+	/** A provider id from the provider list. */
+	id: string;
 	label: string;
 }
 
-/** The sources each search type offers, in picker order. */
-export const SEARCH_SOURCES: Record<'movie' | 'tv', SearchSourceOption[]> = {
-	movie: [
-		{ id: 'tmdb', label: 'TMDb' },
-		{ id: 'omdb', label: 'OMDb' }
-	],
-	tv: [
-		{ id: 'tmdb', label: 'TMDb' },
-		{ id: 'omdb', label: 'OMDb' },
-		{ id: 'tvmaze', label: 'TVmaze' },
-		{ id: 'tvdb', label: 'TVDB' }
-	]
-};
+/** The sources a search type offers, in picker order: the providers that search that kind of work. */
+export function searchSources(kind: 'movie' | 'tv'): SearchSourceOption[] {
+	return providersWith('search')
+		.filter((p) => p.kinds.includes(kind))
+		.map((p) => ({ id: p.id, label: p.label }));
+}
 
-/** TVmaze needs no key; the others need a saved one. */
-export function sourceKeyed(id: SearchSource, keyed: KeyedSources): boolean {
-	return id === 'tvmaze' || keyed[id];
+/** A keyless source is always usable; the others need a saved key (one `keyed` does not know of counts as saved,
+ * like the store before it is hydrated). */
+export function sourceKeyed(id: string, keyed: KeyedSources): boolean {
+	return !providerById(id)?.requires_key || keyed[id] !== false;
 }
 
 /**
@@ -34,10 +29,10 @@ export function sourceKeyed(id: SearchSource, keyed: KeyedSources): boolean {
  */
 export function chooseSource(
 	options: SearchSourceOption[],
-	picked: SearchSource | null,
+	picked: string | null,
 	fromSettings: string | null,
 	keyed: KeyedSources
-): SearchSource | undefined {
+): string | undefined {
 	if (picked && options.some((o) => o.id === picked)) return picked;
 	const settingsSource = options.find((o) => o.id === fromSettings)?.id;
 	// The default's key was removed after it was chosen: start on the first
@@ -49,22 +44,18 @@ export function chooseSource(
 }
 
 /**
- * The movie provider the backend will actually search with, or null when
- * neither movie key is saved and it has no source to use.
+ * The provider the backend will actually search `kind` with, or null when no
+ * provider that searches it is usable.
  *
- * `search_provider_movie` only takes effect while its key is saved; without
- * one the backend falls back to the first movie source that has a key
- * (`identity.sources.registry.search_source`). Reporting the raw setting told
+ * `search_provider_<kind>` only takes effect while its key is saved; without
+ * one the backend falls back to a source that has its key
+ * (`metadata.source_selection.search_source`). Reporting the raw setting told
  * an OMDb-only install that titles come from TMDb.
  */
-export function effectiveMovieProvider(config: {
-	search_provider_movie?: string | null;
-	tmdb_api_key?: string | null;
-	omdb_api_key?: string | null;
-}): 'tmdb' | 'omdb' | null {
-	const chosen = config.search_provider_movie === 'omdb' ? 'omdb' : 'tmdb';
-	const chosenKey = chosen === 'omdb' ? config.omdb_api_key : config.tmdb_api_key;
-	if (chosenKey) return chosen;
-	if (config.tmdb_api_key) return 'tmdb';
-	return config.omdb_api_key ? 'omdb' : null;
+export function effectiveSearchProvider(config: Record<string, unknown>, kind: 'movie' | 'tv'): string | null {
+	const options = searchSources(kind).map((o) => o.id);
+	const chosen = config[`search_provider_${kind}`];
+	const order = typeof chosen === 'string' && options.includes(chosen) ? [chosen, ...options] : options;
+	const keyed = keyedProviders(config.provider_settings as object | undefined);
+	return order.find((id) => sourceKeyed(id, keyed)) ?? null;
 }

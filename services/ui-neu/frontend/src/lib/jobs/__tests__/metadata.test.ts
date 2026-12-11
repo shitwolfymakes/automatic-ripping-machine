@@ -17,18 +17,17 @@ describe('readJobMetadata', () => {
 			music: { artist: 'The Beatles', album: 'Abbey Road' }
 		};
 		expect(readJobMetadata(md, { media_type: 'tv' } as never)).toEqual({
+			external_ids: { imdb: 'tt1234567', tmdb: '603', tvdb: '81189' },
 			imdb_id: 'tt1234567',
-			tmdb_id: '603',
-			tvdb_id: '81189',
 			video_type: 'series',
 			artist: 'The Beatles',
 			album: 'Abbey Road'
 		});
 	});
 
-	it('coerces a numeric tmdb id to a string', () => {
-		expect(readJobMetadata({ identity: { provider: 'tmdb', external_ids: { tmdb: 603 } } })).toEqual({
-			tmdb_id: '603'
+	it('coerces a numeric id to a string and keeps any provider key', () => {
+		expect(readJobMetadata({ identity: { provider: 'tmdb', external_ids: { tmdb: 603, newprov: 'x' } } })).toEqual({
+			external_ids: { tmdb: '603', newprov: 'x' }
 		});
 	});
 
@@ -70,7 +69,7 @@ describe('readJobMetadata typed sections', () => {
 			{ media_type: 'movie' } as never
 		);
 		expect(out.imdb_id).toBe('tt0371746');
-		expect(out.tmdb_id).toBe('1726');
+		expect(out.external_ids?.tmdb).toBe('1726');
 		expect(out.video_type).toBe('movie');
 		expect(out.artist).toBe('The Beatles');
 		expect(out.album).toBe('Abbey Road');

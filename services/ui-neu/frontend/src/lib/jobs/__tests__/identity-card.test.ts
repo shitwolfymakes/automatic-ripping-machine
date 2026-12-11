@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { hintIgnored, withHintIgnored, enabledLabels, previewRows, isEmptyList } from '../identity-card';
+import { hintIgnored, withHintIgnored, enabledLabels, previewRows, isEmptyList, discDatabases } from '../identity-card';
+import { METADATA_PROVIDERS } from '$lib/__fixtures__/metadata-providers';
+import { setMetadataProviders } from '$lib/stores/metadata-providers.svelte';
 import { IDENTITY_METAS, IDENTITY_DEFAULTS } from '../../__fixtures__/identity-metas';
 
 const v = (over: Record<string, unknown> = {}) => ({ ...IDENTITY_DEFAULTS, ...over });
@@ -100,7 +102,7 @@ describe('previewRows with the defaults', () => {
 	it('DVD with CRC64 on names both databases', () => {
 		const rows = previewRows('dvd', v(), IDENTITY_METAS);
 		expect(rows.map((r) => r.key)).toEqual(['disc', 'movie', 'tv']);
-		expect(rows[0].sentence).toBe('Volume label, then TheDiscDB and the ARM community database');
+		expect(rows[0].sentence).toBe('Volume label, then TheDiscDB and ARM community database');
 	});
 
 	it('CD has a disc row and a single music row', () => {
@@ -116,9 +118,15 @@ describe('previewRows states', () => {
 		previewRows(kind, v(over), IDENTITY_METAS)[0].sentence;
 
 	it('both databases off leaves the volume label alone; one off drops only that one', () => {
-		expect(disc('dvd', { thediscdb_enabled: false, crc64service_enabled: false })).toBe('Volume label');
-		expect(disc('dvd', { thediscdb_enabled: false })).toBe('Volume label, then the ARM community database');
-		expect(disc('bluray', { thediscdb_enabled: false })).toBe('Disc title metadata and volume label');
+		expect(
+			disc('dvd', { 'provider_settings.thediscdb.enabled': false, 'provider_settings.arm_server.enabled': false })
+		).toBe('Volume label');
+		expect(disc('dvd', { 'provider_settings.thediscdb.enabled': false })).toBe(
+			'Volume label, then ARM community database'
+		);
+		expect(disc('bluray', { 'provider_settings.thediscdb.enabled': false })).toBe(
+			'Disc title metadata and volume label'
+		);
 	});
 
 	it('an ignored hint drops out of the Disc sentence', () => {
@@ -142,5 +150,27 @@ describe('previewRows states', () => {
 		expect(rows[1].trust).toBe('Waits for review');
 		expect(rows[2].trust).toBe(TRUSTED);
 		expect(previewRows('cd', v({ music_auto_apply: false }), IDENTITY_METAS)[1].trust).toBe('Waits for review');
+	});
+
+	it('the TV row follows the TV show switch, not the episode one', () => {
+		expect(previewRows('bluray', v({ tv_auto_apply: false }), IDENTITY_METAS)[2].trust).toBe('Waits for review');
+		expect(previewRows('bluray', v({ episode_auto_apply: false }), IDENTITY_METAS)[2].trust).toBe(TRUSTED);
+	});
+});
+
+describe('discDatabases', () => {
+	it("lists each disc database's switch with its chips, and no other field", () => {
+		expect(discDatabases(IDENTITY_METAS).map((db) => [db.key, db.name, db.chips])).toEqual([
+			['provider_settings.thediscdb.enabled', 'TheDiscDB', ['Blu-ray', 'UHD', 'DVD']],
+			['provider_settings.arm_server.enabled', 'ARM community database', ['DVD']]
+		]);
+	});
+
+	it('names a disc kind it has no chip label for as it is', () => {
+		const [thediscdb] = METADATA_PROVIDERS.filter((p) => p.id === 'thediscdb');
+		const fields = thediscdb.settings_fields.map((f) => (f.name === 'enabled' ? { ...f, disc_kinds: ['hddvd'] } : f));
+		setMetadataProviders([{ ...thediscdb, settings_fields: fields }]);
+		expect(discDatabases(IDENTITY_METAS).map((db) => db.chips)).toEqual([['hddvd']]);
+		setMetadataProviders(METADATA_PROVIDERS);
 	});
 });

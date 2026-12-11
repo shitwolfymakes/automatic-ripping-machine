@@ -13,7 +13,7 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.identity.proposals import record_preset
+from arm_backend.identify.resolve.claims import record_preset
 from arm_backend.job_events import log_whole_disc_rip
 from arm_backend.title_map_service import stored_scan
 from arm_backend.track_selection import select_tracks

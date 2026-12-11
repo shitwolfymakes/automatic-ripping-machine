@@ -1,6 +1,6 @@
 // The title search's "Edit before using": four fields filled from the chosen
 // match, and the values Use applies from them or from the match.
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import type { TitleApplyValues } from '$lib/jobs/resolve';
 import { isSeriesKind } from '$lib/match/match';
 
@@ -30,7 +30,7 @@ export class TitleEditDraft {
 	}
 
 	/** Fills the four fields from a match and clears the poster edit flag. */
-	fill = (c: MetadataCandidate): void => {
+	fill = (c: ProviderRecordView): void => {
 		this.title = c.title;
 		this.year = c.year != null ? String(c.year) : '';
 		this.type = isSeriesKind(c.kind) ? 'series' : 'movie';
@@ -39,7 +39,7 @@ export class TitleEditDraft {
 	};
 
 	/** Opens the fields (filled from the match) or closes them. */
-	toggle = (c: MetadataCandidate): void => {
+	toggle = (c: ProviderRecordView): void => {
 		if (!this.editing) this.fill(c);
 		this.editing = !this.editing;
 	};
@@ -54,7 +54,7 @@ export class TitleEditDraft {
 	 * The values Use applies: the trimmed fields while open (the poster only
 	 * when typed, a typed blank is null), else the match's own.
 	 */
-	values = (c: MetadataCandidate): TitleApplyValues =>
+	values = (c: ProviderRecordView): TitleApplyValues =>
 		this.editing
 			? {
 					title: this.title.trim(),

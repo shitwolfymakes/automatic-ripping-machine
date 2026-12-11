@@ -2,9 +2,10 @@
 import type { JobView } from '$lib/types/api.gen';
 
 export interface JobMetadata {
+	/** The job's external ids, by id key (`identity.external_ids`); absent when it has none. */
+	external_ids?: Record<string, string>;
+	/** The IMDb id: the cross-reference id every movie and TV provider knows. */
 	imdb_id?: string;
-	tmdb_id?: string;
-	tvdb_id?: string;
 	video_type?: string;
 	season?: string;
 	artist?: string;
@@ -29,15 +30,18 @@ function asRecord(v: unknown): Record<string, unknown> {
 	return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-function readExternalIds(ext: Record<string, unknown>): Pick<JobMetadata, 'imdb_id' | 'tmdb_id' | 'tvdb_id'> {
-	const out: Pick<JobMetadata, 'imdb_id' | 'tmdb_id' | 'tvdb_id'> = {};
-	const imdb = asScalarString(ext.imdb);
-	if (imdb !== undefined) out.imdb_id = imdb;
-	const tmdb = asScalarString(ext.tmdb);
-	if (tmdb !== undefined) out.tmdb_id = tmdb;
-	const tvdb = asScalarString(ext.tvdb);
-	if (tvdb !== undefined) out.tvdb_id = tvdb;
-	return out;
+// The id every movie and TV provider can look a work up by (the backend's cross-reference id).
+export const CROSS_REFERENCE_ID = 'imdb';
+
+function readExternalIds(ext: Record<string, unknown>): Pick<JobMetadata, 'external_ids' | 'imdb_id'> {
+	const ids: Record<string, string> = {};
+	for (const [key, raw] of Object.entries(ext)) {
+		const value = asScalarString(raw);
+		if (value) ids[key] = value;
+	}
+	if (Object.keys(ids).length === 0) return {};
+	const imdb = ids[CROSS_REFERENCE_ID];
+	return imdb === undefined ? { external_ids: ids } : { external_ids: ids, imdb_id: imdb };
 }
 
 function readVideoType(job: Pick<JobView, 'media_type'> | null | undefined): string | undefined {

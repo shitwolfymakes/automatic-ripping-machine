@@ -1,0 +1,61 @@
+{
+  "name": "movie_total_recall",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "TOTAL_RECALL",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 6792,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 121,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "movie_total_recall.json",
+  "expected": {
+    "decision": "hold",
+    "work": null,
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Total Recall",
+        "year": 1990,
+        "kind": "movie"
+      },
+      {
+        "title": "Total Recall",
+        "year": 2012,
+        "kind": "movie"
+      }
+    ]
+  },
+  "old": {
+    "decision": "hold",
+    "work": null,
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Total Recall",
+        "year": 1990,
+        "kind": "movie"
+      },
+      {
+        "title": "Total Recall",
+        "year": 2012,
+        "kind": "movie"
+      }
+    ]
+  }
+}

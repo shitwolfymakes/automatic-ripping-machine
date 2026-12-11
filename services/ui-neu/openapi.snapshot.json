@@ -2154,6 +2154,7 @@
           "jobs"
         ],
         "summary": "Resolve",
+        "description": "The operator names the work (the identify dialog): stored as their claims and settled.",
         "operationId": "resolve_api_jobs__job_id__resolve_post",
         "security": [
           {
@@ -2212,7 +2213,7 @@
           "jobs"
         ],
         "summary": "Accept Identity Suggestion",
-        "description": "Confirm the match identify did not apply: the confident one a switched-off auto-apply held, or one row of a\nshortlist of close ones (`alternative`, an index into the suggestion's `alternatives`; the operator's pick\nis a confirmation, applied exactly like a held hit).\n\nApplies the hit, then hands the job to the resolve path (provenance, fan-out, `identify.resolved`, the\nepisode stage). The status is settled first: a held disc is released to\nrip when the review gate is off, or gets the gate's countdown when it is\non; a pause keeps it held with no countdown until un-pause stamps one;\na ripped placeholder follows resolve's promote rule. A job also held as\npreviously ripped keeps that hold untouched (status, no countdown).",
+        "description": "Confirm a match identify held for the operator: the held one (auto-apply off), one row of a close shortlist\n(`alternative`, required), or one release of an ambiguous CD layout (`alternative`, the held one by default).\nThe candidate's full record is asked of its provider once (the report's stored fields stand in when the provider\nhas none) and applied as the operator's choice. The job's status follows from that: released, counting down,\nstill held as previously ripped, or a finished placeholder made ripped. Then the resolve pass runs (fan-out,\n`identify.resolved`, placement).",
         "operationId": "accept_identity_suggestion_api_jobs__job_id__identity_accept_post",
         "security": [
           {
@@ -2437,12 +2438,72 @@
         }
       }
     },
+    "/api/jobs/{job_id}/identity/reidentify": {
+      "post": {
+        "tags": [
+          "identity"
+        ],
+        "summary": "Reidentify",
+        "description": "Identify the job again from its stored scan. The operator's own claims and hand-placed tracks stay unless\n`discard_manual`. 409 while the job rips; 422 when it has no stored scan.",
+        "operationId": "reidentify_api_jobs__job_id__identity_reidentify_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReidentifyRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/IdentityView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/identity/match": {
       "post": {
         "tags": [
           "identity"
         ],
         "summary": "Match Identity",
+        "description": "Match the job's titles to episodes by runtime, with the operator's provider, season, disc and tolerance.\n`apply=False` previews; `apply=True` stores the results as that provider's placement, the season and disc as\nthe operator's claims and the named provider as the pinned one, then settles the job. Works on any job.",
         "operationId": "match_identity_api_jobs__job_id__identity_match_post",
         "security": [
           {
@@ -2499,7 +2560,7 @@
           "identity"
         ],
         "summary": "Clear Episode Match",
-        "description": "Clear episodes: forget every episode source's result and the operator's\nsource choice, then re-resolve so the placements come off the tracks.\nHand-placed tracks keep their manual claims; show ids stay for the next\nFix match. An in-flight background run is invalidated first so its\noutcome cannot land after the clear, with no rerun after it (that would\nput the placements straight back), and the startup sweep leaves a\ncleared job alone. Emits `job.identity_updated` and a `track.updated`\nper track the resolver changed.",
+        "description": "Clear episodes: forget every episode-matcher result and the operator's source choice, then settle so the\nplacements come off the tracks. The disc map's placements, hand-placed tracks and show ids stay. An in-flight\nbackground run is invalidated first so its outcome cannot land after the clear, with no rerun after it (that\nwould put the placements straight back), and the startup sweep leaves a cleared job alone.",
         "operationId": "clear_episode_match_api_jobs__job_id__identity_match_delete",
         "security": [
           {
@@ -2548,6 +2609,7 @@
           "identity"
         ],
         "summary": "Clear Identity Pin",
+        "description": "Forget the operator's pinned episode source and settle the job on the remaining order.",
         "operationId": "clear_identity_pin_api_jobs__job_id__identity_pin_delete",
         "security": [
           {
@@ -2619,11 +2681,6 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "tmdb",
-                "tvmaze",
-                "tvdb"
-              ],
               "type": "string",
               "title": "Source"
             }
@@ -2692,11 +2749,6 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "tmdb",
-                "tvmaze",
-                "tvdb"
-              ],
               "type": "string",
               "title": "Source"
             }
@@ -5622,12 +5674,6 @@
             "in": "path",
             "required": true,
             "schema": {
-              "enum": [
-                "tmdb",
-                "omdb",
-                "tvdb",
-                "makemkv"
-              ],
               "type": "string",
               "title": "Name"
             }
@@ -5694,6 +5740,38 @@
         ]
       }
     },
+    "/api/metadata/providers": {
+      "get": {
+        "tags": [
+          "metadata"
+        ],
+        "summary": "List Providers",
+        "description": "Every metadata provider, in registration order: its name, the id keys and kinds of work it has, what it does,\nthe API key it needs, how its ids and pages look, and its settings' fields.",
+        "operationId": "list_providers_api_metadata_providers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ProviderView"
+                  },
+                  "type": "array",
+                  "title": "Response List Providers Api Metadata Providers Get"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "UserJWT": []
+          },
+          {}
+        ]
+      }
+    },
     "/api/metadata/search": {
       "get": {
         "tags": [
@@ -5738,12 +5816,6 @@
             "schema": {
               "anyOf": [
                 {
-                  "enum": [
-                    "tmdb",
-                    "omdb",
-                    "tvmaze",
-                    "tvdb"
-                  ],
                   "type": "string"
                 },
                 {
@@ -5810,12 +5882,6 @@
             "in": "query",
             "required": true,
             "schema": {
-              "enum": [
-                "tmdb",
-                "omdb",
-                "tvmaze",
-                "tvdb"
-              ],
               "type": "string",
               "title": "Provider"
             }
@@ -5874,6 +5940,7 @@
           "metadata"
         ],
         "summary": "Lookup Metadata",
+        "description": "The work an IMDb id names, from the first listed movie source that knows it.",
         "operationId": "lookup_metadata_api_metadata_lookup_get",
         "security": [
           {
@@ -5885,35 +5952,12 @@
           {
             "name": "imdb_id",
             "in": "query",
-            "required": false,
+            "required": true,
             "schema": {
-              "anyOf": [
-                {
-                  "type": "string",
-                  "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161",
-                  "pattern": "^tt\\d{7,}$"
-                },
-                {
-                  "type": "null"
-                }
-              ],
+              "type": "string",
+              "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161",
+              "pattern": "^tt\\d{7,}$",
               "title": "Imdb Id"
-            }
-          },
-          {
-            "name": "crc64",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Crc64"
             }
           }
         ],
@@ -8706,7 +8750,7 @@
         "additionalProperties": false,
         "type": "object",
         "title": "AcceptIdentityRequest",
-        "description": "POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the\nsuggestion's `alternatives`); a shortlist needs it, a single held match takes none."
+        "description": "POST /api/jobs/{id}/identity/accept body. `alternative` is the candidate to apply (an index into the identify\nreport's `candidates`): a close shortlist needs one of its rows, an ambiguous CD layout takes any release it\noffers (the held one when left out), a single held match takes none."
       },
       "AfterRipView": {
         "properties": {
@@ -8839,6 +8883,31 @@
         },
         "type": "object",
         "title": "AppriseChannelConfig"
+      },
+      "ArmServerSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "ARM community database (CRC64)",
+            "description": "Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed."
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "ArmServerSettings"
+      },
+      "ArmServerSettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "ARM community database (CRC64)",
+            "description": "Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed."
+          }
+        },
+        "type": "object",
+        "title": "ArmServerSettingsUpdate"
       },
       "AutomaticDecisionView": {
         "properties": {
@@ -9791,39 +9860,6 @@
       },
       "ConfigUpdateRequest": {
         "properties": {
-          "tmdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb Api Key"
-          },
-          "omdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Omdb Api Key"
-          },
-          "tvdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvdb Api Key"
-          },
           "makemkv_key": {
             "anyOf": [
               {
@@ -9835,16 +9871,15 @@
             ],
             "title": "Makemkv Key"
           },
-          "musicbrainz_user_agent": {
+          "provider_settings": {
             "anyOf": [
               {
-                "type": "string"
+                "$ref": "#/components/schemas/ProviderSettingsUpdate"
               },
               {
                 "type": "null"
               }
-            ],
-            "title": "Musicbrainz User Agent"
+            ]
           },
           "auto_transcode_on_idle": {
             "anyOf": [
@@ -10021,28 +10056,6 @@
             ],
             "title": "Makemkv Sdf Enabled"
           },
-          "thediscdb_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thediscdb Enabled"
-          },
-          "thediscdb_refresh_days": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Thediscdb Refresh Days"
-          },
           "episode_sources": {
             "anyOf": [
               {
@@ -10093,7 +10106,7 @@
             ],
             "title": "Episode Auto Apply"
           },
-          "episode_auto_pick_best": {
+          "tv_auto_apply": {
             "anyOf": [
               {
                 "type": "boolean"
@@ -10102,7 +10115,18 @@
                 "type": "null"
               }
             ],
-            "title": "Episode Auto Pick Best"
+            "title": "Tv Auto Apply"
+          },
+          "tv_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tv Auto Pick Best"
           },
           "ripping_paused": {
             "anyOf": [
@@ -10304,17 +10328,6 @@
               }
             ],
             "title": "Music Auto Apply"
-          },
-          "crc64service_enabled": {
-            "anyOf": [
-              {
-                "type": "boolean"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Crc64Service Enabled"
           }
         },
         "type": "object",
@@ -10322,39 +10335,6 @@
       },
       "ConfigView": {
         "properties": {
-          "tmdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb Api Key"
-          },
-          "omdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Omdb Api Key"
-          },
-          "tvdb_api_key": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvdb Api Key"
-          },
           "makemkv_key": {
             "anyOf": [
               {
@@ -10366,16 +10346,8 @@
             ],
             "title": "Makemkv Key"
           },
-          "musicbrainz_user_agent": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Musicbrainz User Agent"
+          "provider_settings": {
+            "$ref": "#/components/schemas/ProviderSettings"
           },
           "auto_transcode_on_idle": {
             "type": "boolean",
@@ -10456,14 +10428,6 @@
             "type": "boolean",
             "title": "Makemkv Sdf Enabled"
           },
-          "thediscdb_enabled": {
-            "type": "boolean",
-            "title": "Thediscdb Enabled"
-          },
-          "thediscdb_refresh_days": {
-            "type": "integer",
-            "title": "Thediscdb Refresh Days"
-          },
           "episode_sources": {
             "items": {
               "type": "string"
@@ -10486,9 +10450,13 @@
             "type": "boolean",
             "title": "Episode Auto Apply"
           },
-          "episode_auto_pick_best": {
+          "tv_auto_apply": {
             "type": "boolean",
-            "title": "Episode Auto Pick Best"
+            "title": "Tv Auto Apply"
+          },
+          "tv_auto_pick_best": {
+            "type": "boolean",
+            "title": "Tv Auto Pick Best"
           },
           "ripping_paused": {
             "type": "boolean",
@@ -10572,10 +10540,6 @@
             "type": "boolean",
             "title": "Music Auto Apply"
           },
-          "crc64service_enabled": {
-            "type": "boolean",
-            "title": "Crc64Service Enabled"
-          },
           "makemkv_key_valid": {
             "anyOf": [
               {
@@ -10647,11 +10611,8 @@
         },
         "type": "object",
         "required": [
-          "tmdb_api_key",
-          "omdb_api_key",
-          "tvdb_api_key",
           "makemkv_key",
-          "musicbrainz_user_agent",
+          "provider_settings",
           "auto_transcode_on_idle",
           "auto_rip_on_insert",
           "block_on_miss",
@@ -10672,13 +10633,12 @@
           "transcode_enabled",
           "transcode_capable",
           "makemkv_sdf_enabled",
-          "thediscdb_enabled",
-          "thediscdb_refresh_days",
           "episode_sources",
           "disc_hint_sources",
           "episode_match_tolerance_seconds",
           "episode_auto_apply",
-          "episode_auto_pick_best",
+          "tv_auto_apply",
+          "tv_auto_pick_best",
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
@@ -10698,12 +10658,10 @@
           "movie_auto_apply",
           "movie_auto_pick_best",
           "music_auto_apply",
-          "crc64service_enabled",
           "updated_by_user_id",
           "updated_at"
         ],
-        "title": "ConfigView",
-        "description": "`Config` row projected for the UI. `session_signing_key` is intentionally absent."
+        "title": "ConfigView"
       },
       "ContainerEnvView": {
         "properties": {
@@ -12531,193 +12489,29 @@
         "title": "EventTypeInfo"
       },
       "ExternalIds": {
-        "properties": {
-          "imdb": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Imdb"
-          },
-          "tmdb": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb"
-          },
-          "tvdb": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvdb"
-          },
-          "tvmaze": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvmaze"
-          },
-          "anidb": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Anidb"
-          },
-          "musicbrainz_release": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Musicbrainz Release"
-          },
-          "tmdb_kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "movie",
-                  "tv"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb Kind"
-          }
+        "additionalProperties": {
+          "type": "string"
         },
-        "additionalProperties": true,
-        "type": "object",
-        "title": "ExternalIds"
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "type": "object"
       },
       "ExternalIdsInput": {
-        "properties": {
-          "imdb": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^tt\\d{7,}$",
-                "description": "IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Imdb"
-          },
-          "tmdb": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9]\\d{0,9}$",
-                "description": "Provider id: a positive whole number, e.g. 1399"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb"
-          },
-          "tvdb": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9]\\d{0,9}$",
-                "description": "Provider id: a positive whole number, e.g. 1399"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvdb"
-          },
-          "tvmaze": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9]\\d{0,9}$",
-                "description": "Provider id: a positive whole number, e.g. 1399"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tvmaze"
-          },
-          "anidb": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[1-9]\\d{0,9}$",
-                "description": "Provider id: a positive whole number, e.g. 1399"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Anidb"
-          },
-          "musicbrainz_release": {
-            "anyOf": [
-              {
-                "type": "string",
-                "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$",
-                "description": "MusicBrainz release id: a MusicBrainz UUID, e.g. 9e6d5b4f-0b1c-4c2a-9a63-2d8e1f0c7b11"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Musicbrainz Release"
-          },
-          "tmdb_kind": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "movie",
-                  "tv"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Tmdb Kind"
-          }
+        "additionalProperties": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
-        "additionalProperties": true,
-        "type": "object",
-        "title": "ExternalIdsInput",
-        "description": "`ExternalIds` as a request sends them: each id must have its\nprovider's format (see `external_id_formats`), so a malformed one is a\n422 naming the field instead of a failed provider lookup."
+        "propertyNames": {
+          "pattern": "^[a-z][a-z0-9_]*$"
+        },
+        "type": "object"
       },
       "ExtrasPresetSet": {
         "properties": {
@@ -12788,6 +12582,27 @@
           "last_error"
         ],
         "title": "FailTaskRequest"
+      },
+      "FieldProvenance": {
+        "properties": {
+          "value": {
+            "title": "Value"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          }
+        },
+        "type": "object",
+        "title": "FieldProvenance",
+        "description": "One job identity field's current value and the source id that set it (None when nothing did)."
       },
       "FileEntry": {
         "properties": {
@@ -13427,94 +13242,20 @@
         "title": "HeldJobView",
         "description": "Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).\n\n`paused` is true when the held disc should survive a ripper reboot as a hold\n(global `ripping_paused`, or the per-job `manual_pause` set by review-pause).\nThe ripper uses it to choose re-park (paused) vs. abandon-and-self-heal\n(counting down) on restart."
       },
-      "IdentifyAttempt": {
-        "properties": {
-          "source": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source"
-          },
-          "step": {
-            "$ref": "#/components/schemas/IdentifyAttemptStep"
-          },
-          "kind": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MediaType"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "outcome": {
-            "$ref": "#/components/schemas/IdentifyAttemptOutcome"
-          },
-          "detail": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Detail"
-          },
-          "reason": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Reason"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "source",
-          "step",
-          "kind",
-          "outcome"
-        ],
-        "title": "IdentifyAttempt",
-        "description": "One source tried (or skipped) while identifying a disc, and how that\nlookup ended. `source` is the provider id (None for a whole-lookup\ntimeout); `step` is the lookup it belongs to; `detail` is what was searched\n(or a note); `reason` says why a call timed out or errored."
-      },
-      "IdentifyAttemptOutcome": {
+      "HoldReason": {
         "type": "string",
         "enum": [
-          "hit",
-          "miss",
-          "timeout",
-          "error",
-          "not_configured",
-          "no_sources"
+          "auto_apply_off",
+          "close",
+          "ambiguous_toc",
+          "previously_ripped",
+          "placement_conflict",
+          "episode_hold"
         ],
-        "title": "IdentifyAttemptOutcome",
-        "description": "How one identify attempt ended."
+        "title": "HoldReason",
+        "description": "Why an identified job is held for the operator (or, for `close`, routed as a miss)."
       },
-      "IdentifyAttemptStep": {
-        "type": "string",
-        "enum": [
-          "fingerprint",
-          "disc_id",
-          "title",
-          "imdb"
-        ],
-        "title": "IdentifyAttemptStep",
-        "description": "The lookup an identify attempt belongs to."
-      },
-      "IdentifyMatch": {
+      "IdentifyReport": {
         "properties": {
           "version": {
             "type": "integer",
@@ -13525,62 +13266,116 @@
           "decision": {
             "type": "string",
             "enum": [
+              "exact",
               "accept",
               "shortlist",
-              "no_match",
-              "exact"
+              "no_match"
             ],
             "title": "Decision"
           },
-          "exact": {
+          "strategy": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "thediscdb",
-                  "fingerprint"
-                ]
+                "type": "string"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Exact"
+            "title": "Strategy"
           },
-          "text_disagrees": {
-            "type": "boolean",
-            "title": "Text Disagrees",
-            "default": false
-          },
-          "pickable": {
-            "type": "boolean",
-            "title": "Pickable",
-            "default": false
-          },
-          "evidence": {
-            "$ref": "#/components/schemas/MatchEvidence"
-          },
-          "queries": {
-            "items": {
-              "$ref": "#/components/schemas/MatchQuery"
-            },
-            "type": "array",
-            "title": "Queries"
-          },
-          "calls": {
-            "$ref": "#/components/schemas/MatchCalls"
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile"
           },
           "candidates": {
             "items": {
-              "$ref": "#/components/schemas/MatchCandidate"
+              "$ref": "#/components/schemas/ReportCandidate"
             },
             "type": "array",
+            "maxItems": 5,
             "title": "Candidates"
           },
           "shortlist": {
             "type": "integer",
             "title": "Shortlist",
             "default": 0
+          },
+          "runner_up": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thresholds": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Thresholds"
+          },
+          "queries": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Queries"
+          },
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/ReportCall"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Attempts"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportCandidate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hold_reasons": {
+            "items": {
+              "$ref": "#/components/schemas/HoldReason"
+            },
+            "type": "array",
+            "title": "Hold Reasons"
+          },
+          "outcome": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkDisposition"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "auto_pickable": {
+            "type": "boolean",
+            "title": "Auto Pickable",
+            "default": false
+          },
+          "auto_picked": {
+            "type": "boolean",
+            "title": "Auto Picked",
+            "default": false
           },
           "picked": {
             "anyOf": [
@@ -13593,12 +13388,12 @@
             ],
             "title": "Picked"
           },
-          "auto_picked": {
+          "text_disagrees": {
             "type": "boolean",
-            "title": "Auto Picked",
+            "title": "Text Disagrees",
             "default": false
           },
-          "runner_up": {
+          "disc_runtime_minutes": {
             "anyOf": [
               {
                 "type": "number"
@@ -13607,21 +13402,35 @@
                 "type": "null"
               }
             ],
-            "title": "Runner Up"
+            "title": "Disc Runtime Minutes"
           },
-          "thresholds": {
-            "$ref": "#/components/schemas/MatchThresholds"
+          "toc_candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ReportTocCandidate"
+            },
+            "type": "array",
+            "title": "Toc Candidates"
+          },
+          "placements": {
+            "items": {
+              "$ref": "#/components/schemas/ReportPlacement"
+            },
+            "type": "array",
+            "title": "Placements"
+          },
+          "identified_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Identified At"
           }
         },
-        "additionalProperties": true,
         "type": "object",
         "required": [
           "decision",
-          "evidence",
-          "thresholds"
+          "identified_at"
         ],
-        "title": "IdentifyMatch",
-        "description": "Why the weighted search decided what it did. `candidates` holds at most five, best first; for a\nshortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never\nre-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low."
+        "title": "IdentifyReport",
+        "description": "Why the disc was identified as it was. `candidates` are best first (at most 5) and `attempts` at most 20."
       },
       "IdentifyRequest": {
         "properties": {
@@ -13781,141 +13590,32 @@
         "title": "IdentityFacts",
         "description": "What a person uses to tell titles apart: run, plot, rating, people.\nEach provider client fills it from its own payload (shared parsers live in\n`arm_backend.metadata.facts`); shown in the match picker and snapshotted on\nthe job when a match is used."
       },
-      "IdentitySuggestion": {
+      "IdentityView": {
         "properties": {
-          "reason": {
-            "type": "string",
-            "enum": [
-              "auto_apply_off",
-              "close",
-              "ambiguous_toc"
-            ],
-            "title": "Reason",
-            "default": "auto_apply_off"
-          },
-          "score": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Score"
-          },
-          "alternatives": {
-            "items": {
-              "$ref": "#/components/schemas/SuggestionCandidate"
+          "fields": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FieldProvenance"
             },
-            "type": "array",
-            "title": "Alternatives"
+            "type": "object",
+            "title": "Fields"
           },
-          "provider": {
-            "type": "string",
-            "title": "Provider"
-          },
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
+          "report": {
             "anyOf": [
               {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "movie",
-              "tv",
-              "music"
-            ],
-            "title": "Kind"
-          },
-          "poster_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Poster Url"
-          },
-          "external_ids": {
-            "$ref": "#/components/schemas/ExternalIds"
-          },
-          "overview": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Overview"
-          },
-          "music": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/MusicMeta"
+                "$ref": "#/components/schemas/IdentifyReport"
               },
               {
                 "type": "null"
               }
             ]
           },
-          "disc_number": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Disc Number"
-          },
-          "payload": {
-            "additionalProperties": true,
-            "type": "object",
-            "title": "Payload"
-          },
-          "toc_candidates": {
+          "placements": {
             "items": {
-              "$ref": "#/components/schemas/TocCandidate"
+              "$ref": "#/components/schemas/ReportPlacement"
             },
             "type": "array",
-            "title": "Toc Candidates"
+            "title": "Placements"
           },
-          "suggested_at": {
-            "type": "string",
-            "format": "date-time",
-            "title": "Suggested At"
-          }
-        },
-        "additionalProperties": true,
-        "type": "object",
-        "required": [
-          "provider",
-          "title",
-          "kind",
-          "suggested_at"
-        ],
-        "title": "IdentitySuggestion",
-        "description": "A match identify did not apply: a confident one the media type's \"Apply confident matches\" switch held\n(`auto_apply_off`, `ambiguous_toc`), or a shortlist of close ones (`close`; `alternatives` are its rows, best\nfirst, and the top-level fields repeat the first). The job keeps its miss title and the `unidentified` flag and\nwaits until the operator accepts it (POST /api/jobs/{id}/identity/accept, with `alternative` for a shortlist) or\nidentifies the disc another way (any resolve clears this section). A held job waits in AWAITING_REVIEW with no\ncountdown; a shortlist with `block_on_miss` off lets the disc rip unidentified and keeps the section."
-      },
-      "IdentityView": {
-        "properties": {
           "sources": {
             "additionalProperties": {
               "$ref": "#/components/schemas/SourceSummary"
@@ -13936,11 +13636,18 @@
             },
             "type": "array",
             "title": "Tracks"
+          },
+          "conflicts": {
+            "items": {
+              "$ref": "#/components/schemas/PlacementConflictView"
+            },
+            "type": "array",
+            "title": "Conflicts"
           }
         },
         "type": "object",
         "title": "IdentityView",
-        "description": "`GET /api/jobs/{id}/identity` response."
+        "description": "`GET /api/jobs/{id}/identity` response: the job's identity fields with their provenance, the identify\nreport and its placement summaries, every source's claims, each track's identity and the placement\nconflicts the resolver found."
       },
       "ImportParseResponse": {
         "properties": {
@@ -14768,6 +14475,62 @@
               }
             ],
             "title": "Year"
+          },
+          "end_year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "End Year"
+          },
+          "media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_ids": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalIds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cleared_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared Ids"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
           }
         },
         "additionalProperties": false,
@@ -15078,30 +14841,6 @@
               }
             ]
           },
-          "identity_suggestion": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IdentitySuggestion"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "identify_attempts": {
-            "anyOf": [
-              {
-                "items": {
-                  "$ref": "#/components/schemas/IdentifyAttempt"
-                },
-                "type": "array"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Identify Attempts"
-          },
           "default_album_indexes": {
             "additionalProperties": {
               "type": "integer"
@@ -15109,15 +14848,26 @@
             "type": "object",
             "title": "Default Album Indexes"
           },
-          "identify_match": {
+          "identify_report": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/IdentifyMatch"
+                "$ref": "#/components/schemas/IdentifyReport"
               },
               {
                 "type": "null"
               }
             ]
+          },
+          "identify_source_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Identify Source Name"
           },
           "provider_raw": {
             "additionalProperties": {
@@ -15392,6 +15142,11 @@
             "title": "Parked Applications",
             "default": []
           },
+          "has_series": {
+            "type": "boolean",
+            "title": "Has Series",
+            "default": false
+          },
           "disc_number": {
             "anyOf": [
               {
@@ -15535,12 +15290,6 @@
             "description": "The stored scan looks like a TV disc (several same-length episode\ntitles, no feature): the title search defaults to TV.",
             "readOnly": true
           },
-          "has_series": {
-            "type": "boolean",
-            "title": "Has Series",
-            "description": "A TV show is known: a TMDb id of kind tv, a TVDB or TVmaze id, or a\nshow id some episode source resolved. False means the\nMatch Episodes tab asks for the series first.",
-            "readOnly": true
-          },
           "episodes_unsure": {
             "type": "boolean",
             "title": "Episodes Unsure",
@@ -15560,7 +15309,6 @@
           "resumed_from_crash",
           "actions",
           "looks_episodic",
-          "has_series",
           "episodes_unsure"
         ],
         "title": "JobView"
@@ -15845,112 +15593,6 @@
         ],
         "title": "ManualTriggerResponse"
       },
-      "MatchCalls": {
-        "properties": {
-          "list": {
-            "type": "integer",
-            "title": "List",
-            "default": 0
-          },
-          "detail": {
-            "type": "integer",
-            "title": "Detail",
-            "default": 0
-          },
-          "cached": {
-            "type": "integer",
-            "title": "Cached",
-            "default": 0
-          }
-        },
-        "type": "object",
-        "title": "MatchCalls"
-      },
-      "MatchCandidate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "movie",
-              "tv"
-            ],
-            "title": "Kind"
-          },
-          "runtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Providers"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "ids": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Ids"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          },
-          "parts": {
-            "$ref": "#/components/schemas/MatchParts"
-          },
-          "flags": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Flags"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "kind",
-          "score",
-          "parts"
-        ],
-        "title": "MatchCandidate"
-      },
       "MatchEntryView": {
         "properties": {
           "source_ref": {
@@ -16019,70 +15661,6 @@
         ],
         "title": "MatchEntryView",
         "description": "One title's episode match within a `MatchOutcomeView`."
-      },
-      "MatchEvidence": {
-        "properties": {
-          "titles": {
-            "items": {
-              "$ref": "#/components/schemas/MatchTitle"
-            },
-            "type": "array",
-            "title": "Titles"
-          },
-          "years": {
-            "items": {
-              "$ref": "#/components/schemas/MatchYear"
-            },
-            "type": "array",
-            "title": "Years"
-          },
-          "numbers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Numbers"
-          },
-          "runtime_min": {
-            "items": {
-              "type": "number"
-            },
-            "type": "array",
-            "title": "Runtime Min"
-          },
-          "runtime_source": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "structure",
-                  "titles",
-                  "episodes"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime Source"
-          },
-          "p_tv": {
-            "type": "number",
-            "title": "P Tv"
-          },
-          "kind_reasons": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Kind Reasons"
-          }
-        },
-        "type": "object",
-        "required": [
-          "p_tv"
-        ],
-        "title": "MatchEvidence"
       },
       "MatchOutcomeView": {
         "properties": {
@@ -16162,40 +15740,6 @@
         "title": "MatchOutcomeView",
         "description": "One provider's outcome from a `/identity/match` call."
       },
-      "MatchParts": {
-        "properties": {
-          "title": {
-            "type": "number",
-            "title": "Title"
-          },
-          "year": {
-            "type": "number",
-            "title": "Year"
-          },
-          "runtime": {
-            "type": "number",
-            "title": "Runtime"
-          },
-          "kind": {
-            "type": "number",
-            "title": "Kind"
-          },
-          "agreement": {
-            "type": "number",
-            "title": "Agreement"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "year",
-          "runtime",
-          "kind",
-          "agreement"
-        ],
-        "title": "MatchParts",
-        "description": "The weighted parts of a candidate's score; they add up to `score`."
-      },
       "MatchPreview": {
         "properties": {
           "outcomes": {
@@ -16210,42 +15754,12 @@
         "title": "MatchPreview",
         "description": "`POST /api/jobs/{id}/identity/match` response, for both\n`apply=False` (a preview, nothing written) and `apply=True` (reflects the\nstored outcomes)."
       },
-      "MatchQuery": {
-        "properties": {
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "kinds": {
-            "items": {
-              "type": "string",
-              "enum": [
-                "movie",
-                "tv"
-              ]
-            },
-            "type": "array",
-            "title": "Kinds"
-          }
-        },
-        "type": "object",
-        "required": [
-          "text",
-          "kinds"
-        ],
-        "title": "MatchQuery"
-      },
       "MatchRequest": {
         "properties": {
           "source": {
             "anyOf": [
               {
-                "type": "string",
-                "enum": [
-                  "tmdb",
-                  "tvmaze",
-                  "tvdb"
-                ]
+                "type": "string"
               },
               {
                 "type": "null"
@@ -16306,91 +15820,6 @@
         "title": "MatchRequest",
         "description": "`POST /api/jobs/{id}/identity/match` body."
       },
-      "MatchThresholds": {
-        "properties": {
-          "accept": {
-            "type": "number",
-            "title": "Accept"
-          },
-          "margin": {
-            "type": "number",
-            "title": "Margin"
-          },
-          "floor": {
-            "type": "number",
-            "title": "Floor"
-          },
-          "title_min": {
-            "type": "number",
-            "title": "Title Min"
-          }
-        },
-        "type": "object",
-        "required": [
-          "accept",
-          "margin",
-          "floor",
-          "title_min"
-        ],
-        "title": "MatchThresholds"
-      },
-      "MatchTitle": {
-        "properties": {
-          "source": {
-            "type": "string",
-            "title": "Source"
-          },
-          "text": {
-            "type": "string",
-            "title": "Text"
-          },
-          "core": {
-            "type": "string",
-            "title": "Core"
-          },
-          "optional": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Optional"
-          }
-        },
-        "type": "object",
-        "required": [
-          "source",
-          "text",
-          "core"
-        ],
-        "title": "MatchTitle",
-        "description": "One disc text the search read: where it came from, as written, and the title left once noise was stripped."
-      },
-      "MatchYear": {
-        "properties": {
-          "year": {
-            "type": "integer",
-            "title": "Year"
-          },
-          "sources": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Sources"
-          },
-          "reliability": {
-            "type": "number",
-            "title": "Reliability"
-          }
-        },
-        "type": "object",
-        "required": [
-          "year",
-          "sources",
-          "reliability"
-        ],
-        "title": "MatchYear"
-      },
       "MediaType": {
         "type": "string",
         "enum": [
@@ -16429,143 +15858,6 @@
           "percent"
         ],
         "title": "MemoryInfo"
-      },
-      "MetadataCandidate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "title": "Kind"
-          },
-          "poster_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Poster Url"
-          },
-          "provider_id": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider Id"
-          },
-          "release_type": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Release Type"
-          },
-          "format": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Format"
-          },
-          "country": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Country"
-          },
-          "status": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Status"
-          },
-          "track_count": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Track Count"
-          },
-          "external_ids": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ExternalIds"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "facts": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/IdentityFacts"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "kind"
-        ],
-        "title": "MetadataCandidate"
       },
       "MetadataReleaseDetail": {
         "properties": {
@@ -16766,7 +16058,7 @@
         "properties": {
           "candidates": {
             "items": {
-              "$ref": "#/components/schemas/MetadataCandidate"
+              "$ref": "#/components/schemas/ProviderRecordView"
             },
             "type": "array",
             "title": "Candidates"
@@ -16947,6 +16239,120 @@
         "additionalProperties": true,
         "type": "object",
         "title": "MusicMeta"
+      },
+      "MusicRecordExtension": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "music",
+            "title": "Kind"
+          },
+          "release": {
+            "$ref": "#/components/schemas/MusicRelease"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "release"
+        ],
+        "title": "MusicRecordExtension",
+        "description": "What a music search result shows of its release: the release facts only."
+      },
+      "MusicRelease": {
+        "properties": {
+          "release_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Release Type"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Country"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          },
+          "track_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Track Count"
+          },
+          "disc_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disc Count"
+          },
+          "catalog_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Catalog Number"
+          },
+          "barcode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Barcode"
+          }
+        },
+        "type": "object",
+        "title": "MusicRelease",
+        "description": "The release facts a music candidate shows, each None when the provider did not send a value of the right\ntype."
       },
       "MusicTagField": {
         "type": "string",
@@ -17941,6 +17347,45 @@
         ],
         "title": "NotificationTestResult"
       },
+      "OmdbSettings": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "OMDb API key",
+            "description": "Open Movie Database API key (1000 req/day free tier)."
+          }
+        },
+        "type": "object",
+        "required": [
+          "api_key"
+        ],
+        "title": "OmdbSettings"
+      },
+      "OmdbSettingsUpdate": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "OMDb API key",
+            "description": "Open Movie Database API key (1000 req/day free tier)."
+          }
+        },
+        "type": "object",
+        "title": "OmdbSettingsUpdate"
+      },
       "OutputMode": {
         "type": "string",
         "enum": [
@@ -18099,6 +17544,30 @@
         ],
         "title": "PathStatus"
       },
+      "PlacementConflictView": {
+        "properties": {
+          "track_ref": {
+            "type": "string",
+            "title": "Track Ref"
+          },
+          "scan_source": {
+            "type": "string",
+            "title": "Scan Source"
+          },
+          "post_rip_source": {
+            "type": "string",
+            "title": "Post Rip Source"
+          }
+        },
+        "type": "object",
+        "required": [
+          "track_ref",
+          "scan_source",
+          "post_rip_source"
+        ],
+        "title": "PlacementConflictView",
+        "description": "A track the disc-scan and after-rip placements place differently; the disc-scan answer stays on it."
+      },
       "PreviousRipView": {
         "properties": {
           "job_id": {
@@ -18190,6 +17659,403 @@
         ],
         "title": "PreviouslyRippedAction",
         "description": "What identify does with a disc whose fingerprint matches an earlier rip\n(a job in POST_RIP_JOB_STATUSES, on any drive)."
+      },
+      "ProviderRecordView": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "provider_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Id"
+          },
+          "external_ids": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExternalIds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "overview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overview"
+          },
+          "extension": {
+            "anyOf": [
+              {
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/VideoRecordExtension"
+                  },
+                  {
+                    "$ref": "#/components/schemas/MusicRecordExtension"
+                  }
+                ],
+                "discriminator": {
+                  "propertyName": "kind",
+                  "mapping": {
+                    "music": "#/components/schemas/MusicRecordExtension",
+                    "video": "#/components/schemas/VideoRecordExtension"
+                  }
+                }
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Extension"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "kind"
+        ],
+        "title": "ProviderRecordView"
+      },
+      "ProviderSettingField": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "secret",
+              "string",
+              "bool",
+              "int",
+              "url",
+              "datetime"
+            ],
+            "title": "Type"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "read_only": {
+            "type": "boolean",
+            "title": "Read Only"
+          },
+          "help": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help"
+          },
+          "signup_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signup Url"
+          },
+          "doc_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Doc Url"
+          },
+          "disc_kinds": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disc Kinds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "label",
+          "read_only",
+          "help",
+          "signup_url",
+          "doc_url",
+          "disc_kinds"
+        ],
+        "title": "ProviderSettingField",
+        "description": "One field of a provider's settings (`ConfigView.provider_settings[<provider id>][<name>]`)."
+      },
+      "ProviderSettings": {
+        "properties": {
+          "tmdb": {
+            "$ref": "#/components/schemas/TmdbSettings"
+          },
+          "omdb": {
+            "$ref": "#/components/schemas/OmdbSettings"
+          },
+          "tvdb": {
+            "$ref": "#/components/schemas/TvdbSettings"
+          },
+          "arm_server": {
+            "$ref": "#/components/schemas/ArmServerSettings"
+          },
+          "thediscdb": {
+            "$ref": "#/components/schemas/TheDiscDbSettings"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tmdb",
+          "omdb",
+          "tvdb",
+          "arm_server",
+          "thediscdb"
+        ],
+        "title": "ProviderSettings"
+      },
+      "ProviderSettingsUpdate": {
+        "properties": {
+          "tmdb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TmdbSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "omdb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OmdbSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tvdb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TvdbSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "arm_server": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArmServerSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "thediscdb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TheDiscDbSettingsUpdate"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "ProviderSettingsUpdate"
+      },
+      "ProviderView": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "id_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Key"
+          },
+          "id_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Label"
+          },
+          "aux_id_keys": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Aux Id Keys"
+          },
+          "id_kind_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Kind Key"
+          },
+          "kinds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Kinds"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Capabilities"
+          },
+          "requires_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requires Key"
+          },
+          "detail_url_template": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Detail Url Template"
+          },
+          "id_format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id Format"
+          },
+          "settings_fields": {
+            "items": {
+              "$ref": "#/components/schemas/ProviderSettingField"
+            },
+            "type": "array",
+            "title": "Settings Fields"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "aux_id_keys",
+          "kinds",
+          "capabilities",
+          "settings_fields"
+        ],
+        "title": "ProviderView",
+        "description": "One metadata provider, as GET /api/metadata/providers lists it."
       },
       "RegisterRequest": {
         "properties": {
@@ -18321,6 +18187,19 @@
         "title": "RegisterTranscoderResponse",
         "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`source_path` is the absolute path of the staged copy the transcoder should read from\n(`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for\naudio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
       },
+      "ReidentifyRequest": {
+        "properties": {
+          "discard_manual": {
+            "type": "boolean",
+            "title": "Discard Manual",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ReidentifyRequest",
+        "description": "`POST /api/jobs/{id}/identity/reidentify` body: `discard_manual` also drops the operator's own claims."
+      },
       "RenameRequest": {
         "properties": {
           "root": {
@@ -18343,6 +18222,299 @@
           "new_name"
         ],
         "title": "RenameRequest"
+      },
+      "ReportCall": {
+        "properties": {
+          "provider": {
+            "type": "string",
+            "title": "Provider"
+          },
+          "capability": {
+            "type": "string",
+            "title": "Capability"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "miss",
+              "error",
+              "timeout"
+            ],
+            "title": "Status"
+          },
+          "count": {
+            "type": "integer",
+            "title": "Count"
+          },
+          "ms": {
+            "type": "integer",
+            "title": "Ms"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          }
+        },
+        "type": "object",
+        "required": [
+          "provider",
+          "capability",
+          "status",
+          "count",
+          "ms"
+        ],
+        "title": "ReportCall",
+        "description": "One provider call the identify made; `ms` is 0 for an answer from the cache."
+      },
+      "ReportCandidate": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "year": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Year"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "tv",
+              "music"
+            ],
+            "title": "Kind"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "provider_ref": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider Ref"
+          },
+          "ids": {
+            "$ref": "#/components/schemas/ExternalIds"
+          },
+          "poster_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Poster Url"
+          },
+          "runtime_minutes": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runtime Minutes"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "features": {
+            "items": {
+              "$ref": "#/components/schemas/ReportFeature"
+            },
+            "type": "array",
+            "title": "Features"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "kind",
+          "score"
+        ],
+        "title": "ReportCandidate"
+      },
+      "ReportFeature": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "number",
+            "title": "Value"
+          },
+          "weight": {
+            "type": "number",
+            "title": "Weight"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value",
+          "weight",
+          "note"
+        ],
+        "title": "ReportFeature",
+        "description": "One scoring feature of a candidate: its raw value, the profile's weight for it and a short note."
+      },
+      "ReportPlacement": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "title": "Method"
+          },
+          "round": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "post_rip"
+            ],
+            "title": "Round"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "ok",
+              "miss",
+              "skipped",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          },
+          "hold_reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Hold Reasons"
+          },
+          "tracks_placed": {
+            "type": "integer",
+            "title": "Tracks Placed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "round",
+          "status",
+          "tracks_placed"
+        ],
+        "title": "ReportPlacement",
+        "description": "What one placer settled on, without its per-track detail."
+      },
+      "ReportTocCandidate": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Date"
+          },
+          "artist": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artist"
+          }
+        },
+        "additionalProperties": true,
+        "type": "object",
+        "title": "ReportTocCandidate",
+        "description": "One release that fits a CD's track layout, shown when several do."
       },
       "ResolveFanOutOutcomeView": {
         "properties": {
@@ -18408,12 +18580,6 @@
         "properties": {
           "provider": {
             "type": "string",
-            "enum": [
-              "tmdb",
-              "omdb",
-              "tvmaze",
-              "tvdb"
-            ],
             "title": "Provider"
           },
           "poster_url": {
@@ -18442,6 +18608,17 @@
               }
             ],
             "title": "Poster Url Manual"
+          },
+          "overview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Overview"
           },
           "facts": {
             "anyOf": [
@@ -18559,7 +18736,7 @@
           "title"
         ],
         "title": "ResolveRequest",
-        "description": "POST /api/jobs/{id}/resolve body.\n\ntitle/year are the full identity statement: every resolve restates them,\nso there is no \"omitted\" case for these two -- whatever value is sent\n(including null) is exactly what lands.\n\nmedia_type/season/disc_number/disc_total are classifications, not part of\nthat statement, and follow different semantics: **omitted = keep** the\nstored value (a title-only fix -- e.g. picking a title in the identify\ndialog after a disc-hint source already filled disc_number/disc_total --\nmust not wipe them), **explicit null = clear** it (the operator saying\n\"this isn't a season\" / \"clear the kind\" / \"clear the disc position\").\nThe same omitted=keep / explicit-null=clears rule applies per-field\ninside `external_ids`: sending `external_ids` at all starts an identity\nedit, and each of its member fields (imdb/tmdb/tvdb/musicbrainz_release)\nthat is explicitly present -- even as `null` -- clears that one id,\nwhile a member field left out of the payload keeps its previously\nstored value. Distinguishing \"sent null\" from \"not sent\" requires\nPydantic's `model_fields_set`, not an `is not None` check, since both\ncollapse to the same `None` once parsed."
+        "description": "POST /api/jobs/{id}/resolve body.\n\ntitle/year are the full identity statement: every resolve restates them,\nso there is no \"omitted\" case for these two -- whatever value is sent\n(including null) is exactly what lands.\n\nmedia_type/season/disc_number/disc_total are classifications, not part of\nthat statement, and follow different semantics: **omitted = keep** the\nstored value (a title-only fix -- e.g. picking a title in the identify\ndialog after a disc-hint source already filled disc_number/disc_total --\nmust not wipe them), **explicit null = clear** it (the operator saying\n\"this isn't a season\" / \"clear the kind\" / \"clear the disc position\").\nThe same omitted=keep / explicit-null=clears rule applies per key\ninside `external_ids`: sending `external_ids` at all starts an identity\nedit, and each id key present -- even as `null` -- sets or clears that\none id, while a key left out keeps its previously stored value."
       },
       "ResolveResponse": {
         "properties": {
@@ -20639,6 +20816,32 @@
             ],
             "title": "Detail"
           },
+          "margin": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Margin"
+          },
+          "round": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "scan",
+                  "post_rip"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Round"
+          },
           "inputs": {
             "additionalProperties": true,
             "type": "object",
@@ -20730,6 +20933,17 @@
             "additionalProperties": true,
             "type": "object",
             "title": "Extra"
+          },
+          "unusable_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unusable Reason"
           }
         },
         "type": "object",
@@ -20833,81 +21047,6 @@
         ],
         "title": "StorageRoot",
         "description": "One filesystem and the data roots on it, in the order the roots are listed."
-      },
-      "SuggestionCandidate": {
-        "properties": {
-          "title": {
-            "type": "string",
-            "title": "Title"
-          },
-          "year": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Year"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "movie",
-              "tv"
-            ],
-            "title": "Kind"
-          },
-          "runtime": {
-            "anyOf": [
-              {
-                "type": "number"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Runtime"
-          },
-          "providers": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Providers"
-          },
-          "provider": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Provider"
-          },
-          "ids": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "type": "object",
-            "title": "Ids"
-          },
-          "score": {
-            "type": "number",
-            "title": "Score"
-          }
-        },
-        "type": "object",
-        "required": [
-          "title",
-          "kind",
-          "score"
-        ],
-        "title": "SuggestionCandidate",
-        "description": "One row of a shortlist. It carries no provider record: accepting it asks the provider for the title again by\n`ids`, so the job's metadata does not grow by five payloads."
       },
       "SystemDiagnosticCheck": {
         "properties": {
@@ -21184,6 +21323,57 @@
         ],
         "title": "TemplatePreviewResponse"
       },
+      "TheDiscDbSettings": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "TheDiscDB disc map",
+            "description": "Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below."
+          },
+          "refresh_days": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "TheDiscDB refresh interval (days)",
+            "description": "How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub."
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot last refreshed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled",
+          "refresh_days",
+          "refreshed_at"
+        ],
+        "title": "TheDiscDbSettings"
+      },
+      "TheDiscDbSettingsUpdate": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "TheDiscDB disc map",
+            "description": "Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below."
+          },
+          "refresh_days": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "TheDiscDB refresh interval (days)",
+            "description": "How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub."
+          }
+        },
+        "type": "object",
+        "title": "TheDiscDbSettingsUpdate"
+      },
       "TitleClass": {
         "type": "string",
         "enum": [
@@ -21265,9 +21455,9 @@
         "title": "TitlesReport",
         "description": "POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc\nwhose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc\n(then `titles` is empty); the job keeps its card and cannot start."
       },
-      "TocCandidate": {
+      "TmdbSettings": {
         "properties": {
-          "id": {
+          "api_key": {
             "anyOf": [
               {
                 "type": "string"
@@ -21276,46 +21466,33 @@
                 "type": "null"
               }
             ],
-            "title": "Id"
-          },
-          "title": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Title"
-          },
-          "date": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Date"
-          },
-          "artist": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Artist"
+            "title": "TMDb API key",
+            "description": "The Movie Database API key (free; recommended)."
           }
         },
-        "additionalProperties": true,
         "type": "object",
-        "title": "TocCandidate",
-        "description": "One release that fits a CD's track layout, shown when several do."
+        "required": [
+          "api_key"
+        ],
+        "title": "TmdbSettings"
+      },
+      "TmdbSettingsUpdate": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "TMDb API key",
+            "description": "The Movie Database API key (free; recommended)."
+          }
+        },
+        "type": "object",
+        "title": "TmdbSettingsUpdate"
       },
       "TrackClaim": {
         "properties": {
@@ -23093,6 +23270,45 @@
         ],
         "title": "TranscodeWorkerView"
       },
+      "TvdbSettings": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "TVDb API key",
+            "description": "Needed for the TVDB episode source."
+          }
+        },
+        "type": "object",
+        "required": [
+          "api_key"
+        ],
+        "title": "TvdbSettings"
+      },
+      "TvdbSettingsUpdate": {
+        "properties": {
+          "api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "TVDb API key",
+            "description": "Needed for the TVDB episode source."
+          }
+        },
+        "type": "object",
+        "title": "TvdbSettingsUpdate"
+      },
       "UserDisabledRequest": {
         "properties": {
           "disabled": {
@@ -23208,6 +23424,31 @@
         ],
         "title": "ValidationError"
       },
+      "VideoRecordExtension": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "video",
+            "title": "Kind"
+          },
+          "facts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/IdentityFacts"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind"
+        ],
+        "title": "VideoRecordExtension",
+        "description": "What a film or show search result shows of its extension: the facts only."
+      },
       "WholeDiscRipRequest": {
         "properties": {
           "copy_as": {
@@ -23225,6 +23466,18 @@
         ],
         "title": "WholeDiscRipRequest",
         "description": "POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a\ndata disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);\nboth read the disc with dd."
+      },
+      "WorkDisposition": {
+        "type": "string",
+        "enum": [
+          "applied",
+          "held",
+          "auto_picked",
+          "close_miss",
+          "miss"
+        ],
+        "title": "WorkDisposition",
+        "description": "What was done with the work verdict. It is decided once (at identify, once a structure scan's title map\nlands, or by the operator's accept or resolve) and every later settle reads it back."
       }
     },
     "securitySchemes": {

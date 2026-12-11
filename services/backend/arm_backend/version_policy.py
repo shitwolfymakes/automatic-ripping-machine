@@ -18,7 +18,8 @@ from typing import TypedDict
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend.identity.proposals import MANUAL, preferred_titles, record_preset_selection, revert_manual_track
+from arm_backend.identify.resolve.claims import preferred_titles, record_preset_selection, revert_manual_track
+from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.rip_preset_resolution import RipPresetUnavailable, load_routed_session, resolve_rip_preset_for_job
 from arm_backend.track_selection import preset_ticks, title_classes
 from arm_backend.transcode_apply import is_passthrough_preset

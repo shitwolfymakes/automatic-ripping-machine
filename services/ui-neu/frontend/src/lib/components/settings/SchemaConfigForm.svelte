@@ -8,11 +8,11 @@
 		groupLabel,
 		sectionFields,
 		settingsTabFor,
-		KEY_CHECK_NAMES,
-		KEY_SERVICE_LABEL,
 		type SectionFieldGroups
 	} from '$lib/settings/sections';
 	import { buildConfigPayload, mergeConfigValues, mergeSavedPayload } from '$lib/settings/config-payload';
+	import { keyCheckName, keyCheckService } from '$lib/settings/key-checks';
+	import { nestProviderSettings, withProviderValues } from '$lib/settings/provider-settings';
 	import { KeyChecks, keyToTest } from '../../stores/settings-key-checks.svelte';
 	import ConfigSchemaField from './ConfigSchemaField.svelte';
 	import KeyCheckResult from './KeyCheckResult.svelte';
@@ -48,6 +48,8 @@
 	} = $props();
 
 	const editable = $derived(group.fields.filter((f: ConfigFieldMeta) => f.editable));
+	// The saved config with each provider setting also under its form key (`provider_settings.<id>.<field>`).
+	const formConfig = $derived(withProviderValues(config));
 	const sections = $derived(sectionFields(group.name, group.fields));
 	const blurb = $derived(groupBlurb(group.name));
 	// A required key's field lives in this form's group when it has one; otherwise
@@ -75,8 +77,8 @@
 		const prev = configRef;
 		const sameFields = fields === fieldsRef;
 		const current = untrack(() => values);
-		const kept = sameFields && prev ? { config: prev, values: current } : null;
-		values = mergeConfigValues(fields, config, kept);
+		const kept = sameFields && prev ? { config: withProviderValues(prev), values: current } : null;
+		values = mergeConfigValues(fields, formConfig, kept);
 		fieldsRef = fields;
 		if (config !== configRef) {
 			configRef = config;
@@ -91,7 +93,7 @@
 	let cleared = $state<Record<string, boolean>>({});
 
 	function baseline(): Record<string, unknown> {
-		return { ...config, ...savedOverrides };
+		return { ...formConfig, ...savedOverrides };
 	}
 
 	/** Save the changed fields. Resolves false (with the error shown inline) on failure. */
@@ -100,7 +102,7 @@
 		feedback = null;
 		try {
 			const payload = buildConfigPayload(editable, values, baseline(), cleared);
-			await saveArmConfig(payload as never);
+			await saveArmConfig(nestProviderSettings(payload) as never);
 			const merged = mergeSavedPayload(payload, group.fields, savedOverrides, values);
 			savedOverrides = merged.overrides;
 			values = merged.values;
@@ -129,21 +131,21 @@
 	}
 
 	// -------------------------------------------------------------------
-	// Per-key API key check (Settings > Metadata > API keys). Fields in
-	// KEY_CHECK_NAMES get a Test button and an inline result line.
+	// Per-key API key check (Settings > API Keys). A field whose key has a
+	// key check (`keyCheckName`) gets a Test button and an inline result line.
 	// -------------------------------------------------------------------
 	const keyChecks = new KeyChecks();
 </script>
 
 {#snippet fieldRow(field: ConfigFieldMeta, noteId?: string, labelId?: string, disabled = false)}
-	{#if field.key in KEY_CHECK_NAMES && field.widget == null}
+	{#if keyCheckName(field.key) !== undefined && field.widget == null}
 		{@const result = keyChecks.results[field.key]}
 		<ConfigSchemaField
 			{field}
 			{disabled}
 			bind:value={values[field.key]}
 			config={values}
-			context={config}
+			context={formConfig}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
 			labelledBy={labelId}
@@ -152,7 +154,7 @@
 			{#snippet action()}
 				<button
 					type="button"
-					onclick={() => keyChecks.run(field.key, keyToTest(values[field.key], config[field.key]))}
+					onclick={() => keyChecks.run(field.key, keyToTest(values[field.key], formConfig[field.key]))}
 					disabled={keyChecks.running[field.key] || !isSet(field.key)}
 					class="btn schema-config-form-key-check-btn"
 				>
@@ -162,7 +164,7 @@
 		</ConfigSchemaField>
 		<div class="schema-config-form-key-check" data-testid="key-check-{field.key}" data-empty={!result}>
 			{#if result}
-				<KeyCheckResult {result} service={KEY_SERVICE_LABEL[KEY_CHECK_NAMES[field.key]]} />
+				<KeyCheckResult {result} service={keyCheckService(field.key)} />
 			{/if}
 		</div>
 	{:else}
@@ -171,7 +173,7 @@
 			{disabled}
 			bind:value={values[field.key]}
 			config={values}
-			context={config}
+			context={formConfig}
 			{keyTab}
 			hideHelp={noteId !== undefined}
 			describedBy={noteId}
@@ -182,7 +184,7 @@
 {/snippet}
 
 {#snippet identityCard()}
-	<IdentityCard bind:values fields={group.fields} {config} {keyTab} disabled={!editable.length} />
+	<IdentityCard bind:values fields={group.fields} config={formConfig} {keyTab} disabled={!editable.length} />
 {/snippet}
 
 <div class="flex flex-col gap-6">

@@ -44,7 +44,7 @@ def _db() -> FakeSession:
             auto_rip_on_insert=True,
             block_on_miss=True,
             ripping_paused=False,
-            thediscdb_enabled=False,
+            provider_settings={"thediscdb": {"enabled": False}},
             manual_wait_seconds=60,
             notification_apprise_urls=[],
             notifications_enabled=False,

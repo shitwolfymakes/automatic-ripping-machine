@@ -225,8 +225,16 @@ class _AlignTable:
     (eligible title, episode) cell, filled by the skip and match moves."""
 
     def __init__(
-        self, elig: Sequence[TitleIn], episodes: Sequence[Episode], tolerance: int, ref_rt: int, anchor: int | None
+        self,
+        elig: Sequence[TitleIn],
+        episodes: Sequence[Episode],
+        tolerance: int,
+        ref_rt: int,
+        anchor: int | None,
+        forbidden: tuple[int, int] | None = None,
     ) -> None:
+        # `forbidden` is a (title, episode) pair no match move may start at.
+        self.forbidden = forbidden
         self.elig = elig
         self.episodes = episodes
         self.tolerance = tolerance
@@ -263,7 +271,7 @@ class _AlignTable:
 
     def _relax_one(self, i: int, j: int, cur: float) -> None:
         """The one-episode move: title i matches episode j alone when its runtime fits."""
-        if i < self.m and j < self.n:
+        if i < self.m and j < self.n and (i, j) != self.forbidden:
             one = _one_cost(self.elig[i].seconds, self.episodes[j].runtime_s, self.tolerance, self.ref_rt)
             if one is not None:
                 self.relax(i + 1, j + 1, cur + one, _Step(_Move.ONE, i, j))
@@ -274,6 +282,7 @@ class _AlignTable:
         if (
             i < self.m
             and j + 1 < self.n
+            and (i, j) != self.forbidden
             and self.episodes[j].season == self.episodes[j + 1].season
             and self.episodes[j + 1].number == self.episodes[j].number + 1
         ):
@@ -284,6 +293,10 @@ class _AlignTable:
                 if delta <= eff:
                     self.relax(i + 1, j + 2, cur + delta + DOUBLE_PENALTY, _Step(_Move.TWO, i, j))
 
+    def best_end(self) -> int:
+        """The episode position where the cheapest full alignment ends (earliest on ties)."""
+        return min(range(self.n + 1), key=lambda j: (self.dp[self.m][j], j))
+
     def path(self, j: int) -> Iterator[_Step]:
         """The steps of the cheapest path ending at cell (m, j), last step first."""
         i = self.m
@@ -292,6 +305,37 @@ class _AlignTable:
             yield step
             i, j = step.i, step.j
             step = self.back[i][j]
+
+
+def _runner_up_cost(
+    elig: Sequence[TitleIn],
+    episodes: Sequence[Episode],
+    tolerance: int,
+    ref_rt: int,
+    anchor: int | None,
+    placed: Sequence[tuple[int, int]],
+) -> float | None:
+    """The cheapest alignment that still matches something once one matched title is
+    barred from its best episode, over every matched title; None when no such
+    alternative exists."""
+    best: float | None = None
+    for pair in placed:
+        table = _AlignTable(elig, episodes, tolerance, ref_rt, anchor, forbidden=pair)
+        table.fill()
+        end = table.best_end()
+        cost = table.dp[table.m][end]
+        if any(s.kind in (_Move.ONE, _Move.TWO) for s in table.path(end)) and (best is None or cost < best):
+            best = cost
+    return best
+
+
+def margin(result: MatchResult) -> float | None:
+    """How clearly the best alignment beats the runner-up: (runner_up_cost + 1) / (cost + 1),
+    so 1.0 is a tie and larger is clearer (the +1 keeps a zero cost finite). None when
+    there is no alternative."""
+    if result.runner_up_cost is None:
+        return None
+    return (result.runner_up_cost + 1.0) / (result.cost + 1.0)
 
 
 def align(
@@ -305,28 +349,32 @@ def align(
     ref_rt = _reference_runtime(titles, episodes)
     play_all = _play_all_refs(titles, episodes, tolerance, ref_rt)
     elig = [t for t in titles if t.ref not in play_all]
-    m, n = len(elig), len(episodes)
+    m = len(elig)
 
     table = _AlignTable(elig, episodes, tolerance, ref_rt, anchor)
     table.fill()
     dp = table.dp
 
-    best_j = min(range(n + 1), key=lambda j: (dp[m][j], j))
+    best_j = table.best_end()
     matches: list[TitleMatch] = []
     skipped: list[str] = []
     singles: list[tuple[int, int]] = []
     doubles: set[int] = set()
+    placed: list[tuple[int, int]] = []
     for kind, pi, pj in table.path(best_j):
         if kind is _Move.SKIP_TITLE:
             skipped.append(elig[pi].ref)
         elif kind is _Move.ONE:
             singles.append((pj, elig[pi].seconds))
+            placed.append((pi, pj))
             matches.append(_single_match(elig[pi], episodes[pj], tolerance, ref_rt))
         elif kind is _Move.TWO:
             doubles.update((pj, pj + 1))
+            placed.append((pi, pj))
             matches.append(_double_match(elig[pi], episodes[pj], episodes[pj + 1], tolerance))
     matches.reverse()
     skipped.reverse()
     coverage = len(matches) / m if m else 0.0
     ambiguous = _is_ambiguous(singles, frozenset(doubles), episodes, tolerance, ref_rt)
-    return MatchResult(tuple(matches), tuple(skipped), play_all, dp[m][best_j], coverage, ambiguous)
+    runner_up = _runner_up_cost(elig, episodes, tolerance, ref_rt, anchor, placed)
+    return MatchResult(tuple(matches), tuple(skipped), play_all, dp[m][best_j], coverage, ambiguous, runner_up)

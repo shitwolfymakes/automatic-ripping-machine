@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
 from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
 from arm_common import (
@@ -32,10 +32,10 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._identify_app import FakeWork, install
 from tests.test_ripper_router import (
     _SERVICE_AUTH,
     _config,
-    _Dispatcher,
     _drive,
     _Hub,
     _movie_preset,
@@ -43,12 +43,12 @@ from tests.test_ripper_router import (
 )
 
 
-def _make_app(db: FakeSession, *, dispatcher: _Dispatcher, hub: _Hub) -> tuple[FastAPI, dict[str, str]]:
+def _make_app(db: FakeSession, *, work: FakeWork, hub: _Hub) -> tuple[FastAPI, dict[str, str]]:
     signing_key = secrets.token_bytes(32)
     app = FastAPI()
     app.state.signing_key = signing_key
-    app.state.dispatcher = dispatcher
     app.state.ws_hub = hub
+    install(app, work=work)
     app.include_router(ripper_router.router)
     app.include_router(jobs_router.router)
 
@@ -95,8 +95,8 @@ def test_apply_on_held_disc_with_review_tracks_parks_until_rip(tmp_path: Path) -
     db.rows["session_applications"] = []
     db.rows["transcode_tasks"] = []
 
-    result = MetadataResult(title="Iron Man", year=2008, kind="movie", raw={})
-    app, auth = _make_app(db, dispatcher=_Dispatcher(result), hub=_Hub())
+    result = ProviderRecord(title="Iron Man", year=2008, kind="movie", ref=ProviderRef(raw={}))
+    app, auth = _make_app(db, work=FakeWork(result), hub=_Hub())
 
     with TestClient(app) as client:
         r = client.post(

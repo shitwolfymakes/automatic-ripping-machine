@@ -9,13 +9,14 @@ from pathlib import PurePosixPath
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.identity.pipeline import resolve_job
+from arm_backend.identify.orchestrator import IdentifySettler
 from arm_backend.path_template import TemplateValidationError, expand_template, validate_template
 from arm_backend.seeders import SESSIONS
 from arm_backend.title_map_service import job_stereo_3d_refs
 from arm_backend.transcode_apply import compute_outputs
 from arm_backend.version_naming import plex_edition, version_names
 from arm_common import (
+    Config,
     ContainerFormat,
     DiscType,
     Job,
@@ -71,7 +72,13 @@ def _job() -> Job:
         status=JobStatus.RIPPED,
         title="Blade Runner",
         year=1982,
-        metadata_json={},
+        # The title and year are its disc text's claim, as identify stores them.
+        metadata_json={
+            "identity_claims": {
+                "sources": {"hint:volume_label": {"status": "ok", "job": {"title": "Blade Runner", "year": 1982}}}
+            }
+        },
+        identity_provenance={"title": "hint:volume_label", "year": "hint:volume_label"},
     )
 
 
@@ -279,7 +286,7 @@ def test_preview_and_apply_agree(signing_key: bytes) -> None:
 
 
 def test_an_edited_edition_reaches_apply_and_preview(signing_key: bytes) -> None:
-    from arm_backend.identity.manual_edits import _apply_track_edit
+    from arm_backend.identify.resolve.manual_edits import _apply_track_edit
     from arm_common.schemas import TrackEditRequest
 
     tracks = [_track(0, "00800.mpls"), _track(1, "00800.mpls:2", TitleClass.ANGLE, "00800.mpls")]
@@ -294,9 +301,10 @@ def test_an_edited_edition_reaches_apply_and_preview(signing_key: bytes) -> None
     db.rows["jobs"] = [job]
     db.rows["tracks"] = tracks
     db.rows["transcode_presets"] = []
-    # The edition is a manual identity proposal: the PATCH route resolves the job after recording it.
+    db.rows["config"] = [Config(id=1)]
+    # The edition is a manual identity proposal: the PATCH route settles the job after recording it.
     _apply_track_edit(job, tracks[1], TrackEditRequest(track_id=tracks[1].id, edition="Director's Cut"))
-    asyncio.run(resolve_job(db, job))
+    asyncio.run(IdentifySettler(None).settle(db, job, "settings"))
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{job.id}/naming-preview", headers=_auth(token))
@@ -305,7 +313,7 @@ def test_an_edited_edition_reaches_apply_and_preview(signing_key: bytes) -> None
     assert preview == applied
     assert applied[1] == "Blade Runner/Blade Runner {edition-Director's Cut} - Director's Cut - Track 02.mkv"
     _apply_track_edit(job, tracks[1], TrackEditRequest(track_id=tracks[1].id, revert_fields=["edition"]))
-    asyncio.run(resolve_job(db, job))
+    asyncio.run(IdentifySettler(None).settle(db, job, "settings"))
     assert compute_outputs(job, tracks, session, None)[1].output_path.endswith(
         "{edition-Angle 2} - Angle 2 - Track 02.mkv"
     )

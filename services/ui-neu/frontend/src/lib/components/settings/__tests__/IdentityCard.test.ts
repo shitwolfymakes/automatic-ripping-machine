@@ -79,9 +79,11 @@ describe('IdentityCard', () => {
 		expect(discdb).toBeChecked();
 		expect(within(s2).getByRole('checkbox', { name: 'ARM community database (CRC64)' })).toBeChecked();
 		const chips = (key: string) =>
-			Array.from(s2.querySelectorAll(`#setting-${key} .chip`)).map((c) => c.textContent?.trim());
-		expect(chips('thediscdb_enabled')).toEqual(['Blu-ray', 'UHD', 'DVD']);
-		expect(chips('crc64service_enabled')).toEqual(['DVD']);
+			Array.from(document.getElementById(`setting-${key}`)?.querySelectorAll('.chip') ?? []).map((c) =>
+				c.textContent?.trim()
+			);
+		expect(chips('provider_settings.thediscdb.enabled')).toEqual(['Blu-ray', 'UHD', 'DVD']);
+		expect(chips('provider_settings.arm_server.enabled')).toEqual(['DVD']);
 		expect(discdb).toHaveAccessibleDescription(
 			"Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below."
 		);
@@ -124,6 +126,7 @@ describe('IdentityCard', () => {
 		const labels = [
 			'Apply confident matches | Movies',
 			'Apply confident matches | TV shows',
+			'Apply confident episode matches | TV shows',
 			'Pick the best close match | Movies',
 			'Pick the best close match | TV shows',
 			'Apply confident matches | Music'
@@ -143,6 +146,11 @@ describe('IdentityCard', () => {
 		);
 		expect(screen.getByTestId('identity-preview-movie')).toHaveTextContent('Waits for review');
 		expect(screen.getByTestId('identity-preview-tv')).toHaveTextContent('Applies confident matches');
+		await fireEvent.click(within(s4).getByRole('checkbox', { name: 'Apply confident matches | TV shows' }));
+		expect((component as unknown as { getValues: () => Record<string, unknown> }).getValues().tv_auto_apply).toBe(
+			false
+		);
+		expect(screen.getByTestId('identity-preview-tv')).toHaveTextContent('Waits for review');
 	});
 
 	it('Advanced: ignoring the volume label drops it from disc_hint_sources', async () => {
@@ -195,12 +203,12 @@ describe('IdentityCard', () => {
 		for (const r of radios) expect(r).toBeEnabled();
 		await fireEvent.click(screen.getByRole('radio', { name: 'DVD' }));
 		expect(screen.getByTestId('identity-preview-disc')).toHaveTextContent(
-			'Volume label, then TheDiscDB and the ARM community database'
+			'Volume label, then TheDiscDB and ARM community database'
 		);
 	});
 
 	it('skips a control whose meta is missing instead of throwing', () => {
-		render({ fields: IDENTITY_METAS.filter((f) => f.key !== 'crc64service_enabled') });
+		render({ fields: IDENTITY_METAS.filter((f) => f.key !== 'provider_settings.arm_server.enabled') });
 		expect(screen.queryByRole('checkbox', { name: 'ARM community database (CRC64)' })).not.toBeInTheDocument();
 		expect(screen.getByRole('checkbox', { name: 'TheDiscDB disc map' })).toBeInTheDocument();
 	});
@@ -211,7 +219,13 @@ describe('IdentityCard', () => {
 			within(el)
 				.getAllByRole('link', { name: /^Docs for/ })
 				.map((a) => a.getAttribute('data-field-id'));
-		expect(ids(step(2))).toEqual(expect.arrayContaining(['config.thediscdb_enabled', 'config.crc64service_enabled']));
+		// A disc database's switch is a provider setting: its docs link comes from the provider list.
+		expect(ids(step(2))).toEqual([
+			'config.provider_settings.thediscdb.enabled',
+			'config.provider_settings.arm_server.enabled'
+		]);
+		const links = within(step(2)).getAllByRole('link', { name: /^Docs for/ });
+		expect(links.every((a) => a.getAttribute('href')?.includes('guide/configuring-arm'))).toBe(true);
 		expect(ids(step(3))).toEqual(
 			expect.arrayContaining([
 				'config.movie_sources',
@@ -219,7 +233,9 @@ describe('IdentityCard', () => {
 				'config.episode_match_tolerance_seconds'
 			])
 		);
-		expect(ids(step(4))).toEqual(expect.arrayContaining(['config.movie_auto_apply', 'config.episode_auto_apply']));
+		expect(ids(step(4))).toEqual(
+			expect.arrayContaining(['config.movie_auto_apply', 'config.tv_auto_apply', 'config.episode_auto_apply'])
+		);
 		expect(new Set(ids(document.querySelector('[data-step="advanced"]') as HTMLElement))).toEqual(
 			new Set(['config.disc_hint_sources'])
 		);

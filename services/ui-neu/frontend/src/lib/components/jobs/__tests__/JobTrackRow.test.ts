@@ -191,7 +191,7 @@ describe('JobTrackRow', () => {
 			expect(title.querySelector('img[data-poster]')).not.toBeNull();
 			expect(within(title).getByRole('link', { name: 'IMDb' })).toHaveAttribute(
 				'href',
-				'https://www.imdb.com/title/tt0959621'
+				'https://www.imdb.com/title/tt0959621/'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
 		});

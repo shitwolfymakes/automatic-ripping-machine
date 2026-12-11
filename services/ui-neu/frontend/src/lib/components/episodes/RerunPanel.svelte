@@ -4,13 +4,12 @@
 	// outcome, then apply it or discard it. Presentational - the panel owns
 	// the requests.
 	import type { Snippet } from 'svelte';
-	import type { EpisodeSource } from '$lib/api/identity';
 	import type { RerunForm } from '$lib/jobs/rerun-form';
 	import SeasonSelect from './SeasonSelect.svelte';
 
 	interface Props {
 		form: RerunForm;
-		sources: { id: EpisodeSource; label: string; disabled: boolean }[];
+		sources: { id: string; label: string; disabled: boolean }[];
 		/** The source's regular seasons; null when the list could not load (the
 		 * season is then a number input). */
 		seasons: number[] | null;

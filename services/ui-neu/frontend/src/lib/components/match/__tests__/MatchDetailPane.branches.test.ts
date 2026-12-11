@@ -8,7 +8,7 @@ import MatchDetailPane from '../MatchDetailPane.svelte';
 const base = { loading: false, error: null, canUse: true, useLabel: 'Use this match', applying: false, onuse: vi.fn() };
 const withFacts = (facts: Record<string, unknown>, external_ids: Record<string, string> | null = null) => ({
 	...base,
-	candidate: { title: 'X', kind: 'tv', external_ids, facts }
+	candidate: { title: 'X', kind: 'tv', external_ids, extension: { kind: 'video', facts } }
 });
 
 describe('MatchDetailPane rating line', () => {

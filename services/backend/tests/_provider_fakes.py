@@ -1,24 +1,19 @@
-"""Hand-built provider bodies and a MockTransport server for the weighted identify tests."""
+"""Hand-built provider bodies and a MockTransport server for the identify retrieval tests."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable
-from datetime import UTC, datetime
 from typing import Any
 
 import httpx
-from arm_common import Config, ExternalService
-from arm_common.schemas import ScanTitle
+from arm_common import Config
 
-from arm_backend.metadata.match.evidence import DiscEvidence, build_evidence
-from arm_backend.metadata.match.retrieve import Retriever
-from arm_backend.metadata.sources import OnlineSource, build_online_sources
-from arm_backend.metadata.tvdb_session import TvdbSessions
+from arm_backend.metadata.providers.registry import build_online_sources, build_sessions
+from arm_backend.metadata.sources import OnlineSource
 
-from tests._services import svc
+from tests._services import no_wait_services
 
-NOW = datetime(2026, 11, 27, tzinfo=UTC)
 
 TMDB = "api.themoviedb.org"
 OMDB = "www.omdbapi.com"
@@ -181,58 +176,24 @@ class Fake:
         return httpx.Response(200, json={"status": "success", "data": rows})
 
 
+KEYS: dict[str, dict[str, Any]] = {
+    "tmdb": {"api_key": "tmdb-k"},
+    "omdb": {"api_key": "omdb-k"},
+    "tvdb": {"api_key": "tvdb-k"},
+}
+
+
 def cfg(**kw: Any) -> Config:
-    base: dict[str, Any] = {"id": 1, "tmdb_api_key": "tmdb-k", "omdb_api_key": "omdb-k", "tvdb_api_key": "tvdb-k"}
-    base.update(kw)
-    return Config(**base)
+    """A config with every keyed provider's key set; `provider_settings` in `kw` replaces single providers'."""
+    settings = {**KEYS, **kw.pop("provider_settings", {})}
+    return Config(id=1, provider_settings=settings, **kw)
 
 
 def fake_sources(fake: Fake) -> dict[str, OnlineSource]:
     """Every online source over `fake`, through handlers with no rate-limit or retry pauses."""
     http = httpx.AsyncClient(transport=httpx.MockTransport(fake))
-    services = {name: svc(name, http) for name in ExternalService}
-    return build_online_sources(services, TvdbSessions(services[ExternalService.TVDB]))
-
-
-def make(fake: Fake, **kw: Any) -> tuple[Retriever, list[tuple[str, str, str, str, str]]]:
-    attempts: list[tuple[str, str, str, str, str]] = []
-    retriever = Retriever(
-        fake_sources(fake),
-        on_attempt=lambda *a: attempts.append(a),
-        **kw,  # type: ignore[arg-type]
-    )
-    return retriever, attempts
-
-
-def feature_titles(minutes: float = 163) -> list[ScanTitle]:
-    return [ScanTitle(index=0, duration_seconds=round(minutes * 60), segment_map=[1, 2], source_file="00800.mpls")]
-
-
-def br2049_evidence() -> DiscEvidence:
-    return build_evidence(
-        bd_title="Blade Runner 2049 - 3D Blu-ray™",
-        iso_name="Blade_Runner_2049_(2017)_[3D].iso",
-        label=None,
-        titles=feature_titles(163),
-        structured=True,
-        set_number=None,
-        num_sets=None,
-        now=NOW,
-    )
-
-
-def evidence(label: str, minutes: float | None = None, **kw: Any) -> DiscEvidence:
-    titles = feature_titles(minutes) if minutes else []
-    return build_evidence(
-        bd_title=kw.get("bd_title"),
-        iso_name=kw.get("iso_name"),
-        label=label,
-        titles=titles,
-        structured=False,
-        set_number=None,
-        num_sets=None,
-        now=NOW,
-    )
+    services = no_wait_services(http)
+    return build_online_sources(services, build_sessions(services))
 
 
 def br2049_fake() -> Fake:

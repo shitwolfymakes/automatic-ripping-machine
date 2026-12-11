@@ -5,6 +5,7 @@
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
 	import { HIDDEN_SECRET } from '$lib/api/config';
 	import { readOnlyValue } from '$lib/settings/config-field';
+	import { providerDocsLink } from '$lib/settings/provider-settings';
 	import RankedListField from './RankedListField.svelte';
 	import MakemkvKeyField from './MakemkvKeyField.svelte';
 	import DiscHandlingField from './DiscHandlingField.svelte';
@@ -61,6 +62,8 @@
 	const helpId = $derived(field.help ? `setting-help-${field.key}` : undefined);
 	const controlId = $derived(`setting-control-${field.key}`);
 	const docsId = $derived(`config.${field.key}`);
+	// A provider setting's docs come from the provider list, any other field's from the registry.
+	const docsLink = $derived(providerDocsLink(field.key));
 	const name = $derived(labelledBy ? { 'aria-labelledby': labelledBy } : { 'aria-label': field.label });
 </script>
 
@@ -73,7 +76,7 @@
 		<!-- A read-only field is a plain muted value under the label, not a
 		     disabled control, so every non-editable field in this
 		     schema-driven form reads the same regardless of type. -->
-		<FieldLabel label={field.label} {docsId} />
+		<FieldLabel label={field.label} {docsId} {docsLink} />
 		<div class="mono config-schema-field-value">{readOnlyValue(field, value)}</div>
 	{:else if field.type === 'bool'}
 		<div class="field field-row">
@@ -85,13 +88,13 @@
 				{disabled}
 				onchange={(e) => (value = (e.currentTarget as HTMLInputElement).checked)}
 			/>
-			<FieldLabel for={controlId} label={field.label} {docsId} />
+			<FieldLabel for={controlId} label={field.label} {docsId} {docsLink} />
 		</div>
 	{:else if field.type === 'ranked'}
-		<FieldLabel label={field.label} {docsId} />
+		<FieldLabel label={field.label} {docsId} {docsLink} />
 		<RankedListField {field} bind:value {config} {helpId} {keyTab} {disabled} />
 	{:else}
-		{#if !labelledBy}<FieldLabel for={controlId} label={field.label} {docsId} />{/if}
+		{#if !labelledBy}<FieldLabel for={controlId} label={field.label} {docsId} {docsLink} />{/if}
 		<!-- The control and an optional trailing action (e.g. a Check button)
 		     share one row so they align regardless of the help text below. -->
 		<div class="flex items-center gap-2">

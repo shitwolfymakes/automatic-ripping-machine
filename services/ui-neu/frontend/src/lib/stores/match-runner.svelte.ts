@@ -1,7 +1,7 @@
 // The Match episodes tab's match runs: a preview or an apply sent for
 // the job on screen, the preview it left and the request behind it, and
 // the error line of the last failed action with its retry.
-import { matchIdentity, type EpisodeSource } from '$lib/api/identity';
+import { matchIdentity } from '$lib/api/identity';
 import type { MatchPreview, MatchRequest } from '$lib/types/api.gen';
 import { shortSourceLabel } from '$lib/episodes/sources';
 import { errorMessage } from '$lib/utils/errors';
@@ -29,7 +29,7 @@ function matchErrorLine(label: string, error: unknown, placementLabel: string | 
 
 export class MatchRunner {
 	preview = $state<MatchPreview | null>(null);
-	previewSource = $state<EpisodeSource | null>(null);
+	previewSource = $state<string | null>(null);
 	busy = $state(false);
 	/** The error line under the form. Clear episodes writes it too, through
 	 * fail. */

@@ -2,8 +2,8 @@
 	import type { JobView, ResolveResponse } from '$lib/types/api.gen';
 	import { acceptIdentitySuggestion } from '$lib/api/jobs';
 	import { saveErrorMessage } from '$lib/api/client';
-	import { identitySuggestionOf } from '$lib/jobs/review';
-	import { discRuntime, identifyMatchOf, shortlistRows } from '$lib/jobs/match-explain';
+	import { heldReportOf, isShortlist } from '$lib/jobs/review';
+	import { discRuntime, shortlistRows } from '$lib/jobs/match-explain';
 	import { providerLabel } from '$lib/settings/provider-labels';
 	import PosterImage from '../shared/PosterImage.svelte';
 	import MatchWhy from './MatchWhy.svelte';
@@ -18,32 +18,31 @@
 
 	let { job, canAct, onaccepted, onsearch }: Props = $props();
 
-	// A confident match identify held because the media type's auto-apply
-	// switch is off. Accept applies it; Search, when offered, hands off to the manual search.
-	let suggestion = $derived(identitySuggestionOf(job));
+	// The match identify held for the operator (auto-apply off, or an
+	// ambiguous CD layout). Accept applies it; Search, when offered, hands off to the manual search.
+	let report = $derived(heldReportOf(job));
 	// A CD matched by track layout where several releases fit: the backend
 	// ranked them, so this is the closest, but not the only, candidate.
-	let tocCandidateCount = $derived(suggestion?.toc_candidates?.length ?? 0);
+	let tocCandidateCount = $derived(report?.toc_candidates?.length ?? 0);
 	// Several close titles fit: the operator picks a row instead of confirming one match.
-	let match = $derived(identifyMatchOf(job));
-	let rows = $derived(suggestion?.reason === 'close' ? shortlistRows(suggestion, match) : []);
-	let discMinutes = $derived(discRuntime(match));
+	let rows = $derived(report && isShortlist(report) ? shortlistRows(report) : []);
+	let discMinutes = $derived(discRuntime(report));
 	let accepting = $state(false);
-	// The suggestion this banner accepted: its button stays disabled until the
+	// The report this banner accepted: its button stays disabled until the
 	// parent's refresh drops the banner (a second accept would only get a 409).
-	let acceptedSuggestion = $state.raw<typeof suggestion>(null);
+	let acceptedReport = $state.raw<typeof report>(null);
 	let errorMessage = $state<string | null>(null);
 
 	async function accept(alternative?: number) {
 		accepting = true;
 		errorMessage = null;
 		try {
-			const accepted = suggestion;
+			const accepted = report;
 			const resp =
 				alternative === undefined
 					? await acceptIdentitySuggestion(job.id)
 					: await acceptIdentitySuggestion(job.id, alternative);
-			acceptedSuggestion = accepted;
+			acceptedReport = accepted;
 			onaccepted?.(resp);
 		} catch (e) {
 			errorMessage = saveErrorMessage(e);
@@ -59,7 +58,7 @@
 	{/if}
 {/snippet}
 
-{#if suggestion && rows.length > 0}
+{#if rows.length > 0}
 	<div class="identity-suggestion identity-suggestion-shortlist" data-testid="identity-shortlist">
 		<div class="min-w-0 flex-1">
 			<p class="identity-suggestion-heading">Several titles fit this disc</p>
@@ -91,7 +90,7 @@
 									<button
 										type="button"
 										class="btn btn-primary btn-sm"
-										disabled={accepting || (acceptedSuggestion !== null && acceptedSuggestion === suggestion)}
+										disabled={accepting || (acceptedReport !== null && acceptedReport === report)}
 										onclick={() => accept(row.index)}>Use this</button
 									>
 								</td>
@@ -108,15 +107,16 @@
 			{/if}
 		</div>
 	</div>
-{:else if suggestion}
+{:else if report}
+	{@const held = report.held}
 	<div class="identity-suggestion" data-testid="identity-suggestion">
-		{#if suggestion.poster_url}
-			<PosterImage url={suggestion.poster_url} alt={suggestion.title} class="identity-suggestion-poster shrink-0" />
+		{#if held.poster_url}
+			<PosterImage url={held.poster_url} alt={held.title} class="identity-suggestion-poster shrink-0" />
 		{/if}
 		<div class="min-w-0 flex-1">
 			<p class="identity-suggestion-heading">ARM found a match</p>
 			<p class="identity-suggestion-match">
-				{suggestion.year != null ? `${suggestion.title} (${suggestion.year})` : suggestion.title}
+				{held.year != null ? `${held.title} (${held.year})` : held.title}
 			</p>
 			{#if tocCandidateCount > 1}
 				<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
@@ -124,15 +124,17 @@
 					{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use ${onsearch ? 'Search instead' : 'Match CD'} to pick another.`}
 				</p>
 			{/if}
-			<p class="identity-suggestion-source">from {providerLabel(suggestion.provider)}</p>
-			<MatchWhy {match} />
+			{#if held.provider}
+				<p class="identity-suggestion-source">from {providerLabel(held.provider)}</p>
+			{/if}
+			<MatchWhy {report} />
 			{@render failure()}
 			{#if canAct}
 				<div class="mt-2 flex flex-wrap gap-2">
 					<button
 						type="button"
 						class="btn btn-primary"
-						disabled={accepting || (acceptedSuggestion !== null && acceptedSuggestion === suggestion)}
+						disabled={accepting || (acceptedReport !== null && acceptedReport === report)}
 						onclick={() => accept()}>Use this title</button
 					>
 					{#if onsearch}

@@ -1,13 +1,13 @@
 // The match picker's fetched details, kept for the life of one result
 // list, so going back to a row costs no second call.
-import type { MetadataCandidate } from '$lib/types/api.gen';
-import { fetchMatchDetails, type MatchProvider } from '$lib/api/jobs';
+import type { ProviderRecordView } from '$lib/types/api.gen';
+import { fetchMatchDetails } from '$lib/api/jobs';
 import { candidateKey, detailsId, isSeriesKind, mergeCandidate } from '$lib/match/match';
 import { errorMessage } from '$lib/utils/errors';
 
 export class MatchDetailsCache {
 	/** Fetched details by candidate key. */
-	details = $state<Record<string, MetadataCandidate>>({});
+	details = $state<Record<string, ProviderRecordView>>({});
 	/** Why a row's details could not be fetched, by candidate key. */
 	errors = $state<Record<string, string>>({});
 	/** Rows whose details are being fetched, by candidate key. */
@@ -32,7 +32,7 @@ export class MatchDetailsCache {
 	 * The row with its fetched details laid over it, or the row alone when none
 	 * have been fetched.
 	 */
-	merged = (row: MetadataCandidate): MetadataCandidate => {
+	merged = (row: ProviderRecordView): ProviderRecordView => {
 		const found = this.details[candidateKey(row)];
 		return found ? mergeCandidate(row, found) : row;
 	};
@@ -42,7 +42,7 @@ export class MatchDetailsCache {
 	 * no provider id. Resolves to the details found, or null when none came or
 	 * the list changed meanwhile.
 	 */
-	load = async (row: MetadataCandidate): Promise<MetadataCandidate | null> => {
+	load = async (row: ProviderRecordView): Promise<ProviderRecordView | null> => {
 		const key = candidateKey(row);
 		const id = detailsId(row);
 		if (!row.provider || !id || this.details[key] || this.loading[key]) return null;
@@ -51,7 +51,7 @@ export class MatchDetailsCache {
 		const { [key]: _drop, ...rest } = this.errors;
 		this.errors = rest;
 		try {
-			const resp = await fetchMatchDetails(row.provider as MatchProvider, isSeriesKind(row.kind) ? 'tv' : 'movie', id);
+			const resp = await fetchMatchDetails(row.provider, isSeriesKind(row.kind) ? 'tv' : 'movie', id);
 			if (gen !== this.#generation) return null;
 			const found = resp.candidates[0];
 			if (found) {

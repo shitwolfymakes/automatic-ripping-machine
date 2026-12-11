@@ -145,7 +145,8 @@ describe('titleMatchBody', () => {
 		const c = candidate({
 			external_ids: { imdb: 'tt0113277', tmdb: 949, tmdb_kind: 'movie', tvdb: 1, tvmaze: 2 },
 			poster_url: 'https://img/p.jpg',
-			facts
+			overview: 'A heist.',
+			extension: { kind: 'video', facts }
 		});
 		const body = titleMatchBody(c, values(), false);
 		expect(body).toEqual({
@@ -158,6 +159,7 @@ describe('titleMatchBody', () => {
 				poster_url: 'https://img/p.jpg',
 				poster_is_manual: false,
 				poster_url_manual: null,
+				overview: 'A heist.',
 				facts
 			}
 		});
@@ -168,18 +170,23 @@ describe('titleMatchBody', () => {
 			'poster_url',
 			'poster_is_manual',
 			'poster_url_manual',
+			'overview',
 			'facts'
 		]);
 	});
 
-	it('sends a null for each show id the match lacks', () => {
-		const body = titleMatchBody(candidate({ external_ids: { tmdb: 949 } }), values(), false);
-		expect(body.external_ids).toEqual({ imdb: null, tmdb: 949, tmdb_kind: null, tvdb: null, tvmaze: null });
+	it('sends the ids the match has', () => {
+		const body = titleMatchBody(candidate({ external_ids: { tmdb: '949', newprov: '7' } }), values(), false);
+		expect(body.external_ids).toEqual({ tmdb: '949', newprov: '7' });
 	});
 
-	it('sends every id null when external_ids is missing', () => {
+	it('names no provider for a match without one', () => {
+		expect(titleMatchBody(candidate({ provider: null }), values(), false).match?.provider).toBe('');
+	});
+
+	it('sends no ids when external_ids is missing', () => {
 		const body = titleMatchBody(candidate(), values(), false);
-		expect(body.external_ids).toEqual({ imdb: null, tmdb: null, tmdb_kind: null, tvdb: null, tvmaze: null });
+		expect(body.external_ids).toEqual({});
 	});
 
 	it('sends a null poster_url and null facts when the match lacks them', () => {
@@ -189,6 +196,7 @@ describe('titleMatchBody', () => {
 			poster_url: null,
 			poster_is_manual: false,
 			poster_url_manual: null,
+			overview: null,
 			facts: null
 		});
 	});

@@ -36,9 +36,6 @@ def _seed(db: FakeSession, *, enabled: bool = False, urls: list[str] | None = No
     db.rows["config"] = [
         Config(
             id=1,
-            tmdb_api_key=None,
-            omdb_api_key=None,
-            musicbrainz_user_agent=None,
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,

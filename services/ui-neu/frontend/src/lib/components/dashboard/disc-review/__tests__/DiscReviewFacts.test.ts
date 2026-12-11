@@ -18,7 +18,7 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
 import { createJob, createTrack } from '../../../../__fixtures__/job';
-import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH } from '../../../../__fixtures__/identify-match';
+import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH, report } from '../../../../__fixtures__/identify-report';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
@@ -66,7 +66,7 @@ function tvJob(overrides: Partial<JobView> = {}): JobView {
 }
 
 function imdb(): JobView['metadata_json'] {
-	return { identity: { external_ids: { imdb: 'tt0133093' } } } as JobView['metadata_json'];
+	return { identity: { provider: 'omdb', external_ids: { imdb: 'tt0133093' } } } as JobView['metadata_json'];
 }
 
 function row(label: string): HTMLElement {
@@ -80,7 +80,7 @@ function episodes(state: EpisodeStatus['state'], rest: Partial<EpisodeStatus> = 
 
 const MISS_JOB: Partial<JobView> = {
 	status: 'awaiting_user_id',
-	metadata_json: { identify_attempts: [{ outcome: 'no_sources' }] } as JobView['metadata_json']
+	metadata_json: { identify_report: report() }
 };
 
 describe('DiscReviewFacts', () => {
@@ -114,8 +114,8 @@ describe('DiscReviewFacts', () => {
 			renderFacts(createJob({ metadata_json: imdb(), year: 1999 }));
 			const links = within(screen.getByTestId('match-row')).getAllByRole('link');
 			expect(links.map((a) => a.getAttribute('href'))).toEqual([
-				'https://www.imdb.com/title/tt0133093',
-				'https://www.imdb.com/title/tt0133093'
+				'https://www.imdb.com/title/tt0133093/',
+				'https://www.imdb.com/title/tt0133093/'
 			]);
 			expect(links[0]).toHaveTextContent('IMDb');
 			expect(links[1]).toHaveTextContent('tt0133093');
@@ -175,7 +175,7 @@ describe('DiscReviewFacts', () => {
 			const match = screen.getByTestId('match-row');
 			expect(match).toHaveTextContent('No match');
 			expect(within(match).getByTestId('identify-miss-reason')).toHaveTextContent(
-				', No online source is switched on for this kind of disc.'
+				', No online source is switched on and set up for this kind of disc.'
 			);
 		});
 	});
@@ -184,11 +184,20 @@ describe('DiscReviewFacts', () => {
 		const failed: Partial<JobView> = {
 			status: 'awaiting_user_id',
 			metadata_json: {
-				identify_attempts: [
-					{ source: 'tmdb', step: 'title', kind: 'movie', outcome: 'timeout', reason: 'no answer within 8 s' },
-					{ source: 'omdb', step: 'title', kind: 'movie', outcome: 'error', reason: 'status=503' }
-				]
-			} as JobView['metadata_json']
+				identify_report: report({
+					attempts: [
+						{
+							provider: 'tmdb',
+							capability: 'search',
+							status: 'timeout',
+							count: 0,
+							ms: 8000,
+							error: 'no answer within 8 s'
+						},
+						{ provider: 'omdb', capability: 'search', status: 'error', count: 0, ms: 40, error: 'status=503' }
+					]
+				})
+			}
 		};
 
 		it('lists each failed source under the miss line', () => {
@@ -321,7 +330,7 @@ describe('DiscReviewFacts', () => {
 			const matchRow = row('Match');
 			expect(matchRow).toHaveTextContent('No match');
 			expect(within(matchRow).getByTestId('identify-miss-reason')).toHaveTextContent(
-				'No online source is switched on for this kind of disc.'
+				'No online source is switched on and set up for this kind of disc.'
 			);
 		});
 
@@ -453,13 +462,26 @@ describe('DiscReviewFacts: the weighted match', () => {
 		renderFacts(
 			createJob({
 				title: 'Blade Runner 2049',
-				metadata_json: { identity: { provider: 'tmdb' }, identify_match: BLADE_RUNNER_ACCEPTED } as never
+				metadata_json: { identity: { provider: 'tmdb' }, identify_report: BLADE_RUNNER_ACCEPTED } as never
 			})
 		);
 		const why = screen.getByTestId('match-why');
 		expect(within(why).getByText('Why this match')).toBeInTheDocument();
 		expect(why).toHaveTextContent('Runtime 20.0, runtime 164 vs disc 163 min');
-		expect(why).toHaveTextContent('Year 2017 from the file name');
+		expect(why).toHaveTextContent('Year 13.5, year 2017 from the file name');
+	});
+
+	it('after a resolve to another title, says the operator set it instead of explaining the report winner', () => {
+		renderFacts(
+			createJob({
+				status: 'identified',
+				title: 'Something Else',
+				identity_provenance: { title: 'manual' },
+				metadata_json: { identity: { provider: 'tmdb' }, identify_report: BLADE_RUNNER_ACCEPTED } as never
+			})
+		);
+		expect(screen.queryByTestId('match-why')).toBeNull();
+		expect(screen.getByTestId('match-why-manual')).toBeInTheDocument();
 	});
 
 	it('says when the top row of a close shortlist was applied automatically', () => {
@@ -470,7 +492,7 @@ describe('DiscReviewFacts: the weighted match', () => {
 				year: 2017,
 				metadata_json: {
 					identity: { provider: 'tmdb' },
-					identify_match: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
+					identify_report: { ...BLADE_RUNNER_ACCEPTED, picked: 0, auto_picked: true }
 				} as never
 			})
 		);
@@ -482,14 +504,11 @@ describe('DiscReviewFacts: the weighted match', () => {
 			createJob({
 				status: 'awaiting_user_id',
 				title: 'BLADE_RUNNER_2049',
-				metadata_json: {
-					identify_match: BLADE_RUNNER_NO_MATCH,
-					identify_attempts: [{ source: 'tmdb', step: 'title', outcome: 'miss', detail: 'x' }]
-				} as never
+				metadata_json: { identify_report: BLADE_RUNNER_NO_MATCH }
 			})
 		);
 		expect(screen.getByTestId('identify-miss-reason')).toHaveTextContent(
-			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), numbers differ.'
+			'No close match for "Blade Runner 2049". Closest: Blade Runner 2099 (2026, TV), a movie disc.'
 		);
 		expect(screen.queryByTestId('match-why')).toBeNull();
 	});

@@ -11,12 +11,30 @@ vi.mock('$lib/api/client', () => ({
 	apiFetch: (...a: unknown[]) => apiFetch(...a)
 }));
 
-import { fetchIdentity, matchIdentity, unpinIdentity, fetchEpisodes } from '$lib/api/identity';
+import {
+	clearEpisodeMatch,
+	fetchIdentity,
+	matchIdentity,
+	unpinIdentity,
+	fetchEpisodes,
+	fetchSeasons,
+	reidentifyJob
+} from '$lib/api/identity';
 import { resolveJob, setJobMediaType } from '$lib/api/jobs';
 
 beforeEach(() => vi.clearAllMocks());
 
 describe('identity api', () => {
+	it('browses a season and the seasons of any episode source the provider list names', async () => {
+		await fetchEpisodes('job_1', 'newtv', 2);
+		expect(get).toHaveBeenCalledWith('/api/jobs/job_1/identity/episodes?source=newtv&season=2');
+		await fetchSeasons('job_1', 'newtv');
+		expect(get).toHaveBeenCalledWith('/api/jobs/job_1/identity/seasons?source=newtv');
+	});
+	it('clears the episode match', async () => {
+		await clearEpisodeMatch('job_1');
+		expect(del).toHaveBeenCalledWith('/api/jobs/job_1/identity/match');
+	});
 	it('reads the identity', async () => {
 		await fetchIdentity('job_1');
 		expect(get).toHaveBeenCalledWith('/api/jobs/job_1/identity');
@@ -24,6 +42,12 @@ describe('identity api', () => {
 	it('previews and applies a match', async () => {
 		await matchIdentity('job_1', { source: 'tvmaze', season: 1, apply: false });
 		expect(post).toHaveBeenCalledWith('/api/jobs/job_1/identity/match', { source: 'tvmaze', season: 1, apply: false });
+	});
+	it('re-identifies, keeping or discarding the operator edits', async () => {
+		await reidentifyJob('job_1', false);
+		expect(post).toHaveBeenCalledWith('/api/jobs/job_1/identity/reidentify', { discard_manual: false });
+		await reidentifyJob('job_1', true);
+		expect(post).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/reidentify', { discard_manual: true });
 	});
 	it('unpins', async () => {
 		await unpinIdentity('job_1');

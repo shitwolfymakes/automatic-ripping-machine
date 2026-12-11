@@ -1,0 +1,129 @@
+{
+  "name": "seinfeld_s4_d1",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "SEINFELD_S4_D1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 1374,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 1362,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 1368,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 1386,
+        "chapter_count": 6
+      },
+      {
+        "index": 4,
+        "duration_seconds": 1356,
+        "chapter_count": 6
+      },
+      {
+        "index": 5,
+        "duration_seconds": 1374,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "seinfeld.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Seinfeld",
+      "year": 1989,
+      "kind": "tv"
+    },
+    "season": 4,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        4,
+        1
+      ],
+      [
+        "1",
+        4,
+        2
+      ],
+      [
+        "2",
+        4,
+        3
+      ],
+      [
+        "3",
+        4,
+        4
+      ],
+      [
+        "4",
+        4,
+        5
+      ],
+      [
+        "5",
+        4,
+        6
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "Seinfeld",
+      "year": 1989,
+      "kind": "tv"
+    },
+    "season": 4,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        4,
+        1
+      ],
+      [
+        "1",
+        4,
+        2
+      ],
+      [
+        "2",
+        4,
+        3
+      ],
+      [
+        "3",
+        4,
+        4
+      ],
+      [
+        "4",
+        4,
+        5
+      ],
+      [
+        "5",
+        4,
+        6
+      ]
+    ],
+    "shortlist": null
+  }
+}

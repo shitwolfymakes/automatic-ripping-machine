@@ -15,8 +15,8 @@ from fastapi.testclient import TestClient
 from arm_backend.db import get_session
 from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.jwt_utils import issue_access_token
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.dispatcher import Identification
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
+from tests._identify_app import FakeWork, install
 from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
 from arm_common import (
@@ -53,19 +53,6 @@ class _Hub:
         session: Any = None,
     ) -> None:
         self.events.append({"topic": topic, "event_type": event_type, "payload": payload})
-
-
-class _Dispatcher:
-    last_attempts: list[dict[str, Any]] = []
-
-    def __init__(self, result: MetadataResult | None = None) -> None:
-        self.result = result
-
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
-        return Identification(self.result)
-
-    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
-        return Identification(hit)
 
 
 def _config(*, ripping_paused: bool = False, hold_for_review: bool = False) -> Config:
@@ -107,13 +94,13 @@ def _scan_dict(disc_type: str = "dvd") -> dict[str, Any]:
 def _make_ripper_app(
     db: FakeSession,
     *,
-    dispatcher: _Dispatcher | None = None,
+    work: FakeWork | None = None,
     hub: _Hub | None = None,
 ) -> FastAPI:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = dispatcher or _Dispatcher()
     app.state.ws_hub = hub or _Hub()
+    install(app, work=work)
     app.include_router(ripper_router.router)
 
     async def _override() -> FakeSession:
@@ -179,8 +166,8 @@ def test_identify_not_paused_succeeds() -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive_row()]
     db.rows["config"] = [_config(ripping_paused=False)]
-    result = MetadataResult(title="Dune", year=2021, kind="movie", raw={})
-    app = _make_ripper_app(db, dispatcher=_Dispatcher(result))
+    result = ProviderRecord(title="Dune", year=2021, kind="movie", ref=ProviderRef(raw={}))
+    app = _make_ripper_app(db, work=FakeWork(result))
     body = {"drive_id": "drv_x", "scan_result": _scan_dict()}
     with TestClient(app) as client:
         r = client.post("/api/ripper/identify", json=body, headers=_SERVICE_AUTH)

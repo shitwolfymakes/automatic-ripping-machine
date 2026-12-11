@@ -11,11 +11,11 @@
 	// picker (list left, detail right) and "Load more". The caller says what
 	// Use does with the chosen match (the job's resolve, a track's title).
 	import type { Snippet } from 'svelte';
-	import type { MetadataCandidate } from '$lib/types/api.gen';
+	import type { ProviderRecordView } from '$lib/types/api.gen';
 	import { searchMetadata, fetchMediaDetail } from '$lib/api/jobs';
 	import MatchPicker from './MatchPicker.svelte';
 	import { searchProviders, keyedSources } from '$lib/stores/config';
-	import { SEARCH_SOURCES, chooseSource, type SearchSource } from '$lib/settings/search-providers';
+	import { chooseSource, searchSources } from '$lib/settings/search-providers';
 	import TitleSourcePicker from './title-search/TitleSourcePicker.svelte';
 	import {
 		MetadataSearch,
@@ -33,11 +33,11 @@
 		useLabel: string;
 		applying: boolean;
 		/** Use was clicked on a (detail-merged) match. */
-		onuse: (c: MetadataCandidate, at: SearchRowAt) => void;
+		onuse: (c: ProviderRecordView, at: SearchRowAt) => void;
 		/** The results were closed or replaced, or another row was selected. */
 		onreset: () => void;
 		/** Rendered in the detail pane, given the selected row and where it sits. */
-		detail: Snippet<[MetadataCandidate, SearchRowAt]>;
+		detail: Snippet<[ProviderRecordView, SearchRowAt]>;
 	}
 
 	let { searchType, initialQuery, canUse, useLabel, applying, onuse, onreset, detail }: Props = $props();
@@ -45,8 +45,8 @@
 	// Source picker: the provider for this search. Defaults to the Settings
 	// choice for the search type (until the operator picks one); a type change
 	// drops the pick. A keyed source without a saved key is disabled.
-	let pickedSource = $state<SearchSource | null>(null);
-	let sourceOptions = $derived(SEARCH_SOURCES[searchType]);
+	let pickedSource = $state<string | null>(null);
+	let sourceOptions = $derived(searchSources(searchType));
 	let source = $derived(
 		chooseSource(
 			sourceOptions,
@@ -71,21 +71,21 @@
 	let query = $state(initialQuery);
 	let imdbInput = $state('');
 	const search = new MetadataSearch();
-	let results = $state<MetadataCandidate[]>([]);
+	let results = $state<ProviderRecordView[]>([]);
 	let listGen = $state(0);
 
 	// The picker owns the selection; this only spots a row change.
 	let selectedIndex = $state(-1);
 	let at = $derived<SearchRowAt>({ row: selectedIndex, list: listGen });
 
-	function handlePickerSelect(_c: MetadataCandidate, index: number) {
+	function handlePickerSelect(_c: ProviderRecordView, index: number) {
 		if (index !== selectedIndex) onreset();
 		selectedIndex = index;
 	}
 
 	// The query and provider the listed results came from; "Load more" pages
 	// that search, and is offered only while the form still matches it.
-	let searched = $state<{ query: string; source: SearchSource | undefined }>({ query: '', source: undefined });
+	let searched = $state<{ query: string; source: string | undefined }>({ query: '', source: undefined });
 	let canLoadMore = $derived(search.hasMore && searched.query === query.trim() && searched.source === source);
 
 	function closeResults() {
@@ -203,7 +203,7 @@
 			loadingMore={search.loadingMore}
 			onloadmore={handleLoadMore}
 		>
-			{#snippet children(current: MetadataCandidate)}
+			{#snippet children(current: ProviderRecordView)}
 				{@render detail(current, at)}
 			{/snippet}
 		</MatchPicker>

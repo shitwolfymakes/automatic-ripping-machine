@@ -1,6 +1,7 @@
 import type { ConfigFieldMeta } from '$lib/types/api.gen';
 
-/** The thirteen Identification metas, mirroring arm_common's config_metadata. */
+/** The Identification metas: arm_common's config_metadata and the disc databases' switches from the
+ *  providers' settings (as `expandProviderSettings` builds them). */
 const base = { group: 'Identification', tier: 'operator', editable: true } as const;
 
 export const IDENTITY_METAS: ConfigFieldMeta[] = [
@@ -12,7 +13,7 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 		type: 'enum',
 		enum_values: ['tmdb', 'omdb'],
 		enum_labels: { tmdb: 'TMDb', omdb: 'OMDb' },
-		enum_requires: { tmdb: 'tmdb_api_key', omdb: 'omdb_api_key' }
+		enum_requires: { tmdb: 'provider_settings.tmdb.api_key', omdb: 'provider_settings.omdb.api_key' }
 	},
 	{
 		...base,
@@ -22,7 +23,11 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 		type: 'enum',
 		enum_values: ['tmdb', 'omdb', 'tvmaze', 'tvdb'],
 		enum_labels: { tmdb: 'TMDb', omdb: 'OMDb', tvmaze: 'TVmaze', tvdb: 'TVDB' },
-		enum_requires: { tmdb: 'tmdb_api_key', omdb: 'omdb_api_key', tvdb: 'tvdb_api_key' }
+		enum_requires: {
+			tmdb: 'provider_settings.tmdb.api_key',
+			omdb: 'provider_settings.omdb.api_key',
+			tvdb: 'provider_settings.tvdb.api_key'
+		}
 	},
 	{
 		...base,
@@ -35,17 +40,23 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 	},
 	{
 		...base,
-		key: 'thediscdb_enabled',
-		label: 'Match discs against TheDiscDB',
-		help: 'Match discs against the local TheDiscDB snapshot to label titles, pick the main feature, and name extras/episodes.',
-		type: 'bool'
+		key: 'provider_settings.thediscdb.enabled',
+		label: 'TheDiscDB disc map',
+		help: "Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.",
+		type: 'bool',
+		setup_step: null,
+		setup_order: null,
+		signup_url: null
 	},
 	{
 		...base,
-		key: 'crc64service_enabled',
+		key: 'provider_settings.arm_server.enabled',
 		label: 'ARM community database (CRC64)',
 		help: "Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.",
-		type: 'bool'
+		type: 'bool',
+		setup_step: null,
+		setup_order: null,
+		signup_url: null
 	},
 	{
 		...base,
@@ -55,7 +66,7 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 		type: 'ranked',
 		enum_values: ['tmdb', 'omdb'],
 		enum_labels: { tmdb: 'TMDb', omdb: 'OMDb' },
-		enum_requires: { tmdb: 'tmdb_api_key', omdb: 'omdb_api_key' }
+		enum_requires: { tmdb: 'provider_settings.tmdb.api_key', omdb: 'provider_settings.omdb.api_key' }
 	},
 	{
 		...base,
@@ -65,7 +76,7 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 		type: 'ranked',
 		enum_values: ['tmdb', 'tvmaze', 'tvdb'],
 		enum_labels: { tmdb: 'TMDb', tvmaze: 'TVmaze', tvdb: 'TVDB' },
-		enum_requires: { tmdb: 'tmdb_api_key', tvdb: 'tvdb_api_key' }
+		enum_requires: { tmdb: 'provider_settings.tmdb.api_key', tvdb: 'provider_settings.tvdb.api_key' }
 	},
 	{
 		...base,
@@ -99,6 +110,13 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 	},
 	{
 		...base,
+		key: 'tv_auto_apply',
+		label: 'Apply confident TV show matches',
+		help: 'When off, a TV show match waits on the job page for you to confirm it and the disc is held with no countdown. Ripping › Review first still holds every disc.',
+		type: 'bool'
+	},
+	{
+		...base,
 		key: 'movie_auto_pick_best',
 		label: 'Pick the best close movie match',
 		help: "When several movie titles fit a disc closely, apply the top one instead of waiting for you to choose. ARM still holds the disc when the top two score the same or the top title does not fit the disc's name well. Needs Apply confident movie matches on.",
@@ -106,7 +124,7 @@ export const IDENTITY_METAS: ConfigFieldMeta[] = [
 	},
 	{
 		...base,
-		key: 'episode_auto_pick_best',
+		key: 'tv_auto_pick_best',
 		label: 'Pick the best close TV match',
 		help: "When several TV titles fit a disc closely, apply the top one instead of waiting for you to choose. ARM still holds the disc when the top two score the same or the top title does not fit the disc's name well. Needs Apply confident matches on.",
 		type: 'bool'
@@ -134,16 +152,17 @@ export const IDENTITY_DEFAULTS: Record<string, unknown> = {
 	search_provider_movie: 'tmdb',
 	search_provider_tv: 'tvmaze',
 	search_provider_music: 'musicbrainz',
-	thediscdb_enabled: true,
-	crc64service_enabled: true,
+	'provider_settings.thediscdb.enabled': true,
+	'provider_settings.arm_server.enabled': true,
 	movie_sources: ['tmdb', 'omdb'],
 	episode_sources: ['tmdb', 'tvmaze', 'tvdb'],
 	music_sources: ['musicbrainz'],
 	episode_match_tolerance_seconds: 300,
 	movie_auto_apply: true,
 	episode_auto_apply: true,
+	tv_auto_apply: true,
 	movie_auto_pick_best: false,
-	episode_auto_pick_best: false,
+	tv_auto_pick_best: false,
 	music_auto_apply: true,
 	disc_hint_sources: ['bd_title', 'iso_name', 'label']
 };

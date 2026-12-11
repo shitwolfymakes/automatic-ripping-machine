@@ -1,6 +1,7 @@
 // A held episode match: why the source's result was held, the season it
 // guessed, and the other seasons its scan found a fit in.
 import type { IdentityView } from '$lib/types/api.gen';
+import { sourceLabel } from '$lib/episodes/sources';
 
 /** Why a held (suggestion) result was not applied, by the backend's
  * `extra.hold_reasons` code. */
@@ -70,4 +71,25 @@ export function heldSeason(identity: IdentityView, source: string | null, total 
 	let best: SeasonCandidate | null = null;
 	for (const [season, matches] of counts) if (!best || matches > best.matches) best = { season, matches, total };
 	return best;
+}
+
+/** The two placement answers the resolver keeps apart on some tracks, by source name ("TMDb"), and how many
+ * tracks they disagree on. */
+export interface PlacementConflict {
+	scan: string;
+	postRip: string;
+	tracks: number;
+}
+
+/** The identity's placement conflicts (the disc-scan answer stays on those tracks), or null when it has none.
+ * One resolve has one scan and one after-rip placement, so every conflict names the same two sources. */
+export function placementConflict(identity: IdentityView): PlacementConflict | null {
+	const conflicts = identity.conflicts ?? [];
+	const first = conflicts[0];
+	if (!first) return null;
+	return {
+		scan: sourceLabel(first.scan_source),
+		postRip: sourceLabel(first.post_rip_source),
+		tracks: conflicts.length
+	};
 }

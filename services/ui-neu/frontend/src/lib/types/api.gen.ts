@@ -23,8 +23,9 @@ export type AbandonJobRequest = {
 /**
  * AcceptIdentityRequest
  *
- * POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the
- * suggestion's `alternatives`); a shortlist needs it, a single held match takes none.
+ * POST /api/jobs/{id}/identity/accept body. `alternative` is the candidate to apply (an index into the identify
+ * report's `candidates`): a close shortlist needs one of its rows, an ambiguous CD layout takes any release it
+ * offers (the held one when left out), a single held match takes none.
  */
 export type AcceptIdentityRequest = {
     /**
@@ -104,6 +105,30 @@ export type AppriseChannelConfig = {
     fields?: {
         [key: string]: string | number | number | boolean;
     } | null;
+};
+
+/**
+ * ArmServerSettings
+ */
+export type ArmServerSettings = {
+    /**
+     * ARM community database (CRC64)
+     *
+     * Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.
+     */
+    enabled: boolean;
+};
+
+/**
+ * ArmServerSettingsUpdate
+ */
+export type ArmServerSettingsUpdate = {
+    /**
+     * ARM community database (CRC64)
+     *
+     * Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.
+     */
+    enabled?: boolean;
 };
 
 /**
@@ -693,25 +718,10 @@ export type ConfigFieldMeta = {
  */
 export type ConfigUpdateRequest = {
     /**
-     * Tmdb Api Key
-     */
-    tmdb_api_key?: string | null;
-    /**
-     * Omdb Api Key
-     */
-    omdb_api_key?: string | null;
-    /**
-     * Tvdb Api Key
-     */
-    tvdb_api_key?: string | null;
-    /**
      * Makemkv Key
      */
     makemkv_key?: string | null;
-    /**
-     * Musicbrainz User Agent
-     */
-    musicbrainz_user_agent?: string | null;
+    provider_settings?: ProviderSettingsUpdate | null;
     /**
      * Auto Transcode On Idle
      */
@@ -774,14 +784,6 @@ export type ConfigUpdateRequest = {
      */
     makemkv_sdf_enabled?: boolean | null;
     /**
-     * Thediscdb Enabled
-     */
-    thediscdb_enabled?: boolean | null;
-    /**
-     * Thediscdb Refresh Days
-     */
-    thediscdb_refresh_days?: number | null;
-    /**
      * Episode Sources
      */
     episode_sources?: Array<string> | null;
@@ -798,9 +800,13 @@ export type ConfigUpdateRequest = {
      */
     episode_auto_apply?: boolean | null;
     /**
-     * Episode Auto Pick Best
+     * Tv Auto Apply
      */
-    episode_auto_pick_best?: boolean | null;
+    tv_auto_apply?: boolean | null;
+    /**
+     * Tv Auto Pick Best
+     */
+    tv_auto_pick_best?: boolean | null;
     /**
      * Ripping Paused
      */
@@ -864,38 +870,17 @@ export type ConfigUpdateRequest = {
      * Music Auto Apply
      */
     music_auto_apply?: boolean | null;
-    /**
-     * Crc64Service Enabled
-     */
-    crc64service_enabled?: boolean | null;
 };
 
 /**
  * ConfigView
- *
- * `Config` row projected for the UI. `session_signing_key` is intentionally absent.
  */
 export type ConfigView = {
-    /**
-     * Tmdb Api Key
-     */
-    tmdb_api_key: string | null;
-    /**
-     * Omdb Api Key
-     */
-    omdb_api_key: string | null;
-    /**
-     * Tvdb Api Key
-     */
-    tvdb_api_key: string | null;
     /**
      * Makemkv Key
      */
     makemkv_key: string | null;
-    /**
-     * Musicbrainz User Agent
-     */
-    musicbrainz_user_agent: string | null;
+    provider_settings: ProviderSettings;
     /**
      * Auto Transcode On Idle
      */
@@ -974,14 +959,6 @@ export type ConfigView = {
      */
     makemkv_sdf_enabled: boolean;
     /**
-     * Thediscdb Enabled
-     */
-    thediscdb_enabled: boolean;
-    /**
-     * Thediscdb Refresh Days
-     */
-    thediscdb_refresh_days: number;
-    /**
      * Episode Sources
      */
     episode_sources: Array<string>;
@@ -998,9 +975,13 @@ export type ConfigView = {
      */
     episode_auto_apply: boolean;
     /**
-     * Episode Auto Pick Best
+     * Tv Auto Apply
      */
-    episode_auto_pick_best: boolean;
+    tv_auto_apply: boolean;
+    /**
+     * Tv Auto Pick Best
+     */
+    tv_auto_pick_best: boolean;
     /**
      * Ripping Paused
      */
@@ -1068,10 +1049,6 @@ export type ConfigView = {
      * Music Auto Apply
      */
     music_auto_apply: boolean;
-    /**
-     * Crc64Service Enabled
-     */
-    crc64service_enabled: boolean;
     /**
      * Makemkv Key Valid
      */
@@ -1999,78 +1976,12 @@ export type EventTypeInfo = {
     default_body: string;
 };
 
-/**
- * ExternalIds
- */
 export type ExternalIds = {
-    /**
-     * Imdb
-     */
-    imdb?: string | null;
-    /**
-     * Tmdb
-     */
-    tmdb?: string | null;
-    /**
-     * Tvdb
-     */
-    tvdb?: string | null;
-    /**
-     * Tvmaze
-     */
-    tvmaze?: string | null;
-    /**
-     * Anidb
-     */
-    anidb?: string | null;
-    /**
-     * Musicbrainz Release
-     */
-    musicbrainz_release?: string | null;
-    /**
-     * Tmdb Kind
-     */
-    tmdb_kind?: 'movie' | 'tv' | null;
-    [key: string]: unknown;
+    [key: string]: string;
 };
 
-/**
- * ExternalIdsInput
- *
- * `ExternalIds` as a request sends them: each id must have its
- * provider's format (see `external_id_formats`), so a malformed one is a
- * 422 naming the field instead of a failed provider lookup.
- */
 export type ExternalIdsInput = {
-    /**
-     * Imdb
-     */
-    imdb?: string | null;
-    /**
-     * Tmdb
-     */
-    tmdb?: string | null;
-    /**
-     * Tvdb
-     */
-    tvdb?: string | null;
-    /**
-     * Tvmaze
-     */
-    tvmaze?: string | null;
-    /**
-     * Anidb
-     */
-    anidb?: string | null;
-    /**
-     * Musicbrainz Release
-     */
-    musicbrainz_release?: string | null;
-    /**
-     * Tmdb Kind
-     */
-    tmdb_kind?: 'movie' | 'tv' | null;
-    [key: string]: unknown;
+    [key: string]: string | null;
 };
 
 /**
@@ -2115,6 +2026,22 @@ export type FailTaskRequest = {
      * Last Error
      */
     last_error: string;
+};
+
+/**
+ * FieldProvenance
+ *
+ * One job identity field's current value and the source id that set it (None when nothing did).
+ */
+export type FieldProvenance = {
+    /**
+     * Value
+     */
+    value?: unknown;
+    /**
+     * Source
+     */
+    source?: string | null;
 };
 
 /**
@@ -2533,54 +2460,18 @@ export type HeldJobView = {
 };
 
 /**
- * IdentifyAttempt
+ * HoldReason
  *
- * One source tried (or skipped) while identifying a disc, and how that
- * lookup ended. `source` is the provider id (None for a whole-lookup
- * timeout); `step` is the lookup it belongs to; `detail` is what was searched
- * (or a note); `reason` says why a call timed out or errored.
+ * Why an identified job is held for the operator (or, for `close`, routed as a miss).
  */
-export type IdentifyAttempt = {
-    /**
-     * Source
-     */
-    source: string | null;
-    step: IdentifyAttemptStep;
-    kind: MediaType | null;
-    outcome: IdentifyAttemptOutcome;
-    /**
-     * Detail
-     */
-    detail?: string | null;
-    /**
-     * Reason
-     */
-    reason?: string | null;
-    [key: string]: unknown;
-};
+export type HoldReason = 'auto_apply_off' | 'close' | 'ambiguous_toc' | 'previously_ripped' | 'placement_conflict' | 'episode_hold';
 
 /**
- * IdentifyAttemptOutcome
+ * IdentifyReport
  *
- * How one identify attempt ended.
+ * Why the disc was identified as it was. `candidates` are best first (at most 5) and `attempts` at most 20.
  */
-export type IdentifyAttemptOutcome = 'hit' | 'miss' | 'timeout' | 'error' | 'not_configured' | 'no_sources';
-
-/**
- * IdentifyAttemptStep
- *
- * The lookup an identify attempt belongs to.
- */
-export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
-
-/**
- * IdentifyMatch
- *
- * Why the weighted search decided what it did. `candidates` holds at most five, best first; for a
- * shortlist the first `shortlist` of them are the rows to offer. An exact hit (TheDiscDB, fingerprint) is never
- * re-ranked: its own text score is stored with `exact`, and `text_disagrees` when that score is very low.
- */
-export type IdentifyMatch = {
+export type IdentifyReport = {
     /**
      * Version
      */
@@ -2588,47 +2479,76 @@ export type IdentifyMatch = {
     /**
      * Decision
      */
-    decision: 'accept' | 'shortlist' | 'no_match' | 'exact';
+    decision: 'exact' | 'accept' | 'shortlist' | 'no_match';
     /**
-     * Exact
+     * Strategy
      */
-    exact?: 'thediscdb' | 'fingerprint' | null;
+    strategy?: string | null;
     /**
-     * Text Disagrees
+     * Profile
      */
-    text_disagrees?: boolean;
-    /**
-     * Pickable
-     */
-    pickable?: boolean;
-    evidence: MatchEvidence;
-    /**
-     * Queries
-     */
-    queries?: Array<MatchQuery>;
-    calls?: MatchCalls;
+    profile?: string | null;
     /**
      * Candidates
      */
-    candidates?: Array<MatchCandidate>;
+    candidates?: Array<ReportCandidate>;
     /**
      * Shortlist
      */
     shortlist?: number;
+    runner_up?: ReportCandidate | null;
     /**
-     * Picked
+     * Thresholds
      */
-    picked?: number | null;
+    thresholds?: {
+        [key: string]: number;
+    };
+    /**
+     * Queries
+     */
+    queries?: Array<string>;
+    /**
+     * Attempts
+     */
+    attempts?: Array<ReportCall>;
+    held?: ReportCandidate | null;
+    /**
+     * Hold Reasons
+     */
+    hold_reasons?: Array<HoldReason>;
+    outcome?: WorkDisposition | null;
+    /**
+     * Auto Pickable
+     */
+    auto_pickable?: boolean;
     /**
      * Auto Picked
      */
     auto_picked?: boolean;
     /**
-     * Runner Up
+     * Picked
      */
-    runner_up?: number | null;
-    thresholds: MatchThresholds;
-    [key: string]: unknown;
+    picked?: number | null;
+    /**
+     * Text Disagrees
+     */
+    text_disagrees?: boolean;
+    /**
+     * Disc Runtime Minutes
+     */
+    disc_runtime_minutes?: number | null;
+    /**
+     * Toc Candidates
+     */
+    toc_candidates?: Array<ReportTocCandidate>;
+    /**
+     * Placements
+     */
+    placements?: Array<ReportPlacement>;
+    /**
+     * Identified At
+     */
+    identified_at: string;
 };
 
 /**
@@ -2720,81 +2640,24 @@ export type IdentityFacts = {
 };
 
 /**
- * IdentitySuggestion
- *
- * A match identify did not apply: a confident one the media type's "Apply confident matches" switch held
- * (`auto_apply_off`, `ambiguous_toc`), or a shortlist of close ones (`close`; `alternatives` are its rows, best
- * first, and the top-level fields repeat the first). The job keeps its miss title and the `unidentified` flag and
- * waits until the operator accepts it (POST /api/jobs/{id}/identity/accept, with `alternative` for a shortlist) or
- * identifies the disc another way (any resolve clears this section). A held job waits in AWAITING_REVIEW with no
- * countdown; a shortlist with `block_on_miss` off lets the disc rip unidentified and keeps the section.
- */
-export type IdentitySuggestion = {
-    /**
-     * Reason
-     */
-    reason?: 'auto_apply_off' | 'close' | 'ambiguous_toc';
-    /**
-     * Score
-     */
-    score?: number | null;
-    /**
-     * Alternatives
-     */
-    alternatives?: Array<SuggestionCandidate>;
-    /**
-     * Provider
-     */
-    provider: string;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv' | 'music';
-    /**
-     * Poster Url
-     */
-    poster_url?: string | null;
-    external_ids?: ExternalIds;
-    /**
-     * Overview
-     */
-    overview?: string | null;
-    music?: MusicMeta | null;
-    /**
-     * Disc Number
-     */
-    disc_number?: number | null;
-    /**
-     * Payload
-     */
-    payload?: {
-        [key: string]: unknown;
-    };
-    /**
-     * Toc Candidates
-     */
-    toc_candidates?: Array<TocCandidate>;
-    /**
-     * Suggested At
-     */
-    suggested_at: string;
-    [key: string]: unknown;
-};
-
-/**
  * IdentityView
  *
- * `GET /api/jobs/{id}/identity` response.
+ * `GET /api/jobs/{id}/identity` response: the job's identity fields with their provenance, the identify
+ * report and its placement summaries, every source's claims, each track's identity and the placement
+ * conflicts the resolver found.
  */
 export type IdentityView = {
+    /**
+     * Fields
+     */
+    fields?: {
+        [key: string]: FieldProvenance;
+    };
+    report?: IdentifyReport | null;
+    /**
+     * Placements
+     */
+    placements?: Array<ReportPlacement>;
     /**
      * Sources
      */
@@ -2811,6 +2674,10 @@ export type IdentityView = {
      * Tracks
      */
     tracks?: Array<TrackIdentityView>;
+    /**
+     * Conflicts
+     */
+    conflicts?: Array<PlacementConflictView>;
 };
 
 /**
@@ -3243,6 +3110,20 @@ export type JobClaim = {
      * Year
      */
     year?: number | null;
+    /**
+     * End Year
+     */
+    end_year?: number | null;
+    media_type?: MediaType | null;
+    external_ids?: ExternalIds | null;
+    /**
+     * Cleared Ids
+     */
+    cleared_ids?: Array<string> | null;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
 };
 
 /**
@@ -3385,18 +3266,17 @@ export type JobMetadata = {
     } | null;
     flags?: JobFlags;
     previously_ripped?: PreviouslyRipped | null;
-    identity_suggestion?: IdentitySuggestion | null;
-    /**
-     * Identify Attempts
-     */
-    identify_attempts?: Array<IdentifyAttempt> | null;
     /**
      * Default Album Indexes
      */
     default_album_indexes?: {
         [key: string]: number;
     };
-    identify_match?: IdentifyMatch | null;
+    identify_report?: IdentifyReport | null;
+    /**
+     * Identify Source Name
+     */
+    identify_source_name?: string | null;
     /**
      * Provider Raw
      */
@@ -3535,6 +3415,10 @@ export type JobView = {
      */
     parked_applications?: Array<ParkedApplicationView>;
     /**
+     * Has Series
+     */
+    has_series?: boolean;
+    /**
      * Disc Number
      */
     disc_number?: number | null;
@@ -3585,14 +3469,6 @@ export type JobView = {
      * titles, no feature): the title search defaults to TV.
      */
     readonly looks_episodic: boolean;
-    /**
-     * Has Series
-     *
-     * A TV show is known: a TMDb id of kind tv, a TVDB or TVmaze id, or a
-     * show id some episode source resolved. False means the
-     * Match Episodes tab asks for the series first.
-     */
-    readonly has_series: boolean;
     /**
      * Episodes Unsure
      *
@@ -3794,69 +3670,6 @@ export type ManualTriggerResponse = {
 };
 
 /**
- * MatchCalls
- */
-export type MatchCalls = {
-    /**
-     * List
-     */
-    list?: number;
-    /**
-     * Detail
-     */
-    detail?: number;
-    /**
-     * Cached
-     */
-    cached?: number;
-};
-
-/**
- * MatchCandidate
- */
-export type MatchCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv';
-    /**
-     * Runtime
-     */
-    runtime?: number | null;
-    /**
-     * Providers
-     */
-    providers?: Array<string>;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    /**
-     * Ids
-     */
-    ids?: {
-        [key: string]: string;
-    };
-    /**
-     * Score
-     */
-    score: number;
-    parts: MatchParts;
-    /**
-     * Flags
-     */
-    flags?: Array<string>;
-};
-
-/**
  * MatchEntryView
  *
  * One title's episode match within a `MatchOutcomeView`.
@@ -3886,40 +3699,6 @@ export type MatchEntryView = {
      * Confidence
      */
     confidence?: number | null;
-};
-
-/**
- * MatchEvidence
- */
-export type MatchEvidence = {
-    /**
-     * Titles
-     */
-    titles?: Array<MatchTitle>;
-    /**
-     * Years
-     */
-    years?: Array<MatchYear>;
-    /**
-     * Numbers
-     */
-    numbers?: Array<string>;
-    /**
-     * Runtime Min
-     */
-    runtime_min?: Array<number>;
-    /**
-     * Runtime Source
-     */
-    runtime_source?: 'structure' | 'titles' | 'episodes' | null;
-    /**
-     * P Tv
-     */
-    p_tv: number;
-    /**
-     * Kind Reasons
-     */
-    kind_reasons?: Array<string>;
 };
 
 /**
@@ -3965,34 +3744,6 @@ export type MatchOutcomeView = {
 };
 
 /**
- * MatchParts
- *
- * The weighted parts of a candidate's score; they add up to `score`.
- */
-export type MatchParts = {
-    /**
-     * Title
-     */
-    title: number;
-    /**
-     * Year
-     */
-    year: number;
-    /**
-     * Runtime
-     */
-    runtime: number;
-    /**
-     * Kind
-     */
-    kind: number;
-    /**
-     * Agreement
-     */
-    agreement: number;
-};
-
-/**
  * MatchPreview
  *
  * `POST /api/jobs/{id}/identity/match` response, for both
@@ -4007,20 +3758,6 @@ export type MatchPreview = {
 };
 
 /**
- * MatchQuery
- */
-export type MatchQuery = {
-    /**
-     * Text
-     */
-    text: string;
-    /**
-     * Kinds
-     */
-    kinds: Array<'movie' | 'tv'>;
-};
-
-/**
  * MatchRequest
  *
  * `POST /api/jobs/{id}/identity/match` body.
@@ -4029,7 +3766,7 @@ export type MatchRequest = {
     /**
      * Source
      */
-    source?: 'tmdb' | 'tvmaze' | 'tvdb' | null;
+    source?: string | null;
     /**
      * Season
      */
@@ -4050,70 +3787,6 @@ export type MatchRequest = {
      * Scan Seasons
      */
     scan_seasons?: boolean;
-};
-
-/**
- * MatchThresholds
- */
-export type MatchThresholds = {
-    /**
-     * Accept
-     */
-    accept: number;
-    /**
-     * Margin
-     */
-    margin: number;
-    /**
-     * Floor
-     */
-    floor: number;
-    /**
-     * Title Min
-     */
-    title_min: number;
-};
-
-/**
- * MatchTitle
- *
- * One disc text the search read: where it came from, as written, and the title left once noise was stripped.
- */
-export type MatchTitle = {
-    /**
-     * Source
-     */
-    source: string;
-    /**
-     * Text
-     */
-    text: string;
-    /**
-     * Core
-     */
-    core: string;
-    /**
-     * Optional
-     */
-    optional?: Array<string>;
-};
-
-/**
- * MatchYear
- */
-export type MatchYear = {
-    /**
-     * Year
-     */
-    year: number;
-    /**
-     * Sources
-     */
-    sources: Array<string>;
-    /**
-     * Reliability
-     */
-    reliability: number;
 };
 
 /**
@@ -4141,58 +3814,6 @@ export type MemoryInfo = {
      * Percent
      */
     percent: number;
-};
-
-/**
- * MetadataCandidate
- */
-export type MetadataCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: string;
-    /**
-     * Poster Url
-     */
-    poster_url?: string | null;
-    /**
-     * Provider Id
-     */
-    provider_id?: string | null;
-    /**
-     * Release Type
-     */
-    release_type?: string | null;
-    /**
-     * Format
-     */
-    format?: string | null;
-    /**
-     * Country
-     */
-    country?: string | null;
-    /**
-     * Status
-     */
-    status?: string | null;
-    /**
-     * Track Count
-     */
-    track_count?: number | null;
-    external_ids?: ExternalIds | null;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    facts?: IdentityFacts | null;
 };
 
 /**
@@ -4290,7 +3911,7 @@ export type MetadataSearchResponse = {
     /**
      * Candidates
      */
-    candidates: Array<MetadataCandidate>;
+    candidates: Array<ProviderRecordView>;
     /**
      * Detail
      */
@@ -4402,6 +4023,60 @@ export type MusicMeta = {
      */
     genres?: Array<GenreVote>;
     [key: string]: unknown;
+};
+
+/**
+ * MusicRecordExtension
+ *
+ * What a music search result shows of its release: the release facts only.
+ */
+export type MusicRecordExtension = {
+    /**
+     * Kind
+     */
+    kind: 'music';
+    release: MusicRelease;
+};
+
+/**
+ * MusicRelease
+ *
+ * The release facts a music candidate shows, each None when the provider did not send a value of the right
+ * type.
+ */
+export type MusicRelease = {
+    /**
+     * Release Type
+     */
+    release_type?: string | null;
+    /**
+     * Format
+     */
+    format?: string | null;
+    /**
+     * Country
+     */
+    country?: string | null;
+    /**
+     * Status
+     */
+    status?: string | null;
+    /**
+     * Track Count
+     */
+    track_count?: number | null;
+    /**
+     * Disc Count
+     */
+    disc_count?: number | null;
+    /**
+     * Catalog Number
+     */
+    catalog_number?: string | null;
+    /**
+     * Barcode
+     */
+    barcode?: string | null;
 };
 
 /**
@@ -4924,6 +4599,30 @@ export type NotificationTestResult = {
 };
 
 /**
+ * OmdbSettings
+ */
+export type OmdbSettings = {
+    /**
+     * OMDb API key
+     *
+     * Open Movie Database API key (1000 req/day free tier).
+     */
+    api_key: string | null;
+};
+
+/**
+ * OmdbSettingsUpdate
+ */
+export type OmdbSettingsUpdate = {
+    /**
+     * OMDb API key
+     *
+     * Open Movie Database API key (1000 req/day free tier).
+     */
+    api_key?: string | null;
+};
+
+/**
  * OutputMode
  */
 export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
@@ -5012,6 +4711,26 @@ export type PathStatus = {
 };
 
 /**
+ * PlacementConflictView
+ *
+ * A track the disc-scan and after-rip placements place differently; the disc-scan answer stays on it.
+ */
+export type PlacementConflictView = {
+    /**
+     * Track Ref
+     */
+    track_ref: string;
+    /**
+     * Scan Source
+     */
+    scan_source: string;
+    /**
+     * Post Rip Source
+     */
+    post_rip_source: string;
+};
+
+/**
  * PreviousRipView
  *
  * The earlier rip a held disc matched (on_previously_ripped=hold), as the
@@ -5063,6 +4782,167 @@ export type PreviouslyRipped = {
  * (a job in POST_RIP_JOB_STATUSES, on any drive).
  */
 export type PreviouslyRippedAction = 'hold' | 'reject' | 'rip';
+
+/**
+ * ProviderRecordView
+ */
+export type ProviderRecordView = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
+    /**
+     * Provider Id
+     */
+    provider_id?: string | null;
+    external_ids?: ExternalIds | null;
+    /**
+     * Provider
+     */
+    provider?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Extension
+     */
+    extension?: ({
+        kind: 'video';
+    } & VideoRecordExtension) | ({
+        kind: 'music';
+    } & MusicRecordExtension) | null;
+};
+
+/**
+ * ProviderSettingField
+ *
+ * One field of a provider's settings (`ConfigView.provider_settings[<provider id>][<name>]`).
+ */
+export type ProviderSettingField = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Type
+     */
+    type: 'secret' | 'string' | 'bool' | 'int' | 'url' | 'datetime';
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Read Only
+     */
+    read_only: boolean;
+    /**
+     * Help
+     */
+    help: string | null;
+    /**
+     * Signup Url
+     */
+    signup_url: string | null;
+    /**
+     * Doc Url
+     */
+    doc_url: string | null;
+    /**
+     * Disc Kinds
+     */
+    disc_kinds: Array<string> | null;
+};
+
+/**
+ * ProviderSettings
+ */
+export type ProviderSettings = {
+    tmdb: TmdbSettings;
+    omdb: OmdbSettings;
+    tvdb: TvdbSettings;
+    arm_server: ArmServerSettings;
+    thediscdb: TheDiscDbSettings;
+};
+
+/**
+ * ProviderSettingsUpdate
+ */
+export type ProviderSettingsUpdate = {
+    tmdb?: TmdbSettingsUpdate | null;
+    omdb?: OmdbSettingsUpdate | null;
+    tvdb?: TvdbSettingsUpdate | null;
+    arm_server?: ArmServerSettingsUpdate | null;
+    thediscdb?: TheDiscDbSettingsUpdate | null;
+};
+
+/**
+ * ProviderView
+ *
+ * One metadata provider, as GET /api/metadata/providers lists it.
+ */
+export type ProviderView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Id Key
+     */
+    id_key?: string | null;
+    /**
+     * Id Label
+     */
+    id_label?: string | null;
+    /**
+     * Aux Id Keys
+     */
+    aux_id_keys: Array<string>;
+    /**
+     * Id Kind Key
+     */
+    id_kind_key?: string | null;
+    /**
+     * Kinds
+     */
+    kinds: Array<string>;
+    /**
+     * Capabilities
+     */
+    capabilities: Array<string>;
+    /**
+     * Requires Key
+     */
+    requires_key?: string | null;
+    /**
+     * Detail Url Template
+     */
+    detail_url_template?: string | null;
+    /**
+     * Id Format
+     */
+    id_format?: string | null;
+    /**
+     * Settings Fields
+     */
+    settings_fields: Array<ProviderSettingField>;
+};
 
 /**
  * RegisterRequest
@@ -5147,6 +5027,18 @@ export type RegisterTranscoderResponse = {
 };
 
 /**
+ * ReidentifyRequest
+ *
+ * `POST /api/jobs/{id}/identity/reidentify` body: `discard_manual` also drops the operator's own claims.
+ */
+export type ReidentifyRequest = {
+    /**
+     * Discard Manual
+     */
+    discard_manual?: boolean;
+};
+
+/**
  * RenameRequest
  */
 export type RenameRequest = {
@@ -5162,6 +5054,166 @@ export type RenameRequest = {
      * New Name
      */
     new_name: string;
+};
+
+/**
+ * ReportCall
+ *
+ * One provider call the identify made; `ms` is 0 for an answer from the cache.
+ */
+export type ReportCall = {
+    /**
+     * Provider
+     */
+    provider: string;
+    /**
+     * Capability
+     */
+    capability: string;
+    /**
+     * Query
+     */
+    query?: string | null;
+    /**
+     * Status
+     */
+    status: 'ok' | 'miss' | 'error' | 'timeout';
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Ms
+     */
+    ms: number;
+    /**
+     * Error
+     */
+    error?: string | null;
+};
+
+/**
+ * ReportCandidate
+ */
+export type ReportCandidate = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Kind
+     */
+    kind: 'movie' | 'tv' | 'music';
+    /**
+     * Provider
+     */
+    provider?: string | null;
+    /**
+     * Provider Ref
+     */
+    provider_ref?: string | null;
+    ids?: ExternalIds;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
+    /**
+     * Runtime Minutes
+     */
+    runtime_minutes?: number | null;
+    /**
+     * Score
+     */
+    score: number;
+    /**
+     * Features
+     */
+    features?: Array<ReportFeature>;
+};
+
+/**
+ * ReportFeature
+ *
+ * One scoring feature of a candidate: its raw value, the profile's weight for it and a short note.
+ */
+export type ReportFeature = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Value
+     */
+    value: number;
+    /**
+     * Weight
+     */
+    weight: number;
+    /**
+     * Note
+     */
+    note: string;
+};
+
+/**
+ * ReportPlacement
+ *
+ * What one placer settled on, without its per-track detail.
+ */
+export type ReportPlacement = {
+    /**
+     * Method
+     */
+    method: string;
+    /**
+     * Round
+     */
+    round: 'scan' | 'post_rip';
+    /**
+     * Status
+     */
+    status: 'ok' | 'miss' | 'skipped' | 'error';
+    /**
+     * Margin
+     */
+    margin?: number | null;
+    /**
+     * Hold Reasons
+     */
+    hold_reasons?: Array<string>;
+    /**
+     * Tracks Placed
+     */
+    tracks_placed: number;
+};
+
+/**
+ * ReportTocCandidate
+ *
+ * One release that fits a CD's track layout, shown when several do.
+ */
+export type ReportTocCandidate = {
+    /**
+     * Id
+     */
+    id?: string | null;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Date
+     */
+    date?: string | null;
+    /**
+     * Artist
+     */
+    artist?: string | null;
+    [key: string]: unknown;
 };
 
 /**
@@ -5210,7 +5262,7 @@ export type ResolveMatch = {
     /**
      * Provider
      */
-    provider: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+    provider: string;
     /**
      * Poster Url
      */
@@ -5223,6 +5275,10 @@ export type ResolveMatch = {
      * Poster Url Manual
      */
     poster_url_manual?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
     facts?: IdentityFacts | null;
 };
 
@@ -5241,14 +5297,10 @@ export type ResolveMatch = {
  * dialog after a disc-hint source already filled disc_number/disc_total --
  * must not wipe them), **explicit null = clear** it (the operator saying
  * "this isn't a season" / "clear the kind" / "clear the disc position").
- * The same omitted=keep / explicit-null=clears rule applies per-field
+ * The same omitted=keep / explicit-null=clears rule applies per key
  * inside `external_ids`: sending `external_ids` at all starts an identity
- * edit, and each of its member fields (imdb/tmdb/tvdb/musicbrainz_release)
- * that is explicitly present -- even as `null` -- clears that one id,
- * while a member field left out of the payload keeps its previously
- * stored value. Distinguishing "sent null" from "not sent" requires
- * Pydantic's `model_fields_set`, not an `is not None` check, since both
- * collapse to the same `None` once parsed.
+ * edit, and each id key present -- even as `null` -- sets or clears that
+ * one id, while a key left out keeps its previously stored value.
  */
 export type ResolveRequest = {
     /**
@@ -6390,6 +6442,14 @@ export type SourceClaims = {
      */
     detail?: string | null;
     /**
+     * Margin
+     */
+    margin?: number | null;
+    /**
+     * Round
+     */
+    round?: 'scan' | 'post_rip' | null;
+    /**
      * Inputs
      */
     inputs?: {
@@ -6456,6 +6516,10 @@ export type SourceSummary = {
     extra?: {
         [key: string]: unknown;
     };
+    /**
+     * Unusable Reason
+     */
+    unusable_reason?: string | null;
 };
 
 /**
@@ -6526,49 +6590,6 @@ export type StorageRoot = {
      * Percent
      */
     percent: number;
-};
-
-/**
- * SuggestionCandidate
- *
- * One row of a shortlist. It carries no provider record: accepting it asks the provider for the title again by
- * `ids`, so the job's metadata does not grow by five payloads.
- */
-export type SuggestionCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv';
-    /**
-     * Runtime
-     */
-    runtime?: number | null;
-    /**
-     * Providers
-     */
-    providers?: Array<string>;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    /**
-     * Ids
-     */
-    ids?: {
-        [key: string]: string;
-    };
-    /**
-     * Score
-     */
-    score: number;
 };
 
 /**
@@ -6721,6 +6742,46 @@ export type TemplatePreviewResponse = {
 };
 
 /**
+ * TheDiscDbSettings
+ */
+export type TheDiscDbSettings = {
+    /**
+     * TheDiscDB disc map
+     *
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.
+     */
+    enabled: boolean;
+    /**
+     * TheDiscDB refresh interval (days)
+     *
+     * How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub.
+     */
+    refresh_days: number;
+    /**
+     * Snapshot last refreshed
+     */
+    refreshed_at: string | null;
+};
+
+/**
+ * TheDiscDbSettingsUpdate
+ */
+export type TheDiscDbSettingsUpdate = {
+    /**
+     * TheDiscDB disc map
+     *
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.
+     */
+    enabled?: boolean;
+    /**
+     * TheDiscDB refresh interval (days)
+     *
+     * How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub.
+     */
+    refresh_days?: number;
+};
+
+/**
  * TitleClass
  *
  * What the classifier (arm_common.title_classes) decides about one scanned
@@ -6763,28 +6824,27 @@ export type TitlesReport = {
 };
 
 /**
- * TocCandidate
- *
- * One release that fits a CD's track layout, shown when several do.
+ * TmdbSettings
  */
-export type TocCandidate = {
+export type TmdbSettings = {
     /**
-     * Id
+     * TMDb API key
+     *
+     * The Movie Database API key (free; recommended).
      */
-    id?: string | null;
+    api_key: string | null;
+};
+
+/**
+ * TmdbSettingsUpdate
+ */
+export type TmdbSettingsUpdate = {
     /**
-     * Title
+     * TMDb API key
+     *
+     * The Movie Database API key (free; recommended).
      */
-    title?: string | null;
-    /**
-     * Date
-     */
-    date?: string | null;
-    /**
-     * Artist
-     */
-    artist?: string | null;
-    [key: string]: unknown;
+    api_key?: string | null;
 };
 
 /**
@@ -7593,6 +7653,30 @@ export type TranscodeWorkerView = {
 };
 
 /**
+ * TvdbSettings
+ */
+export type TvdbSettings = {
+    /**
+     * TVDb API key
+     *
+     * Needed for the TVDB episode source.
+     */
+    api_key: string | null;
+};
+
+/**
+ * TvdbSettingsUpdate
+ */
+export type TvdbSettingsUpdate = {
+    /**
+     * TVDb API key
+     *
+     * Needed for the TVDB episode source.
+     */
+    api_key?: string | null;
+};
+
+/**
  * UserDisabledRequest
  */
 export type UserDisabledRequest = {
@@ -7678,6 +7762,19 @@ export type ValidationError = {
 };
 
 /**
+ * VideoRecordExtension
+ *
+ * What a film or show search result shows of its extension: the facts only.
+ */
+export type VideoRecordExtension = {
+    /**
+     * Kind
+     */
+    kind: 'video';
+    facts?: IdentityFacts | null;
+};
+
+/**
  * WholeDiscRipRequest
  *
  * POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
@@ -7690,6 +7787,14 @@ export type WholeDiscRipRequest = {
      */
     copy_as: 'data' | 'iso';
 };
+
+/**
+ * WorkDisposition
+ *
+ * What was done with the work verdict. It is decided once (at identify, once a structure scan's title map
+ * lands, or by the operator's accept or resolve) and every later settle reads it back.
+ */
+export type WorkDisposition = 'applied' | 'held' | 'auto_picked' | 'close_miss' | 'miss';
 
 /**
  * HeldJobView
@@ -7782,6 +7887,10 @@ export type JobViewWritable = {
      * Parked Applications
      */
     parked_applications?: Array<ParkedApplicationView>;
+    /**
+     * Has Series
+     */
+    has_series?: boolean;
     /**
      * Disc Number
      */
@@ -9222,6 +9331,36 @@ export type GetIdentityApiJobsJobIdIdentityGetResponses = {
 
 export type GetIdentityApiJobsJobIdIdentityGetResponse = GetIdentityApiJobsJobIdIdentityGetResponses[keyof GetIdentityApiJobsJobIdIdentityGetResponses];
 
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostData = {
+    body: ReidentifyRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/identity/reidentify';
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostError = ReidentifyApiJobsJobIdIdentityReidentifyPostErrors[keyof ReidentifyApiJobsJobIdIdentityReidentifyPostErrors];
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: IdentityView;
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostResponse = ReidentifyApiJobsJobIdIdentityReidentifyPostResponses[keyof ReidentifyApiJobsJobIdIdentityReidentifyPostResponses];
+
 export type ClearEpisodeMatchApiJobsJobIdIdentityMatchDeleteData = {
     body?: never;
     path: {
@@ -9324,7 +9463,7 @@ export type BrowseEpisodesApiJobsJobIdIdentityEpisodesGetData = {
         /**
          * Source
          */
-        source: 'tmdb' | 'tvmaze' | 'tvdb';
+        source: string;
         /**
          * Season
          */
@@ -9363,7 +9502,7 @@ export type BrowseSeasonsApiJobsJobIdIdentitySeasonsGetData = {
         /**
          * Source
          */
-        source: 'tmdb' | 'tvmaze' | 'tvdb';
+        source: string;
     };
     url: '/api/jobs/{job_id}/identity/seasons';
 };
@@ -11098,7 +11237,7 @@ export type CheckKeyApiConfigKeysNameCheckPostData = {
         /**
          * Name
          */
-        name: 'tmdb' | 'omdb' | 'tvdb' | 'makemkv';
+        name: string;
     };
     query?: never;
     url: '/api/config/keys/{name}/check';
@@ -11138,6 +11277,24 @@ export type GetDiagnosticsApiDiagnosticsGetResponses = {
 
 export type GetDiagnosticsApiDiagnosticsGetResponse = GetDiagnosticsApiDiagnosticsGetResponses[keyof GetDiagnosticsApiDiagnosticsGetResponses];
 
+export type ListProvidersApiMetadataProvidersGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/metadata/providers';
+};
+
+export type ListProvidersApiMetadataProvidersGetResponses = {
+    /**
+     * Response List Providers Api Metadata Providers Get
+     *
+     * Successful Response
+     */
+    200: Array<ProviderView>;
+};
+
+export type ListProvidersApiMetadataProvidersGetResponse = ListProvidersApiMetadataProvidersGetResponses[keyof ListProvidersApiMetadataProvidersGetResponses];
+
 export type SearchMetadataApiMetadataSearchGetData = {
     body?: never;
     path?: never;
@@ -11153,7 +11310,7 @@ export type SearchMetadataApiMetadataSearchGetData = {
         /**
          * Provider
          */
-        provider?: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb' | null;
+        provider?: string | null;
         /**
          * Page
          */
@@ -11187,7 +11344,7 @@ export type MatchDetailsApiMetadataDetailsGetData = {
         /**
          * Provider
          */
-        provider: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+        provider: string;
         /**
          * Id
          */
@@ -11221,15 +11378,13 @@ export type MatchDetailsApiMetadataDetailsGetResponse = MatchDetailsApiMetadataD
 export type LookupMetadataApiMetadataLookupGetData = {
     body?: never;
     path?: never;
-    query?: {
+    query: {
         /**
          * Imdb Id
+         *
+         * IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161
          */
-        imdb_id?: string | null;
-        /**
-         * Crc64
-         */
-        crc64?: string | null;
+        imdb_id: string;
     };
     url: '/api/metadata/lookup';
 };

@@ -1,6 +1,8 @@
 import pytest
 from arm_backend.config import Settings
-from arm_backend.env_registry import CONTAINER_PUBLIC_ENV, ENV_GROUP_ORDER, EnvVarMeta
+from arm_backend.env_registry import CONTAINER_PUBLIC_ENV, ENV_GROUP_ORDER
+from arm_backend.env_var import EnvVar
+from arm_backend.metadata.providers.settings import env_settings
 from arm_backend.ripper_container_spec import container_spec
 from arm_backend.system_environment import (
     _effective,
@@ -40,7 +42,16 @@ def _var(groups: list[EnvGroupView], key: str) -> EnvVarView:
 def test_groups_follow_order_and_cover_every_field(make_settings):
     groups = build_env_groups(make_settings(), Config(id=1), 0)
     assert [g.name for g in groups] == [n for n in ENV_GROUP_ORDER if any(g.name == n for g in groups)]
-    assert {v.key for g in groups for v in g.vars} == set(Settings.model_fields)
+    assert {v.key for g in groups for v in g.vars} == set(Settings.model_fields) | set(env_settings())
+
+
+def test_a_provider_env_setting_is_reported_with_its_source(make_settings, monkeypatch):
+    monkeypatch.setenv("ARM_TVDB_BASE_URL", "https://user:pw@tvdb.lan/v4")
+    groups = build_env_groups(make_settings(), Config(id=1), 0)
+    tvdb, tmdb = _var(groups, "ARM_TVDB_BASE_URL"), _var(groups, "ARM_TMDB_BASE_URL")
+    assert (tvdb.value, tvdb.source) == ("https://***@tvdb.lan/v4", "env")  # a URL's credentials are masked
+    assert (tmdb.value, tmdb.source) == ("https://api.themoviedb.org/3", "default")
+    assert _var(groups, "ARM_THEDISCDB_PATH") in next(g for g in groups if g.name == "Paths").vars
 
 
 def test_secret_masked_but_reported_set(make_settings):
@@ -282,4 +293,4 @@ def test_tab_for_unknown_setting_falls_back_to_gpus_tab() -> None:
 
 
 def test_effective_unknown_seed_is_none() -> None:
-    assert _effective(EnvVarMeta("Transcode", seed_of="no_such_setting"), "1", None, 0) is None
+    assert _effective(EnvVar("Transcode", seed_of="no_such_setting"), "1", None, 0) is None

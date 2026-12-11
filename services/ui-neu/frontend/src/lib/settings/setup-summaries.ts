@@ -1,9 +1,8 @@
 import type { ConfigView, DriveView, GpuView, SetupView } from '$lib/types/api.gen';
-import { effectiveMovieProvider } from '$lib/settings/search-providers';
+import { keyedProviders } from '$lib/settings/provider-settings';
+import { effectiveSearchProvider } from '$lib/settings/search-providers';
 import { providerLabel } from '$lib/settings/provider-labels';
 import { plural } from '$lib/utils/plural';
-
-const LOOKUP_KEYS = ['tmdb_api_key', 'omdb_api_key', 'tvdb_api_key'] as const satisfies readonly (keyof ConfigView)[];
 
 /** What the Finish step's summary lines are worked out from. */
 export interface SummaryInputs {
@@ -45,11 +44,11 @@ export function makemkvSummary(config: ConfigView): string {
 
 /** The Metadata line: saved lookup keys and the provider titles are looked up with. */
 export function metadataSummary(config: ConfigView): string {
-	const keys = LOOKUP_KEYS.filter((k) => !!config[k]).length;
+	const keys = Object.values(keyedProviders(config.provider_settings)).filter(Boolean).length;
 	// The provider the backend will actually search with, not the raw
 	// setting: an unkeyed choice falls back, and a TVDb-only install has
-	// no movie provider at all (see effectiveMovieProvider).
-	const movieProvider = effectiveMovieProvider(config);
+	// no movie provider at all (see effectiveSearchProvider).
+	const movieProvider = effectiveSearchProvider(config, 'movie');
 	const lookedUpWith = movieProvider ? ` Titles looked up with ${providerLabel(movieProvider)}.` : '';
 	return keys ? `${countOf(keys, 'key')} saved.${lookedUpWith}` : 'No lookup key yet';
 }

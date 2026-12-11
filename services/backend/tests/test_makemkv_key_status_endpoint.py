@@ -21,7 +21,6 @@ _SERVICE_AUTH = {"Authorization": "Bearer tok-service"}
 def _app(db: FakeSession) -> FastAPI:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = None
     app.state.ws_hub = None
     app.include_router(ripper_router.router)
 

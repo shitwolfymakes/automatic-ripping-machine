@@ -47,6 +47,8 @@ from arm_common import (
 
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
+from tests._identify_app import install
+from arm_common import Config
 
 
 @pytest.fixture
@@ -198,6 +200,8 @@ def _make_app(
     app = FastAPI()
     app.state.signing_key = signing_key
     app.state.ws_hub = hub
+    install(app)
+    db.rows.setdefault("config", [Config(id=1)])
     app.include_router(jobs_router.router)
 
     async def _override_session() -> FakeSession:
@@ -605,6 +609,7 @@ def test_resolve_on_held_disc_with_review_tracks_keeps_application_parked(signin
         )
     assert r.status_code == 200, r.text
     body = r.json()
+    # A resolve names the work, it does not start the rip: the hold stays.
     assert body["job"]["status"] == "awaiting_review"
 
     assert len(body["fan_out"]) == 1
@@ -734,7 +739,7 @@ def test_resolve_unidentified_ripped_job_runs_after_rip(
     flag) can now queue the routed session under the right name. An
     identified rip, or an unidentified CD's (applied at once), already had
     its after-rip step at rip-complete."""
-    import arm_backend.identity.resolve_service as resolve_service
+    import arm_backend.identify.resolve.operator as operator_mod
 
     db = FakeSession()
     hub = _CapturingHub()
@@ -751,8 +756,8 @@ def test_resolve_unidentified_ripped_job_runs_after_rip(
         calls.append("fan_out")
         return []
 
-    monkeypatch.setattr(resolve_service, "after_rip", fake_after_rip)
-    monkeypatch.setattr(resolve_service, "fan_out_waiting_identify_applications", fake_fan_out)
+    monkeypatch.setattr(operator_mod, "after_rip", fake_after_rip)
+    monkeypatch.setattr(operator_mod, "fan_out_waiting_identify_applications", fake_fan_out)
     app, token = _make_app(signing_key, db, tmp_path, hub)
     with TestClient(app) as client:
         r = client.post(
@@ -891,6 +896,6 @@ def test_resolve_logs_in_the_jobs_context(signing_key: bytes, tmp_path: Path, jo
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    (line,) = [entry for entry in job_log.lines(logger_prefix="arm_backend.identity.resolve_service")]
+    (line,) = [entry for entry in job_log.lines(logger_prefix="arm_backend.identify.resolve.operator")]
     assert line["msg"] == "resolve -> identified title=Iron Man fan_out=1"
     assert line["job_id"] == "job_01JZXR7K3M5Q8N4VWA00000001"

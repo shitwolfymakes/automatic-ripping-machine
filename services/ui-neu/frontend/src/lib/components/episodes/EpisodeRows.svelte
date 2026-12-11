@@ -2,7 +2,7 @@
 	// The Match Episodes rows: a table on desktop, stacked cards below 640px.
 	// Presentational only - the panel owns the data and the actions.
 	import { type EpisodeRow } from '../../episodes/episode-model';
-	import { SOURCE_LABEL } from '$lib/episodes/sources';
+	import { sourceLabel } from '$lib/episodes/sources';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
 	import SeasonSelect from './SeasonSelect.svelte';
@@ -66,7 +66,7 @@
 	const ORIGIN_CHIP = { auto: 'chip-info', guess: 'chip-warning', you: '', none: '' } as const;
 
 	function originLabel(row: EpisodeRow): string {
-		const label = SOURCE_LABEL[row.origin.source ?? ''] ?? row.origin.source ?? '';
+		const label = row.origin.source ? sourceLabel(row.origin.source) : '';
 		if (row.origin.kind === 'auto') return `Auto, ${label}`;
 		if (row.origin.kind === 'guess') return `Guess, ${label}`;
 		if (row.origin.kind === 'you') return 'Set by you';

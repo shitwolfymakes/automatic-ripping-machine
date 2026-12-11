@@ -504,8 +504,9 @@ async def test_resolve_after_a_hand_apply_does_not_auto_apply_the_routed_session
     """A session applied by hand to a ripped, still unidentified disc is the
     operator's choice: identifying the disc later runs the after-rip step,
     but auto-apply adds no routed session next to it."""
-    from arm_backend.identity.resolve_service import resolve_identity
+    from arm_backend.identify.resolve.operator import apply_operator_identity, resolved_identity
     from arm_common.schemas import ResolveRequest
+    from tests._identify_app import RecordingPlacement, orchestrator
 
     _set_media_root(tmp_path)
     db = FakeSession()
@@ -518,7 +519,14 @@ async def test_resolve_after_a_hand_apply_does_not_auto_apply_the_routed_session
     await apply_session_internal(  # type: ignore[arg-type]
         db, job=job, session_id="ses_hand", overwrite=False, created_by_user_id=None, source="manual", hub=hub
     )
-    await resolve_identity(db, job, ResolveRequest(title="Iron Man", year=2008), hub=hub, stage_runner=None)  # type: ignore[arg-type]
+    await apply_operator_identity(
+        db,  # type: ignore[arg-type]
+        job,
+        resolved_identity(job, ResolveRequest(title="Iron Man", year=2008)),
+        orchestrator=orchestrator(hub, RecordingPlacement()),
+        hub=hub,  # type: ignore[arg-type]
+        trigger="resolve",
+    )
 
     apps = [r for r in db.added if isinstance(r, SessionApplication)]
     assert [a.session_id for a in apps] == ["ses_hand"]

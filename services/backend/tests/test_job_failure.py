@@ -156,11 +156,9 @@ async def test_run_with_a_scan_failure_fails_the_job_and_does_nothing_else() -> 
     )
     flow = identify_flow.IdentifyFlow(
         req=IdentifyRequest(drive_id="drv_x", scan_result=scan),
-        thediscdb_store=None,
         session=db,  # type: ignore[arg-type]
-        dispatcher=_NoCalls(),  # type: ignore[arg-type]
         hub=hub,  # type: ignore[arg-type]
-        stage_runner=None,
+        orchestrator=_NoCalls(),  # type: ignore[arg-type]
     )
 
     job = await flow.run()

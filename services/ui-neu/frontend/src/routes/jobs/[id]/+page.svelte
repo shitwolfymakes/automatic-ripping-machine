@@ -21,7 +21,7 @@
 	import StageRail from '$lib/components/jobs/StageRail.svelte';
 	import { railRipProgress } from '$lib/jobs/rip-progress';
 	import { wsClient } from '$lib/api/ws';
-	import { identitySuggestionOf, isCdMusicBrainzMiss } from '$lib/jobs/review';
+	import { heldReportOf, isCdMusicBrainzMiss } from '$lib/jobs/review';
 	import { failureReasonOf } from '$lib/jobs/failure';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
 	import ParkedSessionNotes from '$lib/components/jobs/ParkedSessionNotes.svelte';
@@ -195,7 +195,7 @@
 				</JobTitleBar>
 
 				<!-- A confident match identify held for confirmation (auto-apply off). -->
-				{#if identitySuggestionOf(job)}
+				{#if heldReportOf(job)}
 					<div class="job-detail-suggestion">
 						<IdentitySuggestionBanner {job} canAct={$isAdmin && jobDetail.canResolve} onaccepted={handleIdentified} />
 					</div>

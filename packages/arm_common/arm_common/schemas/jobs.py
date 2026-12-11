@@ -27,7 +27,8 @@ from arm_common.enums import (
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.external_id_formats import ImdbId
-from arm_common.schemas.job_metadata import ExternalIdsInput, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
+from arm_common.schemas.external_ids import ExternalIdsInput
+from arm_common.schemas.job_metadata import IdentityFacts, JobMetadata, MusicMeta, flag_is_set
 from arm_common.schemas.sessions import ParkedApplicationView
 
 
@@ -37,19 +38,24 @@ class ResolveMatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["tmdb", "omdb", "tvmaze", "tvdb"]
+    # The provider id of the title provider that found it.
+    provider: str
     # The candidate's own poster, edited or not: it becomes the automatic one.
     poster_url: str | None = None
     # True when the operator edited the poster URL before using the match;
     # `poster_url_manual` is then the override (null clears it).
     poster_is_manual: bool = False
     poster_url_manual: str | None = None
+    # The result's plot summary.
+    overview: str | None = None
+    # A film or show result's facts (its extension's).
     facts: IdentityFacts | None = None
 
 
 class AcceptIdentityRequest(BaseModel):
-    """POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the
-    suggestion's `alternatives`); a shortlist needs it, a single held match takes none."""
+    """POST /api/jobs/{id}/identity/accept body. `alternative` is the candidate to apply (an index into the identify
+    report's `candidates`): a close shortlist needs one of its rows, an ambiguous CD layout takes any release it
+    offers (the held one when left out), a single held match takes none."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -69,14 +75,10 @@ class ResolveRequest(BaseModel):
     dialog after a disc-hint source already filled disc_number/disc_total --
     must not wipe them), **explicit null = clear** it (the operator saying
     "this isn't a season" / "clear the kind" / "clear the disc position").
-    The same omitted=keep / explicit-null=clears rule applies per-field
+    The same omitted=keep / explicit-null=clears rule applies per key
     inside `external_ids`: sending `external_ids` at all starts an identity
-    edit, and each of its member fields (imdb/tmdb/tvdb/musicbrainz_release)
-    that is explicitly present -- even as `null` -- clears that one id,
-    while a member field left out of the payload keeps its previously
-    stored value. Distinguishing "sent null" from "not sent" requires
-    Pydantic's `model_fields_set`, not an `is not None` check, since both
-    collapse to the same `None` once parsed.
+    edit, and each id key present -- even as `null` -- sets or clears that
+    one id, while a key left out keeps its previously stored value.
     """
 
     # Unknown keys are a caller bug: there is no free-form metadata bag.
@@ -289,6 +291,9 @@ class JobView(BaseModel):
     # GET /api/jobs and GET /api/jobs/{id} only; other endpoints returning a
     # JobView leave it empty.
     parked_applications: list[ParkedApplicationView] = []
+    # A TV show is known for the job (its ids name one, or an episode source looked up a show id). The backend
+    # fills it when it builds the view; False means the Match Episodes tab asks for the series first.
+    has_series: bool = False
     disc_number: int | None = None
     disc_total: int | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
@@ -333,21 +338,6 @@ class JobView(BaseModel):
         titles, no feature): the title search defaults to TV."""
         scan = self.metadata_json.scan_result
         return bool(scan and _looks_episodic(scan.titles))
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def has_series(self) -> bool:
-        """A TV show is known: a TMDb id of kind tv, a TVDB or TVmaze id, or a
-        show id some episode source resolved. False means the
-        Match Episodes tab asks for the series first."""
-        identity = self.metadata_json.identity
-        ids = identity.external_ids if identity else None
-        if ids and ((ids.tmdb and ids.tmdb_kind == "tv") or ids.tvdb or ids.tvmaze):
-            return True
-        claims = self.metadata_json.identity_claims
-        if isinstance(claims, IdentityClaims):
-            return any(src.inputs.get("show_id") for src in claims.sources.values())
-        return False
 
     @computed_field  # type: ignore[prop-decorator]
     @property

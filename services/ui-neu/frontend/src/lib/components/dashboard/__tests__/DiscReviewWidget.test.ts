@@ -2,6 +2,7 @@
 // the title `{displayTitle}` (always a string) and `{displayJob.year}` (inside
 // an #if on it) each compile to `(...) ?? ''`.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { heldReport, report } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
@@ -529,17 +530,13 @@ describe('DiscReviewWidget', () => {
 
 	describe('held identity suggestion', () => {
 		const suggestionMeta = {
-			identity_suggestion: {
+			identify_report: heldReport({
 				provider: 'tmdb',
 				title: 'Iron Man',
 				year: 2008,
 				kind: 'movie',
-				poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg',
-				external_ids: {},
-				overview: null,
-				payload: {},
-				suggested_at: '2026-10-15T10:00:00Z'
-			},
+				poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg'
+			}),
 			flags: { unidentified: true }
 		};
 		const heldFor = (disc_type: 'bluray' | 'cd' = 'bluray', extraMeta: Record<string, unknown> = {}) =>
@@ -667,7 +664,10 @@ describe('DiscReviewWidget', () => {
 		it('says which title no source matched', async () => {
 			const restore = await renderMissed({
 				flags: {},
-				identify_attempts: [{ source: 'tmdb', step: 'title', kind: 'movie', outcome: 'miss', detail: 'MY DISC' }]
+				identify_report: report({
+					queries: ['MY DISC'],
+					attempts: [{ provider: 'tmdb', capability: 'search', query: 'MY DISC', status: 'miss', count: 0, ms: 50 }]
+				})
 			});
 			try {
 				expect(await screen.findByTestId('identify-miss-reason')).toHaveTextContent(

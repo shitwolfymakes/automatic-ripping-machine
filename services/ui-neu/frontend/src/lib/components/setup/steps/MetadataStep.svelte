@@ -3,23 +3,25 @@
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import SetupConfigFields from '../SetupConfigFields.svelte';
 	import type { StepCommitResult } from '../../../setup/steps';
+	import { metadataProviders } from '$lib/stores/metadata-providers.svelte';
+	import { keylessLookups, keylessServices, movieLookupKeys } from '$lib/setup/metadata-services';
 
 	// Step 5 (optional): identification keys, tested in place.
 	let { view }: { view: SetupView; setBlocked?: (reason: string | null) => void } = $props();
 	void view;
 	let fields: SetupConfigFields | undefined = $state();
 
-	// Built-in services that need nothing from the operator: static facts, not settings.
-	const KEYLESS = [
-		{ name: 'TVmaze', what: 'TV episode lookup' },
-		{ name: 'MusicBrainz', what: 'Music CDs' },
-		{ name: 'ARM community database (CRC64)', what: 'Disc fingerprints from other ARM users' },
-		{ name: 'TheDiscDB disc map', what: 'Disc maps that label titles and pick the main feature' }
-	];
+	// The services that need nothing from the operator, from the provider list.
+	const keyless = $derived(keylessServices(metadataProviders.list));
+	const lookups = $derived(
+		new Intl.ListFormat('en', { type: 'conjunction' }).format(keylessLookups(metadataProviders.list))
+	);
 
+	// Done once a key that lets ARM look movies up is set.
 	export async function commit(): Promise<StepCommitResult> {
-		if (!fields || !(await fields.save())) return false;
-		return fields.isSet('tmdb_api_key') || fields.isSet('omdb_api_key') ? 'done' : 'attention';
+		const form = fields;
+		if (!form || !(await form.save())) return false;
+		return movieLookupKeys(metadataProviders.list).some((key) => form.isSet(key)) ? 'done' : 'attention';
 	}
 </script>
 
@@ -30,7 +32,7 @@
 		<h2 class="metadata-step-title">Already working</h2>
 		<p class="metadata-step-help">Disc databases, TV episode lookup and music CDs work without any key.</p>
 		<ul class="metadata-step-keyless">
-			{#each KEYLESS as k (k.name)}
+			{#each keyless as k (k.name)}
 				<li class="list-row list-row-compact metadata-step-row">
 					<span class="metadata-step-name">{k.name}</span>
 					<span class="metadata-step-what">{k.what}</span>
@@ -41,8 +43,8 @@
 	</section>
 
 	<p class="metadata-step-help">
-		<Glyph name="info" class="inline h-4 w-4" /> If you skip this step, ARM still identifies discs with TVmaze and MusicBrainz,
-		which need no key, and you confirm the rest by hand.
+		<Glyph name="info" class="inline h-4 w-4" /> If you skip this step, ARM still identifies discs with {lookups}, which
+		need no key, and you confirm the rest by hand.
 	</p>
 </div>
 

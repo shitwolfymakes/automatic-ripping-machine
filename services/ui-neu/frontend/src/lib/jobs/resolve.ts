@@ -2,17 +2,17 @@
 // CD field edits, the music search's release apply, the title search's apply,
 // and whether a fact edit re-runs the episode match. Pure, so each rule is
 // tested without the page.
-import type { MatchProvider, resolveJob } from '$lib/api/jobs';
+import type { resolveJob } from '$lib/api/jobs';
 import type {
-	ExternalIds,
 	GenreVote,
 	JobView,
-	MetadataCandidate,
+	ProviderRecordView,
 	MetadataReleaseTrack,
 	MusicMeta,
 	MusicTrackMeta
 } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
+import { candidateFacts } from '$lib/match/match';
 
 export type ResolveBody = Parameters<typeof resolveJob>[1];
 
@@ -132,36 +132,25 @@ export interface TitleApplyValues {
 	poster: string | null;
 }
 
-// Every show id, null when missing.
-function externalIdsFrom(ids: ExternalIds | null | undefined): ExternalIds {
-	const given = ids ?? {};
-	return {
-		imdb: given.imdb ?? null,
-		tmdb: given.tmdb ?? null,
-		tmdb_kind: given.tmdb_kind ?? null,
-		tvdb: given.tvdb ?? null,
-		tvmaze: given.tvmaze ?? null
-	};
-}
-
 /**
  * The title search's resolve body for a picked match. A picked match states
- * the whole show: every show id, nulls included, plus provider,
- * poster and facts in one call.
+ * the whole show: its ids (an id it lacks clears the stored one), plus
+ * provider, poster and facts in one call.
  */
-export function titleMatchBody(c: MetadataCandidate, values: TitleApplyValues, posterIsManual: boolean): ResolveBody {
+export function titleMatchBody(c: ProviderRecordView, values: TitleApplyValues, posterIsManual: boolean): ResolveBody {
 	return {
 		title: values.title,
 		year: finiteNum(values.year),
 		media_type: values.isSeries ? 'tv' : 'movie',
-		external_ids: externalIdsFrom(c.external_ids),
+		external_ids: { ...c.external_ids },
 		match: {
-			provider: c.provider as MatchProvider,
+			provider: c.provider ?? '',
 			// The candidate's own poster stays the automatic one; an edit is the override.
 			poster_url: c.poster_url ?? null,
 			poster_is_manual: posterIsManual,
 			poster_url_manual: posterIsManual ? values.poster : null,
-			facts: c.facts ?? null
+			overview: c.overview ?? null,
+			facts: candidateFacts(c)
 		}
 	};
 }

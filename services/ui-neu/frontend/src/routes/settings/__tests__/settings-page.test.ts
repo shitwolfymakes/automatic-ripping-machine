@@ -83,7 +83,7 @@ const mockSchema = {
 			name: 'Keys',
 			fields: [
 				{
-					key: 'tmdb_api_key',
+					key: 'provider_settings.tmdb.api_key',
 					group: 'Keys',
 					tier: 'secret',
 					label: 'TMDb API key',
@@ -244,7 +244,7 @@ const mockSchema = {
 
 const mockConfig = {
 	search_provider_movie: 'omdb',
-	tmdb_api_key: '<hidden>',
+	provider_settings: { tmdb: { api_key: '<hidden>' } },
 	auto_rip_on_insert: true,
 	block_on_miss: true,
 	min_title_length_seconds: 120,
@@ -514,7 +514,7 @@ describe('Settings Page', () => {
 			expect(screen.getByRole('tab', { name: 'Identification' })).toHaveAttribute('aria-selected', 'true');
 		});
 
-		it.each(['#Keys/tmdb_api_key', '#Metadata/tmdb_api_key'])(
+		it.each(['#Keys/provider_settings.tmdb.api_key', '#Metadata/provider_settings.tmdb.api_key'])(
 			'deep-links %s to the field on the Keys tab: scrolls, focuses and highlights it',
 			async (hash) => {
 				window.location.hash = hash;
@@ -526,7 +526,9 @@ describe('Settings Page', () => {
 				});
 				expect(screen.getByRole('tab', { name: 'API Keys' })).toHaveAttribute('aria-selected', 'true');
 				expect(scrollIntoView).toHaveBeenCalled();
-				expect(screen.getByTestId('setting-tmdb_api_key').className).toContain('settings-field-highlight');
+				expect(screen.getByTestId('setting-provider_settings.tmdb.api_key').className).toContain(
+					'settings-field-highlight'
+				);
 			}
 		);
 
@@ -534,13 +536,13 @@ describe('Settings Page', () => {
 			window.location.hash = '#Keys/makemkv_key';
 			Element.prototype.scrollIntoView = vi.fn();
 			vi.mocked(fetchSettings).mockResolvedValueOnce({
-				config: { ...mockConfig, makemkv_key: '', tmdb_api_key: '' },
+				config: { ...mockConfig, makemkv_key: '', provider_settings: { tmdb: { api_key: '' } } },
 				schema: {
 					groups: [
 						mockSchema.groups[0],
 						{
 							name: 'Keys',
-							fields: ['tmdb_api_key', 'makemkv_key'].map((key) => ({
+							fields: ['provider_settings.tmdb.api_key', 'makemkv_key'].map((key) => ({
 								key,
 								group: 'Keys',
 								tier: 'secret',
@@ -957,13 +959,18 @@ describe('Settings Page', () => {
 		});
 	});
 
-	// The Identity card's TVDB source needs `tvdb_api_key`, which lives on the
+	// The Identity card's TVDB source needs TVDB's API key, which lives on the
 	// Keys tab: the chip deep link and the way back must keep unsaved edits, and
 	// a key saved on Keys must clear the chip on Identification.
 	describe('Identification and Keys across tabs', () => {
 		function withIdentitySchema() {
 			vi.mocked(fetchSettings).mockResolvedValueOnce({
-				config: { ...mockConfig, ...IDENTITY_DEFAULTS, episode_sources: ['tmdb', 'tvmaze'], tvdb_api_key: '' },
+				config: {
+					...mockConfig,
+					...IDENTITY_DEFAULTS,
+					episode_sources: ['tmdb', 'tvmaze'],
+					provider_settings: { tvdb: { api_key: '' } }
+				},
 				schema: {
 					groups: [
 						{ name: 'Identification', fields: IDENTITY_METAS },
@@ -971,7 +978,7 @@ describe('Settings Page', () => {
 							name: 'Keys',
 							fields: [
 								{
-									key: 'tvdb_api_key',
+									key: 'provider_settings.tvdb.api_key',
 									group: 'Keys',
 									tier: 'secret',
 									label: 'TVDB API key',
@@ -1018,7 +1025,9 @@ describe('Settings Page', () => {
 			await fireEvent.click(tab('API Keys'));
 			await fireEvent.input(screen.getByLabelText(/^tvdb api key$/i), { target: { value: 'k-123' } });
 			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
-			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ tvdb_api_key: 'k-123' }));
+			await waitFor(() =>
+				expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ provider_settings: { tvdb: { api_key: 'k-123' } } })
+			);
 			await fireEvent.click(tab('Identification'));
 			expect(useTvdb()).toBeVisible();
 			await waitFor(() => expect(tvdbChip()).not.toBeInTheDocument());
@@ -1034,7 +1043,9 @@ describe('Settings Page', () => {
 			await fireEvent.click(tab('API Keys'));
 			await fireEvent.input(screen.getByLabelText(/^tvdb api key$/i), { target: { value: 'k-123' } });
 			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
-			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ tvdb_api_key: 'k-123' }));
+			await waitFor(() =>
+				expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ provider_settings: { tvdb: { api_key: 'k-123' } } })
+			);
 			await fireEvent.click(tab('Identification'));
 			await waitFor(() => expect(tvdbChip()).not.toBeInTheDocument());
 			expect(useTvdb().checked).toBe(true);

@@ -3,14 +3,17 @@ run, Start's dependence on it and the rip-start response's title numbers. DVD be
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
-from arm_backend.identity.proposals import claims_of, record_manual_track
-from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.identify.place.disc_map import DiscMapPlacer
+from arm_backend.identify.place.runner import default_placers
+from arm_backend.identify.resolve.claims import claims_of, record_manual_job, record_manual_track, record_preset
+from arm_backend.metadata.providers.thediscdb.snapshot import DiscMapMatch
+from arm_backend.metadata.base import ProviderRecord
 from arm_backend.routers import ripper as ripper_router
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.job_failure import scan_failure_text
@@ -20,6 +23,7 @@ from arm_common.models import Track
 from arm_common.schemas import DiscFingerprintInput, ScanFailure, ScanResult, ScanTitle
 from arm_common.title_classes import TitleClass
 from tests._fakes import FakeSession
+from tests._identify_app import FakeWork, placement_runner
 from tests.bd_structure_scans import (
     EXTRA,
     OTHER_ANGLE,
@@ -32,7 +36,6 @@ from tests.test_ripper_router import (
     _OWNER_HEADERS,
     _SERVICE_AUTH,
     _config,
-    _Dispatcher,
     _drive,
     _Hub,
     _job,
@@ -49,7 +52,10 @@ def _structure_job(
     scan: ScanResult, *, status: JobStatus = JobStatus.AWAITING_REVIEW, with_tracks: bool = True, db: FakeSession
 ) -> Any:
     job = _job(JOB_ID, status=status, disc_type=DiscType.BLURAY, meta={"scan_result": scan.model_dump(mode="json")})
+    # An identified disc: the operator named it, so settling it again applies rather than misses.
+    record_manual_job(job, {"title": "Feature"})
     db.rows["drives"] = [_drive()]
+    db.rows.setdefault("config", [_config()])
     db.rows["jobs"] = [job]
     db.rows["rip_presets"] = [_movie_preset()]
     db.rows["tracks"] = []
@@ -57,6 +63,8 @@ def _structure_job(
         tracks = select_tracks_for_review(JOB_ID, scan, _movie_preset())
         for n, track in enumerate(tracks):
             track.id, track.status, track.attempts = f"trk_{n}", TrackStatus.QUEUED, 0
+        # The ticks are the preset's claim, as review persistence records them.
+        record_preset(job, tracks, now=datetime.now(UTC))
         db.rows["tracks"] = tracks
     return job
 
@@ -84,7 +92,7 @@ def test_identify_with_a_structure_scan_parks_the_card_with_tracks_keyed_by_titl
     db.rows["config"] = [_config(hold_for_review=True)]
     db.rows["rip_presets"] = [_movie_preset()]
     hub = _Hub()
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")), hub=hub)
+    app = _make_app(db, work=FakeWork(ProviderRecord(title="Feature", year=2017, kind="movie")), hub=hub)
     scan = br3d_structure_scan()
     with TestClient(app) as client:
         r = client.post(
@@ -102,26 +110,25 @@ def test_identify_with_a_structure_scan_parks_the_card_with_tracks_keyed_by_titl
     assert stored.titles == [] and len(stored.playlists) == 3  # MakeMKV's titles are not there yet
 
 
-def test_identify_with_a_structure_scan_and_thediscdb_claims_keys_them_by_ref() -> None:
-    from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch
-
-    class _Store:
-        def lookup(self, _hash: str) -> DiscMatch:
-            return DiscMatch(
-                kind="movie",
-                title_slug="feature-2017",
-                release_slug="r",
-                disc={"Titles": [{"SourceFile": "00102.mpls", "Duration": "0:04:47", "Item": {"Type": "Featurette"}}]},
-                metadata={"Title": "Feature", "Year": 2017},
-                release={},
-            )
-
+def test_a_structure_scan_is_placed_from_the_disc_map_once_its_title_map_lands() -> None:
+    """Identify of a structure scan waits for MakeMKV's titles: nothing is placed until the title map is posted,
+    then the disc map's placements are keyed by the structure's refs."""
+    match = DiscMapMatch(
+        kind="movie",
+        title_slug="feature-2017",
+        release_slug="r",
+        disc={"Titles": [{"SourceFile": "00102.mpls", "Duration": "0:04:47", "Item": {"Type": "Featurette"}}]},
+        metadata={"Title": "Feature", "Year": 2017},
+        release={},
+    )
     db = FakeSession()
     db.rows["drives"] = [_drive()]
-    db.rows["config"] = [_config(hold_for_review=True, thediscdb_enabled=True)]
+    db.rows["config"] = [_config(hold_for_review=True, thediscdb=True)]
     db.rows["rip_presets"] = [_movie_preset()]
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")))
-    app.state.thediscdb = _Store()
+    holder: list[Any] = []
+    runner = placement_runner(db, holder, {**default_placers(), "disc_map": DiscMapPlacer(lambda _facts: match)})
+    app = _make_app(db, work=FakeWork(ProviderRecord(title="Feature", year=2017, kind="movie")), placement=runner)
+    holder.append(app.state.identify)
     scan = br3d_structure_scan().model_copy(
         update={"fingerprints": [DiscFingerprintInput(algo="thediscdb", value="ABC")]}
     )
@@ -131,8 +138,18 @@ def test_identify_with_a_structure_scan_and_thediscdb_claims_keys_them_by_ref() 
             json={"drive_id": "drv_x", "scan_result": scan.model_dump(mode="json")},
             headers=_SERVICE_AUTH,
         )
-    assert r.status_code == 200, r.text
-    assert set(claims_of(db.rows["jobs"][0]).sources["thediscdb"].tracks) == {EXTRA}
+        assert r.status_code == 200, r.text
+        client.portal.call(runner.drain)  # type: ignore[union-attr]
+        job = db.rows["jobs"][0]
+        assert "placement:disc_map" not in claims_of(job).sources
+        for track in db.rows["tracks"]:
+            track.status, track.attempts = TrackStatus.QUEUED, 0
+        posted = client.post(
+            f"/api/ripper/jobs/{job.id}/titles", json={"titles": _mkv_titles()}, headers=_OWNER_HEADERS
+        )
+        assert posted.status_code == 204, posted.text
+        client.portal.call(runner.drain)  # type: ignore[union-attr]
+    assert set(claims_of(job).sources["placement:disc_map"].tracks) == {EXTRA}
 
 
 # --- the title map arrives ---
@@ -182,12 +199,12 @@ def test_a_playlist_makemkv_does_not_list_is_unticked_through_the_preset_claim()
 
 
 def test_a_thediscdb_tick_on_an_unrippable_ref_does_not_outrank_the_drop() -> None:
-    from arm_backend.identity.proposals import put_source
+    from arm_backend.identify.resolve.claims import put_source
     from arm_common.schemas.identity import SourceClaims, TrackClaim
 
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
-    put_source(job, "thediscdb", SourceClaims(tracks={EXTRA: TrackClaim(selected=True)}, status="ok"))
+    put_source(job, "placement:disc_map", SourceClaims(tracks={EXTRA: TrackClaim(selected=True)}, status="ok"))
     with TestClient(_make_app(db)) as client:
         _post_titles(client, {"titles": _mkv_titles(drop="00102.mpls")})
     assert _by_ref(db)[EXTRA].excluded is True
@@ -209,6 +226,7 @@ def test_an_operator_tick_made_before_the_map_is_dropped_for_an_unrippable_ref()
 
 def test_a_titles_failure_is_stored_and_keeps_the_card() -> None:
     db = FakeSession()
+    db.rows["config"] = [_config(hold_for_review=True)]
     job = _structure_job(br3d_structure_scan(), db=db)
     hub = _Hub()
     with TestClient(_make_app(db, hub=hub)) as client:

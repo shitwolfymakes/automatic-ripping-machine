@@ -20,12 +20,12 @@ const valuesOf = (component: unknown) => (component as { getValues: () => Record
 const without = (key: string) => IDENTITY_METAS.filter((f) => f.key !== key);
 
 describe('IdentityCard', () => {
-	it('unticking the TheDiscDB checkbox writes thediscdb_enabled', async () => {
+	it("unticking the TheDiscDB checkbox writes its provider setting's switch", async () => {
 		const { component } = render();
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'TheDiscDB disc map' }));
-		expect(valuesOf(component).thediscdb_enabled).toBe(false);
+		expect(valuesOf(component)['provider_settings.thediscdb.enabled']).toBe(false);
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'TheDiscDB disc map' }));
-		expect(valuesOf(component).thediscdb_enabled).toBe(true);
+		expect(valuesOf(component)['provider_settings.thediscdb.enabled']).toBe(true);
 	});
 
 	it('typing in the tolerance field writes episode_match_tolerance_seconds', async () => {

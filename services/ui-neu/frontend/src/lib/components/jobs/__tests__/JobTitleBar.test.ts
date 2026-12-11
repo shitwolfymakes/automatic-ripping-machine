@@ -117,7 +117,7 @@ describe('JobTitleBar', () => {
 
 	it('links the IMDb badge on a video disc with an IMDb id', () => {
 		render(withMeta({ disc_type: 'bluray' }, 'tt0078748'));
-		expect(screen.getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt0078748');
+		expect(screen.getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt0078748/');
 	});
 
 	it('shows no IMDb badge on a CD', () => {

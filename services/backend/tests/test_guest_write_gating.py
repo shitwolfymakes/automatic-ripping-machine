@@ -85,9 +85,6 @@ def _app() -> tuple[FastAPI, FakeSession]:
     db.rows["config"] = [
         Config(
             id=CONFIG_SINGLETON_ID,
-            tmdb_api_key=None,
-            omdb_api_key=None,
-            musicbrainz_user_agent=None,
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
@@ -98,7 +95,6 @@ def _app() -> tuple[FastAPI, FakeSession]:
     app = FastAPI()
     app.state.signing_key = _KEY
     app.state.ws_hub = None
-    app.state.dispatcher = None
     app.state.notifier = None
     app.state.handbrake_schema_store = SchemaStore()
     for m in _ALL_ROUTERS:
