@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import {
+	candidateFacts,
 	candidateKey,
 	candidateSubtitle,
 	detailsId,
@@ -11,7 +12,7 @@ import {
 	mergeCandidate
 } from '../match';
 
-const cand = (o: Partial<MetadataCandidate> = {}): MetadataCandidate => ({ title: 'K', kind: 'tv', ...o });
+const cand = (o: Partial<ProviderRecordView> = {}): ProviderRecordView => ({ title: 'K', kind: 'tv', ...o });
 
 describe('match utils', () => {
 	it('isSeriesKind', () => {
@@ -44,7 +45,9 @@ describe('match utils', () => {
 		const ids = { imdb: 'tt1', tmdb: '5', tvdb: '9', tvmaze: '7' };
 		expect(detailsId(cand({ provider: 'tmdb', external_ids: ids }))).toBe('5');
 		expect(detailsId(cand({ provider: 'omdb', external_ids: ids }))).toBe('tt1');
-		expect(detailsId(cand({ provider: 'omdb', provider_id: 'tt2' }))).toBe('tt2');
+		expect(detailsId(cand({ provider: 'omdb', provider_id: 'tt2' }))).toBeNull();
+		expect(detailsId(cand({ provider: 'arm_server', external_ids: ids }))).toBeNull();
+		expect(detailsId(cand({ provider: 'unknown', external_ids: ids }))).toBeNull();
 		expect(detailsId(cand({ provider: 'tvmaze', external_ids: ids }))).toBe('7');
 		expect(detailsId(cand({ provider: 'tvdb', external_ids: ids }))).toBe('9');
 		expect(detailsId(cand({ provider: null, external_ids: ids }))).toBeNull();
@@ -60,17 +63,20 @@ describe('match utils', () => {
 		const row = cand({
 			poster_url: 'row.jpg',
 			external_ids: { imdb: 'tt1', tvmaze: '7' },
-			facts: { genres: ['Horror'], cast: [], creators: [], rating: 8, rating_source: 'tvmaze' }
+			extension: {
+				kind: 'video',
+				facts: { genres: ['Horror'], cast: [], creators: [], rating: 8, rating_source: 'tvmaze' }
+			}
 		});
 		const detail = cand({
 			poster_url: null,
-			external_ids: { imdb: null, tvdb: '9' },
-			facts: { genres: [], cast: ['Darren McGavin'], creators: [], episode_count: 20 }
+			external_ids: { tvdb: '9' },
+			extension: { kind: 'video', facts: { genres: [], cast: ['Darren McGavin'], creators: [], episode_count: 20 } }
 		});
 		const m = mergeCandidate(row, detail);
 		expect(m.poster_url).toBe('row.jpg');
 		expect(m.external_ids).toMatchObject({ imdb: 'tt1', tvmaze: '7', tvdb: '9' });
-		expect(m.facts).toMatchObject({
+		expect(candidateFacts(m)).toMatchObject({
 			genres: ['Horror'],
 			cast: ['Darren McGavin'],
 			rating: 8,
@@ -80,13 +86,52 @@ describe('match utils', () => {
 	});
 });
 
+describe('mergeCandidate extensions', () => {
+	it('keeps a music row its release', () => {
+		const release = { release_type: 'Album', track_count: 9 };
+		const row = cand({ kind: 'music', extension: { kind: 'music', release } });
+		expect(mergeCandidate(row, cand({ kind: 'music' })).extension).toEqual({ kind: 'music', release });
+	});
+
+	it("takes a music detail's release over the row's", () => {
+		const row = cand({ kind: 'music', extension: { kind: 'music', release: { track_count: 9 } } });
+		const detail = cand({ kind: 'music', extension: { kind: 'music', release: { track_count: 10 } } });
+		expect(mergeCandidate(row, detail).extension).toEqual({ kind: 'music', release: { track_count: 10 } });
+	});
+
+	it('leaves a row and detail with no extension without one', () => {
+		expect(mergeCandidate(cand({}), cand({})).extension).toBeUndefined();
+	});
+
+	it("lays a detail's overview over the row's", () => {
+		expect(mergeCandidate(cand({ overview: 'Row.' }), cand({ overview: 'Detail.' })).overview).toBe('Detail.');
+		expect(mergeCandidate(cand({ overview: 'Row.' }), cand({ overview: null })).overview).toBe('Row.');
+	});
+});
+
+describe('candidateFacts', () => {
+	it("gives a film or show result's facts", () => {
+		const facts = { genres: ['Horror'], cast: [], creators: [] };
+		expect(candidateFacts(cand({ extension: { kind: 'video', facts } }))).toEqual(facts);
+	});
+
+	it('gives none for a video result without facts, a music result or a result with no extension', () => {
+		expect(candidateFacts(cand({ extension: { kind: 'video' } }))).toBeNull();
+		expect(candidateFacts(cand({ kind: 'music', extension: { kind: 'music', release: {} } }))).toBeNull();
+		expect(candidateFacts(cand({}))).toBeNull();
+	});
+});
+
 describe('candidateSubtitle', () => {
 	it('joins the year and kind of a movie', () => {
 		expect(candidateSubtitle(cand({ kind: 'movie', year: 1999 }))).toBe('1999 | Movie');
 	});
 
 	it('shows the span of a finished series', () => {
-		const c = cand({ year: 1974, facts: { genres: [], cast: [], creators: [], end_year: 1975 } });
+		const c = cand({
+			year: 1974,
+			extension: { kind: 'video', facts: { genres: [], cast: [], creators: [], end_year: 1975 } }
+		});
 		expect(candidateSubtitle(c)).toBe('1974-1975 | TV Series');
 	});
 

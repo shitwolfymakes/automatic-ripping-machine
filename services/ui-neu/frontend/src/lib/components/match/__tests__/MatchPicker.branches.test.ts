@@ -26,9 +26,16 @@ const rows = [
 		kind: 'tv',
 		provider: 'tvmaze',
 		external_ids: { tvmaze: '1' },
-		facts: null
+		extension: null
 	},
-	{ title: 'The Night Stalker', year: 1972, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '2' }, facts: null }
+	{
+		title: 'The Night Stalker',
+		year: 1972,
+		kind: 'tv',
+		provider: 'tvmaze',
+		external_ids: { tvmaze: '2' },
+		extension: null
+	}
 ];
 const props = (o = {}) => ({
 	results: rows,
@@ -45,7 +52,14 @@ const props = (o = {}) => ({
 	...o
 });
 const detail = (title: string, cast: string[]) => ({
-	candidates: [{ title, kind: 'tv', provider: 'tvmaze', facts: { cast, genres: [], creators: [] } }]
+	candidates: [
+		{
+			title,
+			kind: 'tv',
+			provider: 'tvmaze',
+			extension: { kind: 'video' as const, facts: { cast, genres: [], creators: [] } }
+		}
+	]
 });
 const settle = async () => {
 	await tick();
@@ -100,7 +114,7 @@ describe('MatchPicker details cache', () => {
 		expect(onselect).toHaveBeenCalledOnce();
 		expect(onselect.mock.calls[0][0]).toMatchObject({
 			title: 'Kolchak: The Night Stalker',
-			facts: { cast: ['A'] }
+			extension: { kind: 'video', facts: { cast: ['A'] } }
 		});
 		expect(onselect.mock.calls[0][1]).toBe(0);
 		expect(mockDetails).toHaveBeenCalledTimes(2);

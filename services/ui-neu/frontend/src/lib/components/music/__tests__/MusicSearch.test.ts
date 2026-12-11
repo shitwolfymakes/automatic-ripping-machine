@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import MusicSearch from '../MusicSearch.svelte';
 import { createJob, createTrack } from '../../../__fixtures__/job';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -141,10 +141,7 @@ it('renders type/format/country badges on result cards', async () => {
 				kind: 'music',
 				poster_url: null,
 				provider_id: 'rel-7',
-				release_type: 'Album',
-				format: 'CD',
-				country: 'GB',
-				track_count: 17
+				extension: { kind: 'music', release: { release_type: 'Album', format: 'CD', country: 'GB', track_count: 17 } }
 			}
 		]
 	});
@@ -170,7 +167,7 @@ it('flips a result card to show its tracklist', async () => {
 				kind: 'music',
 				poster_url: null,
 				provider_id: 'rel-flip',
-				track_count: 2
+				extension: { kind: 'music', release: { track_count: 2 } }
 			}
 		]
 	});
@@ -526,7 +523,7 @@ describe('guest write-control gating', () => {
 
 describe('load more', () => {
 	const album = (id: string, title: string) =>
-		({ title, provider_id: id, kind: 'music', year: 1999 }) as unknown as MetadataCandidate;
+		({ title, provider_id: id, kind: 'music', year: 1999 }) as unknown as ProviderRecordView;
 	const open = async () => {
 		renderComponent(MusicSearch, {
 			props: { job: createJob({ id: 'job_1', disc_type: 'cd', title: 'Abbey Road' }), discTracks: [] }
@@ -563,7 +560,7 @@ describe('load more', () => {
 		mockSearch.mockResolvedValueOnce({ candidates: [album('r1', 'First')], has_more: true });
 		await open();
 		await screen.findByText('First');
-		let resolve!: (v: { candidates: MetadataCandidate[]; has_more: boolean }) => void;
+		let resolve!: (v: { candidates: ProviderRecordView[]; has_more: boolean }) => void;
 		mockSearch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
 		await fireEvent.click(loadMore()!);
 		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();

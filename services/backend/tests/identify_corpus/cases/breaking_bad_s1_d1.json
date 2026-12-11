@@ -1,0 +1,75 @@
+{
+  "name": "breaking_bad_s1_d1",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "BREAKING_BAD_S1_D1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 3486,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2898,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2856,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "breaking_bad.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Breaking Bad",
+      "year": 2008,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "hold",
+    "work": null,
+    "season": 1,
+    "disc": 1,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Breaking Bad",
+        "year": 2008,
+        "kind": "tv"
+      },
+      {
+        "title": "Breaking Bad: Original Minisodes",
+        "year": 2009,
+        "kind": "tv"
+      }
+    ]
+  }
+}

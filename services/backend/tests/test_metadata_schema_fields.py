@@ -3,10 +3,11 @@ from datetime import datetime, timezone
 import pytest
 from pydantic import ValidationError
 
-from arm_common.schemas import MetadataCandidate
+from arm_common.schemas import ProviderRecordView
 from arm_common.schemas.job_metadata import IdentityFacts, JobIdentity, JobMetadata
 from arm_common.schemas.jobs import ResolveMatch, ResolveRequest
 from arm_common.schemas.metadata import MetadataReleaseDetail, MetadataReleaseTrack
+from arm_common.schemas.video_extension import VideoRecordExtension
 
 
 def test_release_track_has_length_and_disc():
@@ -61,10 +62,17 @@ def test_identity_facts_rejects_unknown_rating_source() -> None:
         IdentityFacts(rating=7.0, rating_source="tvdb")
 
 
-def test_candidate_carries_provider_and_facts() -> None:
-    c = MetadataCandidate(title="Kolchak", kind="tv", provider="tmdb", facts=IdentityFacts(cast=["Darren McGavin"]))
-    assert c.model_dump()["facts"]["cast"] == ["Darren McGavin"]
-    assert MetadataCandidate(title="x", kind="movie").facts is None
+def test_candidate_carries_provider_overview_and_video_facts() -> None:
+    video = VideoRecordExtension(kind="video", facts=IdentityFacts(cast=["Darren McGavin"]))
+    c = ProviderRecordView(title="Kolchak", kind="tv", provider="tmdb", overview="A reporter.", extension=video)
+    dumped = c.model_dump()
+    assert dumped["overview"] == "A reporter."
+    assert dumped["extension"] == {"kind": "video", "facts": IdentityFacts(cast=["Darren McGavin"]).model_dump()}
+    assert ProviderRecordView.model_validate(
+        {"title": "x", "kind": "tv", "extension": {"kind": "video"}}
+    ).extension == (VideoRecordExtension(kind="video"))
+    bare = ProviderRecordView(title="x", kind="movie")
+    assert bare.extension is None and bare.overview is None
 
 
 def test_job_identity_round_trips_a_facts_snapshot() -> None:
@@ -85,5 +93,5 @@ def test_resolve_request_accepts_match_and_forbids_unknown_keys() -> None:
     assert req.match.poster_is_manual is False and req.match.facts is None
     with pytest.raises(ValidationError):
         ResolveMatch.model_validate({"provider": "tvmaze", "bogus": 1})
-    with pytest.raises(ValidationError):
-        ResolveMatch.model_validate({"provider": "imdb"})
+    # Any provider id parses; the resolve route checks it names a title provider.
+    assert ResolveMatch.model_validate({"provider": "newprov"}).provider == "newprov"

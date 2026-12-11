@@ -1,10 +1,29 @@
 import { describe, it, expect } from 'vitest';
-import { visibleTracksFor, discTotalSeconds, releaseTotalMs, pairTracks, releasePatchBody } from '$lib/music/release';
+import {
+	candidateRelease,
+	visibleTracksFor,
+	discTotalSeconds,
+	releaseTotalMs,
+	pairTracks,
+	releasePatchBody
+} from '$lib/music/release';
 import { matchIndicator } from '$lib/jobs/track-match';
 
 const rt = (title: string, length_ms?: number | null, disc_number?: number | null) =>
 	({ title, length_ms, disc_number }) as any;
 const dt = (id: string, expected_duration_seconds?: number | null) => ({ id, expected_duration_seconds }) as any;
+
+describe('candidateRelease', () => {
+	it("gives a music result's release facts", () => {
+		const release = { release_type: 'Album', track_count: 9 };
+		expect(candidateRelease({ title: 'A', kind: 'music', extension: { kind: 'music', release } })).toEqual(release);
+	});
+
+	it('gives no facts for a result with no extension or a film or show extension', () => {
+		expect(candidateRelease({ title: 'A', kind: 'movie' })).toEqual({});
+		expect(candidateRelease({ title: 'A', kind: 'movie', extension: { kind: 'video', facts: null } })).toEqual({});
+	});
+});
 
 describe('visibleTracksFor', () => {
 	it('gives no tracks for no release', () => {

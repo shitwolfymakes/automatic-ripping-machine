@@ -1,18 +1,18 @@
 <script lang="ts">
 	// The title search's source picker, where a keyed source without a saved
 	// key is disabled.
-	import { sourceKeyed, type SearchSource, type SearchSourceOption } from '$lib/settings/search-providers';
+	import { sourceKeyed, type SearchSourceOption } from '$lib/settings/search-providers';
 	import type { KeyedSources } from '$lib/stores/config';
 
 	interface Props {
 		/** The search type's sources, in order. */
 		options: SearchSourceOption[];
 		/** The source the search uses. */
-		source: SearchSource | undefined;
+		source: string | undefined;
 		/** Which keyed sources have a saved key. */
 		keyed: KeyedSources;
 		/** The operator picked a source. */
-		onpick: (id: SearchSource) => void;
+		onpick: (id: string) => void;
 	}
 
 	let { options, source, keyed, onpick }: Props = $props();
@@ -21,7 +21,7 @@
 <select
 	aria-label="Search with"
 	value={source}
-	onchange={(e) => onpick((e.target as HTMLSelectElement).value as SearchSource)}
+	onchange={(e) => onpick((e.target as HTMLSelectElement).value)}
 	class="field-control title-search-source"
 >
 	{#each options as opt (opt.id)}

@@ -1,0 +1,96 @@
+{
+  "name": "movie_wonder_woman_1984",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "high",
+  "scan": {
+    "disc_type": "bluray",
+    "volume_label": "WONDER_WOMAN_1984",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 9060,
+        "chapter_count": 24,
+        "source_file": "00800.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          1
+        ]
+      },
+      {
+        "index": 1,
+        "duration_seconds": 148,
+        "chapter_count": 1,
+        "source_file": "00100.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          100
+        ]
+      }
+    ],
+    "bd_meta": {
+      "name": "Wonder Woman 1984"
+    },
+    "playlists": [
+      {
+        "name": "00800.mpls",
+        "clips": [
+          1
+        ],
+        "clip_seconds": [
+          9060.0
+        ],
+        "duration_seconds": 9060,
+        "chapter_count": 24
+      },
+      {
+        "name": "00100.mpls",
+        "clips": [
+          100
+        ],
+        "clip_seconds": [
+          148.0
+        ],
+        "duration_seconds": 148,
+        "chapter_count": 1
+      }
+    ],
+    "clips": [
+      {
+        "number": 1,
+        "seconds": 9060.0,
+        "size_bytes": 36240000000
+      },
+      {
+        "number": 100,
+        "seconds": 148.0,
+        "size_bytes": 300000000
+      }
+    ]
+  },
+  "providers": "movie_wonder_woman.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Wonder Woman 1984",
+      "year": 2020,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "Wonder Woman 1984",
+      "year": 2020,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  }
+}

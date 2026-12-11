@@ -25,6 +25,8 @@ from arm_common import (
 )
 
 from tests._fakes import FakeSession
+from tests._identify_app import install
+from arm_common import Config
 
 
 @pytest.fixture
@@ -87,6 +89,8 @@ def _make_app(signing_key: bytes, db: FakeSession, tmp_path: Path) -> tuple[Fast
     app = FastAPI()
     app.state.signing_key = signing_key
     app.state.ws_hub = _CapturingHub()
+    install(app)
+    db.rows.setdefault("config", [Config(id=1)])
     app.include_router(jobs_router.router)
 
     async def _override_session() -> FakeSession:

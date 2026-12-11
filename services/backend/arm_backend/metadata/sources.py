@@ -1,68 +1,53 @@
-"""Online metadata sources: one adapter per HTTP client.
+"""Online metadata sources: what an adapter over one HTTP client looks like.
 
-An adapter knows which client method implements which capability and which
-Config key it needs. It reads the key off `cfg` on every call, so a key saved
-after boot is used on the next lookup (TVDB's login token lives in the shared
-`TvdbSession` for the current key, so its adapter builds a cheap client per
-call like the others). Order and
-enablement are not decided here: `metadata.source_selection.sources_for` does
-that."""
+Each provider module (`arm_backend.metadata.providers.*`) holds its adapter: it
+knows which client method implements which capability and which settings field
+holds the key it needs. It reads the key from `cfg` on every call, so a key saved after boot is
+used on the next lookup (a provider whose login lives in a shared session builds
+a cheap client per call like the others). Order and enablement are not decided
+here: `metadata.source_selection.sources_for` does that."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from typing import Any, Literal, Protocol
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
-from arm_common import DEFAULT_MUSICBRAINZ_USER_AGENT, Config, ExternalService
+from arm_common import Config
 
 from arm_backend.external_http import ExternalHttp
-from arm_backend.metadata.arm_server import ArmServerClient
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.musicbrainz import MusicBrainzClient
-from arm_backend.metadata.omdb import OMDBClient
-from arm_backend.metadata.tmdb import TMDBClient
-from arm_backend.metadata.tvdb import TVDBClient
-from arm_backend.metadata.tvdb_session import TvdbSessions
-from arm_backend.metadata.tvmaze import TVMazeClient
+from arm_backend.metadata.providers.registry import http_handler
+from arm_backend.metadata.providers.settings_model import key_value
+
+if TYPE_CHECKING:
+    from arm_backend.metadata.providers.registry import ProviderSpec
 
 Kind = Literal["movie", "tv"]
 
-# MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
-# `AppName/version ( contact )` shape. Not operator-configurable (Config.
-# musicbrainz_user_agent is dormant — see config_metadata.py), and the one
-# spelling lives in arm_common so a version bump is a single edit.
-MUSICBRAINZ_USER_AGENT = DEFAULT_MUSICBRAINZ_USER_AGENT
-
 
 class OnlineSource(Protocol):
-    id: ExternalService
+    """Whether a source may be asked is its provider's `ProviderSpec.configured`, never the source's own."""
+
+    id: str
     media_types: frozenset[str]
-    # The Config column this source needs, or None when it needs nothing.
-    # `configured()` is derived from it (see `_Adapter`), and a test pins the
-    # key-check route's `_KEY_ATTR` map to it, so the Keys tab cannot end up
-    # checking one key while the source reads another.
-    requires_key: str | None
     # Rows per search page, or None when the source cannot page (TVmaze).
     page_size: int | None
 
-    def configured(self, cfg: Config | None) -> str | None:
-        """None when usable; otherwise the skip reason (e.g. "no tmdb key")."""
-        ...
-
     # Capabilities are optional methods; `capability()` finds them. Each takes
     # `cfg` first. Names and signatures:
-    #   search_candidates(cfg, kind, title, limit=10, *, enrich=True, page=1) -> list[MetadataResult]
+    #   search_candidates(cfg, kind, title, limit=10, *, enrich=True, page=1) -> list[ProviderRecord]
     #     A source that pages sets `page_size` and takes `page`; the search route asks for
     #     `limit=page_size` rows and reports `has_more` when a page comes back full.
     #     (TMDb also takes `year=`, a movie search filter the weighted search retries with)
     #     `enrich=False` skips any per-row detail call the search box wants (TMDb's); automatic
     #     identify scores the bare list and asks for details only for the rows that need them.
-    #   lookup_imdb(cfg, imdb_id) -> MetadataResult | None
-    #   details(cfg, kind, provider_id) -> MetadataResult
-    #   lookup_disc_id(cfg, disc_id, toc=None) -> MetadataResult | None
-    #   lookup_fingerprint(cfg, algo, value) -> MetadataResult | None
+    #   lookup_imdb(cfg, imdb_id) -> ProviderRecord | None
+    #   details(cfg, kind, provider_id) -> ProviderRecord
+    #   external_ids(cfg, kind, provider_id) -> ExternalIds   (TMDb: the ids it knows for its own id)
+    #   lookup_disc_id(cfg, disc_id, toc=None) -> ProviderRecord | None
+    #   lookup_toc(cfg, toc) -> ProviderRecord | None
+    #   lookup_fingerprint(cfg, algo, value) -> ProviderRecord | None
     #   search_releases(cfg, query, *, artist, track_count, release_type,
-    #                   format, country, status, page=1) -> list[MetadataResult]
+    #                   format, country, status, page=1) -> list[ProviderRecord]
 
 
 def capability(source: object, name: str) -> Callable[..., Any] | None:
@@ -71,198 +56,18 @@ def capability(source: object, name: str) -> Callable[..., Any] | None:
     return method if callable(method) else None
 
 
-class _Adapter:
-    """Shared adapter plumbing: this source's shared `ExternalHttp` handler and the
-    one place a source names the key it needs. `requires_key` is that
-    declaration and `configured` is read off it, so the two can never disagree
-    and a keyless source states nothing at all."""
+class OnlineSourceBase:
+    """Shared adapter plumbing over the provider's spec: its id, the kinds it serves, its service's shared
+    `ExternalHttp` handler and the key it needs, read off the spec's `requires_key`. A subclass adds `page_size` and
+    its capabilities."""
 
-    id: ExternalService
-    media_types: frozenset[str] = frozenset()
-    requires_key: str | None = None
     page_size: int | None = None
 
-    def __init__(self, services: dict[ExternalService, ExternalHttp]) -> None:
-        self._service = services[self.id]
+    def __init__(self, spec: ProviderSpec, services: Mapping[str, ExternalHttp]) -> None:
+        self.id = spec.id
+        self.media_types = spec.kinds
+        self._spec = spec
+        self._service = http_handler(services, spec)
 
     def _key(self, cfg: Config | None) -> str:
-        if self.requires_key is None:
-            return ""
-        return (getattr(cfg, self.requires_key, None) or "").strip()
-
-    def configured(self, cfg: Config | None) -> str | None:
-        """None when usable; otherwise the skip reason (e.g. "no tmdb key")."""
-        if self.requires_key is None:
-            return None
-        return None if self._key(cfg) else f"no {self.id} key"
-
-
-class TmdbSource(_Adapter):
-    id = ExternalService.TMDB
-    media_types = frozenset({"movie", "tv"})
-    requires_key: str | None = "tmdb_api_key"
-    page_size: int | None = 20  # one TMDb result page
-
-    def _client(self, cfg: Config) -> TMDBClient:
-        return TMDBClient(self._key(cfg), self._service)
-
-    async def search_candidates(
-        self,
-        cfg: Config,
-        kind: Kind,
-        title: str,
-        limit: int = 10,
-        *,
-        enrich: bool = True,
-        year: int | None = None,
-        page: int = 1,
-    ) -> list[MetadataResult]:
-        """`year` narrows a movie search (TMDb's `year=` filter); a TV search ignores it."""
-        client = self._client(cfg)
-        if kind == "tv":
-            return await client.search_tv_candidates(title, limit=limit, enrich=enrich, page=page)
-        return await client.search_movie_candidates(title, year, limit=limit, enrich=enrich, page=page)
-
-    async def lookup_imdb(self, cfg: Config, imdb_id: str) -> MetadataResult | None:
-        return await self._client(cfg).find_by_imdb_id(imdb_id)
-
-    async def details(self, cfg: Config, kind: Kind, provider_id: str) -> MetadataResult:
-        return await self._client(cfg).detail_result(provider_id, kind)
-
-
-class OmdbSource(_Adapter):
-    id = ExternalService.OMDB
-    media_types = frozenset({"movie", "tv"})
-    requires_key: str | None = "omdb_api_key"
-    page_size: int | None = 10  # one OMDb `s=` page
-
-    def _client(self, cfg: Config) -> OMDBClient:
-        return OMDBClient(self._key(cfg), self._service)
-
-    async def search_candidates(
-        self, cfg: Config, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, page: int = 1
-    ) -> list[MetadataResult]:
-        return await self._client(cfg).search_candidates(title, kind=kind, limit=limit, page=page)
-
-    async def lookup_imdb(self, cfg: Config, imdb_id: str) -> MetadataResult | None:
-        return await self._client(cfg).lookup_by_imdb_id(imdb_id)
-
-    async def details(self, cfg: Config, kind: Kind, provider_id: str) -> MetadataResult:
-        return await self._client(cfg).lookup_by_imdb_id(provider_id)
-
-
-class TvmazeSource(_Adapter):
-    """TVmaze: keyless TV title search, candidates and IMDb lookup."""
-
-    id = ExternalService.TVMAZE
-    media_types = frozenset({"tv"})
-
-    async def search_candidates(
-        self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True
-    ) -> list[MetadataResult]:
-        if kind != "tv":
-            return []
-        return await TVMazeClient(self._service).search_candidates(title, limit=limit)
-
-    async def lookup_imdb(self, cfg: Config | None, imdb_id: str) -> MetadataResult | None:
-        return await TVMazeClient(self._service).lookup_by_imdb_id(imdb_id)
-
-    async def details(self, cfg: Config | None, kind: Kind, provider_id: str) -> MetadataResult:
-        return await TVMazeClient(self._service).show_details(provider_id)
-
-
-class TvdbSource(_Adapter):
-    """TVDB v4: keyed TV title search, candidates and IMDb lookup."""
-
-    id = ExternalService.TVDB
-    media_types = frozenset({"tv"})
-    requires_key: str | None = "tvdb_api_key"
-    page_size: int | None = 10
-
-    def __init__(self, services: dict[ExternalService, ExternalHttp], sessions: TvdbSessions) -> None:
-        super().__init__(services)
-        self._sessions = sessions
-
-    def _client(self, cfg: Config | None) -> TVDBClient:
-        """A client over the shared TVDB session for the configured key: the
-        login and its token live in the session (shared with the episode
-        provider), so a fresh client per call costs no extra POST /login. A key
-        saved after boot gets a new session on the next call."""
-        return TVDBClient(self._sessions.for_key(self._key(cfg)))
-
-    async def search_candidates(
-        self, cfg: Config | None, kind: Kind, title: str, limit: int = 10, *, enrich: bool = True, page: int = 1
-    ) -> list[MetadataResult]:
-        if kind != "tv":
-            return []
-        return await self._client(cfg).search_candidates(title, limit=limit, page=page)
-
-    async def lookup_imdb(self, cfg: Config | None, imdb_id: str) -> MetadataResult | None:
-        return await self._client(cfg).lookup_by_imdb_id(imdb_id)
-
-    async def details(self, cfg: Config | None, kind: Kind, provider_id: str) -> MetadataResult:
-        return await self._client(cfg).series_details(provider_id)
-
-
-class MusicBrainzSource(_Adapter):
-    id = ExternalService.MUSICBRAINZ
-    media_types = frozenset({"music"})
-    page_size: int | None = 10
-
-    def _client(self) -> MusicBrainzClient:
-        return MusicBrainzClient(MUSICBRAINZ_USER_AGENT, self._service)
-
-    async def lookup_disc_id(self, cfg: Config | None, disc_id: str, toc: str | None = None) -> MetadataResult | None:
-        return await self._client().lookup_disc_id(disc_id, toc)
-
-    async def search_releases(
-        self,
-        cfg: Config | None,
-        query: str,
-        *,
-        artist: str | None = None,
-        track_count: int | None = None,
-        release_type: str | None = None,
-        format: str | None = None,
-        country: str | None = None,
-        status: str | None = None,
-        page: int = 1,
-    ) -> list[MetadataResult]:
-        return await self._client().search_releases(
-            query,
-            artist=artist,
-            track_count=track_count,
-            release_type=release_type,
-            format=format,
-            country=country,
-            status=status,
-            page=page,
-        )
-
-
-class ArmServerSource(_Adapter):
-    """The ARM community database: DVD CRC64 → title. A fingerprint source
-    only, never a title-search source."""
-
-    id = ExternalService.ARM_SERVER
-
-    async def lookup_fingerprint(self, cfg: Config | None, algo: str, value: str) -> MetadataResult | None:
-        if algo != "crc64" or not value:
-            return None
-        return await ArmServerClient(self._service).lookup_by_crc64(value)
-
-
-def build_online_sources(
-    services: dict[ExternalService, ExternalHttp], tvdb_sessions: TvdbSessions
-) -> dict[str, OnlineSource]:
-    """Every online source, keyed by id, over the per-service handlers and the
-    shared TVDB session holder."""
-    sources: list[OnlineSource] = [
-        TmdbSource(services),
-        OmdbSource(services),
-        TvmazeSource(services),
-        TvdbSource(services, tvdb_sessions),
-        MusicBrainzSource(services),
-        ArmServerSource(services),
-    ]
-    return {s.id: s for s in sources}
+        return key_value(cfg, self._spec)

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { heldReport } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../[id]/+page.svelte';
 import { createDecision, createJob, createTrack } from '$lib/__fixtures__/job';
@@ -188,17 +189,7 @@ function heldDetail(): JobDetailView {
 		status: 'awaiting_review',
 		title: 'MY_DISC',
 		metadata_json: {
-			identity_suggestion: {
-				provider: 'tmdb',
-				title: 'Iron Man',
-				year: 2008,
-				kind: 'movie',
-				poster_url: null,
-				external_ids: {},
-				overview: null,
-				payload: {},
-				suggested_at: '2026-10-15T10:00:00Z'
-			},
+			identify_report: heldReport({ provider: 'tmdb', title: 'Iron Man', year: 2008, kind: 'movie', poster_url: null }),
 			flags: { unidentified: true }
 		} as never
 	});
@@ -360,7 +351,7 @@ describe('header', () => {
 		loadJobPage(detailOf({ metadata_json: md as never }));
 		await heading('Test Movie');
 		const badge = document.querySelector('.job-detail-imdb-badge') as HTMLAnchorElement;
-		expect(badge).toHaveAttribute('href', 'https://www.imdb.com/title/tt1234567');
+		expect(badge).toHaveAttribute('href', 'https://www.imdb.com/title/tt1234567/');
 		expect(badge).toHaveAttribute('target', '_blank');
 		cleanup();
 		loadJobPage(detailOf({ disc_type: 'cd', metadata_json: md as never }));
@@ -466,7 +457,9 @@ describe('job actions', () => {
 
 describe('metadata grid', () => {
 	it('renders an external id as a link and the other facts as plain values', async () => {
-		loadJobPage(detailOf({ metadata_json: { identity: { external_ids: { tmdb: '603' } } } as never }));
+		loadJobPage(
+			detailOf({ metadata_json: { identity: { external_ids: { tmdb: '603', tmdb_kind: 'movie' } } } as never })
+		);
 		await heading('Test Movie');
 		const link = screen.getByRole('link', { name: '603' });
 		expect(link).toHaveAttribute('href', 'https://www.themoviedb.org/movie/603');
@@ -671,7 +664,7 @@ describe('panels', () => {
 
 	it('reloads the job when the episode panel reports a change', async () => {
 		vi.mocked(fetchIdentity).mockResolvedValue({
-			sources: { episodes_tmdb: { status: 'ok' } },
+			sources: { 'placement:episode_runtime:tmdb': { status: 'ok' } },
 			pin: {},
 			tracks: [
 				{
@@ -681,8 +674,8 @@ describe('panels', () => {
 					season: 1,
 					episode_number: 1,
 					episode_name: 'Ep 1',
-					identity_provenance: { episode_number: 'episodes_tmdb' },
-					proposals: { episodes_tmdb: { episode: 1, confidence: 0.9 } }
+					identity_provenance: { episode_number: 'placement:episode_runtime:tmdb' },
+					proposals: { 'placement:episode_runtime:tmdb': { episode: 1, confidence: 0.9 } }
 				}
 			]
 		} as never);
@@ -1126,7 +1119,7 @@ describe('tracks table', () => {
 		expect(cell.querySelector('img[data-poster]')).not.toBeNull();
 		expect(within(cell).getByRole('link', { name: 'IMDb' })).toHaveAttribute(
 			'href',
-			'https://www.imdb.com/title/tt0959621'
+			'https://www.imdb.com/title/tt0959621/'
 		);
 		expect(within(cell).getByText('Extended')).toBeInTheDocument();
 		expect(within(cell).getByText('Episode')).toBeInTheDocument();

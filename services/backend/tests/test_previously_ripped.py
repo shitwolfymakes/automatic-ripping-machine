@@ -21,8 +21,8 @@ import pytest
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
-from arm_backend.metadata.base import MetadataResult
-from arm_backend.metadata.dispatcher import Identification
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
+from tests._identify_app import FakeWork, install
 from arm_backend.routers import config as config_router
 from arm_backend.routers import jobs as jobs_router
 from arm_backend.routers import ripper as ripper_router
@@ -52,16 +52,12 @@ from tests._logs import LineCapture
 
 _SERVICE_AUTH = {"Authorization": "Bearer tok-service"}
 _PRIOR = "job_01M4Q4V53S8AC69YM5CKHE11DX"
-_SUGGESTION = {
-    "provider": "tmdb",
-    "title": "Iron Man",
-    "year": 2008,
-    "kind": "movie",
-    "poster_url": "https://image.tmdb.org/t/p/w500/abc.jpg",
-    "external_ids": {"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
-    "overview": "Tony Stark.",
-    "payload": {"id": 1726, "poster_path": "/abc.jpg"},
-    "suggested_at": "2026-10-15T10:00:00Z",
+_HELD_REPORT = {
+    "decision": "accept",
+    "candidates": [{"title": "Iron Man", "year": 2008, "kind": "movie", "provider": "tmdb", "score": 90.0}],
+    "held": {"title": "Iron Man", "year": 2008, "kind": "movie", "provider": "tmdb", "score": 90.0},
+    "hold_reasons": ["auto_apply_off"],
+    "identified_at": "2026-10-15T10:00:00Z",
 }
 _FP = {"algo": "matrix256", "value": "79eea299"}
 
@@ -84,19 +80,6 @@ class _Hub:
         self.events.append({"topic": topic, "event_type": event_type, "payload": payload, "job_id": job_id})
 
 
-class _Dispatcher:
-    last_attempts: list[dict[str, Any]] = []
-
-    def __init__(self, result: MetadataResult | None) -> None:
-        self.result = result
-
-    async def identify(self, _scan: Any, _cfg: Any, **_kw: Any) -> Identification:
-        return Identification(self.result)
-
-    def explain_exact(self, _scan: Any, hit: MetadataResult, **_kw: Any) -> Identification:
-        return Identification(hit)
-
-
 def _config(
     action: PreviouslyRippedAction,
     *,
@@ -112,7 +95,7 @@ def _config(
         movie_auto_apply=movie_auto_apply,
         hold_for_review=hold_for_review,
         ripping_paused=False,
-        thediscdb_enabled=False,
+        provider_settings={"thediscdb": {"enabled": False}},
         manual_wait_seconds=60,
         on_previously_ripped=action,
         notification_apprise_urls=[],
@@ -163,10 +146,13 @@ def _db(action: PreviouslyRippedAction, *, prior: Job | None = None, **cfg: Any)
 def _identify(db: FakeSession, hub: _Hub, *, miss: bool = False) -> Any:
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = _Dispatcher(
-        None if miss else MetadataResult(title="Resident Evil", year=2012, kind="movie", raw={})
-    )
     app.state.ws_hub = hub
+    install(
+        app,
+        work=FakeWork(
+            None if miss else ProviderRecord(title="Resident Evil", year=2012, kind="movie", ref=ProviderRef(raw={}))
+        ),
+    )
     app.include_router(ripper_router.router)
 
     async def _override_session() -> FakeSession:
@@ -219,7 +205,7 @@ def test_hold_overrides_the_timed_review_and_a_missed_identify() -> None:
     missed = _db(PreviouslyRippedAction.HOLD, block_on_miss=True)
     out = _identify(missed, _Hub(), miss=True).json()
     assert out["status"] == "awaiting_review"
-    assert out["title"] == "RESIDENT EVIL RETRIBUTION"
+    assert out["title"] == "Resident Evil Retribution"
 
 
 def test_hold_still_wins_over_a_held_suggestion() -> None:
@@ -230,7 +216,7 @@ def test_hold_still_wins_over_a_held_suggestion() -> None:
     assert out["status"] == "awaiting_review"
     assert out["wait_start_time"] is None
     assert out["metadata_json"]["previously_ripped"]["job_id"] == _PRIOR
-    assert out["metadata_json"]["identity_suggestion"]["title"] == "Resident Evil"
+    assert out["metadata_json"]["identify_report"]["held"]["title"] == "Resident Evil"
     tracks = {id(t) for t in db.added if isinstance(t, Track)}
     assert len(tracks) == 1  # persisted once, not twice
 
@@ -263,8 +249,8 @@ def test_a_cd_ripped_before_is_not_held_as_a_previous_rip() -> None:
     db.rows["jobs"] = [_prior(meta={"scan_result": scan})]
     app = FastAPI()
     app.state.signing_key = secrets.token_bytes(32)
-    app.state.dispatcher = _Dispatcher(MetadataResult(title="Blue", year=1971, kind="music"))
     app.state.ws_hub = _Hub()
+    install(app, work=FakeWork(ProviderRecord(title="Blue", year=1971, kind="music")))
     app.include_router(ripper_router.router)
 
     async def _override_session() -> FakeSession:
@@ -660,11 +646,11 @@ def test_unpausing_does_not_start_a_countdown_on_a_previously_ripped_hold() -> N
     assert held.wait_start_time is None
 
 
-def test_unpausing_does_not_start_a_countdown_on_a_suggestion_hold() -> None:
+def test_unpausing_does_not_start_a_countdown_on_a_work_held_for_confirmation() -> None:
     db = _db(PreviouslyRippedAction.HOLD)
     db.rows["config"][0].ripping_paused = True
     suggested = _held("job_01M4R7CH6DK8PA8MPD79PATMPS")
-    suggested.metadata_json = {"identity_suggestion": _SUGGESTION, "flags": {"unidentified": True}}
+    suggested.metadata_json = {"identify_report": _HELD_REPORT}
     plain = _held("job_01M4R7CH6DK8PA8MPD79PATMPP")
     plain.metadata_json = {}
     db.rows["jobs"].extend([suggested, plain])

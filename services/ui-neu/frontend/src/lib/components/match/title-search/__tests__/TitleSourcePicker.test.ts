@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
-import { SEARCH_SOURCES } from '$lib/settings/search-providers';
+import { searchSources } from '$lib/settings/search-providers';
 import TitleSourcePicker from '../TitleSourcePicker.svelte';
 
 const ALL_KEYED = { tmdb: true, omdb: true, tvdb: true };
@@ -9,7 +9,7 @@ const NONE_KEYED = { tmdb: false, omdb: false, tvdb: false };
 function renderPicker(props: Record<string, unknown> = {}) {
 	const onpick = vi.fn();
 	const view = renderComponent(TitleSourcePicker, {
-		options: SEARCH_SOURCES.tv,
+		options: searchSources('tv'),
 		source: 'tmdb',
 		keyed: ALL_KEYED,
 		onpick,

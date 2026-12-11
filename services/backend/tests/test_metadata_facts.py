@@ -8,10 +8,10 @@ os.environ.setdefault("DATABASE_URL", "postgresql://x:x@localhost/x")
 os.environ.setdefault("ARM_SERVICE_TOKEN", "tok-service")
 
 from arm_backend.metadata.facts import text  # noqa: E402
-from arm_backend.metadata.omdb import omdb_facts  # noqa: E402
-from arm_backend.metadata.tmdb import tmdb_facts  # noqa: E402
-from arm_backend.metadata.tvdb import tvdb_facts  # noqa: E402
-from arm_backend.metadata.tvmaze import tvmaze_facts  # noqa: E402
+from arm_backend.metadata.providers.omdb.client import omdb_facts  # noqa: E402
+from arm_backend.metadata.providers.tmdb.client import tmdb_facts  # noqa: E402
+from arm_backend.metadata.providers.tvdb.client import tvdb_facts, tvdb_overview  # noqa: E402
+from arm_backend.metadata.providers.tvmaze.client import tvmaze_facts  # noqa: E402
 from arm_common.schemas.job_metadata import IdentityFacts  # noqa: E402
 
 TMDB_TV = {
@@ -52,7 +52,6 @@ def test_tmdb_tv_facts() -> None:
     f = tmdb_facts(TMDB_TV, "tv")
     assert f == IdentityFacts(
         end_year=1975,
-        overview="Chicago newspaper reporter Carl Kolchak investigates crimes.",
         rating=7.9,
         rating_source="tmdb",
         votes=210,
@@ -80,9 +79,9 @@ def test_tmdb_movie_uses_directors_and_hides_zero_vote_rating() -> None:
     assert (f.rating, f.rating_source, f.votes, f.episode_count) == (None, None, None, None)
 
 
-def test_tmdb_search_item_without_detail_still_gives_overview_and_rating() -> None:
+def test_tmdb_search_item_without_detail_still_gives_a_rating() -> None:
     f = tmdb_facts({"name": "X", "overview": "Plot.", "vote_average": 6.0, "vote_count": 5, "genre_ids": [1]}, "tv")
-    assert (f.overview, f.rating, f.genres, f.cast) == ("Plot.", 6.0, [], [])
+    assert (f.overview, f.rating, f.genres, f.cast) == (None, 6.0, [], [])
 
 
 def test_omdb_series_facts() -> None:
@@ -103,7 +102,6 @@ def test_omdb_series_facts() -> None:
     )
     assert f == IdentityFacts(
         end_year=1975,
-        overview="A reporter investigates.",
         rating=7.9,
         rating_source="imdb",
         votes=9812,
@@ -137,7 +135,6 @@ def test_tvmaze_facts_strip_html_and_count_embedded_episodes() -> None:
     )
     assert f == IdentityFacts(
         end_year=1975,
-        overview="Kolchak investigates & reports.",
         rating=8.0,
         rating_source="tvmaze",
         genres=["Horror", "Science-Fiction"],
@@ -151,7 +148,7 @@ def test_tvmaze_search_body_without_embeds() -> None:
     assert f == IdentityFacts()
 
 
-def test_tvdb_facts_prefer_english_overview_and_actors_in_order() -> None:
+def test_tvdb_facts_list_actors_in_order() -> None:
     f = tvdb_facts(
         {
             "status": {"name": "Ended"},
@@ -174,15 +171,22 @@ def test_tvdb_facts_prefer_english_overview_and_actors_in_order() -> None:
     )
     assert f == IdentityFacts(
         end_year=1975,
-        overview="English.",
         genres=["Horror"],
         creators=["Jeff Rice"],
         cast=["Darren McGavin", "Simon Oakland"],
     )
 
 
+def test_tvdb_overview_prefers_the_english_translation() -> None:
+    translations = {
+        "overviewTranslations": [{"language": "deu", "overview": "D."}, {"language": "eng", "overview": "E."}]
+    }
+    assert tvdb_overview({"overview": "Fallback.", "translations": translations}) == "E."
+
+
 def test_tvdb_search_entry_overview_fallback() -> None:
-    assert tvdb_facts({"overview": "Plot."}).overview == "Plot."
+    assert tvdb_overview({"overview": "<p>Plot.</p>"}) == "Plot."
+    assert tvdb_overview({}) is None
 
 
 def test_text_strips_tags_in_linear_time_on_a_run_of_open_brackets() -> None:

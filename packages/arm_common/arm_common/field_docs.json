@@ -2,9 +2,6 @@
   "version": 1,
   "hosts": [
     "handbrake.fr",
-    "developer.themoviedb.org",
-    "www.omdbapi.com",
-    "github.com",
     "appriseit.com"
   ],
   "fields": {
@@ -48,11 +45,6 @@
       "page": "guide/setup-walkthrough",
       "section": "4. MakeMKV"
     },
-    "config.crc64service_enabled": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Identification"
-    },
     "config.disc_hint_sources": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -73,23 +65,18 @@
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
-    "config.episode_auto_pick_best": {
+    "config.episode_match_tolerance_seconds": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
-    "config.episode_match_tolerance_seconds": {
+    "config.episode_sources": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
     "config.event_retention_days": {
       "none": "Explained by the help text under the field; no docs page covers event retention."
-    },
-    "config.episode_sources": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Identification"
     },
     "config.hold_for_review": {
       "type": "internal",
@@ -111,6 +98,16 @@
       "page": "guide/setup-walkthrough",
       "section": "6. Disc handling"
     },
+    "config.max_parallel_audio_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
+    "config.max_parallel_cpu_transcodes": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
     "config.max_parallel_iso_rips": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -122,16 +119,6 @@
       "section": "Rip / transcode behaviour"
     },
     "config.max_parallel_transcodes": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip / transcode behaviour"
-    },
-    "config.max_parallel_cpu_transcodes": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip / transcode behaviour"
-    },
-    "config.max_parallel_audio_transcodes": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
@@ -181,14 +168,13 @@
       "page": "guide/configuring-arm",
       "section": "Notifications"
     },
-    "config.omdb_api_key": {
-      "type": "external",
-      "url": "https://www.omdbapi.com/"
-    },
     "config.on_previously_ripped": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
+    },
+    "config.provider_settings": {
+      "none": "Each provider setting links its own documentation (the provider list's doc_url)."
     },
     "config.remove_raw_on_abandon": {
       "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
@@ -222,20 +208,6 @@
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
-    "config.thediscdb_enabled": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Identification"
-    },
-    "config.thediscdb_refresh_days": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Keys"
-    },
-    "config.tmdb_api_key": {
-      "type": "external",
-      "url": "https://developer.themoviedb.org/docs/getting-started"
-    },
     "config.transcode_capable": {
       "type": "internal",
       "page": "guide/configuring-arm",
@@ -246,9 +218,15 @@
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
     },
-    "config.tvdb_api_key": {
-      "type": "external",
-      "url": "https://github.com/thetvdb/v4-api"
+    "config.tv_auto_apply": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Identification"
+    },
+    "config.tv_auto_pick_best": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Identification"
     },
     "form.change_password.confirm": {
       "none": "Self-explanatory: the new password typed again."

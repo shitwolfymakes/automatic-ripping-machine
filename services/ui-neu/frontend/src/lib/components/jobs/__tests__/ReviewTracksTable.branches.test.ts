@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
-import type { MetadataCandidate, ScanTitle, TrackView } from '$lib/types/api.gen';
+import type { ProviderRecordView, ScanTitle, TrackView } from '$lib/types/api.gen';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import { createJob } from '../../../__fixtures__/job';
 
@@ -33,7 +33,7 @@ const track = (o: Partial<TrackView>): TrackView =>
 
 const scan = (o: Partial<ScanTitle>): ScanTitle => ({ index: 0, duration_seconds: 100, ...o });
 
-const candidate: MetadataCandidate = {
+const candidate: ProviderRecordView = {
 	title: 'Picked',
 	year: 2021,
 	kind: 'movie',

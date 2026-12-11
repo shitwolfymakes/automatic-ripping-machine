@@ -2,6 +2,7 @@
 // page title's `{detail?.job.title || 'Job Detail'}` compiles to
 // `(...) ?? ''`, and an `||` with a string fallback is never nullish.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { heldReport } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
 import Page from '../+page.svelte';
 import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
@@ -435,7 +436,7 @@ describe('Job detail page (v3)', () => {
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
 		const imdb = screen.getByRole('link', { name: 'IMDb' });
-		expect(imdb.getAttribute('href')).toBe('https://www.imdb.com/title/tt5555555');
+		expect(imdb.getAttribute('href')).toBe('https://www.imdb.com/title/tt5555555/');
 		expect(
 			document.querySelector('img[src="/api/images/proxy?url=https%3A%2F%2Fexample.test%2Fp.jpg"]')
 		).not.toBeNull();
@@ -587,7 +588,7 @@ describe('Job detail page (v3)', () => {
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument());
 		// IMDb appears both as a grid link and a header pill — at least one link to the title page.
 		const imdbLinks = screen.getAllByRole('link', { name: 'IMDb' });
-		expect(imdbLinks.some((a) => a.getAttribute('href') === 'https://www.imdb.com/title/tt7777777')).toBe(true);
+		expect(imdbLinks.some((a) => a.getAttribute('href') === 'https://www.imdb.com/title/tt7777777/')).toBe(true);
 		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
 		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
 	});
@@ -710,17 +711,13 @@ describe('Job detail page (v3)', () => {
 				disc_type: 'bluray',
 				wait_start_time: null,
 				metadata_json: {
-					identity_suggestion: {
+					identify_report: heldReport({
 						provider: 'tmdb',
 						title: 'Iron Man',
 						year: 2008,
 						kind: 'movie',
-						poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg',
-						external_ids: {},
-						overview: null,
-						payload: {},
-						suggested_at: '2026-10-15T10:00:00Z'
-					},
+						poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg'
+					}),
 					flags: { unidentified: true }
 				} as never
 			}),
@@ -1200,17 +1197,13 @@ describe('Job detail page: CD identity', () => {
 		const meta = {
 			scan_result: cdMeta.scan_result,
 			flags: { unidentified: true },
-			identity_suggestion: {
+			identify_report: heldReport({
 				provider: 'musicbrainz',
 				title: 'Two Windows',
 				year: 2020,
 				kind: 'music',
-				poster_url: null,
-				external_ids: {},
-				overview: null,
-				payload: {},
-				suggested_at: '2026-10-15T10:00:00Z'
-			}
+				poster_url: null
+			})
 		} as unknown as JobView['metadata_json'];
 		await renderCd({ status: 'awaiting_review', title: 'AUDIO_CD', year: null, metadata_json: meta });
 		expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();

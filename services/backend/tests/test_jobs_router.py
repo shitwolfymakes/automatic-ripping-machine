@@ -21,7 +21,19 @@ from sqlalchemy.exc import IntegrityError
 
 from arm_backend.auto_session import ApplySessionOutcome, SessionNotFoundError
 from arm_backend.db import get_session
-from arm_backend.identity.proposals import record_manual_job
+from arm_backend.identify.resolve.apply import apply_job_winner
+from arm_backend.identify.resolve.claims import (
+    claims_of,
+    clear_for_reidentify,
+    put_source,
+    record_manual_job,
+    record_manual_track,
+)
+from arm_backend.identify.profiles import PROFILES, IdentifyProfileId
+from arm_backend.identify.resolve.ids import merge_new_ids
+from arm_backend.identify.resolve.precedence import ID_FILL_SOURCE
+from arm_backend.identify.resolve.resolver import WinningClaim, resolve
+from arm_common.schemas.identity import JobClaim, SourceClaims
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.path_template import TemplateValidationError
@@ -45,14 +57,18 @@ from arm_common import (
     User,
 )
 from arm_common.enums import ScanFailureReason, TrackKind, TrackRole
-from arm_backend.metadata.base import MetadataResult
-from arm_common.schemas import ExternalIds, ScanFailure
-from arm_common.schemas.job_metadata import SuggestionCandidate
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
+from arm_common.schemas import ScanFailure
+from arm_common.schemas.identify import IdentifyReport
+from arm_common.schemas.job_metadata import MusicMeta, awaits_confirmation, flag_is_set
 from arm_common.models import Track
 from arm_common import StageStatus, TrackStage
 from arm_common.models.user import GUEST_ROLE
 
+from arm_backend.identify.work.provider_calls import ProviderCalls
 from tests._fakes import FakeSession
+from tests._identify_app import RecordingPlacement, install
+from arm_common.schemas.music_extension import MusicExtension
 
 
 @pytest.fixture
@@ -78,36 +94,53 @@ class _Hub:
         self.events.append({"topic": topic, "event_type": event_type, "payload": payload})
 
 
-class _StageRunner:
-    """Recording fake `EpisodeStageRunner`: records every job_id
-    `schedule` was called with, without running anything for real."""
+class _PlacementRecorder:
+    """Recording fake `PlacementRunner`: records every job_id `schedule` was called with, without running
+    anything for real."""
 
     def __init__(self) -> None:
         self.scheduled: list[str] = []
 
-    def schedule(self, job_id: str) -> None:
+    def schedule(self, job_id: str, *, reason: str) -> None:
         self.scheduled.append(job_id)
 
+    def invalidate(self, job_id: str) -> None:
+        return None
 
-class _Refetch:
-    """The dispatcher's `refetch`: answers with `found`, and keeps the rows it was asked for."""
+    def release(self, job_id: str, rerun: bool = True) -> None:
+        return None
 
-    def __init__(self, found: MetadataResult | None = None) -> None:
+
+class _Details:
+    """An online source answering `details` with `found` (None: the provider has no record), keeping each
+    (kind, provider id) it was asked for."""
+
+    def __init__(self, found: ProviderRecord | None = None) -> None:
         self.found = found
-        self.asked: list[SuggestionCandidate] = []
+        self.asked: list[tuple[str, str]] = []
 
-    async def refetch(self, candidate: SuggestionCandidate, _cfg: Any) -> MetadataResult | None:
-        self.asked.append(candidate)
+    async def details(self, _cfg: Any, kind: str, provider_id: str) -> ProviderRecord | None:
+        self.asked.append((kind, provider_id))
         return self.found
 
 
+def _providers_of(**sources: _Details) -> Any:
+    return lambda cfg: ProviderCalls(cfg, sources)
+
+
 def _make_app(
-    signing_key: bytes, db: FakeSession, hub: _Hub | None = None, dispatcher: _Refetch | None = None
+    signing_key: bytes,
+    db: FakeSession,
+    hub: _Hub | None = None,
+    providers: Any = None,
+    placement: _PlacementRecorder | None = None,
 ) -> tuple[FastAPI, str]:
     app = FastAPI()
     app.state.signing_key = signing_key
-    app.state.dispatcher = dispatcher or _Refetch()
     app.state.ws_hub = hub or _Hub()
+    app.state.test_providers = providers or _providers_of()
+    install(app, placement=placement or _PlacementRecorder(), providers=app.state.test_providers)
+    db.rows.setdefault("config", [Config(id=1)])
     app.include_router(jobs_router.router)
 
     async def _override_session() -> FakeSession:
@@ -121,21 +154,21 @@ def _make_app(
     return app, token
 
 
+def _use_placement(app: FastAPI, runner: _PlacementRecorder) -> None:
+    """Re-install identification so the orchestrator places through `runner`."""
+    install(app, placement=runner, providers=app.state.test_providers)
+
+
 def _auth(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-_SUGGESTION = {
-    "provider": "tmdb",
-    "title": "Iron Man",
-    "year": 2008,
-    "kind": "movie",
-    "poster_url": "https://image.tmdb.org/t/p/w500/abc.jpg",
-    "external_ids": {"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
-    "overview": "Tony Stark.",
-    # The raw provider body; accept takes the ids from `external_ids`, not from it.
-    "payload": {"id": 1726, "poster_path": "/abc.jpg"},
-    "suggested_at": "2026-10-15T10:00:00Z",
+_HELD_REPORT = {
+    "decision": "accept",
+    "candidates": [{"title": "Iron Man", "year": 2008, "kind": "movie", "provider": "tmdb", "score": 90.0}],
+    "held": {"title": "Iron Man", "year": 2008, "kind": "movie", "provider": "tmdb", "score": 90.0},
+    "hold_reasons": ["auto_apply_off"],
+    "identified_at": "2026-10-15T10:00:00Z",
 }
 
 
@@ -619,24 +652,6 @@ def _start_then_rip_complete(
     return done.json(), applied
 
 
-@pytest.mark.parametrize(("disc_type", "applies"), [(DiscType.DVD, False), (DiscType.CD, True)])
-def test_start_without_accepting_a_held_suggestion_keeps_the_disc_unidentified(
-    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, disc_type: DiscType, applies: bool
-) -> None:
-    """Start on a hit held for confirmation, without accepting it, is not a
-    match: the flag stays. A DVD's auto-apply holds back for identity; a CD
-    is applied at once, named with what is known."""
-    db = FakeSession()
-    meta = {"flags": {"unidentified": True}, "identity_suggestion": dict(_SUGGESTION)}
-    db.rows["jobs"] = [_held_job(disc_type, meta)]
-    out, applied = _start_then_rip_complete(
-        signing_key, db, monkeypatch, "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start-review"
-    )
-    assert out["status"] == JobStatus.RIPPED.value
-    assert out["metadata_json"]["flags"]["unidentified"] is True
-    assert applied == (["job_01JZXR7K3M5Q8N4VWA00000001"] if applies else [])
-
-
 @pytest.mark.parametrize(
     "start_path",
     [
@@ -753,12 +768,10 @@ def test_review_pause_sets_manual_pause(signing_key: bytes) -> None:
     assert any(e["event_type"] == "review.pause" for e in hub.events)
 
 
-def test_review_pause_409_on_a_suggestion_hold(signing_key: bytes) -> None:
+def test_review_pause_409_on_a_work_held_for_confirmation(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
-    job = _job(
-        status=JobStatus.AWAITING_REVIEW, meta={"identity_suggestion": _SUGGESTION, "flags": {"unidentified": True}}
-    )
+    job = _job(status=JobStatus.AWAITING_REVIEW, meta={"identify_report": _HELD_REPORT})
     db.rows["jobs"] = [job]
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{job.id}/review-pause?paused=true", headers=_auth(token))
@@ -984,29 +997,6 @@ def test_resolve_not_in_resolvable_status_409(signing_key: bytes, bad_status: Jo
     assert "not in an identify-resolvable status" in r.json()["detail"]
 
 
-def test_resolve_drops_the_identify_attempts(signing_key: bytes) -> None:
-    """The miss reasons describe the automatic match; once the operator
-    identifies the disc they no longer apply."""
-    db = FakeSession()
-    app, token = _make_app(signing_key, db)
-    attempts = [{"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "MY DISC"}]
-    db.rows["jobs"] = [
-        _job(
-            status=JobStatus.AWAITING_USER_ID,
-            meta={"scan_result": {"disc_type": "dvd"}, "identify_attempts": attempts},
-        )
-    ]
-    with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "Blade Runner", "year": 1982},
-            headers=_auth(token),
-        )
-    assert r.status_code == 200
-    assert r.json()["job"]["metadata_json"].get("identify_attempts") is None
-    assert "identify_attempts" not in db.rows["jobs"][0].metadata_json
-
-
 def test_resolve_success_preserves_scan_and_emits(signing_key: bytes) -> None:
     db = FakeSession()
     hub = _Hub()
@@ -1033,12 +1023,12 @@ def test_resolve_success_preserves_scan_and_emits(signing_key: bytes) -> None:
     assert {"identify.resolved", "rip.identify_resolved"} <= types
 
 
-def test_resolve_new_season_schedules_episode_stage(signing_key: bytes) -> None:
+def test_resolve_new_season_schedules_placement(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_job(status=JobStatus.AWAITING_USER_ID)]
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
@@ -1046,26 +1036,26 @@ def test_resolve_new_season_schedules_episode_stage(signing_key: bytes) -> None:
             headers=_auth(token),
         )
     assert r.status_code == 200
-    assert stage_runner.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
+    assert placement.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
-def test_resolve_unchanged_identity_does_not_schedule_episode_stage(signing_key: bytes) -> None:
-    """Same title, no season/disc_number/media_type change: the identity
-    fields the background stage cares about are unchanged, so it must not
-    schedule a run."""
+@pytest.mark.parametrize(
+    ("body", "placed"), [({"title": "X", "year": 2000}, False), ({"title": "X", "year": 2001}, True)]
+)
+def test_resolve_places_the_job_again_only_when_its_identity_changed(
+    signing_key: bytes, body: dict, placed: bool
+) -> None:
+    """The identity placement works from (title, year, kind, ids, season, disc): a resolve restating it places
+    nothing; one changing it places the job again."""
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_job(status=JobStatus.RIPPED, title="X", year=2000)]
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
-            json={"title": "X", "year": 2001},
-            headers=_auth(token),
-        )
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve", json=body, headers=_auth(token))
     assert r.status_code == 200
-    assert stage_runner.scheduled == []
+    assert placement.scheduled == (["job_01JZXR7K3M5Q8N4VWA00000001"] if placed else [])
 
 
 def _ids_job() -> Any:
@@ -1089,8 +1079,8 @@ def test_resolve_changed_imdb_clears_derived_ids_and_reschedules(signing_key: by
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_ids_job()]
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
@@ -1100,7 +1090,7 @@ def test_resolve_changed_imdb_clears_derived_ids_and_reschedules(signing_key: by
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
     assert ids == {"imdb": "tt0000002", "tvdb": "80"}
-    assert stage_runner.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
+    assert placement.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
 def test_resolve_changed_tmdb_alone_clears_the_old_imdb(signing_key: bytes) -> None:
@@ -1110,8 +1100,8 @@ def test_resolve_changed_tmdb_alone_clears_the_old_imdb(signing_key: bytes) -> N
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_ids_job()]
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
@@ -1121,7 +1111,7 @@ def test_resolve_changed_tmdb_alone_clears_the_old_imdb(signing_key: bytes) -> N
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
     assert ids == {"tmdb": "70"}
-    assert stage_runner.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
+    assert placement.scheduled == ["job_01JZXR7K3M5Q8N4VWA00000001"]
 
 
 def test_resolve_changed_imdb_forgets_stored_episode_show_ids(signing_key: bytes) -> None:
@@ -1130,9 +1120,9 @@ def test_resolve_changed_imdb_forgets_stored_episode_show_ids(signing_key: bytes
         **job.metadata_json,
         "identity_claims": {
             "sources": {
-                "episodes_tmdb": {"status": "ok", "inputs": {"show_id": "7", "season": 1}},
-                "episodes_tvmaze": {"status": "miss", "inputs": {}},
-                "label": {"status": "ok", "inputs": {"show_id": "keep"}},
+                "placement:episode_runtime:tmdb": {"status": "ok", "inputs": {"show_id": "7", "season": 1}},
+                "placement:episode_runtime:tvmaze": {"status": "miss", "inputs": {}},
+                "hint:volume_label": {"status": "ok", "inputs": {"show_id": "keep"}},
             }
         },
     }
@@ -1147,9 +1137,9 @@ def test_resolve_changed_imdb_forgets_stored_episode_show_ids(signing_key: bytes
         )
     assert r.status_code == 200
     sources = db.rows["jobs"][0].metadata_json["identity_claims"]["sources"]
-    assert sources["episodes_tmdb"]["inputs"] == {"show_id": None, "season": 1}
-    assert sources["episodes_tvmaze"]["inputs"] == {}
-    assert sources["label"]["inputs"] == {"show_id": "keep"}  # not an episode source
+    assert sources["placement:episode_runtime:tmdb"]["inputs"] == {"show_id": None, "season": 1}
+    assert sources["placement:episode_runtime:tvmaze"]["inputs"] == {}
+    assert sources["hint:volume_label"]["inputs"] == {"show_id": "keep"}  # not a placement
 
 
 def test_resolve_filling_a_blank_imdb_keeps_tmdb_and_tvdb(signing_key: bytes) -> None:
@@ -1180,8 +1170,8 @@ def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) ->
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_ids_job()]
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as client:
         r = client.post(
             "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
@@ -1191,7 +1181,7 @@ def test_resolve_restating_the_same_ids_keeps_derived_ids(signing_key: bytes) ->
     assert r.status_code == 200
     ids = {k: v for k, v in r.json()["job"]["metadata_json"]["identity"]["external_ids"].items() if v is not None}
     assert ids == {"imdb": "tt0000001", "tmdb": "7", "tvdb": "8", "tvmaze": "9"}
-    assert stage_runner.scheduled == []
+    assert placement.scheduled == []
 
 
 def test_resolve_musicbrainz_id_leaves_show_ids_alone(signing_key: bytes) -> None:
@@ -1221,8 +1211,8 @@ def test_resolve_musicbrainz_id_leaves_show_ids_alone(signing_key: bytes) -> Non
     }
 
 
-def test_resolve_without_a_stage_runner_configured_skips_scheduling(signing_key: bytes) -> None:
-    """No `app.state.episode_stage` (every other resolve test in this
+def test_resolve_without_a_placement_runner_configured_skips_scheduling(signing_key: bytes) -> None:
+    """No `app.state.placement` (every other resolve test in this
     module): the dependency returns None and resolve proceeds exactly as
     when no stage runner is configured."""
     db = FakeSession()
@@ -1488,18 +1478,110 @@ def test_resolve_external_ids_overlay_existing_identity(signing_key: bytes) -> N
     assert r.status_code == 200
     md = r.json()["job"]["metadata_json"]
     assert md["identity"]["external_ids"]["tmdb"] == "42"  # overwritten
-    assert md["identity"]["external_ids"]["imdb"] is None  # belonged to the old title
+    assert "imdb" not in md["identity"]["external_ids"]  # belonged to the old title
     assert md["identity"]["provider"] == "tmdb"  # preserved
     assert md["scan_result"]["disc_type"] == "dvd"  # preserved
 
 
+_WORK_IDS = {"imdb": "tt0071003", "tvdb": "77170"}
+
+
+def _job_with_work_ids() -> Job:
+    """An identified job whose ids come from the work claim, which also states a tvdb id."""
+    claims = {"sources": {"work:weighted_search": {"status": "ok", "job": {"title": "K", "external_ids": _WORK_IDS}}}}
+    job = _job(
+        status=JobStatus.IDENTIFIED,
+        meta={"identity": {"provider": "tmdb", "external_ids": dict(_WORK_IDS)}, "identity_claims": claims},
+    )
+    job.identity_provenance = {"external_ids": "work:weighted_search"}
+    return job
+
+
+def _resolve_ids(client: TestClient, token: str, ids: dict[str, str | None]) -> dict[str, Any]:
+    r = client.post(
+        "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+        json={"title": "K", "external_ids": ids},
+        headers=_auth(token),
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["job"]["metadata_json"]
+
+
+def test_a_cleared_id_stays_cleared_over_a_lower_claim_and_comes_back_when_set(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job_with_work_ids()
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        md = _resolve_ids(client, token, {"tvdb": None})
+        # The work claim still states tvdb; the operator's clear keeps it off the job.
+        assert md["identity"]["external_ids"] == {"imdb": "tt0071003"}
+        assert md["identity_claims"]["sources"]["manual"]["job"]["cleared_ids"] == ["tvdb"]
+        md = _resolve_ids(client, token, {"tvdb": "999"})
+    assert md["identity"]["external_ids"] == {"imdb": "tt0071003", "tvdb": "999"}
+    assert md["identity_claims"]["sources"]["manual"]["job"].get("cleared_ids") is None
+
+
+def test_a_clear_survives_a_reidentify(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job_with_work_ids()
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        _resolve_ids(client, token, {"tvdb": None})
+    # A re-identify keeps the operator's claim and replaces the work's; the new work still states tvdb.
+    claims = clear_for_reidentify(claims_of(job), discard_manual=False)
+    new_work = {"imdb": "tt0071003", "tvdb": "1", "tmdb": "5"}
+    claims.sources["work:weighted_search"] = SourceClaims(job=JobClaim(external_ids=new_work))
+    ids = resolve(claims, profile=PROFILES[IdentifyProfileId.TV]).job["external_ids"].value
+    assert ids == {"imdb": "tt0071003", "tmdb": "5"}
+
+
+def _pick(client: TestClient, token: str, ids: dict[str, str]) -> dict[str, Any]:
+    r = client.post(
+        "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve",
+        json={"title": "K", "media_type": "tv", "external_ids": ids, "match": {"provider": "tmdb"}},
+        headers=_auth(token),
+    )
+    assert r.status_code == 200, r.text
+    return r.json()["job"]["metadata_json"]
+
+
+def test_picking_another_show_drops_the_old_shows_ids_and_a_later_fill_shows(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job_with_work_ids()
+    job.metadata_json["identity_claims"]["sources"][ID_FILL_SOURCE] = {"job": {"external_ids": {"tvmaze": "7"}}}
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        md = _pick(client, token, {"imdb": "tt9999999", "tmdb": "5", "tmdb_kind": "tv"})
+    # The old show's tvdb and tvmaze are gone, with no clear recorded: the work and fill claims lost their ids.
+    assert md["identity"]["external_ids"] == {"imdb": "tt9999999", "tmdb": "5", "tmdb_kind": "tv"}
+    sources = md["identity_claims"]["sources"]
+    assert sources["work:weighted_search"]["job"].get("external_ids") is None and ID_FILL_SOURCE not in sources
+    assert "external_ids" not in claims_of(job).sources["work:weighted_search"].job.model_fields_set
+    assert sources["manual"]["job"].get("cleared_ids") is None
+    # A later lookup's tvdb for the new show shows through.
+    found = {"imdb": "tt9999999", "tmdb": "5", "tmdb_kind": "tv", "tvdb": "1"}
+    assert merge_new_ids(job, found, now=datetime.now(timezone.utc))
+    ids = resolve(claims_of(job), profile=PROFILES[IdentifyProfileId.TV]).job["external_ids"].value
+    assert ids == {"imdb": "tt9999999", "tmdb": "5", "tmdb_kind": "tv", "tvdb": "1"}
+
+
+def test_picking_the_same_show_drops_nothing(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job_with_work_ids()
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        md = _pick(client, token, {"imdb": "tt0071003", "tmdb": "5", "tmdb_kind": "tv"})
+    assert md["identity"]["external_ids"] == {"imdb": "tt0071003", "tvdb": "77170", "tmdb": "5", "tmdb_kind": "tv"}
+    assert md["identity_claims"]["sources"]["work:weighted_search"]["job"]["external_ids"] == _WORK_IDS
+
+
 def test_resolve_explicit_null_external_id_clears_it(signing_key: bytes) -> None:
-    """Sending an external_ids member field as explicit
-    null CLEARS the stored id -- distinct from omitting the field entirely
-    (which keeps it, covered by test_resolve_external_ids_overlay_existing_identity).
-    Before the fix, `is not None` treated "sent null" and "not sent" the
-    same, so an explicit null silently kept the old value instead of
-    clearing it."""
+    """Sending an external_ids key as explicit null CLEARS the stored id -- distinct from omitting the key entirely
+    (which keeps it, covered by test_resolve_external_ids_overlay_existing_identity)."""
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [
@@ -1518,7 +1600,7 @@ def test_resolve_explicit_null_external_id_clears_it(signing_key: bytes) -> None
         )
     assert r.status_code == 200, r.text
     md = r.json()["job"]["metadata_json"]
-    assert md["identity"]["external_ids"]["imdb"] is None  # explicit null clears
+    assert "imdb" not in md["identity"]["external_ids"]  # explicit null clears
     assert md["identity"]["external_ids"]["tmdb"] == "99"  # untouched field survives
 
 
@@ -1656,6 +1738,14 @@ _TRK_ID_A = "trk_00000000000000000000000001"
 _DRV_ID_A = "drv_00000000000000000000000001"
 
 
+def _claimed(job: Job, **fields: Any) -> None:
+    """Give the job identity values as identify stores them: a disc-text claim, applied with its provenance."""
+    source = "hint:volume_label"
+    put_source(job, source, SourceClaims(job=JobClaim(**fields)))
+    for name, value in fields.items():
+        apply_job_winner(job, name, WinningClaim(value, source))
+
+
 def _seed_job_with_track(db: FakeSession, *, job_id: str = _JOB_ID_A, track_id: str = _TRK_ID_A) -> None:
     db.rows.setdefault("jobs", []).append(
         Job(
@@ -1704,7 +1794,7 @@ def test_update_job_edits_track_fields(signing_key: bytes) -> None:
 def test_update_job_track_partial_leaves_others(signing_key: bytes) -> None:
     db = FakeSession()
     _seed_job_with_track(db)
-    db.rows["tracks"][0].episode_name = "Old"
+    record_manual_track(db.rows["jobs"][0], db.rows["tracks"][0], {"episode_name": "Old"})
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.patch(
@@ -1813,11 +1903,13 @@ def test_patch_manual_clear_beats_disc_map(signing_key: bytes) -> None:
     db = FakeSession()
     _seed_job_with_track(db)
     job = db.rows["jobs"][0]
-    job.metadata_json = {"identity_claims": {"sources": {"thediscdb": {"tracks": {"1": {"episode_name": "Pilot"}}}}}}
+    job.metadata_json = {
+        "identity_claims": {"sources": {"placement:disc_map": {"tracks": {"1": {"episode_name": "Pilot"}}}}}
+    }
     track = db.rows["tracks"][0]
     track.source_ref = "1"
     track.episode_name = "Pilot"
-    track.identity_provenance = {"episode_name": "thediscdb"}
+    track.identity_provenance = {"episode_name": "placement:disc_map"}
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.patch(
@@ -1838,7 +1930,7 @@ def test_patch_revert_hands_field_back_to_disc_map(signing_key: bytes) -> None:
     job.metadata_json = {
         "identity_claims": {
             "sources": {
-                "thediscdb": {"tracks": {"1": {"episode_name": "Pilot"}}},
+                "placement:disc_map": {"tracks": {"1": {"episode_name": "Pilot"}}},
                 "manual": {"tracks": {"1": {"episode_name": None}}},
             }
         }
@@ -1857,7 +1949,7 @@ def test_patch_revert_hands_field_back_to_disc_map(signing_key: bytes) -> None:
     assert r.status_code == 200, r.text
     track = db.rows["tracks"][0]
     assert track.episode_name == "Pilot"
-    assert track.identity_provenance == {"episode_name": "thediscdb"}
+    assert track.identity_provenance == {"episode_name": "placement:disc_map"}
 
 
 def test_patch_track_edition_is_stored_as_a_manual_proposal(signing_key: bytes) -> None:
@@ -1972,7 +2064,7 @@ def test_patch_sibling_edit_keeps_migrated_legacy_exclusion(signing_key: bytes) 
     job.metadata_json = {
         "identity_claims": {
             "sources": {
-                "thediscdb": {"tracks": {"1": {"selected": True, "role": "main"}}},
+                "placement:disc_map": {"tracks": {"1": {"selected": True, "role": "main"}}},
                 "manual": {"tracks": {"1": {"selected": False}}},
             }
         }
@@ -1995,7 +2087,7 @@ def test_patch_sibling_edit_keeps_migrated_legacy_exclusion(signing_key: bytes) 
     assert r.status_code == 200, r.text
     legacy = db.rows["tracks"][0]
     assert legacy.excluded is True
-    assert legacy.identity_provenance == {"role": "thediscdb", "excluded": "manual"}
+    assert legacy.identity_provenance == {"role": "placement:disc_map", "excluded": "manual"}
     assert db.rows["tracks"][1].custom_filename == "Bonus"
 
 
@@ -2007,7 +2099,7 @@ def test_patch_emits_track_updated_for_resolver_changed_sibling(signing_key: byt
     db = FakeSession()
     _seed_job_with_track(db)
     job = db.rows["jobs"][0]
-    job.metadata_json = {"identity_claims": {"sources": {"thediscdb": {"tracks": {"2": {"episode": 7}}}}}}
+    job.metadata_json = {"identity_claims": {"sources": {"placement:disc_map": {"tracks": {"2": {"episode": 7}}}}}}
     track1 = db.rows["tracks"][0]
     track1.source_ref = "1"
     sibling_id = "trk_00000000000000000000000002"
@@ -2058,16 +2150,57 @@ def test_patch_job_disc_fields_are_manual_claims(signing_key: bytes) -> None:
     assert job.identity_provenance == {"disc_number": "manual", "disc_total": "manual"}
 
 
-def test_patch_disc_number_change_schedules_episode_stage(signing_key: bytes) -> None:
+def test_patch_disc_number_change_places_the_job_again_as_an_operator_disc_edit(signing_key: bytes) -> None:
+    """A manual disc edit is new facts about the disc: the job is settled and placed again (`replace` with the
+    operator_disc trigger), never identified again."""
     db = FakeSession()
     _seed_job_with_track(db)
     app, token = _make_app(signing_key, db)
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = RecordingPlacement()
+    install(app, placement=placement, providers=app.state.test_providers)
     with TestClient(app) as c:
         r = c.patch(f"/api/jobs/{_JOB_ID_A}", json={"disc_number": 2}, headers=_auth(token))
     assert r.status_code == 200, r.text
-    assert stage_runner.scheduled == [_JOB_ID_A]
+    assert placement.scheduled == [(_JOB_ID_A, "operator_disc")]
+
+
+def test_patch_of_a_track_alone_settles_without_placing_again(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed_job_with_track(db)
+    app, token = _make_app(signing_key, db)
+    placement = RecordingPlacement()
+    install(app, placement=placement, providers=app.state.test_providers)
+    with TestClient(app) as c:
+        r = c.patch(
+            f"/api/jobs/{_JOB_ID_A}",
+            json={"tracks": [{"track_id": _TRK_ID_A, "episode_name": "Mine"}]},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert db.rows["tracks"][0].identity_provenance == {"episode_name": "manual"}
+    assert placement.scheduled == []
+
+
+def test_resolve_manual_season_beats_the_label_hint_season(signing_key: bytes) -> None:
+    """The label read season 1 (a hint claim); the operator's season 2 is a manual claim and wins, and keeps winning
+    when the job is settled again."""
+    db = FakeSession()
+    job = _job(
+        status=JobStatus.AWAITING_REVIEW,
+        title="Show",
+        meta={"identity_claims": {"sources": {"hint:volume_label": {"job": {"title": "Show", "season": 1}}}}},
+    )
+    job.season = 1
+    job.identity_provenance = {"title": "hint:volume_label", "season": "hint:volume_label"}
+    db.rows["jobs"] = [job]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/resolve", json={"title": "Show", "season": 2}, headers=_auth(token))
+        assert r.status_code == 200, r.text
+        assert (job.season, job.identity_provenance["season"]) == (2, "manual")
+        client.portal.call(app.state.identify.settle, db, job, "placement")
+    assert (job.season, job.identity_provenance["season"]) == (2, "manual")
+    assert job.metadata_json["identity_claims"]["sources"]["hint:volume_label"]["job"]["season"] == 1
 
 
 def test_patch_locks_the_job_row_before_its_tracks(signing_key: bytes) -> None:
@@ -2095,15 +2228,15 @@ def test_resolve_locks_the_job_row(signing_key: bytes) -> None:
     assert db.locked[0] == "jobs"
 
 
-def test_patch_filename_only_does_not_schedule_episode_stage(signing_key: bytes) -> None:
+def test_patch_filename_only_does_not_schedule_placement(signing_key: bytes) -> None:
     """A PATCH that only touches a track's filename never changes
     season/disc_number/media_type/title, so it must not schedule the
     background episode stage."""
     db = FakeSession()
     _seed_job_with_track(db)
     app, token = _make_app(signing_key, db)
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
+    placement = _PlacementRecorder()
+    _use_placement(app, placement)
     with TestClient(app) as c:
         r = c.patch(
             f"/api/jobs/{_JOB_ID_A}",
@@ -2111,11 +2244,11 @@ def test_patch_filename_only_does_not_schedule_episode_stage(signing_key: bytes)
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    assert stage_runner.scheduled == []
+    assert placement.scheduled == []
 
 
-def test_patch_without_a_stage_runner_configured_skips_scheduling(signing_key: bytes) -> None:
-    """No `app.state.episode_stage` (every other PATCH test in this module):
+def test_patch_without_a_placement_runner_configured_skips_scheduling(signing_key: bytes) -> None:
+    """No `app.state.placement` (every other PATCH test in this module):
     the dependency returns None and the request proceeds exactly as when no
     stage runner is configured."""
     db = FakeSession()
@@ -2193,7 +2326,8 @@ def test_resolve_disc_and_season_become_manual_claims(signing_key: bytes) -> Non
     assert r.status_code == 200, r.text
     job = db.rows["jobs"][0]
     assert (job.season, job.disc_number, job.disc_total) == (1, 2, 3)
-    assert job.identity_provenance == {"season": "manual", "disc_number": "manual", "disc_total": "manual"}
+    # The resolve's title and year are the operator's too.
+    assert job.identity_provenance == dict.fromkeys(("title", "year", "season", "disc_number", "disc_total"), "manual")
 
 
 def _job_with_label_disc_hint() -> Job:
@@ -2202,11 +2336,11 @@ def _job_with_label_disc_hint() -> Job:
     identify dialog to pick a title."""
     job = _job(
         status=JobStatus.AWAITING_USER_ID,
-        meta={"identity_claims": {"sources": {"label": {"job": {"disc_number": 3, "disc_total": 6}}}}},
+        meta={"identity_claims": {"sources": {"hint:volume_label": {"job": {"disc_number": 3, "disc_total": 6}}}}},
     )
     job.disc_number = 3
     job.disc_total = 6
-    job.identity_provenance = {"disc_number": "label", "disc_total": "label"}
+    job.identity_provenance = {"disc_number": "hint:volume_label", "disc_total": "hint:volume_label"}
     return job
 
 
@@ -2226,7 +2360,9 @@ def test_resolve_without_disc_fields_keeps_hinted_disc(signing_key: bytes) -> No
     assert r.status_code == 200, r.text
     job = db.rows["jobs"][0]
     assert (job.disc_number, job.disc_total) == (3, 6)
-    assert job.identity_provenance == {"disc_number": "label", "disc_total": "label"}
+    assert {k: job.identity_provenance[k] for k in ("disc_number", "disc_total")} == dict.fromkeys(
+        ("disc_number", "disc_total"), "hint:volume_label"
+    )
 
 
 def test_resolve_explicit_null_disc_forgets_the_operator_value_only(signing_key: bytes) -> None:
@@ -2245,8 +2381,10 @@ def test_resolve_explicit_null_disc_forgets_the_operator_value_only(signing_key:
     assert r.status_code == 200, r.text
     job = db.rows["jobs"][0]
     assert job.disc_number == 3
-    assert job.identity_provenance == {"disc_number": "label", "disc_total": "label"}
-    assert "manual" not in job.metadata_json.get("identity_claims", {}).get("sources", {})
+    assert {k: job.identity_provenance[k] for k in ("disc_number", "disc_total")} == dict.fromkeys(
+        ("disc_number", "disc_total"), "hint:volume_label"
+    )
+    assert "disc_number" not in job.metadata_json["identity_claims"]["sources"]["manual"]["job"]
 
 
 def test_resolve_legacy_metadata_season_and_disc_now_rejected(signing_key: bytes) -> None:
@@ -2270,8 +2408,7 @@ def test_resolve_omitting_media_type_and_season_keeps_them(signing_key: bytes) -
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     job = _job(status=JobStatus.AWAITING_USER_ID, meta={})
-    job.media_type = MediaType.TV
-    job.season = 3
+    _claimed(job, media_type=MediaType.TV, season=3)
     db.rows["jobs"] = [job]
     with TestClient(app) as client:
         r = client.post(
@@ -2359,7 +2496,7 @@ def test_patch_plain_field_tolerates_corrupt_identity_claims(signing_key: bytes)
     assert r.json()["metadata_json"]["identity_claims"] == _CORRUPT_CLAIMS
 
 
-def test_resolve_tolerates_and_keeps_corrupt_identity_claims(signing_key: bytes) -> None:
+def test_resolve_tolerates_and_replaces_corrupt_identity_claims(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     db.rows["jobs"] = [_job(status=JobStatus.AWAITING_USER_ID, meta={"identity_claims": _CORRUPT_CLAIMS})]
@@ -2370,7 +2507,9 @@ def test_resolve_tolerates_and_keeps_corrupt_identity_claims(signing_key: bytes)
             headers=_auth(token),
         )
     assert r.status_code == 200, r.text
-    assert db.rows["jobs"][0].metadata_json["identity_claims"] == _CORRUPT_CLAIMS
+    # The unreadable claims count as none; the operator's choice is stored in their place.
+    claims = db.rows["jobs"][0].metadata_json["identity_claims"]
+    assert claims == {"sources": {"manual": {"job": {"title": "Fixed", "year": None}}}}
 
 
 # --- restated values are not recorded as manual claims ----------------------
@@ -2382,11 +2521,13 @@ def test_patch_resending_unchanged_auto_values_records_no_manual_claim(signing_k
     db = FakeSession()
     _seed_job_with_track(db)
     job = db.rows["jobs"][0]
-    job.metadata_json = {"identity_claims": {"sources": {"thediscdb": {"tracks": {"1": {"episode_name": "Pilot"}}}}}}
+    job.metadata_json = {
+        "identity_claims": {"sources": {"placement:disc_map": {"tracks": {"1": {"episode_name": "Pilot"}}}}}
+    }
     track = db.rows["tracks"][0]
     track.source_ref = "1"
     track.episode_name = "Pilot"
-    track.identity_provenance = {"episode_name": "thediscdb"}
+    track.identity_provenance = {"episode_name": "placement:disc_map"}
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         r = c.patch(
@@ -2396,7 +2537,7 @@ def test_patch_resending_unchanged_auto_values_records_no_manual_claim(signing_k
         )
     assert r.status_code == 200, r.text
     assert "manual" not in db.rows["jobs"][0].metadata_json["identity_claims"]["sources"]
-    assert db.rows["tracks"][0].identity_provenance == {"episode_name": "thediscdb"}
+    assert db.rows["tracks"][0].identity_provenance == {"episode_name": "placement:disc_map"}
 
 
 def test_patch_resending_manual_value_records_normally(signing_key: bytes) -> None:
@@ -2451,8 +2592,9 @@ def test_resolve_null_disc_fields_on_empty_job_record_nothing(signing_key: bytes
         )
     assert r.status_code == 200, r.text
     job = db.rows["jobs"][0]
-    assert "identity_claims" not in job.metadata_json
-    assert job.identity_provenance is None
+    # Only the title and year are claimed: a null disc field on a job with none records nothing.
+    assert job.metadata_json["identity_claims"]["sources"] == {"manual": {"job": {"title": "Show", "year": None}}}
+    assert job.identity_provenance == {"title": "manual", "year": "manual"}
 
 
 def _kind_job() -> Job:
@@ -2467,7 +2609,7 @@ def test_resolve_stores_the_picked_series_ids_and_kind(signing_key: bytes) -> No
     app, token = _make_app(signing_key, db)
     job = _kind_job()
     db.rows["jobs"] = [job]
-    app.state.episode_stage = _StageRunner()
+    _use_placement(app, _PlacementRecorder())
     body = {
         "title": "Kolchak: The Night Stalker",
         "year": 1974,
@@ -2518,10 +2660,10 @@ def test_patch_switches_media_type_and_reschedules_matching(signing_key: bytes) 
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     job = _kind_job()
-    job.media_type = MediaType.MOVIE
+    _claimed(job, media_type=MediaType.MOVIE, external_ids={"tmdb": "1749913", "tmdb_kind": "movie"})
     db.rows["jobs"] = [job]
-    runner = _StageRunner()
-    app.state.episode_stage = runner
+    runner = _PlacementRecorder()
+    _use_placement(app, runner)
     with TestClient(app) as client:
         r = client.patch(f"/api/jobs/{job.id}", json={"media_type": "tv"}, headers=_auth(token))
     assert r.status_code == 200, r.text
@@ -2530,99 +2672,181 @@ def test_patch_switches_media_type_and_reschedules_matching(signing_key: bytes) 
     assert runner.scheduled == [job.id]
 
 
-def _suggested_job(status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
+_IRON_MAN = ProviderRecord(
+    title="Iron Man",
+    year=2008,
+    kind="movie",
+    ids={"imdb": "tt0371746", "tmdb": "1726", "tmdb_kind": "movie"},
+    poster_url="https://image.tmdb.org/t/p/w500/abc.jpg",
+    overview="Tony Stark.",
+    ref=ProviderRef(raw={"id": 1726, "poster_path": "/abc.jpg"}),
+)
+
+
+def _row(title: str, year: int | None, ref: str, *, provider: str = "tmdb", kind: str = "movie", **ids: str) -> dict:
+    return {
+        "title": title,
+        "year": year,
+        "kind": kind,
+        "provider": provider,
+        "provider_ref": ref,
+        "ids": ids,
+        "score": 70.0,
+    }
+
+
+def _held_report(
+    rows: list[dict],
+    *,
+    reasons: tuple[str, ...] = ("auto_apply_off",),
+    decision: str = "accept",
+    shortlist: int = 0,
+    profile: str = "movie",
+    strategy: str = "weighted_search",
+) -> dict:
+    """The identify report of a job holding `rows[0]` (or a shortlist of `rows`) for the operator."""
+    report = IdentifyReport(
+        decision=decision,
+        strategy=strategy,
+        profile=profile,
+        candidates=rows,
+        shortlist=shortlist,
+        held=rows[0],
+        hold_reasons=list(reasons),
+        outcome="close_miss" if "close" in reasons else "held",
+        identified_at=datetime(2026, 10, 15, 10, tzinfo=timezone.utc),
+    )
+    return report.model_dump(mode="json")
+
+
+def _suggested_job(status: JobStatus = JobStatus.AWAITING_REVIEW, report: dict | None = None) -> Job:
+    """A disc whose identify held the Iron Man hit (auto-apply off): the held work claim and the report."""
     job = _job(status=status)
     job.title = "MY_DISC"
     job.year = None
     job.media_type = None
     job.wait_start_time = None
-    job.metadata_json = {"identity_suggestion": dict(_SUGGESTION), "flags": {"unidentified": True}}
+    job.metadata_json = {
+        "identify_report": report or _held_report([_row("Iron Man", 2008, "1726", tmdb="1726", imdb="tt0371746")]),
+        "identity_claims": {
+            "sources": {
+                "work:weighted_search": {
+                    "status": "ok",
+                    "suggestion": True,
+                    "job": {"title": "Iron Man", "year": 2008, "media_type": "movie"},
+                }
+            }
+        },
+        "flags": {"unidentified": True},
+    }
     return job
-
-
-_TOTAL_RECALL_1990 = {"title": "Total Recall", "year": 1990, "kind": "movie", "runtime": 113, "provider": "tmdb"}
-_TOTAL_RECALL_2012 = {"title": "Total Recall", "year": 2012, "kind": "movie", "runtime": 118, "provider": "tmdb"}
 
 
 def _shortlisted_job(status: JobStatus = JobStatus.AWAITING_REVIEW) -> Job:
-    """A Total-Recall-shaped shortlist: two close titles, nothing applied, the breakdown kept."""
-    job = _suggested_job(status)
+    """A Total-Recall-shaped shortlist: two close titles, nothing applied, both offered."""
     rows = [
-        {
-            **_TOTAL_RECALL_1990,
-            "providers": ["tmdb", "omdb"],
-            "ids": {"tmdb": "861", "imdb": "tt0100802"},
-            "score": 71.0,
-        },
-        {**_TOTAL_RECALL_2012, "providers": ["tmdb"], "ids": {"tmdb": "64635"}, "score": 66.5},
+        _row("Total Recall", 1990, "861", tmdb="861", imdb="tt0100802"),
+        _row("Total Recall", 2012, "64635", tmdb="64635"),
     ]
-    job.metadata_json["identity_suggestion"] = {
-        "reason": "close",
-        "score": 71.0,
-        "provider": "tmdb",
-        "title": "Total Recall",
-        "year": 1990,
-        "kind": "movie",
-        "alternatives": rows,
-        "suggested_at": "2026-10-15T10:00:00Z",
-    }
-    job.metadata_json["identify_match"] = {
-        "decision": "shortlist",
-        "shortlist": 2,
-        "evidence": {"p_tv": 0.1},
-        "candidates": [
-            {**r, "parts": {"title": 40, "year": 0, "runtime": 20, "kind": 7, "agreement": 4}, "flags": []}
-            for r in rows
-        ],
-        "thresholds": {"accept": 65, "margin": 10, "floor": 40, "title_min": 0.7},
-    }
+    job = _suggested_job(status, _held_report(rows, reasons=("close",), decision="shortlist", shortlist=2))
+    job.metadata_json["identity_claims"] = {}
     return job
 
 
-def _recall_2012() -> MetadataResult:
-    return MetadataResult(
+def _recall_2012() -> ProviderRecord:
+    return ProviderRecord(
         title="Total Recall",
         year=2012,
         kind="movie",
-        external_ids=ExternalIds(tmdb="64635", tmdb_kind="movie", imdb="tt1386703"),
+        ids={"tmdb": "64635", "tmdb_kind": "movie", "imdb": "tt1386703"},
         poster_url="https://image.tmdb.org/t/p/w500/r.jpg",
-        provider="tmdb",
     )
 
 
-def _accept_pick(signing_key: bytes, job: Job, cfg: Config, body: dict | None, dispatcher: _Refetch) -> Any:
+def _accept(
+    signing_key: bytes,
+    job: Job,
+    cfg: Config,
+    body: dict | None = None,
+    *,
+    source: _Details | None = None,
+    provider: str = "tmdb",
+    hub: _Hub | None = None,
+    placement: _PlacementRecorder | None = None,
+) -> Any:
     db = FakeSession()
     db.rows["jobs"] = [job]
     db.rows["config"] = [cfg]
-    app, token = _make_app(signing_key, db, dispatcher=dispatcher)
+    details = source if source is not None else _Details(_IRON_MAN)
+    app, token = _make_app(
+        signing_key, db, hub=hub, providers=_providers_of(**{provider: details}), placement=placement
+    )
     with TestClient(app) as client:
         return client.post(f"/api/jobs/{job.id}/identity/accept", json=body, headers=_auth(token))
 
 
-def test_accepting_a_shortlist_row_applies_the_refetched_title_and_keeps_the_breakdown(signing_key: bytes) -> None:
-    dispatcher = _Refetch(_recall_2012())
-    job = _shortlisted_job()
-    r = _accept_pick(
-        signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False), {"alternative": 1}, dispatcher
+def test_accept_applies_the_refetched_record_once_as_the_operators_choice(signing_key: bytes) -> None:
+    source = _Details(_IRON_MAN)
+    hub = _Hub()
+    job = _suggested_job()
+    r = _accept(signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False), source=source, hub=hub)
+    assert r.status_code == 200, r.text
+    # The held row's record is asked of its provider once, by its own id.
+    assert source.asked == [("movie", "1726")]
+    body = r.json()["job"]
+    assert body["status"] == "identified"
+    assert (body["title"], body["year"], body["media_type"]) == ("Iron Man", 2008, "movie")
+    assert body["poster_url"] == "https://image.tmdb.org/t/p/w500/abc.jpg"
+    md = body["metadata_json"]
+    assert md["identity"]["provider"] == "tmdb"
+    assert md["identity"]["external_ids"]["imdb"] == "tt0371746"
+    assert md["identity"]["external_ids"]["tmdb_kind"] == "movie"
+    assert md["provider_raw"]["tmdb"]["id"] == 1726
+    assert md["flags"].get("unidentified", False) is False
+    assert md["identify_report"]["held"] is None
+    # One write, as the operator's: the manual claim owns title, year and kind.
+    assert {k: job.identity_provenance[k] for k in ("title", "year", "media_type")} == dict.fromkeys(
+        ("title", "year", "media_type"), "manual"
+    )
+    assert md["identity_claims"]["sources"]["manual"]["job"]["title"] == "Iron Man"
+    assert [e["event_type"] for e in hub.events].count("job.identity_updated") == 1
+    assert any(e["event_type"] == "identify.resolved" for e in hub.events)
+
+
+def test_an_accept_releases_the_confirmation_hold(signing_key: bytes) -> None:
+    job = _suggested_job()
+    assert awaits_confirmation(job.metadata_json)
+    r = _accept(signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False))
+    assert r.status_code == 200, r.text
+    report = r.json()["job"]["metadata_json"]["identify_report"]
+    assert (report["hold_reasons"], report["outcome"]) == ([], "applied")
+    assert not awaits_confirmation(r.json()["job"]["metadata_json"])
+
+
+def test_accepting_a_shortlist_row_applies_its_refetched_record(signing_key: bytes) -> None:
+    source = _Details(_recall_2012())
+    r = _accept(
+        signing_key,
+        _shortlisted_job(),
+        Config(id=1, hold_for_review=False, ripping_paused=False),
+        {"alternative": 1},
+        source=source,
     )
     assert r.status_code == 200, r.text
-    assert [(c.title, c.year, c.ids) for c in dispatcher.asked] == [("Total Recall", 2012, {"tmdb": "64635"})]
+    assert source.asked == [("movie", "64635")]
     body = r.json()["job"]
     assert (body["status"], body["title"], body["year"]) == ("identified", "Total Recall", 2012)
     assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "64635"
-    assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["flags"].get("unidentified", False) is False
-    # The picked row is the one that explains the applied title.
-    assert body["metadata_json"]["identify_match"]["picked"] == 1
 
 
 def test_a_shortlist_pick_follows_the_review_hold(signing_key: bytes) -> None:
-    r = _accept_pick(
+    r = _accept(
         signing_key,
         _shortlisted_job(),
         Config(id=1, hold_for_review=True, ripping_paused=False),
         {"alternative": 0},
-        _Refetch(_recall_2012()),
+        source=_Details(_recall_2012()),
     )
     body = r.json()["job"]
     assert body["status"] == "awaiting_review" and body["wait_start_time"] is not None
@@ -2630,184 +2854,237 @@ def test_a_shortlist_pick_follows_the_review_hold(signing_key: bytes) -> None:
 
 def test_a_shortlist_pick_after_an_unattended_rip_promotes_the_placeholder(signing_key: bytes) -> None:
     job = _shortlisted_job(JobStatus.RIPPED_AWAITING_IDENTIFY)
-    r = _accept_pick(signing_key, job, Config(id=1), {"alternative": 0}, _Refetch(_recall_2012()))
+    r = _accept(signing_key, job, Config(id=1), {"alternative": 0}, source=_Details(_recall_2012()))
     assert r.status_code == 200, r.text
     assert r.json()["job"]["status"] == "ripped"
 
 
 @pytest.mark.parametrize("body", [None, {}, {"alternative": 2}])
 def test_a_shortlist_accept_without_a_valid_row_is_refused(signing_key: bytes, body: dict | None) -> None:
-    dispatcher = _Refetch(_recall_2012())
+    source = _Details(_recall_2012())
     job = _shortlisted_job()
-    r = _accept_pick(signing_key, job, Config(id=1), body, dispatcher)
+    r = _accept(signing_key, job, Config(id=1), body, source=source)
     assert r.status_code == 422
-    assert dispatcher.asked == [] and job.title == "MY_DISC"
+    assert source.asked == [] and job.title == "MY_DISC"
 
 
-def test_a_shortlist_row_the_provider_cannot_return_leaves_the_job_held(signing_key: bytes) -> None:
+def test_a_row_the_provider_cannot_return_applies_its_stored_fields(
+    signing_key: bytes, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The provider is down: the accept still applies, from the fields the report stored for the row, and says so."""
     job = _shortlisted_job()
-    r = _accept_pick(signing_key, job, Config(id=1), {"alternative": 0}, _Refetch(None))
-    assert r.status_code == 502
-    assert (job.title, job.status) == ("MY_DISC", JobStatus.AWAITING_REVIEW)
-    assert "identity_suggestion" in job.metadata_json
+    with caplog.at_level(logging.WARNING, logger="arm_backend.identify.resolve.operator"):
+        r = _accept(signing_key, job, Config(id=1), {"alternative": 1}, source=_Details(None))
+    assert r.status_code == 200, r.text
+    body = r.json()["job"]
+    assert (body["title"], body["year"], body["media_type"]) == ("Total Recall", 2012, "movie")
+    assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "64635"
+    assert body["metadata_json"]["identify_report"]["picked"] == 1
+    assert "no provider record for 'Total Recall'; applying the stored candidate" in caplog.text
+
+
+def test_a_row_naming_no_provider_record_is_applied_without_asking(signing_key: bytes) -> None:
+    rows = [_row("Iron Man", 2008, "1726", tmdb="1726")]
+    rows[0]["provider_ref"] = None
+    source = _Details(_IRON_MAN)
+    r = _accept(signing_key, _suggested_job(report=_held_report(rows)), Config(id=1), source=source)
+    assert r.status_code == 200, r.text
+    assert source.asked == []
+    assert r.json()["job"]["title"] == "Iron Man"
+
+
+def test_accept_marks_the_picked_row_and_a_later_resolve_clears_it(signing_key: bytes) -> None:
+    db = FakeSession()
+    job = _shortlisted_job()
+    db.rows["jobs"] = [job]
+    app, token = _make_app(signing_key, db, providers=_providers_of(tmdb=_Details(_recall_2012())))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/identity/accept", json={"alternative": 1}, headers=_auth(token))
+        report = r.json()["job"]["metadata_json"]["identify_report"]
+        # The accept releases the hold but keeps the rows and which one was picked.
+        assert (report["picked"], report["held"], len(report["candidates"])) == (1, None, 2)
+        r = client.post(f"/api/jobs/{job.id}/resolve", json={"title": "Other"}, headers=_auth(token))
+    assert r.json()["job"]["metadata_json"]["identify_report"]["picked"] is None
+
+
+def test_accept_keeps_the_stored_ids_and_fills_the_blanks(signing_key: bytes) -> None:
+    """The same show re-accepted: ids already on the job stay, the record fills only what is missing."""
+    job = _suggested_job()
+    job.metadata_json["identity"] = {"provider": "tmdb", "external_ids": {"imdb": "tt0371746", "tvdb": "77"}}
+    record = ProviderRecord(title="Iron Man", year=2008, kind="movie", ids={"imdb": "tt0371746", "tmdb": "1726"})
+    r = _accept(signing_key, job, Config(id=1), source=_Details(record))
+    ids = r.json()["job"]["metadata_json"]["identity"]["external_ids"]
+    assert (ids["imdb"], ids["tmdb"], ids["tvdb"]) == ("tt0371746", "1726", "77")
+
+
+def test_accept_of_another_show_replaces_its_ids(signing_key: bytes) -> None:
+    job = _suggested_job()
+    job.metadata_json["identity"] = {"provider": "tmdb", "external_ids": {"imdb": "tt9999999", "tvmaze": "5"}}
+    r = _accept(signing_key, job, Config(id=1))
+    ids = r.json()["job"]["metadata_json"]["identity"]["external_ids"]
+    assert ids["imdb"] == "tt0371746" and ids.get("tvmaze") is None
+
+
+@pytest.mark.parametrize(("stored", "expected"), [(None, 2), (1, 1)])
+def test_a_music_accept_takes_the_release_medium_as_the_disc_number(
+    signing_key: bytes, stored: int | None, expected: int
+) -> None:
+    rows = [_row("Album", 1999, "f5093c06-23e3-404f-aeaa-40f72885ee31", provider="musicbrainz", kind="music")]
+    job = _suggested_job(report=_held_report(rows, reasons=("auto_apply_off",), profile="music"))
+    if stored is not None:
+        _claimed(job, disc_number=stored)
+    record = ProviderRecord(
+        title="Album", year=1999, kind="music", extension=MusicExtension(kind="music", disc_number=2)
+    )
+    r = _accept(signing_key, job, Config(id=1), source=_Details(record), provider="musicbrainz")
+    assert r.status_code == 200, r.text
+    assert r.json()["job"]["disc_number"] == expected
 
 
 def test_an_alternative_on_a_single_held_match_is_refused(signing_key: bytes) -> None:
-    r = _accept_pick(signing_key, _suggested_job(), Config(id=1), {"alternative": 0}, _Refetch())
+    r = _accept(signing_key, _suggested_job(), Config(id=1), {"alternative": 0})
     assert r.status_code == 422
 
 
-def test_accepting_a_held_hit_keeps_its_breakdown_and_a_manual_resolve_drops_it(signing_key: bytes) -> None:
-    match = _shortlisted_job().metadata_json["identify_match"] | {"decision": "accept", "shortlist": 0}
-    held = _suggested_job()
-    held.metadata_json["identify_match"] = match
-    accepted = _accept_pick(signing_key, held, Config(id=1), None, _Refetch()).json()["job"]
-    assert accepted["metadata_json"]["identify_match"]["decision"] == "accept"
-    assert accepted["metadata_json"]["identify_match"].get("picked") is None
-
-    db = FakeSession()
-    stale = _shortlisted_job()
-    db.rows["jobs"] = [stale]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{stale.id}/resolve", json={"title": "Something Else"}, headers=_auth(token))
+def test_accepting_an_ambiguous_cd_layout_release_asks_for_it_by_release_id(signing_key: bytes) -> None:
+    rows = [
+        _row(
+            "Album",
+            1999,
+            "f5093c06-23e3-404f-aeaa-40f72885ee31",
+            provider="musicbrainz",
+            kind="music",
+            musicbrainz_release="f5093c06-23e3-404f-aeaa-40f72885ee31",
+        ),
+        _row(
+            "Album (Deluxe)",
+            2001,
+            "f5093c06-23e3-404f-aeaa-40f72885ee32",
+            provider="musicbrainz",
+            kind="music",
+            musicbrainz_release="f5093c06-23e3-404f-aeaa-40f72885ee32",
+        ),
+    ]
+    report = _held_report(
+        rows, reasons=("ambiguous_toc",), decision="shortlist", profile="music", strategy="music_track_layout"
+    )
+    job = _suggested_job(report=report)
+    job.disc_type = DiscType.CD
+    full = ProviderRecord(
+        title="Album (Deluxe)",
+        year=2001,
+        kind="music",
+        ids={"musicbrainz_release": "f5093c06-23e3-404f-aeaa-40f72885ee32"},
+        extension=MusicExtension(kind="music", music=MusicMeta(artist="Band")),
+    )
+    source = _Details(full)
+    r = _accept(signing_key, job, Config(id=1), {"alternative": 1}, source=source, provider="musicbrainz")
     assert r.status_code == 200, r.text
-    assert r.json()["job"]["metadata_json"].get("identify_match") is None
+    assert source.asked == [("music", "f5093c06-23e3-404f-aeaa-40f72885ee32")]
+    body = r.json()["job"]
+    assert (body["title"], body["year"], body["media_type"]) == ("Album (Deluxe)", 2001, "music")
+    assert body["metadata_json"]["music"]["artist"] == "Band"
+    assert (
+        body["metadata_json"]["identity"]["external_ids"]["musicbrainz_release"]
+        == "f5093c06-23e3-404f-aeaa-40f72885ee32"
+    )
 
 
-def test_accept_applies_the_suggestion_and_releases_the_rip_when_the_gate_is_off(signing_key: bytes) -> None:
-    db = FakeSession()
+def test_an_ambiguous_cd_layout_accepts_the_held_release_by_default(signing_key: bytes) -> None:
+    rows = [
+        _row(
+            "Album",
+            1999,
+            "f5093c06-23e3-404f-aeaa-40f72885ee31",
+            provider="musicbrainz",
+            kind="music",
+            musicbrainz_release="f5093c06-23e3-404f-aeaa-40f72885ee31",
+        )
+    ] * 2
+    report = _held_report(rows, reasons=("ambiguous_toc",), decision="shortlist", profile="music")
+    source = _Details(ProviderRecord(title="Album", year=1999, kind="music"))
+    r = _accept(signing_key, _suggested_job(report=report), Config(id=1), source=source, provider="musicbrainz")
+    assert r.status_code == 200, r.text
+    assert source.asked == [("music", "f5093c06-23e3-404f-aeaa-40f72885ee31")]
+
+
+def test_accept_drops_a_malformed_provider_id_where_the_record_enters(signing_key: bytes) -> None:
+    record = ProviderRecord(
+        title="Iron Man",
+        year=2008,
+        kind="movie",
+        ids={"imdb": "imdb-0371746", "tmdb": "1726", "tmdb_kind": "movie", "nope": "1"},
+    )
     job = _suggested_job()
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
-    hub = _Hub()
-    app, token = _make_app(signing_key, db, hub=hub)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    r = _accept(signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False), source=_Details(record))
     assert r.status_code == 200, r.text
     body = r.json()["job"]
-    assert body["status"] == "identified"
-    assert (body["title"], body["year"], body["media_type"]) == ("Iron Man", 2008, "movie")
-    assert body["poster_url"] == "https://image.tmdb.org/t/p/w500/abc.jpg"
-    assert body["metadata_json"]["identity"]["provider"] == "tmdb"
-    assert body["metadata_json"]["identity"]["external_ids"]["imdb"] == "tt0371746"
-    assert body["metadata_json"]["identity"]["external_ids"]["tmdb_kind"] == "movie"
-    assert body["metadata_json"]["provider_raw"]["tmdb"]["id"] == 1726
-    assert body["metadata_json"].get("identity_suggestion") is None
-    assert body["metadata_json"]["flags"].get("unidentified", False) is False
-    assert any(e["event_type"] == "identify.resolved" for e in hub.events)
+    assert (body["title"], body["status"]) == ("Iron Man", "identified")
+    # The provider's odd imdb id and unknown key never enter; the report's own imdb id stands.
+    assert body["metadata_json"]["identity"]["external_ids"] == {
+        "imdb": "tt0371746",
+        "tmdb": "1726",
+        "tmdb_kind": "movie",
+    }
 
 
-def test_accept_leaves_out_a_malformed_suggestion_id_and_still_resolves(
+def test_accept_leaves_out_a_malformed_stored_id_and_still_applies(
     signing_key: bytes, caplog: pytest.LogCaptureFixture
 ) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    suggestion = job.metadata_json["identity_suggestion"]
-    suggestion["external_ids"] = {**suggestion["external_ids"], "imdb": "imdb-0371746"}
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
-    runner = _StageRunner()
-    app, token = _make_app(signing_key, db)
-    app.state.episode_stage = runner
-    with caplog.at_level(logging.WARNING, logger="arm_backend.routers.jobs"), TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    report = _held_report([_row("Iron Man", 2008, "1726", tmdb="1726", imdb="imdb-0371746")])
+    job = _suggested_job(report=report)
+    with caplog.at_level(logging.WARNING, logger="arm_backend.identify.resolve.operator"):
+        r = _accept(signing_key, job, Config(id=1, hold_for_review=False, ripping_paused=False), source=_Details(None))
     assert r.status_code == 200, r.text
     body = r.json()["job"]
-    # The rest of the request is built and validated as usual.
-    assert (body["title"], body["year"], body["media_type"], body["status"]) == (
-        "Iron Man",
-        2008,
-        "movie",
-        "identified",
-    )
-    assert body["metadata_json"]["identity"]["external_ids"]["tmdb"] == "1726"
-    assert f"accept job_id={job.id}: malformed suggestion ids left out: imdb" in caplog.text
+    assert (body["title"], body["status"]) == ("Iron Man", "identified")
+    assert body["metadata_json"]["identity"]["external_ids"] == {"tmdb": "1726"}
+    assert f"accept job_id={job.id}: malformed ids left out: imdb" in caplog.text
 
 
 def test_accept_with_the_review_gate_on_keeps_the_hold_and_starts_the_countdown(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=True, ripping_paused=False)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    r = _accept(signing_key, _suggested_job(), Config(id=1, hold_for_review=True, ripping_paused=False))
     body = r.json()["job"]
     assert body["status"] == "awaiting_review"
     assert body["wait_start_time"] is not None
     assert body["title"] == "Iron Man"
 
 
-def test_accept_while_ripping_is_paused_stays_held_with_no_countdown(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=True)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+@pytest.mark.parametrize("hold_for_review", [False, True])
+def test_accept_while_ripping_is_paused_stays_held_with_no_countdown(signing_key: bytes, hold_for_review: bool) -> None:
+    r = _accept(signing_key, _suggested_job(), Config(id=1, hold_for_review=hold_for_review, ripping_paused=True))
+    assert r.status_code == 200, r.text
     body = r.json()["job"]
-    assert body["status"] == "awaiting_review"
+    assert (body["status"], body["title"]) == ("awaiting_review", "Iron Man")
     assert body["wait_start_time"] is None
-    assert body["metadata_json"].get("identity_suggestion") is None
+    assert body["metadata_json"]["identify_report"]["held"] is None
 
 
 def test_accept_on_a_ripped_placeholder_promotes_to_ripped(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job(JobStatus.RIPPED_AWAITING_IDENTIFY)
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    r = _accept(signing_key, _suggested_job(JobStatus.RIPPED_AWAITING_IDENTIFY), Config(id=1))
     assert r.status_code == 200, r.text
     assert r.json()["job"]["status"] == "ripped"
     assert r.json()["job"]["title"] == "Iron Man"
 
 
-def test_accept_music_suggestion_sets_the_disc_number(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    job.metadata_json["identity_suggestion"].update(
-        {"provider": "musicbrainz", "kind": "music", "title": "Album", "year": 1999, "disc_number": 2}
-    )
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
-    assert r.json()["job"]["disc_number"] == 2
-
-
-def test_accept_409_without_a_suggestion(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _job(status=JobStatus.AWAITING_REVIEW)
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
-    assert r.status_code == 409
-    assert "no identity suggestion" in r.json()["detail"]
+def test_accept_409_without_a_held_candidate(signing_key: bytes) -> None:
+    held_nothing = _suggested_job()
+    held_nothing.metadata_json["identify_report"]["held"] = None
+    for job in (_job(status=JobStatus.AWAITING_REVIEW), held_nothing):
+        r = _accept(signing_key, job, Config(id=1))
+        assert r.status_code == 409
+        assert "no identity suggestion" in r.json()["detail"]
 
 
 def test_accept_409_in_a_non_resolvable_status(signing_key: bytes) -> None:
-    db = FakeSession()
     job = _suggested_job(JobStatus.RIPPING)
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    r = _accept(signing_key, job, Config(id=1))
     assert r.status_code == 409
     assert job.title == "MY_DISC"
 
 
 def test_accept_404(signing_key: bytes) -> None:
     db = FakeSession()
-    db.rows["config"] = [Config(id=1)]
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA0000000M/identity/accept", headers=_auth(token))
@@ -2818,7 +3095,6 @@ def test_accept_requires_a_writer(signing_key: bytes) -> None:
     db = FakeSession()
     job = _suggested_job()
     db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
     app, _ = _make_app(signing_key, db)
     db.rows["users"].append(
         User(id="usr_guest", username="guest", password_hash="x", password_must_change=False, role=GUEST_ROLE)
@@ -2827,68 +3103,45 @@ def test_accept_requires_a_writer(signing_key: bytes) -> None:
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(guest_token))
     assert r.status_code == 403
-    # Nothing was applied: the job keeps its miss title, hold and suggestion.
+    # Nothing was applied: the job keeps its miss title and hold.
     assert (job.title, job.status) == ("MY_DISC", JobStatus.AWAITING_REVIEW)
-    assert "identity_suggestion" in job.metadata_json
+    assert job.metadata_json["identify_report"]["held"] is not None
 
 
-def test_accept_schedules_the_episode_stage_for_a_tv_suggestion(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    job.metadata_json["identity_suggestion"].update(
-        {
-            "provider": "tvmaze",
-            "kind": "tv",
-            "title": "Some Show",
-            "year": 2010,
-            "external_ids": {"tvmaze": "123"},
-            "payload": {"id": 123},
-        }
+def test_accept_places_a_tv_pick_again(signing_key: bytes) -> None:
+    rows = [_row("Some Show", 2010, "123", provider="tvmaze", kind="tv", tvmaze="123")]
+    record = ProviderRecord(title="Some Show", year=2010, kind="tv", ids={"tvmaze": "123"})
+    runner = _PlacementRecorder()
+    job = _suggested_job(report=_held_report(rows, profile="tv"))
+    r = _accept(
+        signing_key,
+        job,
+        Config(id=1, hold_for_review=False, ripping_paused=False),
+        source=_Details(record),
+        provider="tvmaze",
+        placement=runner,
     )
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=False, ripping_paused=False)]
-    app, token = _make_app(signing_key, db)
-    stage_runner = _StageRunner()
-    app.state.episode_stage = stage_runner
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
     assert r.status_code == 200, r.text
     body = r.json()["job"]
     assert (body["title"], body["media_type"]) == ("Some Show", "tv")
     assert body["metadata_json"]["identity"]["external_ids"]["tvmaze"] == "123"
-    assert stage_runner.scheduled == [job.id]
+    assert runner.scheduled == [job.id]
 
 
-def test_resolve_clears_a_held_suggestion(signing_key: bytes) -> None:
+def test_a_resolve_releases_the_held_candidate(signing_key: bytes) -> None:
     db = FakeSession()
     job = _suggested_job()
     db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
-    app, token = _make_app(signing_key, db)
+    app, token = _make_app(signing_key, db, providers=_providers_of(tmdb=_Details(_IRON_MAN)))
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{job.id}/resolve", json={"title": "Something Else", "year": 2001}, headers=_auth(token)
         )
         assert r.status_code == 200, r.text
-        assert r.json()["job"]["metadata_json"].get("identity_suggestion") is None
+        assert r.json()["job"]["metadata_json"]["identify_report"]["held"] is None
         assert r.json()["job"]["metadata_json"]["flags"].get("unidentified", False) is False
         again = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
     assert again.status_code == 409
-
-
-def test_accept_with_the_gate_on_while_paused_stays_held_with_no_countdown(signing_key: bytes) -> None:
-    db = FakeSession()
-    job = _suggested_job()
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=True, ripping_paused=True)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    body = r.json()["job"]
-    assert body["status"] == "awaiting_review"
-    assert body["wait_start_time"] is None
-    assert body["metadata_json"].get("identity_suggestion") is None
 
 
 _PRIOR_JOB_ID = "job_01JZXR7K3M5Q8N4VWA0000PR10"
@@ -2899,20 +3152,14 @@ def test_accept_keeps_a_previously_ripped_hold_in_place(signing_key: bytes, hold
     """A held hit on a disc ARM already ripped: accepting identifies it but
     neither releases it to rip nor starts a countdown; the operator still
     leaves the previously-ripped hold via Rip again or Discard."""
-    db = FakeSession()
     job = _suggested_job()
     job.metadata_json["previously_ripped"] = {"job_id": _PRIOR_JOB_ID}
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1, hold_for_review=hold_for_review, ripping_paused=False)]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+    r = _accept(signing_key, job, Config(id=1, hold_for_review=hold_for_review, ripping_paused=False))
     assert r.status_code == 200, r.text
     body = r.json()["job"]
     assert body["status"] == "awaiting_review"
     assert body["wait_start_time"] is None
     assert body["title"] == "Iron Man"
-    assert body["metadata_json"].get("identity_suggestion") is None
     assert body["metadata_json"]["previously_ripped"] == {"job_id": _PRIOR_JOB_ID}
 
 
@@ -3173,30 +3420,6 @@ def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
     assert not spy.staged_dir.exists()
 
 
-_STORED_GOOD_ATTEMPT = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "HEAT"}
-
-
-@pytest.mark.parametrize(
-    ("method", "suffix", "body"),
-    [("get", "", None), ("post", "/resolve", {"title": "Blade Runner", "year": 1982})],
-)
-def test_a_stored_attempt_that_no_longer_validates_never_fails_a_job_read(signing_key, method, suffix, body):
-    db = FakeSession()
-    stale = {**_STORED_GOOD_ATTEMPT, "outcome": "skipped", "reason": None}
-    job = _job(status=JobStatus.AWAITING_USER_ID, meta={"identify_attempts": [_STORED_GOOD_ATTEMPT, stale]})
-    db.rows["jobs"] = [job, _job("job_01JZXR7K3M5Q8N4VWA00000002")]
-    app, token = _make_app(signing_key, db)
-    with TestClient(app) as client:
-        listed = client.get("/api/jobs", headers=_auth(token))
-        one = getattr(client, method)(
-            f"/api/jobs/{job.id}{suffix}", headers=_auth(token), **({"json": body} if body else {})
-        )
-    assert listed.status_code == 200, listed.text
-    assert one.status_code == 200, one.text
-    row = next(j for j in listed.json() if j["id"] == job.id)
-    assert row["metadata_json"]["identify_attempts"] == [_STORED_GOOD_ATTEMPT]
-
-
 # --- structure-scan jobs: MakeMKV failure and unrippable playlists ---------------
 
 
@@ -3271,36 +3494,201 @@ def test_an_operator_tick_on_a_listed_playlist_and_an_untick_of_an_unlisted_one_
     assert r.status_code == 200, r.text
 
 
-def test_accept_payload_only_suggestion_applies_without_extras(signing_key: bytes) -> None:
-    """A suggestion held before music, disc number and TOC candidates were typed
-    carries only a payload; accepting it applies the identity from the typed
-    fields it has and leaves the extras absent."""
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [({"title": "Show", "season": 2}, "operator_disc"), ({"title": "Show"}, "resolve")],
+)
+def test_a_resolve_places_the_job_again_for_its_season_or_its_work(signing_key: bytes, body: dict, reason: str) -> None:
+    """A manual season (or disc) is new facts about the disc: the job is placed again as an operator disc edit,
+    never identified again. A title alone places it again for the new work."""
     db = FakeSession()
-    job = _suggested_job()
-    job.metadata_json["identity_suggestion"].update(
-        {
-            "provider": "musicbrainz",
-            "kind": "music",
-            "title": "Album",
-            "year": 1999,
-            "poster_url": "https://coverartarchive.org/release/mbid/front",
-            "external_ids": {"musicbrainz_release": "mbid"},
-            "overview": "An album.",
-            "payload": {"disc": 2, "artist": "A", "toc_candidates": [{"mbid": "m", "disc_number": 2}]},
-        }
-    )
-    db.rows["jobs"] = [job]
-    db.rows["config"] = [Config(id=1)]
+    db.rows["jobs"] = [_job(status=JobStatus.AWAITING_USER_ID)]
     app, token = _make_app(signing_key, db)
+    placement = RecordingPlacement()
+    install(app, placement=placement, providers=app.state.test_providers)
     with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{job.id}/identity/accept", headers=_auth(token))
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/resolve", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert placement.scheduled == [("job_01JZXR7K3M5Q8N4VWA00000001", reason)]
+
+
+def test_an_accept_takes_its_status_from_the_decision(signing_key: bytes, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The route decides no status: a decision that still holds the job (here for an earlier rip) keeps it held
+    although the review gate is off."""
+    from arm_backend.identify import orchestrator
+    from arm_backend.identify.decide import IdentifyDecision, IdentifyDecisionKind
+    from arm_common.schemas.identify import HoldReason
+
+    monkeypatch.setattr(
+        orchestrator, "decide", lambda *_a: IdentifyDecision(IdentifyDecisionKind.HOLD, (HoldReason.PREVIOUSLY_RIPPED,))
+    )
+    r = _accept(signing_key, _suggested_job(), Config(id=1, hold_for_review=False, ripping_paused=False))
     assert r.status_code == 200, r.text
     body = r.json()["job"]
-    assert body["title"] == "Album" and body["year"] == 1999
-    assert body["disc_number"] is None
-    assert body["poster_url"] == "https://coverartarchive.org/release/mbid/front"
-    md = body["metadata_json"]
-    assert md["identity"]["external_ids"]["musicbrainz_release"] == "mbid"
-    assert md["identity"]["overview"] == "An album."
-    assert "music" not in job.metadata_json
-    assert job.metadata_json["provider_raw"]["musicbrainz"]["disc"] == 2
+    assert (body["status"], body["title"], body["wait_start_time"]) == ("awaiting_review", "Iron Man", None)
+
+
+_ANCHOR = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize(
+    ("status", "wait", "flags", "gate", "expected"),
+    [
+        # A disc waiting for identification is released to rip, review gate or not.
+        (JobStatus.AWAITING_USER_ID, None, {}, True, ("identified", False)),
+        (JobStatus.AWAITING_USER_ID, None, {}, False, ("identified", False)),
+        # A review hold stays exactly as it was: no release, no new countdown, an old one kept.
+        (JobStatus.AWAITING_REVIEW, None, {}, False, ("awaiting_review", False)),
+        (JobStatus.AWAITING_REVIEW, None, {}, True, ("awaiting_review", False)),
+        (JobStatus.AWAITING_REVIEW, _ANCHOR, {}, True, ("awaiting_review", True)),
+        # A blocked miss stays on its card for Start, with the gate's countdown when the gate is on.
+        (
+            JobStatus.AWAITING_REVIEW,
+            None,
+            {"blocked_miss": True, "unidentified": True},
+            False,
+            ("awaiting_review", False),
+        ),
+        (
+            JobStatus.AWAITING_REVIEW,
+            None,
+            {"blocked_miss": True, "unidentified": True},
+            True,
+            ("awaiting_review", True),
+        ),
+        # A finished placeholder becomes a finished rip; an identified job stays.
+        (JobStatus.RIPPED_AWAITING_IDENTIFY, None, {}, True, ("ripped", False)),
+        (JobStatus.IDENTIFIED, None, {}, True, ("identified", False)),
+    ],
+)
+def test_resolve_status_matches_the_old_promote_and_keep_on_card_rules(
+    signing_key: bytes, status: JobStatus, wait: datetime | None, flags: dict, gate: bool, expected: tuple
+) -> None:
+    db = FakeSession()
+    job = _job(status=status, meta={"flags": dict(flags)})
+    job.wait_start_time = wait
+    db.rows["jobs"] = [job]
+    db.rows["config"] = [Config(id=1, hold_for_review=gate, ripping_paused=False)]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{job.id}/resolve", json={"title": "Named"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert (job.status.value, job.wait_start_time is not None) == expected
+    if wait is not None:
+        assert job.wait_start_time == wait  # the countdown anchor is kept, not restarted
+    assert flag_is_set(job.metadata_json, "unidentified") is False
+
+
+def test_accept_releases_a_disc_waiting_for_identification_whatever_the_gate(signing_key: bytes) -> None:
+    r = _accept(signing_key, _suggested_job(JobStatus.AWAITING_USER_ID), Config(id=1, hold_for_review=True))
+    assert r.status_code == 200, r.text
+    assert (r.json()["job"]["status"], r.json()["job"]["wait_start_time"]) == ("identified", None)
+
+
+@pytest.mark.parametrize(("gate", "expected"), [(False, ("identified", False)), (True, ("awaiting_review", True))])
+def test_accepting_a_row_of_a_blocked_shortlist_releases_it_like_any_hold(
+    signing_key: bytes, gate: bool, expected: tuple
+) -> None:
+    """A close shortlist routed as a blocked miss waits on its card; accepting one of its rows releases it (gate
+    off) or starts the review countdown (gate on), and the blocked marker goes."""
+    job = _shortlisted_job()
+    job.metadata_json["flags"] = {"unidentified": True, "blocked_miss": True}
+    r = _accept(
+        signing_key,
+        job,
+        Config(id=1, hold_for_review=gate, ripping_paused=False),
+        {"alternative": 1},
+        source=_Details(_recall_2012()),
+    )
+    assert r.status_code == 200, r.text
+    assert (job.status.value, job.wait_start_time is not None) == expected
+    assert flag_is_set(job.metadata_json, "blocked_miss") is False
+
+
+def _job_with_tmdb_show(row: dict) -> Job:
+    """A job holding `row` whose ids so far came from TMDb, and an episode placement made for that show."""
+    job = _suggested_job(report=_held_report([row], profile="tv"))
+    job.metadata_json["identity"] = {"provider": "tmdb", "external_ids": {"tmdb": "1399", "tmdb_kind": "tv"}}
+    job.metadata_json["identity_claims"]["sources"]["placement:episode_runtime:tmdb"] = {
+        "status": "ok",
+        "inputs": {"show_id": "1399", "season": 1},
+    }
+    return job
+
+
+def test_an_accept_from_another_provider_keeps_the_stored_ids_and_placements(signing_key: bytes) -> None:
+    """A TVDB record carrying no TMDb id is no evidence of another show: both ids stay and the placements keep
+    their show id."""
+    job = _job_with_tmdb_show(_row("Game of Thrones", 2011, "121361", provider="tvdb", kind="tv", tvdb="121361"))
+    record = ProviderRecord(title="Game of Thrones", year=2011, kind="tv", ids={"tvdb": "121361"})
+    r = _accept(signing_key, job, Config(id=1), source=_Details(record), provider="tvdb")
+    assert r.status_code == 200, r.text
+    ids = job.metadata_json["identity"]["external_ids"]
+    assert (ids["tmdb"], ids["tvdb"]) == ("1399", "121361")
+    inputs = job.metadata_json["identity_claims"]["sources"]["placement:episode_runtime:tmdb"]["inputs"]
+    assert inputs["show_id"] == "1399"
+
+
+def test_an_accept_contradicting_a_stored_id_of_the_same_provider_replaces_it_and_forgets(signing_key: bytes) -> None:
+    job = _job_with_tmdb_show(_row("Other", 2001, "999", kind="tv", tmdb="999"))
+    record = ProviderRecord(title="Other", year=2001, kind="tv", ids={"tmdb": "999", "tmdb_kind": "tv"})
+    r = _accept(signing_key, job, Config(id=1), source=_Details(record))
+    assert r.status_code == 200, r.text
+    assert job.metadata_json["identity"]["external_ids"]["tmdb"] == "999"
+    inputs = job.metadata_json["identity_claims"]["sources"]["placement:episode_runtime:tmdb"]["inputs"]
+    assert inputs["show_id"] is None
+
+
+def test_a_fallback_accept_with_no_poster_states_none(signing_key: bytes) -> None:
+    job = _suggested_job()
+    job.poster_url = "https://x/old.jpg"
+    r = _accept(signing_key, job, Config(id=1), source=_Details(None))
+    assert r.status_code == 200, r.text
+    assert "poster_url" not in job.metadata_json["identity_claims"]["sources"]["manual"]["job"]
+
+
+@pytest.mark.parametrize(("body", "placed"), [({"disc_total": 4}, False), ({"disc_number": 2}, True)])
+def test_a_patch_job_edit_places_the_job_again_only_when_its_identity_changed(
+    signing_key: bytes, body: dict, placed: bool
+) -> None:
+    """disc_total is no part of the identity placement works from: it settles without placing again."""
+    db = FakeSession()
+    _seed_job_with_track(db)
+    _claimed(db.rows["jobs"][0], title="Box Set")
+    app, token = _make_app(signing_key, db)
+    placement = RecordingPlacement()
+    install(app, placement=placement, providers=app.state.test_providers)
+    with TestClient(app) as c:
+        r = c.patch(f"/api/jobs/{_JOB_ID_A}", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert placement.scheduled == ([(_JOB_ID_A, "operator_disc")] if placed else [])
+    assert db.rows["jobs"][0].identity_provenance[next(iter(body))] == "manual"
+
+
+@pytest.mark.parametrize(
+    ("body", "readopted"), [({"media_type": "tv"}, True), ({"media_type": "tv", "tick_one_version": True}, False)]
+)
+def test_a_patch_setting_the_version_policy_does_not_readopt_it_for_a_new_kind(
+    signing_key: bytes, monkeypatch: pytest.MonkeyPatch, body: dict, readopted: bool
+) -> None:
+    from arm_backend.identify.resolve import manual_edits
+
+    calls: list[str] = []
+
+    async def _readopt(db: Any, job: Job, orchestrator: Any) -> None:
+        calls.append(job.id)
+
+    async def _toggle(db: Any, job: Job, previous: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(manual_edits, "_readopt_versions", _readopt)
+    monkeypatch.setattr(manual_edits, "_apply_version_toggle", _toggle)
+    db = FakeSession()
+    job = _kind_job()
+    job.media_type = MediaType.MOVIE
+    db.rows["jobs"] = [job]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.patch(f"/api/jobs/{job.id}", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert calls == ([job.id] if readopted else [])

@@ -3,6 +3,13 @@ from pydantic import BaseModel
 from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
 
 
+# The choices of a field that lists metadata providers. The backend's provider registry
+# (arm_backend.metadata.providers) is their one owner: these fields carry no values here, and
+# arm_backend.provider_fields fills each one's values, labels and required keys from the
+# registered providers before it validates a setting or serves the schema.
+PROVIDER_CHOICES: list[str] = []
+
+
 class ConfigFieldMeta(BaseModel):
     """Render + classification metadata for one configuration field. The single
     source of truth for the settings UI: tier (secret/operator/infra), grouping,
@@ -15,14 +22,15 @@ class ConfigFieldMeta(BaseModel):
     tier: str  # "secret" | "operator" | "infra"
     label: str
     help: str
-    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked"
+    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked" | "provider_settings"
     editable: bool
     # Enum-backed fields derive these from the enum (declaration order is the
     # order the UI offers them), so a new member can't go unoffered.
     enum_values: list[str] | None = None
     # Display names for enum / ranked values (value -> label).
     enum_labels: dict[str, str] | None = None
-    # Ranked only: value -> the secret config key it needs before it can run.
+    # Ranked only: value -> the secret it needs before it can run (a provider's API key, as the path
+    # `provider_settings.<provider id>.<field>`).
     enum_requires: dict[str, str] | None = None
     # First-run walkthrough: which step renders this field, and in what order
     # Settings and setup share this one registry.
@@ -38,41 +46,20 @@ class ConfigFieldMeta(BaseModel):
 
 CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     # --- Metadata ---
+    # Every metadata provider's own settings (API keys, switches, refresh intervals): one typed object per provider,
+    # whose fields the backend's provider list describes. The settings page and the setup walkthrough render them
+    # from that list, in place of this entry.
     ConfigFieldMeta(
-        key="tmdb_api_key",
+        key="provider_settings",
         group="Keys",
-        tier="secret",
-        label="TMDb API key",
-        help="The Movie Database API key (free; recommended).",
-        type="string",
+        tier="operator",
+        label="Metadata providers",
+        help="Each metadata provider's own settings: its API key and service options.",
+        type="provider_settings",
         editable=True,
+        # The setup walkthrough asks for the providers' API keys here, before the movie search provider.
         setup_step="metadata",
         setup_order=1,
-        signup_url="https://www.themoviedb.org/settings/api",
-    ),
-    ConfigFieldMeta(
-        key="omdb_api_key",
-        group="Keys",
-        tier="secret",
-        label="OMDb API key",
-        help="Open Movie Database API key (1000 req/day free tier).",
-        type="string",
-        editable=True,
-        setup_step="metadata",
-        setup_order=2,
-        signup_url="https://www.omdbapi.com/apikey.aspx",
-    ),
-    ConfigFieldMeta(
-        key="tvdb_api_key",
-        group="Keys",
-        tier="secret",
-        label="TVDb API key",
-        help="Needed for the TVDB episode source.",
-        type="string",
-        editable=True,
-        setup_step="metadata",
-        setup_order=3,
-        signup_url="https://thetvdb.com/api-information",
     ),
     ConfigFieldMeta(
         key="makemkv_key",
@@ -87,24 +74,6 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         widget="makemkv_key",
     ),
     ConfigFieldMeta(
-        key="thediscdb_enabled",
-        group="Identification",
-        tier="operator",
-        label="Match discs against TheDiscDB",
-        help="Match discs against the local TheDiscDB snapshot to label titles, pick the main feature, and name extras/episodes.",
-        type="bool",
-        editable=True,
-    ),
-    ConfigFieldMeta(
-        key="thediscdb_refresh_days",
-        group="Keys",
-        tier="operator",
-        label="TheDiscDB refresh interval (days)",
-        help="How often the backend refreshes its TheDiscDB snapshot from GitHub.",
-        type="int",
-        editable=True,
-    ),
-    ConfigFieldMeta(
         key="episode_sources",
         group="Identification",
         tier="operator",
@@ -112,9 +81,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Tried top to bottom. ARM stops at the first confident match. TVmaze needs no key.",
         type="ranked",
         editable=True,
-        enum_values=["tmdb", "tvmaze", "tvdb"],
-        enum_labels={"tmdb": "TMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"},
-        enum_requires={"tmdb": "tmdb_api_key", "tvdb": "tvdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="disc_hint_sources",
@@ -154,7 +121,19 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
-        key="episode_auto_pick_best",
+        key="tv_auto_apply",
+        group="Identification",
+        tier="operator",
+        label="Apply confident TV show matches",
+        help=(
+            "When off, a TV show match waits on the job page for you to confirm it and the disc is held with no "
+            "countdown. Ripping › Review first still holds every disc."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="tv_auto_pick_best",
         group="Identification",
         tier="operator",
         label="Pick the best close TV match",
@@ -174,9 +153,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Tried top to bottom when a disc looks like a movie. ARM stops at the first confident match.",
         type="ranked",
         editable=True,
-        enum_values=["tmdb", "omdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="movie_auto_apply",
@@ -211,8 +188,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Tried top to bottom for audio CDs, matched by the disc's track layout. MusicBrainz needs no key.",
         type="ranked",
         editable=True,
-        enum_values=["musicbrainz"],
-        enum_labels={"musicbrainz": "MusicBrainz"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="music_auto_apply",
@@ -239,9 +215,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         # and the Finish step reports a provider they were never shown.
         setup_step="metadata",
         setup_order=4,
-        enum_values=["tmdb", "omdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="search_provider_tv",
@@ -251,9 +225,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The service behind the job page's search box for TV. TVmaze needs no key.",
         type="enum",
         editable=True,
-        enum_values=["tmdb", "omdb", "tvmaze", "tvdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key", "tvdb": "tvdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="search_provider_music",
@@ -263,23 +235,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The service behind the job page's search box for audio CDs.",
         type="enum",
         editable=True,
-        enum_values=["musicbrainz"],
-        enum_labels={"musicbrainz": "MusicBrainz"},
+        enum_values=PROVIDER_CHOICES,
     ),
-    ConfigFieldMeta(
-        key="crc64service_enabled",
-        group="Identification",
-        tier="operator",
-        label="ARM community database (CRC64)",
-        help="Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.",
-        type="bool",
-        editable=True,
-    ),
-    # NOTE: musicbrainz_user_agent is intentionally NOT registered — the column
-    # + ConfigView/ConfigUpdateRequest wire fields persist (dropping them would be
-    # an OpenAPI change), but the value is not read: the backend hardcodes
-    # MUSICBRAINZ_USER_AGENT next to its use (arm_backend.metadata.sources).
-    # See tests/test_config_metadata.py::_DORMANT_EDITABLE_FIELDS.
     # --- Ripping ---
     ConfigFieldMeta(
         key="auto_rip_on_insert",

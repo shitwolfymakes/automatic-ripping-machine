@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import type { MetadataCandidate } from '$lib/types/api.gen';
+import type { ProviderRecordView } from '$lib/types/api.gen';
 import { MatchDetailsCache } from '../match-details.svelte';
+import { candidateFacts } from '$lib/match/match';
 
 vi.mock('$lib/api/jobs', () => ({ fetchMatchDetails: vi.fn() }));
 import { fetchMatchDetails } from '$lib/api/jobs';
@@ -12,19 +13,26 @@ const tvRow = {
 	kind: 'tv',
 	provider: 'tvmaze',
 	external_ids: { tvmaze: '1' },
-	facts: null
-} as MetadataCandidate;
+	extension: null
+} as ProviderRecordView;
 const movieRow = {
 	title: 'The Night Stalker',
 	year: 1972,
 	kind: 'movie',
 	provider: 'tmdb',
 	external_ids: { tmdb: '9' },
-	facts: null
-} as MetadataCandidate;
-const seriesRow = { ...tvRow, kind: 'series' } as MetadataCandidate;
+	extension: null
+} as ProviderRecordView;
+const seriesRow = { ...tvRow, kind: 'series' } as ProviderRecordView;
 const detail = (cast: string[]) => ({
-	candidates: [{ title: 'Kolchak', kind: 'tv', provider: 'tvmaze', facts: { cast, genres: [], creators: [] } }]
+	candidates: [
+		{
+			title: 'Kolchak',
+			kind: 'tv',
+			provider: 'tvmaze',
+			extension: { kind: 'video' as const, facts: { cast, genres: [], creators: [] } }
+		}
+	]
 });
 const KEY = 'tvmaze:1';
 
@@ -46,13 +54,13 @@ describe('MatchDetailsCache.load', () => {
 
 	it('resolves to null and fetches nothing for a row with no provider', async () => {
 		const cache = new MatchDetailsCache();
-		expect(await cache.load({ ...tvRow, provider: null } as MetadataCandidate)).toBeNull();
+		expect(await cache.load({ ...tvRow, provider: null } as ProviderRecordView)).toBeNull();
 		expect(mockDetails).not.toHaveBeenCalled();
 	});
 
 	it('resolves to null and fetches nothing for a row with no provider id', async () => {
 		const cache = new MatchDetailsCache();
-		expect(await cache.load({ ...tvRow, external_ids: {} } as MetadataCandidate)).toBeNull();
+		expect(await cache.load({ ...tvRow, external_ids: {} } as ProviderRecordView)).toBeNull();
 		expect(mockDetails).not.toHaveBeenCalled();
 	});
 
@@ -90,7 +98,7 @@ describe('MatchDetailsCache.load', () => {
 		mockDetails.mockResolvedValue(detail(['A']) as never);
 		const cache = new MatchDetailsCache();
 		await cache.load(tvRow);
-		await cache.load({ ...seriesRow, external_ids: { tvmaze: '2' } } as MetadataCandidate);
+		await cache.load({ ...seriesRow, external_ids: { tvmaze: '2' } } as ProviderRecordView);
 		await cache.load(movieRow);
 		expect(mockDetails).toHaveBeenNthCalledWith(1, 'tvmaze', 'tv', '1');
 		expect(mockDetails).toHaveBeenNthCalledWith(2, 'tvmaze', 'tv', '2');
@@ -181,7 +189,7 @@ describe('MatchDetailsCache.merged', () => {
 		await cache.load(tvRow);
 		const merged = cache.merged(tvRow);
 		expect(merged).not.toBe(tvRow);
-		expect(merged.facts?.cast).toEqual(['A']);
+		expect(candidateFacts(merged)?.cast).toEqual(['A']);
 		expect(merged.year).toBe(1974);
 	});
 });

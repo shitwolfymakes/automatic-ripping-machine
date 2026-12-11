@@ -8,7 +8,7 @@ import type {
 	TrackView
 } from '$lib/types/api.gen';
 import { EXTRA_ROLES, TRACK_ROLE_LABEL, extraRoleLabel, type ExtraRole } from '$lib/jobs/track-roles';
-import { activeSource, EPISODE_PREFIX, notConfigured, SOURCE_LABEL } from '$lib/episodes/sources';
+import { activeSource, EPISODE_PREFIX, notConfigured, sourceLabel } from '$lib/episodes/sources';
 
 export type PanelState = 'noseries' | 'matching' | 'unavailable' | 'nomatch' | 'unsure' | 'applied';
 /** `guess`: placed by a source whose result was held; shown amber, never auto-started. */
@@ -60,7 +60,7 @@ export function formatLength(seconds: number | null | undefined): string {
 export function failedSources(identity: IdentityView): { id: string; label: string; detail: string | null }[] {
 	return Object.entries(identity.sources ?? {})
 		.filter(([id, s]) => id.startsWith(EPISODE_PREFIX) && s?.status === 'error')
-		.map(([id, s]) => ({ id, label: SOURCE_LABEL[id] ?? id, detail: s?.detail ?? null }));
+		.map(([id, s]) => ({ id, label: sourceLabel(id), detail: s?.detail ?? null }));
 }
 
 export function panelState(job: JobView, identity: IdentityView | null, matching: boolean): PanelState {

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import Glyph from '$lib/components/shared/Glyph.svelte';
-	import type { MetadataCandidate } from '$lib/types/api.gen';
+	import type { ProviderRecordView } from '$lib/types/api.gen';
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
-	import { candidateSubtitle } from '$lib/match/match';
+	import { candidateFacts, candidateSubtitle } from '$lib/match/match';
 
 	interface Props {
-		candidate: MetadataCandidate;
+		candidate: ProviderRecordView;
 		selected: boolean;
 		onselect: () => void;
 	}
@@ -13,8 +13,9 @@
 	let { candidate, selected, onselect }: Props = $props();
 
 	let sub = $derived(candidateSubtitle(candidate));
-	let cast = $derived((candidate.facts?.cast ?? []).slice(0, 2).join(', '));
-	let rating = $derived(candidate.facts?.rating ?? null);
+	let facts = $derived(candidateFacts(candidate));
+	let cast = $derived((facts?.cast ?? []).slice(0, 2).join(', '));
+	let rating = $derived(facts?.rating ?? null);
 </script>
 
 <button type="button" class="match-row" aria-pressed={selected} onclick={onselect}>

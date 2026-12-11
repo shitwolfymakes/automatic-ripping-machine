@@ -95,6 +95,13 @@ class ScanTitle(BaseModel):
     stereo_3d: bool = False
 
 
+# The algo names of the disc fingerprints a scan carries: a DVD's pydvdid CRC64, TheDiscDB's content hash, and the
+# matrix256v1 structural hash.
+CRC64_ALGO = "crc64"
+THEDISCDB_ALGO = "thediscdb"
+MATRIX256_ALGO = "matrix256"
+
+
 class DiscFingerprintInput(BaseModel):
     """One (algo, value) pair on a scanned disc.
 

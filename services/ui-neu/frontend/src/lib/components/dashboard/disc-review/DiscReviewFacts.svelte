@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { idLabel, idLink } from '$lib/settings/provider-labels';
+	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
@@ -6,7 +8,7 @@
 	import { ripCountText } from '$lib/jobs/title-class';
 	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
 	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
-	import { identifyMatchOf } from '$lib/jobs/match-explain';
+	import { identifyReportOf } from '$lib/jobs/match-explain';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import MatchWhy from '$lib/components/jobs/MatchWhy.svelte';
 	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
@@ -74,7 +76,7 @@
 	// A missed identify's title is the disc's own, so it is not a match yet.
 	let isMiss = $derived(isIdentifyMiss(job));
 	// Why the applied title was chosen; a miss has no match to explain (its closest candidate is in the miss line).
-	let whyMatch = $derived(isMiss ? null : identifyMatchOf(job));
+	let whyMatch = $derived(isMiss ? null : identifyReportOf(job));
 	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
 	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
@@ -106,17 +108,9 @@
 			<dt>{isTv ? 'Show' : 'Match'}</dt>
 			<dd>
 				{#if jobMeta.imdb_id}
-					<a
-						href="https://www.imdb.com/title/{jobMeta.imdb_id}"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="badge badge-imdb">IMDb</a
-					>
-					<a
-						href="https://www.imdb.com/title/{jobMeta.imdb_id}"
-						target="_blank"
-						rel="noopener noreferrer"
-						class="disc-review-widget-ext-id">{jobMeta.imdb_id}</a
+					{@const href = idLink(CROSS_REFERENCE_ID, jobMeta.imdb_id)}
+					<a {href} target="_blank" rel="noopener noreferrer" class="badge badge-imdb">{idLabel(CROSS_REFERENCE_ID)}</a>
+					<a {href} target="_blank" rel="noopener noreferrer" class="disc-review-widget-ext-id">{jobMeta.imdb_id}</a
 					>{#if matchDetail}<span class="disc-review-widget-muted">, {matchDetail}</span>{/if}
 				{:else if isTv ? job.has_series : !!job.title?.trim() && !isMiss}
 					<span>{showProvider ? `Matched on ${showProvider}` : 'Set by hand'}</span>{#if matchDetail}<span
@@ -129,7 +123,7 @@
 						>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
 					>
 				{/if}
-				<MatchWhy match={whyMatch} />
+				<MatchWhy report={whyMatch} setByHand={job.identity_provenance?.title === 'manual'} />
 			</dd>
 		</div>
 		{@render failedAttempts()}

@@ -1,0 +1,95 @@
+{
+  "name": "movie_blade_runner_2049_3d",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": "movies/Blade_Runner_2049_(2017)_[3D].iso",
+  "expected_confidence": "high",
+  "scan": {
+    "disc_type": "bluray",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 9816,
+        "chapter_count": 24,
+        "source_file": "00800.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          1
+        ]
+      },
+      {
+        "index": 1,
+        "duration_seconds": 148,
+        "chapter_count": 1,
+        "source_file": "00100.mpls",
+        "segment_count": 1,
+        "segment_map": [
+          100
+        ]
+      }
+    ],
+    "bd_meta": {
+      "name": "Blade Runner 2049 - 3D Blu-ray™"
+    },
+    "playlists": [
+      {
+        "name": "00800.mpls",
+        "clips": [
+          1
+        ],
+        "clip_seconds": [
+          9816.0
+        ],
+        "duration_seconds": 9816,
+        "chapter_count": 24
+      },
+      {
+        "name": "00100.mpls",
+        "clips": [
+          100
+        ],
+        "clip_seconds": [
+          148.0
+        ],
+        "duration_seconds": 148,
+        "chapter_count": 1
+      }
+    ],
+    "clips": [
+      {
+        "number": 1,
+        "seconds": 9816.0,
+        "size_bytes": 39264000000
+      },
+      {
+        "number": 100,
+        "seconds": 148.0,
+        "size_bytes": 300000000
+      }
+    ]
+  },
+  "providers": "movie_blade_runner_2049.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Blade Runner 2049",
+      "year": 2017,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "Blade Runner 2049",
+      "year": 2017,
+      "kind": "movie"
+    },
+    "season": null,
+    "disc": null,
+    "episode_order": null,
+    "shortlist": null
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "name": "lost_s1_d1",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "LOST_S1_D1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 2538,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2412,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2586,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 2580,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "lost.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Lost",
+      "year": 2004,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ],
+      [
+        "3",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "Lost",
+      "year": 2004,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ],
+      [
+        "3",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  }
+}

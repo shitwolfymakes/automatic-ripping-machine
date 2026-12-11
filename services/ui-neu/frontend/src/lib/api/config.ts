@@ -11,11 +11,8 @@ interface AppConfig {
 	// The job page's search provider per media type; null when unset.
 	search_provider_movie: string | null;
 	search_provider_tv: string | null;
-	// Whether each keyed provider has a saved API key (the config view masks
-	// a saved secret as '<hidden>').
-	tmdb_keyed: boolean;
-	omdb_keyed: boolean;
-	tvdb_keyed: boolean;
+	// Each provider's settings, by provider id (a saved API key masked).
+	provider_settings: Record<string, Record<string, unknown>>;
 	// Settings > Ripping > Raw files: a job delete / abandon also removes its
 	// raw rip folder. null when the view does not carry it.
 	remove_raw_on_delete: boolean | null;
@@ -32,9 +29,7 @@ export async function fetchConfig(): Promise<AppConfig> {
 		transcoder_enabled: cfg.transcode_enabled ?? true,
 		search_provider_movie: cfg.search_provider_movie ?? null,
 		search_provider_tv: cfg.search_provider_tv ?? null,
-		tmdb_keyed: cfg.tmdb_api_key === HIDDEN_SECRET,
-		omdb_keyed: cfg.omdb_api_key === HIDDEN_SECRET,
-		tvdb_keyed: cfg.tvdb_api_key === HIDDEN_SECRET,
+		provider_settings: (cfg.provider_settings ?? {}) as Record<string, Record<string, unknown>>,
 		remove_raw_on_delete: cfg.remove_raw_on_delete ?? null,
 		remove_raw_on_abandon: cfg.remove_raw_on_abandon ?? null
 	};

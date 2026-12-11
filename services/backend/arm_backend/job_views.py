@@ -10,7 +10,9 @@ from sqlmodel import col, select
 
 from arm_backend.auto_session import load_transcode_preset
 from arm_backend.config import settings
-from arm_backend.identity.proposals import MANUAL, preferred_titles
+from arm_backend.identify.resolve.claims import preferred_titles
+from arm_backend.identify.resolve.ids import show_known
+from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.rip_item_cancel import rip_cancellable
@@ -253,6 +255,13 @@ async def _tracks_for_ripping(session: AsyncSession, jobs: list[Job]) -> dict[st
     return tracks_by_job
 
 
+def job_view(job: Job) -> JobView:
+    """The JobView of `job`, with whether its show is known (`show_known`)."""
+    view = JobView.model_validate(job)
+    view.has_series = show_known(job)
+    return view
+
+
 async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView]:
     """The JobView of each job, with its rip and transcode progress filled in."""
     tracks_by_job = await _tracks_for_ripping(session, jobs)
@@ -261,7 +270,7 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
 
     views: list[JobView] = []
     for j in jobs:
-        view = JobView.model_validate(j)
+        view = job_view(j)
         if j.status == JobStatus.RIPPING:
             view.rip_progress = _summarize_rip_progress(tracks_by_job.get(j.id, []))
         view.transcode_progress = _summarize_transcode_progress(
@@ -387,13 +396,13 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     sas_by_job, tasks_by_job = await apps_and_tasks_for(session, [job.id])
     sas = sas_by_job.get(job.id, [])
     job_tasks = tasks_by_job.get(job.id, [])
-    job_view = JobView.model_validate(job)
-    job_view.transcode_progress = _summarize_transcode_progress(
+    detail_job = job_view(job)
+    detail_job.transcode_progress = _summarize_transcode_progress(
         sas,
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
     )
-    job_view.parked_applications = _parked_applications(sas)
+    detail_job.parked_applications = _parked_applications(sas)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
     scan = stored_scan(job)
@@ -402,7 +411,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     names = version_names(tracks, stereo_3d)
     reasons = kept_reasons(tracks, preferred_titles(job))
     return JobDetailView(
-        job=job_view,
+        job=detail_job,
         tracks=[
             _track_view(
                 t,

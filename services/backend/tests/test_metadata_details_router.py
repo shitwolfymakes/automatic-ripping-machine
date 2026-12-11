@@ -16,13 +16,14 @@ from fastapi.testclient import TestClient  # noqa: E402
 
 from arm_backend.db import get_session  # noqa: E402
 from arm_backend.jwt_utils import issue_access_token  # noqa: E402
-from arm_backend.metadata.base import MetadataResult, MusicRelease  # noqa: E402
-from arm_backend.metadata.musicbrainz import _music_release  # noqa: E402
+from arm_backend.metadata.base import ProviderRecord, ProviderRef  # noqa: E402
+from arm_backend.metadata.providers.musicbrainz.client import _music_release  # noqa: E402
 from arm_backend.routers import metadata as metadata_router  # noqa: E402
 from arm_common import Config, User  # noqa: E402
 from arm_common.models.user import GUEST_ROLE  # noqa: E402
-from tests._services import make_dispatcher
+from tests._services import online_sources
 from tests._fakes import FakeSession  # noqa: E402
+from arm_common.schemas.music_extension import MusicExtension, MusicRelease  # noqa: E402
 
 _TVMAZE_SHOW = {
     "id": 1,
@@ -58,12 +59,12 @@ def _client(**keys: str | None) -> tuple[TestClient, dict[str, str], FastAPI]:
             disabled=True,
         ),
     ]
-    db.rows["config"] = [Config(id=1, musicbrainz_user_agent="arm/test", **keys)]
+    db.rows["config"] = [Config(id=1, **keys)]
     key = secrets.token_bytes(32)
     app = FastAPI()
     app.state.signing_key = key
     app.state.http = httpx.AsyncClient(timeout=5.0)
-    app.state.dispatcher = make_dispatcher(app.state.http)
+    app.state.online_sources = online_sources(app.state.http)
     app.include_router(metadata_router.router)
 
     async def _override() -> FakeSession:
@@ -84,8 +85,9 @@ def test_tvmaze_details_return_full_facts() -> None:
     [cand] = r.json()["candidates"]
     assert cand["provider"] == "tvmaze"
     assert cand["external_ids"]["tvmaze"] == "1" and cand["external_ids"]["imdb"] == "tt0071003"
-    assert cand["facts"]["cast"] == ["Darren McGavin"] and cand["facts"]["episode_count"] == 2
-    assert cand["facts"]["overview"] == "A reporter."
+    facts = cand["extension"]["facts"]
+    assert facts["cast"] == ["Darren McGavin"] and facts["episode_count"] == 2
+    assert cand["overview"] == "A reporter." and facts["overview"] is None
 
 
 @respx.mock
@@ -126,20 +128,23 @@ def test_details_route_returns_the_client_facts_for_every_facts_provider() -> No
         )
     )
     respx.get("https://api.tvmaze.com/shows/1").mock(return_value=httpx.Response(200, json=_TVMAZE_SHOW))
-    client, auth, _ = _client(tmdb_api_key="k", omdb_api_key="k", tvdb_api_key="k")
+    client, auth, _ = _client(
+        provider_settings={"tmdb": {"api_key": "k"}, "omdb": {"api_key": "k"}, "tvdb": {"api_key": "k"}}
+    )
     expected = {
-        ("tmdb", "5"): {"overview": "A reporter.", "genres": ["Mystery"], "cast": ["A", "B"]},
-        ("omdb", "tt0071003"): {"end_year": 1975, "overview": "P.", "genres": ["Drama", "Horror"]},
-        ("tvdb", "9"): {"genres": ["Horror"], "cast": ["A"]},
-        ("tvmaze", "1"): {"end_year": 1975, "overview": "A reporter.", "rating": 8.0, "episode_count": 2},
+        ("tmdb", "5"): ("A reporter.", {"genres": ["Mystery"], "cast": ["A", "B"]}),
+        ("omdb", "tt0071003"): ("P.", {"end_year": 1975, "genres": ["Drama", "Horror"]}),
+        ("tvdb", "9"): (None, {"genres": ["Horror"], "cast": ["A"]}),
+        ("tvmaze", "1"): ("A reporter.", {"end_year": 1975, "rating": 8.0, "episode_count": 2}),
     }
     with client:
-        for (provider, ident), want in expected.items():
+        for (provider, ident), (overview, want) in expected.items():
             params = {"provider": provider, "type": "tv", "id": ident}
             r = client.get("/api/metadata/details", params=params, headers=auth)
             assert r.status_code == 200, provider
             [cand] = r.json()["candidates"]
-            assert {k: cand["facts"][k] for k in want} == want, provider
+            facts = cand["extension"]["facts"]
+            assert {k: facts[k] for k in want} == want and cand["overview"] == overview, provider
 
 
 @respx.mock
@@ -187,7 +192,7 @@ def test_details_transport_error_is_reported() -> None:
 
 
 def test_details_bad_params() -> None:
-    client, auth, _ = _client(tmdb_api_key="k")
+    client, auth, _ = _client(provider_settings={"tmdb": {"api_key": "k"}})
     with client:
         assert (
             client.get(
@@ -225,7 +230,7 @@ def test_details_source_without_details_capability_is_400() -> None:
             return None
 
     client, auth, app = _client()
-    app.state.dispatcher = make_dispatcher(app.state.http, sources={"tvmaze": _NoDetails()})
+    app.state.online_sources = {"tvmaze": _NoDetails()}
     with client:
         r = client.get("/api/metadata/details", params={"provider": "tvmaze", "type": "tv", "id": "1"}, headers=auth)
     assert r.status_code == 400
@@ -251,49 +256,60 @@ def test_tvdb_details_candidate_with_object_status_is_200() -> None:
             json={"data": {"id": 9, "name": "Show", "year": "2001", "status": {"id": 1, "name": "Ended"}}},
         )
     )
-    client, auth, _ = _client(tvdb_api_key="k")
+    client, auth, _ = _client(provider_settings={"tvdb": {"api_key": "k"}})
     with client:
         r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "9"}, headers=auth)
     assert r.status_code == 200, r.text
     [cand] = r.json()["candidates"]
     assert cand["provider_id"] == "9"
-    assert (cand["status"], cand["format"], cand["country"], cand["release_type"], cand["track_count"]) == (None,) * 5
+    assert cand["extension"]["kind"] == "video" and cand["extension"]["facts"]["end_year"] is None
 
 
-def test_to_candidate_video_leaves_release_fields_none() -> None:
-    result = MetadataResult(
+def test_to_candidate_video_has_no_extension() -> None:
+    result = ProviderRecord(
         title="Heat",
         year=1995,
         kind="movie",
-        raw={"id": 949, "status": "Released", "format": "x", "country": "US", "track_count": 3},
-        provider="tmdb",
+        ref=ProviderRef(
+            raw={"id": 949, "status": "Released", "format": "x", "country": "US", "track_count": 3}, provider="tmdb"
+        ),
     )
     cand = metadata_router._to_candidate(result)
-    assert (cand.status, cand.format, cand.country, cand.track_count, cand.release_type) == (None,) * 5
+    assert cand.extension is None
 
 
 def test_to_candidate_music_keeps_release_fields() -> None:
-    result = MetadataResult(
+    result = ProviderRecord(
         title="Wish You Were Here",
         year=1975,
         kind="music",
-        release=MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=5),
-        provider="musicbrainz",
+        ref=ProviderRef(provider="musicbrainz"),
+        extension=MusicExtension(
+            kind="music",
+            release=MusicRelease(release_type="Album", format="CD", country="GB", status="Official", track_count=5),
+        ),
     )
     cand = metadata_router._to_candidate(result)
-    assert (cand.release_type, cand.format, cand.country, cand.status, cand.track_count) == (
-        "Album",
-        "CD",
-        "GB",
-        "Official",
-        5,
-    )
+    assert cand.extension is not None and cand.extension.model_dump() == {
+        "kind": "music",
+        "release": {
+            "release_type": "Album",
+            "format": "CD",
+            "country": "GB",
+            "status": "Official",
+            "track_count": 5,
+            "disc_count": None,
+            "catalog_number": None,
+            "barcode": None,
+        },
+    }
 
 
 def test_to_candidate_music_without_release_group_or_count() -> None:
     release = _music_release(
         {"id": "mb-3", "release-group": "junk"}, track_count="5", disc_count=None, catalog_number=None
     )
-    result = MetadataResult(title="X", year=None, kind="music", release=release)
+    result = ProviderRecord(title="X", year=None, kind="music", extension=MusicExtension(kind="music", release=release))
     cand = metadata_router._to_candidate(result)
-    assert cand.release_type is None and cand.track_count is None
+    assert cand.extension is not None
+    assert cand.extension.release.release_type is None and cand.extension.release.track_count is None

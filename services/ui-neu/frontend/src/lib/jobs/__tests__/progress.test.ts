@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { BLADE_RUNNER_HELD, TOTAL_RECALL_SHORTLIST } from '$lib/__fixtures__/identify-report';
 import { jobProgress, isCountingDown, progressSample, type ProgressJob, type ProgressContext } from '../progress';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
@@ -86,15 +87,17 @@ describe('jobProgress: status table', () => {
 		expect(readout(j)).toEqual({ tone: 'default', label: 'Waiting for identification', detail: null, figure: null });
 	});
 	it('awaiting_review: suggestion', () => {
-		const j = waiting({ metadata_json: { identity_suggestion: { provider: 'tmdb', title: 'Heat' } } });
+		const j = waiting({ metadata_json: { identify_report: BLADE_RUNNER_HELD } });
 		expect(states(j)).toEqual(['attention', 'pending', 'pending', 'pending', 'pending']);
-		expect(readout(j)).toEqual({ tone: 'default', label: 'Confirm the match', detail: 'Heat', figure: null });
+		expect(readout(j)).toEqual({
+			tone: 'default',
+			label: 'Confirm the match',
+			detail: 'Blade Runner 2049',
+			figure: null
+		});
 	});
 	it('awaiting_review: a shortlist asks for a pick', () => {
-		const alternatives = [{ title: 'Total Recall' }, { title: 'Total Recall' }];
-		const j = waiting({
-			metadata_json: { identity_suggestion: { reason: 'close', provider: 'tmdb', title: 'Total Recall', alternatives } }
-		});
+		const j = waiting({ metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST } });
 		expect(readout(j)).toEqual({ tone: 'default', label: 'Pick the match', detail: '2 close titles', figure: null });
 	});
 	it('awaiting_review: previously ripped', () => {
@@ -353,7 +356,7 @@ describe('jobProgress: review countdown', () => {
 });
 
 describe('jobProgress: review case precedence', () => {
-	const suggestion = { identity_suggestion: { provider: 'tmdb', title: 'Heat' } };
+	const suggestion = { identify_report: BLADE_RUNNER_HELD };
 	const prev = { previously_ripped: { job_id: 'j0' } };
 	it('paused wins over a running countdown', () => {
 		expect(readout(waiting({ manual_pause: true })).label).toBe('Paused');

@@ -4,13 +4,14 @@ map arrives, when a session is applied and when the card's switch changes, with 
 from __future__ import annotations
 
 import secrets
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 
 from arm_backend.auto_session import _refresh_version_ticks, apply_session_internal
-from arm_backend.identity.proposals import claims_of, record_manual_track
+from arm_backend.identify.resolve.claims import claims_of, record_manual_track, record_preset
 from arm_backend.track_selection import select_tracks_for_review
 from arm_backend.version_policy import _with_operator_picks, prefers_stereo_3d, selection_policy, version_set_refs
 from arm_common import (
@@ -34,16 +35,16 @@ from tests.bd_structure_scans import EXTRA, OTHER_ANGLE, PICK, SUBSET, br3d_stru
 from tests.test_jobs_router import _auth, _Hub
 from tests.test_jobs_router import _make_app as _jobs_app
 from tests.test_playlist_first_identify import JOB_ID, _by_ref, _mkv_titles, _post_titles, _structure_job
+from tests._identify_app import FakeWork
 from tests.test_ripper_router import (
     _config,
     _drive,
-    _Dispatcher,
     _make_app,
     _movie_preset,
     _OWNER_HEADERS,
     _SERVICE_AUTH,
 )
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import ProviderRecord
 
 _ALL = {EXTRA, PICK, OTHER_ANGLE, SUBSET}
 
@@ -98,7 +99,7 @@ def _identify(db: FakeSession, scan: ScanResult, tick_one_version: bool | None =
     db.rows["drives"] = [drive]
     db.rows["config"] = [_config(hold_for_review=True)]
 
-    app = _make_app(db, dispatcher=_Dispatcher(MetadataResult(title="Feature", year=2017, kind="movie")))
+    app = _make_app(db, work=FakeWork(ProviderRecord(title="Feature", year=2017, kind="movie")))
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
@@ -135,7 +136,7 @@ def test_a_dvd_job_takes_its_sessions_default_and_a_cd_job_has_none() -> None:
         db.rows["drives"] = [drive]
         db.rows["config"] = [_config()]
         scan = _scan_dict(disc_type)
-        with TestClient(_make_app(db, dispatcher=_Dispatcher())) as client:
+        with TestClient(_make_app(db, work=FakeWork())) as client:
             client.post("/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH)
         assert db.rows["jobs"][0].tick_one_version is expected
 
@@ -198,6 +199,7 @@ def _toggle_app(
         fresh = select_tracks_for_review(JOB_ID, br3d_structure_scan(), _movie_preset(), tick_one_version=False)
         for track, new in zip(db.rows["tracks"], fresh):
             track.excluded = new.excluded
+        record_preset(job, db.rows["tracks"], now=datetime.now(UTC))
     hub = _Hub()
     app, token = _jobs_app(secrets.token_bytes(32), db, hub=hub)
     return db, job, app, token, hub
@@ -443,8 +445,9 @@ async def test_recompute_without_a_seeded_rip_preset_changes_nothing() -> None:
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
     db.rows["rip_presets"] = []
+    before = claims_of(job).sources["preset"]
     assert await recompute_ticks(db, job, db.rows["tracks"], br3d_structure_scan(), rippable=None) == set()  # type: ignore[arg-type]
-    assert "preset" not in claims_of(job).sources
+    assert claims_of(job).sources["preset"] == before
 
 
 @pytest.mark.anyio
@@ -455,8 +458,9 @@ async def test_recompute_for_a_preset_that_takes_the_disc_whole_changes_nothing(
     db = FakeSession()
     job = _structure_job(br3d_structure_scan(), db=db)
     db.rows["rip_presets"][0].output_mode = OutputMode.ISO
+    before = claims_of(job).sources["preset"]
     assert await recompute_ticks(db, job, db.rows["tracks"], br3d_structure_scan(), rippable=None) == set()  # type: ignore[arg-type]
-    assert "preset" not in claims_of(job).sources
+    assert claims_of(job).sources["preset"] == before
 
 
 @pytest.mark.anyio
@@ -685,7 +689,7 @@ def test_make_kept_refuses_an_unlisted_title(monkeypatch: pytest.MonkeyPatch) ->
     db = FakeSession()
     _structure_job(_decoy_scan(), db=db)
     app, token = _jobs_app(secrets.token_bytes(32), db, hub=_Hub())
-    monkeypatch.setattr("arm_backend.identity.manual_edits.unrippable_refs", lambda scan: frozenset({"2"}))
+    monkeypatch.setattr("arm_backend.identify.resolve.manual_edits.unrippable_refs", lambda scan: frozenset({"2"}))
     decoy = _by_ref(db)["2"]
     r = _patch(app, token, {"tracks": [{"track_id": decoy.id, "make_kept": True}]})
     assert r.status_code == 422

@@ -6,31 +6,35 @@ from __future__ import annotations
 import asyncio
 import copy
 import secrets
+from datetime import UTC, datetime
 from typing import Any
 
-
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
-
 import pytest
-
 from arm_backend.db import get_session
+from arm_backend.external_http import LookupError, LookupMiss
+from arm_backend.identify.place.context import build_context, job_facts
+from arm_backend.identify.resolve.precedence import ID_FILL_SOURCE
+from arm_backend.identify.resolve.claims import claims_of, record_manual_job
+from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS
+from arm_backend.identity.episodes.model import Episode
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.metadata.base import ProviderRecord
 from arm_backend.routers import identity as identity_router
-from arm_common import Config, DiscType, Job, JobStatus, Track, TrackKind
+from arm_backend.seeders import RIP_PRESETS
+from arm_common import Config, DiscType, Job, JobStatus, RipPreset, Track, TrackKind, User
 from arm_common.enums import MediaType
 from arm_common.models.user import GUEST_ROLE
 from arm_common.schemas import ExternalIds
-from arm_common import User
-
-from arm_backend.identity import episode_stage
-from arm_backend.identity.episodes.model import Episode
-from arm_backend.external_http import LookupError, LookupMiss
-from arm_backend.identity.proposals import claims_of
-
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from tests._fakes import FakeSession
+from tests._identify_app import FakeWork, install
+from tests._identify_world import make_config, scan
+from tests.test_ripper_router import _drive
 
-CFG = Config(id=1)
+# The keyed episode providers' keys, so every provider is usable unless a test takes its key away.
+_KEYS = {"tmdb": {"api_key": "tk"}, "tvdb": {"api_key": "vk"}}
+CFG = Config(id=1, provider_settings=_KEYS)
 
 # A season whose runtimes are distinct enough that a 4-title disc fits one place only.
 DISTINCT = [1320, 2580, 1500, 2880, 1800, 2220, 3060, 1980, 2400, 1680]
@@ -38,6 +42,12 @@ DISTINCT = [1320, 2580, 1500, 2880, 1800, 2220, 3060, 1980, 2400, 1680]
 DISC = [1500, 2880, 1800, 2220]
 
 JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
+
+_REPORT: dict[str, Any] = {
+    "decision": "accept",
+    "identified_at": "2026-12-10T10:00:00Z",
+    "placements": [{"method": "disc_map", "round": "scan", "status": "ok", "tracks_placed": 2}],
+}
 
 
 def _season(number: int, runtimes: list[int]) -> list[Episode]:
@@ -56,32 +66,25 @@ class FakeHttp:
 
 
 class FakeProvider:
-    """In-memory `EpisodeListProvider` (mirrors test_stage_runner.py's)."""
+    """In-memory `EpisodeSource` (the episode providers placement uses)."""
 
     def __init__(
         self,
-        source_id: str = "episodes_tmdb",
-        id_field: str = "tmdb",
+        provider_id: str = "tmdb",
         *,
         seasons: dict[int, list[Episode]] | None = None,
         show_id: str | None = "100",
         error: Exception | None = None,
-        configured_reason: str | None = None,
         backing_off: bool = False,
         resolve_error: Exception | None = None,
     ) -> None:
-        self.source_id = source_id
-        self.id_field = id_field
+        self.provider_id = provider_id
         self.http = FakeHttp(backing_off)
         self._seasons = seasons or {}
         self._show_id = show_id
         self.error = error
-        self._configured_reason = configured_reason
         self._resolve_error = resolve_error
         self.calls: list[str] = []
-
-    def configured(self, cfg: Config) -> str | None:
-        return self._configured_reason
 
     async def resolve_show_id(self, ids: ExternalIds) -> str | None:
         self.calls.append("resolve_show_id")
@@ -119,10 +122,8 @@ class _Hub:
         self.events.append({"topic": topic, "event_type": event_type, "payload": payload})
 
 
-class _FakeStageRunner:
-    """Duck-typed `EpisodeStageRunner` double: only `providers()` matters
-    here (controller ruling 1) -- the router never touches anything else on
-    the runner."""
+class _FakePlacement:
+    """Duck-typed `PlacementRunner` double: its shared episode providers and the invalidate/release hold."""
 
     def __init__(self, providers: list[Any]) -> None:
         self._providers = providers
@@ -130,13 +131,17 @@ class _FakeStageRunner:
         self.invalidate_calls: list[str] = []
         self.release_calls: list[str] = []
         self.release_reruns: list[bool] = []
+        self.scheduled: list[str] = []
 
-    def providers(self, cfg: Config) -> list[Any]:
+    def providers(self, cfg: Config) -> dict[str, Any]:
         self.provider_calls.append(cfg)
-        return self._providers
+        return {p.provider_id: p for p in self._providers}
 
     def invalidate(self, job_id: str) -> None:
         self.invalidate_calls.append(job_id)
+
+    def schedule(self, job_id: str, *, reason: str) -> None:
+        self.scheduled.append(job_id)
 
     def release(self, job_id: str, rerun: bool = True) -> None:
         # Every invalidate is released, after the router's commit.
@@ -155,13 +160,15 @@ def _make_app(
     db: FakeSession,
     *,
     hub: _Hub | None = None,
-    stage_runner: _FakeStageRunner | None | Any = "__default__",
+    placement: _FakePlacement | None | Any = "__default__",
+    work: FakeWork | None = None,
 ) -> tuple[FastAPI, str, str]:
     app = FastAPI()
     app.state.signing_key = signing_key
     app.state.ws_hub = hub or _Hub()
-    if stage_runner != "__default__":
-        app.state.episode_stage = stage_runner
+    runner = None if placement == "__default__" else placement
+    install(app, placement=runner, work=work)
+    app.state.placement = runner
     app.include_router(identity_router.router)
 
     async def _override_session() -> FakeSession:
@@ -190,6 +197,13 @@ def _job(
     media_type: MediaType | None = MediaType.TV,
     meta: dict[str, Any] | None = None,
 ) -> Job:
+    """A job whose title, kind and season come from its disc text, as identify stores them (claim and
+    provenance)."""
+    hint = {"title": "Show", "media_type": media_type, "season": season}
+    claimed = {k: v for k, v in hint.items() if v is not None}
+    metadata = copy.deepcopy(meta) if meta is not None else {"identity": {"external_ids": {"imdb": "tt1"}}}
+    claims = metadata.setdefault("identity_claims", {})
+    claims["sources"] = {"hint:volume_label": {"status": "ok", "job": claimed}, **claims.get("sources", {})}
     return Job(
         id=job_id,
         drive_id="d",
@@ -198,7 +212,8 @@ def _job(
         title="Show",
         media_type=media_type,
         season=season,
-        metadata_json=meta if meta is not None else {"identity": {"external_ids": {"imdb": "tt1"}}},
+        metadata_json=metadata,
+        identity_provenance=dict.fromkeys(claimed, "hint:volume_label"),
     )
 
 
@@ -243,7 +258,7 @@ def test_get_identity_happy_path(signing_key: bytes) -> None:
     )
     tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
     db = _db(job, tracks=tracks)
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token))
     assert r.status_code == 200
@@ -254,74 +269,375 @@ def test_get_identity_happy_path(signing_key: bytes) -> None:
     assert track_1["proposals"]["episodes_tmdb"]["episode"] == 3
 
 
+def test_get_identity_lists_the_resolvers_placement_conflicts(signing_key: bytes) -> None:
+    """A track the disc-scan and after-rip placements place differently is listed with both sources, as the
+    resolver names them; tracks they agree on are not."""
+    scan = "placement:episode_runtime:tmdb"
+    post = "placement:episode_runtime:tvmaze"
+    job = _job(
+        meta={
+            "identity_claims": {
+                "sources": {
+                    scan: {"round": "scan", "margin": 1.1, "tracks": {"1": {"episode": 1}, "2": {"episode": 2}}},
+                    post: {"round": "post_rip", "margin": 1.0, "tracks": {"1": {"episode": 1}, "2": {"episode": 3}}},
+                },
+            },
+        }
+    )
+    app, admin_token, _ = _make_app(signing_key, _db(job), placement=None)
+    with TestClient(app) as client:
+        r = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token))
+    assert r.status_code == 200
+    assert r.json()["conflicts"] == [{"track_ref": "2", "scan_source": scan, "post_rip_source": post}]
+
+
+def test_get_identity_states_why_an_episode_source_cannot_run(signing_key: bytes) -> None:
+    """Each episode source carries its provider's live usable check (switched off, no key) as `unusable_reason`;
+    a usable provider and any other source carry none."""
+    tvdb, tmdb, tvmaze = (f"placement:episode_runtime:{p}" for p in ("tvdb", "tmdb", "tvmaze"))
+    skipped = {"status": "skipped", "detail": "no tvdb key configured"}
+    sources = {tvdb: skipped, tmdb: {"status": "ok"}, tvmaze: {"status": "ok"}, "manual": {"status": "ok"}}
+    job = _job(meta={"identity_claims": {"sources": sources}})
+    cfg = Config(id=1, provider_settings={"tmdb": {"api_key": "tk"}, "tvmaze": {}})
+    app, admin_token, _ = _make_app(signing_key, _db(job, cfg=cfg), placement=None)
+    with TestClient(app) as client:
+        body = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token)).json()
+    reasons = {sid: s["unusable_reason"] for sid, s in body["sources"].items()}
+    assert {sid: reasons[sid] for sid in sources} == {
+        tvdb: "no tvdb key configured",
+        tmdb: None,
+        tvmaze: None,
+        "manual": None,
+    }
+
+
+def test_get_identity_has_no_conflicts_without_two_rounds(signing_key: bytes) -> None:
+    app, admin_token, _ = _make_app(signing_key, _db(_job()), placement=None)
+    with TestClient(app) as client:
+        r = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token))
+    assert r.json()["conflicts"] == []
+
+
 def test_get_identity_unknown_job_404(signing_key: bytes) -> None:
     db = _db()
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token))
     assert r.status_code == 404
 
 
+def test_identity_view_fields_provenance(signing_key: bytes) -> None:
+    job = _job(meta={"identity": {"external_ids": {"imdb": "tt1"}}, "identify_report": _REPORT})
+    job.identity_provenance = {"title": "manual", "season": "hint:volume_label"}
+    db = _db(job)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        body = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token)).json()
+    assert set(body["fields"]) == set(IDENTITY_JOB_FIELDS)
+    assert body["fields"]["title"] == {"value": "Show", "source": "manual"}
+    assert body["fields"]["season"] == {"value": 1, "source": "hint:volume_label"}
+    assert body["fields"]["external_ids"] == {"value": {"imdb": "tt1"}, "source": None}
+    assert body["fields"]["year"] == {"value": None, "source": None}
+    assert body["report"]["decision"] == "accept"
+    assert [p["method"] for p in body["placements"]] == ["disc_map"]
+
+
+def test_identity_view_without_a_report(signing_key: bytes) -> None:
+    db = _db(_job())
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        body = client.get(f"/api/jobs/{JOB_ID}/identity", headers=_auth(admin_token)).json()
+    assert body["report"] is None and body["placements"] == []
+
+
+# --- POST /identity/reidentify -------------------------------------------------
+
+
+def _reidentify_job(**kw: Any) -> Job:
+    job = _job(
+        media_type=MediaType.MOVIE, season=None, meta={"scan_result": scan("movie_1917").model_dump(mode="json")}
+    )
+    job.status = kw.get("status", JobStatus.IDENTIFIED)
+    return job
+
+
+def _reidentify_app(signing_key: bytes, job: Job) -> tuple[FastAPI, FakeSession, str, str]:
+    db = _db(job, cfg=make_config())
+    db.rows["drives"] = [_drive()]
+    db.rows["rip_presets"] = [RipPreset(**row, is_builtin=True) for row in RIP_PRESETS]
+    app, admin_token, guest_token = _make_app(
+        signing_key, db, placement=None, work=FakeWork(ProviderRecord(title="1917", year=2019, kind="movie"))
+    )
+    return app, db, admin_token, guest_token
+
+
+def test_reidentify_route_keeps_manual(signing_key: bytes) -> None:
+    job = _reidentify_job()
+    record_manual_job(job, {"title": "Nineteen Seventeen"})
+    app, _db_, admin_token, _ = _reidentify_app(signing_key, job)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={}, headers=_auth(admin_token))
+    assert r.status_code == 200
+    body = r.json()
+    assert body["fields"]["title"] == {"value": "Nineteen Seventeen", "source": "manual"}
+    assert body["fields"]["year"]["value"] == 2019
+    assert body["report"]["decision"] == "accept"
+
+
+def test_reidentify_route_discard_manual(signing_key: bytes) -> None:
+    job = _reidentify_job()
+    record_manual_job(job, {"title": "Nineteen Seventeen"})
+    app, _db_, admin_token, _ = _reidentify_app(signing_key, job)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/reidentify", json={"discard_manual": True}, headers=_auth(admin_token)
+        )
+    assert r.status_code == 200
+    assert r.json()["fields"]["title"]["value"] == "1917"
+    assert "manual" not in claims_of(job).sources
+
+
+def test_reidentify_announces_the_identity_once(signing_key: bytes) -> None:
+    job = _reidentify_job()
+    hub = _Hub()
+    db = _db(job, cfg=make_config())
+    db.rows["drives"] = [_drive()]
+    db.rows["rip_presets"] = [RipPreset(**row, is_builtin=True) for row in RIP_PRESETS]
+    app, admin_token, _ = _make_app(
+        signing_key,
+        db,
+        hub=hub,
+        placement=None,
+        work=FakeWork(ProviderRecord(title="1917", year=2019, kind="movie")),
+    )
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={}, headers=_auth(admin_token))
+    assert r.status_code == 200
+    assert [e["event_type"] for e in hub.events].count("job.identity_updated") == 1
+
+
+def test_reidentify_409_while_ripping(signing_key: bytes) -> None:
+    job = _reidentify_job(status=JobStatus.RIPPING)
+    app, _db_, admin_token, _ = _reidentify_app(signing_key, job)
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={}, headers=_auth(admin_token))
+    assert r.status_code == 409
+    assert job.title == "Show"
+
+
+def test_reidentify_without_a_stored_scan_422(signing_key: bytes) -> None:
+    app, _db_, admin_token, _ = _reidentify_app(signing_key, _job())
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={}, headers=_auth(admin_token))
+    assert r.status_code == 422
+    assert r.json()["detail"] == "no stored scan to re-identify"
+
+
+def test_reidentify_unknown_job_404_and_reader_403(signing_key: bytes) -> None:
+    app, db, admin_token, guest_token = _reidentify_app(signing_key, _reidentify_job())
+    with TestClient(app) as client:
+        missing = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000099/identity/reidentify", json={}, headers=_auth(admin_token)
+        )
+        forbidden = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={}, headers=_auth(guest_token))
+        extra = client.post(f"/api/jobs/{JOB_ID}/identity/reidentify", json={"x": 1}, headers=_auth(admin_token))
+    assert (missing.status_code, forbidden.status_code, extra.status_code) == (404, 403, 422)
+
+
 # --- POST /identity/match ------------------------------------------------------
+
+TMDB_SOURCE = "placement:episode_runtime:tmdb"
+# A TV job the episode matcher can ask TMDb about: its show id, and the stored scan its facts are read from.
+MATCH_META: dict[str, Any] = {
+    "identity": {"external_ids": {"imdb": "tt1", "tmdb": "100", "tmdb_kind": "tv"}},
+    "scan_result": {"disc_type": "dvd"},
+}
+
+
+def _mjob(*, season: int | None = 1, media_type: MediaType | None = MediaType.TV, **extra: Any) -> Job:
+    return _job(season=season, media_type=media_type, meta={**copy.deepcopy(MATCH_META), **extra})
+
+
+def _disc_tracks(job: Job) -> list[Track]:
+    return [_track(job.id, i, s) for i, s in enumerate(DISC)]
 
 
 def test_match_preview_writes_nothing(signing_key: bytes) -> None:
-    job = _job()
+    job = _mjob()
     before = copy.deepcopy(job.metadata_json)
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
+    db = _db(job, tracks=_disc_tracks(job))
     provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
     hub = _Hub()
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=runner)
 
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
 
     assert r.status_code == 200
-    body = r.json()
-    outcome = next(o for o in body["outcomes"] if o["source_id"] == "episodes_tmdb")
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
     assert outcome["status"] == "ok"
     assert len(outcome["matches"]) == len(DISC)
     assert outcome["score"] is not None
-    # Nothing WRITTEN: no emit, metadata_json byte-identical, no stored
-    # claims. Two harmless commits (nothing dirty) end read transactions:
-    # require_jwt's after the user lookup, and this route's before the
-    # provider round-trip -- `committed` ticks up by two, but that alone
-    # writes no data.
+    # Nothing WRITTEN: no emit, metadata_json byte-identical, no stored claims. Two harmless commits (nothing dirty)
+    # end read transactions: require_jwt's after the user lookup, and this route's before the provider round-trip.
     assert db.committed == 2
     assert db.expire_all_calls == 0  # only matters on the apply path
     assert hub.events == []
     assert job.metadata_json == before
-    assert claims_of(job).sources == {}
+    assert set(claims_of(job).sources) == {"hint:volume_label"}
     assert runner.invalidate_calls == []  # only apply=True invalidates
     assert runner.release_calls == []
 
 
-def test_match_preview_miss_outcome_has_no_score(signing_key: bytes) -> None:
-    job = _job()
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
-    provider = FakeProvider(show_id=None)  # miss: no show id resolvable
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+def test_match_preview_without_a_show_id_says_so_and_has_no_score(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(show_id=None)  # the provider cannot find the show either
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
 
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
 
     assert r.status_code == 200
-    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == "episodes_tmdb")
-    assert outcome["status"] == "miss"
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
+    assert (outcome["status"], outcome["detail"]) == ("skipped", "no show id")
     assert outcome["score"] is None
     assert outcome["matches"] == []
 
 
+def test_match_preview_looks_up_a_missing_show_id_and_writes_nothing(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    before = copy.deepcopy(job.metadata_json)
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
+    assert r.status_code == 200
+    assert provider.calls[0] == "resolve_show_id"
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
+    assert outcome["status"] == "ok"
+    assert job.metadata_json == before
+
+
+def test_match_apply_keeps_the_show_id_it_looked_up(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
+    assert r.status_code == 200
+    ids = job.metadata_json["identity"]["external_ids"]
+    assert (ids["tmdb"], ids["tmdb_kind"], ids["imdb"]) == ("100", "tv", "tt1")
+    assert claims_of(job).sources[TMDB_SOURCE].status == "ok"
+    # Kept as the id fill's claim, which the settle wrote with its provenance.
+    assert claims_of(job).sources[ID_FILL_SOURCE].job.external_ids == ids
+    assert (job.identity_provenance or {})["external_ids"] == ID_FILL_SOURCE
+    assert claims_of(job).sources[TMDB_SOURCE].job.external_ids is None
+
+
+def test_match_apply_never_folds_looked_up_ids_into_the_operators_ids(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    job.metadata_json["identity_claims"] = {
+        "sources": {"manual": {"status": "ok", "job": {"external_ids": {"imdb": "tt1"}}}}
+    }
+    job.identity_provenance = {"external_ids": "manual"}
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
+    assert r.status_code == 200, r.text
+    claims = claims_of(job)
+    assert claims.sources["manual"].job.external_ids == {"imdb": "tt1"}
+    assert claims.sources[ID_FILL_SOURCE].job.external_ids == {"imdb": "tt1", "tmdb": "100", "tmdb_kind": "tv"}
+    # Settled per id key: the operator's imdb, and the looked-up keys the operator does not state.
+    assert job.metadata_json["identity"]["external_ids"] == {"imdb": "tt1", "tmdb": "100", "tmdb_kind": "tv"}
+    assert (job.identity_provenance or {})["external_ids"] == "manual"
+
+
+def test_clear_match_keeps_the_show_ids_a_match_looked_up(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        assert (
+            client.post(
+                f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token)
+            ).status_code
+            == 200
+        )
+        r = client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token))
+    assert r.status_code == 200, r.text
+    assert TMDB_SOURCE not in claims_of(job).sources
+    assert job.metadata_json["identity"]["external_ids"] == {"imdb": "tt1", "tmdb": "100", "tmdb_kind": "tv"}
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("post", "match", {"source": "musicbrainz"}),
+        ("get", "episodes?source=nope&season=1", None),
+        ("get", "seasons?source=thediscdb", None),
+    ],
+)
+def test_a_source_that_lists_no_episodes_422(signing_key: bytes, method: str, path: str, body: dict | None) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([FakeProvider()]))
+    with TestClient(app) as client:
+        kwargs = {"json": body} if body is not None else {}
+        r = getattr(client, method)(f"/api/jobs/{JOB_ID}/identity/{path}", headers=_auth(admin_token), **kwargs)
+    assert r.status_code == 422, r.text
+    assert "no episode source" in r.json()["detail"]
+
+
+def test_match_apply_replaces_a_movie_kind_tmdb_with_the_show_id(signing_key: bytes) -> None:
+    """A movie-kind TMDb id is not a show id: the show id this match looked up replaces it, as a TV id."""
+    job = _mjob(identity={"external_ids": {"imdb": "tt1", "tmdb": "1749913", "tmdb_kind": "movie"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
+    assert r.status_code == 200
+    ids = job.metadata_json["identity"]["external_ids"]
+    assert (ids["tmdb"], ids["tmdb_kind"], ids["imdb"]) == ("100", "tv", "tt1")
+
+
+def test_match_with_a_source_looks_up_only_that_providers_show_id(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"imdb": "tt1"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    tmdb = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+    tvmaze = FakeProvider("tvmaze", seasons={1: _season(1, DISTINCT)}, show_id="7")
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([tmdb, tvmaze]))
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, "source": "tvmaze"}, headers=_auth(admin_token)
+        )
+    assert r.status_code == 200
+    assert "resolve_show_id" not in tmdb.calls and tvmaze.calls[0] == "resolve_show_id"
+
+
+def test_match_of_a_job_with_no_stored_scan_409(signing_key: bytes) -> None:
+    job = _job()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([FakeProvider()]))
+    with TestClient(app) as client:
+        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
+    assert r.status_code == 409
+    assert "no disc scan" in r.json()["detail"]
+
+
 @pytest.mark.parametrize("tolerance", [0, 1801])
 def test_match_tolerance_out_of_range_422(signing_key: bytes, tolerance: int) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{JOB_ID}/identity/match",
@@ -331,85 +647,37 @@ def test_match_tolerance_out_of_range_422(signing_key: bytes, tolerance: int) ->
     assert r.status_code == 422
 
 
-def test_match_apply_without_source_stores_claims_no_pin(signing_key: bytes) -> None:
-    job = _job()  # metadata: imdb only -- tmdb gets newly resolved
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
+def test_match_apply_without_source_stores_the_placement_and_no_pin(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
     hub = _Hub()
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=runner)
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=runner)
 
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
 
     assert r.status_code == 200
-    assert claims_of(job).sources["episodes_tmdb"].status == "ok"
+    assert claims_of(job).sources[TMDB_SOURCE].status == "ok"
     assert claims_of(job).pin == {}
-    assert db.committed >= 1
+    assert {t.episode_number for t in db.rows["tracks"]} == {3, 4, 5, 6}
     assert any(e["event_type"] == "job.identity_updated" for e in hub.events)
     assert any(e["event_type"] == "track.updated" for e in hub.events)
     assert runner.invalidate_calls == [JOB_ID]
     assert runner.release_calls == [JOB_ID]  # released after the commit
-    body = r.json()
-    outcome = next(o for o in body["outcomes"] if o["source_id"] == "episodes_tmdb")
+    assert runner.scheduled == []  # the operator's match is not placed over again
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
     assert outcome["status"] == "ok"
-    # `found_ids_from_outcomes` + `merge_new_ids` persisted the show id
-    # this compute resolved onto the (fresh-reselected) job.
-    assert job.metadata_json["identity"]["external_ids"]["tmdb"] == "100"
-    assert job.metadata_json["identity"]["external_ids"]["imdb"] == "tt1"  # untouched
-
-
-def test_match_apply_with_a_miss_outcome_merges_no_ids(signing_key: bytes) -> None:
-    """`found_ids_from_outcomes` skips an outcome with no `show_id` in its
-    inputs (a miss never got that far) -- applying still succeeds, storing
-    the miss, without merging a bogus id."""
-    job = _job()
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
-    provider = FakeProvider(show_id=None)  # miss: no show id resolvable
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
-
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
-
-    assert r.status_code == 200
-    assert claims_of(job).sources["episodes_tmdb"].status == "miss"
-    assert "tmdb" not in job.metadata_json["identity"]["external_ids"]
-
-
-def test_match_apply_replaces_a_movie_kind_tmdb_with_the_show_id(signing_key: bytes) -> None:
-    """A movie-kind TMDb id is not a show id: the show id this compute
-    resolved replaces it, stored with `tmdb_kind="tv"`."""
-    job = _job(meta={"identity": {"external_ids": {"imdb": "tt1", "tmdb": "1749913", "tmdb_kind": "movie"}}})
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="100")
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
-
-    with TestClient(app) as client:
-        r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
-
-    assert r.status_code == 200
-    ext = job.metadata_json["identity"]["external_ids"]
-    assert ext["tmdb"] == "100"
-    assert ext["tmdb_kind"] == "tv"
-    assert ext["imdb"] == "tt1"
 
 
 def test_match_apply_expires_before_the_fresh_reselect(signing_key: bytes) -> None:
-    """`db.expire_all()` runs before the `with_for_update` re-select, so
-    that re-select (and `resolve_job`'s own track re-select right after it)
-    re-read current rows instead of diffing stale copies loaded before the
-    provider round-trip."""
-    job = _job()
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks)
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    """`db.expire_all()` runs before the `with_for_update` re-select, so that re-select (and the settle's own track
+    re-select right after it) re-read current rows instead of diffing stale copies loaded before the provider
+    round-trip."""
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
 
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True}, headers=_auth(admin_token))
@@ -420,20 +688,13 @@ def test_match_apply_expires_before_the_fresh_reselect(signing_key: bytes) -> No
     assert db.call_log[expire_idx + 1] == "execute"  # ordered right before the fresh re-select
 
 
-def test_match_apply_with_source_pins_and_survives_forced_suggestion(signing_key: bytes) -> None:
-    """Force every computed outcome to `suggestion=True`
-    (`episode_auto_apply` off) and prove pinning still applies it -- the
-    RESOLVER lets a pinned "ok" source's suggestion
-    through. The stored claims AND the response both keep the computed
-    `suggestion=True` unchanged; the proof that it was actually applied
-    (not merely proposed) is the track's `episode_number`."""
-    job = _job()
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks, cfg=Config(id=1, episode_auto_apply=False))
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
-    hub = _Hub()
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=runner)
+def test_match_apply_with_source_pins_it_and_applies_a_held_result(signing_key: bytes) -> None:
+    """With `episode_auto_apply` off every result is held (a suggestion); the operator's named provider is pinned
+    (pin value = its claim source id) and its held result still lands on the tracks as a guess."""
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job), cfg=Config(id=1, provider_settings=_KEYS, episode_auto_apply=False))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
 
     with TestClient(app) as client:
         r = client.post(
@@ -444,29 +705,39 @@ def test_match_apply_with_source_pins_and_survives_forced_suggestion(signing_key
 
     assert r.status_code == 200
     claims = claims_of(job)
-    assert claims.pin == {"episode": "episodes_tmdb"}
-    assert claims.sources["episodes_tmdb"].status == "ok"
-    assert claims.sources["episodes_tmdb"].suggestion is True  # unchanged -- nothing forces it
+    assert claims.pin == {"episode": TMDB_SOURCE}
+    assert claims.sources[TMDB_SOURCE].status == "ok"
+    assert claims.sources[TMDB_SOURCE].suggestion is True
     track_0 = next(t for t in db.rows["tracks"] if t.source_ref == "0")
     assert track_0.episode_number is not None  # actually applied, not just proposed
-    body = r.json()
-    outcome = next(o for o in body["outcomes"] if o["source_id"] == "episodes_tmdb")
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
     assert outcome["suggestion"] is True
 
 
+def test_match_with_source_asks_only_that_provider(signing_key: bytes) -> None:
+    job = _mjob(identity={"external_ids": {"tmdb": "100", "tmdb_kind": "tv", "tvmaze": "7"}})
+    db = _db(job, tracks=_disc_tracks(job))
+    tmdb = FakeProvider(seasons={1: _season(1, DISTINCT)})
+    tvmaze = FakeProvider("tvmaze", seasons={1: _season(1, DISTINCT)})
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([tmdb, tvmaze]))
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, "source": "tvmaze"}, headers=_auth(admin_token)
+        )
+    assert r.status_code == 200
+    assert [o["source_id"] for o in r.json()["outcomes"]] == ["placement:episode_runtime:tvmaze"]
+
+
 def test_pin_then_unpin_keeps_the_guess_on_the_tracks(signing_key: bytes) -> None:
-    """End to end: apply a held result via `/identity/match` with a source
-    (which records the choice as the pin), then `DELETE /identity/pin`. A
-    held result is applied as a guess whether or not it is pinned, so the
-    tracks keep their episodes, the job stays unsure, and only
-    `job.identity_updated` fires (no track changed)."""
-    job = _job()
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    db = _db(job, tracks=tracks, cfg=Config(id=1, episode_auto_apply=False))
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
+    """End to end: apply a held result via `/identity/match` with a source (which records the choice as the pin),
+    then `DELETE /identity/pin`. A held result is applied as a guess whether or not it is pinned, so the tracks keep
+    their episodes, the job stays unsure, and no track changes."""
+    job = _mjob()
+    tracks = _disc_tracks(job)
+    db = _db(job, tracks=tracks, cfg=Config(id=1, provider_settings=_KEYS, episode_auto_apply=False))
     hub = _Hub()
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=runner)
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=runner)
 
     with TestClient(app) as client:
         r = client.post(
@@ -476,7 +747,7 @@ def test_pin_then_unpin_keeps_the_guess_on_the_tracks(signing_key: bytes) -> Non
         )
     assert r.status_code == 200
     applied_track_ids = {t.id for t in db.rows["tracks"] if t.episode_number is not None}
-    assert applied_track_ids == {t.id for t in tracks}  # sanity: the pinned apply wrote every track
+    assert applied_track_ids == {t.id for t in tracks}
 
     hub.events.clear()  # only the unpin's own events matter below
 
@@ -487,24 +758,18 @@ def test_pin_then_unpin_keeps_the_guess_on_the_tracks(signing_key: bytes) -> Non
     assert claims_of(job).pin == {}
     assert {t.id for t in db.rows["tracks"] if t.episode_number is not None} == applied_track_ids
     assert claims_of(job).unsure is True
-
-    identity_events = [e for e in hub.events if e["event_type"] == "job.identity_updated"]
-    assert len(identity_events) == 1
     assert [e for e in hub.events if e["event_type"] == "track.updated"] == []
 
 
 def test_match_apply_persists_season_disc_and_tolerance(signing_key: bytes) -> None:
-    """The operator's `/match` season and disc number become manual job
-    claims, and the tolerance is kept in the pinned source's stored inputs,
-    so a later background run with default options reuses all three: it
-    matches season 3 disc 2 without scanning, at the same tolerance, and its
-    inputs equal the stored ones."""
-    job = _job(season=None)
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
+    """The operator's `/match` season and disc number become manual job claims, and the tolerance is kept in the
+    pinned source's stored inputs, so a later placement run reuses all three: its context names season 3, disc 2,
+    the pinned provider and the stored tolerance."""
+    job = _mjob(season=None)
+    tracks = _disc_tracks(job)
     db = _db(job, tracks=tracks)
     provider = FakeProvider(seasons={1: _season(1, [6010] * 10), 3: _season(3, DISTINCT)})
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
 
     with TestClient(app) as client:
         r = client.post(
@@ -514,32 +779,29 @@ def test_match_apply_persists_season_disc_and_tolerance(signing_key: bytes) -> N
         )
 
     assert r.status_code == 200
+    assert "seasons" not in provider.calls  # the season was given: nothing scanned
     manual = claims_of(job).sources["manual"].job
     assert (manual.season, manual.disc_number) == (3, 2)
     assert (job.season, job.disc_number) == (3, 2)
     assert job.identity_provenance is not None
     assert job.identity_provenance["season"] == "manual"
-    stored_inputs = claims_of(job).sources["episodes_tmdb"].inputs
-    assert stored_inputs["tolerance"] == 400
+    stored_inputs = claims_of(job).sources[TMDB_SOURCE].inputs
+    assert (stored_inputs["season"], stored_inputs["disc_number"], stored_inputs["tolerance"]) == (3, 2, 400)
 
-    provider.calls.clear()
-    [outcome], _ = asyncio.run(
-        episode_stage.run_episode_stage(db, job, [provider], CFG, episode_stage.StageOptions())  # type: ignore[arg-type]
-    )
-    assert "seasons" not in provider.calls
-    assert outcome.claims.inputs == stored_inputs
-    assert (outcome.claims.inputs["season"], outcome.claims.inputs["disc_number"]) == (3, 2)
+    facts = job_facts(job, CFG, now=datetime.now(UTC))
+    assert facts is not None
+    ctx = asyncio.run(build_context(db, job, tracks, CFG, facts=facts, providers={}))  # type: ignore[arg-type]
+    assert (ctx.season, ctx.disc_number, ctx.pinned, ctx.tolerance_override) == (3, 2, "tmdb", 400)
 
 
 def test_match_apply_season_equal_to_a_scan_picked_season_is_still_manual(signing_key: bytes) -> None:
-    """A season the operator restates over one an episode source picked by
-    scanning is still recorded: otherwise the next background run would
-    scan again (a stage-set season counts as unknown)."""
-    job = _job(season=1)
-    job.identity_provenance = {"season": "episodes_tmdb"}
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    """A season the operator restates over one the episode matcher picked by scanning is still recorded: otherwise
+    the next placement run would scan again (a season set by a scan counts as unknown)."""
+    job = _mjob(season=1)
+    job.identity_provenance = {"season": TMDB_SOURCE}
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{JOB_ID}/identity/match",
@@ -553,58 +815,57 @@ def test_match_apply_season_equal_to_a_scan_picked_season_is_still_manual(signin
 
 
 def test_match_apply_without_choices_records_no_manual_claims(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True, "source": "tmdb"}, headers=_auth(admin_token)
         )
     assert r.status_code == 200
     assert "manual" not in claims_of(job).sources
-    assert claims_of(job).sources["episodes_tmdb"].inputs["tolerance"] == 300
+    assert claims_of(job).sources[TMDB_SOURCE].inputs["tolerance"] == 300
 
 
 def test_match_unknown_job_404(signing_key: bytes) -> None:
     db = _db()
-    runner = _FakeStageRunner([FakeProvider()])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([FakeProvider()])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
     assert r.status_code == 404
 
 
 def test_match_works_on_a_non_tv_job(signing_key: bytes) -> None:
-    """The manual match works on any job, TV or not; only the
-    background stage is gated on a TV candidate."""
-    job = _job(media_type=MediaType.MOVIE)
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    """The manual match works on any job, TV or not; only background placement is gated on a TV disc."""
+    job = _mjob(media_type=MediaType.MOVIE)
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
     assert r.status_code == 200
-    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == "episodes_tmdb")
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
     assert outcome["status"] == "ok"
 
 
 @pytest.mark.parametrize("body", [{"season": -1}, {"disc_number": 0}, {"disc_number": -2}])
 def test_match_out_of_range_season_or_disc_422(signing_key: bytes, body: dict[str, int]) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, **body}, headers=_auth(admin_token))
     assert r.status_code == 422
 
 
 def test_match_season_zero_and_disc_one_are_valid(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={0: _season(0, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={0: _season(0, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{JOB_ID}/identity/match",
@@ -612,25 +873,57 @@ def test_match_season_zero_and_disc_one_are_valid(signing_key: bytes) -> None:
             headers=_auth(admin_token),
         )
     assert r.status_code == 200
+    outcome = next(o for o in r.json()["outcomes"] if o["source_id"] == TMDB_SOURCE)
+    assert {m["season"] for m in outcome["matches"]} == {0}
 
 
-def test_match_no_stage_runner_503(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+def test_match_no_placement_runner_503(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(admin_token))
     assert r.status_code == 503
 
 
 def test_match_reader_cannot_post_403(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, _, guest_token = _make_app(signing_key, db, stage_runner=runner)
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, _, guest_token = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.post(f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False}, headers=_auth(guest_token))
     assert r.status_code == 403
+
+
+def test_match_scan_seasons_scans_despite_a_job_season(signing_key: bytes) -> None:
+    """`scan_seasons: true` reaches the matcher: the provider's season list is asked for even though the job
+    already has a season."""
+    job = _mjob(season=1)
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT), 2: _season(2, DISTINCT)})
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"source": "tmdb", "scan_seasons": True},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 200
+    assert "seasons" in provider.calls
+
+
+def test_match_season_and_scan_seasons_together_422(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job)
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([FakeProvider()]))
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"season": 2, "scan_seasons": True},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 422
 
 
 # --- DELETE /identity/pin -------------------------------------------------------
@@ -641,13 +934,13 @@ def test_clear_pin_removes_existing_pin(signing_key: bytes) -> None:
         meta={
             "identity": {"external_ids": {"imdb": "tt1"}},
             "identity_claims": {
-                "sources": {"episodes_tmdb": {"status": "ok", "suggestion": False}},
-                "pin": {"episode": "episodes_tmdb"},
+                "sources": {TMDB_SOURCE: {"status": "ok", "suggestion": False}},
+                "pin": {"episode": TMDB_SOURCE},
             },
         }
     )
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
 
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/pin", headers=_auth(admin_token))
@@ -655,34 +948,31 @@ def test_clear_pin_removes_existing_pin(signing_key: bytes) -> None:
     assert r.status_code == 200
     assert claims_of(job).pin == {}
     assert r.json()["pin"] == {}
-    assert db.locked == ["jobs"]  # the job row is locked before resolving
+    assert db.locked == ["jobs"]  # the job row is locked before settling
 
 
-def test_clear_pin_emits_identity_updated_and_track_updated(signing_key: bytes) -> None:
-    """`job.identity_updated` is required whenever the resolver
-    changes anything, not only when `/identity/match` supplied fresh
-    outcomes. Here the stored "ok" claims were never yet applied to the
-    tracks -- clearing the pin still runs `resolve_job`, which applies them
-    for the first time, so both events must fire."""
+def test_clear_pin_settles_and_announces_what_changed(signing_key: bytes) -> None:
+    """Clearing the pin settles the job: stored claims never yet applied to the tracks land now, and both events
+    fire."""
     job = _job(
         meta={
             "identity": {"external_ids": {"imdb": "tt1"}},
             "identity_claims": {
                 "sources": {
-                    "episodes_tmdb": {
+                    TMDB_SOURCE: {
                         "status": "ok",
                         "suggestion": False,
                         "tracks": {"0": {"role": "episode", "season": 1, "episode": 3, "episode_name": "Ep3"}},
                     }
                 },
-                "pin": {"episode": "episodes_tmdb"},
+                "pin": {"episode": TMDB_SOURCE},
             },
         }
     )
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
+    tracks = _disc_tracks(job)
     db = _db(job, tracks=tracks)
     hub = _Hub()
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=None)
 
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/pin", headers=_auth(admin_token))
@@ -690,7 +980,6 @@ def test_clear_pin_emits_identity_updated_and_track_updated(signing_key: bytes) 
     assert r.status_code == 200
     identity_events = [e for e in hub.events if e["event_type"] == "job.identity_updated"]
     assert len(identity_events) == 1
-    assert identity_events[0]["payload"] == {"job_id": JOB_ID, "sources": {}}
     track_events = [e for e in hub.events if e["event_type"] == "track.updated"]
     assert any(e["payload"]["track_id"] == tracks[0].id for e in track_events)
     track_0 = next(t for t in db.rows["tracks"] if t.source_ref == "0")
@@ -699,26 +988,30 @@ def test_clear_pin_emits_identity_updated_and_track_updated(signing_key: bytes) 
 
 def test_clear_pin_when_nothing_pinned_is_a_noop(signing_key: bytes) -> None:
     job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    db = _db(job, tracks=_disc_tracks(job))
+    hub = _Hub()
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=None)
 
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/pin", headers=_auth(admin_token))
 
     assert r.status_code == 200
     assert claims_of(job).pin == {}
+    assert hub.events == []
+
+
+# --- DELETE /identity/match -----------------------------------------------------
 
 
 def test_clear_match_takes_the_placements_off_and_keeps_a_hand_set_track(signing_key: bytes) -> None:
-    """Clear episodes: the stored episode results and the pin go, the
-    resolver unplaces every track they placed, a hand-set track keeps its
-    manual claim, the job is no longer unsure, and the events fire."""
+    """Clear episodes: the stored episode results and the pin go, the settle unplaces every track they placed, a
+    hand-set track keeps its manual claim, the job is no longer unsure, and the events fire."""
     job = _job(
         meta={
             "identity": {"external_ids": {"imdb": "tt1"}},
             "identity_claims": {
                 "sources": {
-                    "episodes_tmdb": {
+                    TMDB_SOURCE: {
                         "status": "ok",
                         "suggestion": True,
                         "inputs": {"show_id": "5084"},
@@ -729,24 +1022,24 @@ def test_clear_match_takes_the_placements_off_and_keeps_a_hand_set_track(signing
                     },
                     "manual": {"status": "ok", "tracks": {"1": {"role": "episode", "season": 1, "episode": 9}}},
                 },
-                "pin": {"episode": "episodes_tmdb"},
+                "pin": {"episode": TMDB_SOURCE},
                 "unsure": True,
             },
         }
     )
-    tracks = [_track(job.id, i, s) for i, s in enumerate(DISC)]
-    # Track 0 carries the guess an earlier resolve put on it.
+    tracks = _disc_tracks(job)
+    # Track 0 carries the guess an earlier settle put on it.
     tracks[0].role, tracks[0].season, tracks[0].episode_number, tracks[0].episode_name = "episode", 1, 3, "Ep3"
-    tracks[0].identity_provenance = {k: "episodes_tmdb" for k in ("role", "season", "episode_number", "episode_name")}
+    tracks[0].identity_provenance = {k: TMDB_SOURCE for k in ("role", "season", "episode_number", "episode_name")}
     db = _db(job, tracks=tracks)
     hub = _Hub()
-    app, admin_token, _ = _make_app(signing_key, db, hub=hub, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=None)
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token))
     assert r.status_code == 200
     assert db.locked == ["jobs"]
     claims = claims_of(job)
-    assert set(claims.sources) == {"manual"} and claims.pin == {} and claims.unsure is False
+    assert set(claims.sources) == {"hint:volume_label", "manual"} and claims.pin == {} and claims.unsure is False
     assert r.json()["pin"] == {}
     track_0 = next(t for t in db.rows["tracks"] if t.source_ref == "0")
     track_1 = next(t for t in db.rows["tracks"] if t.source_ref == "1")
@@ -757,22 +1050,57 @@ def test_clear_match_takes_the_placements_off_and_keeps_a_hand_set_track(signing
     assert any(e["payload"]["track_id"] == track_0.id for e in hub.events if e["event_type"] == "track.updated")
 
 
-def test_clear_match_when_nothing_matched_is_a_noop(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+def test_clear_match_keeps_the_disc_map_placements(signing_key: bytes) -> None:
+    """Clearing episodes forgets only the episode matcher's results: the disc map's (TheDiscDB) claims stay and
+    keep their tracks placed."""
+    job = _job(
+        meta={
+            "identity_claims": {
+                "sources": {
+                    "placement:disc_map": {
+                        "status": "ok",
+                        "tracks": {"0": {"role": "episode", "season": 1, "episode": 1, "episode_name": "Pilot"}},
+                    },
+                    TMDB_SOURCE: {
+                        "status": "ok",
+                        "tracks": {"1": {"role": "episode", "season": 1, "episode": 2}},
+                    },
+                },
+                "pin": {"episode": TMDB_SOURCE},
+            },
+        }
+    )
+    tracks = _disc_tracks(job)
+    db = _db(job, tracks=tracks)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token))
     assert r.status_code == 200
-    assert claims_of(job).sources == {}
+    claims = claims_of(job)
+    assert set(claims.sources) == {"hint:volume_label", "placement:disc_map"} and claims.pin == {}
+    track_0 = next(t for t in db.rows["tracks"] if t.source_ref == "0")
+    track_1 = next(t for t in db.rows["tracks"] if t.source_ref == "1")
+    assert (track_0.episode_number, track_0.episode_name) == (1, "Pilot")
+    assert track_0.identity_provenance["episode_number"] == "placement:disc_map"
+    assert track_1.episode_number is None
+
+
+def test_clear_match_when_nothing_matched_is_a_noop(signing_key: bytes) -> None:
+    job = _job()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        r = client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token))
+    assert r.status_code == 200
+    assert set(claims_of(job).sources) == {"hint:volume_label"}
     assert claims_of(job).episodes_cleared is True  # the startup sweep leaves it alone
 
 
 def test_clear_match_invalidates_an_in_flight_run_and_releases_it(signing_key: bytes) -> None:
     job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    runner = _FakeStageRunner([FakeProvider(seasons={1: _season(1, DISTINCT)})])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token))
     assert r.status_code == 200
@@ -782,19 +1110,19 @@ def test_clear_match_invalidates_an_in_flight_run_and_releases_it(signing_key: b
 
 def test_clear_match_unknown_job_404_and_reader_403(signing_key: bytes) -> None:
     db = _db()
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         assert client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(admin_token)).status_code == 404
     job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, _, guest_token = _make_app(signing_key, db, stage_runner=None)
+    db = _db(job, tracks=_disc_tracks(job))
+    app, _, guest_token = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         assert client.delete(f"/api/jobs/{JOB_ID}/identity/match", headers=_auth(guest_token)).status_code == 403
 
 
 def test_clear_pin_unknown_job_404(signing_key: bytes) -> None:
     db = _db()
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/pin", headers=_auth(admin_token))
     assert r.status_code == 404
@@ -802,8 +1130,8 @@ def test_clear_pin_unknown_job_404(signing_key: bytes) -> None:
 
 def test_clear_pin_reader_forbidden_403(signing_key: bytes) -> None:
     job = _job()
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    app, _, guest_token = _make_app(signing_key, db, stage_runner=None)
+    db = _db(job, tracks=_disc_tracks(job))
+    app, _, guest_token = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.delete(f"/api/jobs/{JOB_ID}/identity/pin", headers=_auth(guest_token))
     assert r.status_code == 403
@@ -816,8 +1144,8 @@ def test_episodes_browse_happy_path(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
 
     with TestClient(app) as client:
         r = client.get(
@@ -828,7 +1156,7 @@ def test_episodes_browse_happy_path(signing_key: bytes) -> None:
 
     assert r.status_code == 200
     body = r.json()
-    assert body["source_id"] == "episodes_tmdb"
+    assert body["source_id"] == "placement:episode_runtime:tmdb"
     assert body["show_id"] == "100"
     assert body["season"] == 1
     assert len(body["episodes"]) == len(DISTINCT)
@@ -837,8 +1165,8 @@ def test_episodes_browse_happy_path(signing_key: bytes) -> None:
 
 def test_episodes_browse_unknown_job_404(signing_key: bytes) -> None:
     db = _db()
-    runner = _FakeStageRunner([FakeProvider()])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([FakeProvider()])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -848,10 +1176,10 @@ def test_episodes_browse_unknown_job_404(signing_key: bytes) -> None:
     assert r.status_code == 404
 
 
-def test_episodes_browse_no_stage_runner_503(signing_key: bytes) -> None:
+def test_episodes_browse_no_placement_runner_503(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=None)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -867,8 +1195,8 @@ def test_episodes_browse_no_show_id_404(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(show_id=None)
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -884,8 +1212,8 @@ def test_episodes_browse_uses_cached_id_skips_resolve_show_id(signing_key: bytes
     job = _job(meta={"identity": {"external_ids": {"imdb": "tt1", "tmdb": "cached-100"}}})
     db = _db(job)
     provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -904,8 +1232,8 @@ def test_episodes_browse_resolve_show_id_miss_404(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(resolve_error=LookupMiss("no such show"))
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -921,8 +1249,8 @@ def test_episodes_browse_resolve_show_id_source_error_502(signing_key: bytes) ->
     job = _job()
     db = _db(job)
     provider = FakeProvider(resolve_error=LookupError("timeout"))
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -936,9 +1264,10 @@ def test_episodes_browse_resolve_show_id_source_error_502(signing_key: bytes) ->
 def test_episodes_browse_configured_reason_409(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
-    provider = FakeProvider(configured_reason="no TMDb key")
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    db.rows["config"] = [Config(id=1)]
+    provider = FakeProvider()
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -946,15 +1275,16 @@ def test_episodes_browse_configured_reason_409(signing_key: bytes) -> None:
             headers=_auth(admin_token),
         )
     assert r.status_code == 409
-    assert "no TMDb key" in r.json()["detail"]
+    assert r.json()["detail"] == "tmdb: no tmdb key configured"
+    assert provider.calls == []
 
 
 def test_episodes_browse_backing_off_503(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(backing_off=True)
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -969,8 +1299,8 @@ def test_episodes_browse_season_miss_404(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(seasons={})  # season 1 not present -> LookupMiss
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -984,8 +1314,8 @@ def test_episodes_browse_source_error_502(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=LookupError("timeout"))
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -1008,8 +1338,8 @@ def test_episodes_browse_unexpected_exception_502(
         provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, error=RuntimeError("boom"))
     else:
         provider = FakeProvider(resolve_error=RuntimeError("boom"))
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(
             f"/api/jobs/{JOB_ID}/identity/episodes",
@@ -1025,7 +1355,7 @@ def test_episodes_browse_never_offers_a_movie_tmdb_id_as_a_show_id(signing_key: 
     job = _job(meta={"identity": {"external_ids": {"imdb": "tt1", "tmdb": "1749913", "tmdb_kind": "movie"}}})
     db = _db(job)
     provider = FakeProvider(seasons={1: _season(1, DISTINCT)}, show_id="5084")
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=_FakeStageRunner([provider]))
+    app, admin_token, _ = _make_app(signing_key, db, placement=_FakePlacement([provider]))
 
     with TestClient(app) as client:
         r = client.get(
@@ -1045,26 +1375,26 @@ def test_seasons_browse_happy_path(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
     provider = FakeProvider(seasons={1: _season(1, DISTINCT), 2: _season(2, DISTINCT)})
-    runner = _FakeStageRunner([provider])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 200
-    assert r.json() == {"source_id": "episodes_tmdb", "show_id": "100", "seasons": [1, 2]}
+    assert r.json() == {"source_id": "placement:episode_runtime:tmdb", "show_id": "100", "seasons": [1, 2]}
 
 
 def test_seasons_browse_without_show_id_404(signing_key: bytes) -> None:
     job = _job()
     db = _db(job)
-    runner = _FakeStageRunner([FakeProvider(show_id=None)])
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=runner)
+    runner = _FakePlacement([FakeProvider(show_id=None)])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 404
 
 
-def test_seasons_browse_without_stage_runner_503(signing_key: bytes) -> None:
-    app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=None)
+def test_seasons_browse_without_placement_runner_503(signing_key: bytes) -> None:
+    app, admin_token, _ = _make_app(signing_key, _db(_job()), placement=None)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 503
@@ -1075,8 +1405,8 @@ def test_seasons_browse_source_error_502(signing_key: bytes) -> None:
         async def seasons(self, show_id: str) -> list[int]:
             raise LookupError("timeout")
 
-    runner = _FakeStageRunner([_Failing()])
-    app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=runner)
+    runner = _FakePlacement([_Failing()])
+    app, admin_token, _ = _make_app(signing_key, _db(_job()), placement=runner)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 502
@@ -1088,8 +1418,8 @@ def test_seasons_browse_show_miss_404(signing_key: bytes) -> None:
         async def seasons(self, show_id: str) -> list[int]:
             raise LookupMiss("no such show")
 
-    runner = _FakeStageRunner([_Gone()])
-    app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=runner)
+    runner = _FakePlacement([_Gone()])
+    app, admin_token, _ = _make_app(signing_key, _db(_job()), placement=runner)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 404
@@ -1101,40 +1431,10 @@ def test_seasons_browse_unexpected_exception_502(signing_key: bytes, caplog: pyt
         async def seasons(self, show_id: str) -> list[int]:
             raise RuntimeError("boom")
 
-    runner = _FakeStageRunner([_Boom()])
-    app, admin_token, _ = _make_app(signing_key, _db(_job()), stage_runner=runner)
+    runner = _FakePlacement([_Boom()])
+    app, admin_token, _ = _make_app(signing_key, _db(_job()), placement=runner)
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{JOB_ID}/identity/seasons", params={"source": "tmdb"}, headers=_auth(admin_token))
     assert r.status_code == 502
     assert r.json()["detail"] == "tmdb: unexpected error"
     assert "Traceback" in caplog.text
-
-
-def test_match_scan_seasons_scans_despite_a_job_season(signing_key: bytes) -> None:
-    """`scan_seasons: true` reaches the stage: the provider's season list is
-    asked for even though the job already has a season."""
-    job = _job(season=1)
-    db = _db(job, tracks=[_track(job.id, i, s) for i, s in enumerate(DISC)])
-    provider = FakeProvider(seasons={1: _season(1, DISTINCT), 2: _season(2, DISTINCT)})
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=_FakeStageRunner([provider]))
-    with TestClient(app) as client:
-        r = client.post(
-            f"/api/jobs/{JOB_ID}/identity/match",
-            json={"source": "tmdb", "scan_seasons": True},
-            headers=_auth(admin_token),
-        )
-    assert r.status_code == 200
-    assert "seasons" in provider.calls
-
-
-def test_match_season_and_scan_seasons_together_422(signing_key: bytes) -> None:
-    job = _job()
-    db = _db(job)
-    app, admin_token, _ = _make_app(signing_key, db, stage_runner=_FakeStageRunner([FakeProvider()]))
-    with TestClient(app) as client:
-        r = client.post(
-            f"/api/jobs/{JOB_ID}/identity/match",
-            json={"season": 2, "scan_seasons": True},
-            headers=_auth(admin_token),
-        )
-    assert r.status_code == 422

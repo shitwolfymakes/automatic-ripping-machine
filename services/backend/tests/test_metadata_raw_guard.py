@@ -1,4 +1,4 @@
-"""`MetadataResult.raw` is the provider's own answer: only the modules that read it
+"""`ProviderRecord.ref.raw` is the provider's own answer: only the modules that read it
 back out may touch it. Everyone else reads typed fields."""
 
 import ast
@@ -7,15 +7,15 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import arm_backend
-from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
 
 ARM_BACKEND = Path(arm_backend.__file__).parent
 
-ALLOWED = {  # files that may read MetadataResult.raw
-    "metadata/tmdb.py",
+ALLOWED = {  # files that may read ProviderRecord.ref.raw
+    "metadata/providers/tmdb/client.py",
     "metadata/identity_payload.py",
     "identity/apply.py",
-    "handbrake_schema_store.py",  # record.raw: a schema record, not a MetadataResult
+    "handbrake_schema_store.py",  # record.raw: a schema record, not a ProviderRecord
 }
 
 
@@ -52,7 +52,7 @@ def test_guard_finds_attribute_reads(tmp_path):
     assert [(p, n.lineno) for p, n in _attribute_nodes(tmp_path, "raw")] == [("mod.py", 1), ("mod.py", 3)]
 
 
-def test_no_metadata_result_payload_attribute_remains():
-    names = {f.name for f in dataclasses.fields(MetadataResult)}
-    assert "payload" not in names
-    assert "raw" in names
+def test_the_raw_payload_lives_on_the_provider_ref():
+    names = {f.name for f in dataclasses.fields(ProviderRecord)}
+    assert not {"payload", "raw"} & names
+    assert "raw" in {f.name for f in dataclasses.fields(ProviderRef)}

@@ -1,0 +1,90 @@
+{
+  "name": "doctor_who_2005_s1_d1",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "DOCTOR_WHO_2005_S1_D1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 2676,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2688,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2694,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 2736,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "doctor_who.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Doctor Who",
+      "year": 2005,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ],
+      [
+        "3",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "hold",
+    "work": null,
+    "season": 1,
+    "disc": 1,
+    "episode_order": null,
+    "shortlist": [
+      {
+        "title": "Doctor Who",
+        "year": 1963,
+        "kind": "tv"
+      },
+      {
+        "title": "Doctor Who",
+        "year": 2005,
+        "kind": "tv"
+      },
+      {
+        "title": "Doctor Who",
+        "year": 2023,
+        "kind": "tv"
+      }
+    ]
+  }
+}

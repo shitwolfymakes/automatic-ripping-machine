@@ -1,0 +1,84 @@
+{
+  "name": "the_wire_s2_d3",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "THE_WIRE_S2_D3",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 3486,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 3456,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 3504,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "the_wire.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "The Wire",
+      "year": 2002,
+      "kind": "tv"
+    },
+    "season": 2,
+    "disc": 3,
+    "episode_order": [
+      [
+        "0",
+        2,
+        7
+      ],
+      [
+        "1",
+        2,
+        8
+      ],
+      [
+        "2",
+        2,
+        9
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "The Wire",
+      "year": 2002,
+      "kind": "tv"
+    },
+    "season": 2,
+    "disc": 3,
+    "episode_order": [
+      [
+        "0",
+        2,
+        7
+      ],
+      [
+        "1",
+        2,
+        8
+      ],
+      [
+        "2",
+        2,
+        9
+      ]
+    ],
+    "shortlist": null
+  }
+}

@@ -6,10 +6,10 @@ vi.mock('$lib/api/jobs', () => ({
 }));
 
 import { MusicFlipCards } from '$lib/stores/music-flip-cards.svelte';
-import type { MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+import type { ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 
-function candidate(over: Partial<MetadataCandidate> = {}): MetadataCandidate {
-	return { provider_id: 'r1', title: 'Album', ...over } as MetadataCandidate;
+function candidate(over: Partial<ProviderRecordView> = {}): ProviderRecordView {
+	return { provider_id: 'r1', title: 'Album', ...over } as ProviderRecordView;
 }
 
 function detailOf(id: string): MetadataReleaseDetail {
@@ -61,7 +61,9 @@ describe('MusicFlipCards', () => {
 	it('toggle stores a fallback built from the candidate when the fetch rejects', async () => {
 		fetchMusicDetailMock.mockRejectedValue(new Error('boom'));
 		const f = new MusicFlipCards();
-		await f.toggle(candidate({ year: 1999, poster_url: 'http://p', track_count: 12 }));
+		await f.toggle(
+			candidate({ year: 1999, poster_url: 'http://p', extension: { kind: 'music', release: { track_count: 12 } } })
+		);
 		expect(f.get('r1')).toEqual({
 			release_id: 'r1',
 			title: 'Album',

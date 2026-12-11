@@ -1,0 +1,99 @@
+{
+  "name": "24_s1_d1",
+  "now": "2026-12-10T00:00:00+00:00",
+  "source_name": null,
+  "expected_confidence": "check",
+  "scan": {
+    "disc_type": "dvd",
+    "volume_label": "24_SEASON1_DISC1",
+    "titles": [
+      {
+        "index": 0,
+        "duration_seconds": 2568,
+        "chapter_count": 6
+      },
+      {
+        "index": 1,
+        "duration_seconds": 2586,
+        "chapter_count": 6
+      },
+      {
+        "index": 2,
+        "duration_seconds": 2556,
+        "chapter_count": 6
+      },
+      {
+        "index": 3,
+        "duration_seconds": 2574,
+        "chapter_count": 6
+      }
+    ]
+  },
+  "providers": "24.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "24",
+      "year": 2001,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ],
+      [
+        "3",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "24",
+      "year": 2001,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "0",
+        1,
+        1
+      ],
+      [
+        "1",
+        1,
+        2
+      ],
+      [
+        "2",
+        1,
+        3
+      ],
+      [
+        "3",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  }
+}

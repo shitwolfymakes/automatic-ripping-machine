@@ -5,28 +5,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import Protocol
 
+from arm_backend.metadata.providers.registry import label
 from arm_backend.track_labels import TrackLabel, track_label, track_position
-from arm_common import IdentifyAttemptOutcome, IdentifyAttemptStep, Job, JobStatus, Track
+from arm_common import Job, JobStatus, Track
 from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
 
-if TYPE_CHECKING:
-    from arm_common.schemas import IdentifyAttempt, IdentifyMatch
-    from arm_common.schemas.job_metadata import MatchCandidate
-
 logger = logging.getLogger("arm_backend.job_events")
 
-_PROVIDER_NAMES: dict[str, str] = {
-    "musicbrainz": "MusicBrainz",
-    "tmdb": "TMDB",
-    "omdb": "OMDb",
-    "tvmaze": "TVmaze",
-    "tvdb": "TVDB",
-    "arm_server": "ARM server",
-    "thediscdb": "TheDiscDB",
-}
 _METHOD_NAMES: dict[str, str] = {
     "disc_id": "disc ID",
     "fingerprint": "fingerprint",
@@ -36,10 +24,6 @@ _METHOD_NAMES: dict[str, str] = {
 }
 
 
-def _provider_name(provider: str) -> str:
-    return _PROVIDER_NAMES.get(provider, provider)
-
-
 def identified_message(
     title: str | None, year: int | None, provider: str, method: str, artist: str | None = None
 ) -> str:
@@ -47,7 +31,7 @@ def identified_message(
     name = title or "untitled"
     named = f"{artist} - {name}" if artist else name
     shown = f"{named} ({year})" if year else named
-    return f"identified: {shown}, {_provider_name(provider)} {_METHOD_NAMES.get(method, method)}"
+    return f"identified: {shown}, {label(provider)} {_METHOD_NAMES.get(method, method)}"
 
 
 # What happens next to a disc that missed identification, as the not-identified line states it.
@@ -59,7 +43,7 @@ MISS_RIPS_AFTER_COUNTDOWN = "ripping when the review countdown ends"
 
 def not_identified_message(provider: str | None, reason: str, outcome: str = MISS_WAITS_FOR_IDENTIFICATION) -> str:
     """`not identified: <Provider>: <reason>; <what happens next>`, the outcome being one of the `MISS_*` phrases."""
-    cause = f"{_provider_name(provider)}: {reason}" if provider else reason
+    cause = f"{label(provider)}: {reason}" if provider else reason
     return f"not identified: {cause}; {outcome}"
 
 
@@ -82,45 +66,38 @@ def episodes_matched_message(
     return f"matched {matched} {noun} to {target}{_season_label(season, episodes)} ({unmatched} unmatched)"
 
 
-_KEYED_STEPS = frozenset({IdentifyAttemptStep.TITLE, IdentifyAttemptStep.FINGERPRINT, IdentifyAttemptStep.IMDB})
+class ScoredTitle(Protocol):
+    """A scored candidate as a log line names it."""
+
+    @property
+    def title(self) -> str: ...
+    @property
+    def year(self) -> int | None: ...
+    @property
+    def score(self) -> float: ...
+    @property
+    def provider(self) -> str | None: ...
 
 
-def miss_cause(attempt: IdentifyAttempt | None) -> tuple[str | None, str]:
-    """The provider and reason of the lookup attempt a miss ended on; no attempt means no source answered."""
-    if attempt is None:
-        return None, "no source answered"
-    detail = attempt.get("detail") or attempt["outcome"]
-    if attempt["outcome"] == IdentifyAttemptOutcome.MISS and attempt["step"] in _KEYED_STEPS:
-        detail = f"no match for {detail}"
-    return attempt["source"], detail
-
-
-def _searched_title(match: IdentifyMatch) -> str | None:
-    return match.queries[0].text if match.queries else None
-
-
-def _closest(top: MatchCandidate) -> str:
+def _closest(top: ScoredTitle) -> str:
     year = f" ({top.year})" if top.year is not None else ""
     return f"{top.title}{year}, score {top.score:.0f}"
 
 
-def weighted_miss_cause(match: IdentifyMatch) -> tuple[str | None, str]:
-    """The provider and reason of a miss the weighted title search decided: no candidate scored high enough. The
-    reason names the searched title and the closest candidate, as the review card does."""
-    top = match.candidates[0] if match.candidates else None
-    searched = _searched_title(match)
+def searched_miss_cause(searched: str | None, top: ScoredTitle | None) -> tuple[str | None, str]:
+    """The provider and reason of a miss a title search decided: no candidate scored high enough. The reason names
+    the searched title and the closest candidate, as the review card does."""
     reason = f'no close match for "{searched}"' if searched else "no close match"
     if top is not None:
         reason = f"{reason}; closest: {_closest(top)}"
     return (top.provider if top is not None else None), reason
 
 
-def shortlisted_message(match: IdentifyMatch, outcome: str) -> str:
+def _shortlisted_text(count: int, searched: str | None, top: ScoredTitle | None, outcome: str) -> str:
     """`shortlisted: 2 close candidates for "Total Recall"; best: Total Recall (1990), score 72; <what happens next>`."""
-    searched = _searched_title(match)
     target = f' for "{searched}"' if searched else ""
-    best = f"; best: {_closest(match.candidates[0])}" if match.candidates else ""
-    return f"shortlisted: {match.shortlist} close candidates{target}{best}; {outcome}"
+    best = f"; best: {_closest(top)}" if top is not None else ""
+    return f"shortlisted: {count} close candidates{target}{best}; {outcome}"
 
 
 def held_hit_reason(kind: str, title: str, ambiguous_toc: bool) -> str:
@@ -204,17 +181,16 @@ def log_not_identified(
         )
 
 
-def log_shortlisted(job: Job, match: IdentifyMatch, outcome: str) -> None:
-    """Several close titles fit the weighted search: the operator picks one."""
-    top = match.candidates[0] if match.candidates else None
+def log_close_candidates(job: Job, count: int, searched: str | None, top: ScoredTitle | None, outcome: str) -> None:
+    """`count` close titles fit the search for `searched`, `top` the best of them: the operator picks one."""
     with with_log_context(job_id=job.id):
         log_event(
             logger,
             "identify.shortlisted",
-            shortlisted_message(match, outcome),
+            _shortlisted_text(count, searched, top, outcome),
             provider=top.provider if top is not None else None,
-            searched=_searched_title(match),
-            shortlist=match.shortlist,
+            searched=searched,
+            shortlist=count,
         )
 
 

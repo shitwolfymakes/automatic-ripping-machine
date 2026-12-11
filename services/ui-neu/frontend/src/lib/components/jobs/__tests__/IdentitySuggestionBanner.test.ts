@@ -2,19 +2,17 @@
 // each text `{...}` below compiles to `(...) ?? ''`, and none can be nullish.
 // In the line naming the other releases (inside `tocCandidateCount > 1`): the
 // release count and the name of the button that picks another (a ternary of
-// two strings). In each shortlist row: the row's title, a string.
+// two strings). In each shortlist row: the row's title and its note (inside
+// `row.note`), strings. The held candidate's provider label (inside
+// `held.provider`), a string.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import IdentitySuggestionBanner from '../IdentitySuggestionBanner.svelte';
 import { createJob } from '../../../__fixtures__/job';
 import { ApiError, NETWORK_ERROR_MESSAGE } from '$lib/api/client';
-import type { JobView, TocCandidate } from '$lib/types/api.gen';
+import type { IdentifyReport, JobView, ReportCandidate } from '$lib/types/api.gen';
 import { posterSrc } from '$lib/match/poster';
-import {
-	BLADE_RUNNER_ACCEPTED,
-	TOTAL_RECALL_SHORTLIST,
-	TOTAL_RECALL_SUGGESTION
-} from '$lib/__fixtures__/identify-match';
+import { TOTAL_RECALL_SHORTLIST, candidate, feature, report } from '$lib/__fixtures__/identify-report';
 
 vi.mock('$lib/api/jobs', () => ({
 	acceptIdentitySuggestion: vi.fn(() => Promise.resolve({ job: {}, fan_out: [] }))
@@ -23,29 +21,26 @@ vi.mock('$lib/api/jobs', () => ({
 import { acceptIdentitySuggestion } from '$lib/api/jobs';
 const mockAccept = vi.mocked(acceptIdentitySuggestion);
 
-const SUGGESTION = {
-	provider: 'tmdb',
+const HELD = candidate({
 	title: 'Iron Man',
-	year: 2008 as number | null,
-	kind: 'movie',
-	poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg' as string | null,
-	external_ids: {},
-	overview: null,
-	payload: {},
-	toc_candidates: [] as TocCandidate[],
-	suggested_at: '2026-10-15T10:00:00Z'
-};
+	year: 2008,
+	poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg',
+	score: 88,
+	features: [feature('title_fit', 1, 'all words')]
+});
 
-function heldJob(suggestion: Partial<typeof SUGGESTION> | null = {}): JobView {
+/** A job whose identify report holds `held` (merged over Iron Man); null holds nothing. */
+function heldJob(held: Partial<ReportCandidate> | null = {}, over: Partial<IdentifyReport> = {}): JobView {
+	const top = { ...HELD, ...held };
+	const identify_report = held
+		? report({ decision: 'accept', candidates: [top], held: top, hold_reasons: ['auto_apply_off'], ...over })
+		: report({ decision: 'accept', candidates: [HELD] });
 	return createJob({
 		id: 'job_held',
 		status: 'awaiting_review',
 		title: 'MY_DISC',
 		wait_start_time: null,
-		metadata_json: {
-			...(suggestion ? { identity_suggestion: { ...SUGGESTION, ...suggestion } } : {}),
-			flags: { unidentified: true }
-		} as never
+		metadata_json: { identify_report, flags: { unidentified: true } }
 	});
 }
 
@@ -64,7 +59,9 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('says when several releases fit the disc track layout', () => {
 		const toc_candidates = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
-		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', toc_candidates }));
+		renderBanner(
+			heldJob({ kind: 'music', provider: 'musicbrainz' }, { toc_candidates, hold_reasons: ['ambiguous_toc'] })
+		);
 		expect(
 			screen.getByText("One of 3 releases that fit this disc's track layout. Use Search instead to pick another.")
 		).toBeInTheDocument();
@@ -72,27 +69,22 @@ describe('IdentitySuggestionBanner', () => {
 
 	it('points at Match CD for several fits when the banner has no search of its own', () => {
 		const toc_candidates = [{ id: 'a' }, { id: 'b' }];
-		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz', toc_candidates }), true, false);
+		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz' }, { toc_candidates }), true, false);
 		expect(
 			screen.getByText("One of 2 releases that fit this disc's track layout. Use Match CD to pick another.")
 		).toBeInTheDocument();
 	});
 
 	it('says nothing about the track layout for a single fit', () => {
-		renderBanner(heldJob({ toc_candidates: [{ id: 'a' }] }));
+		renderBanner(heldJob({}, { toc_candidates: [{ id: 'a' }] }));
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 		cleanup();
 		renderBanner(heldJob());
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 	});
 
-	it('ignores toc_candidates left in payload by an old suggestion', () => {
-		renderBanner(heldJob({ payload: { toc_candidates: [{ id: 'a' }, { id: 'b' }] } }));
-		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
-	});
-
-	it('shows the match with no track-layout line when the suggestion has no candidate list', () => {
-		renderBanner(heldJob({ toc_candidates: undefined }));
+	it('shows the match with no track-layout line when the report has no candidate list', () => {
+		renderBanner(heldJob({}, { toc_candidates: undefined }));
 		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
 		expect(screen.queryByText(/track layout/)).not.toBeInTheDocument();
 	});
@@ -114,6 +106,12 @@ describe('IdentitySuggestionBanner', () => {
 		expect(screen.getByText('Iron Man')).toBeInTheDocument();
 		expect(screen.getByText('from elsewhere')).toBeInTheDocument();
 		expect(screen.queryByRole('img')).toBeNull();
+	});
+
+	it('names no source when the held candidate has no provider', () => {
+		renderBanner(heldJob({ provider: null }));
+		expect(screen.getByText('Iron Man (2008)')).toBeInTheDocument();
+		expect(screen.queryByText(/^from /)).toBeNull();
 	});
 
 	it('Use this title accepts the suggestion, then calls onaccepted', async () => {
@@ -174,7 +172,15 @@ describe('IdentitySuggestionBanner', () => {
 		expect(screen.queryByRole('button', { name: 'Search instead' })).toBeNull();
 	});
 
-	it('renders nothing without a suggestion', () => {
+	it('hides once an accept released the hold, though the rows and the pick stay', () => {
+		const job = heldJob();
+		job.metadata_json!.identify_report = { ...TOTAL_RECALL_SHORTLIST, held: null, hold_reasons: [], picked: 1 };
+		renderBanner(job);
+		expect(screen.queryByTestId('identity-suggestion')).toBeNull();
+		expect(screen.queryByTestId('identity-shortlist')).toBeNull();
+	});
+
+	it('renders nothing when the report holds nothing', () => {
 		renderBanner(heldJob(null));
 		expect(screen.queryByTestId('identity-suggestion')).toBeNull();
 	});
@@ -186,11 +192,7 @@ describe('IdentitySuggestionBanner', () => {
 				status: 'awaiting_review',
 				title: 'TOTAL_RECALL',
 				wait_start_time: null,
-				metadata_json: {
-					identity_suggestion: TOTAL_RECALL_SUGGESTION,
-					identify_match: TOTAL_RECALL_SHORTLIST,
-					flags: { unidentified: true }
-				} as never
+				metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST, flags: { unidentified: true } }
 			});
 
 		it('lists each row with its kind, runtime and score, and the disc runtime', () => {
@@ -201,6 +203,7 @@ describe('IdentitySuggestionBanner', () => {
 			expect(rows).toHaveLength(2);
 			expect(rows[0]).toHaveTextContent('Total Recall (1990)');
 			expect(rows[0]).toHaveTextContent('113 min');
+			expect(rows[0]).toHaveTextContent('71');
 			expect(rows[1]).toHaveTextContent('Total Recall (2012)');
 			expect(rows[1]).toHaveTextContent('runtime far off');
 			expect(screen.queryByRole('button', { name: 'Use this title' })).toBeNull();
@@ -235,17 +238,23 @@ describe('IdentitySuggestionBanner', () => {
 
 		it('says nothing about the disc runtime when it has none', () => {
 			const job = shortlistJob();
-			(job.metadata_json as any).identify_match = null;
+			job.metadata_json!.identify_report = { ...TOTAL_RECALL_SHORTLIST, disc_runtime_minutes: null };
 			renderBanner(job);
+			expect(screen.getByText('Pick the right one.')).toBeInTheDocument();
 			expect(screen.queryByText(/the disc runs/)).toBeNull();
-			expect(screen.getAllByTestId('shortlist-row')).toHaveLength(2);
+		});
+
+		it('a close hold with no rows to pick shows the held match instead', () => {
+			const job = shortlistJob();
+			job.metadata_json!.identify_report = { ...TOTAL_RECALL_SHORTLIST, shortlist: 0 };
+			renderBanner(job);
+			expect(screen.queryByTestId('identity-shortlist')).toBeNull();
+			expect(screen.getByTestId('identity-suggestion')).toHaveTextContent('Total Recall (1990)');
 		});
 	});
 
 	it('shows Why this match under a held single match', () => {
-		const job = heldJob();
-		(job.metadata_json as any).identify_match = BLADE_RUNNER_ACCEPTED;
-		renderBanner(job);
+		renderBanner(heldJob());
 		expect(screen.getByText('Why this match')).toBeInTheDocument();
 	});
 });

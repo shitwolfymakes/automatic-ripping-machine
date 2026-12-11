@@ -1,6 +1,6 @@
 """Why a kept Blu-ray title won its group, derived from the rows and the job's claims."""
 
-from arm_backend.identity.proposals import MANUAL
+from arm_backend.identify.resolve.precedence import MANUAL
 from arm_backend.job_views import kept_reason, kept_reasons, decoy_groups
 from arm_common import Track, TrackKind
 from arm_common.enums import KeptBy, TitleClass

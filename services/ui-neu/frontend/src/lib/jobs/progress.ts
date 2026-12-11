@@ -1,10 +1,10 @@
 // What a screen shows for a job's progress, from the job snapshot plus its
 // live record. Every progress surface renders from jobProgress.
-import type { IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import type { JobView } from '$lib/types/api.gen';
 import type { JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 import { effectiveJobStatus } from '$lib/jobs/status';
-import { identitySuggestionOf, isIdentifyMiss, previouslyRippedJobId } from '$lib/jobs/review';
+import { heldReportOf, isIdentifyMiss, type HeldReport, isShortlist, previouslyRippedJobId } from '$lib/jobs/review';
 import { formatDuration } from '$lib/utils/format';
 
 export type RailStage = 'identifying' | 'waiting' | 'ripping' | 'transcoding' | 'complete';
@@ -166,7 +166,7 @@ type ReviewCase = 'suggestion' | 'previous' | 'unsure' | 'paused' | 'countdown';
 
 /** Which of the five awaiting_review cases the job is in, checked in the backend's hold order. */
 function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
-	if (identitySuggestionOf(job)) return 'suggestion';
+	if (heldReportOf(job)) return 'suggestion';
 	if (previouslyRippedJobId(job)) return 'previous';
 	if (job.episodes_unsure) return 'unsure';
 	if (job.manual_pause || ctx.rippingPaused || job.wait_start_time == null) return 'paused';
@@ -201,11 +201,10 @@ const heldAt = (readout: Readout): Position => ({
 	readout
 });
 
-function suggestionReadout(suggestion: IdentitySuggestion): Readout {
-	const n = suggestion.alternatives?.length ?? 0;
-	return suggestion.reason === 'close' && n > 0
-		? say('Pick the match', `${n} close titles`)
-		: say('Confirm the match', suggestion.title);
+function suggestionReadout(report: HeldReport): Readout {
+	return isShortlist(report)
+		? say('Pick the match', `${report.shortlist} close titles`)
+		: say('Confirm the match', report.held.title);
 }
 
 function awaitingReview(job: ProgressJob, ctx: ProgressContext): Position {
@@ -214,7 +213,7 @@ function awaitingReview(job: ProgressJob, ctx: ProgressContext): Position {
 			return {
 				states: row('attention', 'pending', 'pending', 'pending', 'pending'),
 				pct: null,
-				readout: suggestionReadout(identitySuggestionOf(job) as IdentitySuggestion)
+				readout: suggestionReadout(heldReportOf(job) as HeldReport)
 			};
 		case 'previous':
 			return heldAt(say('Ripped before', 'rip again or discard'));

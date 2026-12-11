@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import type { JobView, MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+import type { JobView, ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 import type { TitleApplyValues } from '$lib/jobs/resolve';
 import { titleMatchBody } from '$lib/jobs/resolve';
 
@@ -21,14 +21,14 @@ const job = (over: { id?: string; can_resolve?: boolean; poster?: string | null 
 		actions: { can_resolve: over.can_resolve ?? true }
 	}) as unknown as JobView;
 
-const movie = (over: Partial<MetadataCandidate> = {}) =>
+const movie = (over: Partial<ProviderRecordView> = {}) =>
 	({
 		title: 'Dune',
 		kind: 'movie',
 		provider: 'tmdb',
 		external_ids: { tmdb: '1' },
 		...over
-	}) as unknown as MetadataCandidate;
+	}) as unknown as ProviderRecordView;
 
 const values = (over: Partial<TitleApplyValues> = {}): TitleApplyValues => ({
 	title: 'Dune',

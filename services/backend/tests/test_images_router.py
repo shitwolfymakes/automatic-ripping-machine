@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend import image_cache
+from arm_backend.metadata.providers.musicbrainz import cover_art
 from arm_backend.routers import images as images_router
 
 # Bodies that open with each format's signature, as the proxy reads the type from the bytes.
@@ -554,13 +555,29 @@ def test_release_404_and_group_404_returns_404(client, monkeypatch):
 def test_release_404_skips_group_fallback_on_non_allowlisted_host(client, monkeypatch):
     """A group URL template on a non-allowlisted host is never fetched; the proxy answers 404."""
     monkeypatch.setattr(
-        images_router, "COVERART_GROUP_FRONT_URL_TEMPLATE", "https://evil.example.com/release-group/{mbid}/front-250"
+        cover_art, "COVERART_GROUP_FRONT_URL_TEMPLATE", "https://evil.example.com/release-group/{mbid}/front-250"
     )
     requested = _patch_fetch_recording(monkeypatch, {"/release/rel-1/": "404"})
     r = client.get("/api/images/proxy", params={"url": f"{_RELEASE_URL}?fallback_group=grp-1"})
     assert r.status_code == 404
     assert r.json() == {"detail": "Image unavailable"}
     assert r.headers["cache-control"] == "public, max-age=3600"
+    assert requested == [_RELEASE_URL]
+
+
+def test_a_url_no_provider_falls_back_for_gets_no_fallback(client, monkeypatch):
+    url = "https://image.tmdb.org/t/p/w500/x.jpg"
+    requested = _patch_fetch_recording(monkeypatch, {"/t/p/": "404"})
+    r = client.get("/api/images/proxy", params={"url": f"{url}?fallback_group=grp-1"})
+    assert r.status_code == 404
+    assert requested == [url]
+
+
+def test_release_404_has_no_fallback_when_no_provider_offers_one(client, monkeypatch):
+    monkeypatch.setattr(images_router, "specs", lambda: ())
+    requested = _patch_fetch_recording(monkeypatch, {"/release/rel-1/": "404"})
+    r = client.get("/api/images/proxy", params={"url": f"{_RELEASE_URL}?fallback_group=grp-1"})
+    assert r.status_code == 404
     assert requested == [_RELEASE_URL]
 
 

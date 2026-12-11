@@ -8,12 +8,15 @@ const kolchak = {
 	kind: 'tv',
 	provider: 'tmdb',
 	poster_url: 'https://image.tmdb.org/k.jpg',
-	facts: {
-		end_year: 1975,
-		rating: 7.9,
-		cast: ['Darren McGavin', 'Simon Oakland', 'Jack Grinnage'],
-		genres: [],
-		creators: []
+	extension: {
+		kind: 'video',
+		facts: {
+			end_year: 1975,
+			rating: 7.9,
+			cast: ['Darren McGavin', 'Simon Oakland', 'Jack Grinnage'],
+			genres: [],
+			creators: []
+		}
 	}
 };
 
@@ -30,7 +33,11 @@ describe('MatchResultRow', () => {
 
 	it('omits cast and rating when absent', () => {
 		renderComponent(MatchResultRow, {
-			props: { candidate: { title: 'X', year: 1972, kind: 'movie', facts: null }, selected: false, onselect: vi.fn() }
+			props: {
+				candidate: { title: 'X', year: 1972, kind: 'movie', extension: null },
+				selected: false,
+				onselect: vi.fn()
+			}
 		});
 		expect(screen.getByText('1972 | Movie')).toBeInTheDocument();
 		expect(screen.queryByText(/^\d+\.\d$/)).toBeNull();

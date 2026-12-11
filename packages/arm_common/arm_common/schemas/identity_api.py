@@ -8,14 +8,13 @@ schemas.identity`).
 """
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arm_common.enums import TrackRole
+from arm_common.schemas.identify import IdentifyReport, ReportPlacement
 from arm_common.schemas.identity import ClaimStatus, TrackClaim
-
-EpisodeSourceSetting = Literal["tmdb", "tvmaze", "tvdb"]
 
 
 class SourceSummary(BaseModel):
@@ -28,6 +27,9 @@ class SourceSummary(BaseModel):
     inputs: dict[str, Any] = Field(default_factory=dict)
     alternatives: list[dict[str, Any]] = Field(default_factory=list)
     extra: dict[str, Any] = Field(default_factory=dict)
+    # Why the provider behind an episode source cannot be asked under the current settings (switched off, no
+    # key); None when it can, and for every other source.
+    unusable_reason: str | None = None
 
 
 class TrackIdentityView(BaseModel):
@@ -50,12 +52,41 @@ class TrackIdentityView(BaseModel):
     proposals: dict[str, TrackClaim] = Field(default_factory=dict)
 
 
-class IdentityView(BaseModel):
-    """`GET /api/jobs/{id}/identity` response."""
+class FieldProvenance(BaseModel):
+    """One job identity field's current value and the source id that set it (None when nothing did)."""
 
+    value: Any = None
+    source: str | None = None
+
+
+class PlacementConflictView(BaseModel):
+    """A track the disc-scan and after-rip placements place differently; the disc-scan answer stays on it."""
+
+    track_ref: str
+    scan_source: str
+    post_rip_source: str
+
+
+class IdentityView(BaseModel):
+    """`GET /api/jobs/{id}/identity` response: the job's identity fields with their provenance, the identify
+    report and its placement summaries, every source's claims, each track's identity and the placement
+    conflicts the resolver found."""
+
+    fields: dict[str, FieldProvenance] = Field(default_factory=dict)
+    report: IdentifyReport | None = None
+    placements: list[ReportPlacement] = Field(default_factory=list)
     sources: dict[str, SourceSummary] = Field(default_factory=dict)
     pin: dict[str, str] = Field(default_factory=dict)
     tracks: list[TrackIdentityView] = Field(default_factory=list)
+    conflicts: list[PlacementConflictView] = Field(default_factory=list)
+
+
+class ReidentifyRequest(BaseModel):
+    """`POST /api/jobs/{id}/identity/reidentify` body: `discard_manual` also drops the operator's own claims."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    discard_manual: bool = False
 
 
 class MatchRequest(BaseModel):
@@ -63,7 +94,8 @@ class MatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    source: EpisodeSourceSetting | None = None
+    # The provider id of an episode source; none asks every one.
+    source: str | None = None
     season: int | None = Field(default=None, ge=0)
     disc_number: int | None = Field(default=None, ge=1)
     tolerance: int | None = Field(default=None, ge=1, le=1800)

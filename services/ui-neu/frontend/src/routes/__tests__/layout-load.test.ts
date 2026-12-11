@@ -13,8 +13,10 @@ vi.mock('$lib/api/client', () => ({
 }));
 
 const hydrateConfigMock = vi.fn(() => Promise.resolve());
+const hydrateProvidersMock = vi.fn(() => Promise.resolve(true));
 vi.mock('$lib/stores/config', () => ({
-	hydrateConfig: () => hydrateConfigMock()
+	hydrateConfig: () => hydrateConfigMock(),
+	hydrateMetadataProviders: () => hydrateProvidersMock()
 }));
 
 function loadArgs(pathname: string, fetchImpl: typeof fetch = vi.fn()) {
@@ -30,6 +32,8 @@ describe('+layout.ts load guard', () => {
 		getTokenMock.mockReset();
 		getTokenMock.mockReturnValue(null);
 		hydrateConfigMock.mockClear();
+		hydrateProvidersMock.mockReset();
+		hydrateProvidersMock.mockResolvedValue(true);
 		localStorage.clear();
 		sessionStorage.clear();
 	});
@@ -38,12 +42,25 @@ describe('+layout.ts load guard', () => {
 		vi.restoreAllMocks();
 	});
 
-	it('no token + non-auth route: hydrates config and does not redirect', async () => {
+	it('no token + non-auth route: hydrates config and the provider list and does not redirect', async () => {
 		const { load } = await import('../+layout');
 		const result = await load(loadArgs('/'));
 
 		expect(hydrateConfigMock).toHaveBeenCalledTimes(1);
+		expect(hydrateProvidersMock).toHaveBeenCalledTimes(1);
 		expect(result).toEqual({});
+	});
+
+	it('asks for the provider list again after a failed load, and stops once it has loaded', async () => {
+		hydrateProvidersMock.mockResolvedValueOnce(false);
+		const { load } = await import('../+layout');
+		await load(loadArgs('/'));
+		await load(loadArgs('/jobs'));
+		await load(loadArgs('/'));
+
+		// Config hydrates once; the list is asked for until it loads (failed, then loaded, then not again).
+		expect(hydrateConfigMock).toHaveBeenCalledTimes(1);
+		expect(hydrateProvidersMock).toHaveBeenCalledTimes(2);
 	});
 
 	function versionFetch(status: number) {
