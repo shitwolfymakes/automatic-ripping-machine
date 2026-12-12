@@ -1,11 +1,12 @@
 """TheDiscDB ContentHash: MD5 over stream-file sizes, read via pycdlib (or
-7-Zip for a UDF-only disc).
+7-Zip for a UDF-only disc), or off a disc folder's files.
 
 Mirrors ImportBuddy's DiskContentHash.cs + HashingExtensions.cs exactly:
 Blu-ray/UHD hashes `BDMV/STREAM/*.m2ts`; DVD hashes ALL files under
 `VIDEO_TS/`; files are sorted by name ascending; each file's size is fed to
 MD5 as 8 little-endian bytes. Reads the UDF/ISO tree straight from the block
-device (or an ISO file) — same no-mount pattern as disc_probe's CRC64.
+device (or an ISO file) — same no-mount pattern as disc_probe's CRC64 — or
+lists a disc folder's BDMV/STREAM (or VIDEO_TS) directory.
 
 Soft-fail everywhere: any error returns None and the fingerprint is simply
 absent (a TheDiscDB miss can only ever degrade to today's behavior).
@@ -17,7 +18,10 @@ import hashlib
 import logging
 import struct
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
+
+from arm_ripper.source import is_folder_source
 
 logger = logging.getLogger(__name__)
 
@@ -129,14 +133,39 @@ def collect_hash_files(source_path: str) -> list[tuple[str, int]] | None:
         iso.close()
 
 
-def probe_thediscdb_hash(source_path: str) -> str | None:
-    """Compute the ContentHash for a device/ISO path. Never raises."""
+def _folder_files(directory: Path) -> list[tuple[str, int]]:
+    """(name, size) of the regular files directly inside `directory`; empty when it does not exist."""
+    if not directory.is_dir():
+        return []
+    return [(entry.name, entry.stat().st_size) for entry in directory.iterdir() if entry.is_file()]
+
+
+def collect_hash_files_folder(folder: str) -> list[tuple[str, int]] | None:
+    """The same file set as `collect_hash_files`, from a disc folder: `BDMV/STREAM/*.m2ts`, else every file in
+    `VIDEO_TS`; None when neither has a file."""
+    root = Path(folder)
+    m2ts = [(n, s) for n, s in _folder_files(root / "BDMV" / "STREAM") if n.lower().endswith(".m2ts")]
+    if m2ts:
+        return m2ts
+    return _folder_files(root / "VIDEO_TS") or None
+
+
+def _image_hash_files(source_path: str) -> list[tuple[str, int]] | None:
+    """The hashable file set of a device or ISO: the pycdlib walk, or a 7-Zip listing when pycdlib refuses it."""
     try:
-        try:
-            files = collect_hash_files(source_path)
-        except Exception as e:  # noqa: BLE001 — pycdlib refuses UDF-only images (no ISO 9660 PVD)
-            logger.debug("thediscdb pycdlib walk failed for %s: %s; trying 7z", source_path, e)
-            files = collect_hash_files_udf(source_path)
+        return collect_hash_files(source_path)
+    except Exception as e:  # noqa: BLE001 — pycdlib refuses UDF-only images (no ISO 9660 PVD)
+        logger.debug("thediscdb pycdlib walk failed for %s: %s; trying 7z", source_path, e)
+        return collect_hash_files_udf(source_path)
+
+
+def probe_thediscdb_hash(source_path: str) -> str | None:
+    """Compute the ContentHash for a device, ISO or disc folder path. Never raises."""
+    try:
+        if is_folder_source(source_path):
+            files = collect_hash_files_folder(source_path)
+        else:
+            files = _image_hash_files(source_path)
         if not files:
             return None
         return _hash_from_listing(files)

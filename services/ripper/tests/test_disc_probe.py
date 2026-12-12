@@ -14,6 +14,7 @@ import logging
 import os
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
@@ -396,3 +397,19 @@ async def test_probe_bd_meta_returns_none_without_logging(
         result = await disc_probe._probe_bd_meta("/dev/sr0")
     assert result is None
     assert caplog.records == []
+
+
+@pytest.mark.asyncio
+async def test_probe_disc_fingerprints_a_disc_folder(tmp_path: Path) -> None:
+    from matrix256 import v1
+
+    from arm_ripper.scan.thediscdb_hash import compute_content_hash
+
+    stream = tmp_path / "BDMV" / "STREAM"
+    stream.mkdir(parents=True)
+    (stream / "00001.m2ts").write_bytes(b"\x00" * 12)
+    probe = await disc_probe.probe_disc(str(tmp_path), bluray=True)
+    assert probe.crc64 is None
+    assert probe.thediscdb == compute_content_hash([12])
+    assert probe.matrix256 == v1.fingerprint(tmp_path)
+    assert probe.bd_meta is None

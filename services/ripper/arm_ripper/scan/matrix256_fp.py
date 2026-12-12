@@ -8,6 +8,8 @@ selection are outside the normative algorithm) is handled here:
 1. The disc's tree is enumerated with pycdlib straight off the device or an
    ISO file — the same no-mount pattern as disc_probe's CRC64 and
    thediscdb_hash; the ripper runs without CAP_SYS_ADMIN and never mounts.
+   A disc folder is already a mounted view: its tree is walked as it is
+   (view "folder"), symlinks skipped as the spec does.
 2. The enumerated (path, size) records are materialized as a sparse-file
    skeleton in a temporary directory: every regular file is created at its
    relative path and truncated to its size, which costs no disk (sparse) yet
@@ -39,6 +41,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from arm_common.path_containment import safe_join
+
+from arm_ripper.source import is_folder_source
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -165,10 +169,24 @@ def collect_tree_records(source_path: str) -> tuple[list[tuple[str, int]], str]:
         iso.close()
 
 
+def collect_folder_records(folder: str) -> list[tuple[str, int]]:
+    """(path relative to `folder`, size) of every regular file in a disc folder's tree; symlinks are skipped."""
+    root = Path(folder)
+    records: list[tuple[str, int]] = []
+    for dirpath, _dirnames, filenames in os.walk(root):
+        for name in filenames:
+            path = Path(dirpath) / name
+            if path.is_file() and not path.is_symlink():
+                records.append((path.relative_to(root).as_posix(), path.stat().st_size))
+    return records
+
+
 def _collect_records(source_path: str) -> tuple[list[tuple[str, int]], str] | None:
-    """(records, view name) for the source's file tree: the pycdlib walk, or a 7-Zip listing (view "udf-7z") when
-    pycdlib refuses the image; None when 7-Zip lists nothing either.
+    """(records, view name) for the source's file tree: a disc folder's own tree (view "folder"), the pycdlib walk,
+    or a 7-Zip listing (view "udf-7z") when pycdlib refuses the image; None when 7-Zip lists nothing either.
     """
+    if is_folder_source(source_path):
+        return collect_folder_records(source_path), "folder"
     try:
         return collect_tree_records(source_path)
     except Exception as e:  # noqa: BLE001 — pycdlib refuses UDF-only images (no ISO 9660 PVD)
@@ -180,7 +198,7 @@ def _collect_records(source_path: str) -> tuple[list[tuple[str, int]], str] | No
 
 
 def probe_matrix256(source_path: str) -> str | None:
-    """Compute the matrix256v1 fingerprint for a device/ISO path. Never raises.
+    """Compute the matrix256v1 fingerprint for a device, ISO or disc folder path. Never raises.
 
     Returns None when the source has no readable filesystem or no regular
     files — an empty tree technically has a spec digest (SHA-256 of nothing),

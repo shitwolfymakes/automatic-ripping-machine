@@ -1,6 +1,7 @@
 """ContentHash (TheDiscDB) unit coverage: MD5-over-sizes vectors, ISO name
 cleaning, file-set selection (BDMV/STREAM/*.m2ts vs VIDEO_TS/*), soft-fail."""
 
+from pathlib import Path
 from typing import Any
 from unittest import mock
 
@@ -275,3 +276,33 @@ def test_dvd_files_none_when_both_namespaces_raise(fake_cdlib: type[_FakeCdlib])
 def test_dvd_files_empty_list_for_namespace_without_files(fake_cdlib: type[_FakeCdlib]) -> None:
     fake_cdlib.listings[_ISO_VTS] = [_Child(".", dot=True, is_dir=True)]
     assert _dvd_files(fake_cdlib()) == []
+
+
+# --- disc folders ------------------------------------------------------------
+
+
+def _sized(root: Path, relative: str, size: int) -> None:
+    path = root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\x00" * size)
+
+
+def test_probe_hashes_a_blu_ray_folders_stream_files(tmp_path: Path) -> None:
+    _sized(tmp_path, "BDMV/STREAM/00002.m2ts", 20)
+    _sized(tmp_path, "BDMV/STREAM/00001.m2ts", 10)
+    _sized(tmp_path, "BDMV/STREAM/notes.txt", 5)
+    (tmp_path / "BDMV/STREAM/sub").mkdir()
+    _sized(tmp_path, "BDMV/index.bdmv", 7)
+    assert probe_thediscdb_hash(str(tmp_path)) == compute_content_hash([10, 20])
+
+
+def test_probe_hashes_every_file_of_a_dvd_folder(tmp_path: Path) -> None:
+    _sized(tmp_path, "VIDEO_TS/VTS_01_1.VOB", 30)
+    _sized(tmp_path, "VIDEO_TS/VIDEO_TS.IFO", 4)
+    (tmp_path / "VIDEO_TS/sub").mkdir()
+    assert probe_thediscdb_hash(str(tmp_path)) == compute_content_hash([4, 30])
+
+
+def test_probe_of_a_folder_without_stream_files_is_none(tmp_path: Path) -> None:
+    (tmp_path / "BDMV/STREAM").mkdir(parents=True)
+    assert probe_thediscdb_hash(str(tmp_path)) is None
