@@ -36,6 +36,28 @@ export function reviewStatusLabel(flags: StatusLabelFlags): string {
 	return 'Awaiting Review';
 }
 
+/** The review countdown's state: why the ripper holds it, and whether it is frozen. */
+export interface ReviewCountdown {
+	/** The hold's reason, or null when the ripper is not holding it. */
+	held: string | null;
+	/** Frozen by a pause or a hold. */
+	paused: boolean;
+}
+
+/**
+ * The review countdown for a job; `paused` is the global pause or the
+ * disc's own. The ripper holds it while a TV video disc's episode
+ * placement is a guess; the page only says so.
+ */
+export function reviewCountdown(
+	job: Pick<JobView, 'disc_type' | 'media_type' | 'episodes_unsure'>,
+	paused: boolean
+): ReviewCountdown {
+	const isVideo = job.disc_type !== 'cd' && job.disc_type !== 'data';
+	const held = isVideo && job.media_type === 'tv' && job.episodes_unsure ? 'Held: episodes are a guess' : null;
+	return { held, paused: paused || !!held };
+}
+
 /** Why Start is off while MakeMKV's title read is not done; null when the titles are in. */
 export function startBlockedReason(titles: TitlesReadView['state'] | undefined): string | null {
 	if (titles === 'pending') return 'Waiting for MakeMKV to read the disc';

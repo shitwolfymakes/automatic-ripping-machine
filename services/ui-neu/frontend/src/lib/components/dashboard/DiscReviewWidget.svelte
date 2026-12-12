@@ -15,6 +15,7 @@
 	import {
 		appliedSessionName,
 		cancelWording,
+		reviewCountdown,
 		reviewSourceRow,
 		reviewStatusLabel,
 		titlesFailedNote
@@ -118,8 +119,7 @@
 	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
-	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
-	let countdownHeld = $derived(isTv && !!displayJob.episodes_unsure ? 'Held: episodes are a guess' : null);
+	let countdown = $derived(reviewCountdown(displayJob, countdownPaused));
 	// An ISO rip's drive is a still-enrolled virtual drive; once the rip
 	// completes that drive retires and reads as a plain drive, matching the
 	// card leaving the dashboard.
@@ -237,8 +237,8 @@
 			label={statusLabel}
 			waitStartTime={isReviewGate ? job.wait_start_time : null}
 			waitSeconds={manualWaitSeconds}
-			paused={countdownPaused || !!countdownHeld}
-			held={countdownHeld}
+			paused={countdown.paused}
+			held={countdown.held}
 			onpause={!$isAdmin || paused ? undefined : () => actions.setPaused(job, true)}
 			onresume={!$isAdmin || paused ? undefined : () => actions.setPaused(job, false)}
 			busy={actions.pauseBusy}

@@ -3,6 +3,8 @@ import { renderComponent, screen, fireEvent, waitFor, cleanup, within } from '$l
 import JobHeaderActions from '../JobHeaderActions.svelte';
 import { createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
 import { JobDetail } from '$lib/stores/job-detail.svelte';
+import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
+import { reviewGateOf } from '$lib/jobs/review-gate';
 import * as authStore from '$lib/stores/auth';
 import { abandonJob, deleteJob, setJobMediaType } from '$lib/api/jobs';
 import type { JobView, TrackView } from '$lib/types/api.gen';
@@ -22,7 +24,8 @@ vi.mock('$lib/api/jobs', () => ({
 	setJobMediaType: vi.fn(),
 	abandonJob: vi.fn(),
 	deleteJob: vi.fn(),
-	ripAgain: vi.fn()
+	ripAgain: vi.fn(),
+	startWaitingJob: vi.fn()
 }));
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
@@ -36,7 +39,9 @@ function render(job: JobView, tracks: TrackView[] = []) {
 		onapply: vi.fn(),
 		ondelete: vi.fn()
 	};
-	renderComponent(JobHeaderActions, { job: jobDetail.detail.job, jobDetail, ...handlers });
+	const actions = new DiscReviewJobActions({ dismiss: () => jobDetail.load(), refresh: () => jobDetail.load() });
+	const gate = reviewGateOf(jobDetail.detail.job, jobDetail.detail.titles_read, actions.titlesRetryPending);
+	renderComponent(JobHeaderActions, { job: jobDetail.detail.job, jobDetail, gate, actions, ...handlers });
 	return { ...handlers, load };
 }
 
@@ -76,6 +81,34 @@ describe('JobHeaderActions', () => {
 	it('hides the apply button when the job cannot be applied', () => {
 		render(createJob({ status: 'ripping' }));
 		expect(screen.queryByTestId('apply-open')).toBeNull();
+	});
+
+	it('shows Start rip at awaiting_review for an admin', () => {
+		render(createJob({ status: 'awaiting_review' }));
+		expect(screen.getByRole('button', { name: 'Start rip' })).toBeInTheDocument();
+	});
+
+	it('hides Start rip once ripping', () => {
+		render(createJob({ status: 'ripping' }));
+		expect(screen.queryByRole('button', { name: 'Start rip' })).toBeNull();
+	});
+
+	it('shows Apply session & transcode after the rip when a session can apply', async () => {
+		const { onapply } = render(createJob({ status: 'ripped' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Apply session & transcode' }));
+		expect(onapply).toHaveBeenCalledTimes(1);
+	});
+
+	it('shows Apply session & transcode instead of Apply session after the rip', () => {
+		render(createJob({ status: 'ripped' }));
+		expect(screen.getByRole('button', { name: 'Apply session & transcode' })).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: 'Apply session' })).toBeNull();
+	});
+
+	it('keeps the JobActions buttons', () => {
+		render(createJob({ status: 'ripped' }));
+		expect(screen.getByRole('button', { name: 'Rip again' })).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Delete' })).toBeInTheDocument();
 	});
 
 	it('shows the job actions to an admin', () => {

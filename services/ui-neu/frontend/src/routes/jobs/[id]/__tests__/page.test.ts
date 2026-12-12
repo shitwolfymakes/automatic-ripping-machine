@@ -59,7 +59,9 @@ vi.mock('$lib/api/jobs', () => ({
 	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false })),
 	searchMusicMetadata: vi.fn(() => Promise.resolve({ candidates: [] })),
 	fetchMusicDetail: vi.fn(() => Promise.resolve({})),
-	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
+	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
+	startWaitingJob: vi.fn(() => Promise.resolve()),
+	pauseWaitingJob: vi.fn(() => Promise.resolve())
 }));
 
 // The Match Episodes panel reads the job's identity on mount.
@@ -124,7 +126,9 @@ import {
 	setJobMediaType,
 	acceptIdentitySuggestion,
 	applySession,
-	resolveJob
+	resolveJob,
+	startWaitingJob,
+	pauseWaitingJob
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 import { fetchIdentity } from '$lib/api/identity';
@@ -800,16 +804,18 @@ describe('Job detail page (v3)', () => {
 			expect(await screen.findByRole('button', { name: 'Match Episodes' })).toBeInTheDocument();
 		});
 
-		it('puts the Movie | TV switch, as one control, right before Apply session', async () => {
+		it('puts the Movie | TV switch, as one control, first: then Start rip, then Apply session', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ status: 'awaiting_user_id' }));
 			renderComponent(Page);
 			const apply = await screen.findByTestId('apply-open');
+			const start = screen.getByRole('button', { name: 'Start rip' });
 			const group = screen.getByRole('radiogroup', { name: 'Media type' });
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'Movie' }));
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'TV' }));
 			const switchRoot = group.parentElement!;
 			expect(switchRoot.parentElement).toBe(apply.parentElement);
-			expect(switchRoot.nextElementSibling).toBe(apply);
+			expect(switchRoot.nextElementSibling).toBe(start);
+			expect(start.nextElementSibling).toBe(apply);
 		});
 
 		it('starts with the Match Episodes panel closed', async () => {
@@ -1219,5 +1225,70 @@ describe('Job detail page: CD identity', () => {
 		renderComponent(Page);
 		await screen.findAllByText('AUDIO_CD');
 		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
+	});
+});
+
+describe('Job detail page: review', () => {
+	const reviewJob = (job: Partial<JobView> = {}, detail: object = {}) => ({
+		...createJobDetail(),
+		job: createJob({
+			id: 'job_42',
+			disc_type: 'bluray',
+			status: 'awaiting_review',
+			title: 'Test Movie',
+			wait_start_time: new Date().toISOString(),
+			...job
+		}),
+		...detail
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.clearAllMocks();
+	});
+
+	it('shows the review countdown at awaiting_review', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		expect(await screen.findByText('Ready: Review & Start')).toBeInTheDocument();
+		expect(screen.getByTitle('Pause timer')).toBeInTheDocument();
+	});
+
+	it("pauses this disc's countdown", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByTitle('Pause timer'));
+		await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_42', true));
+	});
+
+	it('shows the previously ripped notice at review', async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob(
+				{ metadata_json: { previously_ripped: { job_id: 'job_7' } } },
+				{
+					previous_rip: {
+						job_id: 'job_7',
+						title: 'Earlier Rip',
+						year: 2024,
+						status: 'completed',
+						ripped_at: null,
+						outputs_present: true
+					}
+				}
+			)
+		);
+		renderComponent(Page);
+		const notice = await screen.findByTestId('previously-ripped');
+		expect(notice).toHaveTextContent('Earlier Rip');
+		expect(screen.getByText('Already ripped: Rip again or Discard')).toBeInTheDocument();
+	});
+
+	it('Start rip calls startRip and reloads the job', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
+		expect(resolveJob).toHaveBeenCalledWith('job_42', expect.objectContaining({ title: 'Test Movie' }));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(1));
 	});
 });

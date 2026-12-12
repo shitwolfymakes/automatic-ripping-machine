@@ -1,8 +1,12 @@
 <script lang="ts">
 	import JobActions from '$lib/components/jobs/JobActions.svelte';
+	import ReviewStartButtons from '$lib/components/jobs/ReviewStartButtons.svelte';
 	import MediaTypeSwitch from '$lib/components/episodes/MediaTypeSwitch.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { JobDetail } from '$lib/stores/job-detail.svelte';
+	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
+	import type { ReviewGate } from '$lib/jobs/review-gate';
+	import { previouslyRippedJobId } from '$lib/jobs/review';
 	import type { JobView } from '$lib/types/api.gen';
 
 	// The two types the switch offers (a narrower set than the API's MediaType).
@@ -11,12 +15,24 @@
 	interface Props {
 		job: JobView;
 		jobDetail: JobDetail;
+		/** The review gate: whether the rip can start, and whether the rip is done. */
+		gate: ReviewGate;
+		/** Starts the rip, retries the title read and copies the whole disc. */
+		actions: DiscReviewJobActions;
 		onmediatypechanged: (type: MediaType) => void;
 		onapply: () => void;
 		ondelete: () => void;
 	}
 
-	let { job, jobDetail, onmediatypechanged, onapply, ondelete }: Props = $props();
+	let { job, jobDetail, gate, actions, onmediatypechanged, onapply, ondelete }: Props = $props();
+
+	let previouslyRipped = $derived(gate.isReviewGate && !!previouslyRippedJobId(job));
+
+	// Reloads the job after a retry and answers where the title read now stands.
+	async function reloadTitlesRead() {
+		await jobDetail.load();
+		return jobDetail.detail?.titles_read?.state;
+	}
 </script>
 
 <div class="flex flex-wrap items-center gap-2 ml-auto">
@@ -24,9 +40,18 @@
 	{#if jobDetail.isVideoDisc && $isAdmin}
 		<MediaTypeSwitch {job} handSetCount={jobDetail.handSetCount} onchanged={onmediatypechanged} />
 	{/if}
+	<ReviewStartButtons
+		{job}
+		{gate}
+		{actions}
+		{previouslyRipped}
+		onstartrip={() => actions.startRip(job, job, () => gate.isReviewGate)}
+		onretrytitles={() => actions.retryTitles(job, reloadTitlesRead)}
+		onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
+	/>
 	{#if jobDetail.canApply && $isAdmin}
 		<button type="button" data-testid="apply-open" onclick={onapply} class="btn btn-sm btn-primary">
-			Apply session
+			{gate.isPostRip ? 'Apply session & transcode' : 'Apply session'}
 		</button>
 	{/if}
 	{#if $isAdmin}

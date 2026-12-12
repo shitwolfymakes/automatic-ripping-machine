@@ -21,7 +21,13 @@
 	import StageRail from '$lib/components/jobs/StageRail.svelte';
 	import { railRipProgress } from '$lib/jobs/rip-progress';
 	import { wsClient } from '$lib/api/ws';
-	import { heldReportOf, isCdMusicBrainzMiss } from '$lib/jobs/review';
+	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
+	import { reviewGateOf } from '$lib/jobs/review-gate';
+	import { reviewCountdown, reviewStatusLabel } from '$lib/jobs/review-card';
+	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
+	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
+	import CloseButton from '$lib/components/shared/CloseButton.svelte';
+	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { failureReasonOf } from '$lib/jobs/failure';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
 	import ParkedSessionNotes from '$lib/components/jobs/ParkedSessionNotes.svelte';
@@ -42,6 +48,8 @@
 	const jobDetail = new JobDetail(() => $page.params.id ?? '');
 	let detail = $derived(jobDetail.detail);
 	const panels = new JobPanels();
+	// Start rip, the title-read retry and the countdown's pause; each reloads the job once it lands.
+	const actions = new DiscReviewJobActions({ dismiss: () => jobDetail.load(), refresh: () => jobDetail.load() });
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 
 	// "Matching episodes..." while the Backend re-matches after a type flip or a
@@ -164,6 +172,9 @@
 	{#snippet ready(d)}
 		{@const job = d.job}
 		{@const tracks = d.tracks}
+		{@const gate = reviewGateOf(job, d.titles_read, actions.titlesRetryPending)}
+		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
+		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
 		<div class="stack-lg stack">
 			<!-- Breadcrumb -->
 			<nav class="job-detail-breadcrumb">
@@ -188,11 +199,47 @@
 					<JobHeaderActions
 						{job}
 						{jobDetail}
+						{gate}
+						{actions}
 						onmediatypechanged={handleMediaTypeChanged}
 						onapply={() => (showApply = true)}
 						ondelete={() => goto('/')}
 					/>
 				</JobTitleBar>
+
+				<!-- The review countdown to the automatic start; pausing it pauses this disc only. -->
+				{#if gate.isReviewGate}
+					<DiscReviewStatusBar
+						label={reviewStatusLabel({
+							previouslyRipped,
+							suggestion: !!heldReportOf(job),
+							reviewGate: true,
+							postRip: gate.isPostRip,
+							rippedNeedsIdentity: gate.rippedNeedsIdentity,
+							titles: d.titles_read?.state
+						})}
+						waitStartTime={job.wait_start_time}
+						waitSeconds={$dashboard.review_wait_seconds}
+						paused={countdown.paused}
+						held={countdown.held}
+						onpause={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, true)}
+						onresume={!$isAdmin || !$dashboard.ripping_enabled ? undefined : () => actions.setPaused(job, false)}
+						busy={actions.pauseBusy}
+					/>
+				{/if}
+
+				{#if previouslyRipped}
+					<PreviouslyRippedNotice previous={d.previous_rip ?? null} loading={false} />
+				{/if}
+
+				{#if actions.errorMessage}
+					<div class="job-detail-suggestion">
+						<div class="alert alert-danger flex items-center gap-2" role="alert">
+							<span class="flex-1">{actions.errorMessage}</span>
+							<CloseButton onclick={actions.dismissError} label="Dismiss error" class="shrink-0" />
+						</div>
+					</div>
+				{/if}
 
 				<!-- A confident match identify held for confirmation (auto-apply off). -->
 				{#if heldReportOf(job)}

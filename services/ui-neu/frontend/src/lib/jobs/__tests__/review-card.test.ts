@@ -7,6 +7,7 @@ import {
 	episodeMatchingDetail,
 	matchDetailLine,
 	matchProviderLabel,
+	reviewCountdown,
 	reviewSourceRow,
 	reviewStatusLabel,
 	startBlockedReason,
@@ -14,6 +15,7 @@ import {
 	type StatusLabelFlags
 } from '../review-card';
 import { createDriveSummary, createIsoDrive } from '$lib/__fixtures__/drive';
+import { createJob } from '$lib/__fixtures__/job';
 
 const none: StatusLabelFlags = {
 	previouslyRipped: false,
@@ -294,5 +296,30 @@ describe('cancelWording', () => {
 			question: 'Cancel this rip and remove the virtual drive?',
 			confirmLabel: 'Discard'
 		});
+	});
+});
+
+describe('reviewCountdown', () => {
+	it('runs while nothing pauses or holds it', () => {
+		expect(reviewCountdown(createJob({ status: 'awaiting_review' }), false)).toEqual({ held: null, paused: false });
+	});
+
+	it('freezes under a pause', () => {
+		expect(reviewCountdown(createJob(), true)).toEqual({ held: null, paused: true });
+	});
+
+	it('is held, and frozen, while a TV video disc has its episodes guessed', () => {
+		expect(reviewCountdown(createJob({ media_type: 'tv', episodes_unsure: true }), false)).toEqual({
+			held: 'Held: episodes are a guess',
+			paused: true
+		});
+	});
+
+	it.each(['cd', 'data'] as const)('is not held on a %s disc', (disc_type) => {
+		expect(reviewCountdown(createJob({ disc_type, media_type: 'tv', episodes_unsure: true }), false).held).toBeNull();
+	});
+
+	it('is not held on a movie', () => {
+		expect(reviewCountdown(createJob({ media_type: 'movie', episodes_unsure: true }), false).held).toBeNull();
 	});
 });
