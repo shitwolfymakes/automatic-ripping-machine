@@ -1,24 +1,16 @@
 <script lang="ts">
-	import { idLabel, idLink } from '$lib/settings/provider-labels';
-	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
-	import { ripCountText } from '$lib/jobs/title-class';
-	import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
-	import { failedAttemptLines, isIdentifyMiss, missReason } from '$lib/jobs/review';
-	import { identifyReportOf } from '$lib/jobs/match-explain';
+	import { failedAttemptLines, missReason } from '$lib/jobs/review';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
-	import MatchWhy from '$lib/components/jobs/MatchWhy.svelte';
-	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
-	import {
-		discFactsLine,
-		episodeMatchingDetail,
-		matchDetailLine,
-		matchProviderLabel,
-		type SourceRow
-	} from '$lib/jobs/review-card';
+	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
+	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
+	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
+	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
+	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
+	import { discFactsLine, type SourceRow } from '$lib/jobs/review-card';
 
 	interface Props {
 		/** The job the card shows (the loaded detail's, else the list's). */
@@ -73,24 +65,11 @@
 
 	let missLine = $derived(missReason(job));
 	let failedLines = $derived(failedAttemptLines(job));
-	// A missed identify's title is the disc's own, so it is not a match yet.
-	let isMiss = $derived(isIdentifyMiss(job));
-	// Why the applied title was chosen; a miss has no match to explain (its closest candidate is in the miss line).
-	let whyMatch = $derived(isMiss ? null : identifyReportOf(job));
-	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
-	let showProvider = $derived(matchProviderLabel(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
 	// A whole-disc read still writes the unticked titles: said here so it shows whichever section is open.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
-	let ripLine = $derived(plan ? ripCountText(titleSummary(groupTitles(tracks))) : '');
-	// A job with no policy of its own ticks one version, as the backend reads it.
-	let oneVersion = $derived(job.tick_one_version !== false);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
-	const VERSION_OPTIONS = [
-		{ value: 'one', text: 'One per film' },
-		{ value: 'all', text: 'Every version' }
-	];
 </script>
 
 {#snippet failedAttempts()}
@@ -102,30 +81,9 @@
 	{/each}
 {/snippet}
 
-<dl class="disc-review-widget-rows">
+<FactRows>
 	{#if isVideo}
-		<div class="disc-review-widget-row" data-testid="match-row">
-			<dt>{isTv ? 'Show' : 'Match'}</dt>
-			<dd>
-				{#if jobMeta.imdb_id}
-					{@const href = idLink(CROSS_REFERENCE_ID, jobMeta.imdb_id)}
-					<a {href} target="_blank" rel="noopener noreferrer" class="badge badge-imdb">{idLabel(CROSS_REFERENCE_ID)}</a>
-					<a {href} target="_blank" rel="noopener noreferrer" class="disc-review-widget-ext-id">{jobMeta.imdb_id}</a
-					>{#if matchDetail}<span class="disc-review-widget-muted">, {matchDetail}</span>{/if}
-				{:else if isTv ? job.has_series : !!job.title?.trim() && !isMiss}
-					<span>{showProvider ? `Matched on ${showProvider}` : 'Set by hand'}</span>{#if matchDetail}<span
-							class="disc-review-widget-muted">, {matchDetail}</span
-						>{/if}
-				{:else}
-					<span class="disc-review-widget-needs">{isTv ? 'Needs show' : 'No match'}</span><span
-						class="disc-review-widget-muted"
-						data-testid={missLine ? 'identify-miss-reason' : undefined}
-						>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
-					>
-				{/if}
-				<MatchWhy report={whyMatch} setByHand={job.identity_provenance?.title === 'manual'} />
-			</dd>
-		</div>
+		<MatchFact {job} {jobMeta} {isTv} />
 		{@render failedAttempts()}
 	{/if}
 	{#if isTv && (jobMeta.season || !isPostRip)}
@@ -141,33 +99,7 @@
 		</div>
 	{/if}
 	{#if episodeRow}
-		<div class="disc-review-widget-row">
-			<dt>Episodes</dt>
-			<dd data-testid="episode-status" data-state={episodeRow.state}>
-				{#if episodeRow.state === 'matched'}
-					<button type="button" class="disc-review-widget-link" onclick={onopenepisodes}
-						>Episodes matched{episodeRow.source ? ` from ${episodeRow.source}` : ''}</button
-					>
-				{:else if episodeRow.state === 'guess'}
-					<span class="disc-review-widget-attention">Episodes placed, a guess</span><span
-						class="disc-review-widget-muted">,</span
-					>
-					<button type="button" class="disc-review-widget-link" onclick={onopenepisodes}>Review</button>
-				{:else if episodeRow.state === 'attention'}
-					<span class="disc-review-widget-attention">Episodes need attention</span
-					>{#if episodeRow.unmatched && episodeRow.total}<span class="disc-review-widget-muted"
-							>, {episodeRow.unmatched} of {episodeRow.total} titles unmatched</span
-						>{/if}<span class="disc-review-widget-muted">,</span>
-					<button type="button" class="disc-review-widget-link" onclick={onopenepisodes}>Review</button>
-				{:else if episodeRow.state === 'matching'}
-					{@const matchingDetail = episodeMatchingDetail(episodeRow)}
-					<span class="disc-review-widget-matching">Matching episodes...</span>
-					{#if matchingDetail}<span class="disc-review-widget-muted">{matchingDetail}</span>{/if}
-				{:else}
-					<span class="disc-review-widget-muted">Waiting for show</span>
-				{/if}
-			</dd>
-		</div>
+		<EpisodesFact status={episodeRow} onopen={onopenepisodes} />
 	{/if}
 	{#if isMusic && missLine}
 		<div class="disc-review-widget-row">
@@ -206,33 +138,10 @@
 		</dd>
 	</div>
 	{#if showVersions}
-		<div class="disc-review-widget-row" data-testid="versions-row">
-			<dt>Versions</dt>
-			<dd>
-				{#if canEditVersions}
-					<SegmentedSwitch
-						label="Versions to rip"
-						options={VERSION_OPTIONS}
-						value={oneVersion ? 'one' : 'all'}
-						onchange={(v) => onsetversions?.(v === 'one')}
-					/>
-				{:else}
-					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
-				{/if}
-				<!-- Until the operator changes it here, the value is the session's default. -->
-				<span class="disc-review-widget-muted" data-testid="versions-hint"
-					>{jobMeta.versions_overridden ? 'changed for this job' : 'from the session'}</span
-				>
-			</dd>
-		</div>
+		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} {onsetversions} />
 	{/if}
 	{#if plan}
-		<div class="disc-review-widget-row" data-testid="rip-row">
-			<dt>Rip</dt>
-			<dd>
-				<span class="disc-review-widget-value" title={ripLine}>{ripLine}</span>
-			</dd>
-		</div>
+		<RipPlanFact {tracks} />
 	{/if}
 	{#if appliedSession}
 		<div class="disc-review-widget-row">
@@ -242,96 +151,7 @@
 			</dd>
 		</div>
 	{/if}
-</dl>
+</FactRows>
 {#if planWarning}
 	<p class="alert alert-warning" data-testid="rip-warning">{planWarning}</p>
 {/if}
-
-<style>
-	/* One aligned label column for every fact (a single grid, so the labels
-	   share a width); each value stays on one line and ellipsizes. */
-	.disc-review-widget-rows {
-		display: grid;
-		grid-template-columns: minmax(4.75rem, max-content) minmax(0, 1fr);
-		margin: 0;
-		border-top: 1px solid var(--color-border);
-		font-size: 0.9375rem;
-		line-height: 1.375rem;
-	}
-	.disc-review-widget-row {
-		display: contents;
-	}
-	.disc-review-widget-row > dt,
-	.disc-review-widget-row > dd {
-		margin: 0;
-		padding: 0.5625rem 0;
-		border-bottom: 1px solid color-mix(in srgb, var(--color-border) 70%, transparent);
-	}
-	.disc-review-widget-row > dt {
-		align-self: stretch;
-		display: flex;
-		align-items: center;
-		font-size: 0.6875rem;
-		font-weight: 700;
-		letter-spacing: 0.12em;
-		text-transform: uppercase;
-		color: var(--color-text-muted);
-		/* the gutter is padding, not column-gap, so each divider runs unbroken */
-		padding-right: 1.25rem;
-	}
-	.disc-review-widget-row > dd {
-		display: flex;
-		min-width: 0;
-		align-items: center;
-		gap: 0.375rem;
-		overflow: hidden;
-		white-space: nowrap;
-		color: var(--color-text);
-	}
-	/* Every value part ellipsizes when the row runs out of room; the IMDb
-	   pill keeps its size. */
-	.disc-review-widget-row > dd > * {
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-	}
-	.disc-review-widget-row > dd > .badge {
-		flex-shrink: 0;
-	}
-	/* the muted trailing detail gives way long before the primary value */
-	.disc-review-widget-row > dd > .disc-review-widget-muted {
-		flex-shrink: 100;
-	}
-	.disc-review-widget-muted {
-		color: var(--color-text-muted);
-	}
-	.disc-review-widget-source {
-		color: var(--color-text-secondary);
-	}
-	.disc-review-widget-ext-id {
-		font-family: var(--font-mono, ui-monospace, monospace);
-		font-size: 0.875rem;
-		color: var(--color-text-secondary);
-	}
-	.disc-review-widget-ext-id:hover {
-		text-decoration: underline;
-	}
-	.disc-review-widget-needs,
-	.disc-review-widget-attention {
-		font-weight: 600;
-		color: var(--color-warning);
-	}
-	.disc-review-widget-matching {
-		font-weight: 600;
-		color: var(--color-primary-text);
-	}
-	.disc-review-widget-link {
-		padding: 0;
-		border: 0;
-		background: none;
-		font: inherit;
-		cursor: pointer;
-		color: var(--color-primary);
-		text-decoration: underline;
-	}
-</style>

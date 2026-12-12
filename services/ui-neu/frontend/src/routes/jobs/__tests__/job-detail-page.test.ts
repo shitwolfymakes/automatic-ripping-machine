@@ -162,11 +162,14 @@ describe('Job Detail Page', () => {
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 		});
 
-		it('shows Apply session for a ripped disc awaiting identification', async () => {
+		it('offers a session change for a ripped disc awaiting identification', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			vi.mocked(fetchJob).mockResolvedValueOnce(buildDetail({ status: 'ripped_awaiting_identify' }));
 			renderComponent(JobDetailPage);
-			await waitFor(() => expect(screen.getByTestId('apply-open')).toBeInTheDocument());
+			expect(
+				within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' })
+			).toBeInTheDocument();
+			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		});
 
 		it('shows Apply session for a resolvable status, and no Identify button', async () => {
@@ -209,16 +212,17 @@ describe('Job Detail Page', () => {
 			});
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
 			expect(screen.queryByText('Delete')).not.toBeInTheDocument();
 		});
 
-		it('shows Apply session and Delete for admins', async () => {
+		it('shows the session Change and Delete for admins', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			vi.mocked(fetchJob).mockResolvedValueOnce(buildDetail({ status: 'ripped_awaiting_identify' }));
 			renderComponent(JobDetailPage);
-			await waitFor(() => {
-				expect(screen.getByTestId('apply-open')).toBeInTheDocument();
-			});
+			expect(
+				within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' })
+			).toBeInTheDocument();
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 			expect(screen.getByText('Delete')).toBeInTheDocument();
 		});
@@ -253,8 +257,7 @@ describe('Job Detail Page', () => {
 			vi.mocked(fetchSessions).mockResolvedValue([session]);
 			vi.mocked(applySession).mockResolvedValueOnce(resp);
 			renderComponent(JobDetailPage);
-			await waitFor(() => expect(screen.getByTestId('apply-open')).toBeInTheDocument());
-			await fireEvent.click(screen.getByTestId('apply-open'));
+			await fireEvent.click(within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' }));
 			const select = await screen.findByTestId('apply-session-select');
 			await waitFor(() => expect(select.querySelector('option[value="ses_1"]')).not.toBeNull());
 			await fireEvent.change(select, { target: { value: 'ses_1' } });

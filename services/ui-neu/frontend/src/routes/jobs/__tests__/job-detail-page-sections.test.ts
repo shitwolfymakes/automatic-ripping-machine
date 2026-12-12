@@ -888,7 +888,7 @@ describe('action note', () => {
 	async function applyVia(resp: object) {
 		vi.mocked(fetchSessions).mockResolvedValue([session]);
 		vi.mocked(applySession).mockResolvedValue({ collisions: [], ...resp } as unknown as ApplySessionResponse);
-		await fireEvent.click(await screen.findByTestId('apply-open'));
+		await fireEvent.click(within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' }));
 		const select = await screen.findByTestId('apply-session-select');
 		await waitFor(() => expect(select.querySelector('option[value="ses_1"]')).not.toBeNull());
 		await fireEvent.change(select, { target: { value: 'ses_1' } });

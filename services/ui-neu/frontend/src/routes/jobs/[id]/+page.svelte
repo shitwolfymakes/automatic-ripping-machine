@@ -7,6 +7,7 @@
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import type { ResolveResponse, ApplySessionResponse, JobView } from '$lib/types/api.gen';
 	import JobFactsGrid from '$lib/components/jobs/JobFactsGrid.svelte';
+	import JobReviewFacts from '$lib/components/jobs/JobReviewFacts.svelte';
 	import type { EditableJobField } from '$lib/jobs/fields';
 	import JobHeaderActions from '$lib/components/jobs/JobHeaderActions.svelte';
 	import JobTitleBar from '$lib/components/jobs/JobTitleBar.svelte';
@@ -24,7 +25,9 @@
 	import { wsClient } from '$lib/api/ws';
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
-	import { reviewCountdown, reviewStatusLabel } from '$lib/jobs/review-card';
+	import { appliedSessionName, reviewCountdown, reviewStatusLabel } from '$lib/jobs/review-card';
+	import { parkedSessionLine } from '$lib/sessions/parked-session';
+	import { readJobMetadata } from '$lib/jobs/metadata';
 	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
 	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
@@ -182,6 +185,7 @@
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
 		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
+		{@const jobMeta = readJobMetadata(job.metadata_json, job)}
 		<div class="stack-lg stack">
 			<!-- Breadcrumb -->
 			<nav class="job-detail-breadcrumb">
@@ -303,6 +307,26 @@
 						canEdit={$isAdmin && jobDetail.canResolve}
 						onsave={saveFact}
 						ontextsave={(field, raw) => jobDetail.saveCdField({ field }, raw)}
+					/>
+				</div>
+
+				<!-- The review facts: match, episodes, session, versions and the rip plan. -->
+				<div class="job-detail-panel-content">
+					<JobReviewFacts
+						{job}
+						{jobMeta}
+						{tracks}
+						{gate}
+						sessionName={appliedSessionName(
+							parkedSessionLine(job, sessionNames),
+							jobMeta.pending_session_id,
+							sessionNames
+						)}
+						canEdit={$isAdmin}
+						matching={matching.active}
+						onsearch={panels.openSearch}
+						onchangesession={() => (showApply = true)}
+						onsetversions={(one) => actions.setVersions(job, one)}
 					/>
 				</div>
 			</div>

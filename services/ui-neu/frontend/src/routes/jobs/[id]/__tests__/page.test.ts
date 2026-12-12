@@ -3,7 +3,7 @@
 // `(...) ?? ''`, and an `||` with a string fallback is never nullish.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { heldReport } from '$lib/__fixtures__/identify-report';
-import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../+page.svelte';
 import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
@@ -811,18 +811,17 @@ describe('Job detail page (v3)', () => {
 			expect(screen.getByRole('radio', { name: 'Episodes' })).toBeInTheDocument();
 		});
 
-		it('puts the Movie | TV switch, as one control, first: then Start rip, then Apply session', async () => {
+		it('puts the Movie | TV switch, as one control, first: then Start rip', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ status: 'awaiting_user_id' }));
 			renderComponent(Page);
-			const apply = await screen.findByTestId('apply-open');
-			const start = screen.getByRole('button', { name: 'Start rip' });
+			const start = await screen.findByRole('button', { name: 'Start rip' });
 			const group = screen.getByRole('radiogroup', { name: 'Media type' });
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'Movie' }));
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'TV' }));
 			const switchRoot = group.parentElement!;
-			expect(switchRoot.parentElement).toBe(apply.parentElement);
+			expect(switchRoot.parentElement).toBe(start.parentElement);
 			expect(switchRoot.nextElementSibling).toBe(start);
-			expect(start.nextElementSibling).toBe(apply);
+			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		});
 
 		it('starts on the Disc tab with episode matching closed', async () => {
@@ -858,7 +857,8 @@ describe('Job detail page (v3)', () => {
 				expect(resolveJob).toHaveBeenCalledWith('job_42', { title: 'Kolchak', year: 1974, season: 3 })
 			);
 			await openEpisodes();
-			expect(await screen.findByText('Matching episodes...')).toBeInTheDocument();
+			const panel = await screen.findByRole('region', { name: 'Match episodes' });
+			expect(await within(panel).findByText('Matching episodes...')).toBeInTheDocument();
 		});
 
 		it('does not start matching when a movie job year is set in place', async () => {

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, waitFor, cleanup, within } from '$lib/testing/render';
 import JobHeaderActions from '../JobHeaderActions.svelte';
-import { createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
+import { actionsFor, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
 import { JobDetail } from '$lib/stores/job-detail.svelte';
 import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 import { reviewGateOf } from '$lib/jobs/review-gate';
@@ -103,6 +103,12 @@ describe('JobHeaderActions', () => {
 		render(createJob({ status: 'ripped' }));
 		expect(screen.getByRole('button', { name: 'Apply session & transcode' })).toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: 'Apply session' })).toBeNull();
+	});
+
+	it('no longer shows a plain Apply session button before the rip', () => {
+		render(createJob({ status: 'awaiting_review', actions: { ...actionsFor('awaiting_review'), can_apply: true } }));
+		expect(screen.queryByTestId('apply-open')).toBeNull();
+		expect(screen.queryByRole('button', { name: /Apply session/ })).toBeNull();
 	});
 
 	it('keeps the JobActions buttons', () => {

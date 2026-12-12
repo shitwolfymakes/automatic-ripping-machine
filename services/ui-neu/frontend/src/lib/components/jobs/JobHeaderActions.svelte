@@ -49,9 +49,10 @@
 		onretrytitles={() => actions.retryTitles(job, reloadTitlesRead)}
 		onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
 	/>
-	{#if jobDetail.canApply && $isAdmin}
+	<!-- Before the rip the session is changed from the facts' Session row. -->
+	{#if gate.isPostRip && jobDetail.canApply && $isAdmin}
 		<button type="button" data-testid="apply-open" onclick={onapply} class="btn btn-sm btn-primary">
-			{gate.isPostRip ? 'Apply session & transcode' : 'Apply session'}
+			Apply session & transcode
 		</button>
 	{/if}
 	{#if $isAdmin}
