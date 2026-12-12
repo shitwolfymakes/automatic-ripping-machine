@@ -140,14 +140,28 @@ def _folder_files(directory: Path) -> list[tuple[str, int]]:
     return [(entry.name, entry.stat().st_size) for entry in directory.iterdir() if entry.is_file()]
 
 
+def _subdir(parent: Path, *names: str) -> Path:
+    """`parent` / `names`, each name matched ignoring case (the 7-Zip listing ignores it too); the exact path when a
+    level has no such directory."""
+    path = parent
+    for name in names:
+        found = (
+            next((d for d in path.iterdir() if d.is_dir() and d.name.lower() == name.lower()), None)
+            if path.is_dir()
+            else None
+        )
+        path = found if found is not None else path / name
+    return path
+
+
 def collect_hash_files_folder(folder: str) -> list[tuple[str, int]] | None:
     """The same file set as `collect_hash_files`, from a disc folder: `BDMV/STREAM/*.m2ts`, else every file in
-    `VIDEO_TS`; None when neither has a file."""
+    `VIDEO_TS`; None when neither has a file. Directory names match ignoring case."""
     root = Path(folder)
-    m2ts = [(n, s) for n, s in _folder_files(root / "BDMV" / "STREAM") if n.lower().endswith(".m2ts")]
+    m2ts = [(n, s) for n, s in _folder_files(_subdir(root, "BDMV", "STREAM")) if n.lower().endswith(".m2ts")]
     if m2ts:
         return m2ts
-    return _folder_files(root / "VIDEO_TS") or None
+    return _folder_files(_subdir(root, "VIDEO_TS")) or None
 
 
 def _image_hash_files(source_path: str) -> list[tuple[str, int]] | None:
