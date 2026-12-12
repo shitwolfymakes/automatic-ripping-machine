@@ -36,7 +36,8 @@
     "season": 1,
     "disc": 2,
     "episode_order": null,
-    "shortlist": null
+    "shortlist": null,
+    "placement_holds": {}
   },
   "old": {
     "decision": "miss",

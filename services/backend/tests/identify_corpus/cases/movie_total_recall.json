@@ -37,7 +37,8 @@
         "year": 2012,
         "kind": "movie"
       }
-    ]
+    ],
+    "placement_holds": {}
   },
   "old": {
     "decision": "hold",

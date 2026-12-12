@@ -79,7 +79,10 @@
     "season": null,
     "disc": null,
     "episode_order": null,
-    "shortlist": null
+    "shortlist": null,
+    "placement_holds": {
+      "placement:feature_classes": []
+    }
   },
   "old": {
     "decision": "apply",

@@ -47,7 +47,8 @@
         "year": 2004,
         "kind": "tv"
       }
-    ]
+    ],
+    "placement_holds": {}
   },
   "old": {
     "decision": "hold",

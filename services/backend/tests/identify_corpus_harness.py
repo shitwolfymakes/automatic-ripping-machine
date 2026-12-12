@@ -147,7 +147,8 @@ class RecordingTransport(httpx.AsyncBaseTransport):
 class CorpusOutcome:
     """What an identify path decided for one disc: `apply` a work, `hold` it for review (with the rows offered,
     best first; an expected shortlist is sorted by year), or `miss`. `episode_order` lists `[ref, season, episode]`
-    for every placed title, by season and episode."""
+    for every placed title, by season and episode. `placement_holds` maps each placement claim source to its hold
+    reasons (empty for a placement that applies on its own)."""
 
     decision: str
     work: dict[str, Any] | None = None
@@ -155,6 +156,7 @@ class CorpusOutcome:
     disc: int | None = None
     episode_order: list[list[Any]] | None = None
     shortlist: list[dict[str, Any]] | None = None
+    placement_holds: dict[str, list[str]] | None = None
     # Requests the providers file had no response for; not part of the outcome itself.
     misses: tuple[str, ...] = field(default=(), compare=False)
 
@@ -167,6 +169,7 @@ class CorpusOutcome:
             disc=data.get("disc"),
             episode_order=data.get("episode_order"),
             shortlist=data.get("shortlist"),
+            placement_holds=data.get("placement_holds"),
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -177,6 +180,7 @@ class CorpusOutcome:
             "disc": self.disc,
             "episode_order": self.episode_order,
             "shortlist": self.shortlist,
+            "placement_holds": self.placement_holds,
         }
 
 
@@ -277,7 +281,15 @@ def describe(outcome: CorpusOutcome | None) -> str:
         parts.append(f"S{outcome.season}D{outcome.disc}")
     if outcome.episode_order:
         parts.append(_episodes_text(outcome.episode_order))
+    if outcome.placement_holds:
+        parts.append(_holds_text(outcome.placement_holds))
     return " ".join(parts)
+
+
+def _holds_text(holds: Mapping[str, list[str]]) -> str:
+    """`holds[tmdb:ambiguous tvdb:-]`: each placement source by its last id part, `-` when it holds nothing."""
+    cells = (f"{source.rsplit(':', 1)[-1]}:{','.join(reasons) or '-'}" for source, reasons in sorted(holds.items()))
+    return "holds[" + " ".join(cells) + "]"
 
 
 def _work_key(work: Mapping[str, Any]) -> tuple[Any, Any, Any]:
