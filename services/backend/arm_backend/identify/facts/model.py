@@ -16,7 +16,6 @@ from enum import StrEnum
 from typing import Literal
 
 from arm_common.enums import DiscType
-from arm_common.title_classes import m2ts_clip_number
 
 TextSource = Literal["bd_title", "iso_name", "volume_label"]
 
@@ -127,15 +126,11 @@ class StructureTitle:
     playlist: str | None
     angle: int | None
     segment_map: tuple[int, ...]
+    # The clip the title is mostly made of (its longest, else its first, else a raw `.m2ts` stream's number): its
+    # place in disc play order. None when unknown.
+    main_clip: int | None
     # The Blu-ray classifier's verdict (`primary`, `edition`, ...); None when the scan has no playlist structure.
     title_class: str | None
-
-    @property
-    def first_clip(self) -> int | None:
-        """The first clip the title plays: its segment map's first, else the number of a raw `.m2ts` stream."""
-        if self.segment_map:
-            return self.segment_map[0]
-        return m2ts_clip_number(self.source_file)
 
 
 @dataclass(frozen=True)

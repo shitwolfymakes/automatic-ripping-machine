@@ -79,7 +79,7 @@ class PlacementTrack:
     role: TrackRole | None
     placed_by_operator: bool
     excluded: bool
-    first_clip: int | None
+    main_clip: int | None
     # The claim source that set `role`; None when no source has (or the operator did).
     role_source: str | None = None
 

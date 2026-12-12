@@ -1,9 +1,9 @@
 """The `episode_runtime` placement: match a TV disc's titles against each ranked provider's episode list by runtime.
 
-Titles are taken in disc play order (first m2ts clip) when every eligible title has a clip number, else in MakeMKV
-title order. With no known season, every season the provider lists is fetched in `season_scan_order`; only the disc
-text's season or a sibling's can stop the scan early, and only when its fit would apply on its own. A fit the placer
-is not sure of carries `hold_reasons`; Decide chooses whether a held result is applied.
+Titles are taken in disc play order (each title's main m2ts clip) when every eligible title has a clip number, else in
+MakeMKV title order. With no known season, every season the provider lists is fetched in `season_scan_order`; only the
+disc text's season or a sibling's can stop the scan early, and only when its fit would apply on its own. A fit the
+placer is not sure of carries `hold_reasons`; Decide chooses whether a held result is applied.
 """
 
 from __future__ import annotations
@@ -56,16 +56,16 @@ def _eligible(track: PlacementTrack) -> bool:
 
 
 def _ordered_eligible(tracks: Sequence[PlacementTrack]) -> tuple[TitleOrder, list[TitleIn]]:
-    """The title order (`clip` when every eligible track has a first clip number, else `index`) and the eligible
+    """The title order (`clip` when every eligible track has a main clip number, else `index`) and the eligible
     tracks as matcher titles in that order."""
     eligible = [t for t in tracks if _eligible(t)]
-    order: TitleOrder = "clip" if eligible and all(t.first_clip is not None for t in eligible) else "index"
+    order: TitleOrder = "clip" if eligible and all(t.main_clip is not None for t in eligible) else "index"
     key = _clip_key if order == "clip" else _index_key
     return order, [TitleIn(ref=t.ref, seconds=t.seconds or 0) for t in sorted(eligible, key=key)]
 
 
 def _clip_key(track: PlacementTrack) -> tuple[int, int]:
-    return (track.first_clip or 0, track.index)
+    return (track.main_clip or 0, track.index)
 
 
 def _index_key(track: PlacementTrack) -> tuple[int, int]:
@@ -73,7 +73,7 @@ def _index_key(track: PlacementTrack) -> tuple[int, int]:
 
 
 def order_titles(tracks: Sequence[PlacementTrack]) -> list[TitleIn]:
-    """The eligible tracks as matcher titles, in disc play order (first clip when every one has it, else index)."""
+    """The eligible tracks as matcher titles, in disc play order (main clip when every one has it, else index)."""
     return _ordered_eligible(tracks)[1]
 
 

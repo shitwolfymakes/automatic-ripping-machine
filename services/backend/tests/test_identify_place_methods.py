@@ -25,7 +25,7 @@ from arm_backend.metadata.providers.thediscdb.snapshot import DiscMapMatch
 def _title(
     ref: str, index: int, seconds: int, source_file: str | None = None, cls: str | None = None, angle: int | None = None
 ) -> StructureTitle:
-    return StructureTitle(ref, index, seconds, None, source_file, None, angle, (), cls)
+    return StructureTitle(ref, index, seconds, None, source_file, None, angle, (), None, cls)
 
 
 def _facts(

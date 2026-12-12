@@ -31,7 +31,7 @@ def facts(s: ScanResult, *, source_name=None, enabled=ALL_TEXTS) -> DiscFacts:
 def structure_title(**kw) -> StructureTitle:
     base = dict(
         ref="0", index=0, seconds=60, chapters=None, source_file=None, playlist=None, angle=None, segment_map=(),
-        title_class=None,
+        main_clip=None, title_class=None,
     )  # fmt: skip
     return StructureTitle(**{**base, **kw})
 
@@ -96,11 +96,23 @@ def test_p_tv_feature_outranks_disc_marker():
     assert facts(scan([title(0, 100)], volume_label="MOVIE_DISC_1")).p_tv == 0.15
 
 
-def test_first_clip_from_segment_map():
-    assert structure_title(segment_map=(10, 11)).first_clip == 10
-    assert structure_title(source_file="00012.m2ts").first_clip == 12
-    assert structure_title(source_file="1").first_clip is None
-    assert structure_title().first_clip is None
+def test_main_clip_is_the_longest_clip_of_a_structure_scan_title():
+    """Kolchak BD disc 1: 00004.mpls plays an 11 s intro (clip 10), the episode (clip 4) and a 1 s clip 0."""
+    playlists = [
+        BdPlaylist(name="00004.mpls", clips=[10, 4, 0], clip_seconds=[11.0, 3078.6, 1.0], duration_seconds=3091, chapter_count=8),
+        BdPlaylist(name="00000.mpls", clips=[8, 0], clip_seconds=[3070.9, 1.0], duration_seconds=3072, chapter_count=8),
+    ]  # fmt: skip
+    clips = [BdClip(number=n, seconds=sec) for n, sec in ((0, 1.0), (4, 3078.6), (8, 3070.9), (10, 11.0))]
+    s = scan(disc_type=DiscType.BLURAY, playlists=playlists, clips=clips, min_title_length_seconds=120)
+    assert {t.ref: t.main_clip for t in facts(s).structure.titles} == {"00000.mpls": 8, "00004.mpls": 4}
+
+
+def test_main_clip_without_clip_lengths_is_the_first_clip_or_the_raw_stream():
+    multi = ScanTitle(index=0, duration_seconds=3000, segment_map=[10, 11])
+    raw = ScanTitle(index=1, duration_seconds=3000, source_file="00012.m2ts")
+    named = ScanTitle(index=2, duration_seconds=3000, source_file="1")
+    titles = facts(scan([multi, raw, named])).structure.titles
+    assert [t.main_clip for t in titles] == [10, 12, None]
 
 
 def test_disabled_text_not_read():
@@ -172,7 +184,7 @@ def test_structure_scan_refs_classes_and_feature_versions():
     assert [t.ref for t in f.structure.titles] == ["00001.mpls", "00002.mpls"]
     assert f.structure.structured
     assert f.structure.titles[0].segment_map == (10, 11)
-    assert f.structure.titles[0].first_clip == 10
+    assert f.structure.titles[0].main_clip == 10
     assert f.structure.titles[0].title_class == "primary"
     assert f.structure.feature_seconds == (6000,)
 

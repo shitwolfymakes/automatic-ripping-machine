@@ -19,8 +19,9 @@ import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
-from arm_common.disc_titles import MAKEMKV_MIN_TITLE_SECONDS, title_ref
+from arm_common.disc_titles import MAKEMKV_MIN_TITLE_SECONDS, main_clip, title_ref
 from arm_common.schemas import ScanTitle
+from arm_common.title_classes import m2ts_clip_number
 
 DURATION_TOLERANCE_SECONDS = 2
 
@@ -76,34 +77,16 @@ def _matching_ref(
     return _ref(match)
 
 
-def _main_clip(title: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
-    """The clip a title's playlist is mostly made of: its only clip, else its longest; None when unknown."""
-    clips = title.segment_map
-    if not clips:
-        return None
-    if len(set(clips)) == 1:
-        return clips[0]
-    if any(number not in clip_seconds for number in clips):
-        return None
-    return max(clips, key=lambda number: clip_seconds[number])
-
-
-def _raw_stream_clip(title: ScanTitle) -> int | None:
-    """The clip number of a MakeMKV title whose source is a raw `NNNNN.m2ts` stream, else None."""
-    stem, dot, extension = (title.source_file or "").lower().rpartition(".")
-    return int(stem) if dot and extension == "m2ts" and stem.isdigit() else None
-
-
 def _main_clip_match(
     ref_title: ScanTitle, candidates: Sequence[ScanTitle], clip_seconds: Mapping[int, float]
 ) -> ScanTitle | None:
     """The first of MakeMKV's `candidates` that is the raw stream of `ref_title`'s main clip, same angle and length."""
-    clip = _main_clip(ref_title, clip_seconds)
+    clip = main_clip(ref_title.segment_map, clip_seconds)
     if clip is None:
         return None
     for found in candidates:
         if (
-            _raw_stream_clip(found) == clip
+            m2ts_clip_number(found.source_file) == clip
             and (found.angle or 1) == (ref_title.angle or 1)
             and _lengths_agree(ref_title, found, clip_seconds)
         ):
