@@ -97,6 +97,13 @@ def test_0087_normalises_ids_in_identity_claims_and_report(conn: sa.Connection) 
     assert _job(conn, "j") == _metadata(_CLEAN)
 
 
+def test_0087_leaves_a_claim_source_without_a_job_claim_without_one(conn: sa.Connection) -> None:
+    claims = {"sources": {"preset": {"run_at": "2026-12-05T10:35:16Z", "tracks": {"0": {"selected": True}}}}}
+    _insert_job(conn, "j", {"identity_claims": claims})
+    _run(conn, "upgrade")
+    assert _job(conn, "j") == {"identity_claims": claims}
+
+
 def test_0087_normalised_ids_drop_blanks_and_stringify() -> None:
     module = _migration()
     assert module.normalised_ids(_RAW) == _CLEAN
