@@ -18,7 +18,7 @@ from arm_backend.identify.work.model import SearchQuery, WorkCandidate
 from arm_backend.identify.work.provider_calls import ProviderCalls
 from arm_backend.identify.work.queries import build_queries
 from arm_backend.identify.work.retrieve import clear_cache, retrieve
-from arm_backend.metadata.base import ProviderRecord
+from arm_backend.metadata.base import ProviderRecord, ProviderRef
 from arm_backend.metadata.sources import Kind
 from tests._identify_work import disc, text
 from tests._provider_fakes import (
@@ -113,6 +113,77 @@ async def test_merge_keeps_all_member_titles() -> None:
     assert [m.title for m in only.members] == ["Kolchak: The Night Stalker", "Kolchak The Night Stalker (1974)"]
     assert only.runtimes == (51.0,)
     assert only.result.ref.provider == "tvmaze"
+
+
+def kolchak_split_fake() -> AkaFake:
+    """Kolchak BD disc 1 on hifi: TMDb's row has no IMDb id, TVmaze dates the show 1972, TVDB's row carries the
+    IMDb id. TVmaze is searched before TVDB, and both queries find the same rows."""
+    fake = AkaFake()
+    for query in ("kolchak", "kolchak the night stalker"):
+        fake.tmdb_search[("tv", query)] = [tmdb_tv(5084, "Kolchak: The Night Stalker", "1974-09-13")]
+        fake.tvmaze_search[query] = [
+            tvmaze_show(3564, "Kolchak: The Night Stalker", "1972-01-11", 60, "tt0071003", 74463)
+        ]
+        fake.tvdb_search[query] = [tvdb_row(74463, "Kolchak: The Night Stalker", "1974", "tt0071003")]
+    return fake
+
+
+async def test_rows_that_share_a_provider_id_are_one_work_whatever_their_years() -> None:
+    fake = kolchak_split_fake()
+    queries = [
+        SearchQuery("kolchak", "volume_label", "core"),
+        SearchQuery("kolchak the night stalker", "volume_label", "core"),
+    ]
+    found = await run(
+        tv_disc("KOLCHAK"), ("tv",), providers(fake, episode_sources=["tmdb", "tvmaze", "tvdb"]), queries=queries
+    )
+    (only,) = found
+    assert [(m.provider, m.provider_ref) for m in only.members] == [
+        ("tmdb", "5084"),
+        ("tvmaze", "3564"),
+        ("tvdb", "series-74463"),
+    ]
+    assert (only.ids.get("imdb"), only.ids.get("tvmaze"), only.ids.get("tvdb")) == ("tt0071003", "3564", "74463")
+
+
+def _record(provider: str, ref: str, **ids: str) -> ProviderRecord:
+    return ProviderRecord("Show", 1974, "tv", ProviderRef(provider, ref), dict(ids))
+
+
+def _group(**members: ProviderRecord) -> Any:
+    return retrieve_module._Group("tv", {p: retrieve_module._Hit(r, 0) for p, r in members.items()})
+
+
+def test_a_second_record_of_a_provider_takes_the_slot_when_the_group_names_its_id() -> None:
+    group = _group(tmdb=_record("tmdb", "5084", tmdb="5084", tvdb="74463"), tvdb=_record("tvdb", "series-1", tvdb="1"))
+    groups = [group]
+    offered = retrieve_module._Hit(_record("tvdb", "series-74463", tvdb="74463", tmdb="5084"), 3)
+    retrieve_module._add(groups, "tv", "tvdb", offered)
+    assert groups == [group]
+    assert group.members["tvdb"].result.ref.ref == "series-74463"
+
+
+def test_the_held_record_keeps_the_slot_when_the_group_names_its_id_or_names_none() -> None:
+    named = _group(tmdb=_record("tmdb", "5084", tvdb="74463"), tvdb=_record("tvdb", "series-74463", tvdb="74463"))
+    retrieve_module._offer(named, "tvdb", retrieve_module._Hit(_record("tvdb", "series-2", tvdb="2"), 0))
+    assert named.members["tvdb"].result.ref.ref == "series-74463"
+    unnamed = _group(tmdb=_record("tmdb", "5084"), tvdb=_record("tvdb", "series-1", tvdb="1"))
+    retrieve_module._offer(unnamed, "tvdb", retrieve_module._Hit(_record("tvdb", "series-2", tvdb="2"), 0))
+    assert unnamed.members["tvdb"].result.ref.ref == "series-1"
+
+
+def test_a_provider_without_an_id_key_names_no_id() -> None:
+    assert retrieve_module._named_ids(_group(tmdb=_record("tmdb", "1", tvdb="2")), "unregistered") == set()
+
+
+def test_ids_match_on_any_shared_key_and_kind_tags_must_agree() -> None:
+    match = retrieve_module._id_match
+    assert match({"tvmaze": "3564"}, {"tvmaze": "3564", "imdb": "tt1"}) is True
+    assert match({"tvmaze": "1", "imdb": "tt1"}, {"tvmaze": "2", "imdb": "tt1"}) is True
+    assert match({"tvdb": "1"}, {"tvdb": "2"}) is False
+    assert match({"tmdb": "5", "tmdb_kind": "tv"}, {"tmdb": "5", "tmdb_kind": "movie"}) is False
+    assert match({"tmdb": "5", "tmdb_kind": "tv"}, {"tmdb": "5"}) is True
+    assert match({"tmdb": "5"}, {"tvdb": "5", "tmdb_kind": "tv"}) is None
 
 
 async def test_merge_on_title_and_year_within_one() -> None:
