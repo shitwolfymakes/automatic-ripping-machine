@@ -11,9 +11,11 @@
 		disabled?: boolean;
 		/** Called with the typed number, or null when cleared. */
 		onchange: (episode: number | null) => void;
+		/** Called on each keystroke, before the number is committed. */
+		oninput?: () => void;
 	}
 
-	let { number, name, label, disabled = false, onchange }: Props = $props();
+	let { number, name, label, disabled = false, onchange, oninput }: Props = $props();
 </script>
 
 <!-- A title's episode number, typed in place, with the episode's name beside it. -->
@@ -22,6 +24,7 @@
 		type="text"
 		value={number ?? ''}
 		onchange={(e) => onchange(parseEpisodeNumber(e.currentTarget.value))}
+		{oninput}
 		placeholder="--"
 		aria-label={label}
 		{disabled}

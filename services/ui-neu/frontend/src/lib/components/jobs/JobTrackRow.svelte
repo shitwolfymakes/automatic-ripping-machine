@@ -104,15 +104,17 @@
 	let episodeEditable = $derived(
 		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
 	);
-	let episodeError = $state<string | null>(null);
+	// Why the last episode save failed, kept with the job it failed on: a reload of the job or a new edit drops it.
+	let episodeFailure = $state.raw<{ job: JobView; message: string } | null>(null);
+	let episodeError = $derived(episodeFailure?.job === job ? episodeFailure.message : null);
 
 	async function saveEpisode(episode: number | null) {
-		episodeError = null;
+		episodeFailure = null;
 		try {
 			await updateTrack(job.id, track.id, { episode_number: episode });
 			ontrackedited();
 		} catch (e) {
-			episodeError = errorMessage(e, 'Could not save the episode');
+			episodeFailure = { job, message: errorMessage(e, 'Could not save the episode') };
 		}
 	}
 
@@ -226,6 +228,7 @@
 					label="Episode number of track {track.index}"
 					disabled={track.excluded}
 					onchange={saveEpisode}
+					oninput={() => (episodeFailure = null)}
 				/>
 				{#if episodeError}<span class="field-error" role="alert">{episodeError}</span>{/if}
 			{:else if track.episode_number != null}

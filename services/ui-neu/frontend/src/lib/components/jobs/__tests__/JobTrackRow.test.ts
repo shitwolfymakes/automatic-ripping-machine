@@ -417,6 +417,25 @@ describe('JobTrackRow', () => {
 			expect(ontrackedited).not.toHaveBeenCalled();
 		});
 
+		it('drops the episode save error when the field is edited again', async () => {
+			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
+			renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
+			const input = within(cell('Episode')).getByRole('textbox');
+			await fireEvent.change(input, { target: { value: '' } });
+			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
+			await fireEvent.input(input, { target: { value: '4' } });
+			expect(within(cell('Episode')).queryByRole('alert')).toBeNull();
+		});
+
+		it('drops the episode save error when the job reloads', async () => {
+			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
+			const view = renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
+			await fireEvent.change(within(cell('Episode')).getByRole('textbox'), { target: { value: '' } });
+			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
+			await view.rerender({ job: createJob({ status: 'awaiting_review' }) });
+			expect(within(cell('Episode')).queryByRole('alert')).toBeNull();
+		});
+
 		it('keeps the episode read-only after the start and for a non-admin', () => {
 			renderRow(pilot(), { tracksAreSeries: true, phase: 'live' });
 			expect(within(cell('Episode')).queryByRole('textbox')).toBeNull();
