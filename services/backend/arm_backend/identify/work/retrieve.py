@@ -1,11 +1,13 @@
 """Collect the work candidates a disc's queries find, merged across providers.
 
 Each query is searched for each kind on each provider that serves it, through `ProviderCalls` (whose budget caps the
-calls of one identify). Results merge into one candidate per work: on a shared IMDb id, else on the same folded
-title words, kind and a year within one. Then, in order: one year-filtered search (on the first provider whose
+calls of one identify). Results merge into one candidate per work: on a shared id (IMDb's or any provider's own),
+else on the same folded title words, kind and a year within one. A group holds one record per provider; when a
+second record of a provider shares an id with the group, the group keeps the record whose own id the other members
+name. Then, in order: one year-filtered search (on the first provider whose
 search takes a year for that kind) by a trusted disc year that no result carries; detail calls that fill the
-runtime of the best-scoring candidates lacking one (when the disc has a runtime to compare); a re-merge on the
-IMDb ids the details brought; akas, from the first provider that answers them, for the best TV candidates.
+runtime of the best-scoring candidates lacking one (when the disc has a runtime to compare); a re-merge of the
+groups that share an id (some learnt from details); akas, from the first provider that answers them, for the best TV candidates.
 Provider answers are cached for the process (errors never), so a re-identify costs no call.
 """
 
@@ -31,7 +33,7 @@ from arm_backend.identify.work.provider_calls import ProviderCalls
 from arm_backend.identify.work.score import score
 from arm_backend.metadata.base import ProviderRecord, country_codes, other_titles, stamp_provider, video_extension
 from arm_backend.metadata.details_cache import TtlCache
-from arm_backend.metadata.providers.registry import ProviderSpec, spec, specs
+from arm_backend.metadata.providers.registry import ProviderSpec, kind_scoped_keys, spec, specs
 from arm_backend.metadata.sources import Kind
 
 _CACHE: TtlCache[tuple[Any, ...], Any] = TtlCache(RETRIEVAL.cache_seconds, RETRIEVAL.cache_entries)
@@ -151,12 +153,60 @@ def _same_entry(provider: str, result: ProviderRecord, group: _Group) -> bool | 
     return True if ref is not None and ref == held.result.ref.ref else None
 
 
+def _id_keys() -> tuple[str, ...]:
+    """Every key a work's id is stated under: the cross-reference key, then each provider's own."""
+    return tuple(dict.fromkeys([CROSS_REFERENCE_ID, *(s.id_key for s in specs() if s.id_key)]))
+
+
+def _same_id(a: ExternalIds, b: ExternalIds, key: str, tags: dict[str, str]) -> bool:
+    """Whether `a` and `b` state the same `key` id; a kind-scoped key also needs kind tags that agree when both
+    state one."""
+    tag = tags.get(key)
+    tags_agree = tag is None or not a.get(tag) or not b.get(tag) or a[tag] == b[tag]
+    return str(a[key]) == str(b[key]) and tags_agree
+
+
+def _id_match(a: ExternalIds, b: ExternalIds) -> bool | None:
+    """True when `a` and `b` state one id alike, False when every id both state differs, None when they state no id
+    under a common key."""
+    tags = dict(kind_scoped_keys())
+    verdicts = [_same_id(a, b, key, tags) for key in _id_keys() if a.get(key) and b.get(key)]
+    return any(verdicts) if verdicts else None
+
+
 def _belongs(result: ProviderRecord, group: _Group) -> bool:
-    imdb, group_imdb = result.ids.get(CROSS_REFERENCE_ID), group.ids().get(CROSS_REFERENCE_ID)
-    if imdb and group_imdb:
-        return bool(imdb == group_imdb)
+    shared = _id_match(result.ids, group.ids())
+    if shared is not None:
+        return shared
     first = next(iter(group.members.values())).result
     return _same_title(result.title, first.title) and _years_compatible(_row_year(result), _row_year(first))
+
+
+def _own_id(result: ProviderRecord, provider: str) -> str | None:
+    """The record's id under its provider's own key, else its ref."""
+    found = spec(provider)
+    value = result.ids.get(found.id_key) if found is not None and found.id_key else None
+    return str(value) if value else result.ref.ref
+
+
+def _named_ids(group: _Group, provider: str) -> set[str]:
+    """The ids the group's members other than `provider`'s state under `provider`'s own key."""
+    found = spec(provider)
+    key = found.id_key if found is not None else None
+    if not key:
+        return set()
+    return {str(h.result.ids[key]) for p, h in group.members.items() if p != provider and h.result.ids.get(key)}
+
+
+def _offer(group: _Group, provider: str, hit: _Hit) -> None:
+    """Fill `provider`'s slot of `group` with `hit`; a held record stays unless only `hit`'s own id is the one the
+    group's other members name."""
+    held = group.members.get(provider)
+    if held is not None:
+        named = _named_ids(group, provider)
+        if _own_id(held.result, provider) in named or _own_id(hit.result, provider) not in named:
+            return
+    group.members[provider] = hit
 
 
 def _add(groups: list[_Group], kind: Kind, provider: str, hit: _Hit) -> None:
@@ -168,8 +218,8 @@ def _add(groups: list[_Group], kind: Kind, provider: str, hit: _Hit) -> None:
         same = _same_entry(provider, hit.result, group)
         if same:
             return
-        if same is False and _belongs(hit.result, group):
-            group.members[provider] = hit
+        if (same is None and _id_match(hit.result.ids, group.ids())) or (same is False and _belongs(hit.result, group)):
+            _offer(group, provider, hit)
             return
     groups.append(_Group(kind, {provider: hit}))
 
@@ -179,21 +229,21 @@ def _add_rows(groups: list[_Group], kind: Kind, provider: str, rows: Sequence[Pr
         _add(groups, kind, provider, _Hit(result, rank))
 
 
-def _shares_imdb(target: _Group, group: _Group) -> bool:
-    imdb = group.ids().get(CROSS_REFERENCE_ID)
-    disjoint = not target.members.keys() & group.members.keys()
-    return bool(imdb) and disjoint and target.kind == group.kind and target.ids().get(CROSS_REFERENCE_ID) == imdb
+def _shares_id(target: _Group, group: _Group) -> bool:
+    return target.kind == group.kind and bool(_id_match(target.ids(), group.ids()))
 
 
 def _remerge(groups: list[_Group]) -> list[_Group]:
-    """Groups that share an IMDb id (learnt from details) are one work."""
+    """Groups that share an id (some learnt from details) are one work; where both hold a record of one provider, the
+    slot rule of `_offer` picks the one kept."""
     merged: list[_Group] = []
     for group in groups:
-        target = next((m for m in merged if _shares_imdb(m, group)), None)
+        target = next((m for m in merged if _shares_id(m, group)), None)
         if target is None:
             merged.append(group)
-        else:
-            target.members.update(group.members)
+            continue
+        for provider, hit in group.members.items():
+            _offer(target, provider, hit)
     return merged
 
 
