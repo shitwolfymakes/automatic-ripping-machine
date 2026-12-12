@@ -335,6 +335,24 @@ def test_a_field_owned_by_an_unknown_source_goes_back_to_its_default() -> None:
     assert track.episode_number is None and track.identity_provenance is None
 
 
+def test_a_file_name_the_disc_map_no_longer_claims_is_cleared_and_a_typed_one_kept() -> None:
+    """A rematch after the disc map stopped claiming file names clears the names it set before; a file name typed in
+    the track editor stays."""
+    stale = _track(
+        "1", custom_filename="Show- Season 4.0 (Disc 1).mkv", identity_provenance={"custom_filename": DISC_MAP}
+    )
+    typed = _track("2", custom_filename="Pilot.mkv", identity_provenance={"custom_filename": "manual"})
+    claims = _claims(
+        **{
+            DISC_MAP: SourceClaims(tracks={"1": TrackClaim(episode=1), "2": TrackClaim(episode=2)}),
+            "manual": SourceClaims(tracks={"2": TrackClaim(filename="Pilot.mkv")}),
+        }
+    )
+    _apply(_job(), [stale, typed], _resolve(claims))
+    assert stale.custom_filename is None and "custom_filename" not in (stale.identity_provenance or {})
+    assert typed.custom_filename == "Pilot.mkv" and typed.identity_provenance["custom_filename"] == "manual"
+
+
 def test_apply_role_and_excluded_follow_their_winner() -> None:
     track = _track(role=TrackRole.EXTRA, excluded=True)
     claim = TrackClaim(role=TrackRole.MAIN, selected=True)
