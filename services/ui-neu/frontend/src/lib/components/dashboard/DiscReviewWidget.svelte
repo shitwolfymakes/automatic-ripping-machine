@@ -10,13 +10,13 @@
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
-	import { heldReportOf, isRippedAwaitingIdentity, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
+	import { heldReportOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
+	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import {
 		appliedSessionName,
 		cancelWording,
 		reviewSourceRow,
 		reviewStatusLabel,
-		startBlockedReason,
 		titlesFailedNote
 	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
@@ -57,9 +57,6 @@
 
 	let { job, drive, paused = false, manualWaitSeconds = 60, onrefresh, ondismiss }: Props = $props();
 
-	// awaiting_review = the timed review gate (Start / countdown); other waiting
-	// statuses (awaiting_user_id / ripped_awaiting_identify) are identify-only.
-	let isReviewGate = $derived(job?.status === 'awaiting_review');
 	// The countdown is frozen by the global pause OR this disc's own pause.
 	let countdownPaused = $derived(paused || !!job?.manual_pause);
 
@@ -97,34 +94,25 @@
 	// refresh. Falls back to the prop before the first detail load. Only read
 	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
 	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
-	let status = $derived(displayJob.status);
-	// The rip is done but identification never landed: the ripped placeholder,
-	// or a ripped (or partial) job still flagged unidentified.
-	let rippedNeedsIdentity = $derived.by(() => {
-		const current = reviewData.detail?.job ?? job;
-		return !!current && isRippedAwaitingIdentity(current);
-	});
-	// "Start rip" (save + start) stays available through the whole review phase —
-	// including after a metadata Save has identified the disc — so saving never
-	// removes the way to start the rip. On a disc that already ripped the same
-	// button only saves the identity. Cancel still abandons.
-	let canStart = $derived(
-		['awaiting_user_id', 'awaiting_review', 'identified'].includes(status) || rippedNeedsIdentity
+	// The live list job owns the status; the reloaded detail may lag behind it.
+	let gate = $derived(
+		reviewGateOf(
+			{ ...displayJob, status: job?.status ?? displayJob.status },
+			reviewData.detail?.titles_read,
+			actions.titlesRetryPending
+		)
 	);
-	// Post-rip phase: the disc already ripped, has its identity, and is awaiting
-	// a transcode session. The card comes back so the operator can apply a
-	// session (which starts the transcode) and fix metadata. No countdown, and
-	// "Apply session" is primary.
-	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
-
-	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason.
+	let {
+		isReviewGate,
+		rippedNeedsIdentity,
+		canStart,
+		isPostRip,
+		startBlocked,
+		titlesFailed,
+		wholeDiscOffered,
+		retryPending
+	} = $derived(gate);
 	let titlesRead = $derived(reviewData.detail?.titles_read);
-	let startBlocked = $derived(startBlockedReason(titlesRead?.state));
-	// A failed read swaps Start for its outcomes: retry, a whole-disc copy (at
-	// the review gate only) or eject, which is Cancel's abandon.
-	let titlesFailed = $derived(titlesRead?.state === 'failed');
-	let wholeDiscOffered = $derived(titlesFailed && isReviewGate);
-	let retryPending = $derived(actions.titlesRetryPending && titlesRead?.state === 'pending');
 	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
 	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
