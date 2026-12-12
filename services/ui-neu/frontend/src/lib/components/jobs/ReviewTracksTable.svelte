@@ -9,6 +9,7 @@
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import SeriesTitlesTable from './SeriesTitlesTable.svelte';
+	import TitleTables from './TitleTables.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -135,106 +136,59 @@
 {/snippet}
 
 <div class="review-tracks-table-wrap">
-	{#if errorMessage}
-		<p class="field-error mb-2">{errorMessage}</p>
-	{/if}
-	{#if grouped}
-		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
-		{@render banners()}
-		<div class="flex flex-col gap-4">
-			{#each groups as group (group.key)}
-				<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} isTv={false} {onrefresh} />
-			{/each}
-		</div>
-	{:else if series}
-		{@render banners()}
-		<SeriesTitlesTable {job} {tracks} canEdit={$isAdmin} {onrefresh} {fileNames} />
-	{:else if rows.length > 0}
-		{@render banners()}
-		<div>
-			<h4 class="mb-2 review-tracks-table-heading">
-				{tracks.length ? 'Tracks' : 'Scanned titles'} ({rows.length})
-			</h4>
-			<div class="overflow-x-auto review-tracks-table-scroll">
-				<table class="table review-tracks-table">
-					<thead>
-						<tr>
-							<th class="table-header">#</th>
-							<th class="table-header">{isMusic ? 'Name' : 'Title'}</th>
-							{#if isTv}<th class="table-header">Episode</th>{/if}
-							<th class="table-header">Length</th>
-							<th class="table-header">Size</th>
-							<th class="table-header">Include</th>
-							<th class="table-header">Source</th>
-							{#if isVideo}<th class="table-header w-8"></th>{/if}
-						</tr>
-					</thead>
-					<tbody>
-						{#each rows as row (row.trackId ?? `scan-${row.index}`)}
-							{@render trackRow(row)}
-						{/each}
-					</tbody>
-				</table>
+	<TitleTables>
+		{#if errorMessage}
+			<p class="field-error mb-2">{errorMessage}</p>
+		{/if}
+		{#if grouped}
+			<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+			{@render banners()}
+			<div class="flex flex-col gap-4">
+				{#each groups as group (group.key)}
+					<TitleGroupTable {group} {job} {tracks} canEdit={$isAdmin} isTv={false} {onrefresh} />
+				{/each}
 			</div>
-		</div>
-	{:else}
-		<p class="review-tracks-table-empty">No tracks yet.</p>
-	{/if}
+		{:else if series}
+			{@render banners()}
+			<SeriesTitlesTable {job} {tracks} canEdit={$isAdmin} {onrefresh} {fileNames} />
+		{:else if rows.length > 0}
+			{@render banners()}
+			<div>
+				<h4 class="mb-2 review-tracks-table-heading">
+					{tracks.length ? 'Tracks' : 'Scanned titles'} ({rows.length})
+				</h4>
+				<div class="overflow-x-auto review-tracks-table-scroll">
+					<table class="table review-tracks-table">
+						<thead>
+							<tr>
+								<th class="table-header">#</th>
+								<th class="table-header">{isMusic ? 'Name' : 'Title'}</th>
+								{#if isTv}<th class="table-header">Episode</th>{/if}
+								<th class="table-header">Length</th>
+								<th class="table-header">Size</th>
+								<th class="table-header">Include</th>
+								<th class="table-header">Source</th>
+								{#if isVideo}<th class="table-header w-8"></th>{/if}
+							</tr>
+						</thead>
+						<tbody>
+							{#each rows as row (row.trackId ?? `scan-${row.index}`)}
+								{@render trackRow(row)}
+							{/each}
+						</tbody>
+					</table>
+				</div>
+			</div>
+		{:else}
+			<p class="review-tracks-table-empty">No tracks yet.</p>
+		{/if}
+	</TitleTables>
 </div>
 
 <style>
 	.review-tracks-table-wrap {
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-scroll) {
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-md);
-	}
-	/* cell padding is 0.75rem/0.375rem (0.5rem horizontally for the Episode column), between
-	   table's own default padding and table-compact's - a custom override
-	   rather than either preset */
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table) {
-		font-size: 0.75rem;
-		line-height: 1rem;
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table .table-header) {
-		padding: 0.375rem 0.75rem;
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table .table-cell) {
-		padding: 0.375rem 0.75rem;
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-search-btn[aria-pressed='true']) {
-		color: var(--color-primary);
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-heading) {
-		font-size: 0.875rem;
-		line-height: 1.25rem;
-		font-weight: 600;
-		color: var(--color-text-secondary);
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-title) {
-		font-weight: 500;
-		color: var(--color-text-secondary);
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-faint) {
-		color: var(--color-text-faint);
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-secondary) {
-		color: var(--color-text-secondary);
-	}
-	/* shared with TitleGroupTable and SeriesTitlesTable */
-	.review-tracks-table-wrap :global(.review-tracks-table-muted) {
-		color: var(--color-text-muted);
 	}
 	.review-tracks-table-empty {
 		font-size: 0.875rem;
