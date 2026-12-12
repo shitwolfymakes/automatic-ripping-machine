@@ -81,7 +81,19 @@
         6
       ]
     ],
-    "shortlist": null
+    "shortlist": null,
+    "placement_holds": {
+      "placement:episode_runtime:tmdb": [
+        "ambiguous"
+      ],
+      "placement:episode_runtime:tvmaze": [
+        "ambiguous",
+        "nominal_runtimes"
+      ],
+      "placement:episode_runtime:tvdb": [
+        "ambiguous"
+      ]
+    }
   },
   "old": {
     "decision": "miss",

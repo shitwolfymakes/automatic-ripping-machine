@@ -16,6 +16,8 @@ from arm_common.schemas import ScanResult, flag_is_set
 from arm_common.schemas.identify import IdentifyReport, ReportCandidate
 from fastapi.testclient import TestClient
 
+from arm_backend.identify.resolve.claims import claims_of
+from arm_backend.identify.resolve.precedence import PLACEMENT_PREFIX
 from arm_backend.identify.stored import stored_report
 from arm_backend.identify.work.retrieve import clear_cache
 from arm_backend.identify.wiring import build_identification
@@ -97,6 +99,16 @@ def _episode_order(tracks: list[Track]) -> list[list[Any]] | None:
     return sorted(placed, key=lambda row: (row[1] or 0, row[2], row[0])) or None
 
 
+def _placement_holds(job: Job) -> dict[str, list[str]]:
+    """Each placement claim source's hold reasons, as the placer stored them."""
+    sources = claims_of(job).sources
+    return {
+        sid: list(source.extra.get("hold_reasons", []))
+        for sid, source in sources.items()
+        if sid.startswith(PLACEMENT_PREFIX)
+    }
+
+
 def read_outcome(db: FakeSession, job_id: str) -> CorpusOutcome:
     """The job's identity, season/disc and placed episodes as the corpus compares them."""
     job = next(j for j in db.rows["jobs"] if j.id == job_id)
@@ -109,6 +121,7 @@ def read_outcome(db: FakeSession, job_id: str) -> CorpusOutcome:
         disc=job.disc_number,
         episode_order=_episode_order(tracks),
         shortlist=shortlist,
+        placement_holds=_placement_holds(job),
     )
 
 

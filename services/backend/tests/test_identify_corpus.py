@@ -148,8 +148,16 @@ def _outcome(**kw: Any) -> CorpusOutcome:
 
 
 def test_an_outcome_round_trips_through_json_and_ignores_misses_when_compared() -> None:
-    outcome = _outcome(season=1, disc=2, episode_order=[["0", 1, 7]], misses=("x",))
+    holds = {"placement:episode_runtime:tmdb": ["ambiguous"]}
+    outcome = _outcome(season=1, disc=2, episode_order=[["0", 1, 7]], placement_holds=holds, misses=("x",))
     assert CorpusOutcome.from_json(outcome.to_json()) == outcome
+
+
+def test_placement_holds_are_compared_and_shown() -> None:
+    held = _outcome(placement_holds={"placement:episode_runtime:tmdb": ["ambiguous"], "placement:feature_classes": []})
+    clean = _outcome(placement_holds={"placement:episode_runtime:tmdb": []})
+    assert not meets(clean, held)
+    assert describe(held) == "apply Friends (1994) tv holds[tmdb:ambiguous feature_classes:-]"
 
 
 def test_run_case_hands_the_runner_the_case_and_reports_misses(tmp_path: Path) -> None:
@@ -258,7 +266,7 @@ def test_a_held_match_offers_the_held_candidate_itself() -> None:
     lost = _candidate("Lost", 2004, 90.0)
     report = IdentifyReport(decision="accept", candidates=[lost], held=lost, identified_at=NOW)
     assert read_outcome(_held_job(report), "job_1") == CorpusOutcome(
-        decision="hold", shortlist=[{"title": "Lost", "year": 2004, "kind": "tv"}]
+        decision="hold", shortlist=[{"title": "Lost", "year": 2004, "kind": "tv"}], placement_holds={}
     )
 
 

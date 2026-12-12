@@ -61,7 +61,10 @@
         4
       ]
     ],
-    "shortlist": null
+    "shortlist": null,
+    "placement_holds": {
+      "placement:episode_runtime:tmdb": []
+    }
   },
   "old": {
     "decision": "apply",

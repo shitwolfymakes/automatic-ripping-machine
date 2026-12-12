@@ -3,7 +3,8 @@
 Each `cases/<name>.json` is one disc: `scan` (a `ScanResult`), `source_name` (the ISO file name, or null), `now`,
 `providers` (the file in `providers/` that answers its provider calls), `expected` (the identity a person wrote down:
 `decision` `apply`/`hold`/`miss`, `work` `{title, year, kind}` or null, `season`, `disc`, `episode_order` as
-`[ref, season, episode]` rows sorted by season and episode, and `shortlist` rows sorted by year for a hold),
+`[ref, season, episode]` rows sorted by season and episode, `shortlist` rows sorted by year for a hold, and
+`placement_holds`, each placement claim source's hold reasons),
 `expected_confidence` (`high`, or `check` while a real-world fact still needs confirming) and `old` (what the
 current identify path produces; a comparison column, never a target). A providers file is either
 `{"mode": "catalog", "works": [...]}`, a list of movies and shows (titles, akas, years, ids, runtimes, episodes)
