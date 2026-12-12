@@ -17,7 +17,6 @@ vi.mock('$lib/stores/auth', async () => {
 		__setRole: (r: string | null) => _role.set(r)
 	};
 });
-vi.mock('$lib/api/jobs', () => ({ startWaitingJob: vi.fn() }));
 
 async function setRole(role: string | null) {
 	const auth = (await import('$lib/stores/auth')) as unknown as { __setRole: (r: string | null) => void };

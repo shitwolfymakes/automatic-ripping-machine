@@ -48,7 +48,7 @@
 		type="button"
 		onclick={onretrytitles}
 		disabled={actions.retryingTitles || gate.retryPending}
-		class="btn disc-review-widget-action-btn"
+		class="btn review-start-buttons-action"
 		title="Read this disc's titles with MakeMKV again"
 	>
 		{retryLabel}
@@ -58,7 +58,7 @@
 			type="button"
 			onclick={() => onripwholedisc('data')}
 			disabled={actions.starting}
-			class="btn disc-review-widget-action-btn"
+			class="btn review-start-buttons-action"
 			title="Copy the whole disc the way a data disc rips"
 		>
 			Rip as data disc
@@ -67,7 +67,7 @@
 			type="button"
 			onclick={() => onripwholedisc('iso')}
 			disabled={actions.starting}
-			class="btn disc-review-widget-action-btn"
+			class="btn review-start-buttons-action"
 			title="Copy the whole disc as one ISO image"
 		>
 			ISO dump
@@ -78,9 +78,38 @@
 		type="button"
 		onclick={onstartrip}
 		disabled={actions.starting || !!gate.startBlocked}
-		class="btn disc-review-widget-success-btn"
+		class="btn review-start-buttons-success"
 		title={startTitle}
 	>
 		{startLabel}
 	</button>
 {/if}
+
+<style>
+	/* the buttons size and colour themselves, so they look the same in any parent: a tinted fill with
+	   a ring (box-shadow, no layout space) between .btn's default and .btn-sm sizes */
+	.review-start-buttons-action,
+	.review-start-buttons-success {
+		min-height: auto;
+		padding: 0.375rem 0.75rem;
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		border: 0;
+	}
+	.review-start-buttons-action {
+		background: var(--color-primary-tint-1);
+		box-shadow: 0 0 0 1px var(--color-border);
+		color: var(--color-text-secondary);
+	}
+	.review-start-buttons-action:hover {
+		background: var(--color-primary-tint-2);
+	}
+	.review-start-buttons-success {
+		background: var(--color-success);
+		color: var(--color-on-primary);
+	}
+	.review-start-buttons-success:hover {
+		background: var(--color-success);
+		filter: brightness(0.9);
+	}
+</style>
