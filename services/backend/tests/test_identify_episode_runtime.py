@@ -329,6 +329,26 @@ def test_a_hinted_season_with_realistic_runtimes_stops_the_scan() -> None:
     assert result.hold_reasons == ()
 
 
+# 26 sitcom-length episodes (seed-2 runtimes of the reviewer's probe); the disc holds E11-E23 without E17.
+_SITCOM = [1334, 1343, 1341, 1412, 1363, 1508, 1491, 1398, 1384, 1475, 1374, 1475, 1329]
+_SITCOM += [1468, 1494, 1360, 1430, 1483, 1420, 1505, 1450, 1415, 1459, 1433, 1448, 1388]
+
+
+def test_a_disc_missing_one_episode_mid_run_is_held_not_applied() -> None:
+    """The trade-off of preferring disc order: a disc that really lacks one episode mid-run (E17 here) is placed as
+    one contiguous run, E11-E22, since skipping E17 costs about as much as the runtime differences it explains.
+    The titles after the gap land one episode early, so the fit is held at no confidence for the operator to
+    check instead of being applied."""
+    disc = [rt for number, rt in enumerate(_SITCOM, start=1) if 11 <= number <= 23 and number != 17]
+    provider = FakeProvider(seasons={1: make_season(1, _SITCOM)})
+
+    result = _one(episode_ctx(disc, [provider]))
+
+    assert [result.tracks[str(i)].episode for i in range(12)] == list(range(11, 23))
+    assert {p.confidence for p in result.tracks.values()} == {0.0}
+    assert result.hold_reasons == ("ambiguous", "low_confidence")
+
+
 def test_slot_runtimes_that_fit_are_not_nominal() -> None:
     provider = FakeProvider(seasons={1: make_season(1, [600, 1800, 2700, 1200, 2400, 3000])})
 

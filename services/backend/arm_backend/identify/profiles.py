@@ -157,7 +157,8 @@ class EpisodeHoldThresholds:
     nominal_slot_s: int
     # An alignment whose runner-up (the best one with a placed title barred from its episode) costs less than this
     # many seconds more was decided by runtime noise: its matches' confidence scales down with that gap (to 0 when the
-    # runner-up costs no more) and it is held as ambiguous.
+    # runner-up costs no more) and it is held as ambiguous. 30 s is half a minute: providers list episode runtimes in
+    # whole minutes, so a gap smaller than half that rounding says nothing about which episode a title is.
     alignment_margin_s: float = 30.0
     # A result with no hold that places at least this share of the titles stops the provider loop.
     coverage_stop: float = 0.8
