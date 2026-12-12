@@ -1687,7 +1687,7 @@ def test_identify_thediscdb_match_stamps_map_and_uses_exact_identity(job_log: Li
     by_ref = {t.source_ref: t for t in tracks}
     assert by_ref["0"].role == "main"
     assert by_ref["0"].identity_provenance["role"] == "thediscdb"
-    assert by_ref["0"].custom_filename == "Main.mkv"
+    assert by_ref["0"].custom_filename is None
     assert by_ref["0"].excluded is False
 
 

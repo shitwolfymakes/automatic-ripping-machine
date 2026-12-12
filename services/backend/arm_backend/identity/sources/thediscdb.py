@@ -98,7 +98,8 @@ def _type_name(item: dict[str, Any]) -> str:
 
 def _track_fields(entry: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]:
     """The track-claim fields an entry proposes: role, episode name, season,
-    episode, file name and selection."""
+    episode and selection. The entry's `Comment` is the submitter's MakeMKV
+    output name, often the same on every title, so it names no track."""
     type_name = _type_name(item)
     fields: dict[str, Any] = {"role": role_for_disc_type(type_name)}
     if item.get("Title"):
@@ -109,8 +110,6 @@ def _track_fields(entry: dict[str, Any], item: dict[str, Any]) -> dict[str, Any]
     episode = _int_or_none(item.get("Episode"))
     if episode is not None:
         fields["episode"] = episode
-    if entry.get("Comment"):
-        fields["filename"] = str(entry["Comment"])
     if type_name in _SELECT_TYPES:
         fields["selected"] = True
     return fields

@@ -113,6 +113,21 @@ def test_apply_resets_owned_field_when_no_winner() -> None:
     assert track.identity_provenance is None
 
 
+def test_rematch_without_a_filename_claim_clears_thediscdb_filename_keeps_manual() -> None:
+    # A TheDiscDB run that no longer claims a filename clears the one it set; a hand-set one stays.
+    from_disc_db = _track("1", custom_filename="Disc.mkv", identity_provenance={"custom_filename": "thediscdb"})
+    by_hand = _track("2", custom_filename="Mine.mkv", identity_provenance={"custom_filename": "manual"})
+    claims = _claims(
+        thediscdb=SourceClaims(tracks={"1": TrackClaim(episode=1), "2": TrackClaim(episode=2)}),
+        manual=SourceClaims(tracks={"2": TrackClaim(filename="Mine.mkv")}),
+    )
+    apply_resolution(_job(), [from_disc_db, by_hand], resolve(claims, tiers=TIERS))
+    assert from_disc_db.custom_filename is None
+    assert "custom_filename" not in (from_disc_db.identity_provenance or {})
+    assert by_hand.custom_filename == "Mine.mkv"
+    assert by_hand.identity_provenance["custom_filename"] == "manual"
+
+
 def test_apply_leaves_unowned_field_when_no_winner() -> None:
     track = _track(episode_name="Operator typed this")
     apply_resolution(_job(), [track], resolve(IdentityClaims(), tiers=TIERS))
