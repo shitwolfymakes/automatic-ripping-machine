@@ -16,10 +16,13 @@ from arm_backend.identify.facts.model import DiscFacts, DiscIds, DiscStructure, 
 from arm_backend.identify.place.disc_map import DiscMapPlacer
 from arm_backend.identify.place.feature_classes import FeatureClassesPlacer
 from arm_backend.identify.place.model import PlacementContext, PlacementTrack
+from arm_backend.identify.place.runner import placement_claims
 from arm_backend.identify.place.track_listing import TrackListingPlacer
 from arm_backend.identify.work.model import WorkVerdict
 from arm_backend.metadata.base import ProviderRecord
 from arm_backend.metadata.providers.thediscdb.snapshot import DiscMapMatch
+
+_NOW = datetime(2026, 12, 12, tzinfo=UTC)
 
 
 def _title(
@@ -121,7 +124,7 @@ def test_disc_map_main_movie_and_editions() -> None:
     assert result.tracks["t0"].role is TrackRole.MAIN
     assert result.tracks["t0"].edition == "Theatrical"
     assert result.tracks["t0"].selected is True
-    assert result.tracks["t0"].filename == "movie.mkv"
+    assert placement_claims(result, run_at=_NOW).tracks["t0"].filename is None  # a Comment never names the file
     assert result.tracks["t1"].edition == "Director's Cut"
     assert result.tracks["t2"].role is TrackRole.TRAILER
     assert result.tracks["t2"].selected is None
@@ -243,3 +246,24 @@ def test_track_listing_without_a_listing() -> None:
         assert method.applies_to(_facts(titles), work, _ctx(titles)) == "no track listing"
     result = _run(method, _facts(titles), _ctx(titles), None)
     assert (dict(result.tracks), result.job.disc_number) == ({}, None)
+
+
+def test_disc_map_never_claims_a_file_name_when_every_title_shares_one_comment() -> None:
+    """TheDiscDB's Comment is the submitter's MakeMKV output name: on some discs every title carries the same one,
+    and as a file name it would give every track the same output."""
+    titles = [_title(f"t{i}", i, 2700, f"0000{i}.mpls") for i in range(3)]
+    shared = "Battlestar Galactica- Season 4.0 (Disc 1).mkv"
+    match = _match(
+        [
+            _entry(
+                f"0000{i}.mpls",
+                {"Type": "Episode", "Title": f"E{i}", "Season": "4", "Episode": str(i + 1)},
+                comment=shared,
+            )
+            for i in range(3)
+        ]
+    )
+    facts, ctx = _facts(titles), _ctx(titles)
+    claims = placement_claims(_run(DiscMapPlacer(lambda facts: match), facts, ctx), run_at=_NOW)
+    assert [claims.tracks[f"t{i}"].episode for i in range(3)] == [1, 2, 3]
+    assert all(claims.tracks[f"t{i}"].filename is None for i in range(3))

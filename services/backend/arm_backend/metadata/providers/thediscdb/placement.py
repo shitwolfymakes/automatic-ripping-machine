@@ -78,15 +78,15 @@ def _type_name(item: dict[str, Any]) -> str:
     return str(item.get("Type") or "Unknown")
 
 
-def _placement(entry: dict[str, Any], item: dict[str, Any]) -> TrackPlacement:
-    """What an entry says of its title: role, episode name, season, episode, file name and selection."""
+def _placement(item: dict[str, Any]) -> TrackPlacement:
+    """What an entry's item says of its title: role, episode name, season, episode and selection. The entry's `Comment`
+    is the submitter's MakeMKV output name (often one name for every title), never a name for the title's file."""
     type_name = _type_name(item)
     return TrackPlacement(
         role=_ROLE_BY_DISC_TYPE.get(type_name, TrackRole.EXTRA),
         episode_name=str(item["Title"]) if item.get("Title") else None,
         season=int_or_none(item.get("Season")),
         episode=int_or_none(item.get("Episode")),
-        filename=str(entry["Comment"]) if entry.get("Comment") else None,
         selected=True if type_name in _SELECT_TYPES else None,
     )
 
@@ -136,7 +136,7 @@ def build_placements(match: DiscMapMatch, facts: DiscFacts) -> tuple[dict[str, T
         joined = _join_title(entry, titles, by_source_file)
         if joined is None or joined.ref in tracks:
             continue  # first disc entry wins; don't flip-flop on dupes
-        tracks[joined.ref] = placement = _placement(entry, item)
+        tracks[joined.ref] = placement = _placement(item)
         if _type_name(item) == "Episode" and placement.season is not None:
             episode_seasons.add(placement.season)
         if _type_name(item) == "MainMovie" and placement.episode_name:

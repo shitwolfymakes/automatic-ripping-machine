@@ -30,7 +30,6 @@ class TrackPlacement:
     episode_name: str | None = None
     title: str | None = None
     edition: str | None = None
-    filename: str | None = None
     selected: bool | None = None
     confidence: float | None = None
 
