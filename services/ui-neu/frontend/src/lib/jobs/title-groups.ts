@@ -91,8 +91,16 @@ export function groupTitles(tracks: readonly TrackView[]): TitleGroup[] {
 	const rows = tracks.filter(standsAlone);
 	const rest = tracks.filter((t) => !standsAlone(t));
 	return GROUP_KEYS.map((key) => {
-		const kept = rows.filter((t) => groupOf(t) === key);
-		const families = key === 'not-content' ? [] : kept.flatMap((t) => familiesFor(t, rest, key, refIndex));
+		const heads = rows.filter((t) => groupOf(t) === key);
+		const built = key === 'not-content' ? [] : heads.flatMap((t) => familiesFor(t, rest, key, refIndex));
+		// A ticked decoy or copy is a deliberate choice, so it sits in the table instead of staying folded.
+		// A versions family is left whole: its picker owns which version is kept.
+		const folded = (f: TitleFamily, t: TrackView) => f.kind === 'versions' || !ticked(t);
+		const lifted = built.flatMap((f) => f.members.filter((t) => !folded(f, t)));
+		const families = built
+			.map((f) => ({ ...f, members: f.members.filter((t) => folded(f, t)) }))
+			.filter((f) => f.members.length > 0);
+		const kept = [...heads, ...lifted].sort((a, b) => a.index - b.index);
 		const all = [...kept, ...families.flatMap((f) => f.members)];
 		return { key, kept, families, total: all.length, ripping: all.filter(ticked).length };
 	});

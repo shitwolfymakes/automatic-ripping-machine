@@ -97,4 +97,53 @@ describe('groupTitles', () => {
 			['skipped', 5, [6]]
 		]);
 	});
+
+	describe('ticked family members', () => {
+		const film = () => [
+			plain(1, 'main', { title_class: 'primary' }),
+			plain(2, 'main', { title_class: 'decoy', title_class_ref: '00001.mpls', excluded: true }),
+			plain(3, 'main', { title_class: 'decoy', title_class_ref: '00001.mpls', excluded: true })
+		];
+
+		it('a ticked decoy sits in the feature table, not its family', () => {
+			const tracks = film();
+			tracks[2] = { ...tracks[2], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1, 3]);
+			expect(feature.families[0].members.map((t) => t.index)).toEqual([2]);
+		});
+
+		it('unticking it puts it back in the family', () => {
+			const [feature] = groupTitles(film());
+			expect(feature.kept.map((t) => t.index)).toEqual([1]);
+			expect(feature.families[0].members.map((t) => t.index)).toEqual([2, 3]);
+		});
+
+		it('a family whose only member is ticked disappears', () => {
+			const tracks = film().slice(0, 2);
+			tracks[1] = { ...tracks[1], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1, 2]);
+			expect(feature.families).toEqual([]);
+		});
+
+		it('ripping counts the ticked member once', () => {
+			const tracks = film();
+			tracks[2] = { ...tracks[2], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect([feature.total, feature.ripping]).toEqual([3, 2]);
+			const s = titleSummary([feature]);
+			expect([s.total, s.toRip, s.decoys]).toEqual([3, 2, 1]);
+		});
+
+		it('a ticked alternate stays in its versions family', () => {
+			const tracks = [
+				plain(1, 'main', { title_class: 'primary', excluded: true }),
+				plain(2, 'main', { title_class: 'variant', title_class_ref: '00001.mpls', excluded: false })
+			];
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1]);
+			expect(feature.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['versions', [2]]]);
+		});
+	});
 });
