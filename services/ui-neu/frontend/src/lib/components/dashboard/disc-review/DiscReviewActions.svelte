@@ -4,7 +4,7 @@
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
-	import { isRipped } from '$lib/jobs/status-groups';
+	import ReviewStartButtons from '../../jobs/ReviewStartButtons.svelte';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -75,19 +75,6 @@
 		onripwholedisc
 	}: Props = $props();
 
-	// The disc already ripped: Start saves the identity and the ripped files go
-	// on to their session (the after-rip pass); no rip starts.
-	let alreadyRipped = $derived(isRipped(job.status));
-	let startLabel = $derived.by(() => {
-		if (actions.starting) return 'Starting...';
-		if (alreadyRipped) return 'Start';
-		return previouslyRipped ? 'Rip again' : 'Start rip';
-	});
-	let startTitle = $derived.by(() => {
-		if (startBlocked) return startBlocked;
-		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
-		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
-	});
 	let cancelLabel = $derived.by(() => {
 		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
 		if (ejects) return 'Eject';
@@ -96,10 +83,6 @@
 	let cancelTitle = $derived.by(() => {
 		if (fromIso) return 'Cancel the rip and remove the virtual drive';
 		return ejects ? 'Eject the disc and end this job' : undefined;
-	});
-	let retryLabel = $derived.by(() => {
-		if (actions.retryingTitles) return 'Retrying...';
-		return retryPending ? 'Retry pending...' : 'Retry title read';
 	});
 </script>
 
@@ -174,47 +157,15 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if canStart && $isAdmin && (titlesFailed || retryPending)}
-		<button
-			type="button"
-			onclick={onretrytitles}
-			disabled={actions.retryingTitles || retryPending}
-			class="btn disc-review-widget-action-btn"
-			title="Read this disc's titles with MakeMKV again"
-		>
-			{retryLabel}
-		</button>
-		{#if wholeDiscOffered}
-			<button
-				type="button"
-				onclick={() => onripwholedisc('data')}
-				disabled={actions.starting}
-				class="btn disc-review-widget-action-btn"
-				title="Copy the whole disc the way a data disc rips"
-			>
-				Rip as data disc
-			</button>
-			<button
-				type="button"
-				onclick={() => onripwholedisc('iso')}
-				disabled={actions.starting}
-				class="btn disc-review-widget-action-btn"
-				title="Copy the whole disc as one ISO image"
-			>
-				ISO dump
-			</button>
-		{/if}
-	{:else if canStart && $isAdmin}
-		<button
-			type="button"
-			onclick={onstartrip}
-			disabled={actions.starting || !!startBlocked}
-			class="btn disc-review-widget-success-btn"
-			title={startTitle}
-		>
-			{startLabel}
-		</button>
-	{/if}
+	<ReviewStartButtons
+		{job}
+		gate={{ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered }}
+		{actions}
+		{previouslyRipped}
+		{onstartrip}
+		{onretrytitles}
+		{onripwholedisc}
+	/>
 </div>
 
 <style>
@@ -227,7 +178,8 @@
 	   .btn-sm, so neither preset alone matches; override both on the row's own .btn children. The
 	   border is a ring (box-shadow, no layout space), not .btn's real 1px border, so border:0 here
 	   keeps the height exact. */
-	.disc-review-widget-actions .btn {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.btn) {
 		min-height: auto;
 		padding: 0.375rem 0.75rem;
 		font-size: 0.875rem;
@@ -236,29 +188,34 @@
 	}
 	/* the inactive action button is a tinted fill with a ring, not .btn's bare-outline default
 	   (transparent background, primary-text colour) */
-	.disc-review-widget-action-btn {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.disc-review-widget-action-btn) {
 		background: var(--color-primary-tint-1);
 		box-shadow: 0 0 0 1px var(--color-border);
 		color: var(--color-text-secondary);
 	}
-	.disc-review-widget-action-btn:hover {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.disc-review-widget-action-btn:hover) {
 		background: var(--color-primary-tint-2);
 	}
-	.disc-review-widget-action-btn[aria-pressed='true'] {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.disc-review-widget-action-btn[aria-pressed='true']) {
 		background: var(--color-primary);
 		color: var(--color-on-primary);
 		box-shadow: none;
 	}
-	.disc-review-widget-success-btn {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.disc-review-widget-success-btn) {
 		background: var(--color-success);
 		color: var(--color-on-primary);
 	}
-	.disc-review-widget-success-btn:hover {
+	/* the Start buttons are a child component's markup, so the row's rules reach them globally */
+	.disc-review-widget-actions :global(.disc-review-widget-success-btn:hover) {
 		background: var(--color-success);
 		filter: brightness(0.9);
 	}
 	/* Cancel keeps .btn-danger's tone but its border is a ring too */
-	.disc-review-widget-actions .btn-danger {
+	.disc-review-widget-actions :global(.btn-danger) {
 		box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-danger) 30%, transparent);
 	}
 </style>
