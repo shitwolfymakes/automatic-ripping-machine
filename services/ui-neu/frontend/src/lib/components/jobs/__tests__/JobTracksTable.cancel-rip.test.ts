@@ -35,7 +35,6 @@ function renderTable(tracks: TrackView[], onripcancelled = vi.fn()) {
 		job,
 		gate: reviewGateOf(job, undefined, false),
 		tracks,
-		tracksAreSeries: false,
 		previewByTrack: new Map(),
 		onexcludedchange: vi.fn(),
 		ontitleapplied: vi.fn(),

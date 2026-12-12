@@ -10,7 +10,7 @@ import { readJobMetadata } from '$lib/jobs/metadata';
 import { buildResolveBody, cdEditBody, tvSeasonOrDiscChanged, type CdEdit } from '$lib/jobs/resolve';
 import { isPostRipStatus } from '$lib/jobs/status-groups';
 import { extractMusicTracks } from '$lib/music/tracks';
-import { handSetTrackCount, isSeriesTrackList } from '$lib/jobs/track-fields';
+import { handSetTrackCount } from '$lib/jobs/track-fields';
 
 // The last preview answered that no session is routed to the job. The
 // 5s poll then asks again only every PREVIEW_UNROUTED_EVERY_N_POLLS polls,
@@ -48,7 +48,6 @@ export class JobDetail {
 			? extractMusicTracks(this.detail.job.metadata_json, this.detail.job.disc_type === 'cd' ? this.cdTrackCount : 0)
 			: []
 	);
-	tracksAreSeries = $derived(isSeriesTrackList(this.detail?.tracks ?? [], this.detail?.job.media_type));
 	handSetCount = $derived(handSetTrackCount(this.detail?.tracks ?? []));
 	// The loaded job's rip has finished (false until a job is loaded).
 	isPostRip = $derived(this.detail ? isPostRipStatus(this.detail.job.status) : false);

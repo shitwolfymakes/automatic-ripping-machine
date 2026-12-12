@@ -2,7 +2,9 @@
 	// A job's titles on its Disc tab, laid out as the review card lays them out: a film's in the feature,
 	// extras and not-content groups, a series' in one table with the episode column, a CD's or data disc's
 	// in one flat table, and a video disc not yet read into titles as its scanned titles. The rows are full
-	// job rows: before the rip starts they are a review, after it they carry rip and transcode status.
+	// job rows: before the rip starts they are a review, after it they carry rip and transcode status, and
+	// the ticked other versions of a title list under its version chooser. Every table stacks on a narrow
+	// screen.
 	import type { Snippet } from 'svelte';
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import { canNameVersion } from '$lib/jobs/edition';
@@ -39,8 +41,6 @@
 		scanTitles?: ScanTitle[];
 		/** MakeMKV is still reading its own title list. */
 		titlesPending?: boolean;
-		/** A series' titles: one table with the episode column. */
-		tracksAreSeries: boolean;
 		previewByTrack: ReadonlyMap<string, NamingPreviewItem>;
 		onexcludedchange: (trackId: string, excluded: boolean) => void | Promise<void>;
 		/** The last include toggle that failed, shown on its track's row. */
@@ -64,7 +64,6 @@
 		tracks,
 		scanTitles = [],
 		titlesPending = false,
-		tracksAreSeries,
 		previewByTrack,
 		onexcludedchange,
 		excludeError = null,
@@ -86,10 +85,12 @@
 
 	let isCd = $derived(job.disc_type === 'cd');
 	let isVideo = $derived(!isCd && job.disc_type !== 'data');
+	// As on the review card: a TV video disc's titles are a series, any other video disc's a film.
+	let series = $derived(isVideo && job.media_type === 'tv');
 	let layout = $derived.by(() => {
 		if (tracks.length === 0) return isVideo || scanTitles.length > 0 ? 'scanned' : 'none';
 		if (!isVideo) return 'flat';
-		return tracksAreSeries ? 'series' : 'film';
+		return series ? 'series' : 'film';
 	});
 	let groups = $derived(layout === 'film' ? groupTitles(tracks) : []);
 	let summary = $derived.by(() => {
@@ -131,10 +132,13 @@
 <!-- The header cells over every table of titles; the select-all box sits in the Rip header. -->
 {#snippet head(selectAll: Snippet)}
 	<th class="table-header">#</th>
-	<th class="table-header">Title</th>
-	<th class="table-header">Category</th>
-	{#if tracksAreSeries}
+	<!-- A CD's songs are named in place; a flat table has no category to pick. -->
+	<th class="table-header">{isCd ? 'Name' : 'Title'}</th>
+	{#if series}
 		<th class="table-header">Episode</th>
+	{/if}
+	{#if layout !== 'flat'}
+		<th class="table-header">Category</th>
 	{/if}
 	<th class="table-header">Filename</th>
 	<th class="table-header">Length</th>
@@ -185,9 +189,10 @@
 		chips={factChips(trackToRow(track, refIndex))}
 		nameable={canNameVersion(track, tracks)}
 		preview={previewByTrack.get(track.id)}
-		{tracksAreSeries}
+		tracksAreSeries={series}
 		{phase}
 		note={noted ? note : undefined}
+		categoryColumn={layout !== 'flat'}
 		editing={editingTrackId === track.id}
 		ontoggleedit={() => {
 			editingTrackId = editingTrackId === track.id ? null : track.id;
@@ -239,6 +244,8 @@
 					{head}
 					row={keptRow}
 					member={memberRow}
+					versionRows={live}
+					responsive
 				/>
 			{/each}
 		</div>
@@ -253,11 +260,13 @@
 			{head}
 			row={keptRow}
 			member={memberRow}
+			versionRows={live}
+			responsive
 		/>
 	{:else if layout === 'flat'}
 		<h4 class="mb-2 review-tracks-table-heading">Tracks ({tracks.length})</h4>
 		<div class="overflow-x-auto review-tracks-table-scroll">
-			<table class="table review-tracks-table">
+			<table class="table review-tracks-table responsive-table">
 				<thead>
 					<tr>{@render head(noSelectAll)}</tr>
 				</thead>
@@ -278,6 +287,7 @@
 			isMusic={isCd}
 			{titlesPending}
 			onrefresh={ontrackedited}
+			framed={false}
 		/>
 	{/if}
 </TitleTables>

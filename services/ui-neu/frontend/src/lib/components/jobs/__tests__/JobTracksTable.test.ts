@@ -1,7 +1,7 @@
 // Open arm the coverage tool reports that is Svelte's, not the component's:
 // `{tracks.length}` in the heading compiles to `(...) ?? ''`, and a length is
 // always a number.
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTracksTable from '../JobTracksTable.svelte';
 import { reviewGateOf } from '$lib/jobs/review-gate';
@@ -40,7 +40,6 @@ const onstageretried = vi.fn();
 const ontrackedited = vi.fn();
 
 interface Overrides {
-	tracksAreSeries?: boolean;
 	previews?: NamingPreviewItem[];
 	excludeError?: { trackId: string; message: string } | null;
 	unrouted?: boolean;
@@ -57,7 +56,6 @@ function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 		job,
 		gate: reviewGateOf(job, undefined, false),
 		tracks,
-		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		previewByTrack: new Map((overrides.previews ?? []).map((p) => [p.track_id, p])),
 		onexcludedchange,
 		excludeError: overrides.excludeError,
@@ -74,6 +72,9 @@ function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 
 const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
 const trackRows = () => Array.from(document.querySelectorAll<HTMLElement>('tr.table-row'));
+// Job rows only: the version chooser draws rows of its own.
+const jobRowsIn = (el: ParentNode) =>
+	Array.from(el.querySelectorAll<HTMLElement>('tr.table-row')).filter((r) => r.querySelector('td[data-label="#"]'));
 const cellOf = (row: HTMLElement, label: string) => row.querySelector<HTMLElement>(`td[data-label="${label}"]`)!;
 const titleButtonOf = (row: HTMLElement) => within(cellOf(row, 'Title')).getByRole('button');
 
@@ -93,7 +94,7 @@ afterEach(() => {
 });
 
 describe('JobTracksTable', () => {
-	it('offers an edition name on the kept version of the film and not on a lone title', () => {
+	it('offers an edition name on each version of the film, the pick included, and not on a lone title', async () => {
 		renderTable([
 			createTrack({ id: 'trk_1', index: 1, title: null, source_ref: '00800.mpls' }),
 			createTrack({
@@ -106,9 +107,12 @@ describe('JobTracksTable', () => {
 			}),
 			createTrack({ id: 'trk_3', index: 3, title: null, source_ref: '00803.mpls' })
 		]);
-		const named = trackRows().map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
-		// The other version folds under the kept one, in its version chooser.
-		expect(named).toEqual([true, false]);
+		// After the start the ticked other version lists under the version chooser.
+		await fireEvent.click(within(screen.getByTestId('title-family')).getAllByRole('button')[0]);
+		const named = jobRowsIn(document)
+			.sort((a, b) => Number(text(cellOf(a, '#'))) - Number(text(cellOf(b, '#'))))
+			.map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
+		expect(named).toEqual([true, true, false]);
 	});
 
 	it('labels each row like the review card: angle, 3D and an unrippable title', () => {
@@ -160,10 +164,10 @@ describe('JobTracksTable', () => {
 		expect(screen.queryByText(/No session is routed/)).not.toBeInTheDocument();
 	});
 
-	it('has the Episode column only for a series', () => {
-		renderTable(series(), { tracksAreSeries: true });
+	it('has the Episode column, before Category, only on a TV disc', () => {
+		renderTable(series(), { job: { media_type: 'tv' } });
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Category', 'Episode', 'Filename']);
+		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Episode', 'Category', 'Filename']);
 		cleanup();
 		renderTable([createTrack({ id: 'trk_1', status: 'done' })]);
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
@@ -224,7 +228,6 @@ describe('JobTracksTable', () => {
 			job,
 			gate: reviewGateOf(job, undefined, false),
 			tracks: series(),
-			tracksAreSeries: false,
 			previewByTrack: new Map(),
 			onexcludedchange,
 			ontitleapplied,
@@ -386,7 +389,11 @@ describe('JobTracksTable grouped like the review card', () => {
 	});
 
 	it('Choose another shows at review and not after the start', async () => {
+		const scroll = Element.prototype.scrollIntoView;
 		Element.prototype.scrollIntoView = vi.fn();
+		onTestFinished(() => {
+			Element.prototype.scrollIntoView = scroll;
+		});
 		renderTable(film(), { job: REVIEW });
 		await fireEvent.click(screen.getByRole('button', { name: 'Choose another' }));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Use as the film' })).toBeInTheDocument());
@@ -420,11 +427,20 @@ describe('JobTracksTable grouped like the review card', () => {
 				createTrack({ id: 'trk_1', index: 1, role: 'episode', episode_number: 1 }),
 				createTrack({ id: 'trk_2', index: 2, role: 'episode', episode_number: 2 })
 			],
-			{ tracksAreSeries: true, job: { ...REVIEW, media_type: 'tv' } }
+			{ job: { ...REVIEW, media_type: 'tv' } }
 		);
 		expect(document.querySelectorAll('table')).toHaveLength(1);
 		expect(screen.queryByTestId('title-group-feature')).not.toBeInTheDocument();
-		expect(screen.getAllByRole('columnheader').map(text)).toContain('Episode');
+		expect(screen.getAllByRole('columnheader').map(text)).toEqual([
+			'#',
+			'Title',
+			'Episode',
+			'Category',
+			'Filename',
+			'Length',
+			'Size',
+			'Rip'
+		]);
 		expect(trackRows()).toHaveLength(2);
 	});
 
@@ -438,12 +454,81 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(document.querySelectorAll('table')).toHaveLength(1);
 		expect(screen.queryByTestId('title-group-feature')).not.toBeInTheDocument();
 		expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+		expect(screen.getAllByRole('columnheader').map(text)).toEqual([
+			'#',
+			'Name',
+			'Filename',
+			'Length',
+			'Size',
+			'Rip',
+			'Rip status',
+			'Transcode'
+		]);
+		expect(cellOf(trackRows()[0], 'Category')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Edit Track 1 title' })).toBeInTheDocument();
+	});
+
+	it('data tracks render one flat table with no category to pick', () => {
+		renderTable([createTrack({ id: 'trk_1', index: 1, kind: 'data_dump' })], { job: { disc_type: 'data', ...REVIEW } });
+		expect(document.querySelectorAll('table')).toHaveLength(1);
+		expect(screen.getAllByRole('columnheader').map(text)).toEqual(['#', 'Title', 'Filename', 'Length', 'Size', 'Rip']);
+		expect(cellOf(trackRows()[0], 'Category')).toBeNull();
+		expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /Edit Track 1 title/ })).not.toBeInTheDocument();
+	});
+
+	it('every version chosen, after the start the second version shows its rip status', async () => {
+		const versions = () => [
+			createTrack({ id: 'trk_1', index: 1, title: null, category: 'main', source_ref: '00800.mpls', status: 'done' }),
+			createTrack({
+				id: 'trk_2',
+				index: 2,
+				title: null,
+				category: 'main',
+				source_ref: '00801.mpls',
+				title_class: 'angle',
+				title_class_ref: '00800.mpls',
+				status: 'in_progress'
+			})
+		];
+		renderTable(versions(), { job: LIVE });
+		await openFamily();
+		const [second] = jobRowsIn(screen.getByTestId('title-family'));
+		expect(text(cellOf(second, '#'))).toBe('2');
+		expect(cellOf(second, 'Rip status')).not.toBeNull();
+		cleanup();
+		renderTable(versions(), { job: REVIEW });
+		await openFamily();
+		expect(jobRowsIn(screen.getByTestId('title-family'))).toEqual([]);
+	});
+
+	it('marks a hand-ticked title Changed by you', () => {
+		const tracks = film();
+		tracks[2] = { ...tracks[2], excluded: true, identity_provenance: { excluded: 'manual' } };
+		renderTable(tracks, { job: REVIEW });
+		const extra = trackRows().find((r) => text(cellOf(r, '#')) === '3')!;
+		expect(within(cellOf(extra, 'Title')).getByTestId('track-changed')).toHaveTextContent('Changed by you');
+	});
+
+	it('stacks every table on a narrow screen, fold-outs included', async () => {
+		renderTable(film(), { job: LIVE });
+		await openFamily();
+		const tables = Array.from(document.querySelectorAll('table'));
+		expect(tables.length).toBeGreaterThan(1);
+		expect(tables.every((t) => t.classList.contains('responsive-table'))).toBe(true);
+		cleanup();
+		renderTable(series(), { job: { media_type: 'tv' } });
+		expect(document.querySelector('table')).toHaveClass('responsive-table');
+		cleanup();
+		renderTable(series(), { job: { disc_type: 'cd' } });
+		expect(document.querySelector('table')).toHaveClass('responsive-table');
 	});
 
 	it('a video job without tracks shows its scanned titles', () => {
 		renderTable([], { job: REVIEW, scanTitles: [{ index: 0, duration_seconds: 5400 } as ScanTitle] });
 		expect(screen.getByText('Scanned titles (1)')).toBeInTheDocument();
+		// The tab frames the titles; the card's own rule and padding stay off.
+		expect(document.querySelector('.review-tracks-table-wrap')).toBeNull();
 	});
 
 	it('notes that MakeMKV is still reading its titles', () => {

@@ -35,6 +35,10 @@
 		row?: Snippet<[TrackView, RowNote]>;
 		/** The caller's row for a family member, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
+		/** Also lists the ticked other versions of a title as `member` rows. */
+		versionRows?: boolean;
+		/** Stacks the caller's rows into label/value cards on a narrow screen. */
+		responsive?: boolean;
 	}
 	let {
 		job,
@@ -46,7 +50,9 @@
 		canChoose,
 		head,
 		row,
-		member
+		member,
+		versionRows = false,
+		responsive = false
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
@@ -226,7 +232,7 @@
 	{/if}
 	<h4 class="mb-2 review-tracks-table-heading">Tracks ({kept.length})</h4>
 	<div class="overflow-x-auto review-tracks-table-scroll">
-		<table class="table review-tracks-table">
+		<table class="table review-tracks-table {responsive ? 'responsive-table' : ''}">
 			<thead>
 				<tr>
 					{#if head}
@@ -252,7 +258,7 @@
 					{/if}
 					{#each familiesOf(groups, track) as family (familyAnchor(family))}
 						<tr>
-							<td colspan="99" class="table-cell"
+							<td colspan="99" class="table-cell" data-label=""
 								><TitleFamilyLine
 									{family}
 									{job}
@@ -263,6 +269,8 @@
 									{canChoose}
 									head={head ? familyHead : undefined}
 									{member}
+									{versionRows}
+									{responsive}
 								/></td
 							>
 						</tr>
@@ -285,6 +293,8 @@
 				{head}
 				{row}
 				{member}
+				{versionRows}
+				{responsive}
 			/>
 		</div>
 	{/if}

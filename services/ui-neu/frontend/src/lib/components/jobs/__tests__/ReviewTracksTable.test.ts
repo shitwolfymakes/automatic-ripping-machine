@@ -32,6 +32,20 @@ const track = (o: Partial<TrackView>): TrackView =>
 afterEach(cleanup);
 
 describe('ReviewTracksTable', () => {
+	it("keeps the card's tables unstacked and framed", () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'movie' }),
+				tracks: [track({ id: 'trk_3', index: 3, category: 'extra' })],
+				isVideo: true,
+				isTv: false,
+				isMusic: false
+			}
+		});
+		expect(document.querySelector('.review-tracks-table-wrap')).not.toBeNull();
+		expect(document.querySelector('table.responsive-table')).toBeNull();
+	});
+
 	it('keeps a click on the category select from opening the title search', async () => {
 		renderComponent(ReviewTracksTable, {
 			props: {

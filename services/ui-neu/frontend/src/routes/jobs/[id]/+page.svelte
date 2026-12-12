@@ -390,7 +390,6 @@
 								{tracks}
 								scanTitles={(job.metadata_json?.scan_result as ScanResult | undefined)?.titles ?? []}
 								titlesPending={d.titles_read?.state === 'pending'}
-								tracksAreSeries={jobDetail.tracksAreSeries}
 								previewByTrack={jobDetail.previewByTrack}
 								onexcludedchange={jobDetail.setExcluded}
 								excludeError={jobDetail.excludeError}

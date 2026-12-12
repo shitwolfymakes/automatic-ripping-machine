@@ -1167,11 +1167,11 @@ describe('tracks table', () => {
 		})
 	];
 
-	it('has the Episode column only when a track is part of a series', async () => {
+	it('has the Episode column, before Category, only on a TV disc', async () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Category', 'Episode', 'Filename']);
+		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Episode', 'Category', 'Filename']);
 		cleanup();
 		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done' })]));
 		await screen.findByText(/^1 title on the disc/);

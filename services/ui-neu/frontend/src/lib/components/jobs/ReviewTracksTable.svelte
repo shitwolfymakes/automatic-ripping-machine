@@ -24,6 +24,8 @@
 		/** MakeMKV is still reading its own title list: the groups come from the disc structure alone. */
 		titlesPending?: boolean;
 		onrefresh?: () => void;
+		/** Draws the card's rule and padding around the titles; off where the page already frames them. */
+		framed?: boolean;
 	}
 	let {
 		job,
@@ -34,7 +36,8 @@
 		isMusic,
 		fileNames = new Map(),
 		titlesPending = false,
-		onrefresh
+		onrefresh,
+		framed = true
 	}: Props = $props();
 
 	// Materialized tracks always win; scanned titles are the pre-rip fallback.
@@ -133,7 +136,7 @@
 	{/if}
 {/snippet}
 
-<div class="review-tracks-table-wrap">
+<div class={framed ? 'review-tracks-table-wrap' : ''}>
 	<TitleTables>
 		{#if errorMessage}
 			<p class="field-error mb-2">{errorMessage}</p>

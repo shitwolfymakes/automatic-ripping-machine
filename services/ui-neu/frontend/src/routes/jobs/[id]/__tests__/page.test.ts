@@ -497,9 +497,9 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByTitle('Encoder frame rate')).toHaveTextContent('45.7 fps (avg 23.5)');
 	});
 
-	it('renders an Episode column only when a track is a series', async () => {
+	it('renders an Episode column on a TV disc', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped' }),
+			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [
 				createTrack({
 					id: 'trk_1',
@@ -522,7 +522,7 @@ describe('Job detail page (v3)', () => {
 
 	it('the Episode column reads the generated name once a session names the track', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped' }),
+			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'episode', episode_number: 3, episode_name: 'Ep 3' })],
 			fingerprints: [],
 			titles_read: { state: 'ready' as const },
@@ -573,7 +573,20 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
 	});
 
-	it('omits the Episode column for a TV job whose only track is role main', async () => {
+	it('omits the Episode column on a movie disc, even for a track in the episode role', async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({ id: 'job_42', title: 'Film', status: 'ripped', media_type: 'movie' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'episode', episode_number: 3 })],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
+		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
+	});
+
+	it('keeps the Episode column on a TV disc whose only track is role main', async () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'main' })],
@@ -582,8 +595,8 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
-		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
+		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
 	});
 
 	it('renders an edition badge when set', async () => {

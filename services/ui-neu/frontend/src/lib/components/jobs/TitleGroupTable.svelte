@@ -45,8 +45,26 @@
 		row?: Snippet<[TrackView, RowNote]>;
 		/** The caller's row for a family member, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
+		/** Also lists the ticked other versions of a title as `member` rows. */
+		versionRows?: boolean;
+		/** Stacks the caller's rows into label/value cards on a narrow screen. */
+		responsive?: boolean;
 	}
-	let { group, job, tracks, canEdit, isTv, onrefresh, canReset, canChoose, head, row, member }: Props = $props();
+	let {
+		group,
+		job,
+		tracks,
+		canEdit,
+		isTv,
+		onrefresh,
+		canReset,
+		canChoose,
+		head,
+		row,
+		member,
+		versionRows = false,
+		responsive = false
+	}: Props = $props();
 
 	const GROUP_NAME: Record<GroupKey, string> = {
 		feature: 'Feature',
@@ -331,7 +349,9 @@
 	{/if}
 	{#if showTable}
 		<div class="overflow-x-auto review-tracks-table-scroll">
-			<table class="table review-tracks-table {cardGrid ? 'title-group-table' : ''}">
+			<table
+				class="table review-tracks-table {cardGrid ? 'title-group-table' : ''} {responsive ? 'responsive-table' : ''}"
+			>
 				{#if cardGrid}
 					<colgroup>
 						<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
@@ -392,6 +412,8 @@
 				{canChoose}
 				head={head ? familyHead : undefined}
 				{member}
+				{versionRows}
+				{responsive}
 				bind:open={openFamilies[familyAnchor(family)]}
 			/>
 		</div>

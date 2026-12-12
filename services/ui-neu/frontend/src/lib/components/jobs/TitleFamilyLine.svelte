@@ -30,6 +30,10 @@
 		head?: Snippet;
 		/** One caller row per decoy or copy, in place of the family's own list. */
 		member?: Snippet<[TrackView]>;
+		/** Also lists a versions family's ticked titles as caller rows, under the version chooser. */
+		versionRows?: boolean;
+		/** Stacks the caller's rows into label/value cards on a narrow screen. */
+		responsive?: boolean;
 	}
 	let {
 		family,
@@ -41,7 +45,9 @@
 		inExtras = false,
 		canChoose,
 		head,
-		member
+		member,
+		versionRows = false,
+		responsive = false
 	}: Props = $props();
 
 	const PAGE = 5;
@@ -55,6 +61,9 @@
 	let error = $state<string | null>(null);
 	let choose = $derived(canChoose ?? canEdit);
 	let chooseLabel = $derived(inExtras ? 'Keep this one' : 'Use as the film');
+	let tickedVersions = $derived(
+		family.kind === 'versions' && versionRows ? family.members.filter((t) => !t.excluded) : []
+	);
 
 	async function keepTitle(track: TrackView) {
 		busy = true;
@@ -69,6 +78,30 @@
 		}
 	}
 </script>
+
+{#snippet callerTable(rows: TrackView[])}
+	<div class="overflow-x-auto review-tracks-table-scroll">
+		<table class="table review-tracks-table {responsive ? 'responsive-table' : ''}">
+			{#if head}
+				<thead><tr>{@render head()}</tr></thead>
+			{/if}
+			<tbody>
+				{#each rows as track (track.id)}
+					{@render member?.(track)}
+					{#if family.kind === 'skipped' && choose && !track.unrippable}
+						<tr>
+							<td colspan="99" class="table-cell" data-label="">
+								<button type="button" class="btn btn-sm" disabled={busy} onclick={() => keepTitle(track)}
+									>{chooseLabel}</button
+								>
+							</td>
+						</tr>
+					{/if}
+				{/each}
+			</tbody>
+		</table>
+	</div>
+{/snippet}
 
 {#snippet showMore()}
 	{#if !showAll && family.members.length > PAGE}
@@ -97,31 +130,14 @@
 			{/if}
 			{#if family.kind === 'versions' && family.set}
 				<VersionSetChoice {job} set={family.set} {tracks} {canEdit} {onrefresh} />
+				{#if member && tickedVersions.length > 0}
+					<div class="mt-2">{@render callerTable(tickedVersions)}</div>
+				{/if}
 			{:else if member}
 				{#if family.kind === 'copies'}
 					<p class="mb-2 review-tracks-table-secondary">{copiesText(family)}</p>
 				{/if}
-				<div class="overflow-x-auto review-tracks-table-scroll">
-					<table class="table review-tracks-table">
-						{#if head}
-							<thead><tr>{@render head()}</tr></thead>
-						{/if}
-						<tbody>
-							{#each shown as track (track.id)}
-								{@render member(track)}
-								{#if family.kind === 'skipped' && choose && !track.unrippable}
-									<tr>
-										<td colspan="99" class="table-cell">
-											<button type="button" class="btn btn-sm" disabled={busy} onclick={() => keepTitle(track)}
-												>{chooseLabel}</button
-											>
-										</td>
-									</tr>
-								{/if}
-							{/each}
-						</tbody>
-					</table>
-				</div>
+				{@render callerTable(shown)}
 				{@render showMore()}
 			{:else if family.kind === 'skipped'}
 				<div class="overflow-x-auto review-tracks-table-scroll">

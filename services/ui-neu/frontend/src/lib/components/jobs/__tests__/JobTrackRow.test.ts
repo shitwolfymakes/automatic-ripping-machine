@@ -792,14 +792,14 @@ describe('JobTrackRow CD song titles', () => {
 
 	it("shows a CD audio row's song title", () => {
 		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true });
-		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
+		expect(within(cell('Name')).getByText('Birds')).toBeInTheDocument();
 	});
 
 	it('edits the song title in place and reports the track number', async () => {
 		const onsongsave = vi.fn().mockResolvedValue(undefined);
 		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true, onsongsave });
-		await fireEvent.click(within(cell('Title')).getByRole('button', { name: 'Edit Track 1 title' }));
-		const input = within(cell('Title')).getByRole('textbox');
+		await fireEvent.click(within(cell('Name')).getByRole('button', { name: 'Edit Track 1 title' }));
+		const input = within(cell('Name')).getByRole('textbox');
 		await fireEvent.input(input, { target: { value: 'Birds Flying High' } });
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		await waitFor(() => expect(onsongsave).toHaveBeenCalledWith(1, 'Birds Flying High'));
@@ -829,7 +829,7 @@ describe('JobTrackRow CD song titles', () => {
 
 	it('shows the song title without an editor when songs cannot be edited', () => {
 		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: false });
-		expect(within(cell('Title')).queryByRole('button')).not.toBeInTheDocument();
-		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
+		expect(within(cell('Name')).queryByRole('button')).not.toBeInTheDocument();
+		expect(within(cell('Name')).getByText('Birds')).toBeInTheDocument();
 	});
 });

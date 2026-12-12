@@ -60,6 +60,8 @@
 		phase: 'review' | 'live';
 		/** Shown in the Title cell under the name. */
 		note?: Snippet;
+		/** A CD's or data disc's flat table has no Category column. */
+		categoryColumn?: boolean;
 	}
 
 	let {
@@ -84,7 +86,8 @@
 		cancellingRip = false,
 		ontrackedited,
 		phase,
-		note
+		note,
+		categoryColumn = true
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -150,7 +153,7 @@
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
 	{#if isSongRow}
-		<td class="table-cell" data-label="Title">
+		<td class="table-cell" data-label="Name">
 			<InlineField
 				label="Track {track.index} title"
 				value={musicTracks[track.index - 1]?.rawTitle ?? ''}
@@ -193,14 +196,6 @@
 			{/if}
 		</td>
 	{/if}
-	<td class="table-cell" data-label="Category">
-		<!-- A CD's songs have no category to pick. -->
-		{#if $isAdmin && !live && !isSongRow}
-			<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
-		{:else if category}
-			<span class="job-detail-track-secondary">{category}</span>
-		{/if}
-	</td>
 	{#if tracksAreSeries}
 		<td class="table-cell" data-label="Episode">
 			{#if preview?.output_name}
@@ -213,6 +208,16 @@
 				{/if}
 			{:else}
 				<span class="job-detail-track-faint">-</span>
+			{/if}
+		</td>
+	{/if}
+	{#if categoryColumn}
+		<td class="table-cell" data-label="Category">
+			<!-- A CD's songs have no category to pick. -->
+			{#if $isAdmin && !live && !isSongRow}
+				<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+			{:else if category}
+				<span class="job-detail-track-secondary">{category}</span>
 			{/if}
 		</td>
 	{/if}
