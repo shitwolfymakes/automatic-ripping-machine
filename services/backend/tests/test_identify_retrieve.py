@@ -176,14 +176,35 @@ def test_a_provider_without_an_id_key_names_no_id() -> None:
     assert retrieve_module._named_ids(_group(tmdb=_record("tmdb", "1", tvdb="2")), "unregistered") == set()
 
 
-def test_ids_match_on_any_shared_key_and_kind_tags_must_agree() -> None:
+def test_ids_match_when_every_shared_key_agrees_and_kind_tags_agree() -> None:
     match = retrieve_module._id_match
     assert match({"tvmaze": "3564"}, {"tvmaze": "3564", "imdb": "tt1"}) is True
-    assert match({"tvmaze": "1", "imdb": "tt1"}, {"tvmaze": "2", "imdb": "tt1"}) is True
+    assert match({"tvmaze": "1", "imdb": "tt1"}, {"tvmaze": "2", "imdb": "tt1"}) is False
     assert match({"tvdb": "1"}, {"tvdb": "2"}) is False
     assert match({"tmdb": "5", "tmdb_kind": "tv"}, {"tmdb": "5", "tmdb_kind": "movie"}) is False
     assert match({"tmdb": "5", "tmdb_kind": "tv"}, {"tmdb": "5"}) is True
     assert match({"tmdb": "5"}, {"tvdb": "5", "tmdb_kind": "tv"}) is None
+
+
+async def test_a_tv_movie_whose_cross_reference_names_its_series_stays_apart() -> None:
+    """The 1972 TV movie The Night Stalker: TVmaze lists it with the series' TVDB id but its own IMDb id."""
+    fake = AkaFake()
+    fake.tvmaze_search["night stalker"] = [
+        tvmaze_show(3564, "Kolchak: The Night Stalker", "1974-09-13", 51, "tt0071003", 74463),
+        tvmaze_show(9001, "The Night Stalker", "1972-01-11", 74, "tt0067490", 74463),
+    ]
+    queries = [SearchQuery("night stalker", "volume_label", "core")]
+    found = await run(tv_disc("NIGHT_STALKER"), ("tv",), providers(fake), queries=queries)
+    assert sorted((c.title, c.ids.get("imdb")) for c in found) == [
+        ("Kolchak: The Night Stalker", "tt0071003"),
+        ("The Night Stalker", "tt0067490"),
+    ]
+
+
+def test_a_shared_id_does_not_join_rows_whose_other_ids_conflict() -> None:
+    group = _group(tvmaze=_record("tvmaze", "3564", tvmaze="3564", tvdb="74463"))
+    assert retrieve_module._belongs(_record("tvdb", "series-99999", tvmaze="3564", tvdb="99999"), group) is False
+    assert retrieve_module._belongs(_record("tvdb", "series-74463", tvmaze="3564", tvdb="74463"), group) is True
 
 
 async def test_merge_on_title_and_year_within_one() -> None:
