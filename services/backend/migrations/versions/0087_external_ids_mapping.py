@@ -64,15 +64,19 @@ def _with_ids(section: Any, key: str) -> Any:
     return {**section, key: normalised_ids(section[key])}
 
 
+def _source(source: Any) -> Any:
+    """A claim source with its job claim ids normalised; a source that is not a dict, or has no job claim, as it is."""
+    if not isinstance(source, dict) or "job" not in source:
+        return source
+    return {**source, "job": _with_ids(source["job"], "external_ids")}
+
+
 def _claims(claims: Any) -> Any:
     """identity_claims with each source's job claim ids normalised."""
     sources = claims.get("sources") if isinstance(claims, dict) else None
     if not isinstance(sources, dict):
         return claims
-    fixed = {
-        sid: {**source, "job": _with_ids(source.get("job"), "external_ids")} if isinstance(source, dict) else source
-        for sid, source in sources.items()
-    }
+    fixed = {sid: _source(source) for sid, source in sources.items()}
     return {**claims, "sources": fixed}
 
 
