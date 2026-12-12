@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { MatchPreview, MatchRequest } from '$lib/types/api.gen';
+import { ApiError } from '$lib/api/client';
 import { MatchRunner } from '../match-runner.svelte';
 
 const matchIdentity = vi.fn();
@@ -156,6 +157,49 @@ describe('MatchRunner.run: a rejection', () => {
 		const { runner } = setup({ label: null });
 		await runner.run(PREVIEW_REQ);
 		expect(runner.error).toBe("TMDb didn't answer (error). Nothing changed; the placement below is unchanged.");
+	});
+
+	it("blames ARM's server, not the provider, for a 500 with no detail", async () => {
+		matchIdentity.mockRejectedValue(new ApiError(500, 'API 500: ', null));
+		const { runner } = setup();
+		await runner.run(APPLY_REQ);
+		expect(runner.error).toBe(
+			"Couldn't apply the match: ARM's server hit an error (HTTP 500). Nothing changed; the placement below is still TMDb's."
+		);
+	});
+
+	it("gives the backend's detail for one of ARM's own refusals", async () => {
+		matchIdentity.mockRejectedValue(
+			new ApiError(409, 'job job-1 has no disc scan to match', { detail: 'job job-1 has no disc scan to match' })
+		);
+		const { runner } = setup();
+		await runner.run(PREVIEW_REQ);
+		expect(runner.error).toBe(
+			"Couldn't preview the match: job job-1 has no disc scan to match. Nothing changed; the placement below is still TMDb's."
+		);
+	});
+
+	it.each([502, 503])('still names the provider for the backend provider status %i', async (status) => {
+		matchIdentity.mockRejectedValue(new ApiError(status, 'tmdb: timed out', { detail: 'tmdb: timed out' }));
+		const { runner } = setup();
+		await runner.run(PREVIEW_REQ);
+		expect(runner.error).toBe(
+			"TMDb didn't answer (tmdb: timed out). Nothing changed; the placement below is still TMDb's."
+		);
+	});
+
+	it('says an apply that never reached the server may or may not have landed', async () => {
+		matchIdentity.mockRejectedValue(new TypeError('Failed to fetch'));
+		const { runner } = setup();
+		await runner.run(APPLY_REQ);
+		expect(runner.error).toBe("Couldn't reach ARM's server to apply the match. Reload to see whether it was applied.");
+	});
+
+	it('says a preview that never reached the server could not be sent', async () => {
+		matchIdentity.mockRejectedValue(new TypeError('Failed to fetch'));
+		const { runner } = setup();
+		await runner.run(PREVIEW_REQ);
+		expect(runner.error).toBe("Couldn't reach ARM's server to preview the match.");
 	});
 });
 
