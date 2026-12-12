@@ -114,9 +114,9 @@ describe('Job Detail Page', () => {
 
 		it('renders tracks table', async () => {
 			renderComponent(JobDetailPage);
-			// The table has Kind + Filename columns; assert on the Kind header.
+			// The table has Category + Filename columns; assert on the Category header.
 			await waitFor(() => {
-				expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument();
+				expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument();
 			});
 		});
 

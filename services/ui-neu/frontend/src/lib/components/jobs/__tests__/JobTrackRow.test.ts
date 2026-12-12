@@ -15,6 +15,7 @@ import type { RowChip } from '$lib/jobs/review-rows';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
+import { createRawSnippet, type Snippet } from 'svelte';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -61,6 +62,8 @@ interface Overrides {
 	chips?: RowChip[];
 	nameable?: boolean;
 	ontrackedited?: () => void;
+	phase?: 'review' | 'live';
+	note?: Snippet;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
@@ -70,6 +73,8 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		classLabel: overrides.classLabel ?? null,
 		chips: overrides.chips,
 		nameable: overrides.nameable,
+		phase: overrides.phase ?? 'live',
+		note: overrides.note,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
@@ -97,12 +102,7 @@ function previewItem(trackId: string, outputName: string): NamingPreviewItem {
 }
 
 const text = (el: HTMLElement) => (el.textContent ?? '').replace(/\s+/g, ' ').trim();
-/** The Title cell's text without the category select's options. */
-const titleText = () => {
-	const copy = cell('Title').cloneNode(true) as HTMLElement;
-	copy.querySelector('[data-testid="track-category-select"]')?.remove();
-	return text(copy);
-};
+const titleText = () => text(cell('Title'));
 const row = () => document.querySelector<HTMLElement>('tr.table-row')!;
 const cell = (label: string) => row().querySelector<HTMLElement>(`td[data-label="${label}"]`)!;
 
@@ -238,46 +238,10 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
 		});
 
-		it('shows a non-admin the category as a pill', () => {
-			setRole('guest');
-			renderRow(pilot());
-			expect(within(cell('Title')).getByTestId('track-category')).toHaveTextContent('Episode');
-		});
-
-		it('labels a titled track by its category, which the length rule sets when it has no role', () => {
-			setRole('guest');
-			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: null, category: 'extra' }));
-			expect(within(cell('Title')).getByText('Extra')).toBeInTheDocument();
-		});
-
-		it('shows no category on a track the API gave none', () => {
-			setRole('guest');
-			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: 'trailer', category: null }));
-			expect(within(cell('Title')).queryByText('Trailer')).toBeNull();
-		});
-
-		it('gives an admin the category select in place of the pill, on titled and untitled tracks', () => {
-			renderRow(pilot());
-			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
-			expect(within(cell('Title')).queryByTestId('track-category')).toBeNull();
-			cleanup();
-			renderRow(failed());
-			expect(within(cell('Title')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
-		});
-
-		it('hides the category select from a non-admin', () => {
-			setRole('guest');
-			renderRow(pilot());
-			expect(within(cell('Title')).queryByRole('combobox', { name: /Category/ })).toBeNull();
-		});
-
-		it('reloads the job once the category is saved', async () => {
-			const ontrackedited = vi.fn();
-			renderRow(pilot(), { ontrackedited });
-			await fireEvent.change(within(cell('Title')).getByRole('combobox', { name: 'Category for track 1' }), {
-				target: { value: 'trailer' }
-			});
-			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
+		it('renders the note under the name', () => {
+			const note = createRawSnippet(() => ({ render: () => '<span data-testid="row-note">Kept first</span>' }));
+			renderRow(pilot(), { note });
+			expect(within(cell('Title')).getByTestId('row-note')).toHaveTextContent('Kept first');
 		});
 
 		it('swaps a broken track poster for the poster fallback', async () => {
@@ -363,6 +327,50 @@ describe('JobTrackRow', () => {
 			cleanup();
 			renderRow(bare());
 			expect(within(cell('Title')).queryByRole('button')).not.toBeInTheDocument();
+		});
+	});
+
+	describe('the Category column', () => {
+		it('shows a non-admin the category as text', () => {
+			setRole('guest');
+			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: null, category: 'extra' }), {
+				phase: 'review'
+			});
+			expect(text(cell('Category'))).toBe('Extra');
+			expect(within(cell('Category')).queryByRole('combobox')).toBeNull();
+		});
+
+		it('shows no category on a track the API gave none, or on an episode', () => {
+			setRole('guest');
+			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', role: 'trailer', category: null }));
+			expect(text(cell('Category'))).toBe('');
+			cleanup();
+			renderRow(pilot());
+			expect(text(cell('Category'))).toBe('');
+		});
+
+		it('gives an admin the category select before the start, on titled and untitled tracks', () => {
+			renderRow(pilot(), { phase: 'review' });
+			expect(within(cell('Category')).getByRole('combobox', { name: 'Category for track 1' })).toBeInTheDocument();
+			expect(within(cell('Title')).queryByRole('combobox')).toBeNull();
+			cleanup();
+			renderRow(failed(), { phase: 'review' });
+			expect(within(cell('Category')).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
+		});
+
+		it('shows the category as text after the start', () => {
+			renderRow(createTrack({ id: 'trk_9', index: 9, title: 'Making Of', category: 'extra' }), { phase: 'live' });
+			expect(within(cell('Category')).queryByRole('combobox')).toBeNull();
+			expect(text(cell('Category'))).toBe('Extra');
+		});
+
+		it('reloads the job once the category is saved', async () => {
+			const ontrackedited = vi.fn();
+			renderRow(pilot(), { ontrackedited, phase: 'review' });
+			await fireEvent.change(within(cell('Category')).getByRole('combobox', { name: 'Category for track 1' }), {
+				target: { value: 'trailer' }
+			});
+			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
 		});
 	});
 
@@ -490,19 +498,49 @@ describe('JobTrackRow', () => {
 		expect(text(cell('Length'))).toBe('-');
 	});
 
-	it('shows the kind and size labels', () => {
+	it('shows the size label', () => {
 		renderRow(pilot());
-		expect(text(cell('Kind'))).not.toBe('');
 		expect(text(cell('Size'))).not.toBe('');
+	});
+
+	it('has no Kind cell', () => {
+		renderRow(pilot());
+		expect(row().querySelector('td[data-label="Kind"]')).toBeNull();
+		expect(Array.from(row().querySelectorAll('td'), (c) => c.dataset.label)).toEqual([
+			'#',
+			'Title',
+			'Category',
+			'Filename',
+			'Length',
+			'Size',
+			'Rip',
+			'Rip status',
+			'Transcode'
+		]);
+	});
+
+	it('review phase has no Rip status or Transcode cells', () => {
+		renderRow(pilot(), { phase: 'review' });
+		expect(row().querySelector('td[data-label="Rip status"]')).toBeNull();
+		expect(row().querySelector('td[data-label="Transcode"]')).toBeNull();
+		expect(cell('Rip').querySelector('input[type="checkbox"]')).not.toBeNull();
+	});
+
+	it('live phase keeps the tick editable for a ripped title', async () => {
+		renderRow(pilot(), { phase: 'live', job: { status: 'ripped', rip_invocation: 'per_title' } });
+		const box = within(cell('Rip')).getByRole('checkbox');
+		expect(box).toBeEnabled();
+		await fireEvent.click(box);
+		expect(onexcludedchange).toHaveBeenLastCalledWith('trk_1', true);
 	});
 
 	it('shows rip status, with the attempt count only after a retry', () => {
 		renderRow(pilot());
-		expect(text(cell('Rip'))).toContain('x2');
+		expect(text(cell('Rip status'))).toContain('x2');
 		cleanup();
 		renderRow(failed());
-		expect(text(cell('Rip'))).not.toContain('x1');
-		expect(text(cell('Rip'))).toContain('Failed');
+		expect(text(cell('Rip status'))).not.toContain('x1');
+		expect(text(cell('Rip status'))).toContain('Failed');
 	});
 
 	it('shows transcode status with fps only while in progress, else a dash', () => {
@@ -555,7 +593,7 @@ describe('JobTrackRow', () => {
 		expect(screen.queryByText('stale error')).not.toBeInTheDocument();
 	});
 
-	describe('the Include column', () => {
+	describe('the Rip column', () => {
 		it('calls onexcludedchange with the track id and the new value', async () => {
 			renderRow(pilot());
 			const box = screen.getByRole('checkbox') as HTMLInputElement;
@@ -602,10 +640,10 @@ describe('JobTrackRow', () => {
 			setRole('guest');
 			renderRow(pilot());
 			expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-			expect(text(cell('Include'))).toBe('Included');
+			expect(text(cell('Rip'))).toBe('Included');
 			cleanup();
 			renderRow(failed());
-			expect(text(cell('Include'))).toBe('Excluded');
+			expect(text(cell('Rip'))).toBe('Excluded');
 		});
 	});
 

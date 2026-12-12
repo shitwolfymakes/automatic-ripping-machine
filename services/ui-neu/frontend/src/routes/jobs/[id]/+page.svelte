@@ -378,6 +378,7 @@
 						{#if tracks.length > 0}
 							<JobTracksTable
 								{job}
+								{gate}
 								{tracks}
 								tracksAreSeries={jobDetail.tracksAreSeries}
 								previewByTrack={jobDetail.previewByTrack}

@@ -1,18 +1,6 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { formatBytes } from '../utils/format';
 
-const TRACK_KIND_LABELS: Record<string, string> = {
-	video_title: 'Video',
-	audio_track: 'Audio',
-	data_dump: 'Data',
-	disc_backup: 'Disc backup'
-};
-
-export function trackKindLabel(kind: string | null | undefined): string {
-	if (!kind) return '-';
-	return TRACK_KIND_LABELS[kind] ?? kind;
-}
-
 // True when any track is an episode, has an episode number, or has no role on
 // a TV job.
 export function isSeriesTrackList(tracks: readonly TrackView[], mediaType: string | null | undefined): boolean {

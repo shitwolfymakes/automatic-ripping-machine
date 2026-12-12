@@ -13,10 +13,9 @@
 	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
-	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
+	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
 	import { editionEdited } from '$lib/jobs/edition';
 	import { isAdmin } from '$lib/stores/auth';
@@ -24,7 +23,7 @@
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
-	import type { RowChip } from '$lib/jobs/review-rows';
+	import { categoryText, type RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
 		job: JobView;
@@ -57,6 +56,10 @@
 		cancellingRip?: boolean;
 		/** A field of the track was saved from the row (its category or edition name): reload the job. */
 		ontrackedited: () => void;
+		/** Before the rip starts the category is picked here; once it starts the row shows rip and transcode status. */
+		phase: 'review' | 'live';
+		/** Shown in the Title cell under the name. */
+		note?: Snippet;
 	}
 
 	let {
@@ -79,7 +82,9 @@
 		onstageretried,
 		oncancelrip,
 		cancellingRip = false,
-		ontrackedited
+		ontrackedited,
+		phase,
+		note
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -87,6 +92,8 @@
 	let isSongRow = $derived(job.disc_type === 'cd' && track.kind === 'audio_track');
 
 	let meaning = $derived(tickMeaning(track, job));
+	let live = $derived(phase === 'live');
+	let category = $derived(categoryText({ category: track.category ?? null, versionName: null }, false));
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
 	// and a failed save reloads the same value, so the box would keep the
@@ -137,15 +144,11 @@
 		{#if classLabel}
 			<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 		{/if}
-		{#if track.category && !$isAdmin}
-			<span class="job-detail-track-meta-pill" data-testid="track-category">{TRACK_ROLE_LABEL[track.category]}</span>
-		{/if}
 	</div>
 {/snippet}
 
 <tr class="table-row" data-disabled={track.excluded}>
 	<td class="table-cell" data-label="#">{track.index}</td>
-	<td class="table-cell job-detail-track-kind" data-label="Kind">{trackKindLabel(track.kind)}</td>
 	{#if isSongRow}
 		<td class="table-cell" data-label="Title">
 			<InlineField
@@ -154,6 +157,7 @@
 				canEdit={canEditSongs}
 				onsave={(raw) => onsongsave?.(track.index, raw)}
 			/>
+			{@render note?.()}
 		</td>
 	{:else}
 		<td class="table-cell {$isAdmin ? 'job-detail-track-title-cell' : ''}" data-label="Title">
@@ -171,6 +175,7 @@
 				{@render editTrigger(untitledText)}
 				{@render pills()}
 			{/if}
+			{@render note?.()}
 			{#if track.edition || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
 					<EditionField
@@ -183,13 +188,16 @@
 					/>
 				</div>
 			{/if}
-			{#if $isAdmin}
-				<div class="job-detail-track-category" data-testid="track-category-select">
-					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
-				</div>
-			{/if}
 		</td>
 	{/if}
+	<td class="table-cell" data-label="Category">
+		<!-- A CD's songs have no category to pick. -->
+		{#if $isAdmin && !live && !isSongRow}
+			<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+		{:else if category}
+			<span class="job-detail-track-secondary">{category}</span>
+		{/if}
+	</td>
 	{#if tracksAreSeries}
 		<td class="table-cell" data-label="Episode">
 			{#if preview?.output_name}
@@ -234,8 +242,8 @@
 			<span class="job-detail-track-faint">~{formatTrackLength(track.expected_duration_seconds)}</span>
 		{:else}-{/if}
 	</td>
-	<td class="table-cell job-detail-track-kind" data-label="Size">{trackSizeLabel(track)}</td>
-	<td class="table-cell" data-label="Include">
+	<td class="table-cell job-detail-track-secondary" data-label="Size">{trackSizeLabel(track)}</td>
+	<td class="table-cell" data-label="Rip">
 		{#if $isAdmin}
 			<input
 				type="checkbox"
@@ -250,39 +258,40 @@
 			<span class="job-detail-track-untitled">{track.excluded ? 'Excluded' : 'Included'}</span>
 		{/if}
 	</td>
-	<!-- Rip outcome -->
-	<td class="table-cell" data-label="Rip">
-		<span class="flex items-center gap-1">
-			<StatusBadge status={track.status} />
-			{#if track.attempts > 1}
-				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
-			{/if}
-			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
-				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
-					{cancellingRip ? 'Cancelling...' : 'Cancel'}
-				</button>
-			{/if}
-		</span>
-	</td>
-	<!-- Transcode outcome (— when no transcode task yet) -->
-	<td class="table-cell" data-label="Transcode">
-		{#if waitingForFiles(track)}
-			<span class="job-detail-track-faint" title="The encode starts once the staged copy is ready"
-				>Waiting for files</span
-			>
-		{:else if track.transcode_status}
+	{#if live}
+		<td class="table-cell" data-label="Rip status">
 			<span class="flex items-center gap-1">
-				<StatusBadge status={track.transcode_status} />
-				{#if track.transcode_status === 'in_progress' && track.transcode_fps != null}
-					<span class="job-detail-track-faint" title="Encoder frame rate"
-						>{formatFps(track.transcode_fps, track.transcode_avg_fps)}</span
-					>
+				<StatusBadge status={track.status} />
+				{#if track.attempts > 1}
+					<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+				{/if}
+				{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+					<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+						{cancellingRip ? 'Cancelling...' : 'Cancel'}
+					</button>
 				{/if}
 			</span>
-		{:else}
-			<span class="job-detail-track-faint">-</span>
-		{/if}
-	</td>
+		</td>
+		<!-- Transcode outcome (— when no transcode task yet) -->
+		<td class="table-cell" data-label="Transcode">
+			{#if waitingForFiles(track)}
+				<span class="job-detail-track-faint" title="The encode starts once the staged copy is ready"
+					>Waiting for files</span
+				>
+			{:else if track.transcode_status}
+				<span class="flex items-center gap-1">
+					<StatusBadge status={track.transcode_status} />
+					{#if track.transcode_status === 'in_progress' && track.transcode_fps != null}
+						<span class="job-detail-track-faint" title="Encoder frame rate"
+							>{formatFps(track.transcode_fps, track.transcode_avg_fps)}</span
+						>
+					{/if}
+				</span>
+			{:else}
+				<span class="job-detail-track-faint">-</span>
+			{/if}
+		</td>
+	{/if}
 </tr>
 {#if track.status === 'failed' && track.last_error}
 	<tr>
@@ -314,7 +323,7 @@
 {/if}
 
 <style>
-	.job-detail-track-kind {
+	.job-detail-track-secondary {
 		color: var(--color-text-secondary);
 	}
 	.job-detail-track-title-cell {

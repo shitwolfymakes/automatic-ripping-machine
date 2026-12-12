@@ -1,25 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { handSetTrackCount, isSeriesTrackList, trackKindLabel, trackSizeLabel } from '../track-fields';
+import { handSetTrackCount, isSeriesTrackList, trackSizeLabel } from '../track-fields';
 import { createTrack } from '../../__fixtures__/job';
-
-describe('trackKindLabel', () => {
-	it.each([
-		['video_title', 'Video'],
-		['audio_track', 'Audio'],
-		['data_dump', 'Data'],
-		['disc_backup', 'Disc backup']
-	])('maps %s -> %s', (kind, label) => {
-		expect(trackKindLabel(kind)).toBe(label);
-	});
-
-	it.each([null, undefined, ''])('returns a dash for %j', (kind) => {
-		expect(trackKindLabel(kind)).toBe('-');
-	});
-
-	it('passes through an unknown kind unchanged', () => {
-		expect(trackKindLabel('weird_kind')).toBe('weird_kind');
-	});
-});
 
 describe('trackSizeLabel', () => {
 	it('formats actual size_bytes when present', () => {

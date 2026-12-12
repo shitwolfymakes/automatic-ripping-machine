@@ -2,6 +2,9 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { patchJob, updateTrack } from '$lib/api/jobs';
 import TitleGroupTable from '../TitleGroupTable.svelte';
+import TitleFamilyLine from '../TitleFamilyLine.svelte';
+import TitleGroupTableHarness from './TitleGroupTableHarness.svelte';
+import TitleFamilyLineHarness from './TitleFamilyLineHarness.svelte';
 import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
 import type { TrackView } from '$lib/types/api.gen';
 import { createJob, createTrack } from '../../../__fixtures__/job';
@@ -381,5 +384,89 @@ describe('TitleGroupTable', () => {
 		await waitFor(() =>
 			expect(patchJob).toHaveBeenCalledWith('job_john_wick', { tracks: [{ track_id: 'trk_11', make_kept: true }] })
 		);
+	});
+
+	it('hides Reset when canReset is false', () => {
+		const tracks = johnWickTracks().map((t) =>
+			t.index === 132 ? { ...t, identity_provenance: { excluded: 'manual' } } : t
+		);
+		const group = groupTitles(tracks).find((g) => g.key === 'extras')!;
+		renderComponent(TitleGroupTable, {
+			props: { group, job, tracks, canEdit: true, canReset: false, isTv: false }
+		});
+		expect(screen.getByText('Changed by you')).toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: "Reset to the session's rule" })).toBeNull();
+	});
+});
+
+describe('TitleGroupTable with caller rows', () => {
+	function showRows(key: GroupKey, canEdit = true) {
+		const tracks = johnWickTracks();
+		const group = groupTitles(tracks).find((g) => g.key === key)!;
+		renderComponent(TitleGroupTableHarness, { props: { group, job, tracks, canEdit, isTv: false } });
+		return group;
+	}
+
+	it('renders caller rows and puts the select-all in the caller header', async () => {
+		Element.prototype.scrollIntoView = vi.fn();
+		const group = showRows('feature');
+		const rows = screen.getAllByTestId('caller-row');
+		expect(rows.map((r) => r.firstElementChild?.textContent)).toEqual(group.kept.map((t) => String(t.index)));
+		expect(
+			within(screen.getByTestId('caller-rip-header')).getByRole('checkbox', { name: 'Rip every title in Feature' })
+		).toBeInTheDocument();
+		expect(screen.queryByRole('columnheader', { name: 'Source' })).toBeNull();
+		expect(screen.queryByRole('checkbox', { name: /Include track/ })).toBeNull();
+		expect(screen.queryByTitle('Search title')).toBeNull();
+		// The family fold-outs keep their lines; an open one lists the caller's rows.
+		await fireEvent.click(toggleOf('skipped'));
+		expect(within(familyOf('skipped')).getAllByTestId('caller-member').length).toBeGreaterThan(0);
+	});
+
+	it("hands each row its reason and a Choose another that opens the row's family", async () => {
+		Element.prototype.scrollIntoView = vi.fn();
+		showRows('feature');
+		const film = screen.getAllByTestId('caller-row')[0];
+		expect(film).toHaveTextContent('Kept out of 299 playlists with the same clips, because MakeMKV lists it first.');
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'false');
+		await fireEvent.click(within(film).getByRole('button', { name: 'Pick another' }));
+		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
+	});
+
+	it('leaves the select-all out of the caller header for a guest', () => {
+		showRows('extras', false);
+		expect(within(screen.getByTestId('caller-rip-header')).queryByRole('checkbox')).toBeNull();
+	});
+});
+
+describe('TitleFamilyLine', () => {
+	const skippedFamily = () => {
+		const tracks = johnWickTracks();
+		const feature = groupTitles(tracks).find((g) => g.key === 'feature')!;
+		return { tracks, family: feature.families.find((f) => f.kind === 'skipped')! };
+	};
+
+	it('renders caller member rows when open', async () => {
+		const { tracks, family } = skippedFamily();
+		renderComponent(TitleFamilyLineHarness, { props: { family, job, tracks, canEdit: true } });
+		expect(screen.queryByTestId('caller-member')).toBeNull();
+		await fireEvent.click(screen.getAllByRole('button')[0]);
+		expect(screen.getAllByTestId('caller-member')).toHaveLength(5);
+		expect(screen.queryByRole('columnheader', { name: 'Playlist' })).toBeNull();
+		expect(screen.getAllByRole('button', { name: 'Use as the film' })).toHaveLength(5);
+	});
+
+	it('hides Use as the film when canChoose is false', async () => {
+		const { tracks, family } = skippedFamily();
+		renderComponent(TitleFamilyLine, { props: { family, job, tracks, canEdit: true, canChoose: false } });
+		await fireEvent.click(screen.getAllByRole('button')[0]);
+		expect(screen.getAllByRole('row').length).toBeGreaterThan(1);
+		expect(screen.queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		cleanup();
+		renderComponent(TitleFamilyLineHarness, { props: { family, job, tracks, canEdit: true, canChoose: false } });
+		await fireEvent.click(screen.getAllByRole('button')[0]);
+		expect(screen.getAllByTestId('caller-member')).toHaveLength(5);
+		expect(screen.queryByRole('button', { name: 'Use as the film' })).toBeNull();
 	});
 });

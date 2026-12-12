@@ -9,9 +9,12 @@
 	import { errorMessage } from '$lib/utils/errors';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
+	import type { ReviewGate } from '$lib/jobs/review-gate';
 
 	interface Props {
 		job: JobView;
+		/** Until the first title rips the rows are a review; after it they show rip and transcode status. */
+		gate: ReviewGate;
 		tracks: TrackView[];
 		tracksAreSeries: boolean;
 		previewByTrack: ReadonlyMap<string, NamingPreviewItem>;
@@ -33,6 +36,7 @@
 
 	let {
 		job,
+		gate,
 		tracks,
 		tracksAreSeries,
 		previewByTrack,
@@ -49,6 +53,7 @@
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
+	let phase = $derived<'review' | 'live'>(gate.ripStarted ? 'live' : 'review');
 
 	// The naming preview's routing ignores session applications, so a job
 	// given a session by hand still reads unrouted there. Any application,
@@ -94,17 +99,19 @@
 			<thead>
 				<tr>
 					<th class="table-header">#</th>
-					<th class="table-header">Kind</th>
 					<th class="table-header">Title</th>
+					<th class="table-header">Category</th>
 					{#if tracksAreSeries}
 						<th class="table-header">Episode</th>
 					{/if}
 					<th class="table-header">Filename</th>
 					<th class="table-header">Length</th>
 					<th class="table-header">Size</th>
-					<th class="table-header">Include</th>
 					<th class="table-header">Rip</th>
-					<th class="table-header">Transcode</th>
+					{#if phase === 'live'}
+						<th class="table-header">Rip status</th>
+						<th class="table-header">Transcode</th>
+					{/if}
 				</tr>
 			</thead>
 			<tbody>
@@ -118,6 +125,7 @@
 						nameable={canNameVersion(track, tracks)}
 						{preview}
 						{tracksAreSeries}
+						{phase}
 						editing={editingTrackId === track.id}
 						ontoggleedit={() => {
 							editingTrackId = editingTrackId === track.id ? null : track.id;

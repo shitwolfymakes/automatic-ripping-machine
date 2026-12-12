@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import JobTracksTable from '../JobTracksTable.svelte';
+import { reviewGateOf } from '$lib/jobs/review-gate';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { TrackView } from '$lib/types/api.gen';
 
@@ -29,8 +30,10 @@ import * as authStore from '$lib/stores/auth';
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
 function renderTable(tracks: TrackView[], onripcancelled = vi.fn()) {
+	const job = createJob({ id: 'job_r', status: 'ripping' });
 	renderComponent(JobTracksTable, {
-		job: createJob({ id: 'job_r', status: 'ripping' }),
+		job,
+		gate: reviewGateOf(job, undefined, false),
 		tracks,
 		tracksAreSeries: false,
 		previewByTrack: new Map(),

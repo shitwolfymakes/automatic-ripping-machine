@@ -1,6 +1,9 @@
 <script lang="ts">
 	// One group of the review card's titles: its heading, the kept rows in a seven-column table, and a
 	// fold-out per family of titles hanging off a kept row. Not content folds up under its own heading.
+	// A caller passing `head` and `row` draws the rows itself: `head` gets the group's select-all box for
+	// its Rip header, `row` gets each kept title with what the table knows about it.
+	import { tick, type Snippet } from 'svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob, updateTrack } from '$lib/api/jobs';
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
@@ -17,7 +20,7 @@
 		refIndexOf,
 		titleClassLabel
 	} from '$lib/jobs/title-class';
-	import { familyAnchor, type GroupKey, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
+	import { familyAnchor, type GroupKey, type RowNote, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
@@ -32,8 +35,18 @@
 		canEdit: boolean;
 		isTv: boolean;
 		onrefresh?: () => void;
+		/** Shows Reset to the session's rule; defaults to `canEdit`. */
+		canReset?: boolean;
+		/** Offers Use as the film / Keep this one in the families; defaults to `canEdit`. */
+		canChoose?: boolean;
+		/** The caller's header cells; its argument is the select-all box. */
+		head?: Snippet<[Snippet]>;
+		/** The caller's row for a kept title, in place of the card row. */
+		row?: Snippet<[TrackView, RowNote]>;
+		/** The caller's row for a family member, in place of the family's own list. */
+		member?: Snippet<[TrackView]>;
 	}
-	let { group, job, tracks, canEdit, isTv, onrefresh }: Props = $props();
+	let { group, job, tracks, canEdit, isTv, onrefresh, canReset, canChoose, head, row, member }: Props = $props();
 
 	const GROUP_NAME: Record<GroupKey, string> = {
 		feature: 'Feature',
@@ -63,6 +76,9 @@
 	let allTicked = $derived(tickable.length > 0 && tickedCount === tickable.length);
 	let someTicked = $derived(tickedCount > 0 && !allTicked);
 	let showSelectAll = $derived(canEdit && !notContent && tickable.length > 0);
+	let showReset = $derived(canReset ?? canEdit);
+	// The card's own seven-column grid; a caller's columns size themselves.
+	let cardGrid = $derived(!head && !row);
 
 	// Hand-set ticks and categories anywhere in the group, family members included: the reset undoes them all.
 	let edited = $derived(
@@ -141,16 +157,50 @@
 		openSearchIds = new Set([...openSearchIds].filter((id) => id !== trackId));
 		onrefresh?.();
 	}
+
+	async function chooseAnother(family: TitleFamily) {
+		const anchor = familyAnchor(family);
+		openFamilies[anchor] = true;
+		await tick();
+		document.getElementById(anchor)?.scrollIntoView({ block: 'nearest' });
+	}
+
+	function noteOf(track: TrackView): RowNote {
+		const skipped = notContent ? undefined : skippedOf(track);
+		return {
+			reason: notContent ? notContentText(track, refIndex).detail : keptReason(track),
+			chooseAnother: skipped ? () => chooseAnother(skipped) : null,
+			edits: manualEdits(track),
+			label: titleClassLabel(track, refIndex),
+			facts: factChips(trackToRow(track, refIndex)).filter((c) => c.testid !== 'track-unrippable')
+		};
+	}
 </script>
 
-{#snippet row(track: TrackView)}
+{#snippet selectAllBox()}
+	{#if showSelectAll}
+		<input
+			type="checkbox"
+			aria-label="Rip every title in {name}"
+			checked={allTicked}
+			indeterminate={someTicked}
+			disabled={busy}
+			onchange={(e) => selectAll(e.currentTarget)}
+		/>
+	{/if}
+{/snippet}
+
+<!-- A family's caller rows share the caller's columns, without the select-all. -->
+{#snippet noSelectAll()}{/snippet}
+{#snippet familyHead()}
+	{@render head?.(noSelectAll)}
+{/snippet}
+
+{#snippet cardRow(track: TrackView)}
 	{@const ticked = !track.excluded}
-	{@const label = titleClassLabel(track, refIndex)}
-	{@const facts = factChips(trackToRow(track, refIndex)).filter((c) => c.testid !== 'track-unrippable')}
-	{@const reason = notContent ? notContentText(track, refIndex).detail : keptReason(track)}
+	{@const { reason, label, facts, edits } = noteOf(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
 	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
-	{@const edits = manualEdits(track)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
 		<td class="table-cell">
@@ -270,7 +320,7 @@
 			{name}
 		{/if}
 		<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
-		{#if canEdit && edited.length > 0}
+		{#if showReset && edited.length > 0}
 			<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
 				>Reset to the session's rule</button
 			>
@@ -281,47 +331,50 @@
 	{/if}
 	{#if showTable}
 		<div class="overflow-x-auto review-tracks-table-scroll">
-			<table class="table review-tracks-table title-group-table">
-				<colgroup>
-					<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
-					<col class="title-group-col-num" />
-					<col class="title-group-col-title" />
-					<col class="title-group-col-category" />
-					<col class="title-group-col-length" />
-					<col class="title-group-col-size" />
-					<col class="title-group-col-rip" />
-					<col class="title-group-col-source" />
-				</colgroup>
+			<table class="table review-tracks-table {cardGrid ? 'title-group-table' : ''}">
+				{#if cardGrid}
+					<colgroup>
+						<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
+						<col class="title-group-col-num" />
+						<col class="title-group-col-title" />
+						<col class="title-group-col-category" />
+						<col class="title-group-col-length" />
+						<col class="title-group-col-size" />
+						<col class="title-group-col-rip" />
+						<col class="title-group-col-source" />
+					</colgroup>
+				{/if}
 				<thead>
 					<tr>
-						<th class="table-header">#</th>
-						<th class="table-header">Title</th>
-						<th class="table-header">Category</th>
-						<th class="table-header">Length</th>
-						<th class="table-header">Size</th>
-						<th class="table-header">
-							{#if showSelectAll}
-								<span class="flex items-center gap-1.5">
-									<input
-										type="checkbox"
-										aria-label="Rip every title in {name}"
-										checked={allTicked}
-										indeterminate={someTicked}
-										disabled={busy}
-										onchange={(e) => selectAll(e.currentTarget)}
-									/>
+						{#if head}
+							{@render head(selectAllBox)}
+						{:else}
+							<th class="table-header">#</th>
+							<th class="table-header">Title</th>
+							<th class="table-header">Category</th>
+							<th class="table-header">Length</th>
+							<th class="table-header">Size</th>
+							<th class="table-header">
+								{#if showSelectAll}
+									<span class="flex items-center gap-1.5">
+										{@render selectAllBox()}
+										Rip
+									</span>
+								{:else}
 									Rip
-								</span>
-							{:else}
-								Rip
-							{/if}
-						</th>
-						<th class="table-header">Source</th>
+								{/if}
+							</th>
+							<th class="table-header">Source</th>
+						{/if}
 					</tr>
 				</thead>
 				<tbody>
 					{#each group.kept as track (track.id)}
-						{@render row(track)}
+						{#if row}
+							{@render row(track, noteOf(track))}
+						{:else}
+							{@render cardRow(track)}
+						{/if}
 					{/each}
 				</tbody>
 			</table>
@@ -336,6 +389,9 @@
 				{canEdit}
 				{onrefresh}
 				inExtras={group.key === 'extras'}
+				{canChoose}
+				head={head ? familyHead : undefined}
+				{member}
 				bind:open={openFamilies[familyAnchor(family)]}
 			/>
 		</div>

@@ -191,8 +191,8 @@ describe('Job detail page (v3)', () => {
 		await waitFor(() => {
 			expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
 		});
-		// The table has Kind + Filename columns; assert on the Kind header.
-		expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument();
+		// The table has Category + Filename columns; assert on the Category header.
+		expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument();
 	});
 
 	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {

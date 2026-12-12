@@ -4,6 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTracksTable from '../JobTracksTable.svelte';
+import { reviewGateOf } from '$lib/jobs/review-gate';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
@@ -44,8 +45,10 @@ interface Overrides {
 }
 
 function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
+	const job = createJob(overrides.job ?? {});
 	return renderComponent(JobTracksTable, {
-		job: createJob(overrides.job ?? {}),
+		job,
+		gate: reviewGateOf(job, undefined, false),
 		tracks,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		previewByTrack: new Map((overrides.previews ?? []).map((p) => [p.track_id, p])),
@@ -148,10 +151,22 @@ describe('JobTracksTable', () => {
 	it('has the Episode column only for a series', () => {
 		renderTable(series(), { tracksAreSeries: true });
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers.slice(0, 5)).toEqual(['#', 'Kind', 'Title', 'Episode', 'Filename']);
+		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Category', 'Episode', 'Filename']);
 		cleanup();
 		renderTable([createTrack({ id: 'trk_1', status: 'done' })]);
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
+	});
+
+	it('heads the status columns only once the rip has started', () => {
+		renderTable(series(), { job: { status: 'awaiting_review' } });
+		let headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers).toEqual(['#', 'Title', 'Category', 'Filename', 'Length', 'Size', 'Rip']);
+		expect(cellOf(trackRows()[0], 'Rip status')).toBeNull();
+		cleanup();
+		renderTable(series(), { job: { status: 'ripping' } });
+		headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		expect(headers.slice(-3)).toEqual(['Rip', 'Rip status', 'Transcode']);
+		expect(cellOf(trackRows()[0], 'Rip status')).not.toBeNull();
 	});
 
 	it('renders one row per track and hands each its own preview', () => {
@@ -181,14 +196,16 @@ describe('JobTracksTable', () => {
 	it('shows a failed exclusion change on its own row only', () => {
 		renderTable(series(), { excludeError: { trackId: 'trk_2', message: 'denied' } });
 		const rows = trackRows();
-		expect(text(cellOf(rows[1], 'Include'))).toBe('denied');
-		expect(text(cellOf(rows[0], 'Include'))).toBe('');
+		expect(text(cellOf(rows[1], 'Rip'))).toBe('denied');
+		expect(text(cellOf(rows[0], 'Rip'))).toBe('');
 		expect(screen.getAllByRole('alert')).toHaveLength(1);
 	});
 
 	it('moves the exclusion error and the track count with the props', async () => {
+		const job = createJob({});
 		const props = {
-			job: createJob({}),
+			job,
+			gate: reviewGateOf(job, undefined, false),
 			tracks: series(),
 			tracksAreSeries: false,
 			previewByTrack: new Map(),
@@ -202,8 +219,8 @@ describe('JobTracksTable', () => {
 		});
 		await rerender({ ...props, tracks: series().slice(0, 2), excludeError: { trackId: 'trk_1', message: 'nope' } });
 		expect(screen.getByText('Tracks (2)')).toBeInTheDocument();
-		expect(text(cellOf(trackRows()[0], 'Include'))).toBe('nope');
-		expect(text(cellOf(trackRows()[1], 'Include'))).toBe('');
+		expect(text(cellOf(trackRows()[0], 'Rip'))).toBe('nope');
+		expect(text(cellOf(trackRows()[1], 'Rip'))).toBe('');
 	});
 
 	it('shows no exclusion error when none is given', () => {

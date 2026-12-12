@@ -1168,14 +1168,14 @@ describe('tracks table', () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers.slice(0, 5)).toEqual(['#', 'Kind', 'Title', 'Episode', 'Filename']);
+		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Category', 'Episode', 'Filename']);
 		cleanup();
 		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done' })]));
 		await screen.findByText('Tracks (1)');
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
-	it('shows a titled track with its poster, year, IMDb link, edition and category', async () => {
+	it('shows a titled track with its poster, year, IMDb link and edition', async () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[0], 'Title');
@@ -1186,7 +1186,6 @@ describe('tracks table', () => {
 			'https://www.imdb.com/title/tt0959621/'
 		);
 		expect(within(cell).getByText('Extended')).toBeInTheDocument();
-		expect(within(cell).getByText('Episode')).toBeInTheDocument();
 	});
 
 	it('swaps a broken track poster for the poster fallback', async () => {
@@ -1280,9 +1279,9 @@ describe('tracks table', () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const rows = trackRows();
-		expect(text(cellOf(rows[0], 'Rip'))).toContain('x2');
-		expect(text(cellOf(rows[1], 'Rip'))).not.toContain('x1');
-		expect(text(cellOf(rows[1], 'Rip'))).toContain('Failed');
+		expect(text(cellOf(rows[0], 'Rip status'))).toContain('x2');
+		expect(text(cellOf(rows[1], 'Rip status'))).not.toContain('x1');
+		expect(text(cellOf(rows[1], 'Rip status'))).toContain('Failed');
 	});
 
 	it('shows transcode status with the encoder fps only while in progress, else a dash', async () => {
@@ -1320,7 +1319,7 @@ describe('tracks table', () => {
 		expect(screen.queryByText('stale error')).not.toBeInTheDocument();
 	});
 
-	describe('the Include column', () => {
+	describe('the Rip column', () => {
 		it('lets an admin exclude a track and reloads the job', async () => {
 			loadJobPage(tvDetail({}, series()));
 			await screen.findByText('Tracks (3)');
@@ -1369,8 +1368,8 @@ describe('tracks table', () => {
 			await screen.findByText('Tracks (3)');
 			expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
 			const rows = trackRows();
-			expect(text(cellOf(rows[0], 'Include'))).toBe('Included');
-			expect(text(cellOf(rows[1], 'Include'))).toBe('Excluded');
+			expect(text(cellOf(rows[0], 'Rip'))).toBe('Included');
+			expect(text(cellOf(rows[1], 'Rip'))).toBe('Excluded');
 		});
 	});
 

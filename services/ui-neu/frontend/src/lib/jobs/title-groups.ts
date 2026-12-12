@@ -2,8 +2,8 @@
 // carries the titles that hang off it as families (other versions, skipped decoys and copies).
 // Pure: components render these.
 import type { TrackView } from '$lib/types/api.gen';
-import { trackToRow } from './review-rows';
-import { refIndexOf } from './title-class';
+import { trackToRow, type RowChip } from './review-rows';
+import { refIndexOf, type TitleClassLabel } from './title-class';
 import { buildVersionSet, isAlternateClass, type VersionSet } from './version-sets';
 
 export type GroupKey = 'feature' | 'extras' | 'not-content';
@@ -25,6 +25,18 @@ export interface TitleGroup {
 	total: number;
 	/** The rows with a ticked box. */
 	ripping: number;
+}
+
+/** What a title table tells a caller's row about its title, for the caller to show under the name. */
+export interface RowNote {
+	/** Why the title is kept, or what a not-content title is; null when there is nothing to say. */
+	reason: string | null;
+	/** Opens the title's skipped family to pick another, or null when it has none. */
+	chooseAnother: (() => void) | null;
+	/** The fields set by hand, which the group's reset undoes. */
+	edits: string[];
+	label: TitleClassLabel | null;
+	facts: RowChip[];
 }
 
 export interface TitleSummary {
