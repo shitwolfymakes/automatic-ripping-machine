@@ -468,6 +468,12 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(screen.getByRole('button', { name: 'Edit Track 1 title' })).toBeInTheDocument();
 	});
 
+	it('says a data disc has no titles yet before it has tracks or scanned titles', () => {
+		renderTable([], { job: { disc_type: 'data', ...REVIEW } });
+		expect(document.querySelector('table')).toBeNull();
+		expect(screen.getByText('No titles yet')).toBeInTheDocument();
+	});
+
 	it('data tracks render one flat table with no category to pick', () => {
 		renderTable([createTrack({ id: 'trk_1', index: 1, kind: 'data_dump' })], { job: { disc_type: 'data', ...REVIEW } });
 		expect(document.querySelectorAll('table')).toHaveLength(1);

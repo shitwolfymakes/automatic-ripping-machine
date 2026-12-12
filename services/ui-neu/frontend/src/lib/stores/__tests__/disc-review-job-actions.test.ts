@@ -257,7 +257,7 @@ describe('DiscReviewJobActions', () => {
 		it.each([['   '], [''], [null]])('refuses a blank title (%j) without a request', async (title) => {
 			const a = make();
 			await a.startRip(createJob({ title }), undefined, () => false);
-			expect(a.errorMessage).toBe('A title is required to start. Open Info or Search to set one.');
+			expect(a.errorMessage).toBe('Set a title before starting.');
 			expect(a.starting).toBe(false);
 			expect(resolveJobMock).not.toHaveBeenCalled();
 			expect(calls).toEqual([]);

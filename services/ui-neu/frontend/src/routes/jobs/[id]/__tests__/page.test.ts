@@ -447,6 +447,7 @@ describe('Job detail page (v3)', () => {
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }));
 		expect(screen.queryByRole('button', { name: 'Raw metadata' })).not.toBeInTheDocument();
+		expect(screen.getByText('No metadata yet')).toBeInTheDocument();
 	});
 
 	it('renders a track poster thumbnail and IMDb link when present', async () => {

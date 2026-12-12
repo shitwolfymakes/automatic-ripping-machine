@@ -290,6 +290,8 @@
 			onrefresh={ontrackedited}
 			framed={false}
 		/>
+	{:else}
+		<p class="review-tracks-table-muted">No titles yet</p>
 	{/if}
 </TitleTables>
 

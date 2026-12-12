@@ -113,7 +113,7 @@ export class DiscReviewJobActions {
 	#identifyThenStart = async (job: JobView, j: JobView, isReviewGate: () => boolean): Promise<void> => {
 		const startTitle = (j.title ?? '').trim();
 		if (!startTitle) {
-			this.errorMessage = 'A title is required to start. Open Info or Search to set one.';
+			this.errorMessage = 'Set a title before starting.';
 			return;
 		}
 		await this.#launch(async () => {

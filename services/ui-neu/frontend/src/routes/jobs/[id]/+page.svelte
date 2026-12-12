@@ -410,6 +410,8 @@
 						{/if}
 						{#if jobDetail.rawMetadataPairs.length > 0}
 							<JobRawMetadata pairs={jobDetail.rawMetadataPairs} open />
+						{:else if !d.fingerprints?.length}
+							<p class="panel-hint">No metadata yet</p>
 						{/if}
 					{:else if tab === 'log'}
 						<!-- Live, per-service job log (backend + ripper + transcode aggregated) -->
