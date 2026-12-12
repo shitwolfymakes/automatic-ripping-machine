@@ -342,12 +342,14 @@ def _store_match(job: Job, req: MatchRequest, results: Sequence[PlacementResult]
 async def _apply_match(
     db: AsyncSession, job: Job, req: MatchRequest, runner: PlacementRunner, orchestrator: IdentifyOrchestrator
 ) -> MatchPreview:
+    job_id = job.id
     results, ids = await _run_match(db, job, req, runner)
-    # Re-read the job fresh and locked, so the write never diffs against a copy loaded before the round-trip.
+    # Re-read the job fresh and locked, so the write never diffs against a copy loaded before the round-trip. The
+    # expiry makes every attribute of `job` a synchronous reload, so only `job_id` is read after it.
     db.expire_all()
     fresh = (
         await db.execute(
-            select(Job).where(col(Job.id) == job.id).with_for_update().execution_options(populate_existing=True)
+            select(Job).where(col(Job.id) == job_id).with_for_update().execution_options(populate_existing=True)
         )
     ).scalar_one()
     # The show ids this match looked up are claimed, never over an id a concurrent edit set.
