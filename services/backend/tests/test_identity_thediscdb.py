@@ -83,7 +83,7 @@ def test_build_claims_joins_by_source_file() -> None:
     assert result.tracks["0"].episode_name == "Round Midnight"
     assert result.tracks["0"].season is None
     assert result.tracks["0"].episode is None
-    assert result.tracks["0"].filename == "Main.mkv"
+    assert "filename" not in result.tracks["0"].model_fields_set
     assert result.tracks["0"].selected is True
     assert result.tracks["1"].role is TrackRole.EXTRA
     assert "selected" not in result.tracks["1"].model_fields_set
@@ -111,8 +111,37 @@ def test_build_claims_series_episode_fields() -> None:
     assert result.tracks["5"].episode_name == "1883"
     assert result.tracks["5"].season == 1
     assert result.tracks["5"].episode == 1
-    assert result.tracks["5"].filename == "1883 S01E01.mkv"
+    assert "filename" not in result.tracks["5"].model_fields_set
     assert result.tracks["5"].selected is True
+
+
+def test_build_claims_shared_comment_names_no_track() -> None:
+    # The Comment is the submitter's MakeMKV output name; on a disc where every
+    # title carries the same one (BSG S4 Blu-ray disc 1), naming tracks after it
+    # would give each the same output path.
+    shared = "Battlestar Galactica- Season 4.0 (Disc 1).mkv"
+    match = _match(
+        [
+            {
+                "SourceFile": f"000{n}.mpls",
+                "Duration": "0:43:42",
+                "Comment": shared,
+                "Item": {"Title": f"Episode {n}", "Type": "Episode", "Season": "4", "Episode": str(n)},
+            }
+            for n in (20, 21)
+        ],
+        kind="series",
+    )
+    scan = ScanResult(
+        disc_type=DiscType.BLURAY,
+        titles=[
+            ScanTitle(index=0, duration_seconds=2622, source_file="00020.mpls"),
+            ScanTitle(index=1, duration_seconds=2622, source_file="00021.mpls"),
+        ],
+    )
+    result = build_claims(match, scan, now=NOW)
+    assert [result.tracks[ref].episode for ref in ("0", "1")] == [20, 21]
+    assert all("filename" not in claim.model_fields_set for claim in result.tracks.values())
 
 
 def test_build_claims_duration_fallback_when_no_source_file() -> None:
@@ -250,8 +279,7 @@ def test_build_claims_selects_only_main_and_episodes() -> None:
 
 def test_build_claims_malformed_season_episode_ignored() -> None:
     # Malformed Season/Episode (e.g. non-numeric) must not raise; the field
-    # is simply absent from the claim. No Comment key here either, exercising
-    # the "no filename" path.
+    # is simply absent from the claim.
     match = _match(
         [
             {
