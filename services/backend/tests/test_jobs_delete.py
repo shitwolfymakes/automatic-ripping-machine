@@ -1192,3 +1192,43 @@ async def test_the_staging_folder_is_removed_off_the_event_loop(
     monkeypatch.setattr(jobs_router, "remove_staging_dir", remove)
     assert await jobs_router._drop_job_staging(_JOB_A, tmp_path) == 1
     assert threads and threads[0] != threading.main_thread().name
+
+
+async def test_the_raw_folder_and_media_files_are_removed_off_the_event_loop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Over a slow mount an rmtree takes minutes; on the event loop it would stall every other request."""
+    threads: list[str] = []
+
+    def remove_raw(_job_id: str, _raw_root: Path) -> int:
+        threads.append(threading.current_thread().name)
+        return 1
+
+    def delete_media(_outputs: Any, *, media_root: Path) -> dict[str, int]:
+        threads.append(threading.current_thread().name)
+        return {"media_files_removed": 1, "media_dirs_pruned": 0}
+
+    async def resolve(_db: Any, _job_id: str) -> list[Path]:
+        return [tmp_path / "x.mkv"]
+
+    monkeypatch.setattr(jobs_router, "remove_job_raw_dir", remove_raw)
+    monkeypatch.setattr(jobs_router, "delete_media_outputs", delete_media)
+    monkeypatch.setattr(jobs_router, "_resolve_media_outputs", resolve)
+    counters = await jobs_router._clean_up_job_files(
+        FakeSession(), _JOB_A, delete_raw=True, delete_media=True, raw_root=tmp_path, media_root=tmp_path
+    )
+    assert counters == {"raw_dir_removed": 1, "media_files_removed": 1, "media_dirs_pruned": 0}
+    assert len(threads) == 2
+    assert threading.main_thread().name not in threads
+
+
+async def test_the_job_logs_are_removed_off_the_event_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    threads: list[str] = []
+
+    def delete_log(_job_id: str) -> None:
+        threads.append(threading.current_thread().name)
+
+    monkeypatch.setattr(jobs_router, "_delete_per_job_log", delete_log)
+    await jobs_router._delete_job_logs([_JOB_A, _JOB_A])
+    assert len(threads) == 2
+    assert threading.main_thread().name not in threads

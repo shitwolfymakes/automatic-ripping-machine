@@ -770,14 +770,23 @@ async def _drop_job_staging(job_id: str, staging: Path) -> int:
 async def _clean_up_job_files(
     db: AsyncSession, job_id: str, *, delete_raw: bool, delete_media: bool, raw_root: Path, media_root: Path
 ) -> dict[str, int]:
-    """Delete a job's raw dir and/or its recorded media outputs. Returns the counters."""
+    """Delete a job's raw dir and/or its recorded media outputs. Returns the counters.
+
+    The file work runs in a worker thread: over a slow mount an rmtree takes minutes, and on the event loop it would
+    stall every other request (the UI, live updates, the rippers' reports) until it finished."""
     counters = _empty_delete_counters()
     if delete_raw:
-        counters["raw_dir_removed"] = remove_job_raw_dir(job_id, raw_root)
+        counters["raw_dir_removed"] = await asyncio.to_thread(remove_job_raw_dir, job_id, raw_root)
     if delete_media:
         media_outputs = await _resolve_media_outputs(db, job_id)
-        counters.update(delete_media_outputs(media_outputs, media_root=media_root))
+        counters.update(await asyncio.to_thread(delete_media_outputs, media_outputs, media_root=media_root))
     return counters
+
+
+async def _delete_job_logs(job_ids: Sequence[str]) -> None:
+    """Remove the deleted jobs' per-job logs, in a worker thread like the rest of the file cleanup."""
+    for job_id in job_ids:
+        await asyncio.to_thread(_delete_per_job_log, job_id)
 
 
 def _log_delete_summary(
@@ -838,7 +847,7 @@ async def delete_job(
     the `remove_raw_on_delete` setting decides. `delete_media=true` also
     unlinks every transcode output recorded for the job; nothing else ever
     removes library files. Backend mounts both bind paths directly, so the
-    cleanup runs synchronously here — no WS roundtrip, no dependency on the
+    cleanup runs here, in a worker thread — no WS roundtrip, no dependency on the
     ripper container being up. Per-file unlink for media (sibling re-rips
     share the `media/<Title>/` parent dir); empty parents are pruned after
     the unlink phase.
@@ -872,7 +881,7 @@ async def delete_job(
 
     await db.delete(job)
     await db.commit()
-    _delete_per_job_log(job_id)
+    await _delete_job_logs([job_id])
     _log_delete_summary(job_id, staging_dir_removed, remove_raw, delete_media, counters)
 
 
@@ -926,8 +935,7 @@ async def delete_all_jobs(
         deleted_ids.append(job.id)
 
     await db.commit()
-    for jid in deleted_ids:
-        _delete_per_job_log(jid)
+    await _delete_job_logs(deleted_ids)
     _log_bulk_delete_summary(len(deleted_ids), len(skipped), staging_dirs, remove_raw, delete_media, totals)
     return BulkDeleteJobsResponse(deleted_ids=deleted_ids, skipped_non_terminal=skipped)
 
