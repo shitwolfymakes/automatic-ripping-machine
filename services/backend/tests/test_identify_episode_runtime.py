@@ -288,6 +288,47 @@ def test_nominal_runtimes_hold() -> None:
     assert all(p.episode is not None for p in result.tracks.values())
 
 
+def test_runtimes_that_cannot_tell_the_titles_apart_are_held_not_trusted() -> None:
+    """Kolchak BD disc 1 on hifi against TVDB: E1 and E2 free (later discs hold the rest), four 51-minute titles.
+    The aligner skipped the two middle titles to save a few seconds and placed the 1st and 4th at 0.96 and 0.91."""
+    tracks = (
+        track_view(0, 3072, clip=8),
+        track_view(2, 3095, clip=9),
+        track_view(5, 3093, clip=11),
+        track_view(6, 3034, clip=12),
+    )
+    provider = FakeProvider("tvdb", seasons={1: make_season(1, [3060] * 20)})
+    siblings = {1: (SiblingDisc(2, frozenset(range(3, 21))),)}
+
+    result = _one(episode_ctx(tracks, [provider], disc_number=1, disc_total=4, siblings=siblings))
+
+    assert _episodes(result) == {"0": 1, "2": 2, "5": None, "6": None}
+    assert {result.tracks[ref].confidence for ref in ("0", "2")} == {0.0}
+    assert "ambiguous" in result.hold_reasons
+
+
+@pytest.mark.parametrize("disc", [{}, {"disc_number": 2, "disc_total": 3}])
+def test_realistic_runtimes_still_place_and_apply(disc: dict[str, int]) -> None:
+    provider = FakeProvider(seasons={1: make_season(1, REALISTIC)})
+
+    result = _one(episode_ctx(REALISTIC[4:8], [provider], **disc), episode_facts(1))
+
+    assert _episodes(result) == {"0": 5, "1": 6, "2": 7, "3": 8}
+    assert result.hold_reasons == ()
+
+
+def test_a_hinted_season_with_realistic_runtimes_stops_the_scan() -> None:
+    seasons = {1: make_season(1, [2650] * 10), 2: make_season(2, REALISTIC), 3: make_season(3, [2700] * 10)}
+    provider = FakeProvider(seasons=seasons)
+
+    result = _one(episode_ctx(REALISTIC[2:6], [provider], season=None), episode_facts(None, 2))
+
+    assert provider.seasons_fetched() == [2]
+    assert result.job.season == 2
+    assert _episodes(result) == {"0": 3, "1": 4, "2": 5, "3": 6}
+    assert result.hold_reasons == ()
+
+
 def test_slot_runtimes_that_fit_are_not_nominal() -> None:
     provider = FakeProvider(seasons={1: make_season(1, [600, 1800, 2700, 1200, 2400, 3000])})
 

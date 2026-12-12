@@ -413,7 +413,8 @@
         "nominal_runtimes"
       ],
       "placement:episode_runtime:tvdb": [
-        "ambiguous"
+        "ambiguous",
+        "low_confidence"
       ]
     }
   },

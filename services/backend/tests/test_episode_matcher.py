@@ -357,3 +357,19 @@ def test_margin_is_a_ratio_of_shifted_costs_and_never_below_one() -> None:
     base = align(titles(1500), eps(1500))
     assert margin(replace(base, cost=9.0, runner_up_cost=19.0)) == 2.0
     assert margin(replace(base, cost=0.0, runner_up_cost=0.5)) >= 1.0
+
+
+def test_a_contiguous_run_wins_over_a_gapped_one_that_costs_about_the_same() -> None:
+    """Kolchak BD disc 1 on hifi: two free episodes of 51 min and four titles that all fit them. The cheapest
+    alignment matched the 1st and 4th titles (a few seconds closer) and skipped the two between."""
+    result = align(titles(3072, 3095, 3093, 3034), eps(3060, 3060), anchor=0)
+    assert mapping(result) == {"0": (1, None), "1": (2, None)}
+    assert result.skipped == ("2", "3")
+    assert result.cost == 651.0
+    assert result.runner_up_cost == 642.0
+
+
+def test_a_gapped_run_far_cheaper_than_any_contiguous_one_stays() -> None:
+    result = align(titles(1500, 2880, 1800), eps(1500, 1800))
+    assert mapping(result) == {"0": (1, None), "2": (2, None)}
+    assert result.skipped == ("1",)
