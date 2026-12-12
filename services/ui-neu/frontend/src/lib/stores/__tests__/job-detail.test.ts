@@ -285,6 +285,7 @@ describe('JobDetail derived values', () => {
 	it.each([
 		['dvd', true, false],
 		['bluray', true, false],
+		['unknown', true, false],
 		['cd', false, true],
 		['data', false, false]
 	])('classifies a %s disc', (disc_type, video, cd) => {

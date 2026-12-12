@@ -1,5 +1,5 @@
 import type { JobView } from '$lib/types/api.gen';
-import { isVideoDisc } from '$lib/jobs/rip-progress';
+import { isVideoDiscType } from '$lib/jobs/type';
 
 // The job page's tab bar: which tab is showing, which search the Search tab
 // opens on, and the search type the title search starts with.
@@ -37,6 +37,6 @@ export class JobPanels {
 
 /** The tabs a job shows: Search only while the job can be re-identified, and only for discs with a search. */
 export function visibleTabs(job: JobView): JobTab[] {
-	const searchable = isVideoDisc(job) || job.disc_type === 'cd';
+	const searchable = isVideoDiscType(job.disc_type) || job.disc_type === 'cd';
 	return job.actions.can_resolve && searchable ? ['disc', 'search', 'metadata', 'log'] : ['disc', 'metadata', 'log'];
 }

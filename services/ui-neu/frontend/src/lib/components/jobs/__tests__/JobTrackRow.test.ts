@@ -10,7 +10,7 @@ import JobTrackRowHarness from './JobTrackRowHarness.svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
-import type { TitleClassLabel } from '$lib/jobs/title-class';
+import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
 import type { RowChip } from '$lib/jobs/review-rows';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
@@ -397,6 +397,7 @@ describe('JobTrackRow', () => {
 			renderRow(bare(), { tracksAreSeries: true });
 			expect(text(cell('Episode'))).toBe('-');
 		});
+
 	});
 
 	describe('editing the output name in the Filename cell', () => {
@@ -623,6 +624,16 @@ describe('JobTrackRow', () => {
 			const box = screen.getByRole('checkbox');
 			expect(box).toBeDisabled();
 			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
+		});
+
+		it("disables the box of a title MakeMKV can't rip", () => {
+			renderRow(createTrack({ id: 'trk_9', index: 9, unrippable: true }), {
+				phase: 'review',
+				job: { status: 'awaiting_review' }
+			});
+			const box = screen.getByRole('checkbox');
+			expect(box).toBeDisabled();
+			expect(box).toHaveAttribute('title', NOT_LISTED_LABEL);
 		});
 
 		it('shows why the last toggle failed under the checkbox', () => {

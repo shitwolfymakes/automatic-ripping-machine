@@ -8,6 +8,7 @@
 	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
 	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
+	import { isVideoDiscType } from '$lib/jobs/type';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
 	import { heldReportOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
@@ -86,8 +87,7 @@
 	// v3 classifies disc kind via disc_type. cd → music, data → data, the rest
 	// are video.
 	let isMusic = $derived(job?.disc_type === 'cd');
-	let isData = $derived(job?.disc_type === 'data');
-	let isVideo = $derived(!isMusic && !isData);
+	let isVideo = $derived(isVideoDiscType(job?.disc_type));
 	// Video and music discs always have a titles panel; a data disc only once it has tracks or scanned titles.
 	let hasTitles = $derived(isVideo || isMusic || tracks.length > 0 || scanTitles.length > 0);
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level

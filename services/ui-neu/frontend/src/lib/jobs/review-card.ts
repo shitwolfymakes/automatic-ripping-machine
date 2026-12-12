@@ -5,7 +5,7 @@ import { videoTypeLabel } from '$lib/jobs/fields';
 import { providerLabel } from '$lib/settings/provider-labels';
 import type { DriveSummary } from '$lib/api/dashboard';
 import { liveSource } from '$lib/drives/summary';
-import { discTypeLabel } from '$lib/jobs/type';
+import { discTypeLabel, isVideoDiscType } from '$lib/jobs/type';
 import { sessionDisplayName } from '$lib/sessions/parked-session';
 
 /** The job states that decide the review card's status label. */
@@ -53,8 +53,10 @@ export function reviewCountdown(
 	job: Pick<JobView, 'disc_type' | 'media_type' | 'episodes_unsure'>,
 	paused: boolean
 ): ReviewCountdown {
-	const isVideo = job.disc_type !== 'cd' && job.disc_type !== 'data';
-	const held = isVideo && job.media_type === 'tv' && job.episodes_unsure ? 'Held: episodes are a guess' : null;
+	const held =
+		isVideoDiscType(job.disc_type) && job.media_type === 'tv' && job.episodes_unsure
+			? 'Held: episodes are a guess'
+			: null;
 	return { held, paused: paused || !!held };
 }
 

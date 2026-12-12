@@ -68,15 +68,15 @@ describe('visibleTabs', () => {
 		expect(visibleTabs(createJob({ status: 'ripped_partial', disc_type: 'cd' }))).toContain('search');
 	});
 
+	it('search for a disc of unknown kind, like a video disc', () => {
+		expect(visibleTabs(createJob({ status: 'awaiting_review', disc_type: 'unknown' }))).toContain('search');
+	});
+
 	it('no search for a data disc', () => {
 		expect(visibleTabs(createJob({ status: 'awaiting_review', disc_type: 'data' }))).toEqual([
 			'disc',
 			'metadata',
 			'log'
 		]);
-	});
-
-	it('no search for a disc of unknown type, which has nothing to search with', () => {
-		expect(visibleTabs(createJob({ status: 'awaiting_review', disc_type: 'unknown' }))).not.toContain('search');
 	});
 });

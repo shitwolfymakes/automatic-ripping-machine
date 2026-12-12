@@ -22,7 +22,7 @@
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
-	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
 	import { categoryText, type RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
@@ -257,8 +257,8 @@
 				type="checkbox"
 				checked={!track.excluded}
 				onchange={toggleIncluded}
-				title={tickTitle(meaning)}
-				disabled={meaning === 'not-ripped'}
+				title={track.unrippable ? NOT_LISTED_LABEL : tickTitle(meaning)}
+				disabled={meaning === 'not-ripped' || track.unrippable}
 				class="job-detail-track-checkbox"
 			/>
 			{#if excludeError}<span class="field-error job-detail-track-exclude-error" role="alert">{excludeError}</span>{/if}

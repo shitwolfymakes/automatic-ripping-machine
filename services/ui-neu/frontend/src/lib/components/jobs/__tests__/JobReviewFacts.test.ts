@@ -67,7 +67,9 @@ describe('JobReviewFacts', () => {
 	});
 
 	it('Session shows None yet and a Change button that opens the dialog', async () => {
-		const { onchangesession } = renderFacts(createJob({ actions: actions({ can_apply: true }) }));
+		const { onchangesession } = renderFacts(
+			createJob({ status: 'awaiting_review', actions: actions({ can_apply: true }) })
+		);
 		const session = row('Session');
 		expect(session).toHaveTextContent('None yet');
 		await fireEvent.click(within(session).getByRole('button', { name: 'Change' }));
@@ -77,6 +79,27 @@ describe('JobReviewFacts', () => {
 		renderFacts(createJob({ actions: actions({ can_apply: false }) }), { sessionName: 'Movies HQ' });
 		expect(row('Session')).toHaveTextContent('Movies HQ');
 		expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
+	});
+
+	it('Session says None yet only before the rip or while a ripped disc waits for one', () => {
+		for (const status of ['ripped', 'ripped_awaiting_identify'] as const) {
+			renderFacts(createJob({ status, actions: actions({ can_apply: true }) }));
+			expect(row('Session')).toHaveTextContent('None yet');
+			expect(within(row('Session')).getByRole('button', { name: 'Change' })).toBeInTheDocument();
+			cleanup();
+		}
+
+		// Ripping or ended, where a session applied after the rip or routed by default has no name here.
+		for (const status of ['ripping', 'failed', 'abandoned'] as const) {
+			renderFacts(createJob({ status }));
+			expect(screen.queryByText('Session', { selector: 'dt' }), status).toBeNull();
+			cleanup();
+		}
+	});
+
+	it('a disc of unknown kind gets the video facts', () => {
+		renderFacts(createJob({ status: 'awaiting_review', disc_type: 'unknown' }));
+		expect(row('Match')).toBeInTheDocument();
 	});
 
 	it('Versions is a switch at review and text after the rip starts', async () => {

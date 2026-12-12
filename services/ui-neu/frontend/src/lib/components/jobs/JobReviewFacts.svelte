@@ -6,6 +6,7 @@
 	import { episodeStatus } from '$lib/episodes/status';
 	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
+	import { isVideoDiscType } from '$lib/jobs/type';
 	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
 	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
@@ -46,14 +47,17 @@
 	}: Props = $props();
 
 	let isMusic = $derived(job.disc_type === 'cd');
-	let isVideo = $derived(job.disc_type === 'dvd' || job.disc_type === 'bluray');
+	let isVideo = $derived(isVideoDiscType(job.disc_type));
 	let isTv = $derived(isVideo && job.media_type === 'tv');
 	let episodeRow = $derived(isTv ? episodeStatus(job, tracks, matching) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
 	let plan = $derived(gate.ripStarted ? null : ripPlanSummary(tracks, job));
 	// A whole-disc read still writes the unticked titles.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
-	let session = $derived(sessionName ?? 'None yet');
+	// None yet while the job can still take a session: before the rip, or ripped and waiting for one.
+	// Otherwise an unknown name means one was applied after the rip or routed by default: no row.
+	let waitingForSession = $derived(!gate.ripStarted || gate.isPostRip || gate.rippedNeedsIdentity);
+	let session = $derived(sessionName ?? (waitingForSession ? 'None yet' : null));
 </script>
 
 {#snippet searchAgain()}
@@ -71,15 +75,17 @@
 	{#if episodeRow}
 		<EpisodesFact status={episodeRow} onopen={() => onsearch('episodes')} />
 	{/if}
-	<div class="disc-review-widget-row" data-testid="session-row">
-		<dt>Session</dt>
-		<dd>
-			<span class="disc-review-widget-value" title={session}>{session}</span>
-			{#if canEdit && job.actions.can_apply}
-				<button type="button" class="disc-review-widget-link shrink-0" onclick={onchangesession}>Change</button>
-			{/if}
-		</dd>
-	</div>
+	{#if session}
+		<div class="disc-review-widget-row" data-testid="session-row">
+			<dt>Session</dt>
+			<dd>
+				<span class="disc-review-widget-value" title={session}>{session}</span>
+				{#if canEdit && job.actions.can_apply}
+					<button type="button" class="disc-review-widget-link shrink-0" onclick={onchangesession}>Change</button>
+				{/if}
+			</dd>
+		</div>
+	{/if}
 	{#if showVersions}
 		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
 	{/if}

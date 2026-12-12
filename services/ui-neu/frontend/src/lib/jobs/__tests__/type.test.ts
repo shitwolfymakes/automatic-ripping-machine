@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getVideoTypeConfig, discTypeLabel } from '../type';
+import { getVideoTypeConfig, discTypeLabel, isVideoDiscType } from '../type';
 
 describe('getVideoTypeConfig', () => {
 	it('returns fallback for null', () => {
@@ -80,5 +80,15 @@ describe('discTypeLabel', () => {
 
 	it('returns input as-is for unknown types', () => {
 		expect(discTypeLabel('laserdisc')).toBe('laserdisc');
+	});
+});
+
+describe('isVideoDiscType', () => {
+	it('is every disc but a CD or a data disc, an unknown one included', () => {
+		expect(isVideoDiscType('dvd')).toBe(true);
+		expect(isVideoDiscType('bluray')).toBe(true);
+		expect(isVideoDiscType('unknown')).toBe(true);
+		expect(isVideoDiscType('cd')).toBe(false);
+		expect(isVideoDiscType('data')).toBe(false);
 	});
 });

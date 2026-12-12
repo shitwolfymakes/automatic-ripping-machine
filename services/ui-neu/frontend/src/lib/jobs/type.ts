@@ -115,6 +115,11 @@ const DISC_TYPE_LABELS: Record<string, string> = {
 	unknown: 'Unknown'
 };
 
+/** A video disc: anything but a CD or a data disc, so a disc of unknown kind counts as video. */
+export function isVideoDiscType(discType: string | null | undefined): boolean {
+	return discType !== 'cd' && discType !== 'data';
+}
+
 export function discTypeLabel(disctype: string | null | undefined): string {
 	if (!disctype) return 'Unknown';
 	return DISC_TYPE_LABELS[disctype.toLowerCase()] ?? disctype;

@@ -31,6 +31,7 @@
 	import type { JobView, NamingPreviewItem, ScanTitle, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
+	import { isVideoDiscType } from '$lib/jobs/type';
 
 	interface Props {
 		job: JobView;
@@ -84,7 +85,7 @@
 	let canChoose = $derived($isAdmin && !gate.ripStarted);
 
 	let isCd = $derived(job.disc_type === 'cd');
-	let isVideo = $derived(!isCd && job.disc_type !== 'data');
+	let isVideo = $derived(isVideoDiscType(job.disc_type));
 	// As on the review card: a TV video disc's titles are a series, any other video disc's a film.
 	let series = $derived(isVideo && job.media_type === 'tv');
 	let layout = $derived.by(() => {
