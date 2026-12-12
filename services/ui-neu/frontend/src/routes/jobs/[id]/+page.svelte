@@ -5,12 +5,13 @@
 	import { onMount } from 'svelte';
 	import { jobPoster } from '$lib/match/poster';
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
-	import type { ResolveResponse, ApplySessionResponse } from '$lib/types/api.gen';
+	import type { ResolveResponse, ApplySessionResponse, JobView } from '$lib/types/api.gen';
 	import JobFactsGrid from '$lib/components/jobs/JobFactsGrid.svelte';
 	import type { EditableJobField } from '$lib/jobs/fields';
 	import JobHeaderActions from '$lib/components/jobs/JobHeaderActions.svelte';
 	import JobTitleBar from '$lib/components/jobs/JobTitleBar.svelte';
-	import JobPanelTabs from '$lib/components/jobs/JobPanelTabs.svelte';
+	import JobTabs from '$lib/components/jobs/JobTabs.svelte';
+	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import TitleSearch from '$lib/components/match/TitleSearch.svelte';
 	import JobTracksTable from '$lib/components/jobs/JobTracksTable.svelte';
 	import JobFingerprints from '$lib/components/jobs/JobFingerprints.svelte';
@@ -85,7 +86,7 @@
 	let metadataFields = $derived(detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames) : []);
 
 	function handleTitleApply() {
-		panels.active = null;
+		panels.show('disc');
 		jobDetail.load();
 	}
 
@@ -96,7 +97,7 @@
 	const saveSong = (index: number, raw: string) => jobDetail.saveCdField({ field: 'track', index }, raw);
 
 	function handleSeriesApplied() {
-		panels.active = 'episodes';
+		panels.openSearch('episodes');
 		matching.start();
 		jobDetail.load();
 	}
@@ -104,12 +105,13 @@
 	function handleMediaTypeChanged(type: 'movie' | 'tv') {
 		if (type === 'tv') matching.start();
 		else matching.stop();
-		panels.active = type === 'tv' ? 'episodes' : null;
+		if (type === 'tv') panels.openSearch('episodes');
+		else panels.show('disc');
 		jobDetail.load();
 	}
 
 	function handleMusicApply() {
-		panels.active = null;
+		panels.show('disc');
 		jobDetail.load();
 	}
 
@@ -165,6 +167,10 @@
 	<title>ARM - {detail?.job.title || 'Job Detail'}</title>
 </svelte:head>
 
+{#snippet titleSearch(job: JobView)}
+	<TitleSearch {job} onapply={handleTitleApply} onseries={handleSeriesApplied} initialType={panels.titleInitialType} />
+{/snippet}
+
 <LoadState data={jobDetail.detail} loading={jobDetail.loading} error={jobDetail.error}>
 	{#snippet loadingSlot()}
 		<SkeletonCard lines={6} />
@@ -174,6 +180,7 @@
 		{@const tracks = d.tracks}
 		{@const gate = reviewGateOf(job, d.titles_read, actions.titlesRetryPending)}
 		{@const previouslyRipped = gate.isReviewGate && !!previouslyRippedJobId(job)}
+		{@const tab = panels.shown(job)}
 		{@const countdown = reviewCountdown(job, !$dashboard.ripping_enabled || !!job.manual_pause)}
 		<div class="stack-lg stack">
 			<!-- Breadcrumb -->
@@ -299,36 +306,40 @@
 					/>
 				</div>
 
-				<!-- Panel toggle bar: poster override (manual poster_url_manual quick-edit).
-			     Disc identity is edited in place above and searched from these tabs. -->
-				<JobPanelTabs {job} {jobDetail} {panels} />
+				<JobTabs {job} {panels} />
 
-				<!-- Active panel content -->
-				{#if panels.active === 'title'}
+				{#if tab === 'search'}
 					<div class="job-detail-panel-content">
-						<TitleSearch
-							{job}
-							onapply={handleTitleApply}
-							onseries={handleSeriesApplied}
-							initialType={panels.titleInitialType}
-						/>
-					</div>
-				{/if}
-				{#if panels.active === 'episodes' && jobDetail.isVideoDisc && job.media_type === 'tv'}
-					<div class="job-detail-panel-content">
-						<EpisodeMatchPanel
-							bind:this={episodePanel}
-							{job}
-							{tracks}
-							matching={matching.active}
-							onchanged={() => jobDetail.load()}
-							onsearchseries={panels.searchSeries}
-						/>
-					</div>
-				{/if}
-				{#if panels.active === 'music'}
-					<div class="job-detail-panel-content">
-						<MusicSearch {job} discTracks={tracks} onapply={handleMusicApply} />
+						{#if jobDetail.isCdDisc}
+							<MusicSearch {job} discTracks={tracks} onapply={handleMusicApply} />
+						{:else if job.media_type === 'tv'}
+							{@const part = panels.searchPart === 'episodes' ? 'episodes' : 'title'}
+							<div class="stack">
+								<SegmentedSwitch
+									label="Search for"
+									options={[
+										{ value: 'title', text: 'Title' },
+										{ value: 'episodes', text: 'Episodes' }
+									]}
+									value={part}
+									onchange={(next) => panels.openSearch(next === 'episodes' ? 'episodes' : 'title')}
+								/>
+								{#if part === 'episodes'}
+									<EpisodeMatchPanel
+										bind:this={episodePanel}
+										{job}
+										{tracks}
+										matching={matching.active}
+										onchanged={() => jobDetail.load()}
+										onsearchseries={panels.searchSeries}
+									/>
+								{:else}
+									{@render titleSearch(job)}
+								{/if}
+							</div>
+						{:else}
+							{@render titleSearch(job)}
+						{/if}
 					</div>
 				{/if}
 			</div>
@@ -338,49 +349,49 @@
 				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" />
 			</div>
 
-			<!-- Tracks -->
-			{#if tracks.length > 0}
-				<JobTracksTable
-					{job}
-					{tracks}
-					tracksAreSeries={jobDetail.tracksAreSeries}
-					previewByTrack={jobDetail.previewByTrack}
-					onexcludedchange={jobDetail.setExcluded}
-					excludeError={jobDetail.excludeError}
-					unrouted={jobDetail.previewUnrouted}
-					ontitleapplied={() => jobDetail.load()}
-					musicTracks={jobDetail.musicTracks}
-					canEditSongs={$isAdmin && jobDetail.canResolve}
-					onsongsave={saveSong}
-					onstageretried={() => jobDetail.load()}
-					onripcancelled={() => jobDetail.load()}
-					ontrackedited={() => jobDetail.load()}
-				/>
-			{/if}
+			{#if tab === 'disc'}
+				<!-- Tracks -->
+				{#if tracks.length > 0}
+					<JobTracksTable
+						{job}
+						{tracks}
+						tracksAreSeries={jobDetail.tracksAreSeries}
+						previewByTrack={jobDetail.previewByTrack}
+						onexcludedchange={jobDetail.setExcluded}
+						excludeError={jobDetail.excludeError}
+						unrouted={jobDetail.previewUnrouted}
+						ontitleapplied={() => jobDetail.load()}
+						musicTracks={jobDetail.musicTracks}
+						canEditSongs={$isAdmin && jobDetail.canResolve}
+						onsongsave={saveSong}
+						onstageretried={() => jobDetail.load()}
+						onripcancelled={() => jobDetail.load()}
+						ontrackedited={() => jobDetail.load()}
+					/>
+				{/if}
 
-			<!-- Disc fingerprints (read-only) -->
-			{#if d.fingerprints && d.fingerprints.length > 0}
-				<JobFingerprints fingerprints={d.fingerprints} />
-			{/if}
-
-			<!-- Music tracklist (CD jobs, titles set in place). Fallback ONLY when there are no
-		     real Track rows yet — once the disc has tracks (which carry the mapped
-		     song titles), the Tracks table above is authoritative and this would
-		     just duplicate it. Mirrors neu's single-section behavior. -->
-			{#if tracks.length === 0 && jobDetail.musicTracks.length > 0}
-				<JobMusicTracklist
-					tracks={jobDetail.musicTracks}
-					canEdit={$isAdmin && jobDetail.canResolve}
-					onsave={saveSong}
-				/>
-			{/if}
-
-			<!-- Live, per-service job log (backend + ripper + transcode aggregated) -->
-			<JobLogPanel jobId={job.id} {job} />
-
-			<!-- Raw metadata (collapsible): the full metadata_json as a JSON tree, nothing hidden -->
-			{#if jobDetail.rawMetadataPairs.length > 0}
-				<JobRawMetadata pairs={jobDetail.rawMetadataPairs} />
+				<!-- Music tracklist (CD jobs, titles set in place). Fallback ONLY when there are no
+			     real Track rows yet — once the disc has tracks (which carry the mapped
+			     song titles), the Tracks table above is authoritative and this would
+			     just duplicate it. Mirrors neu's single-section behavior. -->
+				{#if tracks.length === 0 && jobDetail.musicTracks.length > 0}
+					<JobMusicTracklist
+						tracks={jobDetail.musicTracks}
+						canEdit={$isAdmin && jobDetail.canResolve}
+						onsave={saveSong}
+					/>
+				{/if}
+			{:else if tab === 'metadata'}
+				<!-- Disc fingerprints (read-only), then the full metadata_json as a JSON tree -->
+				{#if d.fingerprints && d.fingerprints.length > 0}
+					<JobFingerprints fingerprints={d.fingerprints} />
+				{/if}
+				{#if jobDetail.rawMetadataPairs.length > 0}
+					<JobRawMetadata pairs={jobDetail.rawMetadataPairs} open />
+				{/if}
+			{:else if tab === 'log'}
+				<!-- Live, per-service job log (backend + ripper + transcode aggregated) -->
+				<JobLogPanel jobId={job.id} {job} defaultOpen />
 			{/if}
 		</div>
 

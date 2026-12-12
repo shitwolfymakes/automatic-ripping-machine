@@ -166,6 +166,14 @@ function loadJobPage(detail: JobDetailView = detailOf()) {
 }
 
 const heading = (name: string) => screen.findByRole('heading', { name });
+const tab = (name: string) => screen.findByRole('tab', { name });
+
+// The Search tab on a TV job: its switch picks episode matching or the title search.
+async function openSearch(part?: 'Title' | 'Episodes') {
+	await fireEvent.click(await tab('Search'));
+	if (part) await fireEvent.click(screen.getByRole('radio', { name: part }));
+}
+const searchPart = (name: 'Title' | 'Episodes') => screen.getByRole('radio', { name });
 
 function trackRows(): HTMLElement[] {
 	return Array.from(document.querySelectorAll<HTMLElement>('table')[0].querySelectorAll('tbody tr.table-row'));
@@ -570,7 +578,7 @@ describe('metadata grid', () => {
 		it('starts the episode match when a TV season changes', async () => {
 			mockResolve.mockResolvedValue({ job: createJob({ id: JOB, media_type: 'tv', season: 3 }) } as never);
 			loadJobPage(tvDetail());
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			await typeAndEnter('Season', '3');
 			await waitFor(() =>
 				expect(mockResolve).toHaveBeenCalledWith(JOB, { title: 'Test Movie', year: 2024, season: 3 })
@@ -581,7 +589,7 @@ describe('metadata grid', () => {
 		it('starts the episode match when a TV disc number changes', async () => {
 			mockResolve.mockResolvedValue({ job: createJob({ id: JOB, media_type: 'tv', disc_number: 2 }) } as never);
 			loadJobPage(tvDetail());
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			await typeAndEnter('Disc #', '2');
 			expect(await screen.findByText('Matching episodes...')).toBeInTheDocument();
 		});
@@ -589,7 +597,7 @@ describe('metadata grid', () => {
 		it('does not start the episode match when a TV season stays the same', async () => {
 			mockResolve.mockResolvedValue({ job: createJob({ id: JOB, media_type: 'tv', season: 2 }) } as never);
 			loadJobPage(tvDetail({ season: 2 }));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			await typeAndEnter('Year', '2020');
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 			expect(screen.queryByText('Matching episodes...')).not.toBeInTheDocument();
@@ -598,7 +606,7 @@ describe('metadata grid', () => {
 		it('does not start the episode match when the response carries no job', async () => {
 			mockResolve.mockResolvedValue(undefined as never);
 			loadJobPage(tvDetail());
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			await typeAndEnter('Season', '3');
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 			expect(screen.queryByText('Matching episodes...')).not.toBeInTheDocument();
@@ -611,55 +619,49 @@ describe('metadata grid', () => {
 			renderComponent(Page);
 			await heading('Test Movie');
 			await typeAndEnter('Year', '2020');
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			expect(screen.queryByText('Matching episodes...')).not.toBeInTheDocument();
 		});
 	});
 });
 
-describe('panels', () => {
-	it('toggles the title search from its tab', async () => {
+describe('search tab', () => {
+	it('shows the title search on a film job', async () => {
 		loadJobPage();
-		const tab = await screen.findByRole('button', { name: /Poster & metadata search/ });
-		expect(tab).toHaveAttribute('aria-pressed', 'false');
-		await fireEvent.click(tab);
-		expect(tab).toHaveAttribute('aria-pressed', 'true');
+		await openSearch();
+		expect(await tab('Search')).toHaveAttribute('aria-selected', 'true');
 		expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
-		await fireEvent.click(tab);
-		expect(tab).toHaveAttribute('aria-pressed', 'false');
+		expect(screen.queryByRole('radio', { name: 'Episodes' })).not.toBeInTheDocument();
+		await fireEvent.click(await tab('Disc'));
 		expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
 	});
 
 	it('opens the title search on the movie sources for a movie job', async () => {
 		loadJobPage();
-		await fireEvent.click(await screen.findByRole('button', { name: /Poster & metadata search/ }));
+		await openSearch();
 		const select = screen.getByRole('combobox', { name: 'Search with' }) as HTMLSelectElement;
 		expect(Array.from(select.options).map((o) => o.value)).toEqual(['tmdb', 'omdb']);
 	});
 
-	it('toggles the episode panel and the title search independently of each other', async () => {
+	it('switches a TV job between the title search and episode matching', async () => {
 		loadJobPage(tvDetail());
-		const episodes = await screen.findByRole('button', { name: 'Match Episodes' });
-		await fireEvent.click(episodes);
-		expect(episodes).toHaveAttribute('aria-pressed', 'true');
+		await openSearch();
+		expect(searchPart('Title')).toHaveAttribute('aria-checked', 'true');
+		expect(screen.getByRole('combobox', { name: 'Search with' })).toBeInTheDocument();
+		await fireEvent.click(searchPart('Episodes'));
 		expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: /Poster & metadata search/ }));
-		expect(episodes).toHaveAttribute('aria-pressed', 'false');
-		expect(screen.queryByRole('region', { name: 'Match episodes' })).not.toBeInTheDocument();
-		await fireEvent.click(screen.getByRole('button', { name: /Poster & metadata search/ }));
-		await fireEvent.click(episodes);
-		await fireEvent.click(episodes);
+		expect(screen.queryByRole('combobox', { name: 'Search with' })).not.toBeInTheDocument();
+		await fireEvent.click(searchPart('Title'));
 		expect(screen.queryByRole('region', { name: 'Match episodes' })).not.toBeInTheDocument();
 	});
 
 	it('opens the title search on the TV sources when the episode panel asks to search for the series', async () => {
 		loadJobPage(detailOf({ media_type: 'tv', has_series: false }));
-		await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+		await openSearch('Episodes');
 		await fireEvent.click(await screen.findByRole('button', { name: 'Search for the series' }));
 		const select = screen.getByRole('combobox', { name: 'Search with' }) as HTMLSelectElement;
 		expect(Array.from(select.options).map((o) => o.value)).toEqual(['tmdb', 'omdb', 'tvmaze', 'tvdb']);
-		expect(screen.getByRole('button', { name: /Poster & metadata search/ })).toHaveAttribute('aria-pressed', 'true');
-		expect(screen.getByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'false');
+		expect(searchPart('Title')).toHaveAttribute('aria-checked', 'true');
 	});
 
 	it('reloads the job when the episode panel reports a change', async () => {
@@ -681,69 +683,81 @@ describe('panels', () => {
 		} as never);
 		vi.mocked(clearEpisodeMatch).mockResolvedValue({ sources: {}, pin: {}, tracks: [] });
 		loadJobPage(tvDetail());
-		await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+		await openSearch('Episodes');
 		await fireEvent.click(await screen.findByRole('button', { name: 'Clear episodes' }));
 		await waitFor(() => expect(clearEpisodeMatch).toHaveBeenCalledWith(JOB));
 		await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 	});
 
-	it('shows the Match CD tab and toggles the music search for a CD', async () => {
+	it('shows the music search on a CD', async () => {
 		loadJobPage(detailOf({ disc_type: 'cd' }));
-		const tab = await screen.findByRole('button', { name: 'Match CD' });
-		await fireEvent.click(tab);
-		expect(tab).toHaveAttribute('aria-pressed', 'true');
+		await openSearch();
 		expect(screen.getByPlaceholderText('Album or title...')).toBeInTheDocument();
-		await fireEvent.click(tab);
+		await fireEvent.click(await tab('Disc'));
 		expect(screen.queryByPlaceholderText('Album or title...')).not.toBeInTheDocument();
 	});
 
-	it('shows no panel tabs for a data disc', async () => {
+	it('offers no Search tab for a data disc', async () => {
 		loadJobPage(detailOf({ disc_type: 'data' }));
 		await heading('Test Movie');
-		expect(screen.queryByRole('button', { name: /Poster & metadata search/ })).not.toBeInTheDocument();
-		expect(screen.queryByRole('button', { name: 'Match CD' })).not.toBeInTheDocument();
+		expect(screen.queryByRole('tab', { name: 'Search' })).not.toBeInTheDocument();
+	});
+
+	it('offers no Search tab while the job cannot be re-identified', async () => {
+		loadJobPage(detailOf({ status: 'ripping' }));
+		await heading('Test Movie');
+		expect(screen.queryByRole('tab', { name: 'Search' })).not.toBeInTheDocument();
+	});
+
+	it('falls back to Disc when the job stops offering Search, and stays there when Search returns', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true });
+		mockFetchJob.mockResolvedValueOnce(detailOf({ status: 'awaiting_review' }));
+		mockFetchJob.mockResolvedValueOnce(detailOf({ status: 'ripping' }));
+		mockFetchJob.mockResolvedValue(detailOf({ status: 'ripped' }));
+		renderComponent(Page);
+		await openSearch();
+		await vi.advanceTimersByTimeAsync(5000);
+		await waitFor(() => expect(screen.queryByRole('tab', { name: 'Search' })).not.toBeInTheDocument());
+		expect(screen.getByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
+		await vi.advanceTimersByTimeAsync(5000);
+		expect(await tab('Search')).toHaveAttribute('aria-selected', 'false');
+		expect(screen.getByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
 	});
 
 	describe('applying', () => {
 		const matrix = { title: 'The Matrix', year: 1999, kind: 'movie', poster_url: null, provider_id: 'tt0133093' };
 
 		async function searchAndUse() {
-			await fireEvent.click(await screen.findByRole('button', { name: /Poster & metadata search/ }));
+			await openSearch();
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await screen.findByRole('heading', { name: 'The Matrix' });
 			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
 		}
 
-		it('a movie match from the title search closes the panel and reloads the job', async () => {
+		it('a movie match from the title search goes back to Disc and reloads the job', async () => {
 			vi.mocked(searchMetadata).mockResolvedValue({ candidates: [matrix] });
 			vi.mocked(updateJobTitle).mockResolvedValue(undefined as never);
 			loadJobPage();
 			await searchAndUse();
 			await waitFor(() => expect(mockResolve).toHaveBeenCalled());
-			await waitFor(() =>
-				expect(screen.getByRole('button', { name: /Poster & metadata search/ })).toHaveAttribute(
-					'aria-pressed',
-					'false'
-				)
-			);
+			await waitFor(async () => expect(await tab('Disc')).toHaveAttribute('aria-selected', 'true'));
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 		});
 
-		it('a series match opens the episode panel, starts matching and reloads the job', async () => {
+		it('a series match opens episode matching, starts matching and reloads the job', async () => {
 			vi.mocked(searchMetadata).mockResolvedValue({ candidates: [{ ...matrix, title: 'The Matrix', kind: 'tv' }] });
 			vi.mocked(updateJobTitle).mockResolvedValue(undefined as never);
 			mockFetchJob.mockResolvedValueOnce(detailOf());
 			mockFetchJob.mockResolvedValue(tvDetail());
 			renderComponent(Page);
 			await searchAndUse();
-			await waitFor(() =>
-				expect(screen.getByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'true')
-			);
+			await waitFor(() => expect(searchPart('Episodes')).toHaveAttribute('aria-checked', 'true'));
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 			expect(await screen.findByText('Matching episodes...')).toBeInTheDocument();
 			expect(mockFetchJob).toHaveBeenCalledTimes(2);
 		});
 
-		it('a CD match from the music search closes the panel and reloads the job', async () => {
+		it('a CD match from the music search goes back to Disc and reloads the job', async () => {
 			vi.mocked(searchMusicMetadata).mockResolvedValue({
 				candidates: [{ title: 'Wall Remaster', year: 1979, kind: 'music', poster_url: null, provider_id: 'rel-1' }]
 			});
@@ -758,42 +772,80 @@ describe('panels', () => {
 				tracks: [{ position: 1, title: 'In the Flesh?', length_ms: 213000, disc_number: 1 }]
 			} as never);
 			loadJobPage(detailOf({ disc_type: 'cd', title: 'The Wall' }));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match CD' }));
+			await openSearch();
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByText('Wall Remaster'));
 			await screen.findByText('In the Flesh?');
 			await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 			await waitFor(() => expect(mockResolve).toHaveBeenCalled());
 			await waitFor(() => expect(screen.queryByPlaceholderText('Album or title...')).not.toBeInTheDocument());
-			expect(screen.getByRole('button', { name: 'Match CD' })).toHaveAttribute('aria-pressed', 'false');
+			expect(await tab('Disc')).toHaveAttribute('aria-selected', 'true');
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 		});
 	});
 
 	describe('media type switch', () => {
-		it('switching to TV starts matching and opens the episode panel', async () => {
+		it('switching to TV starts matching and opens episode matching', async () => {
 			vi.mocked(setJobMediaType).mockResolvedValue(createJob({ id: JOB, media_type: 'tv' }));
 			mockFetchJob.mockResolvedValueOnce(detailOf());
 			mockFetchJob.mockResolvedValue(tvDetail());
 			renderComponent(Page);
 			await fireEvent.click(await screen.findByRole('radio', { name: 'TV' }));
-			await waitFor(() =>
-				expect(screen.getByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'true')
-			);
+			await waitFor(() => expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument());
+			expect(await tab('Search')).toHaveAttribute('aria-selected', 'true');
 			expect(await screen.findByText('Matching episodes...')).toBeInTheDocument();
 		});
 
-		it('switching to Movie stops matching, closes the panels and reloads the job', async () => {
+		it('switching to Movie stops matching, goes back to Disc and reloads the job', async () => {
 			vi.mocked(setJobMediaType).mockResolvedValue(createJob({ id: JOB, media_type: 'movie' }));
 			mockFetchJob.mockResolvedValueOnce(tvDetail());
 			mockFetchJob.mockResolvedValue(detailOf());
 			renderComponent(Page);
-			await fireEvent.click(await screen.findByRole('button', { name: 'Match Episodes' }));
+			await openSearch('Episodes');
 			await fireEvent.click(await screen.findByRole('radio', { name: 'Movie' }));
-			await waitFor(() => expect(screen.queryByRole('button', { name: 'Match Episodes' })).not.toBeInTheDocument());
+			await waitFor(async () => expect(await tab('Disc')).toHaveAttribute('aria-selected', 'true'));
 			expect(screen.queryByRole('region', { name: 'Match episodes' })).not.toBeInTheDocument();
 			expect(mockFetchJob).toHaveBeenCalledTimes(2);
 		});
+	});
+});
+
+describe('tabs', () => {
+	it('opens on the Disc tab with the tracks', async () => {
+		loadJobPage();
+		expect(await tab('Disc')).toHaveAttribute('aria-selected', 'true');
+		expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+		expect(screen.queryByText('Disc fingerprints')).not.toBeInTheDocument();
+		expect(screen.queryByRole('button', { name: /^Log/ })).not.toBeInTheDocument();
+	});
+
+	it('Metadata tab shows fingerprints above the raw metadata', async () => {
+		loadJobPage(
+			detailOf({ metadata_json: { custom_key: 'custom value' } as never }, undefined, {
+				fingerprints: [{ algo: 'crc64', value: 'ABCDEF0123456789' }]
+			})
+		);
+		await fireEvent.click(await tab('Metadata'));
+		const fingerprints = screen.getByText('Disc fingerprints');
+		const raw = screen.getByRole('button', { name: 'Raw metadata' });
+		expect(raw).toHaveAttribute('aria-expanded', 'true');
+		expect(screen.getByText('custom_key')).toBeInTheDocument();
+		expect(fingerprints.compareDocumentPosition(raw) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.queryByText('Tracks (1)')).not.toBeInTheDocument();
+	});
+
+	it('Log tab shows the job log open', async () => {
+		loadJobPage();
+		await fireEvent.click(await tab('Log'));
+		expect(screen.getByRole('button', { name: /^Log/ })).toHaveAttribute('aria-expanded', 'true');
+		expect(screen.queryByText('Tracks (1)')).not.toBeInTheDocument();
+	});
+
+	it('Search tab on a TV job shows episode matching', async () => {
+		loadJobPage(tvDetail());
+		await openSearch('Episodes');
+		expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
+		expect(screen.queryByRole('combobox', { name: 'Search with' })).not.toBeInTheDocument();
 	});
 });
 
@@ -1366,23 +1418,24 @@ describe('tracks table', () => {
 	});
 });
 
-describe('below the tracks', () => {
-	it('lists the disc fingerprints', async () => {
+describe('disc and metadata sections', () => {
+	it('lists the disc fingerprints on the Metadata tab', async () => {
 		loadJobPage(detailOf({}, undefined, { fingerprints: [{ algo: 'crc64', value: 'ABCDEF0123456789' }] }));
-		expect(await screen.findByText('Disc fingerprints')).toBeInTheDocument();
+		await fireEvent.click(await tab('Metadata'));
+		expect(screen.getByText('Disc fingerprints')).toBeInTheDocument();
 		expect(screen.getByText('crc64')).toBeInTheDocument();
 		expect(screen.getByText('ABCDEF0123456789')).toHaveAttribute('title', 'ABCDEF0123456789');
 	});
 
 	it('omits the fingerprints section when there are none', async () => {
 		loadJobPage();
-		await heading('Test Movie');
+		await fireEvent.click(await tab('Metadata'));
 		expect(screen.queryByText('Disc fingerprints')).not.toBeInTheDocument();
 	});
 
 	it('omits the fingerprints section when the response has none at all', async () => {
 		loadJobPage(detailOf({}, undefined, { fingerprints: undefined }));
-		await heading('Test Movie');
+		await fireEvent.click(await tab('Metadata'));
 		expect(screen.queryByText('Disc fingerprints')).not.toBeInTheDocument();
 	});
 
@@ -1417,15 +1470,13 @@ describe('below the tracks', () => {
 		expect(screen.queryByText(/^Tracks \(/)).not.toBeInTheDocument();
 	});
 
-	it('toggles the raw metadata tree from its button', async () => {
+	it('folds the raw metadata tree from its button on the Metadata tab', async () => {
 		loadJobPage(detailOf({ metadata_json: { custom_key: 'custom value' } as never }));
-		const toggle = await screen.findByRole('button', { name: 'Raw metadata' });
-		expect(toggle).toHaveAttribute('aria-expanded', 'false');
-		expect(screen.queryByText('custom_key')).not.toBeInTheDocument();
-		await fireEvent.click(toggle);
-		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		await fireEvent.click(await tab('Metadata'));
+		const toggle = screen.getByRole('button', { name: 'Raw metadata' });
 		expect(screen.getByText('custom_key')).toBeInTheDocument();
 		await fireEvent.click(toggle);
+		expect(toggle).toHaveAttribute('aria-expanded', 'false');
 		expect(screen.queryByText('custom_key')).not.toBeInTheDocument();
 	});
 });

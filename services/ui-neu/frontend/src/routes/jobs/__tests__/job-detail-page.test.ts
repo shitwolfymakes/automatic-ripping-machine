@@ -125,14 +125,14 @@ describe('Job Detail Page', () => {
 			expect(container).toBeInTheDocument();
 		});
 
-		it('shows the poster/metadata-search tab for video discs', async () => {
+		it('shows the Search tab for video discs', async () => {
 			renderComponent(JobDetailPage);
 			await waitFor(() => {
-				expect(screen.getByRole('button', { name: /Poster & metadata search/ })).toBeInTheDocument();
+				expect(screen.getByRole('tab', { name: 'Search' })).toBeInTheDocument();
 			});
 		});
 
-		it('hides the poster/metadata-search tab for non-video discs', async () => {
+		it('hides the Search tab for data discs', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			const detail = buildDetail({ id: 'job_2', title: 'Data Disc', disc_type: 'data' });
 			detail.tracks = [];
@@ -142,7 +142,7 @@ describe('Job Detail Page', () => {
 			await waitFor(() => {
 				expect(screen.getByRole('heading', { name: 'Data Disc' })).toBeInTheDocument();
 			});
-			expect(screen.queryByRole('button', { name: /Poster & metadata search/ })).not.toBeInTheDocument();
+			expect(screen.queryByRole('tab', { name: 'Search' })).not.toBeInTheDocument();
 		});
 
 		it('a held review disc with an identity edits it in place: no dialog button, the title is a field', async () => {
