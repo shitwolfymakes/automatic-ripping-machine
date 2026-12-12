@@ -94,12 +94,13 @@
 	// refresh. Falls back to the prop before the first detail load. Only read
 	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
 	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
-	// The live list job owns the status; the reloaded detail may lag behind it.
+	// The review gate follows the live list status; the other start rules read the loaded detail.
 	let gate = $derived(
 		reviewGateOf(
-			{ ...displayJob, status: job?.status ?? displayJob.status },
+			displayJob,
 			reviewData.detail?.titles_read,
-			actions.titlesRetryPending
+			actions.titlesRetryPending,
+			job?.status ?? displayJob.status
 		)
 	);
 	let {
@@ -112,6 +113,7 @@
 		wholeDiscOffered,
 		retryPending
 	} = $derived(gate);
+	// Read apart from the gate: the failure note needs the read's reason, not only its state.
 	let titlesRead = $derived(reviewData.detail?.titles_read);
 	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.

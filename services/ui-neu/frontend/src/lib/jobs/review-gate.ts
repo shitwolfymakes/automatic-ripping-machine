@@ -30,11 +30,13 @@ export interface ReviewGate {
 export function reviewGateOf(
 	job: JobView,
 	titlesRead: TitlesReadView | undefined,
-	titlesRetryPending: boolean
+	titlesRetryPending: boolean,
+	reviewStatus: JobStatus = job.status
 ): ReviewGate {
 	const status = job.status;
 	const rippedNeedsIdentity = isRippedAwaitingIdentity(job);
-	const isReviewGate = status === 'awaiting_review';
+	// The review gate follows `reviewStatus` (the live status); everything else reads `job`.
+	const isReviewGate = reviewStatus === 'awaiting_review';
 	const titlesFailed = titlesRead?.state === 'failed';
 	return {
 		isReviewGate,

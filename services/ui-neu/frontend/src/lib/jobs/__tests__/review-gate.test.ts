@@ -67,4 +67,21 @@ describe('reviewGateOf', () => {
 		expect(reviewGateOf(job('awaiting_review'), titles('ready'), true).retryPending).toBe(false);
 		expect(reviewGateOf(job('awaiting_review'), titles('pending'), false).retryPending).toBe(false);
 	});
+
+	it('reviewStatus overrides only the review gate', () => {
+		const g = reviewGateOf(job('identified'), titles('failed'), false, 'awaiting_review');
+		expect(g.isReviewGate).toBe(true);
+		expect(g.wholeDiscOffered).toBe(true);
+		expect(g.canStart).toBe(true);
+		const post = reviewGateOf(job('ripped'), undefined, false, 'awaiting_review');
+		expect(post.isReviewGate).toBe(true);
+		expect(post.canStart).toBe(false);
+		expect(post.isPostRip).toBe(true);
+	});
+
+	it('a ripped_partial identified job is post-rip', () => {
+		const g = reviewGateOf(job('ripped_partial'), undefined, false);
+		expect(g.isPostRip).toBe(true);
+		expect(g.ripStarted).toBe(true);
+	});
 });
