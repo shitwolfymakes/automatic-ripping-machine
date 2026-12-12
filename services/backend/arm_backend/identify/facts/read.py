@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from statistics import median
 from types import MappingProxyType
@@ -14,9 +14,9 @@ from arm_common.disc_shape import (
     SIMILARITY,
     looks_episodic,
 )
-from arm_common.disc_titles import is_structure_scan, scan_candidates, track_ref
+from arm_common.disc_titles import is_structure_scan, main_clip, scan_candidates, track_ref
 from arm_common.schemas import ScanResult, ScanTitle
-from arm_common.title_classes import KEPT_CLASSES, MAIN_FEATURE_MIN_SECONDS, classify_titles
+from arm_common.title_classes import KEPT_CLASSES, MAIN_FEATURE_MIN_SECONDS, classify_titles, m2ts_clip_number
 
 from arm_backend.identify.facts.model import (
     DiscFacts,
@@ -126,6 +126,14 @@ def _classes(scan: ScanResult, titles: Sequence[ScanTitle]) -> dict[int, str] | 
     return {index: verdict.title_class for index, verdict in classify_titles(titles).items()}
 
 
+def _play_clip(title: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
+    """The clip that places the title in disc play order: its main clip, else its first, else a raw stream's."""
+    found = main_clip(title.segment_map, clip_seconds)
+    if found is not None:
+        return found
+    return title.segment_map[0] if title.segment_map else m2ts_clip_number(title.source_file)
+
+
 def _structure_title(scan: ScanResult, title: ScanTitle, classes: dict[int, str] | None) -> StructureTitle:
     return StructureTitle(
         ref=track_ref(scan, title),
@@ -136,6 +144,7 @@ def _structure_title(scan: ScanResult, title: ScanTitle, classes: dict[int, str]
         playlist=title.playlist_name,
         angle=title.angle,
         segment_map=tuple(title.segment_map or ()),
+        main_clip=_play_clip(title, {clip.number: clip.seconds for clip in scan.clips}),
         title_class=None if classes is None else str(classes[title.index]),
     )
 

@@ -67,8 +67,8 @@ def _role_source(track: Track) -> str | None:
 
 
 def track_views(tracks: Sequence[Track], facts: DiscFacts) -> tuple[PlacementTrack, ...]:
-    """The placeable tracks in title order, each with its first clip from the scan title of the same ref."""
-    clips = {title.ref: title.first_clip for title in facts.structure.titles}
+    """The placeable tracks in title order, each with its main clip from the scan title of the same ref."""
+    clips = {title.ref: title.main_clip for title in facts.structure.titles}
     return tuple(
         PlacementTrack(
             ref=track.source_ref,
@@ -77,7 +77,7 @@ def track_views(tracks: Sequence[Track], facts: DiscFacts) -> tuple[PlacementTra
             role=track.role,
             placed_by_operator=_placed_by_operator(track),
             excluded=track.excluded,
-            first_clip=clips.get(track.source_ref),
+            main_clip=clips.get(track.source_ref),
             role_source=_role_source(track),
         )
         for track in sorted(tracks, key=lambda t: t.index)

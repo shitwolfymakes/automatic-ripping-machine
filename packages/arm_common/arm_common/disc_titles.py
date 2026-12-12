@@ -16,7 +16,7 @@ carry a stereoscopic SubPath block too.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from arm_common.enums import DiscType
 from arm_common.schemas import BdClip, BdPlaylist, ScanResult, ScanTitle
@@ -34,6 +34,18 @@ MAKEMKV_FAILURE_KEY = "makemkv_failure"
 def title_ref(source_file: str, angle: int | None) -> str:
     """`00334.mpls` for a single-angle playlist, `00334.mpls:2` for angle 2 of a multi-angle one."""
     return source_file if angle is None else f"{source_file}{_ANGLE_SEPARATOR}{angle}"
+
+
+def main_clip(segment_map: Sequence[int] | None, clip_seconds: Mapping[int, float]) -> int | None:
+    """The clip a title is mostly made of: its only clip, else its longest (`clip_seconds` by clip number); None
+    when it plays no clip or a clip's length is unknown."""
+    if not segment_map:
+        return None
+    if len(set(segment_map)) == 1:
+        return segment_map[0]
+    if any(number not in clip_seconds for number in segment_map):
+        return None
+    return max(segment_map, key=lambda number: clip_seconds[number])
 
 
 def parse_title_ref(ref: str) -> tuple[str, int | None]:

@@ -37,7 +37,9 @@ PROVIDERS: dict[str, Any] = {"tmdb": TMDB}
 
 
 def _title(ref: str, index: int, *, segment_map: tuple[int, ...] = ()) -> StructureTitle:
-    return StructureTitle(ref, index, 1500, None, None, None, None, segment_map, None)
+    return StructureTitle(
+        ref, index, 1500, None, None, None, None, segment_map, segment_map[0] if segment_map else None, None
+    )
 
 
 def _facts(*titles: StructureTitle) -> DiscFacts:
@@ -125,8 +127,8 @@ def test_track_views_fill_length_clip_and_flags() -> None:
 
     first, second, third = track_views(tracks, facts)
 
-    assert (first.seconds, first.first_clip, first.excluded, first.placed_by_operator) == (1400, 55, True, False)
-    assert (second.seconds, second.first_clip) == (None, None)
+    assert (first.seconds, first.main_clip, first.excluded, first.placed_by_operator) == (1400, 55, True, False)
+    assert (second.seconds, second.main_clip) == (None, None)
     assert third.placed_by_operator and third.role == TrackRole.EPISODE
 
 
