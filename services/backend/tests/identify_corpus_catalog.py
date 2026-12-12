@@ -57,13 +57,13 @@ class Episode:
     airdate: str | None
     runtime: int | None
 
-    def tmdb(self) -> dict[str, Any]:
+    def tmdb(self, runtime: int | None) -> dict[str, Any]:
         return {
             "episode_number": self.number,
             "season_number": self.season,
             "name": self.name,
             "air_date": self.airdate,
-            "runtime": self.runtime,
+            "runtime": runtime,
         }
 
     def tvdb(self, show_id: int) -> dict[str, Any]:
@@ -91,7 +91,8 @@ class Episode:
 @dataclass(frozen=True)
 class Work:
     """One movie or show and every provider's ids and facts for it. `date` is TMDb's release or first-air date;
-    TVDB and TVmaze keep their own year, premiere date and runtime where they differ."""
+    TVDB and TVmaze keep their own year, premiere date and runtime where they differ, and TMDb lists
+    `tmdb_episode_runtime` for every episode when it states one slot value rather than each episode's own."""
 
     kind: str
     title: str
@@ -109,6 +110,7 @@ class Work:
     tvmaze_premiered: str | None = None
     tvmaze_runtime: int | None = None
     tvmaze_weight: int = 0
+    tmdb_episode_runtime: int | None = None
     episodes: tuple[Episode, ...] = field(default=())
 
     @classmethod
@@ -258,7 +260,8 @@ def tmdb_season(catalog: Catalog, m: re.Match[str], _params: httpx.QueryParams) 
     episodes = work.season(int(m["season"])) if work else []
     if not episodes:
         return NOT_FOUND
-    return 200, {"season_number": int(m["season"]), "episodes": [e.tmdb() for e in episodes]}
+    runtime = work.tmdb_episode_runtime if work else None
+    return 200, {"season_number": int(m["season"]), "episodes": [e.tmdb(runtime or e.runtime) for e in episodes]}
 
 
 # --- TVmaze -------------------------------------------------------------------------------------------------------

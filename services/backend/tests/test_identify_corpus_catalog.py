@@ -178,6 +178,14 @@ async def test_tmdb_details_external_ids_and_seasons() -> None:
     assert (await _get("https://api.themoviedb.org/3/movie/2316"))[0] == 404
 
 
+async def test_tmdb_season_states_the_works_slot_runtime_for_every_episode() -> None:
+    slotted = Work.from_json({**OFFICE_US, "tmdb_episode_runtime": 30})
+    transport = CatalogTransport(Catalog([slotted]), request_key)
+    async with httpx.AsyncClient(transport=transport) as http:
+        season = (await http.get("https://api.themoviedb.org/3/tv/2316/season/2")).json()
+    assert [e["runtime"] for e in season["episodes"]] == [30, 30]
+
+
 # --- TVmaze --------------------------------------------------------------------------------------------------------
 
 

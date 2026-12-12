@@ -1,0 +1,440 @@
+{
+  "name": "kolchak_bd_d1_folder",
+  "now": "2026-12-12T00:56:00+00:00",
+  "source_name": "Kolchak - The Night Stalker (1974 - 1975) - Disc 1 of 4 - BD50 - Untouched",
+  "expected_confidence": "high",
+  "scan": {
+    "raw": {},
+    "clips": [
+      {
+        "mvc": false,
+        "number": 0,
+        "seconds": 1.001,
+        "size_bytes": 18432
+      },
+      {
+        "mvc": false,
+        "number": 1,
+        "seconds": 0.041688888888888886,
+        "size_bytes": 12288
+      },
+      {
+        "mvc": false,
+        "number": 2,
+        "seconds": 15.14011111111111,
+        "size_bytes": 2666496
+      },
+      {
+        "mvc": false,
+        "number": 3,
+        "seconds": 49.46606666666667,
+        "size_bytes": 59934720
+      },
+      {
+        "mvc": false,
+        "number": 4,
+        "seconds": 3078.5754888888887,
+        "size_bytes": 8394080256
+      },
+      {
+        "mvc": false,
+        "number": 5,
+        "seconds": 0.041688888888888886,
+        "size_bytes": 768000
+      },
+      {
+        "mvc": false,
+        "number": 6,
+        "seconds": 0.041688888888888886,
+        "size_bytes": 884736
+      },
+      {
+        "mvc": false,
+        "number": 7,
+        "seconds": 7.007,
+        "size_bytes": 1622016
+      },
+      {
+        "mvc": false,
+        "number": 8,
+        "seconds": 3070.9428666666668,
+        "size_bytes": 8867850240
+      },
+      {
+        "mvc": false,
+        "number": 9,
+        "seconds": 3093.5487777777776,
+        "size_bytes": 9739112448
+      },
+      {
+        "mvc": false,
+        "number": 10,
+        "seconds": 11.011,
+        "size_bytes": 712704
+      },
+      {
+        "mvc": false,
+        "number": 11,
+        "seconds": 3092.089,
+        "size_bytes": 9736833024
+      },
+      {
+        "mvc": false,
+        "number": 12,
+        "seconds": 3033.3219555555556,
+        "size_bytes": 9550301184
+      },
+      {
+        "mvc": false,
+        "number": 13,
+        "seconds": 0.041688888888888886,
+        "size_bytes": 6144
+      },
+      {
+        "mvc": false,
+        "number": 14,
+        "seconds": 542.7505333333334,
+        "size_bytes": 969916416
+      },
+      {
+        "mvc": false,
+        "number": 15,
+        "seconds": 0.033355555555555555,
+        "size_bytes": 6144
+      },
+      {
+        "mvc": false,
+        "number": 17,
+        "seconds": 0.5004888888888889,
+        "size_bytes": 24576
+      },
+      {
+        "mvc": false,
+        "number": 18,
+        "seconds": 0.5004888888888889,
+        "size_bytes": 24576
+      }
+    ],
+    "cd_toc": null,
+    "titles": [
+      {
+        "angle": null,
+        "index": 0,
+        "stereo_3d": false,
+        "size_bytes": 9739112448,
+        "segment_map": [
+          9
+        ],
+        "source_file": "00002.mpls",
+        "chapter_count": 7,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 3093
+      },
+      {
+        "angle": null,
+        "index": 1,
+        "stereo_3d": false,
+        "size_bytes": 9550301184,
+        "segment_map": [
+          12
+        ],
+        "source_file": "00006.mpls",
+        "chapter_count": 7,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 3033
+      },
+      {
+        "angle": null,
+        "index": 2,
+        "stereo_3d": false,
+        "size_bytes": 9736833024,
+        "segment_map": [
+          11
+        ],
+        "source_file": "00005.mpls",
+        "chapter_count": 7,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 3092
+      },
+      {
+        "angle": null,
+        "index": 3,
+        "stereo_3d": false,
+        "size_bytes": 8867850240,
+        "segment_map": [
+          8
+        ],
+        "source_file": "00000.mpls",
+        "chapter_count": 7,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 3070
+      },
+      {
+        "angle": null,
+        "index": 4,
+        "stereo_3d": false,
+        "size_bytes": 8394080256,
+        "segment_map": [
+          4
+        ],
+        "source_file": "00004.mpls(1)",
+        "chapter_count": 6,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 3078
+      },
+      {
+        "angle": null,
+        "index": 5,
+        "stereo_3d": false,
+        "size_bytes": 969916416,
+        "segment_map": [
+          14
+        ],
+        "source_file": "00014.m2ts",
+        "chapter_count": null,
+        "playlist_name": null,
+        "segment_count": 1,
+        "duration_seconds": 542
+      }
+    ],
+    "bd_meta": null,
+    "failure": null,
+    "disc_type": "bluray",
+    "playlists": [
+      {
+        "name": "00000.mpls",
+        "clips": [
+          8,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          3070.9428666666668,
+          1.001
+        ],
+        "chapter_count": 8,
+        "duration_seconds": 3072
+      },
+      {
+        "name": "00001.mpls",
+        "clips": [
+          2,
+          7
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          15.14011111111111,
+          7.007
+        ],
+        "chapter_count": 2,
+        "duration_seconds": 22
+      },
+      {
+        "name": "00002.mpls",
+        "clips": [
+          9,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          3093.5487777777776,
+          1.001
+        ],
+        "chapter_count": 8,
+        "duration_seconds": 3095
+      },
+      {
+        "name": "00003.mpls",
+        "clips": [
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3,
+          3
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667,
+          49.46606666666667
+        ],
+        "chapter_count": 1,
+        "duration_seconds": 544
+      },
+      {
+        "name": "00004.mpls",
+        "clips": [
+          10,
+          4,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          11.011,
+          3078.5754888888887,
+          1.001
+        ],
+        "chapter_count": 8,
+        "duration_seconds": 3091
+      },
+      {
+        "name": "00005.mpls",
+        "clips": [
+          11,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          3092.089,
+          1.001
+        ],
+        "chapter_count": 8,
+        "duration_seconds": 3093
+      },
+      {
+        "name": "00006.mpls",
+        "clips": [
+          12,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          3033.3219555555556,
+          1.001
+        ],
+        "chapter_count": 8,
+        "duration_seconds": 3034
+      },
+      {
+        "name": "00007.mpls",
+        "clips": [
+          1
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          0.041688888888888886
+        ],
+        "chapter_count": 1,
+        "duration_seconds": 0
+      },
+      {
+        "name": "00008.mpls",
+        "clips": [
+          14,
+          0
+        ],
+        "mvc_clips": [],
+        "angle_clips": [],
+        "clip_seconds": [
+          542.7505333333334,
+          1.001
+        ],
+        "chapter_count": 2,
+        "duration_seconds": 544
+      }
+    ],
+    "fingerprints": [],
+    "volume_label": "Kolchak - The Night Stalker (1974 - 1975) - Disc 1 of 4 - BD50 - Untouched",
+    "musicbrainz_disc_id": null,
+    "min_title_length_seconds": 120
+  },
+  "providers": "kolchak_bd_d1_folder.json",
+  "expected": {
+    "decision": "apply",
+    "work": {
+      "title": "Kolchak: The Night Stalker",
+      "year": 1974,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "00004.mpls",
+        1,
+        1
+      ],
+      [
+        "00000.mpls",
+        1,
+        2
+      ],
+      [
+        "00002.mpls",
+        1,
+        3
+      ],
+      [
+        "00005.mpls",
+        1,
+        4
+      ],
+      [
+        "00006.mpls",
+        1,
+        5
+      ]
+    ],
+    "shortlist": null
+  },
+  "old": {
+    "decision": "apply",
+    "work": {
+      "title": "Kolchak: The Night Stalker",
+      "year": 1974,
+      "kind": "tv"
+    },
+    "season": 1,
+    "disc": 1,
+    "episode_order": [
+      [
+        "00000.mpls",
+        1,
+        1
+      ],
+      [
+        "00002.mpls",
+        1,
+        2
+      ],
+      [
+        "00005.mpls",
+        1,
+        3
+      ],
+      [
+        "00006.mpls",
+        1,
+        4
+      ]
+    ],
+    "shortlist": null
+  }
+}
