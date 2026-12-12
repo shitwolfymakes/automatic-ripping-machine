@@ -398,6 +398,34 @@ describe('JobTrackRow', () => {
 			expect(text(cell('Episode'))).toBe('-');
 		});
 
+		it('lets an admin number the episode at review and reloads the job', async () => {
+			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
+			renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
+			const input = within(cell('Episode')).getByRole('textbox', { name: 'Episode number of track 1' });
+			expect(input).toHaveValue('1');
+			expect(within(cell('Episode')).getByTestId('track-episode-name')).toHaveTextContent('First');
+			await fireEvent.change(input, { target: { value: '3' } });
+			await waitFor(() => expect(ontrackedited).toHaveBeenCalledTimes(1));
+			expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_1', { episode_number: 3 });
+		});
+
+		it('shows why an episode number did not save', async () => {
+			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
+			renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
+			await fireEvent.change(within(cell('Episode')).getByRole('textbox'), { target: { value: '' } });
+			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
+			expect(ontrackedited).not.toHaveBeenCalled();
+		});
+
+		it('keeps the episode read-only after the start and for a non-admin', () => {
+			renderRow(pilot(), { tracksAreSeries: true, phase: 'live' });
+			expect(within(cell('Episode')).queryByRole('textbox')).toBeNull();
+			cleanup();
+			setRole('guest');
+			renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
+			expect(within(cell('Episode')).queryByRole('textbox')).toBeNull();
+			expect(text(cell('Episode'))).toBe('1 First');
+		});
 	});
 
 	describe('editing the output name in the Filename cell', () => {

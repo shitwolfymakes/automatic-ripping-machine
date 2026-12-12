@@ -13,6 +13,9 @@
 	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import FilenameEditor from '$lib/components/jobs/FilenameEditor.svelte';
+	import EpisodeNumberField from '$lib/components/jobs/EpisodeNumberField.svelte';
+	import { updateTrack } from '$lib/api/jobs';
+	import { errorMessage } from '$lib/utils/errors';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
@@ -23,7 +26,7 @@
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
-	import { categoryText, type RowChip } from '$lib/jobs/review-rows';
+	import { categoryText, nonEpisode, type RowChip } from '$lib/jobs/review-rows';
 
 	interface Props {
 		job: JobView;
@@ -54,7 +57,7 @@
 		oncancelrip?: () => void;
 		/** This title's rip cancel is in flight. */
 		cancellingRip?: boolean;
-		/** A field of the track was saved from the row (its category or edition name): reload the job. */
+		/** A field of the track was saved from the row (its category, edition name or episode): reload the job. */
 		ontrackedited: () => void;
 		/** Before the rip starts the category is picked here; once it starts the row shows rip and transcode status. */
 		phase: 'review' | 'live';
@@ -97,6 +100,21 @@
 	let meaning = $derived(tickMeaning(track, job));
 	let live = $derived(phase === 'live');
 	let category = $derived(categoryText({ category: track.category ?? null, versionName: null }, false));
+	// An admin numbers an episode until the rip starts; an extra keeps its role instead.
+	let episodeEditable = $derived(
+		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
+	);
+	let episodeError = $state<string | null>(null);
+
+	async function saveEpisode(episode: number | null) {
+		episodeError = null;
+		try {
+			await updateTrack(job.id, track.id, { episode_number: episode });
+			ontrackedited();
+		} catch (e) {
+			episodeError = errorMessage(e, 'Could not save the episode');
+		}
+	}
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
 	// and a failed save reloads the same value, so the box would keep the
@@ -201,6 +219,15 @@
 			{#if preview?.output_name}
 				<!-- A session names the track: the generated name is the episode. -->
 				<span class="mono job-detail-track-generated">{preview.output_name}</span>
+			{:else if episodeEditable}
+				<EpisodeNumberField
+					number={track.episode_number ?? null}
+					name={track.episode_name ?? null}
+					label="Episode number of track {track.index}"
+					disabled={track.excluded}
+					onchange={saveEpisode}
+				/>
+				{#if episodeError}<span class="field-error" role="alert">{episodeError}</span>{/if}
 			{:else if track.episode_number != null}
 				<span class="job-detail-track-title job-detail-track-title-strong">{track.episode_number}</span>
 				{#if track.episode_name}

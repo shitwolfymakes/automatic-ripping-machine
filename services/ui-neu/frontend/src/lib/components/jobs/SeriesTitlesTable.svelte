@@ -10,12 +10,12 @@
 	import { trackToRow, nonEpisode, factChips } from '$lib/jobs/review-rows';
 	import { refIndexOf, titleClassLabel, manualEdits, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 	import { familiesOf, familyAnchor, groupTitles, type RowNote } from '$lib/jobs/title-groups';
-	import { parseEpisodeNumber } from '$lib/jobs/track-edit';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
+	import EpisodeNumberField from './EpisodeNumberField.svelte';
 
 	interface Props {
 		job: JobView;
@@ -153,20 +153,13 @@
 			{:else if nonEpisode(r)}
 				<span class="chip chip-sm" data-testid="track-role">{nonEpisode(r)}</span>
 			{:else}
-				<div class="review-tracks-table-episode">
-					<input
-						type="text"
-						value={r.episodeNumber ?? ''}
-						onchange={(e) =>
-							handleTrackFieldUpdate(trackId, 'episode_number', parseEpisodeNumber(e.currentTarget.value))}
-						placeholder="--"
-						disabled={r.excluded}
-						class="field-control review-tracks-table-episode-input"
-					/>
-					{#if r.episodeNumber != null && r.episodeName}
-						<span class="review-tracks-table-episode-name" data-testid="track-episode-name">{r.episodeName}</span>
-					{/if}
-				</div>
+				<EpisodeNumberField
+					number={r.episodeNumber}
+					name={r.episodeName}
+					label="Episode number of track {r.index}"
+					disabled={r.excluded}
+					onchange={(episode) => handleTrackFieldUpdate(trackId, 'episode_number', episode)}
+				/>
 			{/if}
 		</td>
 		<td class="table-cell review-tracks-table-secondary">{formatTrackDuration(r.durationSeconds)}</td>
@@ -306,26 +299,6 @@
 	}
 	.review-tracks-table-clickable:hover {
 		background: var(--color-primary-tint-1);
-	}
-	.review-tracks-table-episode-input {
-		width: 2.5rem;
-		min-height: auto;
-		padding: 0.125rem 0.25rem;
-		text-align: center;
-	}
-	.review-tracks-table-episode {
-		display: inline-flex;
-		align-items: center;
-		gap: 0.5rem;
-		min-width: 0;
-	}
-	.review-tracks-table-episode-name {
-		font-size: 0.875rem;
-		color: var(--color-text-secondary);
-		white-space: nowrap;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		max-width: 16rem;
 	}
 	.review-tracks-table-generated {
 		font-size: 0.8125rem;
