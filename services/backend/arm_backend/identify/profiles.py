@@ -155,6 +155,10 @@ class EpisodeHoldThresholds:
     thin_win_min_s: float
     # Nominal runtimes: every listed runtime is a whole number of these broadcast slots (seconds).
     nominal_slot_s: int
+    # An alignment whose runner-up (the best one with a placed title barred from its episode) costs less than this
+    # many seconds more was decided by runtime noise: its matches' confidence scales down with that gap (to 0 when the
+    # runner-up costs no more) and it is held as ambiguous.
+    alignment_margin_s: float = 30.0
     # A result with no hold that places at least this share of the titles stops the provider loop.
     coverage_stop: float = 0.8
 

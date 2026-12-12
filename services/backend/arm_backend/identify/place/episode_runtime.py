@@ -145,6 +145,27 @@ def _thin_win(best: MatchResult, runner_up: MatchResult) -> bool:
     return gap < max(EPISODE_HOLDS.thin_win_ratio * _mean_cost(runner_up), EPISODE_HOLDS.thin_win_min_s)
 
 
+def _margin_gap(result: MatchResult) -> float | None:
+    """How many seconds the runner-up alignment costs over `result`; None when there is no runner-up."""
+    return None if result.runner_up_cost is None else result.runner_up_cost - result.cost
+
+
+def _thin_alignment(result: MatchResult) -> bool:
+    gap = _margin_gap(result)
+    return gap is not None and gap < EPISODE_HOLDS.alignment_margin_s
+
+
+def _margin_capped(result: MatchResult) -> MatchResult:
+    """`result` with each match's confidence capped by the cost margin: the share of `alignment_margin_s` the
+    runner-up alignment costs more (no cap without a runner-up)."""
+    gap = _margin_gap(result)
+    if gap is None:
+        return result
+    cap = min(1.0, max(0.0, gap / EPISODE_HOLDS.alignment_margin_s))
+    matches = tuple(replace(m, confidence=round(min(m.confidence, cap), 3)) for m in result.matches)
+    return replace(result, matches=matches)
+
+
 def hold_reasons(fit: SeasonFit, ranked: Sequence[tuple[int, MatchResult]], *, scanned: bool) -> tuple[str, ...]:
     """Why `fit` (the best-ranked season's) is held, in a fixed order; empty when
     it can apply on its own. `near_tie` and `thin_win` compare against the
@@ -153,7 +174,7 @@ def hold_reasons(fit: SeasonFit, ranked: Sequence[tuple[int, MatchResult]], *, s
     runner_up = ranked[1][1] if len(ranked) > 1 else None
     mean_conf = sum(m.confidence for m in result.matches) / max(1, len(result.matches))
     checks = (
-        ("ambiguous", result.ambiguous),
+        ("ambiguous", result.ambiguous or _thin_alignment(result)),
         ("low_coverage", result.coverage < EPISODE_HOLDS.min_coverage),
         ("low_confidence", mean_conf < EPISODE_HOLDS.min_mean_confidence),
         ("near_tie", runner_up is not None and _near_tie(result, runner_up)),
@@ -210,7 +231,7 @@ async def _fit_season(req: _Request, season: int) -> SeasonFit | None:
         remaining = [replace(e, runtime_s=None) for e in remaining]
     claimed = frozenset[int]().union(*(s.episodes for s in siblings))
     result = align_runs(req.titles, remaining, claimed=claimed, tolerance=req.tolerance, anchor=anchor)
-    return SeasonFit(result, nominal, conflict)
+    return SeasonFit(_margin_capped(result), nominal, conflict)
 
 
 class _SeasonPick(NamedTuple):
