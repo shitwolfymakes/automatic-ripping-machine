@@ -59,8 +59,9 @@
 		white-space: nowrap;
 		color: var(--color-text);
 	}
-	/* :global: every value part ellipsizes when the row runs out of room */
-	.disc-review-widget-rows :global(.disc-review-widget-row > dd > *) {
+	/* Child component roots (the match explanation, the versions switch) keep their own layout. */
+	/* :global: the text parts of a value ellipsize when the row runs out of room */
+	.disc-review-widget-rows :global(.disc-review-widget-row > dd > :is(span, a, button)) {
 		min-width: 0;
 		overflow: hidden;
 		text-overflow: ellipsis;

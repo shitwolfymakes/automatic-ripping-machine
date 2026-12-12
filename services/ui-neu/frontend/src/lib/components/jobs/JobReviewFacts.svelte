@@ -58,7 +58,7 @@
 
 {#snippet searchAgain()}
 	{#if job.actions.can_resolve}
-		<button type="button" class="disc-review-widget-link" onclick={() => onsearch(isMusic ? 'music' : 'title')}
+		<button type="button" class="disc-review-widget-link shrink-0" onclick={() => onsearch(isMusic ? 'music' : 'title')}
 			>Search again</button
 		>
 	{/if}
@@ -76,7 +76,7 @@
 		<dd>
 			<span class="disc-review-widget-value" title={session}>{session}</span>
 			{#if canEdit && job.actions.can_apply}
-				<button type="button" class="disc-review-widget-link" onclick={onchangesession}>Change</button>
+				<button type="button" class="disc-review-widget-link shrink-0" onclick={onchangesession}>Change</button>
 			{/if}
 		</dd>
 	</div>
