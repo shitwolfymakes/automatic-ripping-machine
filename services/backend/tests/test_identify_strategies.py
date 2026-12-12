@@ -200,9 +200,19 @@ async def test_fingerprint_miss_finds_nothing() -> None:
 
 def test_fingerprint_ignores_algorithms_no_provider_looks_up() -> None:
     strategy = FingerprintStrategy()
-    assert strategy.applies_to(video_disc(md5="abc"), cfg()) == "no fingerprint"
+    assert (
+        strategy.applies_to(video_disc(md5="abc"), cfg()) == "no fingerprint for any provider's algorithm (have: md5)"
+    )
     assert strategy.applies_to(video_disc(crc64=""), cfg()) == "no fingerprint"
     assert strategy.applies_to(video_disc(md5="x", crc64="abc"), cfg()) is None
+
+
+def test_fingerprint_skip_names_the_fingerprints_the_disc_has() -> None:
+    disc = video_disc(thediscdb="ABC", matrix256="def")
+    assert (
+        FingerprintStrategy().applies_to(disc, cfg())
+        == "no fingerprint for any provider's algorithm (have: matrix256, thediscdb)"
+    )
 
 
 async def test_fingerprint_tries_each_fingerprint_until_one_hits() -> None:

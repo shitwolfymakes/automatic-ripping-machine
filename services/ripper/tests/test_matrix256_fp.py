@@ -415,3 +415,22 @@ def test_collect_records_propagates_a_7zip_error(monkeypatch: pytest.MonkeyPatch
         pytest.raises(RuntimeError, match="7z failed"),
     ):
         _collect_records("/dev/sr0")
+
+
+# --- disc folders ------------------------------------------------------------
+
+
+def test_probe_fingerprints_a_disc_folder_like_the_reference_library(tmp_path: Path) -> None:
+    from matrix256 import v1
+
+    for relative, size in (("BDMV/STREAM/00001.m2ts", 4096), ("BDMV/index.bdmv", 0), ("CERTIFICATE/id.bdmv", 3)):
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"\x00" * size)
+    (tmp_path / "BDMV/link.bdmv").symlink_to(tmp_path / "BDMV/index.bdmv")
+    assert probe_matrix256(str(tmp_path)) == v1.fingerprint(tmp_path)
+
+
+def test_probe_of_a_folder_with_no_files_is_none(tmp_path: Path) -> None:
+    (tmp_path / "BDMV/STREAM").mkdir(parents=True)
+    assert probe_matrix256(str(tmp_path)) is None

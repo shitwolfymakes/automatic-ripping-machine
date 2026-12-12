@@ -21,13 +21,21 @@ def _enabled(algo: str, cfg: Config) -> bool:
     return any(provider.configured(cfg) for provider in for_algo(algo))
 
 
+def _no_lookup_reason(facts: DiscFacts) -> str:
+    """Why there is nothing to look up: no fingerprint at all, or only ones no provider looks up (named)."""
+    have = sorted(algo for algo, value in facts.ids.fingerprints.items() if value)
+    if not have:
+        return "no fingerprint"
+    return f"no fingerprint for any provider's algorithm (have: {', '.join(have)})"
+
+
 class FingerprintStrategy(NoQueriesStrategy):
     id = "fingerprint"
 
     def applies_to(self, facts: DiscFacts, cfg: Config) -> str | None:
         lookups = _lookups(facts)
         if not lookups:
-            return "no fingerprint"
+            return _no_lookup_reason(facts)
         return None if any(_enabled(algo, cfg) for algo, _ in lookups) else "disabled"
 
     async def run(self, facts: DiscFacts, providers: ProviderCalls) -> StrategyResult:
