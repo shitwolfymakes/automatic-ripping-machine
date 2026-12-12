@@ -819,6 +819,18 @@ describe('tabs', () => {
 		expect(screen.queryByRole('button', { name: /^Log/ })).not.toBeInTheDocument();
 	});
 
+	it('puts the stage rail above the tab bar and the tab panel directly under it, labelled by the active tab', async () => {
+		loadJobPage();
+		await fireEvent.click(await tab('Log'));
+		const tablist = screen.getByRole('tablist', { name: 'Job sections' });
+		const panel = screen.getByRole('tabpanel');
+		expect(tablist.nextElementSibling).toBe(panel);
+		const rail = document.querySelector('.job-detail-lifecycle-card')!;
+		expect(rail.compareDocumentPosition(tablist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(panel).toHaveAccessibleName('Log');
+		expect(screen.getByRole('tab', { name: 'Log' })).toHaveAttribute('aria-controls', panel.id);
+	});
+
 	it('Metadata tab shows fingerprints above the raw metadata', async () => {
 		loadJobPage(
 			detailOf({ metadata_json: { custom_key: 'custom value' } as never }, undefined, {

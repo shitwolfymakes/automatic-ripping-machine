@@ -198,6 +198,8 @@ describe('Job detail page (v3)', () => {
 	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));
+		const panel = screen.getByRole('tabpanel', { name: 'Log' });
+		expect(screen.getByRole('tablist').nextElementSibling).toBe(panel);
 		await waitFor(() => {
 			expect(screen.getByTestId('job-log-open')).toHaveAttribute('href', '/logs/job_42');
 		});

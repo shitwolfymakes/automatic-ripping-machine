@@ -6,6 +6,10 @@ import { isVideoDisc } from '$lib/jobs/rip-progress';
 export type JobTab = 'disc' | 'search' | 'metadata' | 'log';
 export type SearchPart = 'title' | 'episodes' | 'music';
 
+// The tab bar's tabs and the one panel under it, for aria-controls / aria-labelledby.
+export const JOB_TABPANEL_ID = 'job-tabpanel';
+export const jobTabId = (tab: JobTab): string => `job-tab-${tab}`;
+
 export class JobPanels {
 	tab = $state<JobTab>('disc');
 	searchPart = $state<SearchPart>('title');
