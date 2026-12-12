@@ -175,7 +175,10 @@
 				{@render editTrigger(untitledText)}
 				{@render pills()}
 			{/if}
-			{@render note?.()}
+			{#if note}
+				<!-- Above the title-search overlay, so the note's own buttons take the click. -->
+				<div class="job-detail-track-note">{@render note()}</div>
+			{/if}
 			{#if track.edition || (nameable && $isAdmin)}
 				<div class="job-detail-track-category" data-testid="track-edition">
 					<EditionField
@@ -373,7 +376,8 @@
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
 	}
-	.job-detail-track-category {
+	.job-detail-track-category,
+	.job-detail-track-note {
 		position: relative;
 		z-index: 1;
 		margin-top: 0.25rem;

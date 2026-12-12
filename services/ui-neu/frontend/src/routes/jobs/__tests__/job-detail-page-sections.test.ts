@@ -176,18 +176,21 @@ async function openSearch(part?: 'Title' | 'Episodes') {
 const searchPart = (name: 'Title' | 'Episodes') => screen.getByRole('radio', { name });
 
 function trackRows(): HTMLElement[] {
-	return Array.from(document.querySelectorAll<HTMLElement>('table')[0].querySelectorAll('tbody tr.table-row'));
+	return Array.from(document.querySelectorAll<HTMLElement>('tbody tr.table-row'));
 }
 
 function cellOf(row: HTMLElement, label: string): HTMLElement {
 	return row.querySelector(`[data-label="${label}"]`) as HTMLElement;
 }
 const titleButtonOf = (row: HTMLElement) => within(cellOf(row, 'Title')).getByRole('button');
+const ripBoxOf = (row: HTMLElement) => within(cellOf(row, 'Rip')).getByRole('checkbox') as HTMLInputElement;
 
-// The category select's options are not part of a cell's own text.
+// The category select's options and the playlist line are not part of a cell's own text.
 const text = (el: HTMLElement) => {
 	const copy = el.cloneNode(true) as HTMLElement;
-	copy.querySelectorAll('[data-testid="track-category-select"]').forEach((n) => n.remove());
+	copy
+		.querySelectorAll('[data-testid="track-category-select"], [data-testid="track-playlist"]')
+		.forEach((n) => n.remove());
 	return (copy.textContent ?? '').replace(/\s+/g, ' ').trim();
 };
 
@@ -287,7 +290,7 @@ describe('naming preview', () => {
 	it('shows the previewed output name against its track', async () => {
 		mockPreview.mockResolvedValue(previewOf(previewItem('trk_1', 'Test Movie (2024).mkv')));
 		loadJobPage();
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		const cell = cellOf(trackRows()[0], 'Filename');
 		expect(text(cell)).toBe('Test Movie (2024).mkv');
 		expect(cell).toHaveAttribute('title', 'Test Movie (2024).mkv');
@@ -310,7 +313,7 @@ describe('naming preview', () => {
 	it('no routed session shows a note above the tracks, not an error', async () => {
 		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		const note = await screen.findByText(/No session is routed to this job yet/);
 		expect(note).toHaveClass('alert', 'alert-info');
 		expect(screen.queryByRole('alert')).not.toBeInTheDocument();
@@ -334,9 +337,9 @@ describe('naming preview', () => {
 	it('an explicit reload asks even while the job is marked unrouted', async () => {
 		mockPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 		loadJobPage();
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		expect(mockPreview).toHaveBeenCalledTimes(1);
-		await fireEvent.click(screen.getByRole('checkbox'));
+		await fireEvent.click(ripBoxOf(trackRows()[0]));
 		await waitFor(() => expect(mockPreview).toHaveBeenCalledTimes(2));
 	});
 });
@@ -814,7 +817,7 @@ describe('tabs', () => {
 	it('opens on the Disc tab with the tracks', async () => {
 		loadJobPage();
 		expect(await tab('Disc')).toHaveAttribute('aria-selected', 'true');
-		expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+		expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument();
 		expect(screen.queryByText('Disc fingerprints')).not.toBeInTheDocument();
 		expect(screen.queryByRole('button', { name: /^Log/ })).not.toBeInTheDocument();
 	});
@@ -1171,7 +1174,7 @@ describe('tracks table', () => {
 		expect(headers.slice(0, 5)).toEqual(['#', 'Title', 'Category', 'Episode', 'Filename']);
 		cleanup();
 		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done' })]));
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
@@ -1207,13 +1210,13 @@ describe('tracks table', () => {
 
 	it('shows an untitled track under Untitled when the job has no title or year', async () => {
 		loadJobPage(detailOf({ title: null, year: null }, [createTrack({ id: 'trk_1', status: 'done' })]));
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		expect(text(cellOf(trackRows()[0], 'Title'))).toBe('Untitled');
 	});
 
 	it('shows a titled track without a poster, year, IMDb id, edition or role as just its title', async () => {
 		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done', title: 'Bare' })]));
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		const cell = cellOf(trackRows()[0], 'Title');
 		expect(text(cell)).toBe('Bare');
 		expect(cell.querySelector('img')).toBeNull();
@@ -1271,7 +1274,7 @@ describe('tracks table', () => {
 
 	it('pads the seconds of a duration to two digits', async () => {
 		loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done', duration_seconds: 65 })]));
-		await screen.findByText('Tracks (1)');
+		await screen.findByText(/^1 title on the disc/);
 		expect(text(cellOf(trackRows()[0], 'Length'))).toBe('1:05');
 	});
 
@@ -1299,7 +1302,7 @@ describe('tracks table', () => {
 				createTrack({ id: 'trk_2', index: 1, status: 'done', transcode_status: 'done', transcode_fps: 30 })
 			])
 		);
-		await screen.findByText('Tracks (2)');
+		await screen.findByText(/^2 titles on the disc/);
 		const rows = trackRows();
 		expect(text(cellOf(rows[0], 'Transcode'))).not.toContain('fps');
 		expect(text(cellOf(rows[1], 'Transcode'))).not.toContain('fps');
@@ -1347,8 +1350,8 @@ describe('tracks table', () => {
 			try {
 				mockUpdateTrack.mockRejectedValue(new Error('update failed'));
 				loadJobPage();
-				await screen.findByText('Tracks (1)');
-				const box = screen.getByRole('checkbox') as HTMLInputElement;
+				await screen.findByText(/^1 title on the disc/);
+				const box = ripBoxOf(trackRows()[0]);
 				expect(box.checked).toBe(true);
 				await fireEvent.click(box);
 				await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
@@ -1378,7 +1381,7 @@ describe('tracks table', () => {
 
 		it('opens under the row when an admin clicks the title cell and closes on the next click', async () => {
 			loadJobPage();
-			await screen.findByText('Tracks (1)');
+			await screen.findByText(/^1 title on the disc/);
 			const cell = titleButtonOf(trackRows()[0]);
 			await fireEvent.click(cell);
 			expect(screen.getByRole('button', { name: 'Search' })).toBeInTheDocument();
@@ -1388,7 +1391,7 @@ describe('tracks table', () => {
 
 		it('moves from one track to another when a second title cell is clicked', async () => {
 			loadJobPage(detailOf({}, [createTrack({ id: 'trk_1', status: 'done' }), createTrack({ id: 'trk_2', index: 1 })]));
-			await screen.findByText('Tracks (2)');
+			await screen.findByText(/^2 titles on the disc/);
 			const rows = trackRows();
 			await fireEvent.click(titleButtonOf(rows[0]));
 			await fireEvent.click(titleButtonOf(rows[1]));
@@ -1397,7 +1400,7 @@ describe('tracks table', () => {
 
 		it('closes from its close button', async () => {
 			loadJobPage();
-			await screen.findByText('Tracks (1)');
+			await screen.findByText(/^1 title on the disc/);
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
 			await fireEvent.click(screen.getByTitle('Close'));
 			expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
@@ -1407,7 +1410,7 @@ describe('tracks table', () => {
 			vi.mocked(searchMetadata).mockResolvedValue({ candidates: [picked] });
 			mockUpdateTrack.mockResolvedValue(undefined as never);
 			loadJobPage();
-			await screen.findByText('Tracks (1)');
+			await screen.findByText(/^1 title on the disc/);
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
 			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
@@ -1420,7 +1423,7 @@ describe('tracks table', () => {
 		it('does nothing when a non-admin clicks the title cell', async () => {
 			setRole('guest');
 			loadJobPage();
-			await screen.findByText('Tracks (1)');
+			await screen.findByText(/^1 title on the disc/);
 			const cell = cellOf(trackRows()[0], 'Title');
 			expect(cell).not.toHaveClass('job-detail-track-title-cell');
 			await fireEvent.click(cell);
@@ -1528,8 +1531,8 @@ describe('navigation between jobs', () => {
 	it('updates a track against an empty id when the route has none', async () => {
 		setPageId(undefined);
 		loadJobPage();
-		await screen.findByText('Tracks (1)');
-		await fireEvent.click(screen.getByRole('checkbox'));
+		await screen.findByText(/^1 title on the disc/);
+		await fireEvent.click(ripBoxOf(trackRows()[0]));
 		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledWith('', 'trk_1', { excluded: true }));
 	});
 });
@@ -1538,7 +1541,7 @@ describe('session names', () => {
 	it('still loads the page when the session list cannot be read', async () => {
 		vi.mocked(fetchSessions).mockRejectedValueOnce(new Error('sessions down'));
 		loadJobPage();
-		expect(await screen.findByText('Tracks (1)')).toBeInTheDocument();
+		expect(await screen.findByText(/^1 title on the disc/)).toBeInTheDocument();
 		expect(fetchSessions).toHaveBeenCalledTimes(1);
 	});
 });

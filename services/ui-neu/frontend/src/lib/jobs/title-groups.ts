@@ -155,3 +155,22 @@ export function titleSummary(groups: readonly TitleGroup[]): TitleSummary {
 		skipped: decoys + copies.length + notContent
 	};
 }
+
+export interface RipCounts {
+	ripped: number;
+	ripping: number;
+	/** Ticked titles still queued. */
+	waiting: number;
+	failed: number;
+}
+
+/** How far the rip has got: the titles by their rip status, once the rip has started. */
+export function ripCounts(tracks: readonly TrackView[]): RipCounts {
+	const count = (match: (t: TrackView) => boolean) => tracks.filter(match).length;
+	return {
+		ripped: count((t) => t.status === 'done'),
+		ripping: count((t) => t.status === 'in_progress'),
+		waiting: count((t) => t.status === 'queued' && ticked(t)),
+		failed: count((t) => t.status === 'failed')
+	};
+}

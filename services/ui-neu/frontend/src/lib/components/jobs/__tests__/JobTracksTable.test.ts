@@ -6,9 +6,11 @@ import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$l
 import JobTracksTable from '../JobTracksTable.svelte';
 import { reviewGateOf } from '$lib/jobs/review-gate';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
-import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+import type { JobView, NamingPreviewItem, ScanTitle, TrackView } from '$lib/types/api.gen';
+import type { MusicTrackRow } from '$lib/music/tracks';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
+import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -26,7 +28,8 @@ vi.mock('$lib/api/jobs', () => ({
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
 	clearTrackTitle: vi.fn(),
-	updateTrack: vi.fn()
+	updateTrack: vi.fn(),
+	patchJob: vi.fn()
 }));
 
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
@@ -42,6 +45,10 @@ interface Overrides {
 	excludeError?: { trackId: string; message: string } | null;
 	unrouted?: boolean;
 	job?: Partial<JobView>;
+	scanTitles?: ScanTitle[];
+	titlesPending?: boolean;
+	musicTracks?: MusicTrackRow[];
+	canEditSongs?: boolean;
 }
 
 function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
@@ -57,7 +64,11 @@ function renderTable(tracks: TrackView[], overrides: Overrides = {}) {
 		unrouted: overrides.unrouted,
 		ontitleapplied,
 		onstageretried,
-		ontrackedited
+		ontrackedited,
+		scanTitles: overrides.scanTitles ?? [],
+		titlesPending: overrides.titlesPending ?? false,
+		musicTracks: overrides.musicTracks,
+		canEditSongs: overrides.canEditSongs
 	});
 }
 
@@ -82,7 +93,7 @@ afterEach(() => {
 });
 
 describe('JobTracksTable', () => {
-	it('offers an edition name on each version of the film, the pick included, and not on a lone title', () => {
+	it('offers an edition name on the kept version of the film and not on a lone title', () => {
 		renderTable([
 			createTrack({ id: 'trk_1', index: 1, title: null, source_ref: '00800.mpls' }),
 			createTrack({
@@ -96,7 +107,8 @@ describe('JobTracksTable', () => {
 			createTrack({ id: 'trk_3', index: 3, title: null, source_ref: '00803.mpls' })
 		]);
 		const named = trackRows().map((r) => within(cellOf(r, 'Title')).queryByTestId('track-edition') !== null);
-		expect(named).toEqual([true, true, false]);
+		// The other version folds under the kept one, in its version chooser.
+		expect(named).toEqual([true, false]);
 	});
 
 	it('labels each row like the review card: angle, 3D and an unrippable title', () => {
@@ -110,8 +122,8 @@ describe('JobTracksTable', () => {
 		expect(within(second).getByTestId('track-unrippable')).toHaveTextContent("Not in MakeMKV's list");
 	});
 
-	it('titles the table with the track count', () => {
-		renderTable(series());
+	it('titles a flat table with the track count', () => {
+		renderTable(series(), { job: { disc_type: 'cd' } });
 		expect(screen.getByText('Tracks (3)')).toBeInTheDocument();
 	});
 
@@ -159,12 +171,17 @@ describe('JobTracksTable', () => {
 
 	it('heads the status columns only once the rip has started', () => {
 		renderTable(series(), { job: { status: 'awaiting_review' } });
-		let headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		const extras = () => within(screen.getByTestId('title-group-extras'));
+		let headers = extras()
+			.getAllByRole('columnheader')
+			.map((h) => h.textContent?.trim());
 		expect(headers).toEqual(['#', 'Title', 'Category', 'Filename', 'Length', 'Size', 'Rip']);
 		expect(cellOf(trackRows()[0], 'Rip status')).toBeNull();
 		cleanup();
 		renderTable(series(), { job: { status: 'ripping' } });
-		headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
+		headers = extras()
+			.getAllByRole('columnheader')
+			.map((h) => h.textContent?.trim());
 		expect(headers.slice(-3)).toEqual(['Rip', 'Rip status', 'Transcode']);
 		expect(cellOf(trackRows()[0], 'Rip status')).not.toBeNull();
 	});
@@ -189,7 +206,7 @@ describe('JobTracksTable', () => {
 
 	it('passes the exclusion change on from a row', async () => {
 		renderTable(series());
-		await fireEvent.click(screen.getAllByRole('checkbox')[1]);
+		await fireEvent.click(within(cellOf(trackRows()[1], 'Rip')).getByRole('checkbox'));
 		expect(onexcludedchange).toHaveBeenLastCalledWith('trk_2', false);
 	});
 
@@ -202,7 +219,7 @@ describe('JobTracksTable', () => {
 	});
 
 	it('moves the exclusion error and the track count with the props', async () => {
-		const job = createJob({});
+		const job = createJob({ disc_type: 'cd' });
 		const props = {
 			job,
 			gate: reviewGateOf(job, undefined, false),
@@ -275,5 +292,184 @@ describe('JobTracksTable', () => {
 			await fireEvent.click(cellOf(trackRows()[0], 'Title'));
 			expect(screen.queryByRole('button', { name: 'Search' })).not.toBeInTheDocument();
 		});
+	});
+});
+
+// A film: the feature with a decoy folded under it, an extra, and a loop that is not content.
+const film = (over: Partial<TrackView> = {}) => [
+	createTrack({
+		id: 'trk_1',
+		index: 1,
+		title: null,
+		category: 'main',
+		source_ref: '00800.mpls',
+		title_class: 'primary',
+		title_class_reason: 'operator'
+	}),
+	createTrack({
+		id: 'trk_2',
+		index: 2,
+		title: null,
+		category: 'main',
+		source_ref: '00801.mpls',
+		title_class: 'decoy',
+		title_class_ref: '00800.mpls',
+		excluded: true,
+		...over
+	}),
+	createTrack({ id: 'trk_3', index: 3, title: null, category: 'extra', source_ref: '00802.mpls' }),
+	createTrack({
+		id: 'trk_4',
+		index: 4,
+		title: null,
+		source_ref: '00803.mpls',
+		title_class: 'loop',
+		title_class_ref: '00800.mpls'
+	})
+];
+
+const REVIEW = { status: 'awaiting_review' } as const;
+const LIVE = { status: 'ripping' } as const;
+const headersIn = (el: HTMLElement) =>
+	within(el)
+		.getAllByRole('columnheader')
+		.map((h) => text(h));
+const openFamily = () => fireEvent.click(within(screen.getByTestId('title-family')).getAllByRole('button')[0]);
+
+describe('JobTracksTable grouped like the review card', () => {
+	it('film tracks render Feature, Extras and Not content groups', () => {
+		renderTable(film(), { job: REVIEW });
+		for (const key of ['feature', 'extras', 'not-content']) {
+			expect(screen.getByTestId(`title-group-${key}`)).toBeInTheDocument();
+		}
+		const rowsIn = (key: string) =>
+			within(screen.getByTestId(`title-group-${key}`))
+				.getAllByRole('row')
+				.filter((r) => r.matches('.table-row'))
+				.map((r) => text(cellOf(r, '#')));
+		expect(rowsIn('feature')).toEqual(['1']);
+		expect(rowsIn('extras')).toEqual(['3']);
+	});
+
+	it('review rows have Rip but no Rip status column', () => {
+		renderTable(film(), { job: REVIEW });
+		expect(headersIn(screen.getByTestId('title-group-feature'))).toEqual([
+			'#',
+			'Title',
+			'Category',
+			'Filename',
+			'Length',
+			'Size',
+			'Rip'
+		]);
+		expect(cellOf(trackRows()[0], 'Rip status')).toBeNull();
+		expect(within(screen.getByTestId('title-group-feature')).getByRole('checkbox', { name: /Rip every title/ }));
+	});
+
+	it('live rows add Rip status and Transcode', () => {
+		renderTable(film(), { job: LIVE });
+		expect(headersIn(screen.getByTestId('title-group-feature')).slice(-3)).toEqual(['Rip', 'Rip status', 'Transcode']);
+		expect(cellOf(trackRows()[0], 'Rip status')).not.toBeNull();
+		expect(cellOf(trackRows()[0], 'Transcode')).not.toBeNull();
+	});
+
+	it('an open decoy fold-out shows full job rows with their rip status', async () => {
+		renderTable(film({ status: 'skipped' }), { job: LIVE });
+		await openFamily();
+		const family = screen.getByTestId('title-family');
+		const [member] = within(family)
+			.getAllByRole('row')
+			.filter((r) => r.matches('.table-row'));
+		expect(text(cellOf(member, '#'))).toBe('2');
+		expect(cellOf(member, 'Rip status')).not.toBeNull();
+		expect(headersIn(family).slice(-2)).toEqual(['Rip status', 'Transcode']);
+	});
+
+	it('Choose another shows at review and not after the start', async () => {
+		Element.prototype.scrollIntoView = vi.fn();
+		renderTable(film(), { job: REVIEW });
+		await fireEvent.click(screen.getByRole('button', { name: 'Choose another' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Use as the film' })).toBeInTheDocument());
+		cleanup();
+		renderTable(film(), { job: LIVE });
+		expect(screen.queryByRole('button', { name: 'Choose another' })).not.toBeInTheDocument();
+		await openFamily();
+		expect(screen.queryByRole('button', { name: 'Use as the film' })).not.toBeInTheDocument();
+	});
+
+	it('notes the hand-set ticks and why a title is kept under its name', () => {
+		renderTable(film(), { job: REVIEW });
+		const [feature] = trackRows();
+		expect(within(cellOf(feature, 'Title')).getByTestId('track-reason')).toHaveTextContent('Chosen by you.');
+		expect(within(cellOf(feature, 'Title')).getByTestId('track-playlist')).toHaveTextContent('00800.mpls');
+	});
+
+	it("marks a title MakeMKV can't rip, in the table and in a fold-out", async () => {
+		renderTable(film({ unrippable: true }), { job: REVIEW });
+		await openFamily();
+		const member = within(screen.getByTestId('title-family'))
+			.getAllByRole('row')
+			.filter((r) => r.matches('.table-row'))[0];
+		expect(within(cellOf(member, 'Title')).getByTestId('track-cant-rip')).toHaveTextContent("Can't rip");
+		expect(within(cellOf(member, 'Title')).getByTestId('track-unrippable')).toHaveTextContent(NOT_LISTED_LABEL);
+	});
+
+	it('TV tracks render one table with the Episode column', () => {
+		renderTable(
+			[
+				createTrack({ id: 'trk_1', index: 1, role: 'episode', episode_number: 1 }),
+				createTrack({ id: 'trk_2', index: 2, role: 'episode', episode_number: 2 })
+			],
+			{ tracksAreSeries: true, job: { ...REVIEW, media_type: 'tv' } }
+		);
+		expect(document.querySelectorAll('table')).toHaveLength(1);
+		expect(screen.queryByTestId('title-group-feature')).not.toBeInTheDocument();
+		expect(screen.getAllByRole('columnheader').map(text)).toContain('Episode');
+		expect(trackRows()).toHaveLength(2);
+	});
+
+	it('CD tracks render one flat table with editable names', () => {
+		const song = { number: 1, title: 'Birds', rawTitle: 'Birds', durationLabel: '-' };
+		renderTable([createTrack({ id: 'trk_1', index: 1, kind: 'audio_track' })], {
+			job: { disc_type: 'cd', status: 'ripped' },
+			musicTracks: [song],
+			canEditSongs: true
+		});
+		expect(document.querySelectorAll('table')).toHaveLength(1);
+		expect(screen.queryByTestId('title-group-feature')).not.toBeInTheDocument();
+		expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Edit Track 1 title' })).toBeInTheDocument();
+	});
+
+	it('a video job without tracks shows its scanned titles', () => {
+		renderTable([], { job: REVIEW, scanTitles: [{ index: 0, duration_seconds: 5400 } as ScanTitle] });
+		expect(screen.getByText('Scanned titles (1)')).toBeInTheDocument();
+	});
+
+	it('notes that MakeMKV is still reading its titles', () => {
+		renderTable(film(), { job: REVIEW, titlesPending: true });
+		expect(screen.getByTestId('titles-pending')).toBeInTheDocument();
+	});
+
+	it('the summary counts ripped and waiting titles after the start', () => {
+		const tracks = film();
+		tracks[0] = { ...tracks[0], status: 'done' };
+		renderTable(tracks, { job: LIVE });
+		const summary = text(screen.getByTestId('title-summary'));
+		expect(summary).toContain('4 titles on the disc');
+		expect(summary).toContain('1 ripped, 2 waiting');
+		cleanup();
+		renderTable(film(), { job: REVIEW });
+		expect(text(screen.getByTestId('title-summary'))).not.toContain('waiting');
+	});
+
+	it('shows a guest the ticks and categories as text, with no select-all', () => {
+		setRole('guest');
+		renderTable(film(), { job: REVIEW });
+		expect(screen.queryAllByRole('checkbox')).toEqual([]);
+		const [feature] = trackRows();
+		expect(text(cellOf(feature, 'Rip'))).toBe('Included');
+		expect(within(cellOf(feature, 'Category')).queryByRole('combobox')).not.toBeInTheDocument();
+		expect(text(cellOf(feature, 'Category'))).toBe('Main feature');
 	});
 });

@@ -189,10 +189,10 @@ describe('Job detail page (v3)', () => {
 	it('renders tracks from JobDetailView.tracks', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+			expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument();
 		});
 		// The table has Category + Filename columns; assert on the Category header.
-		expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument();
+		expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
 	});
 
 	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {
@@ -291,13 +291,41 @@ describe('Job detail page (v3)', () => {
 		expect(screen.queryByPlaceholderText('Album or title...')).not.toBeInTheDocument();
 	});
 
+	it("shows a video job's scanned titles on the Disc tab before it has tracks", async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({
+				id: 'job_42',
+				status: 'awaiting_review',
+				metadata_json: { scan_result: { titles: [{ index: 0, duration_seconds: 5400 }] } } as JobView['metadata_json']
+			}),
+			tracks: [],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		expect(await screen.findByText('Scanned titles (1)')).toBeInTheDocument();
+	});
+
+	it('notes on the Disc tab that MakeMKV is still reading its titles', async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({ id: 'job_42', status: 'awaiting_review' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'queued' })],
+			fingerprints: [],
+			titles_read: { state: 'pending' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		expect(await screen.findByTestId('titles-pending')).toBeInTheDocument();
+	});
+
 	it('excludes a track via the Rip checkbox', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+			expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument();
 		});
-		// Single track row → exactly one Rip checkbox, checked for a non-excluded track.
-		const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+		// The single track row's Rip checkbox, checked for a non-excluded track.
+		const checkbox = document.querySelector<HTMLInputElement>('td[data-label="Rip"] input[type="checkbox"]')!;
 		expect(checkbox.checked).toBe(true);
 		await fireEvent.click(checkbox);
 		await waitFor(() => {
@@ -438,7 +466,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		const imdb = screen.getByRole('link', { name: 'IMDb' });
 		expect(imdb.getAttribute('href')).toBe('https://www.imdb.com/title/tt5555555/');
 		expect(
@@ -464,7 +492,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (2)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^2 titles on the disc/)).toBeInTheDocument());
 		// Only the running task shows a rate; the finished one keeps the badge alone.
 		expect(screen.getByTitle('Encoder frame rate')).toHaveTextContent('45.7 fps (avg 23.5)');
 	});
@@ -528,7 +556,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
@@ -554,7 +582,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
@@ -567,7 +595,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		expect(screen.getByText("Director's Cut")).toBeInTheDocument();
 	});
 
@@ -651,7 +679,7 @@ describe('Job detail page (v3)', () => {
 		renderComponent(Page);
 		// "Transcode" is the column header; the track's Transcode cell renders the
 		// failed badge.
-		await waitFor(() => expect(screen.getByText('Transcode')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getAllByText('Transcode').length).toBeGreaterThan(0));
 		expect(screen.getByText('Failed')).toBeInTheDocument();
 	});
 
@@ -1061,7 +1089,7 @@ describe('Job detail page: CD identity', () => {
 	const auth = authStore as unknown as { __setRole: (r: string | null) => void };
 	const cdMeta = {
 		music: { artist: 'Lali', album: 'Two Windows', tracks: [{ title: 'A' }, { title: 'B' }] },
-		scan_result: { titles: [{}, {}] }
+		scan_result: { titles: [{ index: 0 }, { index: 1 }] }
 	} as unknown as JobView['metadata_json'];
 	const music = (change: object) => ({
 		artist: 'Lali',

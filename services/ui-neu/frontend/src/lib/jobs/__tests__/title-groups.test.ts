@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { TrackView } from '$lib/types/api.gen';
-import { groupTitles, titleSummary } from '../title-groups';
+import { groupTitles, ripCounts, titleSummary } from '../title-groups';
 import { johnWickTracks } from './fixtures/john-wick';
 
 function plain(index: number, category: 'main' | 'extra', over: Partial<TrackView> = {}): TrackView {
@@ -145,5 +145,28 @@ describe('groupTitles', () => {
 			expect(feature.kept.map((t) => t.index)).toEqual([1]);
 			expect(feature.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['versions', [2]]]);
 		});
+	});
+});
+
+describe('ripCounts', () => {
+	it('counts the ticked titles by their rip status', () => {
+		const tracks = [
+			plain(1, 'main', { status: 'done' }),
+			plain(2, 'extra', { status: 'done' }),
+			plain(3, 'extra', { status: 'in_progress' }),
+			plain(4, 'extra', { status: 'queued' }),
+			plain(5, 'extra', { status: 'queued' }),
+			plain(6, 'extra', { status: 'failed' })
+		];
+		expect(ripCounts(tracks)).toEqual({ ripped: 2, ripping: 1, waiting: 2, failed: 1 });
+	});
+
+	it('leaves unticked, skipped and cancelled titles out of the waiting count', () => {
+		const tracks = [
+			plain(1, 'main', { status: 'queued', excluded: true }),
+			plain(2, 'extra', { status: 'skipped' }),
+			plain(3, 'extra', { status: 'cancelled' })
+		];
+		expect(ripCounts(tracks)).toEqual({ ripped: 0, ripping: 0, waiting: 0, failed: 0 });
 	});
 });

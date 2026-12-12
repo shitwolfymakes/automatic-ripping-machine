@@ -10,6 +10,7 @@
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import SeriesTitlesTable from './SeriesTitlesTable.svelte';
 	import TitleTables from './TitleTables.svelte';
+	import TitlesPendingNote from './TitlesPendingNote.svelte';
 	import { isAdmin } from '$lib/stores/auth';
 	interface Props {
 		job: JobView;
@@ -128,10 +129,7 @@
 
 {#snippet banners()}
 	{#if titlesPending && tracks.length > 0}
-		<p class="alert alert-info mb-2" data-testid="titles-pending">
-			Groups are ready from the disc structure. Start rip unlocks when MakeMKV finishes its own list, and titles it
-			leaves out then lose their tick box.
-		</p>
+		<TitlesPendingNote />
 	{/if}
 {/snippet}
 

@@ -1,13 +1,32 @@
 <script lang="ts">
+	// A job's titles on its Disc tab, laid out as the review card lays them out: a film's in the feature,
+	// extras and not-content groups, a series' in one table with the episode column, a CD's or data disc's
+	// in one flat table, and a video disc not yet read into titles as its scanned titles. The rows are full
+	// job rows: before the rip starts they are a review, after it they carry rip and transcode status.
+	import type { Snippet } from 'svelte';
 	import JobTrackRow from '$lib/components/jobs/JobTrackRow.svelte';
 	import { canNameVersion } from '$lib/jobs/edition';
-	import { refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
+	import {
+		manualEdits,
+		playlistOf,
+		refIndexOf,
+		ripCountsLine,
+		summaryLine,
+		titleClassLabel
+	} from '$lib/jobs/title-class';
+	import { groupTitles, ripCounts, titleSummary, type RowNote } from '$lib/jobs/title-groups';
 	import { factChips, trackToRow } from '$lib/jobs/review-rows';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import TitleGroupTable from './TitleGroupTable.svelte';
+	import SeriesTitlesTable from './SeriesTitlesTable.svelte';
+	import ReviewTracksTable from './ReviewTracksTable.svelte';
+	import TitleTables from './TitleTables.svelte';
+	import TitlesPendingNote from './TitlesPendingNote.svelte';
+	import { isAdmin } from '$lib/stores/auth';
 	import { cancelTrackRip } from '$lib/api/jobs';
 	import { addToast } from '$lib/stores/toast.svelte';
 	import { errorMessage } from '$lib/utils/errors';
-	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
+	import type { JobView, NamingPreviewItem, ScanTitle, TrackView } from '$lib/types/api.gen';
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 
@@ -16,6 +35,11 @@
 		/** Until the first title rips the rows are a review; after it they show rip and transcode status. */
 		gate: ReviewGate;
 		tracks: TrackView[];
+		/** The titles the disc scan found, shown while a video disc has no tracks yet. */
+		scanTitles?: ScanTitle[];
+		/** MakeMKV is still reading its own title list. */
+		titlesPending?: boolean;
+		/** A series' titles: one table with the episode column. */
 		tracksAreSeries: boolean;
 		previewByTrack: ReadonlyMap<string, NamingPreviewItem>;
 		onexcludedchange: (trackId: string, excluded: boolean) => void | Promise<void>;
@@ -38,6 +62,8 @@
 		job,
 		gate,
 		tracks,
+		scanTitles = [],
+		titlesPending = false,
 		tracksAreSeries,
 		previewByTrack,
 		onexcludedchange,
@@ -54,6 +80,23 @@
 
 	let refIndex = $derived(refIndexOf(tracks));
 	let phase = $derived<'review' | 'live'>(gate.ripStarted ? 'live' : 'review');
+	let live = $derived(phase === 'live');
+	// Picking another title as the film, and resetting to the session's rule, end when the rip starts.
+	let canChoose = $derived($isAdmin && !gate.ripStarted);
+
+	let isCd = $derived(job.disc_type === 'cd');
+	let isVideo = $derived(!isCd && job.disc_type !== 'data');
+	let layout = $derived.by(() => {
+		if (tracks.length === 0) return isVideo || scanTitles.length > 0 ? 'scanned' : 'none';
+		if (!isVideo) return 'flat';
+		return tracksAreSeries ? 'series' : 'film';
+	});
+	let groups = $derived(layout === 'film' ? groupTitles(tracks) : []);
+	let summary = $derived.by(() => {
+		if (layout !== 'film') return '';
+		const counts = gate.ripStarted ? ripCountsLine(ripCounts(tracks)) : '';
+		return [...summaryLine(titleSummary(groups)), ...(counts ? [counts] : [])].join(' | ');
+	});
 
 	// The naming preview's routing ignores session applications, so a job
 	// given a session by hand still reads unrouted there. Any application,
@@ -85,70 +128,159 @@
 	}
 </script>
 
-<section>
-	<div class="mb-3 flex items-center justify-between">
-		<h2 class="job-detail-section-title">
-			Tracks ({tracks.length})
-		</h2>
-	</div>
-	{#if unrouted && !hasSessionApplication}
+<!-- The header cells over every table of titles; the select-all box sits in the Rip header. -->
+{#snippet head(selectAll: Snippet)}
+	<th class="table-header">#</th>
+	<th class="table-header">Title</th>
+	<th class="table-header">Category</th>
+	{#if tracksAreSeries}
+		<th class="table-header">Episode</th>
+	{/if}
+	<th class="table-header">Filename</th>
+	<th class="table-header">Length</th>
+	<th class="table-header">Size</th>
+	<th class="table-header"><span class="flex items-center gap-1.5">{@render selectAll()}Rip</span></th>
+	{#if live}
+		<th class="table-header">Rip status</th>
+		<th class="table-header">Transcode</th>
+	{/if}
+{/snippet}
+
+{#snippet noSelectAll()}{/snippet}
+
+<!-- Under a title's name: why it is kept, Choose another while the review is open, its playlist,
+     whether MakeMKV can rip it, and whether its tick or category was set by hand. -->
+{#snippet titleNote(track: TrackView, rowNote: RowNote | null)}
+	{@const edits = rowNote ? rowNote.edits : manualEdits(track)}
+	{@const choose = live ? null : (rowNote?.chooseAnother ?? null)}
+	{#if rowNote?.reason || choose}
+		<div class="review-tracks-table-muted" data-testid="track-reason">
+			{rowNote?.reason ?? ''}
+			{#if choose}
+				<button type="button" class="btn btn-link" onclick={choose}>Choose another</button>
+			{/if}
+		</div>
+	{/if}
+	<div class="mono review-tracks-table-secondary" data-testid="track-playlist">{playlistOf(track)}</div>
+	{#if track.unrippable || edits.length > 0}
+		<div class="flex flex-wrap items-center gap-1 mt-0.5">
+			{#if track.unrippable}
+				<span class="review-tracks-table-muted" data-testid="track-cant-rip">Can't rip</span>
+			{/if}
+			{#if edits.length > 0}
+				<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
+			{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet jobRow(track: TrackView, rowNote: RowNote | null, noted: boolean)}
+	{#snippet note()}
+		{@render titleNote(track, rowNote)}
+	{/snippet}
+	<JobTrackRow
+		{job}
+		{track}
+		classLabel={titleClassLabel(track, refIndex)}
+		chips={factChips(trackToRow(track, refIndex))}
+		nameable={canNameVersion(track, tracks)}
+		preview={previewByTrack.get(track.id)}
+		{tracksAreSeries}
+		{phase}
+		note={noted ? note : undefined}
+		editing={editingTrackId === track.id}
+		ontoggleedit={() => {
+			editingTrackId = editingTrackId === track.id ? null : track.id;
+		}}
+		oncloseedit={() => {
+			editingTrackId = null;
+		}}
+		{onexcludedchange}
+		excludeError={excludeError?.trackId === track.id ? excludeError.message : null}
+		ontitleapplied={handleTrackTitleApply}
+		{musicTracks}
+		{canEditSongs}
+		{onsongsave}
+		{onstageretried}
+		oncancelrip={() => (confirmingCancel = track)}
+		cancellingRip={cancellingTrackId === track.id}
+		{ontrackedited}
+	/>
+{/snippet}
+
+{#snippet keptRow(track: TrackView, rowNote: RowNote)}
+	{@render jobRow(track, rowNote, true)}
+{/snippet}
+
+{#snippet memberRow(track: TrackView)}
+	{@render jobRow(track, null, true)}
+{/snippet}
+
+<TitleTables>
+	{#if unrouted && !hasSessionApplication && tracks.length > 0}
 		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
 	{/if}
-	<div class="overflow-x-auto job-detail-table-scroll">
-		<table class="table responsive-table">
-			<thead>
-				<tr>
-					<th class="table-header">#</th>
-					<th class="table-header">Title</th>
-					<th class="table-header">Category</th>
-					{#if tracksAreSeries}
-						<th class="table-header">Episode</th>
-					{/if}
-					<th class="table-header">Filename</th>
-					<th class="table-header">Length</th>
-					<th class="table-header">Size</th>
-					<th class="table-header">Rip</th>
-					{#if phase === 'live'}
-						<th class="table-header">Rip status</th>
-						<th class="table-header">Transcode</th>
-					{/if}
-				</tr>
-			</thead>
-			<tbody>
-				{#each tracks as track (track.id)}
-					{@const preview = previewByTrack.get(track.id)}
-					<JobTrackRow
-						{job}
-						{track}
-						classLabel={titleClassLabel(track, refIndex)}
-						chips={factChips(trackToRow(track, refIndex))}
-						nameable={canNameVersion(track, tracks)}
-						{preview}
-						{tracksAreSeries}
-						{phase}
-						editing={editingTrackId === track.id}
-						ontoggleedit={() => {
-							editingTrackId = editingTrackId === track.id ? null : track.id;
-						}}
-						oncloseedit={() => {
-							editingTrackId = null;
-						}}
-						{onexcludedchange}
-						excludeError={excludeError?.trackId === track.id ? excludeError.message : null}
-						ontitleapplied={handleTrackTitleApply}
-						{musicTracks}
-						{canEditSongs}
-						{onsongsave}
-						{onstageretried}
-						oncancelrip={() => (confirmingCancel = track)}
-						cancellingRip={cancellingTrackId === track.id}
-						{ontrackedited}
-					/>
-				{/each}
-			</tbody>
-		</table>
-	</div>
-</section>
+	{#if titlesPending && tracks.length > 0}
+		<TitlesPendingNote />
+	{/if}
+	{#if layout === 'film'}
+		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+		<div class="flex flex-col gap-4">
+			{#each groups as group (group.key)}
+				<TitleGroupTable
+					{group}
+					{job}
+					{tracks}
+					canEdit={$isAdmin}
+					isTv={false}
+					onrefresh={ontrackedited}
+					canReset={canChoose}
+					{canChoose}
+					{head}
+					row={keptRow}
+					member={memberRow}
+				/>
+			{/each}
+		</div>
+	{:else if layout === 'series'}
+		<SeriesTitlesTable
+			{job}
+			{tracks}
+			canEdit={$isAdmin}
+			onrefresh={ontrackedited}
+			canReset={canChoose}
+			{canChoose}
+			{head}
+			row={keptRow}
+			member={memberRow}
+		/>
+	{:else if layout === 'flat'}
+		<h4 class="mb-2 review-tracks-table-heading">Tracks ({tracks.length})</h4>
+		<div class="overflow-x-auto review-tracks-table-scroll">
+			<table class="table review-tracks-table">
+				<thead>
+					<tr>{@render head(noSelectAll)}</tr>
+				</thead>
+				<tbody>
+					{#each tracks as track (track.id)}
+						{@render jobRow(track, null, false)}
+					{/each}
+				</tbody>
+			</table>
+		</div>
+	{:else if layout === 'scanned'}
+		<ReviewTracksTable
+			{job}
+			{tracks}
+			{scanTitles}
+			{isVideo}
+			isTv={job.media_type === 'tv'}
+			isMusic={isCd}
+			{titlesPending}
+			onrefresh={ontrackedited}
+		/>
+	{/if}
+</TitleTables>
 
 {#if confirmingCancel}
 	{@const target = confirmingCancel}
@@ -162,16 +294,3 @@
 		oncancel={() => (confirmingCancel = null)}
 	/>
 {/if}
-
-<style>
-	.job-detail-section-title {
-		font-size: 1.125rem;
-		line-height: 1.75rem;
-		font-weight: 600;
-		color: var(--color-text);
-	}
-	.job-detail-table-scroll {
-		border: 1px solid var(--color-border);
-		border-radius: var(--radius-lg);
-	}
-</style>

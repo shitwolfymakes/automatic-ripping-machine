@@ -116,7 +116,7 @@ describe('Job Detail Page', () => {
 			renderComponent(JobDetailPage);
 			// The table has Category + Filename columns; assert on the Category header.
 			await waitFor(() => {
-				expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument();
+				expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
 			});
 		});
 

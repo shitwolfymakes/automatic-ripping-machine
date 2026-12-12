@@ -5,7 +5,7 @@
 	import { onMount } from 'svelte';
 	import { jobPoster } from '$lib/match/poster';
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
-	import type { ResolveResponse, ApplySessionResponse, JobView } from '$lib/types/api.gen';
+	import type { ResolveResponse, ApplySessionResponse, JobView, ScanResult } from '$lib/types/api.gen';
 	import JobFactsGrid from '$lib/components/jobs/JobFactsGrid.svelte';
 	import JobReviewFacts from '$lib/components/jobs/JobReviewFacts.svelte';
 	import type { EditableJobField } from '$lib/jobs/fields';
@@ -374,12 +374,22 @@
 							{/if}
 						</div>
 					{:else if tab === 'disc'}
-						<!-- Tracks -->
-						{#if tracks.length > 0}
+						<!-- A CD not yet read into tracks lists its songs; every other disc shows its titles. -->
+						{#if tracks.length === 0 && jobDetail.isCdDisc}
+							{#if jobDetail.musicTracks.length > 0}
+								<JobMusicTracklist
+									tracks={jobDetail.musicTracks}
+									canEdit={$isAdmin && jobDetail.canResolve}
+									onsave={saveSong}
+								/>
+							{/if}
+						{:else}
 							<JobTracksTable
 								{job}
 								{gate}
 								{tracks}
+								scanTitles={(job.metadata_json?.scan_result as ScanResult | undefined)?.titles ?? []}
+								titlesPending={d.titles_read?.state === 'pending'}
 								tracksAreSeries={jobDetail.tracksAreSeries}
 								previewByTrack={jobDetail.previewByTrack}
 								onexcludedchange={jobDetail.setExcluded}
@@ -392,18 +402,6 @@
 								onstageretried={() => jobDetail.load()}
 								onripcancelled={() => jobDetail.load()}
 								ontrackedited={() => jobDetail.load()}
-							/>
-						{/if}
-
-						<!-- Music tracklist (CD jobs, titles set in place). Fallback ONLY when there are no
-					     real Track rows yet — once the disc has tracks (which carry the mapped
-					     song titles), the Tracks table above is authoritative and this would
-					     just duplicate it. Mirrors neu's single-section behavior. -->
-						{#if tracks.length === 0 && jobDetail.musicTracks.length > 0}
-							<JobMusicTracklist
-								tracks={jobDetail.musicTracks}
-								canEdit={$isAdmin && jobDetail.canResolve}
-								onsave={saveSong}
 							/>
 						{/if}
 					{:else if tab === 'metadata'}

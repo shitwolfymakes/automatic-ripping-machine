@@ -9,6 +9,7 @@ import {
 	refText,
 	notContentText,
 	ripCountText,
+	ripCountsLine,
 	sourceName,
 	summaryLine,
 	titleClassLabel,
@@ -137,6 +138,16 @@ describe('ripCountText', () => {
 	it('leaves the size off when none is known', () => {
 		const s = { ...titleSummary(groupTitles(johnWickTracks())), toRipBytes: 0 };
 		expect(ripCountText(s)).toBe('10 of 314');
+	});
+});
+
+describe('ripCountsLine', () => {
+	it('names each rip status a title is in, leaving out the empty ones', () => {
+		expect(ripCountsLine({ ripped: 2, ripping: 1, waiting: 3, failed: 0 })).toBe('2 ripped, 1 ripping, 3 waiting');
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 1 })).toBe('1 failed');
+	});
+	it('is empty when no title is in any', () => {
+		expect(ripCountsLine({ ripped: 0, ripping: 0, waiting: 0, failed: 0 })).toBe('');
 	});
 });
 
