@@ -127,7 +127,9 @@ def _classes(scan: ScanResult, titles: Sequence[ScanTitle]) -> dict[int, str] | 
 
 
 def _play_clip(title: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
-    """The clip that places the title in disc play order: its main clip, else its first, else a raw stream's."""
+    """The clip that places the title in disc play order: its main clip, else its first, else a raw stream's. A
+    structure scan always knows its clips' lengths; only a scan without them (MakeMKV's own segment maps) falls back
+    to the first clip, so one disc's titles are keyed the same way."""
     found = main_clip(title.segment_map, clip_seconds)
     if found is not None:
         return found
