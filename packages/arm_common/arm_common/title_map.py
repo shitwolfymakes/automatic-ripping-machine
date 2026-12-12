@@ -7,8 +7,10 @@ title of one playlist) and angle (TINFO 15, 1 when absent) match and the lengths
 lengths then agree when MakeMKV's length is that of the playlist's clips it kept (its `segment_map`),
 as long as every clip it left out is shorter than `MAKEMKV_MIN_TITLE_SECONDS`. MakeMKV lists a playlist
 whose main clip is all it keeps as that clip's raw stream (`00014.m2ts`, no playlist name) rather than
-as the playlist, so a ref left over after the source match is paired with the unused MakeMKV title for
-its main clip (its longest), when the angle and length agree. Anything MakeMKV lists that maps to no ref
+as the playlist, so a raw stream is paired with a playlist whose main clip (its longest) it is, when the
+angle and length agree. The best fit wins: an exact length over one that allows for dropped filler, a
+source match over a raw stream, and for a raw stream a single-clip playlist over one that plays more
+clips. Anything MakeMKV lists that maps to no ref
 (raw-stream `00294.m2ts` titles, a title whose length disagrees) is MakeMKV-only; a ref MakeMKV does
 not list at all is unexposed.
 """
@@ -35,11 +37,16 @@ class TitleMap:
     unexposed: list[str]  # refs with no MakeMKV title, in ref order
 
 
+def _source(title: ScanTitle) -> str:
+    """The lower-cased source without MakeMKV's `(1)` copy suffix; empty when the title has none."""
+    return _COPY_SUFFIX.sub("", (title.source_file or "").lower())
+
+
 def _key(title: ScanTitle) -> tuple[str, int] | None:
-    """(lower-cased source without a `(1)` copy suffix, angle with None as 1) or None when the title has no source."""
+    """(source as `_source` gives it, angle with None as 1) or None when the title has no source."""
     if not title.source_file:
         return None
-    return _COPY_SUFFIX.sub("", title.source_file.lower()), title.angle or 1
+    return _source(title), title.angle or 1
 
 
 def _ref(title: ScanTitle) -> str:
@@ -58,66 +65,57 @@ def _kept_seconds(ours: ScanTitle, makemkv: ScanTitle, clip_seconds: Mapping[int
     return sum(clip_seconds[number] for number in played if number in kept)
 
 
-def _lengths_agree(ours: ScanTitle, makemkv: ScanTitle, clip_seconds: Mapping[int, float]) -> bool:
-    """Whether MakeMKV's title is as long as ours, or as long as the part of ours it kept."""
+def _length_rank(ours: ScanTitle, makemkv: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
+    """0 when MakeMKV's title is as long as ours, 1 when it is as long as the part of ours it kept, else None."""
     if abs(ours.duration_seconds - makemkv.duration_seconds) <= DURATION_TOLERANCE_SECONDS:
-        return True
+        return 0
     kept = _kept_seconds(ours, makemkv, clip_seconds)
-    return kept is not None and abs(kept - makemkv.duration_seconds) <= DURATION_TOLERANCE_SECONDS
+    return 1 if kept is not None and abs(kept - makemkv.duration_seconds) <= DURATION_TOLERANCE_SECONDS else None
 
 
-def _matching_ref(
-    title: ScanTitle, wanted: dict[tuple[str, int], ScanTitle], clip_seconds: Mapping[int, float]
-) -> str | None:
-    """The ref of our title that MakeMKV's `title` is, or None."""
-    key = _key(title)
-    match = wanted.get(key) if key is not None else None
-    if match is None or not _lengths_agree(match, title, clip_seconds):
+def _raw_stream_rank(ours: ScanTitle, makemkv: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
+    """2 when MakeMKV's title is the raw stream of our single-clip playlist's clip, 3 when it is the raw stream of our
+    playlist's main clip, lengths agreeing either way; else None."""
+    clip = main_clip(ours.segment_map, clip_seconds)
+    if clip is None or m2ts_clip_number(_source(makemkv)) != clip:
         return None
-    return _ref(match)
-
-
-def _main_clip_match(
-    ref_title: ScanTitle, candidates: Sequence[ScanTitle], clip_seconds: Mapping[int, float]
-) -> ScanTitle | None:
-    """The first of MakeMKV's `candidates` that is the raw stream of `ref_title`'s main clip, same angle and length."""
-    clip = main_clip(ref_title.segment_map, clip_seconds)
-    if clip is None:
+    if _length_rank(ours, makemkv, clip_seconds) is None:
         return None
-    for found in candidates:
-        if (
-            m2ts_clip_number(found.source_file) == clip
-            and (found.angle or 1) == (ref_title.angle or 1)
-            and _lengths_agree(ref_title, found, clip_seconds)
-        ):
-            return found
-    return None
+    return 2 if len(set(ours.segment_map or ())) == 1 else 3
+
+
+def _rank(ours: ScanTitle, makemkv: ScanTitle, clip_seconds: Mapping[int, float]) -> int | None:
+    """How well MakeMKV's title fits our title, lower is better: 0 same source and length, 1 same source once the
+    filler clips MakeMKV left out are allowed for, 2-3 a raw stream (`_raw_stream_rank`); None when it does not fit.
+    The angles must agree."""
+    if (makemkv.angle or 1) != (ours.angle or 1) or not makemkv.source_file:
+        return None
+    if _key(makemkv) == _key(ours):
+        return _length_rank(ours, makemkv, clip_seconds)
+    return _raw_stream_rank(ours, makemkv, clip_seconds)
 
 
 def map_titles(ours: Sequence[ScanTitle], makemkv: Sequence[ScanTitle], clip_seconds: Mapping[int, float]) -> TitleMap:
-    """Match `ours` (from `titles_from_structure`) to MakeMKV's titles by source, angle and length, then pair
-    a leftover playlist with MakeMKV's raw-stream title for its main clip. `clip_seconds` is each clip's length
-    (`BdClip.seconds` by clip number).
+    """Match `ours` (from `titles_from_structure`) to MakeMKV's titles, best fit first (`_rank`), each title of
+    either side used once. `clip_seconds` is each clip's length (`BdClip.seconds` by clip number).
 
-    The first MakeMKV title for a ref wins; a later one for the same ref is MakeMKV-only. Source matches are
-    settled first, and each MakeMKV title is used once.
+    Fits of one rank go in our order, then MakeMKV's: the first MakeMKV title for a ref wins, and a later one for
+    the same ref is MakeMKV-only.
     """
-    wanted = {key: title for title in ours if (key := _key(title)) is not None}
+    wanted = list({key: title for title in ours if (key := _key(title)) is not None}.values())
+    fits = sorted(
+        (rank, i, j)
+        for i, ref_title in enumerate(wanted)
+        for j, title in enumerate(makemkv)
+        if (rank := _rank(ref_title, title, clip_seconds)) is not None
+    )
     numbers: dict[str, int] = {}
-    leftover: list[ScanTitle] = []
-    for title in makemkv:
-        ref = _matching_ref(title, wanted, clip_seconds)
-        if ref is None or ref in numbers:
-            leftover.append(title)
-        else:
-            numbers[ref] = title.index
-    for ref_title in wanted.values():
-        if _ref(ref_title) in numbers:
-            continue
-        found = _main_clip_match(ref_title, leftover, clip_seconds)
-        if found is not None:
-            numbers[_ref(ref_title)] = found.index
-            leftover.remove(found)
-    makemkv_only = [title.index for title in leftover]
-    unexposed = [_ref(title) for title in wanted.values() if _ref(title) not in numbers]
+    used: set[int] = set()
+    for _, i, j in fits:
+        ref = _ref(wanted[i])
+        if ref not in numbers and j not in used:
+            numbers[ref] = makemkv[j].index
+            used.add(j)
+    makemkv_only = [title.index for j, title in enumerate(makemkv) if j not in used]
+    unexposed = [_ref(title) for title in wanted if _ref(title) not in numbers]
     return TitleMap(numbers, makemkv_only, unexposed)

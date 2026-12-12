@@ -200,3 +200,22 @@ def test_a_raw_stream_of_a_clip_that_is_not_the_main_one_is_not_paired() -> None
 def test_a_looped_clip_is_its_playlists_main_clip() -> None:
     ours = [_clip_title(0, "00003.mpls", 544, [3] * 11)]
     assert map_titles(ours, [_clip_title(2, "00003.m2ts", 544, [3])], {}).numbers == {"00003.mpls": 2}
+
+
+def test_the_plain_title_wins_over_a_copy_listed_before_it() -> None:
+    ours = [_clip_title(0, "00004.mpls", 3091, [10, 4, 0])]
+    makemkv = [_clip_title(0, "00004.mpls(1)", 3078, [4]), _clip_title(1, "00004.mpls", 3091, [10, 4, 0])]
+    seconds = {10: 11.0, 4: 3078.6, 0: 1.0}
+    assert map_titles(ours, makemkv, seconds) == TitleMap(numbers={"00004.mpls": 1}, makemkv_only=[0], unexposed=[])
+
+
+def test_a_raw_stream_goes_to_its_single_clip_playlist_before_one_that_drops_a_clip() -> None:
+    ours = [_clip_title(0, "00010.mpls", 2700, [5, 6]), _clip_title(1, "00011.mpls", 2600, [5])]
+    result = map_titles(ours, [_clip_title(0, "00005.m2ts", 2600, [5])], {5: 2600.0, 6: 100.0})
+    assert result == TitleMap(numbers={"00011.mpls": 0}, makemkv_only=[], unexposed=["00010.mpls"])
+
+
+def test_a_copy_suffixed_raw_stream_still_pairs() -> None:
+    ours = [_clip_title(0, "00008.mpls", 544, [14, 0])]
+    result = map_titles(ours, [_clip_title(3, "00014.m2ts(1)", 542, [14])], {14: 542.75, 0: 1.0})
+    assert result.numbers == {"00008.mpls": 3}
