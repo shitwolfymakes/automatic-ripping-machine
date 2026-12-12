@@ -1,8 +1,8 @@
 """Collect the work candidates a disc's queries find, merged across providers.
 
 Each query is searched for each kind on each provider that serves it, through `ProviderCalls` (whose budget caps the
-calls of one identify). Results merge into one candidate per work: on a shared id (IMDb's or any provider's own),
-else on the same folded title words, kind and a year within one. A group holds one record per provider; when a
+calls of one identify). Results merge into one candidate per work: on shared ids (IMDb's or any provider's own, all
+that both state agreeing), else on the same folded title words, kind and a year within one. A group holds one record per provider; when a
 second record of a provider shares an id with the group, the group keeps the record whose own id the other members
 name. Then, in order: one year-filtered search (on the first provider whose
 search takes a year for that kind) by a trusted disc year that no result carries; detail calls that fill the
@@ -167,11 +167,11 @@ def _same_id(a: ExternalIds, b: ExternalIds, key: str, tags: dict[str, str]) -> 
 
 
 def _id_match(a: ExternalIds, b: ExternalIds) -> bool | None:
-    """True when `a` and `b` state one id alike, False when every id both state differs, None when they state no id
-    under a common key."""
+    """True when every id `a` and `b` both state is alike, False when any differs (a bad cross-reference, or a TV
+    movie listed with its series' id), None when they state no id under a common key."""
     tags = dict(kind_scoped_keys())
     verdicts = [_same_id(a, b, key, tags) for key in _id_keys() if a.get(key) and b.get(key)]
-    return any(verdicts) if verdicts else None
+    return all(verdicts) if verdicts else None
 
 
 def _belongs(result: ProviderRecord, group: _Group) -> bool:
