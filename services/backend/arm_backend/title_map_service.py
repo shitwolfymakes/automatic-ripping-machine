@@ -55,7 +55,7 @@ def title_map_of(scan: ScanResult) -> TitleMap | None:
     scan that is not a structure scan)."""
     if not is_structure_scan(scan) or not scan.titles:
         return None
-    return map_titles(scan_candidates(scan), scan.titles)
+    return map_titles(scan_candidates(scan), scan.titles, {clip.number: clip.seconds for clip in scan.clips})
 
 
 def rippable_refs(scan: ScanResult) -> frozenset[str] | None:
