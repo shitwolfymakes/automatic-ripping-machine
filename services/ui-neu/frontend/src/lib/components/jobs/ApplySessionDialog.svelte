@@ -4,7 +4,7 @@
 	import { fetchSessions } from '$lib/api/sessions';
 	import { fetchRipPresets } from '$lib/api/rip-presets';
 	import { fetchTranscodePresets } from '$lib/api/transcode-presets';
-	import { applySession } from '$lib/api/jobs';
+	import { applySession, clearFilenameOverrides } from '$lib/api/jobs';
 	import { transcodeRuntimeEnabled } from '$lib/stores/config';
 	import { NamingPreview } from '$lib/stores/naming-preview.svelte';
 	import ApplySessionCollisions from './apply-session/ApplySessionCollisions.svelte';
@@ -17,17 +17,24 @@
 		JobView,
 		RipPresetView,
 		SessionView,
+		TrackView,
 		TranscodePresetView
 	} from '$lib/types/api.gen';
 
 	let {
 		job,
+		tracks = [],
 		onclose,
-		onapplied
+		onapplied,
+		onopenepisodes
 	}: {
 		job: JobView;
+		/** The job's tracks, to name the ones whose outputs collide. */
+		tracks?: Pick<TrackView, 'id' | 'index'>[];
 		onclose: () => void;
 		onapplied: (resp: ApplySessionResponse) => void;
+		/** Opens the job's episode screen; leave it out where the host has none. */
+		onopenepisodes?: () => void;
 	} = $props();
 
 	let sessions = $state<SessionView[]>([]);
@@ -115,6 +122,26 @@
 	function closeCollisions(): void {
 		if (parked) onapplied(parked);
 		else onclose();
+	}
+
+	// Open episode screen: leave the dialog as Cancel (or, parked, Apply) does, then open it.
+	function openEpisodes(): void {
+		closeCollisions();
+		onopenepisodes?.();
+	}
+
+	// Clear overrides and apply: revert the tracks' filename overrides, then apply the session again.
+	async function clearOverridesAndApply(trackIds: string[]): Promise<void> {
+		submitting = true;
+		error = null;
+		try {
+			await clearFilenameOverrides(job.id, trackIds);
+		} catch (e) {
+			error = errorMessage(e, 'Clearing the overrides failed');
+			submitting = false;
+			return;
+		}
+		await applyOnce(false);
 	}
 
 	async function applyOnce(overwrite: boolean): Promise<void> {
@@ -211,10 +238,13 @@
 			<ApplySessionCollisions
 				{collisions}
 				jobId={job.id}
+				{tracks}
 				{submitting}
 				parked={parked !== null}
 				onclose={closeCollisions}
 				onoverwrite={() => applyOnce(true)}
+				onclearoverrides={clearOverridesAndApply}
+				onopenepisodes={onopenepisodes ? openEpisodes : undefined}
 			/>
 		{/if}
 	</div>
