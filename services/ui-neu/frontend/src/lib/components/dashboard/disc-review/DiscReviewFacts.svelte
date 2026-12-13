@@ -2,13 +2,14 @@
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
-	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { failedAttemptLines, missReason } from '$lib/jobs/review';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
 	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
 	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
+	import RipWarning from '$lib/components/jobs/facts/RipWarning.svelte';
 	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
 	import { discFactsLine, type SourceRow } from '$lib/jobs/review-card';
 
@@ -67,8 +68,6 @@
 	let failedLines = $derived(failedAttemptLines(job));
 	let discLine = $derived(discFactsLine(job, jobMeta.titleCount));
 	let plan = $derived(isReviewGate ? ripPlanSummary(tracks, job) : null);
-	// A whole-disc read still writes the unticked titles: said here so it shows whichever section is open.
-	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
 </script>
 
@@ -152,6 +151,4 @@
 		</div>
 	{/if}
 </FactRows>
-{#if planWarning}
-	<p class="alert alert-warning" data-testid="rip-warning">{planWarning}</p>
-{/if}
+<RipWarning {plan} />

@@ -4,13 +4,14 @@
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import type { SearchPart } from '$lib/stores/job-panels.svelte';
 	import { episodeStatus } from '$lib/episodes/status';
-	import { ripPlanSummary, ripPlanWarning } from '$lib/jobs/rip-plan';
+	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import { isVideoDiscType } from '$lib/jobs/type';
 	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
 	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
 	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
+	import RipWarning from '$lib/components/jobs/facts/RipWarning.svelte';
 	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
 
 	interface Props {
@@ -52,8 +53,6 @@
 	let episodeRow = $derived(isTv ? episodeStatus(job, tracks, matching) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
 	let plan = $derived(gate.ripStarted ? null : ripPlanSummary(tracks, job));
-	// A whole-disc read still writes the unticked titles.
-	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
 	// None set while the job can still take a session: before the rip, or ripped and waiting for one.
 	// Otherwise an unknown name means one was applied after the rip or routed by default: no row.
 	let waitingForSession = $derived(!gate.ripStarted || gate.isPostRip || gate.rippedNeedsIdentity);
@@ -93,6 +92,4 @@
 		<RipPlanFact {tracks} />
 	{/if}
 </FactRows>
-{#if planWarning}
-	<p class="alert alert-warning" data-testid="rip-warning">{planWarning}</p>
-{/if}
+<RipWarning {plan} />
