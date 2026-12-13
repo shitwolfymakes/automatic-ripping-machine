@@ -53,7 +53,8 @@
 	let detail = $derived(jobDetail.detail);
 	const panels = new JobPanels();
 	// Start rip, the title-read retry and the countdown's pause; each reloads the job once it lands.
-	const actions = new DiscReviewJobActions({ dismiss: () => jobDetail.load(), refresh: () => jobDetail.load() });
+	// The page stays put after a start, so there is nothing to dismiss: the refresh is the reload.
+	const actions = new DiscReviewJobActions({ dismiss: () => {}, refresh: () => jobDetail.load() });
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 
 	// "Matching episodes..." while the Backend re-matches after a type flip or a

@@ -124,6 +124,16 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 		expect(screen.queryByTestId('makemkv-failure')).toBeNull();
 	});
 
+	it('refreshes the dashboard once after a retry', async () => {
+		const onrefresh = vi.fn();
+		renderComponent(DiscReviewWidget, { props: { job: load(timedOut), paused: false, onrefresh } });
+		const retry = await screen.findByRole('button', { name: 'Retry title read' });
+		load({ state: 'pending' });
+		await fireEvent.click(retry);
+		await screen.findByRole('button', { name: 'Retry pending...' });
+		expect(onrefresh).toHaveBeenCalledTimes(1);
+	});
+
 	it('shows a read already running as pending when the backend refuses the retry', async () => {
 		vi.mocked(retryTitlesRead).mockRejectedValueOnce(new ApiError(409, 'already pending', {}));
 		show(load(timedOut));

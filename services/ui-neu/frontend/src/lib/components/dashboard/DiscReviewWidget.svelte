@@ -196,8 +196,9 @@
 		handleTitleApply();
 	}
 
-	// Reloads the card after a retry and answers where the title read now stands.
+	// Reloads the dashboard and the card after a retry and answers where the title read now stands.
 	async function reloadTitlesRead() {
+		onrefresh?.();
 		await reviewData.loadDetail();
 		return reviewData.detail?.titles_read?.state;
 	}

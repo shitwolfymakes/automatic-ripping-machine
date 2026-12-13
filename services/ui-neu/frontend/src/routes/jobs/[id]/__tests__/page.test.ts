@@ -61,7 +61,8 @@ vi.mock('$lib/api/jobs', () => ({
 	fetchMusicDetail: vi.fn(() => Promise.resolve({})),
 	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
 	startWaitingJob: vi.fn(() => Promise.resolve()),
-	pauseWaitingJob: vi.fn(() => Promise.resolve())
+	pauseWaitingJob: vi.fn(() => Promise.resolve()),
+	retryTitlesRead: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
 }));
 
 // The Match Episodes panel reads the job's identity on mount.
@@ -128,7 +129,8 @@ import {
 	applySession,
 	resolveJob,
 	startWaitingJob,
-	pauseWaitingJob
+	pauseWaitingJob,
+	retryTitlesRead
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 import { fetchIdentity } from '$lib/api/identity';
@@ -1356,5 +1358,32 @@ describe('Job detail page: review', () => {
 		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
 		expect(resolveJob).toHaveBeenCalledWith('job_42', expect.objectContaining({ title: 'Test Movie' }));
 		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(1));
+	});
+
+	// Settles every pending microtask and macrotask the action chained.
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+
+	it('Start rip reloads the job once', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		const start = await screen.findByRole('button', { name: 'Start rip' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(start);
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
+		await settle();
+		expect(mockFetchJob.mock.calls.length - before).toBe(1);
+	});
+
+	it('Retry title read reloads the job once', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({}, { titles_read: { state: 'failed' } }));
+		renderComponent(Page);
+		const retry = await screen.findByRole('button', { name: 'Retry title read' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(retry);
+		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_42'));
+		await settle();
+		expect(mockFetchJob.mock.calls.length - before).toBe(1);
 	});
 });

@@ -444,7 +444,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expectIdle(a);
 	});
 
-	it('asks for the read, marks it pending, reloads the card and refreshes, busy while it runs', async () => {
+	it('asks for the read, marks it pending and reloads once, busy while it runs', async () => {
 		const d = deferred();
 		retryTitlesReadMock.mockReturnValue(d.promise);
 		const a = make();
@@ -457,7 +457,7 @@ describe('DiscReviewJobActions.retryTitles', () => {
 		expect(retryTitlesReadMock).toHaveBeenCalledWith('j1');
 		expect(a.titlesRetryPending).toBe(true);
 		expect(reload).toHaveBeenCalledTimes(1);
-		expect(calls).toEqual(['refresh']);
+		expect(calls).toEqual([]);
 		expect(dismiss).not.toHaveBeenCalled();
 		expect(a.retryingTitles).toBe(false);
 	});
