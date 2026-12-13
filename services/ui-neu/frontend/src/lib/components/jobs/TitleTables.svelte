@@ -60,4 +60,10 @@
 	.title-tables :global(.review-tracks-table-muted) {
 		color: var(--color-text-muted);
 	}
+	/* :global: the empty state of ReviewTracksTable and JobTracksTable */
+	.title-tables :global(.review-tracks-table-empty) {
+		font-size: 0.875rem;
+		line-height: 1.25rem;
+		color: var(--color-text-faint);
+	}
 </style>

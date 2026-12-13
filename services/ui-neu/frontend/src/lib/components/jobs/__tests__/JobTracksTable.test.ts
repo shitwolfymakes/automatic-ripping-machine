@@ -501,7 +501,7 @@ describe('JobTracksTable grouped like the review card', () => {
 		for (const disc_type of ['cd', 'data'] as const) {
 			renderTable([], { job: { disc_type, ...REVIEW } });
 			expect(document.querySelector('table')).toBeNull();
-			expect(screen.getByText('No tracks yet')).toBeInTheDocument();
+			expect(screen.getByText('No tracks yet.')).toBeInTheDocument();
 			expect(screen.queryByText('No titles yet')).toBeNull();
 			cleanup();
 		}
@@ -575,9 +575,12 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(screen.getByTestId('titles-pending')).toBeInTheDocument();
 	});
 
-	it("notes it once over a series' titles", () => {
+	it("notes it once over a series' titles, inside the series table under its save error", () => {
 		renderTable(series(), { job: { media_type: 'tv', ...REVIEW }, titlesPending: true });
-		expect(screen.getAllByTestId('titles-pending')).toHaveLength(1);
+		const notes = screen.getAllByTestId('titles-pending');
+		expect(notes).toHaveLength(1);
+		// The series draws the note itself, where its save error goes first: straight above its heading.
+		expect(notes[0].nextElementSibling).toBe(screen.getByRole('heading', { name: 'Tracks (3)' }));
 	});
 
 	it('the summary counts ripped and waiting titles after the start', () => {

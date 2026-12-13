@@ -294,7 +294,7 @@
 		/>
 	{:else}
 		<!-- Only a CD or data disc gets here: a video disc with no tracks lists its scanned titles. -->
-		<p class="review-tracks-table-muted">No tracks yet</p>
+		<p class="review-tracks-table-empty">No tracks yet.</p>
 	{/if}
 </TitleTables>
 

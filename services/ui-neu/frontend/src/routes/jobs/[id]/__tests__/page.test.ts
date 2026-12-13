@@ -374,7 +374,7 @@ describe('Job detail page (v3)', () => {
 		});
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Disc' }));
-		expect(screen.getByText('No tracks yet')).toBeInTheDocument();
+		expect(screen.getByText('No tracks yet.')).toBeInTheDocument();
 	});
 
 	it('opens the title search, not the music search, from the Search tab on a video job', async () => {

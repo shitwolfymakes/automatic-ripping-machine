@@ -182,9 +182,4 @@
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
 	}
-	.review-tracks-table-empty {
-		font-size: 0.875rem;
-		line-height: 1.25rem;
-		color: var(--color-text-faint);
-	}
 </style>

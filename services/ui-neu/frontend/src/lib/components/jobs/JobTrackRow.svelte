@@ -104,9 +104,12 @@
 	let episodeEditable = $derived(
 		$isAdmin && !live && !nonEpisode({ role: track.role ?? null, episodeNumber: track.episode_number ?? null })
 	);
-	// Why the last episode save failed, kept with the job it failed on: a reload of the job or a new edit drops it.
-	let episodeFailure = $state.raw<{ job: JobView; message: string } | null>(null);
-	let episodeError = $derived(episodeFailure?.job === job ? episodeFailure.message : null);
+	// Why the last episode save failed, kept with the episode the track had then: a new edit, or the
+	// track's saved episode changing, drops it; a reload that leaves the episode as it was keeps it.
+	let episodeFailure = $state.raw<{ episode: number | null; message: string } | null>(null);
+	let episodeError = $derived(
+		episodeFailure && episodeFailure.episode === (track.episode_number ?? null) ? episodeFailure.message : null
+	);
 
 	async function saveEpisode(episode: number | null) {
 		episodeFailure = null;
@@ -114,7 +117,10 @@
 			await updateTrack(job.id, track.id, { episode_number: episode });
 			ontrackedited();
 		} catch (e) {
-			episodeFailure = { job, message: errorMessage(e, 'Could not save the episode') };
+			episodeFailure = {
+				episode: track.episode_number ?? null,
+				message: errorMessage(e, 'Could not save the episode')
+			};
 		}
 	}
 

@@ -427,12 +427,16 @@ describe('JobTrackRow', () => {
 			expect(within(cell('Episode')).queryByRole('alert')).toBeNull();
 		});
 
-		it('drops the episode save error when the job reloads', async () => {
+		it('keeps the episode save error through a reload until the episode itself changes', async () => {
 			vi.mocked(updateTrack).mockRejectedValue(new Error('denied'));
 			const view = renderRow(pilot(), { tracksAreSeries: true, phase: 'review', job: { status: 'awaiting_review' } });
 			await fireEvent.change(within(cell('Episode')).getByRole('textbox'), { target: { value: '' } });
 			expect(await within(cell('Episode')).findByRole('alert')).toHaveTextContent('denied');
-			await view.rerender({ job: createJob({ status: 'awaiting_review' }) });
+			// A poll swaps in a new job and track object with the same episode: the error stays.
+			await view.rerender({ job: createJob({ status: 'awaiting_review' }), track: { ...pilot() } });
+			expect(within(cell('Episode')).getByRole('alert')).toHaveTextContent('denied');
+			// The track's saved episode changes: the error is stale and goes.
+			await view.rerender({ job: createJob({ status: 'awaiting_review' }), track: { ...pilot(), episode_number: 5 } });
 			expect(within(cell('Episode')).queryByRole('alert')).toBeNull();
 		});
 
