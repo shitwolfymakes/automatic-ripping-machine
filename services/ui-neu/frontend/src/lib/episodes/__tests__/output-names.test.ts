@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { folderSegments, outputNames } from '../output-names';
+import { folderSegments, namesOf, outputNames } from '../output-names';
 import type { JobNamingPreviewResponse } from '$lib/types/api.gen';
 
 const item = (track_id: string, output_path: string) => ({
@@ -66,5 +66,30 @@ describe('folderSegments', () => {
 		expect(folderSegments('TV/BSG (2004)/Season 04/')).toEqual(['TV/', 'BSG (2004)/', 'Season 04/']);
 		expect(folderSegments('/media/TV/')).toEqual(['/', 'media/', 'TV/']);
 		expect(folderSegments('')).toEqual([]);
+	});
+});
+
+describe('namesOf', () => {
+	it('splits paths by track id like the naming preview, with no session', () => {
+		const out = namesOf({
+			a: 'TV/Show/Season 01/Show - s01e01.mkv',
+			b: 'TV/Show/Season 01/Extras/Gag reel.mkv'
+		});
+		expect(out.session).toBeNull();
+		expect(out.folder).toBe('TV/Show/Season 01/');
+		expect(out.names.get('a')).toEqual({
+			prefix: '',
+			stem: 'Show - s01e01',
+			path: 'TV/Show/Season 01/Show - s01e01.mkv'
+		});
+		expect(out.names.get('b')).toEqual({
+			prefix: 'Extras/',
+			stem: 'Gag reel',
+			path: 'TV/Show/Season 01/Extras/Gag reel.mkv'
+		});
+	});
+
+	it('gives no names for no paths', () => {
+		expect(namesOf({})).toEqual({ session: null, folder: '', names: new Map() });
 	});
 });
