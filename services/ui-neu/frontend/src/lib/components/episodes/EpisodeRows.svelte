@@ -1,33 +1,38 @@
 <script lang="ts">
 	// The Match Episodes rows: a table on desktop, stacked cards below 640px.
-	// Presentational only - the panel owns the data and the actions.
-	import { type EpisodeRow } from '../../episodes/episode-model';
-	import { sourceLabel } from '$lib/episodes/sources';
+	// Presentational only - the panel owns the data and the saves. A value
+	// carries a mark only where it is not the header source's own.
+	import { placementMark, type EpisodeRow } from '../../episodes/episode-model';
+	import type { OutputNames } from '../../episodes/output-names';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
+	import InlineField from '../shared/InlineField.svelte';
 	import SeasonSelect from './SeasonSelect.svelte';
 
-	interface FileName {
-		name: string;
-		path: string;
-	}
 	interface Props {
 		/** The job the rows belong to: its rip mode and state say what a tick does. */
 		job: Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
 		rows: EpisodeRow[];
-		fileNames: Map<string, FileName>;
+		/** The session's output names; null when no session is routed. */
+		output?: OutputNames | null;
 		matching?: boolean;
 		phone?: boolean;
 		/** Label of the source being previewed; null when no preview is shown. */
 		proposedLabel?: string | null;
-		/** A row's set-by-hand choices; absent hides the pickers and Revert (guest, matching, preview). */
+		/** The header's source id and label: values from it carry no mark. */
+		headerSource?: string | null;
+		headerLabel?: string | null;
+		/** A row's set-by-hand choices; absent leaves every cell read-only (guest, matching, preview). */
 		optionsFor?: ((row: EpisodeRow) => { value: string; label: string }[] | null) | null;
 		/** The source's regular seasons for the per-row season select; null when they could not load. */
 		seasons?: number[] | null;
 		/** The job's season, shown for a row with none of its own; null when unknown. */
 		panelSeason?: number | null;
+		/** The message of a row's last failed save, by track id. */
+		rowErrors?: Record<string, string>;
 		onseason?: (trackId: string, season: number) => void;
 		onpick?: (trackId: string, value: string) => void;
+		onrename?: (trackId: string, name: string) => void | Promise<void>;
 		onrevert?: (trackId: string) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
@@ -35,24 +40,46 @@
 	let {
 		job,
 		rows,
-		fileNames,
+		output = null,
 		matching = false,
 		phone = false,
 		proposedLabel = null,
+		headerSource = null,
+		headerLabel = null,
 		optionsFor = null,
 		seasons = null,
 		panelSeason = null,
+		rowErrors = {},
 		onseason,
 		onpick,
+		onrename,
 		onrevert,
 		onexclude
 	}: Props = $props();
 
-	// The picker is a value select: it shows the row's placement and keeps
-	// what was picked (the save reloads the rows, which confirms it).
+	// The row whose placement is open for editing; one at a time.
+	let editing = $state<string | null>(null);
+	let pickSelect = $state<HTMLSelectElement | undefined>(undefined);
+	$effect(() => {
+		if (editing) pickSelect?.focus();
+	});
+
+	// Picking saves at once and closes the editor; the save reloads the rows,
+	// which confirms it (or the row shows the failure and its old value).
 	function pick(trackId: string, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
+		editing = null;
 		if (value) onpick?.(trackId, value);
+	}
+	// Leaving the editor (Escape, or focus moving out of it) closes it unsaved.
+	function closeOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
+		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) editing = null;
+	}
+	function closeOnEscape(e: KeyboardEvent) {
+		if (e.key === 'Escape') {
+			e.preventDefault();
+			editing = null;
+		}
 	}
 	// A placement the current list does not offer (another season's episode)
 	// still shows as the selected option instead of falling back to "Not placed".
@@ -62,99 +89,129 @@
 	}
 
 	const seasonOf = (row: EpisodeRow) => row.season ?? panelSeason ?? null;
-
-	const ORIGIN_CHIP = { auto: 'chip-info', guess: 'chip-warning', you: '', none: '' } as const;
-
-	function originLabel(row: EpisodeRow): string {
-		const label = row.origin.source ? sourceLabel(row.origin.source) : '';
-		if (row.origin.kind === 'auto') return `Auto, ${label}`;
-		if (row.origin.kind === 'guess') return `Guess, ${label}`;
-		if (row.origin.kind === 'you') return 'Set by you';
-		return '-';
-	}
-	const conf = (c: number | null) => (c == null ? '-' : c.toFixed(2));
+	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
+	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
+	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
 
-{#snippet placement(row: EpisodeRow)}
-	{#if matching}
-		<span class="episode-rows-muted">Waiting for matcher</span>
-	{:else if phone && proposedLabel && row.changed && row.proposed}
-		<s class="episode-rows-old"
-			><span class="episode-rows-code">{row.code}</span>
-			{#if row.name}<span class="episode-rows-name">{row.name}</span>{/if}</s
-		>
-		<span class="episode-rows-proposed">{@render proposal(row.proposed)}</span>
-	{:else}
-		<span class="episode-rows-code">{row.code}</span>
-		{#if row.name}<span class="episode-rows-name">{row.name}</span>{/if}
-	{/if}
-	{#if fileNames.get(row.trackId)}
-		{@const file = fileNames.get(row.trackId)}
-		<span class="episode-rows-file" title={file?.path}>{file?.name}</span>
-	{/if}
+<svelte:window onkeydown={editing ? closeOnEscape : undefined} />
+
+{#snippet value(row: EpisodeRow)}
+	<span class="episode-rows-code">{row.code}</span>
+	{#if row.name}<span class="episode-rows-name">{row.name}</span>{/if}
 {/snippet}
 
-{#snippet proposal(p: { code: string; name: string })}
+{#snippet proposal(p: { code: string; name: string; confidence: number | null })}
 	<span class="episode-rows-code">{p.code}</span>
 	{#if p.name}<span class="episode-rows-name">{p.name}</span>{/if}
 	<span class="chip chip-sm chip-warning">CHANGED</span>
+	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(p.confidence)}</span>{/if}
 {/snippet}
 
-{#snippet byHand(row: EpisodeRow)}
-	{#if optionsFor}
-		{@const options = optionsFor(row)}
-		{@const extra = current(row, options)}
-		<div class="episode-rows-hand">
-			<SeasonSelect
-				class="episode-rows-season"
-				ariaLabel="Season for {row.ref}"
-				value={seasonOf(row)}
-				{seasons}
-				onchange={(v) => typeof v === 'number' && onseason?.(row.trackId, v)}
+{#snippet editor(row: EpisodeRow)}
+	{@const options = optionsFor?.(row) ?? null}
+	{@const extra = current(row, options)}
+	<div class="episode-rows-hand" onfocusout={closeOnLeave}>
+		<SeasonSelect
+			class="episode-rows-season"
+			ariaLabel="Season for {row.ref}"
+			value={seasonOf(row)}
+			{seasons}
+			onchange={(v) => typeof v === 'number' && onseason?.(row.trackId, v)}
+		/>
+		<select
+			bind:this={pickSelect}
+			class="field-control episode-rows-select"
+			aria-label="Set placement for {row.ref}"
+			value={row.pickValue}
+			onchange={(e) => pick(row.trackId, e)}
+		>
+			<option value="">Not placed</option>
+			{#if extra}<option value={extra.value}>{extra.label}</option>{/if}
+			{#each options ?? [] as o (o.value)}
+				<option value={o.value}>{o.label}</option>
+			{/each}
+		</select>
+	</div>
+{/snippet}
+
+{#snippet placement(row: EpisodeRow)}
+	{@const mark = matching ? null : placementMark(row, headerSource)}
+	{#if matching}
+		<span class="episode-rows-muted">Waiting for matcher</span>
+	{:else if optionsFor && editing === row.trackId}
+		{@render editor(row)}
+	{:else if phone && proposedLabel && row.changed && row.proposed}
+		<div class="episode-rows-placement">
+			<s class="episode-rows-old">{@render value(row)}</s>
+			{@render proposal(row.proposed)}
+		</div>
+	{:else if optionsFor}
+		<button
+			type="button"
+			class="inline-field-value episode-rows-placement"
+			aria-label="Edit placement for {row.ref}"
+			onclick={() => (editing = row.trackId)}>{@render value(row)}</button
+		>
+	{:else}
+		<div class="episode-rows-placement">{@render value(row)}</div>
+	{/if}
+	{#if mark || row.duplicateOf}
+		<div class="episode-rows-marks">
+			{#if mark}<span class="chip chip-sm {MARK_CHIP[mark.tone]}" title={mark.title}>{mark.text}</span>{/if}
+			{#if row.duplicateOf}<span class="episode-rows-warn">same episode as {row.duplicateOf}</span>{/if}
+		</div>
+	{/if}
+{/snippet}
+
+{#snippet outputName(row: EpisodeRow)}
+	{@const name = output?.names.get(row.trackId)}
+	{#if row.excluded}
+		<span class="episode-rows-muted">Excluded, not transcoded</span>
+	{:else}
+		<div class="episode-rows-output" title={name?.path}>
+			{#if name?.prefix}<span class="episode-rows-muted">{name.prefix}</span>{/if}
+			<InlineField
+				label="Output name for {row.ref}"
+				value={name?.stem ?? row.customName}
+				canEdit={!!optionsFor && !!onrename}
+				class="episode-rows-name-value"
+				onsave={(text) => onrename?.(row.trackId, text)}
 			/>
-			<select
-				class="field-control episode-rows-select"
-				aria-label="Set placement for {row.ref}"
-				value={row.pickValue}
-				onchange={(e) => pick(row.trackId, e)}
-			>
-				<option value="">Not placed</option>
-				{#if extra}<option value={extra.value}>{extra.label}</option>{/if}
-				{#each options ?? [] as o (o.value)}
-					<option value={o.value}>{o.label}</option>
-				{/each}
-			</select>
-			{#if row.handSet}
-				<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row.trackId)}
-					>Revert</button
-				>
-			{/if}
+			{#if row.nameSet}<span class="chip chip-sm {MARK_CHIP.you}">you</span>{/if}
 		</div>
 	{/if}
 {/snippet}
 
 {#snippet include(row: EpisodeRow)}
-	{#if onexclude}
-		<input
-			type="checkbox"
-			aria-label="Include {row.ref}"
-			checked={!row.excluded}
-			onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
-			title={tickTitle(tickMeaning(row, job))}
-			disabled={row.status === 'skipped'}
-		/>
-	{:else}
-		<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>
-	{/if}
+	<span class="episode-rows-include">
+		{#if onexclude}
+			<input
+				type="checkbox"
+				aria-label="Include {row.ref}"
+				checked={!row.excluded}
+				onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
+				title={tickTitle(tickMeaning(row, job))}
+				disabled={row.status === 'skipped'}
+			/>
+		{:else}
+			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>
+		{/if}
+		{#if row.skip && !matching}
+			<span class="chip chip-sm chip-warning" title="{headerLabel ?? 'The source'} suggests skipping this track"
+				>skip?</span
+			>
+		{/if}
+	</span>
 {/snippet}
 
-{#snippet origin(row: EpisodeRow)}
-	{#if matching || row.origin.kind === 'none'}
-		<span class="episode-rows-muted">-</span>
-	{:else}
-		<span
-			class="chip chip-sm {ORIGIN_CHIP[row.origin.kind]}"
-			data-origin={row.origin.kind === 'you' ? 'you' : undefined}>{originLabel(row)}</span
+{#snippet actions(row: EpisodeRow)}
+	{#if rowErrors[row.trackId]}
+		<span class="field-error" role="alert">Not saved: {rowErrors[row.trackId]}</span>
+	{/if}
+	{#if canRevert(row)}
+		<button type="button" class="btn btn-ghost btn-sm episode-rows-revert" onclick={() => onrevert?.(row.trackId)}
+			>Revert</button
 		>
 	{/if}
 {/snippet}
@@ -164,16 +221,13 @@
 		{#each rows as row (row.trackId)}
 			<li class="episode-rows-card">
 				<div class="episode-rows-card-head">
+					{@render include(row)}
 					<span class="episode-rows-ref">{row.ref}</span>
 					<span class="episode-rows-muted tabular-nums">{row.length}</span>
-					<span class="episode-rows-card-include">{@render include(row)}</span>
-					<span class="episode-rows-card-origin">{@render origin(row)}</span>
+					<span class="episode-rows-card-actions">{@render actions(row)}</span>
 				</div>
-				<div class="episode-rows-placement">{@render placement(row)}</div>
-				{#if !matching && row.confidence != null}
-					<span class="episode-rows-muted">Confidence {conf(row.confidence)}</span>
-				{/if}
-				{@render byHand(row)}
+				{@render placement(row)}
+				{@render outputName(row)}
 			</li>
 		{/each}
 	</ul>
@@ -182,27 +236,24 @@
 		<table class="table table-compact episode-rows-table">
 			<thead>
 				<tr>
-					<th class="table-header">Track</th>
-					<th class="table-header">Length</th>
 					<th class="table-header">Include</th>
 					<th class="table-header">Placement</th>
 					{#if proposedLabel}<th class="table-header">Proposed, {proposedLabel}</th>{/if}
-					<th class="table-header">Origin</th>
-					<th class="table-header table-right">Conf.</th>
-					{#if optionsFor}<th class="table-header">Set by hand</th>{/if}
+					<th class="table-header">Output name</th>
+					<th class="table-header">Track</th>
+					<th class="table-header">Length</th>
+					<th class="table-header table-right"><span class="sr-only">Actions</span></th>
 				</tr>
 			</thead>
 			<tbody>
 				{#each rows as row (row.trackId)}
 					<tr class="table-row">
-						<td class="table-cell episode-rows-ref">{row.ref}</td>
-						<td class="table-cell tabular-nums">{row.length}</td>
 						<td class="table-cell">{@render include(row)}</td>
-						<td class="table-cell"><div class="episode-rows-placement">{@render placement(row)}</div></td>
+						<td class="table-cell episode-rows-wide">{@render placement(row)}</td>
 						{#if proposedLabel}
 							<td class="table-cell" data-changed={row.changed}>
 								{#if row.proposed && row.changed}
-									<div class="episode-rows-placement episode-rows-proposed">{@render proposal(row.proposed)}</div>
+									<div class="episode-rows-placement">{@render proposal(row.proposed)}</div>
 								{:else if row.proposed}
 									<span class="episode-rows-muted">Same</span>
 								{:else}
@@ -210,19 +261,29 @@
 								{/if}
 							</td>
 						{/if}
-						<td class="table-cell">{@render origin(row)}</td>
-						<td class="table-cell table-right tabular-nums">{matching ? '-' : conf(row.confidence)}</td>
-						{#if optionsFor}<td class="table-cell">{@render byHand(row)}</td>{/if}
+						<td class="table-cell episode-rows-wide">{@render outputName(row)}</td>
+						<td class="table-cell episode-rows-ref">{row.ref}</td>
+						<td class="table-cell tabular-nums">{row.length}</td>
+						<td class="table-cell table-right">{@render actions(row)}</td>
 					</tr>
 				{/each}
 			</tbody>
 		</table>
 	</div>
+	{#if optionsFor && headerLabel}
+		<p class="episode-rows-legend">
+			Unmarked values are {headerLabel}'s. Click a placement or a name to change it. Changes save as you go; Revert puts
+			the source value back.
+		</p>
+	{/if}
 {/if}
 
 <style>
 	.episode-rows-table {
 		width: 100%;
+	}
+	.episode-rows-wide {
+		min-width: 12rem;
 	}
 	.episode-rows-ref {
 		font-family: var(--font-mono);
@@ -241,33 +302,45 @@
 	.episode-rows-name {
 		color: var(--color-text-secondary);
 	}
-	.episode-rows-file {
-		flex-basis: 100%;
-		min-width: 0;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
-		font-family: var(--font-mono);
-		font-size: 0.75rem;
-		color: var(--color-text-muted);
-	}
 	.episode-rows-old {
 		display: flex;
 		flex-wrap: wrap;
 		column-gap: 0.375rem;
 		color: var(--color-text-muted);
 	}
-	.episode-rows-proposed {
+	.episode-rows-marks,
+	.episode-rows-include,
+	.episode-rows-output {
 		display: flex;
 		flex-wrap: wrap;
-		align-items: baseline;
-		column-gap: 0.375rem;
+		align-items: center;
+		gap: 0.25rem 0.375rem;
+		min-width: 0;
+	}
+	.episode-rows-marks {
+		margin-top: 0.25rem;
+	}
+	.episode-rows-output {
+		flex-wrap: nowrap;
+		font-family: var(--font-mono);
+		font-size: 0.75rem;
+	}
+	/* :global: forwarded through InlineField's class prop */
+	.episode-rows-output :global(.episode-rows-name-value) {
+		flex: 1 1 auto;
+		min-width: 0;
+		overflow-wrap: anywhere;
+	}
+	.episode-rows-warn {
+		font-size: 0.75rem;
+		color: var(--color-warning);
 	}
 	td[data-changed='true'] {
 		background: var(--color-warning-soft);
 	}
 	.episode-rows-hand {
 		display: flex;
+		flex-wrap: wrap;
 		align-items: center;
 		gap: 0.375rem;
 		min-width: 0;
@@ -280,9 +353,6 @@
 	.episode-rows-hand :global(.episode-rows-season) {
 		min-width: 0;
 		max-width: 8rem;
-	}
-	.episode-rows-card .episode-rows-hand {
-		flex-wrap: wrap;
 	}
 	.episode-rows-card .episode-rows-select {
 		flex: 1 1 100%;
@@ -301,6 +371,10 @@
 	.episode-rows-muted {
 		color: var(--color-text-muted);
 		font-size: 0.8125rem;
+	}
+	.episode-rows-legend {
+		font-size: 0.75rem;
+		color: var(--color-text-muted);
 	}
 	.episode-rows-cards {
 		display: flex;
@@ -322,11 +396,10 @@
 		align-items: center;
 		gap: 0.5rem;
 	}
-	.episode-rows-card-origin {
-		margin-left: auto;
-	}
-	.episode-rows-card-include {
-		display: inline-flex;
+	.episode-rows-card-actions {
+		display: flex;
 		align-items: center;
+		gap: 0.375rem;
+		margin-left: auto;
 	}
 </style>

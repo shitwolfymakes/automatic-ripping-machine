@@ -14888,6 +14888,17 @@
             "type": "boolean",
             "title": "Routed"
           },
+          "session_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Name"
+          },
           "job_output_dir": {
             "type": "string",
             "title": "Job Output Dir"

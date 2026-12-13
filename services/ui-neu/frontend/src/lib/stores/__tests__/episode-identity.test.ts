@@ -13,6 +13,8 @@ import { EpisodeIdentity } from '$lib/stores/episode-identity.svelte';
 
 const IDENTITY = { tracks: [] };
 const PREVIEW = {
+	routed: true,
+	session_name: 'TV',
 	items: [
 		{ track_id: 't1', output_name: 'A.mkv', output_path: '/out/A.mkv' },
 		{ track_id: 't2', output_name: 'B.mkv', output_path: '/out/B.mkv' }
@@ -40,10 +42,10 @@ describe('EpisodeIdentity', () => {
 		expect(state.identity).toBeNull();
 		expect(state.loadError).toBeNull();
 		expect(state.loaded).toBe(false);
-		expect(state.fileNames.size).toBe(0);
+		expect(state.output).toBeNull();
 	});
 
-	it('loads the identity, clears an earlier error, then fills the file names', async () => {
+	it('loads the identity, clears an earlier error, then fills the output names', async () => {
 		fetchIdentityMock.mockResolvedValue(IDENTITY);
 		fetchNamingPreviewMock.mockResolvedValue(PREVIEW);
 		const state = new EpisodeIdentity(() => 'j1');
@@ -54,19 +56,20 @@ describe('EpisodeIdentity', () => {
 		expect(state.identity).toEqual(IDENTITY);
 		expect(state.loadError).toBeNull();
 		expect(state.loaded).toBe(true);
-		expect(state.fileNames.get('t2')).toEqual({ name: 'B.mkv', path: '/out/B.mkv' });
-		expect(state.fileNames.size).toBe(2);
+		expect(state.output?.names.get('t2')).toEqual({ prefix: '', stem: 'B', path: '/out/B.mkv' });
+		expect(state.output).toMatchObject({ session: 'TV', folder: '/out/' });
+		expect(state.output?.names.size).toBe(2);
 	});
 
-	it('gives no file names for a preview with no items', async () => {
+	it('gives no output names when no session is routed', async () => {
 		fetchIdentityMock.mockResolvedValue(IDENTITY);
 		fetchNamingPreviewMock.mockResolvedValue({});
 		const state = new EpisodeIdentity(() => 'j1');
 		await state.load('j1');
-		expect(state.fileNames.size).toBe(0);
+		expect(state.output).toBeNull();
 	});
 
-	it("keeps an Error's message when the identity fails, and still fetches file names", async () => {
+	it("keeps an Error's message when the identity fails, and still fetches output names", async () => {
 		fetchIdentityMock.mockRejectedValue(new Error('boom'));
 		fetchNamingPreviewMock.mockResolvedValue(PREVIEW);
 		const state = new EpisodeIdentity(() => 'j1');
@@ -74,7 +77,7 @@ describe('EpisodeIdentity', () => {
 		expect(state.loadError).toBe('boom');
 		expect(state.identity).toBeNull();
 		expect(state.loaded).toBe(true);
-		expect(state.fileNames.size).toBe(2);
+		expect(state.output?.names.size).toBe(2);
 	});
 
 	it('uses a generic message when the identity fails with a non-Error', async () => {
@@ -86,14 +89,14 @@ describe('EpisodeIdentity', () => {
 		expect(state.loaded).toBe(true);
 	});
 
-	it('keeps the identity and the old file names when the file names fail', async () => {
+	it('keeps the identity and the old output names when the naming preview fails', async () => {
 		fetchIdentityMock.mockResolvedValue(IDENTITY);
 		fetchNamingPreviewMock.mockResolvedValueOnce(PREVIEW).mockRejectedValueOnce(new Error('x'));
 		const state = new EpisodeIdentity(() => 'j1');
 		await state.load('j1');
 		await expect(state.load('j1')).resolves.toBeUndefined();
 		expect(state.identity).toEqual(IDENTITY);
-		expect(state.fileNames.size).toBe(2);
+		expect(state.output?.names.size).toBe(2);
 	});
 
 	it('drops an identity response that arrives after the job changed', async () => {
@@ -123,7 +126,7 @@ describe('EpisodeIdentity', () => {
 		expect(state.loaded).toBe(false);
 	});
 
-	it('drops a file-name response that arrives after the job changed', async () => {
+	it('drops a naming preview response that arrives after the job changed', async () => {
 		const pending = deferred<unknown>();
 		fetchIdentityMock.mockResolvedValue(IDENTITY);
 		fetchNamingPreviewMock.mockReturnValue(pending.promise);
@@ -135,7 +138,7 @@ describe('EpisodeIdentity', () => {
 		pending.resolve(PREVIEW);
 		await run;
 		expect(state.identity).toEqual(IDENTITY);
-		expect(state.fileNames.size).toBe(0);
+		expect(state.output).toBeNull();
 	});
 
 	it('reset empties all four', async () => {
@@ -148,6 +151,6 @@ describe('EpisodeIdentity', () => {
 		expect(state.identity).toBeNull();
 		expect(state.loaded).toBe(false);
 		expect(state.loadError).toBeNull();
-		expect(state.fileNames.size).toBe(0);
+		expect(state.output).toBeNull();
 	});
 });
