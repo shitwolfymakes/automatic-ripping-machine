@@ -271,6 +271,42 @@ describe('Job detail page (v3)', () => {
 			}
 		});
 
+		it('scrolls a following log to the latest line when the Log tab shows again', async () => {
+			renderComponent(Page);
+			await visit('Log');
+			const view = await screen.findByTestId('job-log-view');
+			// jsdom has no layout: give the view a height, and drop the offset like a browser does once it is hidden.
+			Object.defineProperty(view, 'scrollHeight', { value: 1000, configurable: true });
+			Object.defineProperty(view, 'scrollTop', { value: 0, configurable: true, writable: true });
+			await visit('Disc');
+			view.scrollTop = 0;
+			await visit('Log');
+			expect(screen.getByTestId('job-log-view')).toBe(view);
+			expect(view.scrollTop).toBe(1000);
+		});
+
+		it("does not fetch the next job's log until its Log tab shows", async () => {
+			mockFetchJob.mockImplementation((id: string) =>
+				Promise.resolve({ ...createJobDetail(), job: createJob({ id, status: 'ripping' }) })
+			);
+			const stores = (await import('$app/stores')) as unknown as { __setPageId: (id: string) => void };
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_42', 200));
+			await visit('Disc');
+			try {
+				stores.__setPageId('job_43');
+				await waitFor(() => expect(mockFetchJob).toHaveBeenCalledWith('job_43'));
+				await screen.findByRole('tab', { name: 'Log' });
+				expect(fetchJobLog).not.toHaveBeenCalledWith('job_43', 200);
+				expect(wsClient.subscribe).not.toHaveBeenCalledWith('logs.job_43', expect.any(Function));
+				await visit('Log');
+				await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_43', 200));
+			} finally {
+				stores.__setPageId('job_42');
+			}
+		});
+
 		it('closes the stream when the page unmounts', async () => {
 			const unsubscribe = vi.fn();
 			vi.mocked(wsClient.subscribe).mockReturnValue(unsubscribe);

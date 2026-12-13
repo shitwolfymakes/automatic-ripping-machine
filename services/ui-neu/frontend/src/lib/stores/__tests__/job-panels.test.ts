@@ -28,6 +28,16 @@ describe('JobPanels', () => {
 		expect(panels.logShown).toBe(true);
 	});
 
+	it('forgetLog keeps the Log panel only while the Log tab is showing', () => {
+		const panels = new JobPanels();
+		panels.show('log');
+		panels.forgetLog();
+		expect(panels.logShown).toBe(true);
+		panels.show('disc');
+		panels.forgetLog();
+		expect(panels.logShown).toBe(false);
+	});
+
 	it('openSearch opens the Search tab on the given part', () => {
 		const panels = new JobPanels();
 		panels.openSearch('music');

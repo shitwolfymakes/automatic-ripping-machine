@@ -23,6 +23,11 @@ export class JobPanels {
 		if (tab === 'log') this.logShown = true;
 	};
 
+	/** Another job: its log loads only once its Log tab shows. */
+	forgetLog = (): void => {
+		this.logShown = this.tab === 'log';
+	};
+
 	openSearch = (part: SearchPart): void => {
 		if (part === 'title') this.titleInitialType = undefined;
 		this.searchPart = part;

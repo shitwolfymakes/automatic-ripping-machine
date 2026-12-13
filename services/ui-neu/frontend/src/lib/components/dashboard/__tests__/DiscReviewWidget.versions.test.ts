@@ -131,6 +131,8 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 		load({ state: 'pending' });
 		await fireEvent.click(retry);
 		await screen.findByRole('button', { name: 'Retry pending...' });
+		// The label flips before the card reload resolves: let the retry finish before counting.
+		await new Promise((r) => setTimeout(r, 0));
 		expect(onrefresh).toHaveBeenCalledTimes(1);
 	});
 

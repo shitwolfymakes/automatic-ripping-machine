@@ -127,6 +127,7 @@
 		const id = $page.params.id ?? '';
 		if (id && id !== loadedId) {
 			loadedId = id;
+			panels.forgetLog();
 			jobDetail.load();
 		}
 	});
@@ -418,7 +419,7 @@
 					{#if panels.logShown}
 						<div hidden={tab !== 'log'}>
 							{#key job.id}
-								<JobLogPanel jobId={job.id} {job} defaultOpen />
+								<JobLogPanel jobId={job.id} {job} defaultOpen visible={tab === 'log'} />
 							{/key}
 						</div>
 					{/if}

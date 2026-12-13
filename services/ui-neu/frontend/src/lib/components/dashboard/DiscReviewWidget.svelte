@@ -196,8 +196,8 @@
 		handleTitleApply();
 	}
 
-	// Reloads the dashboard and the card after a retry and answers where the title read now stands.
-	async function reloadTitlesRead() {
+	// Refreshes the dashboard and reloads the card after a retry; answers where the title read now stands.
+	async function refreshAfterRetry() {
 		onrefresh?.();
 		await reviewData.loadDetail();
 		return reviewData.detail?.titles_read?.state;
@@ -368,7 +368,7 @@
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
-			onretrytitles={() => actions.retryTitles(job, reloadTitlesRead)}
+			onretrytitles={() => actions.retryTitles(job, refreshAfterRetry)}
 			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
 		/>
 
