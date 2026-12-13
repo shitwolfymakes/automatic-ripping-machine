@@ -136,6 +136,26 @@ describe('groupTitles', () => {
 			expect([s.total, s.toRip, s.decoys]).toEqual([3, 2, 1]);
 		});
 
+		describe('a copies family', () => {
+			const extras = (tickedCopy: boolean) => [
+				plain(1, 'extra', { title_class: 'primary', excluded: true }),
+				plain(2, 'extra', { title_class: 'duplicate', title_class_ref: '00001.mpls', excluded: !tickedCopy }),
+				plain(3, 'extra', { title_class: 'duplicate', title_class_ref: '00001.mpls', excluded: true })
+			];
+
+			it('lifts a ticked copy into the extras table and leaves the rest folded', () => {
+				const [, group] = groupTitles(extras(true));
+				expect(group.kept.map((t) => t.index)).toEqual([1, 2]);
+				expect(group.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['copies', [3]]]);
+			});
+
+			it('keeps every copy folded while none is ticked', () => {
+				const [, group] = groupTitles(extras(false));
+				expect(group.kept.map((t) => t.index)).toEqual([1]);
+				expect(group.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['copies', [2, 3]]]);
+			});
+		});
+
 		it('a ticked alternate stays in its versions family', () => {
 			const tracks = [
 				plain(1, 'main', { title_class: 'primary', excluded: true }),

@@ -84,4 +84,46 @@ describe('reviewGateOf', () => {
 		expect(g.isPostRip).toBe(true);
 		expect(g.ripStarted).toBe(true);
 	});
+
+	it('a ripped_partial job is post-rip once identified, and needs identity while flagged unidentified', () => {
+		const ok = reviewGateOf(job('ripped_partial'), undefined, false);
+		expect(ok.isPostRip).toBe(true);
+		expect(ok.rippedNeedsIdentity).toBe(false);
+		expect(ok.ripStarted).toBe(true);
+		expect(ok.canStart).toBe(false);
+		const flagged = reviewGateOf(
+			job('ripped_partial', { metadata_json: { flags: { unidentified: true } } }),
+			undefined,
+			false
+		);
+		expect(flagged.rippedNeedsIdentity).toBe(true);
+		expect(flagged.isPostRip).toBe(false);
+		expect(flagged.ripStarted).toBe(true);
+		expect(flagged.canStart).toBe(true);
+	});
+
+	it('a ripped job flagged unidentified awaits identity without the awaiting status', () => {
+		const g = reviewGateOf(job('ripped', { metadata_json: { flags: { unidentified: true } } }), undefined, false);
+		expect(g.rippedNeedsIdentity).toBe(true);
+		expect(g.canStart).toBe(true);
+		expect(g.isPostRip).toBe(false);
+	});
+
+	it('an awaiting_user_id job is not a ripped job needing identity', () => {
+		const g = reviewGateOf(job('awaiting_user_id'), undefined, false);
+		expect(g.rippedNeedsIdentity).toBe(false);
+		expect(g.canStart).toBe(true);
+		expect(g.ripStarted).toBe(false);
+	});
+
+	it('rippedNeedsIdentity follows the job status, not the live review status', () => {
+		const live = reviewGateOf(job('ripped_awaiting_identify'), undefined, false, 'awaiting_review');
+		expect(live.isReviewGate).toBe(true);
+		expect(live.rippedNeedsIdentity).toBe(true);
+		expect(live.canStart).toBe(true);
+		expect(live.isPostRip).toBe(false);
+		const other = reviewGateOf(job('identified'), undefined, false, 'ripped_awaiting_identify');
+		expect(other.isReviewGate).toBe(false);
+		expect(other.rippedNeedsIdentity).toBe(false);
+	});
 });
