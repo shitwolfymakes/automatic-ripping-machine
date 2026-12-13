@@ -812,6 +812,40 @@ describe('Job detail page (v3)', () => {
 			expect(switchRoot.nextElementSibling).toBe(apply);
 		});
 
+		it('opens Match Episodes from the apply dialog when tracks share a placement', async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([{ id: 'ses_tv', name: 'TV HEVC', media_type: 'tv' } as never]);
+			vi.mocked(applySession).mockRejectedValueOnce(
+				new ApiError(409, 'Conflict', {
+					detail: {
+						collisions: [
+							{
+								output_path: 'TV/Show/Show - S01E01.mkv',
+								existing_task_id: null,
+								on_filesystem: false,
+								reason: 'duplicate_in_request',
+								track_ids: ['trk_1', 'trk_2'],
+								cause: { field: 'placement', source: 'manual', value: 'S01E01' }
+							}
+						]
+					}
+				})
+			);
+			mockFetchJob.mockResolvedValue(tvJob());
+			renderComponent(Page);
+			await fireEvent.click(await screen.findByTestId('apply-open'));
+			await waitFor(() => expect(screen.getByText(/TV HEVC/)).toBeInTheDocument());
+			await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_tv' } });
+			await fireEvent.click(screen.getByTestId('apply-session-apply'));
+
+			await fireEvent.click(await screen.findByTestId('apply-session-open-episodes'));
+
+			expect(screen.queryByTestId('apply-session-select')).toBeNull();
+			expect(screen.queryByTestId('duplicate-collision')).toBeNull();
+			expect(screen.getByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'true');
+			vi.mocked(fetchSessions).mockResolvedValue([]);
+		});
+
 		it('starts with the Match Episodes panel closed', async () => {
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);

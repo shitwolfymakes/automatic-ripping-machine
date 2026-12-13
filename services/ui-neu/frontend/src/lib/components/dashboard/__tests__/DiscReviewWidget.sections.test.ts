@@ -434,6 +434,21 @@ describe('DiscReviewWidget sections', () => {
 			await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(loads));
 		});
 
+		it('lets the dialog open the episodes of a TV disc', async () => {
+			renderCard({ media_type: 'tv', has_series: true });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
+			expect(screen.queryByRole('button', { name: 'Stub panel changed' })).toBeNull();
+			await fireEvent.click(screen.getByRole('button', { name: 'Stub open episodes' }));
+			expect(screen.queryByTestId('apply-session-stub')).toBeNull();
+			expect(await screen.findByRole('button', { name: 'Stub panel changed' })).toBeInTheDocument();
+		});
+
+		it('gives the dialog no episodes to open off a TV disc', async () => {
+			renderCard({ media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
+			expect(screen.queryByRole('button', { name: 'Stub open episodes' })).toBeNull();
+		});
+
 		it('closes the dialog without refreshing when closed', async () => {
 			const { onrefresh } = renderCard();
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
