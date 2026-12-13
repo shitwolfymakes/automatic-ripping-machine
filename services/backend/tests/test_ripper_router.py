@@ -1875,7 +1875,8 @@ def test_rip_start_success_creates_tracks_and_emits() -> None:
 
 def test_rip_start_applies_stored_thediscdb_claims_to_new_tracks() -> None:
     """A job whose identify run stored TheDiscDB claims must have them
-    resolved onto the freshly-created rip-start Track rows."""
+    resolved onto the freshly-created rip-start Track rows, except a file
+    name an older result stored: only the operator names a file."""
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config()]
@@ -1896,9 +1897,10 @@ def test_rip_start_applies_stored_thediscdb_claims_to_new_tracks() -> None:
     assert r.status_code == 200
     out_track = r.json()["tracks"][0]
     assert out_track["role"] == "main"
-    assert out_track["custom_filename"] == "Main.mkv"
+    assert out_track["custom_filename"] is None
     assert out_track["excluded"] is False
     assert out_track["identity_provenance"]["role"] == "placement:disc_map"
+    assert "custom_filename" not in out_track["identity_provenance"]
     stored = db.rows["jobs"][0].metadata_json["identity_claims"]["sources"]
     assert stored["preset"]["tracks"]["1"] == {"selected": True}
 
