@@ -246,13 +246,11 @@ def test_job_fields_resolve_by_tier() -> None:
 def test_higher_tier_wins() -> None:
     res = _resolve(
         _claims(
-            **{
-                DISC_MAP: SourceClaims(tracks={"1": TrackClaim(episode=2)}),
-                EP_A: SourceClaims(tracks={"1": TrackClaim(episode=9)}),
-            }
+            manual=SourceClaims(tracks={"1": TrackClaim(episode=5)}),
+            **{EP_A: SourceClaims(tracks={"1": TrackClaim(episode=9)})},
         )
     )
-    assert res.tracks["1"]["episode"] == WinningClaim(2, DISC_MAP)
+    assert res.tracks["1"]["episode"] == WinningClaim(5, "manual")
 
 
 def test_rank_breaks_ties_within_tier_and_pin_beats_rank() -> None:
@@ -438,11 +436,6 @@ def test_a_guess_overridden_by_hand_on_every_track_is_not_unsure() -> None:
     assert _resolve(_claims(manual=partial, **{EP_A: held})).unsure is True
 
 
-def test_held_disc_map_is_not_unsure() -> None:
-    res = _resolve(_claims(**{DISC_MAP: SourceClaims(suggestion=True, tracks={"1": TrackClaim(episode=2)})}))
-    assert res.unsure is False
-
-
 def test_pinned_held_source_beats_a_clean_one() -> None:
     sources = {
         EP_A: SourceClaims(suggestion=True, tracks={"1": TrackClaim(episode=4)}),
@@ -459,10 +452,62 @@ def test_pinned_not_ok_source_is_still_skipped() -> None:
 
 def test_tier_beats_pin() -> None:
     sources = {
-        DISC_MAP: SourceClaims(tracks={"1": TrackClaim(episode=2)}),
+        "manual": SourceClaims(tracks={"1": TrackClaim(episode=2)}),
         EP_A: SourceClaims(tracks={"1": TrackClaim(episode=9)}),
     }
-    assert _resolve(_src(sources, {"episode": EP_A})).tracks["1"]["episode"].source == DISC_MAP
+    assert _resolve(_src(sources, {"episode": EP_A})).tracks["1"]["episode"].source == "manual"
+
+
+# --- The disc map ranks among the episode placements ------------------------------------------------------------
+
+
+def _disc_map_and_runtime() -> dict[str, SourceClaims]:
+    """The disc map names both tracks and their episode names; EP_A places them differently and names neither."""
+    disc_map = {
+        "1": TrackClaim(role=TrackRole.EPISODE, episode=1, episode_name="Pilot"),
+        "2": TrackClaim(role=TrackRole.EPISODE, episode=2, episode_name="Second"),
+    }
+    runtime = {"1": TrackClaim(role=TrackRole.EPISODE, episode=4), "2": TrackClaim(role=TrackRole.EPISODE, episode=5)}
+    return {DISC_MAP: SourceClaims(tracks=disc_map), EP_A: SourceClaims(tracks=runtime)}
+
+
+def test_the_disc_map_ranked_first_wins() -> None:
+    res = _resolve(_src(_disc_map_and_runtime()), ranks={DISC_MAP: 0, EP_A: 1})
+    assert res.tracks["1"]["episode"] == WinningClaim(1, DISC_MAP)
+    assert res.placements == (DISC_MAP, EP_A)
+
+
+def test_a_matcher_ranked_above_the_disc_map_wins_and_the_disc_map_fills_what_it_leaves_empty() -> None:
+    res = _resolve(_src(_disc_map_and_runtime()), ranks={EP_A: 0, DISC_MAP: 1})
+    assert res.tracks["1"]["episode"] == WinningClaim(4, EP_A)
+    assert res.tracks["2"]["episode_name"] == WinningClaim("Second", DISC_MAP)
+    assert res.placements == (EP_A, DISC_MAP)
+
+
+def test_a_pin_beats_the_disc_map_only_for_the_fields_it_claims() -> None:
+    res = _resolve(_src(_disc_map_and_runtime(), {"episode": EP_A}), ranks={DISC_MAP: 0, EP_A: 1})
+    assert res.tracks["1"]["episode"] == WinningClaim(4, EP_A)
+    assert res.tracks["1"]["episode_name"] == WinningClaim("Pilot", DISC_MAP)
+
+
+def test_an_unchecked_disc_map_does_not_resolve() -> None:
+    res = _resolve(_src(_disc_map_and_runtime()), ranks={EP_A: 1}, disabled=frozenset({DISC_MAP}))
+    assert res.tracks["1"] == {"role": WinningClaim(TrackRole.EPISODE, EP_A), "episode": WinningClaim(4, EP_A)}
+    assert res.placements == (EP_A,)
+
+
+def test_the_disc_map_stays_beside_the_first_runtime_placement() -> None:
+    sources = {**_disc_map_and_runtime(), EP_B: SourceClaims(tracks={"3": TrackClaim(episode=7)})}
+    res = _resolve(_src(sources), ranks={EP_A: 0, EP_B: 1, DISC_MAP: 2})
+    assert "3" not in res.tracks
+    assert res.placements == (EP_A, DISC_MAP)
+
+
+def test_a_post_rip_placement_does_not_displace_the_disc_map_by_margin() -> None:
+    post = SourceClaims(round="post_rip", margin=5.0, tracks={"1": TrackClaim(episode=8)})
+    sources = {DISC_MAP: _disc_map_and_runtime()[DISC_MAP], SUBS: post}
+    res = _resolve(_src(sources), ranks={DISC_MAP: 0})
+    assert res.tracks["1"]["episode"] == WinningClaim(1, DISC_MAP) and res.conflicts == ()
 
 
 # --- Only the first usable placement survives -----------------------------
@@ -489,7 +534,7 @@ def test_first_episode_source_survives() -> None:
 def test_the_identity_names_the_placements_that_took_part() -> None:
     sources = {**_multi_provider(), DISC_MAP: SourceClaims(tracks={"9": TrackClaim(episode=8)})}
     sources["hint:volume_label"] = SourceClaims(job=JobClaim(title="x"))
-    res = _resolve(_src(sources), ranks={EP_A: 0, EP_B: 1})
+    res = _resolve(_src(sources), ranks={DISC_MAP: 0, EP_A: 1, EP_B: 2})
     assert res.placements == (DISC_MAP, EP_A)
 
 
