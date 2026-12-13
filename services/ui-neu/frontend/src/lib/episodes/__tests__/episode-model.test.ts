@@ -10,6 +10,7 @@ import {
 	parseHandPick,
 	pickedEpisodeName,
 	placementMark,
+	proposalCell,
 	usedEpisodeNumbers
 } from '../episode-model';
 import type {
@@ -142,6 +143,18 @@ describe('buildRows', () => {
 		const rows = buildRows(tracks, identity(), preview);
 		expect(rows.filter((r) => r.changed).map((r) => r.ref)).toEqual(['t00', 't01']);
 		expect(rows[0].proposed).toEqual({ code: 'S01E02', name: 'The Zombie', confidence: 0.81 });
+	});
+	it('a preview never marks a hand-set row changed', () => {
+		const id = identity();
+		id.tracks![0].identity_provenance = { episode_number: 'manual' };
+		const preview: MatchPreview = {
+			outcomes: [
+				{ source_id: 'placement:episode_runtime:tvmaze', matches: [{ source_ref: 't00', season: 1, episode: 4 }] }
+			]
+		};
+		const [row] = buildRows(tracks, id, preview);
+		expect(row.proposed?.code).toBe('S01E04');
+		expect(row.changed).toBe(false);
 	});
 	it('a span renders E03-E04', () => {
 		const id = identity();
@@ -499,5 +512,61 @@ describe('pickedEpisodeName', () => {
 
 	it('gives null for no list', () => {
 		expect(pickedEpisodeName([], null, 1, 1)).toBeNull();
+	});
+});
+
+describe('proposalCell', () => {
+	// t00 changes (E01 -> E02), t01 stays E02, t02 is not in the preview, t05 (the extra) is not placed by it.
+	const preview: MatchPreview = {
+		outcomes: [
+			{
+				source_id: 'placement:episode_runtime:tvmaze',
+				matches: [
+					{ source_ref: 't00', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.81 },
+					{ source_ref: 't01', season: 1, episode: 2, episode_name: 'The Zombie', confidence: 0.88 },
+					{ source_ref: 't03', season: 1, episode: 9 }
+				]
+			}
+		]
+	};
+
+	it('shows a changed proposal with its code, name and score', () => {
+		const rows = buildRows(tracks, identity(), preview);
+		expect(proposalCell(rows[0], 'TVmaze')).toEqual({
+			kind: 'changed',
+			code: 'S01E02',
+			name: 'The Zombie',
+			confidence: 0.81
+		});
+	});
+
+	it('reads a proposal that keeps the placement as same, with its score', () => {
+		const rows = buildRows(tracks, identity(), preview);
+		expect(proposalCell(rows[1], 'TVmaze')).toEqual({ kind: 'same', confidence: 0.88 });
+	});
+
+	it('keeps a hand-set row, whatever the source proposes', () => {
+		const id = identity();
+		id.tracks![3].identity_provenance = { episode_number: 'manual' };
+		expect(proposalCell(buildRows(tracks, id, preview)[3], 'TVmaze')).toEqual({ kind: 'kept' });
+	});
+
+	it('names the source that keeps a placed row the preview does not place', () => {
+		const rows = buildRows(tracks, identity(), preview);
+		expect(proposalCell(rows[2], 'TVmaze')).toEqual({ kind: 'unplaced', text: 'not placed by TVmaze, TMDb keeps it' });
+	});
+
+	it('reads a placed row with no placing source as just not placed by the source', () => {
+		const id = identity();
+		id.tracks![5].role = 'extra';
+		const rows = buildRows(tracks, id, preview);
+		expect(rows[5].code).toBe('Extra');
+		expect(proposalCell(rows[5], 'TVmaze')).toEqual({ kind: 'unplaced', text: 'not placed by TVmaze' });
+	});
+
+	it('reads an unplaced row the preview leaves unplaced as same, with no score', () => {
+		const id = identity();
+		Object.assign(id.tracks![2], { role: null, season: null, episode_number: null, identity_provenance: {} });
+		expect(proposalCell(buildRows(tracks, id, preview)[2], 'TVmaze')).toEqual({ kind: 'same', confidence: null });
 	});
 });

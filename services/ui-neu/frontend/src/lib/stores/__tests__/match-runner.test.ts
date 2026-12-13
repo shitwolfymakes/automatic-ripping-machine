@@ -52,17 +52,9 @@ describe('MatchRunner.run: a preview', () => {
 		expect(matchIdentity).toHaveBeenCalledWith('job-1', PREVIEW_REQ);
 		expect(runner.busy).toBe(false);
 		expect(runner.preview).toEqual(PREVIEW);
-		expect(runner.previewSource).toBe('tmdb');
 		expect(runner.error).toBeNull();
 		expect(host.closeForm).not.toHaveBeenCalled();
 		expect(host.reload).not.toHaveBeenCalled();
-	});
-
-	it('keeps a null source when the request names none', async () => {
-		matchIdentity.mockResolvedValue(PREVIEW);
-		const { runner } = setup();
-		await runner.run({ apply: false } as unknown as MatchRequest);
-		expect(runner.previewSource).toBeNull();
 	});
 
 	it('names the label and the detail when an outcome failed, without reloading', async () => {
@@ -115,7 +107,6 @@ describe('MatchRunner.run: an apply', () => {
 		await runner.run(APPLY_REQ);
 		expect(previewAtClose).toBeNull();
 		expect(runner.preview).toBeNull();
-		expect(runner.previewSource).toBeNull();
 		expect(calls).toEqual(['close', 'reload']);
 		expect(runner.busy).toBe(false);
 	});
@@ -264,7 +255,6 @@ describe('MatchRunner.drop and reset', () => {
 		runner.fail('x', retry);
 		runner.drop();
 		expect(runner.preview).toBeNull();
-		expect(runner.previewSource).toBeNull();
 		expect(runner.error).toBeNull();
 		expect(runner.applyPreview()).toBeUndefined();
 		runner.retry();

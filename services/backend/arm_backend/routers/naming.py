@@ -13,7 +13,7 @@ from arm_backend.auth import require_jwt
 from arm_backend.db import get_session
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.auto_session import load_transcode_preset
-from arm_backend.session_routing import resolve_routed_session_id
+from arm_backend.session_routing import routed_session
 from arm_backend.path_template import (
     TemplateValidationError,
     EXTRAS_MEDIA_TYPES,
@@ -90,10 +90,7 @@ async def _preview_session(db: AsyncSession, job: Job, session_id: str | None) -
     # session_routing helper so previews cannot drift from apply.
     # auto_transcode_on_idle deliberately does not gate the preview: it only
     # gates unattended queueing at rip-complete.
-    effective: str | None = await resolve_routed_session_id(db, job)
-    if effective is None:
-        return None
-    return (await db.execute(select(Session).where(col(Session.id) == effective))).scalar_one_or_none()
+    return await routed_session(db, job)
 
 
 def _preview_items(resolved: list[ResolvedTask], tracks: list[Track]) -> list[NamingPreviewItem]:

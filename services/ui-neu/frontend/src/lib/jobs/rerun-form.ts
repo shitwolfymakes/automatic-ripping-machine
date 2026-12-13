@@ -1,11 +1,10 @@
-// The Fix match form: its fields, and the match request it sends.
+// The match options of the source being previewed: its fields, and the match request they send.
 import type { JobView, MatchRequest } from '$lib/types/api.gen';
-import { episodeProvider, type EpisodeSourceOption } from '../episodes/sources';
 
-/** The Re-run form. An empty season or disc is null (unknown); a season of
+/** The match options. An empty season or disc is null (unknown); a season of
  * 'scan' asks the source to try every season. */
 export interface RerunForm {
-	/** An episode source's provider id. */
+	/** The provider id of the source being previewed. */
 	source: string;
 	season: number | 'scan' | null;
 	disc: number | null;
@@ -24,19 +23,15 @@ export function rerunRequest(form: RerunForm, apply: boolean): MatchRequest {
 	return req;
 }
 
-/** The form Fix match opens on: the active source when it is an episode
- * source, else the first option that is not off (the first option when
- * every one is); the season the source guessed, else the job's; and the
- * job's disc. */
-export function fixMatchForm(
-	active: string | null,
-	options: EpisodeSourceOption[],
+/** The options a source picked in the switcher previews with: the season
+ * the applied source guessed, else the job's; and the job's disc. */
+export function previewForm(
+	source: string,
 	guessedSeason: number | null,
 	job: Pick<JobView, 'season' | 'disc_number'>
 ): RerunForm {
-	const first = options.find((o) => !o.disabled) ?? options[0];
 	return {
-		source: episodeProvider(active) ?? first?.id ?? '',
+		source,
 		season: guessedSeason ?? job.season ?? null,
 		disc: job.disc_number ?? null,
 		tolerance: null
