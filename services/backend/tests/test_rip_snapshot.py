@@ -245,18 +245,65 @@ async def test_the_floor_is_the_scans_recorded_minimum_else_the_config() -> None
     assert job.rip_invocation is RipInvocation.MKV_ALL
 
 
+@pytest.mark.parametrize(
+    ("override", "expected"),
+    [(None, 120), (300, 300), (60, 120), (120, 120)],
+    ids=["no-override-uses-scan-floor", "override-above-floor", "override-below-floor", "override-at-floor"],
+)
 @pytest.mark.asyncio
-async def test_start_records_the_shortest_title_the_rip_writes() -> None:
+async def test_start_records_the_shortest_title_the_rip_writes(override: int | None, expected: int) -> None:
     job = _job(RipMethod.AUTO, (0, 7200), (1, 3000))
-    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, 300)  # type: ignore[arg-type]
-    assert job.metadata_json["rip_min_length_seconds"] == 300
-    floor_only = _job(RipMethod.AUTO, (0, 7200))
-    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), floor_only, 60)  # type: ignore[arg-type]
-    assert floor_only.metadata_json["rip_min_length_seconds"] == 120
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, override)  # type: ignore[arg-type]
+    assert job.metadata_json["rip_min_length_seconds"] == expected
+
+
+@pytest.mark.asyncio
+async def test_the_recorded_minimum_falls_back_to_the_configured_floor_for_an_older_scan() -> None:
+    scan_without_min = ScanResult(disc_type=DiscType.BLURAY, titles=[ScanTitle(index=0, duration_seconds=100)])
+    job = _job(RipMethod.AUTO)
+    job.metadata_json = {"scan_result": scan_without_min.model_dump(mode="json")}
+    db = _db(_track("t", excluded=False, index=0))
+    db.rows["config"] = [Config(id=1, min_title_length_seconds=90)]
+    await freeze_rip_plan(db, job, None)  # type: ignore[arg-type]
+    assert job.metadata_json["rip_min_length_seconds"] == 90
+    raised = _job(RipMethod.AUTO)
+    raised.metadata_json = {"scan_result": scan_without_min.model_dump(mode="json")}
+    await freeze_rip_plan(db, raised, 200)  # type: ignore[arg-type]
+    assert raised.metadata_json["rip_min_length_seconds"] == 200
+
+
+@pytest.mark.asyncio
+async def test_recording_the_minimum_keeps_the_other_metadata() -> None:
+    job = _job(RipMethod.AUTO, (0, 7200))
+    job.metadata_json = {**job.metadata_json, "flags": {"rerip_allowed": True}, "identify_source_name": "DISC"}
+    before = dict(job.metadata_json)
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, None)  # type: ignore[arg-type]
+    assert job.metadata_json == {**before, "rip_min_length_seconds": 120}
 
 
 @pytest.mark.asyncio
 async def test_a_frozen_plan_keeps_the_minimum_it_recorded() -> None:
+    job = _job(RipMethod.AUTO, (0, 7200), (1, 3000))
+    db = _db(_track("t", excluded=False, index=0))
+    await freeze_rip_plan(db, job, 300)  # type: ignore[arg-type]
+    await freeze_rip_plan(db, job, 900)  # type: ignore[arg-type]
+    assert job.metadata_json["rip_min_length_seconds"] == 300
+
+
+@pytest.mark.asyncio
+async def test_a_plan_frozen_before_the_minimum_was_recorded_stays_without_one() -> None:
     job = _job(RipMethod.AUTO, (0, 7200), invocation=RipInvocation.MKV_ALL)
     await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, 300)  # type: ignore[arg-type]
     assert "rip_min_length_seconds" not in job.metadata_json
+
+
+@pytest.mark.asyncio
+async def test_no_minimum_is_recorded_when_no_plan_is_chosen() -> None:
+    no_method = _job(None, (0, 7200))
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), no_method, 300)  # type: ignore[arg-type]
+    no_scan = _job(RipMethod.AUTO)
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), no_scan, 300)  # type: ignore[arg-type]
+    audio = _job(RipMethod.AUTO, (0, 7200))
+    await freeze_rip_plan(_db(_track("t", index=0, kind=TrackKind.AUDIO_TRACK)), audio, 300)  # type: ignore[arg-type]
+    for job in (no_method, no_scan, audio):
+        assert "rip_min_length_seconds" not in (job.metadata_json or {})
