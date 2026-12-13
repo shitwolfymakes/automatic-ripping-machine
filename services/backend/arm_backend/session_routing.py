@@ -139,6 +139,14 @@ async def resolve_routed_session_id(db: AsyncSession, job: Job) -> str | None:
     return (await decide_session(db, job)).session_id
 
 
+async def routed_session(db: AsyncSession, job: Job) -> Session | None:
+    """The session routed to this job, None when nothing routes or its row is gone."""
+    session_id = await resolve_routed_session_id(db, job)
+    if session_id is None:
+        return None
+    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
+
+
 async def _route_for(
     db: AsyncSession, media_type: MediaType, disc_type: DiscType | None
 ) -> tuple[str | None, SessionReason]:
