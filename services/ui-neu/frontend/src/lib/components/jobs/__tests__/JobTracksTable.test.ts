@@ -468,10 +468,14 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(screen.getByRole('button', { name: 'Edit Track 1 title' })).toBeInTheDocument();
 	});
 
-	it('says a data disc has no titles yet before it has tracks or scanned titles', () => {
-		renderTable([], { job: { disc_type: 'data', ...REVIEW } });
-		expect(document.querySelector('table')).toBeNull();
-		expect(screen.getByText('No titles yet')).toBeInTheDocument();
+	it('says a CD or data disc has no tracks yet before it has tracks or scanned titles', () => {
+		for (const disc_type of ['cd', 'data'] as const) {
+			renderTable([], { job: { disc_type, ...REVIEW } });
+			expect(document.querySelector('table')).toBeNull();
+			expect(screen.getByText('No tracks yet')).toBeInTheDocument();
+			expect(screen.queryByText('No titles yet')).toBeNull();
+			cleanup();
+		}
 	});
 
 	it('data tracks render one flat table with no category to pick', () => {
@@ -540,6 +544,11 @@ describe('JobTracksTable grouped like the review card', () => {
 	it('notes that MakeMKV is still reading its titles', () => {
 		renderTable(film(), { job: REVIEW, titlesPending: true });
 		expect(screen.getByTestId('titles-pending')).toBeInTheDocument();
+	});
+
+	it("notes it once over a series' titles", () => {
+		renderTable(series(), { job: { media_type: 'tv', ...REVIEW }, titlesPending: true });
+		expect(screen.getAllByTestId('titles-pending')).toHaveLength(1);
 	});
 
 	it('the summary counts ripped and waiting titles after the start', () => {

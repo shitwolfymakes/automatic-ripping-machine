@@ -226,7 +226,8 @@
 	{#if unrouted && !hasSessionApplication && tracks.length > 0}
 		<p class="alert alert-info mb-3">No session is routed to this job yet, so its tracks have no file names.</p>
 	{/if}
-	{#if titlesPending && tracks.length > 0}
+	<!-- A series draws the note itself, under its own save error. -->
+	{#if titlesPending && tracks.length > 0 && layout !== 'series'}
 		<TitlesPendingNote />
 	{/if}
 	{#if layout === 'film'}
@@ -263,6 +264,7 @@
 			member={memberRow}
 			versionRows={live}
 			responsive
+			{titlesPending}
 		/>
 	{:else if layout === 'flat'}
 		<h4 class="mb-2 review-tracks-table-heading">Tracks ({tracks.length})</h4>
@@ -291,7 +293,8 @@
 			framed={false}
 		/>
 	{:else}
-		<p class="review-tracks-table-muted">No titles yet</p>
+		<!-- Only a CD or data disc gets here: a video disc with no tracks lists its scanned titles. -->
+		<p class="review-tracks-table-muted">No tracks yet</p>
 	{/if}
 </TitleTables>
 

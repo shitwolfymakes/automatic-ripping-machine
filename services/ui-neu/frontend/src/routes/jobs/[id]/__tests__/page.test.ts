@@ -284,6 +284,19 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByPlaceholderText('Album or title...')).toBeInTheDocument();
 	});
 
+	it('says a CD with no tracks and no song list has no tracks yet on the Disc tab', async () => {
+		mockFetchJob.mockResolvedValueOnce({
+			job: createJob({ id: 'job_cd', disc_type: 'cd', status: 'ripped', title: 'Abbey Road', metadata_json: {} }),
+			tracks: [],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Disc' }));
+		expect(screen.getByText('No tracks yet')).toBeInTheDocument();
+	});
+
 	it('opens the title search, not the music search, from the Search tab on a video job', async () => {
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Search' }));

@@ -92,9 +92,6 @@
 				</div>
 			{/if}
 		</td>
-		{#if isTv}
-			<td class="table-cell"><span class="review-tracks-table-faint">-</span></td>
-		{/if}
 		<td class="table-cell review-tracks-table-secondary">{formatTrackDuration(row.durationSeconds)}</td>
 		<td class="table-cell mono review-tracks-table-secondary">{row.sizeLabel}</td>
 		<td class="table-cell">
@@ -124,9 +121,6 @@
 				</div>
 			{/if}
 		</td>
-		{#if isVideo}
-			<td class="table-cell"></td>
-		{/if}
 	</tr>
 {/snippet}
 
@@ -150,8 +144,7 @@
 				{/each}
 			</div>
 		{:else if series}
-			{@render banners()}
-			<SeriesTitlesTable {job} {tracks} canEdit={$isAdmin} {onrefresh} {fileNames} />
+			<SeriesTitlesTable {job} {tracks} canEdit={$isAdmin} {onrefresh} {fileNames} {titlesPending} />
 		{:else if rows.length > 0}
 			{@render banners()}
 			<div>
@@ -164,12 +157,10 @@
 							<tr>
 								<th class="table-header">#</th>
 								<th class="table-header">{isMusic ? 'Name' : 'Title'}</th>
-								{#if isTv}<th class="table-header">Episode</th>{/if}
 								<th class="table-header">Length</th>
 								<th class="table-header">Size</th>
 								<th class="table-header">Include</th>
 								<th class="table-header">Source</th>
-								{#if isVideo}<th class="table-header w-8"></th>{/if}
 							</tr>
 						</thead>
 						<tbody>

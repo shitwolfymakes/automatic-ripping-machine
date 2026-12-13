@@ -155,6 +155,25 @@ describe('ReviewTracksTable', () => {
 		expect(updateTrack).toHaveBeenCalledWith(expect.anything(), 'trk_0', { excluded: true });
 	});
 
+	it("puts a series' save error above the titles-pending line", async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('denied'));
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [track({ id: 'trk_0', role: 'episode', episode_number: 1 })],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				titlesPending: true
+			}
+		});
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+		const error = await screen.findByText('Failed to update track: denied');
+		const pending = screen.getByTestId('titles-pending');
+		expect(error.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getAllByTestId('titles-pending')).toHaveLength(1);
+	});
+
 	// The search box is also labelled Title; the edit field has no aria-label.
 	const editTitle = () => screen.getAllByLabelText('Title').find((el) => !el.hasAttribute('aria-label')) as HTMLElement;
 

@@ -374,15 +374,13 @@
 							{/if}
 						</div>
 					{:else if tab === 'disc'}
-						<!-- A CD not yet read into tracks lists its songs; every other disc shows its titles. -->
-						{#if tracks.length === 0 && jobDetail.isCdDisc}
-							{#if jobDetail.musicTracks.length > 0}
-								<JobMusicTracklist
-									tracks={jobDetail.musicTracks}
-									canEdit={$isAdmin && jobDetail.canResolve}
-									onsave={saveSong}
-								/>
-							{/if}
+						<!-- A CD not yet read into tracks lists its songs; every other disc, or a CD with no songs, shows its titles. -->
+						{#if tracks.length === 0 && jobDetail.isCdDisc && jobDetail.musicTracks.length > 0}
+							<JobMusicTracklist
+								tracks={jobDetail.musicTracks}
+								canEdit={$isAdmin && jobDetail.canResolve}
+								onsave={saveSong}
+							/>
 						{:else}
 							<JobTracksTable
 								{job}

@@ -16,6 +16,7 @@
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
+	import TitlesPendingNote from './TitlesPendingNote.svelte';
 
 	interface Props {
 		job: JobView;
@@ -39,6 +40,8 @@
 		versionRows?: boolean;
 		/** Stacks the caller's rows into label/value cards on a narrow screen. */
 		responsive?: boolean;
+		/** MakeMKV is still reading its own title list: the note sits under any save error. */
+		titlesPending?: boolean;
 	}
 	let {
 		job,
@@ -52,7 +55,8 @@
 		row,
 		member,
 		versionRows = false,
-		responsive = false
+		responsive = false,
+		titlesPending = false
 	}: Props = $props();
 
 	let refIndex = $derived(refIndexOf(tracks));
@@ -222,6 +226,9 @@
 <div>
 	{#if errorMessage}
 		<p class="field-error mb-2">{errorMessage}</p>
+	{/if}
+	{#if titlesPending}
+		<TitlesPendingNote />
 	{/if}
 	<h4 class="mb-2 review-tracks-table-heading">Tracks ({kept.length})</h4>
 	<div class="overflow-x-auto review-tracks-table-scroll">
