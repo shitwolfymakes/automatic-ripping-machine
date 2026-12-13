@@ -136,7 +136,6 @@
 {/snippet}
 
 {#snippet placement(row: EpisodeRow)}
-	{@const mark = matching ? null : placementMark(row, headerSource)}
 	{#if matching}
 		<span class="episode-rows-muted">Waiting for matcher</span>
 	{:else if optionsFor && editing === row.trackId}
@@ -156,9 +155,19 @@
 	{:else}
 		<div class="episode-rows-placement">{@render value(row)}</div>
 	{/if}
-	{#if mark || row.duplicateOf}
+{/snippet}
+
+<!-- How the placement was reached: the mark, a suggested skip, a repeated episode. -->
+{#snippet marks(row: EpisodeRow)}
+	{@const mark = matching ? null : placementMark(row, headerSource)}
+	{#if mark || (row.skip && !matching) || row.duplicateOf}
 		<div class="episode-rows-marks">
 			{#if mark}<span class="chip chip-sm {MARK_CHIP[mark.tone]}" title={mark.title}>{mark.text}</span>{/if}
+			{#if row.skip && !matching}
+				<span class="chip chip-sm chip-warning" title="{headerLabel ?? 'The source'} suggests skipping this track"
+					>skip?</span
+				>
+			{/if}
 			{#if row.duplicateOf}<span class="episode-rows-warn">same episode as {row.duplicateOf}</span>{/if}
 		</div>
 	{/if}
@@ -197,11 +206,6 @@
 		{:else}
 			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>
 		{/if}
-		{#if row.skip && !matching}
-			<span class="chip chip-sm chip-warning" title="{headerLabel ?? 'The source'} suggests skipping this track"
-				>skip?</span
-			>
-		{/if}
 	</span>
 {/snippet}
 
@@ -227,6 +231,7 @@
 					<span class="episode-rows-card-actions">{@render actions(row)}</span>
 				</div>
 				{@render placement(row)}
+				{@render marks(row)}
 				{@render outputName(row)}
 			</li>
 		{/each}
@@ -238,6 +243,7 @@
 				<tr>
 					<th class="table-header">Include</th>
 					<th class="table-header">Placement</th>
+					<th class="table-header">Match</th>
 					{#if proposedLabel}<th class="table-header">Proposed, {proposedLabel}</th>{/if}
 					<th class="table-header">Output name</th>
 					<th class="table-header">Track</th>
@@ -250,6 +256,7 @@
 					<tr class="table-row">
 						<td class="table-cell">{@render include(row)}</td>
 						<td class="table-cell episode-rows-wide">{@render placement(row)}</td>
+						<td class="table-cell">{@render marks(row)}</td>
 						{#if proposedLabel}
 							<td class="table-cell" data-changed={row.changed}>
 								{#if row.proposed && row.changed}
@@ -316,9 +323,6 @@
 		align-items: center;
 		gap: 0.25rem 0.375rem;
 		min-width: 0;
-	}
-	.episode-rows-marks {
-		margin-top: 0.25rem;
 	}
 	.episode-rows-output {
 		flex-wrap: nowrap;
