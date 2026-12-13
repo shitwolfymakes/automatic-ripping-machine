@@ -262,7 +262,7 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 	});
 
 	it('shows "ripping" with no percent before the first report, and asks only for a row being ripped', () => {
-		const ripPct = vi.fn(() => null);
+		const ripPct = vi.fn((_trackId: string): number | null => null);
 		renderComponent(EpisodeRows, {
 			job: ripping('per_title'),
 			rows: [row('in_progress', false, 3000), row('queued', false, 3000, { trackId: 'trk_1', ref: 't01' })],
