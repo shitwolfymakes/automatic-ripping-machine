@@ -300,14 +300,15 @@ async def _disc_map_match(
     db: AsyncSession, job_id: str, req: MatchRequest, orchestrator: IdentifyOrchestrator
 ) -> MatchPreview:
     """The stored disc map placement as a match outcome. An apply pins it and settles the job; 409 when the disc
-    map never ran. Nothing is looked up, and season, disc and tolerance do not apply."""
+    map placed nothing (never ran, no entry, failed). Nothing is looked up, and season, disc and tolerance do not
+    apply."""
     if not req.apply:
         job = await _get_job(db, job_id)
         return await _preview(db, job, [(DISC_MAP_PREFIX, _stored_disc_map(job))])
     # Lock the job row before the identity write (lock order: job, then tracks).
     job = await _get_job(db, job_id, for_update=True)
     stored = claims_of(job).sources.get(DISC_MAP_PREFIX)
-    if stored is None:
+    if stored is None or stored.status != "ok":
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"job {job_id} has no disc map placement")
     set_pin(job, PLACEMENT_PIN, DISC_MAP_PREFIX)
     db.add(job)

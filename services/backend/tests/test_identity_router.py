@@ -859,6 +859,21 @@ def test_disc_map_apply_without_a_stored_placement_409(signing_key: bytes) -> No
     assert claims_of(job).pin == {}
 
 
+def test_disc_map_apply_of_a_disc_map_miss_409(signing_key: bytes) -> None:
+    """A disc map with no entry for the disc has no placement to pin."""
+    job = _mjob(identity_claims={"sources": {DISC_MAP_SOURCE: {"status": "miss", "detail": "no entry"}}})
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": True, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 409
+    assert claims_of(job).pin == {}
+
+
 def test_disc_map_match_reader_403_and_unknown_job_404(signing_key: bytes) -> None:
     job = _disc_map_job()
     db = _db(job, tracks=_disc_tracks(job))
