@@ -6,7 +6,7 @@
 	import { episodeStatus } from '$lib/episodes/status';
 	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
-	import { isVideoDiscType } from '$lib/jobs/type';
+	import { videoKindOf } from '$lib/jobs/type';
 	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
 	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
@@ -48,8 +48,7 @@
 	}: Props = $props();
 
 	let isMusic = $derived(job.disc_type === 'cd');
-	let isVideo = $derived(isVideoDiscType(job.disc_type));
-	let isTv = $derived(isVideo && job.media_type === 'tv');
+	let { isVideo, isTv } = $derived(videoKindOf(job.disc_type, job.media_type));
 	let episodeRow = $derived(isTv ? episodeStatus(job, tracks, matching) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
 	let plan = $derived(gate.ripStarted ? null : ripPlanSummary(tracks, job));

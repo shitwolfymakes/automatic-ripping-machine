@@ -120,6 +120,15 @@ export function isVideoDiscType(discType: string | null | undefined): boolean {
 	return discType !== 'cd' && discType !== 'data';
 }
 
+/** Whether the disc is a video disc, and whether it is a TV one (a video disc whose media type is tv). */
+export function videoKindOf(
+	discType: string | null | undefined,
+	mediaType: string | null | undefined
+): { isVideo: boolean; isTv: boolean } {
+	const isVideo = isVideoDiscType(discType);
+	return { isVideo, isTv: isVideo && mediaType === 'tv' };
+}
+
 export function discTypeLabel(disctype: string | null | undefined): string {
 	if (!disctype) return 'Unknown';
 	return DISC_TYPE_LABELS[disctype.toLowerCase()] ?? disctype;

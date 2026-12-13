@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { getVideoTypeConfig, discTypeLabel, isVideoDiscType } from '../type';
+import { getVideoTypeConfig, discTypeLabel, isVideoDiscType, videoKindOf } from '../type';
 
 describe('getVideoTypeConfig', () => {
 	it('returns fallback for null', () => {
@@ -90,5 +90,15 @@ describe('isVideoDiscType', () => {
 		expect(isVideoDiscType('unknown')).toBe(true);
 		expect(isVideoDiscType('cd')).toBe(false);
 		expect(isVideoDiscType('data')).toBe(false);
+	});
+});
+
+describe('videoKindOf', () => {
+	it('is a TV disc only for a video disc of media type tv', () => {
+		expect(videoKindOf('dvd', 'tv')).toEqual({ isVideo: true, isTv: true });
+		expect(videoKindOf('bluray', 'movie')).toEqual({ isVideo: true, isTv: false });
+		expect(videoKindOf(undefined, 'tv')).toEqual({ isVideo: true, isTv: true });
+		expect(videoKindOf('cd', 'tv')).toEqual({ isVideo: false, isTv: false });
+		expect(videoKindOf('data', null)).toEqual({ isVideo: false, isTv: false });
 	});
 });

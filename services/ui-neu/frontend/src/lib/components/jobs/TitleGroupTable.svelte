@@ -241,7 +241,14 @@
 				<div class="review-tracks-table-muted" data-testid="track-reason">
 					{reason}
 					{#if skipped}
-						<a class="btn-link" href="#{familyAnchor(skipped)}" onclick={openFamily}>Choose another</a>
+						<a
+							class="btn-link"
+							href="#{familyAnchor(skipped)}"
+							onclick={(e) => {
+								e.preventDefault();
+								openFamily?.();
+							}}>Choose another</a
+						>
 					{/if}
 				</div>
 			{/if}

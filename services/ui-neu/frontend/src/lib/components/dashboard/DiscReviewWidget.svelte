@@ -8,7 +8,7 @@
 	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
 	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
-	import { isVideoDiscType } from '$lib/jobs/type';
+	import { isVideoDiscType, videoKindOf } from '$lib/jobs/type';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
 	import { heldReportOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
@@ -119,7 +119,7 @@
 	let titlesRead = $derived(reviewData.detail?.titles_read);
 	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
-	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
+	let isTv = $derived(videoKindOf(job?.disc_type, displayJob.media_type).isTv);
 	let countdown = $derived(reviewCountdown(displayJob, countdownPaused));
 	// An ISO rip's drive is a still-enrolled virtual drive; once the rip
 	// completes that drive retires and reads as a plain drive, matching the

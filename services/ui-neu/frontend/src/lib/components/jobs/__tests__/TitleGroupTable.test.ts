@@ -223,9 +223,11 @@ describe('TitleGroupTable', () => {
 	});
 
 	it('Choose another opens the skipped family', async () => {
+		Element.prototype.scrollIntoView = vi.fn();
 		show('feature');
 		await fireEvent.click(screen.getByRole('link', { name: 'Choose another' }));
 		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1));
 	});
 
 	it('the decoy list shows 5 then all', async () => {
