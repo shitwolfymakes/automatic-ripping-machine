@@ -2,8 +2,8 @@
 // carries the titles that hang off it as families (other versions, skipped decoys and copies).
 // Pure: components render these.
 import type { TrackView } from '$lib/types/api.gen';
-import { trackToRow } from './review-rows';
-import { refIndexOf } from './title-class';
+import { trackToRow, type RowChip } from './review-rows';
+import { refIndexOf, type TitleClassLabel } from './title-class';
 import { buildVersionSet, isAlternateClass, type VersionSet } from './version-sets';
 
 export type GroupKey = 'feature' | 'extras' | 'not-content';
@@ -25,6 +25,18 @@ export interface TitleGroup {
 	total: number;
 	/** The rows with a ticked box. */
 	ripping: number;
+}
+
+/** What a title table tells a caller's row about its title, for the caller to show under the name. */
+export interface RowNote {
+	/** Why the title is kept, or what a not-content title is; null when there is nothing to say. */
+	reason: string | null;
+	/** Opens the title's skipped family to pick another, or null when it has none. */
+	chooseAnother: (() => void) | null;
+	/** The fields set by hand, which the group's reset undoes. */
+	edits: string[];
+	label: TitleClassLabel | null;
+	facts: RowChip[];
 }
 
 export interface TitleSummary {
@@ -91,8 +103,16 @@ export function groupTitles(tracks: readonly TrackView[]): TitleGroup[] {
 	const rows = tracks.filter(standsAlone);
 	const rest = tracks.filter((t) => !standsAlone(t));
 	return GROUP_KEYS.map((key) => {
-		const kept = rows.filter((t) => groupOf(t) === key);
-		const families = key === 'not-content' ? [] : kept.flatMap((t) => familiesFor(t, rest, key, refIndex));
+		const heads = rows.filter((t) => groupOf(t) === key);
+		const built = key === 'not-content' ? [] : heads.flatMap((t) => familiesFor(t, rest, key, refIndex));
+		// A ticked decoy or copy is a deliberate choice, so it sits in the table instead of staying folded.
+		// A versions family is left whole: its picker owns which version is kept.
+		const folded = (f: TitleFamily, t: TrackView) => f.kind === 'versions' || !ticked(t);
+		const lifted = built.flatMap((f) => f.members.filter((t) => !folded(f, t)));
+		const families = built
+			.map((f) => ({ ...f, members: f.members.filter((t) => folded(f, t)) }))
+			.filter((f) => f.members.length > 0);
+		const kept = [...heads, ...lifted].sort((a, b) => a.index - b.index);
 		const all = [...kept, ...families.flatMap((f) => f.members)];
 		return { key, kept, families, total: all.length, ripping: all.filter(ticked).length };
 	});
@@ -133,5 +153,24 @@ export function titleSummary(groups: readonly TitleGroup[]): TitleSummary {
 		copies: copies.length,
 		notContent,
 		skipped: decoys + copies.length + notContent
+	};
+}
+
+export interface RipCounts {
+	ripped: number;
+	ripping: number;
+	/** Ticked titles still queued. */
+	waiting: number;
+	failed: number;
+}
+
+/** How far the rip has got: the titles by their rip status, once the rip has started. */
+export function ripCounts(tracks: readonly TrackView[]): RipCounts {
+	const count = (match: (t: TrackView) => boolean) => tracks.filter(match).length;
+	return {
+		ripped: count((t) => t.status === 'done'),
+		ripping: count((t) => t.status === 'in_progress'),
+		waiting: count((t) => t.status === 'queued' && ticked(t)),
+		failed: count((t) => t.status === 'failed')
 	};
 }

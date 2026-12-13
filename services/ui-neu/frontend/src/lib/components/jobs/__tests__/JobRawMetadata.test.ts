@@ -27,6 +27,15 @@ describe('JobRawMetadata', () => {
 		expect(screen.getByText('year')).toBeInTheDocument();
 	});
 
+	it('starts open when asked and still folds from its button', async () => {
+		renderComponent(JobRawMetadata, { pairs: PAIRS, open: true });
+		const toggle = screen.getByRole('button', { name: 'Raw metadata' });
+		expect(toggle).toHaveAttribute('aria-expanded', 'true');
+		expect(screen.getByText('title')).toBeInTheDocument();
+		await fireEvent.click(toggle);
+		expect(screen.queryByText('title')).not.toBeInTheDocument();
+	});
+
 	it('hides the trees again when closed', async () => {
 		renderComponent(JobRawMetadata, { pairs: PAIRS });
 		const toggle = screen.getByRole('button', { name: 'Raw metadata' });

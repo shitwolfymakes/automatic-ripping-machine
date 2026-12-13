@@ -32,6 +32,20 @@ const track = (o: Partial<TrackView>): TrackView =>
 afterEach(cleanup);
 
 describe('ReviewTracksTable', () => {
+	it("keeps the card's tables unstacked and framed", () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'movie' }),
+				tracks: [track({ id: 'trk_3', index: 3, category: 'extra' })],
+				isVideo: true,
+				isTv: false,
+				isMusic: false
+			}
+		});
+		expect(document.querySelector('.review-tracks-table-wrap')).not.toBeNull();
+		expect(document.querySelector('table.responsive-table')).toBeNull();
+	});
+
 	it('keeps a click on the category select from opening the title search', async () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -139,6 +153,25 @@ describe('ReviewTracksTable', () => {
 		expect(box).toBeChecked();
 		await fireEvent.click(box);
 		expect(updateTrack).toHaveBeenCalledWith(expect.anything(), 'trk_0', { excluded: true });
+	});
+
+	it("puts a series' save error above the titles-pending line", async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('denied'));
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [track({ id: 'trk_0', role: 'episode', episode_number: 1 })],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				titlesPending: true
+			}
+		});
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+		const error = await screen.findByText('Failed to update track: denied');
+		const pending = screen.getByTestId('titles-pending');
+		expect(error.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getAllByTestId('titles-pending')).toHaveLength(1);
 	});
 
 	// The search box is also labelled Title; the edit field has no aria-label.

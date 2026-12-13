@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { TrackView } from '$lib/types/api.gen';
-import { groupTitles, titleSummary } from '../title-groups';
+import { groupTitles, ripCounts, titleSummary } from '../title-groups';
 import { johnWickTracks } from './fixtures/john-wick';
 
 function plain(index: number, category: 'main' | 'extra', over: Partial<TrackView> = {}): TrackView {
@@ -96,5 +96,97 @@ describe('groupTitles', () => {
 			['skipped', 1, [2]],
 			['skipped', 5, [6]]
 		]);
+	});
+
+	describe('ticked family members', () => {
+		const film = () => [
+			plain(1, 'main', { title_class: 'primary' }),
+			plain(2, 'main', { title_class: 'decoy', title_class_ref: '00001.mpls', excluded: true }),
+			plain(3, 'main', { title_class: 'decoy', title_class_ref: '00001.mpls', excluded: true })
+		];
+
+		it('a ticked decoy sits in the feature table, not its family', () => {
+			const tracks = film();
+			tracks[2] = { ...tracks[2], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1, 3]);
+			expect(feature.families[0].members.map((t) => t.index)).toEqual([2]);
+		});
+
+		it('unticking it puts it back in the family', () => {
+			const [feature] = groupTitles(film());
+			expect(feature.kept.map((t) => t.index)).toEqual([1]);
+			expect(feature.families[0].members.map((t) => t.index)).toEqual([2, 3]);
+		});
+
+		it('a family whose only member is ticked disappears', () => {
+			const tracks = film().slice(0, 2);
+			tracks[1] = { ...tracks[1], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1, 2]);
+			expect(feature.families).toEqual([]);
+		});
+
+		it('ripping counts the ticked member once', () => {
+			const tracks = film();
+			tracks[2] = { ...tracks[2], excluded: false };
+			const [feature] = groupTitles(tracks);
+			expect([feature.total, feature.ripping]).toEqual([3, 2]);
+			const s = titleSummary([feature]);
+			expect([s.total, s.toRip, s.decoys]).toEqual([3, 2, 1]);
+		});
+
+		describe('a copies family', () => {
+			const extras = (tickedCopy: boolean) => [
+				plain(1, 'extra', { title_class: 'primary', excluded: true }),
+				plain(2, 'extra', { title_class: 'duplicate', title_class_ref: '00001.mpls', excluded: !tickedCopy }),
+				plain(3, 'extra', { title_class: 'duplicate', title_class_ref: '00001.mpls', excluded: true })
+			];
+
+			it('lifts a ticked copy into the extras table and leaves the rest folded', () => {
+				const [, group] = groupTitles(extras(true));
+				expect(group.kept.map((t) => t.index)).toEqual([1, 2]);
+				expect(group.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['copies', [3]]]);
+			});
+
+			it('keeps every copy folded while none is ticked', () => {
+				const [, group] = groupTitles(extras(false));
+				expect(group.kept.map((t) => t.index)).toEqual([1]);
+				expect(group.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['copies', [2, 3]]]);
+			});
+		});
+
+		it('a ticked alternate stays in its versions family', () => {
+			const tracks = [
+				plain(1, 'main', { title_class: 'primary', excluded: true }),
+				plain(2, 'main', { title_class: 'variant', title_class_ref: '00001.mpls', excluded: false })
+			];
+			const [feature] = groupTitles(tracks);
+			expect(feature.kept.map((t) => t.index)).toEqual([1]);
+			expect(feature.families.map((f) => [f.kind, f.members.map((t) => t.index)])).toEqual([['versions', [2]]]);
+		});
+	});
+});
+
+describe('ripCounts', () => {
+	it('counts the ticked titles by their rip status', () => {
+		const tracks = [
+			plain(1, 'main', { status: 'done' }),
+			plain(2, 'extra', { status: 'done' }),
+			plain(3, 'extra', { status: 'in_progress' }),
+			plain(4, 'extra', { status: 'queued' }),
+			plain(5, 'extra', { status: 'queued' }),
+			plain(6, 'extra', { status: 'failed' })
+		];
+		expect(ripCounts(tracks)).toEqual({ ripped: 2, ripping: 1, waiting: 2, failed: 1 });
+	});
+
+	it('leaves unticked, skipped and cancelled titles out of the waiting count', () => {
+		const tracks = [
+			plain(1, 'main', { status: 'queued', excluded: true }),
+			plain(2, 'extra', { status: 'skipped' }),
+			plain(3, 'extra', { status: 'cancelled' })
+		];
+		expect(ripCounts(tracks)).toEqual({ ripped: 0, ripping: 0, waiting: 0, failed: 0 });
 	});
 });

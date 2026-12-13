@@ -266,7 +266,6 @@ describe('JobDetail derived values', () => {
 		expect(d.isVideoDisc).toBe(false);
 		expect(d.isCdDisc).toBe(false);
 		expect(d.musicTracks).toEqual([]);
-		expect(d.tracksAreSeries).toBe(false);
 		expect(d.handSetCount).toBe(0);
 		expect(d.jobMeta).toEqual({});
 		expect(d.rawMetadataPairs).toEqual([]);
@@ -286,6 +285,7 @@ describe('JobDetail derived values', () => {
 	it.each([
 		['dvd', true, false],
 		['bluray', true, false],
+		['unknown', true, false],
 		['cd', false, true],
 		['data', false, false]
 	])('classifies a %s disc', (disc_type, video, cd) => {
@@ -298,23 +298,6 @@ describe('JobDetail derived values', () => {
 		const d = detailWith({ metadata_json: { music: { tracks: [{ title: 'One', length_ms: 60000 }] } } });
 		expect(d.musicTracks).toHaveLength(1);
 		expect(d.musicTracks[0].title).toBe('One');
-	});
-
-	it.each([
-		['an episode role', { role: 'episode' }, 'movie', true],
-		['an episode number', { role: 'main', episode_number: 3 }, 'movie', true],
-		['no role on a tv job', { role: null }, 'tv', true],
-		['no role on a movie job', { role: null }, 'movie', false],
-		['a non-episode role on a tv job', { role: 'main' }, 'tv', false]
-	])('tracksAreSeries for %s', (_name, track, media_type, expected) => {
-		const d = detailWith({ media_type: media_type as JobView['media_type'] }, [
-			createTrack(track as Partial<TrackView>)
-		]);
-		expect(d.tracksAreSeries).toBe(expected);
-	});
-
-	it('tracksAreSeries is false for a job with no tracks', () => {
-		expect(detailWith({}, []).tracksAreSeries).toBe(false);
 	});
 
 	it('counts the tracks whose episode number or role was set by hand', () => {

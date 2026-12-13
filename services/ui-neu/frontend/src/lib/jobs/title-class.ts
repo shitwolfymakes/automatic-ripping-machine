@@ -1,6 +1,6 @@
 import type { TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatMinSec, formatTrackDuration } from '$lib/utils/format';
-import type { TitleFamily, TitleSummary } from './title-groups';
+import type { RipCounts, TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
 
 export interface TitleClassLabel {
@@ -142,6 +142,20 @@ export function summaryLine(s: TitleSummary): string[] {
 		parts.push(`${s.skipped} skipped: ${left.join(', ')}`);
 	}
 	return parts;
+}
+
+/** "2 ripped, 1 ripping, 3 waiting": the rip counts that are not zero, or '' when all are. */
+export function ripCountsLine(c: RipCounts): string {
+	const parts: [number, string][] = [
+		[c.ripped, 'ripped'],
+		[c.ripping, 'ripping'],
+		[c.waiting, 'waiting'],
+		[c.failed, 'failed']
+	];
+	return parts
+		.filter(([n]) => n > 0)
+		.map(([n, word]) => `${n} ${word}`)
+		.join(', ');
 }
 
 /** The card's facts Rip line: "10 of 314, about 44.1 GB"; the size is left off when none is known. */

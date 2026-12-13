@@ -76,6 +76,20 @@ describe('ReviewTracksTable header', () => {
 		expect(screen.getByRole('heading', { name: 'Scanned titles (1)' })).toBeInTheDocument();
 	});
 
+	it("gives a series' scanned titles no Episode column and no empty trailing column", () => {
+		renderTable({ tracks: [], scanTitles: [scan({ index: 1 })] });
+		expect(screen.queryByRole('columnheader', { name: 'Episode' })).toBeNull();
+		expect(screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual([
+			'#',
+			'Title',
+			'Length',
+			'Size',
+			'Include',
+			'Source'
+		]);
+		expect(screen.getAllByRole('cell')).toHaveLength(6);
+	});
+
 	it('calls the first column Name for music and drops the video columns', () => {
 		renderTable({ tracks: [track({ id: 'a' })], isVideo: false, isTv: false, isMusic: true });
 		expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
@@ -125,9 +139,9 @@ describe('ReviewTracksTable title cell', () => {
 		expect(screen.getByText(/Untitled/)).toHaveTextContent(/^Untitled\s*\(2001\)$/);
 	});
 
-	it('shows "-" for a scanned title, in the title, episode and include cells', () => {
+	it('shows "-" for a scanned title, in the title and include cells', () => {
 		renderTable({ scanTitles: [scan({ index: 3 })] });
-		expect(screen.getAllByText('-')).toHaveLength(4);
+		expect(screen.getAllByText('-')).toHaveLength(3);
 		expect(screen.queryByTitle('Search title')).toBeNull();
 		expect(screen.queryByRole('checkbox')).toBeNull();
 	});

@@ -121,7 +121,7 @@
 			{#if tocCandidateCount > 1}
 				<!-- Template literal on purpose: Svelte 5 compiles a bare {n} to ${n ?? ''}, an arm a number can never cover; the literal keeps branch coverage at 100%. -->
 				<p class="identity-suggestion-source">
-					{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use ${onsearch ? 'Search instead' : 'Match CD'} to pick another.`}
+					{`One of ${tocCandidateCount} releases that fit this disc's track layout. Use ${onsearch ? 'Search instead' : 'the Search tab'} to pick another.`}
 				</p>
 			{/if}
 			{#if held.provider}
