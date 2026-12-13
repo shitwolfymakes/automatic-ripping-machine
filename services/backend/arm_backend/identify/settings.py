@@ -3,7 +3,8 @@ the stored value, or the default for a Config row that has none.
 
 The provider lists (`*_sources`, `search_provider_*`) have no stored default: a row holds NULL until the operator
 saves a list, and these accessors are the one place NULL becomes the registered providers in registration order. So
-a newly registered provider joins the lists of every install that never saved one. A saved list is the operator's
+a newly registered provider joins the lists of every install that never saved one. A provider holding disc maps
+leads its default list: an exact disc match outranks a runtime match until the operator reorders it. A saved list is the operator's
 choice and is kept as saved: on an install that saved one, a new provider is opt-in (Settings offers it, unticked).
 That is intended."""
 
@@ -12,7 +13,7 @@ from types import MappingProxyType
 
 from arm_common import Config
 
-from arm_backend.metadata.providers.registry import for_kind, in_settings_list
+from arm_backend.metadata.providers.registry import for_kind, in_settings_list, spec
 
 # Disc texts the hint readers may use, in their fixed rank order; the setting only switches each one on or off.
 HINT_SOURCES: tuple[str, ...] = ("bd_title", "iso_name", "label")
@@ -33,7 +34,7 @@ def provider_choices(setting: str) -> tuple[str, ...] | None:
     """The provider ids setting `setting` may hold, in registration order; None for a setting that lists no
     providers."""
     if setting in SOURCES_SETTING.values():
-        return in_settings_list(setting)
+        return _default_order(setting)
     if setting.startswith(SEARCH_PROVIDER_PREFIX):
         return online_source_values(setting.removeprefix(SEARCH_PROVIDER_PREFIX))
     return None
@@ -42,6 +43,22 @@ def provider_choices(setting: str) -> tuple[str, ...] | None:
 def online_source_values(media_type: str) -> tuple[str, ...]:
     """Provider ids a search-provider select for `media_type` may name, in registration order."""
     return tuple(s.id for s in for_kind(media_type))
+
+
+def holds_disc_map(provider_id: str) -> bool:
+    """Whether `provider_id` is a registered provider with a disc map."""
+    found = spec(provider_id)
+    return found is not None and found.disc_map is not None
+
+
+def disc_map_rank(order: Sequence[str]) -> int | None:
+    """The position of the first disc-map provider in the ranked list `order`; None when the list holds none."""
+    return next((i for i, p in enumerate(order) if holds_disc_map(p)), None)
+
+
+def _default_order(setting: str) -> tuple[str, ...]:
+    """The providers list `setting` may name, disc-map providers first, otherwise in registration order."""
+    return tuple(sorted(in_settings_list(setting), key=lambda p: not holds_disc_map(p)))
 
 
 def _ranked(values: Sequence[str] | None, known: frozenset[str], default: tuple[str, ...]) -> tuple[str, ...]:
@@ -63,9 +80,8 @@ def _flag(cfg: Config | None, name: str, default: bool) -> bool:
 
 
 def sources_setting(cfg: Config | None, setting: str) -> tuple[str, ...]:
-    """The operator's ranked `*_sources` list `setting`, or its default: the providers that list may name, in
-    registration order."""
-    default = in_settings_list(setting)
+    """The operator's ranked `*_sources` list `setting`, or its default (`_default_order`)."""
+    default = _default_order(setting)
     return _ranked(getattr(cfg, setting, None), frozenset(default), default)
 
 

@@ -16,10 +16,12 @@ logger = logging.getLogger(__name__)
 
 def online_source_ids(cfg: Config | None, media_type: str) -> tuple[str, ...]:
     """Source ids for `media_type` in the order they are tried: the operator's
-    ranked list per type. The TV list is the episode list; ids whose
-    adapter does not exist yet are dropped by `sources_for`."""
+    ranked list per type, less the providers that do not search online (the
+    TV list is the episode list, which also ranks a disc map's placements).
+    Ids whose adapter does not exist yet are dropped by `sources_for`."""
     setting = SOURCES_SETTING.get(media_type)
-    return sources_setting(cfg, setting) if setting else ()
+    listed = sources_setting(cfg, setting) if setting else ()
+    return tuple(sid for sid in listed if (found := spec(sid)) is not None and found.online_source is not None)
 
 
 def sources_for(
