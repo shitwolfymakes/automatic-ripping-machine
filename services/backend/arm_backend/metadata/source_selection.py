@@ -21,7 +21,8 @@ def online_source_ids(cfg: Config | None, media_type: str) -> tuple[str, ...]:
     Ids whose adapter does not exist yet are dropped by `sources_for`."""
     setting = SOURCES_SETTING.get(media_type)
     listed = sources_setting(cfg, setting) if setting else ()
-    return tuple(sid for sid in listed if (found := spec(sid)) is not None and found.online_source is not None)
+    online = {provider.id for provider in with_capability("online_source")}
+    return tuple(sid for sid in listed if sid in online)
 
 
 def sources_for(
