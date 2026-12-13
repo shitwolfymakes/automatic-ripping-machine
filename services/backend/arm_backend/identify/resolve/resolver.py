@@ -15,6 +15,7 @@ from arm_backend.identify.resolve.fields import IDENTITY_JOB_FIELDS
 from arm_backend.metadata.providers.registry import kind_scoped_keys
 from arm_backend.identify.resolve.claims import PLACEMENT_PIN
 from arm_backend.identify.resolve.precedence import (
+    DISC_MAP_PREFIX,
     MANUAL,
     POST_RIP,
     ClaimTier,
@@ -75,9 +76,15 @@ def _usable_sources(claims: IdentityClaims, pins: Collection[str], disabled: fro
     return usable
 
 
+def _is_runtime_placement(source_id: str) -> bool:
+    """A placement other than the disc map: one that matched the disc against a provider's episodes."""
+    return known_tier(source_id) == ClaimTier.PLACEMENT and source_id != DISC_MAP_PREFIX
+
+
 def _placement_rounds(ordered: Sequence[str], claims: IdentityClaims) -> tuple[str | None, str | None]:
-    """The first placement (below the disc map) of each round in `ordered`: (scan, post_rip)."""
-    placements = [s for s in ordered if known_tier(s) == ClaimTier.PLACEMENT]
+    """The first runtime placement of each round in `ordered`: (scan, post_rip). The disc map takes no part: it
+    is an exact answer, so a post-rip result never displaces it by margin, only by ranking above it."""
+    placements = [s for s in ordered if _is_runtime_placement(s)]
     scan = next((s for s in placements if effective_round(claims.sources[s]) != POST_RIP), None)
     post = next((s for s in placements if effective_round(claims.sources[s]) == POST_RIP), None)
     return scan, post
@@ -201,15 +208,16 @@ def resolve(
     disabled: frozenset[str] = frozenset(),
 ) -> ResolvedIdentity:
     """The winners over `claims`: tier, then within a tier pinned first, clean before suggestion, operator rank.
-    Below the disc map only the first usable placement of each round contributes (two placements of the same
-    disc are alternatives, never parts to merge); a post-rip placement takes a contested track from the scan one
-    when the operator pinned it, or by the profile's override margin unless the scan one is pinned."""
+    Besides the disc map, only the first usable runtime placement of each round contributes (two matches of the
+    same disc are alternatives, never parts to merge); the disc map ranks among them and fills the fields a
+    placement above it leaves empty. A post-rip placement takes a contested track from the scan one when the
+    operator pinned it, or by the profile's override margin unless the scan one is pinned."""
     ranks = ranks or {}
     pins = set(claims.pin.values())
     ordered = _usable_sources(claims, pins, disabled)
     ordered.sort(key=lambda s: sort_key(s, claims, pins, ranks))
     scan, post = _placement_rounds(ordered, claims)
-    ordered = [s for s in ordered if known_tier(s) != ClaimTier.PLACEMENT or s in (scan, post)]
+    ordered = [s for s in ordered if not _is_runtime_placement(s) or s in (scan, post)]
     sources = dict(claims.sources)
     conflicts: tuple[PlacementConflict, ...] = ()
     if scan is not None and post is not None:
@@ -221,5 +229,5 @@ def resolve(
         unsure=_unsure(claims, tracks),
         conflicts=conflicts,
         held_work=_held_work(claims, job),
-        placements=tuple(s for s in ordered if known_tier(s) in (ClaimTier.DISC_MAP, ClaimTier.PLACEMENT)),
+        placements=tuple(s for s in ordered if known_tier(s) == ClaimTier.PLACEMENT),
     )
