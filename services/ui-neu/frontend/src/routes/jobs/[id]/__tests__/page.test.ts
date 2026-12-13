@@ -1,6 +1,7 @@
 // Open arms the coverage tool reports that are Svelte's, not the page's: the
 // page title's `{detail?.job.title || 'Job Detail'}` compiles to
 // `(...) ?? ''`, and an `||` with a string fallback is never nullish.
+import { get } from 'svelte/store';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { heldReport } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
@@ -60,6 +61,7 @@ vi.mock('$lib/api/jobs', () => ({
 	searchMusicMetadata: vi.fn(() => Promise.resolve({ candidates: [] })),
 	fetchMusicDetail: vi.fn(() => Promise.resolve({})),
 	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
+	patchJob: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
 	startWaitingJob: vi.fn(() => Promise.resolve()),
 	pauseWaitingJob: vi.fn(() => Promise.resolve()),
 	retryTitlesRead: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
@@ -128,11 +130,14 @@ import {
 	acceptIdentitySuggestion,
 	applySession,
 	resolveJob,
+	patchJob,
 	startWaitingJob,
 	pauseWaitingJob,
 	retryTitlesRead
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
+import { dashboard } from '$lib/stores/dashboard';
+import { bladeRunnerTracks } from '$lib/__fixtures__/version-sets';
 import { fetchJobLog } from '$lib/api/logs';
 import { wsClient } from '$lib/api/ws';
 import { fetchIdentity } from '$lib/api/identity';
@@ -159,7 +164,7 @@ describe('Job detail page (v3)', () => {
 		const previewImpl = mockFetchNamingPreview.getMockImplementation();
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
-			mockFetchJob.mockResolvedValue(createJobDetail({ job: createJob({ id: 'job_42', status: 'ripping' }) }));
+			mockFetchJob.mockResolvedValue({ ...createJobDetail(), job: createJob({ id: 'job_42', status: 'ripping' }) });
 			mockFetchNamingPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 			renderComponent(Page);
 			await waitFor(() => expect(mockFetchNamingPreview).toHaveBeenCalledTimes(1));
@@ -1499,5 +1504,55 @@ describe('Job detail page: review', () => {
 		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_42'));
 		await settle();
 		expect(mockFetchJob.mock.calls.length - before).toBe(1);
+	});
+
+	it('Search again opens the Search tab', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		expect(await screen.findByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Search again' }));
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('aria-selected', 'true'));
+	});
+
+	it('the Versions switch saves the policy and reloads the job', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({}, { tracks: bladeRunnerTracks() }));
+		renderComponent(Page);
+		const group = await screen.findByRole('radiogroup', { name: 'Versions to rip' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Every version' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_42', { tick_one_version: false }));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(before));
+	});
+
+	it('a viewer who is not an admin sees the review facts and tables without the editors', async () => {
+		const auth = authStore as unknown as { __setRole: (r: string | null) => void };
+		auth.__setRole('guest');
+		try {
+			mockFetchJob.mockResolvedValue(reviewJob({ tick_one_version: true }, { tracks: bladeRunnerTracks() }));
+			renderComponent(Page);
+			const versions = await screen.findByTestId('versions-row');
+			expect(versions).toHaveTextContent('One per film');
+			expect(screen.getByTestId('session-row')).toBeInTheDocument();
+			expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
+			expect(screen.queryByRole('radiogroup', { name: 'Versions to rip' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Start rip' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
+			expect(screen.queryByTitle('Pause timer')).not.toBeInTheDocument();
+		} finally {
+			auth.__setRole('admin');
+		}
+	});
+
+	it("the countdown runs for the dashboard's review wait", async () => {
+		const original = get(dashboard).review_wait_seconds;
+		dashboard.update((d) => ({ ...d, review_wait_seconds: 300 }));
+		try {
+			mockFetchJob.mockResolvedValue(reviewJob());
+			renderComponent(Page);
+			expect(await screen.findByText(/^(5m 00s|4m 5\ds)$/)).toBeInTheDocument();
+		} finally {
+			dashboard.update((d) => ({ ...d, review_wait_seconds: original }));
+		}
 	});
 });
