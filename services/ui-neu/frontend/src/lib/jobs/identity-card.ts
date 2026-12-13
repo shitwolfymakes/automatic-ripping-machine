@@ -27,6 +27,8 @@ interface DiscDatabaseOption {
 	description: string;
 	/** The provider's name, for the Preview's Disc sentence. */
 	name: string;
+	/** The provider's id, as a ranked list names it. */
+	provider: string;
 	/** The disc kinds it reads. */
 	kinds: string[];
 }
@@ -38,7 +40,17 @@ export function discDatabases(fields: ConfigFieldMeta[]): DiscDatabaseOption[] {
 		const kinds = found?.field.disc_kinds;
 		if (!found || !kinds) return [];
 		const chips = kinds.map((k) => DATABASE_KIND_LABELS[k] ?? k);
-		return [{ key: f.key, label: f.label, chips, description: f.help, name: found.provider.label, kinds }];
+		return [
+			{
+				key: f.key,
+				label: f.label,
+				chips,
+				description: f.help,
+				name: found.provider.label,
+				provider: found.provider.id,
+				kinds
+			}
+		];
 	});
 }
 
@@ -47,6 +59,13 @@ function databasesOn(kind: DiscKind, values: Record<string, unknown>, fields: Co
 	return discDatabases(fields)
 		.filter((db) => values[db.key] && db.kinds.includes(kind))
 		.map((db) => db.name);
+}
+
+/** The providers of the disc databases switched off in `values` or not reading discs of `kind`: a ranked list's
+ *  entry for one of them places nothing on such a disc. */
+function databasesUnused(kind: DiscKind, values: Record<string, unknown>, fields: ConfigFieldMeta[]): Set<string> {
+	const unused = discDatabases(fields).filter((db) => !values[db.key] || !db.kinds.includes(kind));
+	return new Set(unused.map((db) => db.provider));
 }
 
 /** Step 3's source lists: one ranked list per media kind. */
@@ -120,12 +139,17 @@ export function withHintIgnored(values: Record<string, unknown>, hint: DiscHint,
 	return HINT_DEFAULT_ORDER.filter((h) => present.has(h));
 }
 
-/** The labels (`enum_labels`) of the entries switched on in a ranked list, in rank order. */
-export function enabledLabels(values: Record<string, unknown>, key: string, fields: ConfigFieldMeta[]): string[] {
+/** The labels (`enum_labels`) of the entries switched on in a ranked list, in rank order, less those in `skip`. */
+export function enabledLabels(
+	values: Record<string, unknown>,
+	key: string,
+	fields: ConfigFieldMeta[],
+	skip: ReadonlySet<string> = new Set()
+): string[] {
 	const v = values[key];
 	if (!Array.isArray(v)) return [];
 	const labels = fields.find((f) => f.key === key)?.enum_labels;
-	return (v as string[]).map((s) => labels?.[s] ?? s);
+	return (v as string[]).filter((s) => !skip.has(s)).map((s) => labels?.[s] ?? s);
 }
 
 interface PreviewSource {
@@ -160,6 +184,7 @@ function discSentence(kind: DiscKind, values: Record<string, unknown>, fields: C
 }
 
 function lookupRow(
+	kind: DiscKind,
 	key: 'movie' | 'tv' | 'music',
 	label: 'Movies' | 'TV shows' | 'Music',
 	listKey: string,
@@ -167,7 +192,8 @@ function lookupRow(
 	values: Record<string, unknown>,
 	fields: ConfigFieldMeta[]
 ): PreviewRow {
-	const sources = enabledLabels(values, listKey, fields).map((l, i) => ({ rank: i + 1, label: l }));
+	const unused = databasesUnused(kind, values, fields);
+	const sources = enabledLabels(values, listKey, fields, unused).map((l, i) => ({ rank: i + 1, label: l }));
 	return {
 		key,
 		label,
@@ -180,10 +206,11 @@ function lookupRow(
 /** The Preview panel's rows for one disc kind, derived live from the form's values. */
 export function previewRows(kind: DiscKind, values: Record<string, unknown>, fields: ConfigFieldMeta[]): PreviewRow[] {
 	const disc: PreviewRow = { key: 'disc', label: 'Disc', sentence: discSentence(kind, values, fields) };
-	if (kind === 'cd') return [disc, lookupRow('music', 'Music', 'music_sources', 'music_auto_apply', values, fields)];
+	if (kind === 'cd')
+		return [disc, lookupRow(kind, 'music', 'Music', 'music_sources', 'music_auto_apply', values, fields)];
 	return [
 		disc,
-		lookupRow('movie', 'Movies', 'movie_sources', 'movie_auto_apply', values, fields),
-		lookupRow('tv', 'TV shows', 'episode_sources', 'tv_auto_apply', values, fields)
+		lookupRow(kind, 'movie', 'Movies', 'movie_sources', 'movie_auto_apply', values, fields),
+		lookupRow(kind, 'tv', 'TV shows', 'episode_sources', 'tv_auto_apply', values, fields)
 	];
 }

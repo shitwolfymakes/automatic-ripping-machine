@@ -38,7 +38,7 @@ describe('IdentityPreview', () => {
 
 		const tv = screen.getByTestId('identity-preview-tv');
 		expect(tv).toHaveTextContent('TV shows');
-		expect(pills(tv).map((p) => p[1])).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(pills(tv).map((p) => p[1])).toEqual(['1 TheDiscDB', '2 TMDb', '3 TVmaze', '4 TVDB']);
 		expect(screen.queryByTestId('identity-preview-music')).not.toBeInTheDocument();
 	});
 
