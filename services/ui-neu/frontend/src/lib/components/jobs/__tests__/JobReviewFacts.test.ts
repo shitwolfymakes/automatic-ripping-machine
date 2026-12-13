@@ -51,7 +51,7 @@ describe('JobReviewFacts', () => {
 		expect(within(match).getByTestId('match-why')).toBeInTheDocument();
 	});
 
-	it('Search again opens the search tab and hides when the job cannot resolve', async () => {
+	it('Search again opens the Title tab and hides when the job cannot resolve', async () => {
 		const { onsearch } = renderFacts(createJob({ actions: actions({ can_resolve: true }) }));
 		await fireEvent.click(within(row('Match')).getByRole('button', { name: 'Search again' }));
 		expect(onsearch).toHaveBeenCalledWith('title');
@@ -59,7 +59,7 @@ describe('JobReviewFacts', () => {
 
 		const cd = renderFacts(createJob({ disc_type: 'cd', actions: actions({ can_resolve: true }) }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Search again' }));
-		expect(cd.onsearch).toHaveBeenCalledWith('music');
+		expect(cd.onsearch).toHaveBeenCalledWith('title');
 		cleanup();
 
 		renderFacts(createJob({ actions: actions({ can_resolve: false }) }));

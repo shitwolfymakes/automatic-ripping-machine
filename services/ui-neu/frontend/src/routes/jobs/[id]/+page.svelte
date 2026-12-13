@@ -12,7 +12,6 @@
 	import JobHeaderActions from '$lib/components/jobs/JobHeaderActions.svelte';
 	import JobTitleBar from '$lib/components/jobs/JobTitleBar.svelte';
 	import JobTabs from '$lib/components/jobs/JobTabs.svelte';
-	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
 	import TitleSearch from '$lib/components/match/TitleSearch.svelte';
 	import JobTracksTable from '$lib/components/jobs/JobTracksTable.svelte';
 	import JobFingerprints from '$lib/components/jobs/JobFingerprints.svelte';
@@ -100,17 +99,26 @@
 
 	const saveSong = (index: number, raw: string) => jobDetail.saveCdField({ field: 'track', index }, raw);
 
-	function handleSeriesApplied() {
+	// The Episodes tab is offered only once the job reads as TV, so it opens after the reload
+	// that brings the new media type; opened sooner, the tab bar would drop it back to Disc.
+	async function openEpisodesAfterLoad() {
+		await jobDetail.load();
 		panels.openSearch('episodes');
+	}
+
+	function handleSeriesApplied() {
 		matching.start();
-		jobDetail.load();
+		void openEpisodesAfterLoad();
 	}
 
 	function handleMediaTypeChanged(type: 'movie' | 'tv') {
-		if (type === 'tv') matching.start();
-		else matching.stop();
-		if (type === 'tv') panels.openSearch('episodes');
-		else panels.show('disc');
+		if (type === 'tv') {
+			matching.start();
+			void openEpisodesAfterLoad();
+			return;
+		}
+		matching.stop();
+		panels.show('disc');
 		jobDetail.load();
 	}
 
@@ -335,38 +343,24 @@
 			<section class="stack">
 				<JobTabs {job} {panels} />
 				<div class="stack" role="tabpanel" id={JOB_TABPANEL_ID} aria-labelledby={jobTabId(tab)}>
-					{#if tab === 'search'}
+					{#if tab === 'title'}
 						<div class="job-detail-header-card job-detail-panel-content">
 							{#if jobDetail.isCdDisc}
 								<MusicSearch {job} discTracks={tracks} onapply={handleMusicApply} />
-							{:else if job.media_type === 'tv'}
-								{@const part = panels.searchPart === 'episodes' ? 'episodes' : 'title'}
-								<div class="stack">
-									<SegmentedSwitch
-										label="Search for"
-										options={[
-											{ value: 'title', text: 'Title' },
-											{ value: 'episodes', text: 'Episodes' }
-										]}
-										value={part}
-										onchange={(next) => panels.openSearch(next === 'episodes' ? 'episodes' : 'title')}
-									/>
-									{#if part === 'episodes'}
-										<EpisodeMatchPanel
-											bind:this={episodePanel}
-											{job}
-											{tracks}
-											matching={matching.active}
-											onchanged={() => jobDetail.load()}
-											onsearchseries={panels.searchSeries}
-										/>
-									{:else}
-										{@render titleSearch(job)}
-									{/if}
-								</div>
 							{:else}
 								{@render titleSearch(job)}
 							{/if}
+						</div>
+					{:else if tab === 'episodes'}
+						<div class="job-detail-header-card job-detail-panel-content">
+							<EpisodeMatchPanel
+								bind:this={episodePanel}
+								{job}
+								{tracks}
+								matching={matching.active}
+								onchanged={() => jobDetail.load()}
+								onsearchseries={panels.searchSeries}
+							/>
 						</div>
 					{:else if tab === 'disc'}
 						<!-- A CD not yet read into tracks lists its songs; every other disc, or a CD with no songs, shows its titles. -->

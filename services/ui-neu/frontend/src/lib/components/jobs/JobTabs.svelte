@@ -9,12 +9,18 @@
 
 	let { job, panels }: Props = $props();
 
-	const LABELS: Record<JobTab, string> = { disc: 'Disc', search: 'Search', metadata: 'Metadata', log: 'Log' };
+	const LABELS: Record<JobTab, string> = {
+		disc: 'Disc',
+		title: 'Title',
+		episodes: 'Episodes',
+		metadata: 'Metadata',
+		log: 'Log'
+	};
 
 	let tabs = $derived(visibleTabs(job));
 	let active = $derived(panels.shown(job));
 
-	// A tab that stops being offered (Search once the rip starts) drops back to Disc,
+	// A tab that stops being offered (Title and Episodes once the rip starts) drops back to Disc,
 	// so it does not reopen when it comes back.
 	$effect(() => {
 		if (active !== panels.tab) panels.show(active);

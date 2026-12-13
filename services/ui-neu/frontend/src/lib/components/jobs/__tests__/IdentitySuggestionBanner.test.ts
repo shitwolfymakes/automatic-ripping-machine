@@ -71,7 +71,7 @@ describe('IdentitySuggestionBanner', () => {
 		const toc_candidates = [{ id: 'a' }, { id: 'b' }];
 		renderBanner(heldJob({ kind: 'music', provider: 'musicbrainz' }, { toc_candidates }), true, false);
 		expect(
-			screen.getByText("One of 2 releases that fit this disc's track layout. Use the Search tab to pick another.")
+			screen.getByText("One of 2 releases that fit this disc's track layout. Use the Title tab to pick another.")
 		).toBeInTheDocument();
 	});
 
