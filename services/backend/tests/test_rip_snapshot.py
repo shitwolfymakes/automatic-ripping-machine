@@ -243,3 +243,20 @@ async def test_the_floor_is_the_scans_recorded_minimum_else_the_config() -> None
     db.rows["config"] = [Config(id=1, min_title_length_seconds=90)]
     await freeze_rip_plan(db, job, None)  # type: ignore[arg-type]
     assert job.rip_invocation is RipInvocation.MKV_ALL
+
+
+@pytest.mark.asyncio
+async def test_start_records_the_shortest_title_the_rip_writes() -> None:
+    job = _job(RipMethod.AUTO, (0, 7200), (1, 3000))
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, 300)  # type: ignore[arg-type]
+    assert job.metadata_json["rip_min_length_seconds"] == 300
+    floor_only = _job(RipMethod.AUTO, (0, 7200))
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), floor_only, 60)  # type: ignore[arg-type]
+    assert floor_only.metadata_json["rip_min_length_seconds"] == 120
+
+
+@pytest.mark.asyncio
+async def test_a_frozen_plan_keeps_the_minimum_it_recorded() -> None:
+    job = _job(RipMethod.AUTO, (0, 7200), invocation=RipInvocation.MKV_ALL)
+    await freeze_rip_plan(_db(_track("t", excluded=False, index=0)), job, 300)  # type: ignore[arg-type]
+    assert "rip_min_length_seconds" not in job.metadata_json
