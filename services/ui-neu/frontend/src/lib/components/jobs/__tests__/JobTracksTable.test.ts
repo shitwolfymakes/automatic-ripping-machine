@@ -115,6 +115,35 @@ describe('JobTracksTable', () => {
 		expect(named).toEqual([true, true, false]);
 	});
 
+	it('shows a failed ticked other version with its fold closed, and keeps the rest folded', () => {
+		renderTable([
+			createTrack({ id: 'trk_1', index: 1, title: null, source_ref: '00800.mpls', status: 'done' }),
+			createTrack({
+				id: 'trk_2',
+				index: 2,
+				title: null,
+				source_ref: '00801.mpls',
+				title_class: 'angle',
+				title_class_ref: '00800.mpls',
+				status: 'failed',
+				last_error: 'MakeMKV exited 1'
+			}),
+			createTrack({
+				id: 'trk_4',
+				index: 4,
+				title: null,
+				source_ref: '00802.mpls',
+				title_class: 'angle',
+				title_class_ref: '00800.mpls',
+				status: 'done'
+			})
+		]);
+		const family = screen.getByTestId('title-family');
+		expect(within(family).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'false');
+		expect(jobRowsIn(family).map((r) => text(cellOf(r, '#')))).toEqual(['2']);
+		expect(within(family).getByText('MakeMKV exited 1')).toBeInTheDocument();
+	});
+
 	it('labels each row like the review card: angle, 3D and an unrippable title', () => {
 		renderTable([
 			createTrack({ id: 'trk_1', index: 1, title: 'Film', source_ref: '00800.mpls:2', stereo_3d: true }),
