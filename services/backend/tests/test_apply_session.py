@@ -502,6 +502,72 @@ def test_apply_duplicate_in_request_collision_for_multi_track_no_track_token(
     assert c["reason"] == "duplicate_in_request"
     assert c["existing_task_id"] is None
     assert c["on_filesystem"] is False
+    assert c["track_ids"] == ["trk_1", "trk_2"]
+    assert c["cause"] == {
+        "field": "template",
+        "source": None,
+        "value": "Iron Man - plex-1080p-h-265.mkv",
+        "template_has_track_token": False,
+        "cleared_example": None,
+    }
+
+
+def test_apply_409_names_a_shared_filename_override_and_its_source(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].output_path_template = "{title} ({year})/{title} - T{track}.{ext}"
+    first = db.rows["tracks"][0]
+    first.custom_filename = "Iron Man Disc"
+    first.identity_provenance = {"custom_filename": "manual"}
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+            custom_filename="Iron Man Disc",
+            identity_provenance={"custom_filename": "manual"},
+        )
+    )
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    (c,) = r.json()["detail"]["collisions"]
+    assert c["output_path"] == "Iron Man (2008)/Iron Man Disc.mkv"
+    assert c["track_ids"] == ["trk_1", "trk_2"]
+    assert c["cause"] == {
+        "field": "custom_filename",
+        "source": "manual",
+        "value": "Iron Man Disc",
+        "template_has_track_token": True,
+        "cleared_example": "Iron Man (2008)/Iron Man - T02.mkv",
+    }
+
+
+def test_apply_409_lists_the_track_on_a_path_already_on_disk(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    (c,) = r.json()["detail"]["collisions"]
+    assert c["track_ids"] == ["trk_1"]
+    assert c["cause"] is None
 
 
 def test_manual_apply_media_mismatch_is_422(signing_key: bytes, tmp_path: Path) -> None:
