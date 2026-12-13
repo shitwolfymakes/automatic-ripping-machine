@@ -10,9 +10,9 @@ const PROVENANCE_LABEL: Record<string, string> = {
 
 const FIELD_LABEL = { season: 'Season', disc_number: 'Disc number', disc_total: 'Disc total' } as const;
 
-/** A claim source's wording: the disc map and an episode placement name their provider, other sources their
- * fixed phrase. */
-function sourceWording(source: string): string | undefined {
+/** A claim source's wording ("set by you", "matched by TMDb"): the disc map and an episode placement name their
+ * provider, other sources their fixed phrase. */
+export function sourceWording(source: string): string | undefined {
 	if (source === DISC_MAP_SOURCE) return `from ${sourceLabel(source)}`;
 	const provider = episodeProvider(source);
 	return provider ? `matched by ${shortSourceLabel(provider)}` : PROVENANCE_LABEL[source];
