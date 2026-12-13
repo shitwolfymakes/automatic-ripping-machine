@@ -907,18 +907,24 @@ async def _handle_collisions(
         # evict an unowned row, and letting it through would trip the
         # output_path unique index on fan-out.
         #
-        # `on_disk`/`duplicate_in_request` collisions always carry
-        # existing_job_id=None too (see CollisionInfo: the field is only
-        # ever populated for reason="existing_task"), but that's a
-        # structurally different "not applicable" sentinel, not an unowned
-        # task — there's no task row to misattribute, so those stay
-        # evictable/same-job.
-        cross_job_collisions = [c for c in collisions if c.reason == "existing_task" and c.existing_job_id != job.id]
-        if cross_job_collisions:
-            # The cross-job (+ unowned-task) subset is what blocks the
-            # apply, but the response should still tell the whole truth
-            # about every colliding path — report the full collision list,
-            # not just the blocking subset.
+        # A `duplicate_in_request` collision blocks too: overwrite replaces
+        # earlier output, but two tracks of this apply sharing one path would
+        # still queue two transcodes onto one file.
+        #
+        # `on_disk` collisions carry existing_job_id=None too (see
+        # CollisionInfo: the field is only ever populated for
+        # reason="existing_task"), but that's a structurally different "not
+        # applicable" sentinel, not an unowned task — there's no task row to
+        # misattribute, so those stay evictable/same-job.
+        blocking = [
+            c
+            for c in collisions
+            if c.reason == "duplicate_in_request" or (c.reason == "existing_task" and c.existing_job_id != job.id)
+        ]
+        if blocking:
+            # The blocking subset is what stops the apply, but the response
+            # should still tell the whole truth about every colliding path —
+            # report the full collision list, not just the blocking subset.
             return ApplySessionOutcome(
                 application=application,
                 tasks=[],
