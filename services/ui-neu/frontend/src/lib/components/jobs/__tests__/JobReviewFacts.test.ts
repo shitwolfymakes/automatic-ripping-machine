@@ -66,12 +66,12 @@ describe('JobReviewFacts', () => {
 		expect(screen.queryByRole('button', { name: 'Search again' })).toBeNull();
 	});
 
-	it('Session shows None yet and a Change button that opens the dialog', async () => {
+	it('Session shows None set and a Change button that opens the dialog', async () => {
 		const { onchangesession } = renderFacts(
 			createJob({ status: 'awaiting_review', actions: actions({ can_apply: true }) })
 		);
 		const session = row('Session');
-		expect(session).toHaveTextContent('None yet');
+		expect(session).toHaveTextContent(/^Session\s*None set\s*Change$/);
 		await fireEvent.click(within(session).getByRole('button', { name: 'Change' }));
 		expect(onchangesession).toHaveBeenCalledTimes(1);
 		cleanup();
@@ -81,10 +81,10 @@ describe('JobReviewFacts', () => {
 		expect(screen.queryByRole('button', { name: 'Change' })).toBeNull();
 	});
 
-	it('Session says None yet only before the rip or while a ripped disc waits for one', () => {
+	it('Session says None set only before the rip or while a ripped disc waits for one', () => {
 		for (const status of ['ripped', 'ripped_awaiting_identify'] as const) {
 			renderFacts(createJob({ status, actions: actions({ can_apply: true }) }));
-			expect(row('Session')).toHaveTextContent('None yet');
+			expect(row('Session')).toHaveTextContent('None set');
 			expect(within(row('Session')).getByRole('button', { name: 'Change' })).toBeInTheDocument();
 			cleanup();
 		}
@@ -95,6 +95,35 @@ describe('JobReviewFacts', () => {
 			expect(screen.queryByText('Session', { selector: 'dt' }), status).toBeNull();
 			cleanup();
 		}
+	});
+
+	it('an unmatched CD asks for a release, with no video detail', () => {
+		renderFacts(
+			createJob({
+				status: 'awaiting_review',
+				disc_type: 'cd',
+				media_type: 'music',
+				title: '',
+				year: 1999,
+				actions: actions({ can_resolve: false })
+			})
+		);
+		expect(row('Match').querySelector('dd')).toHaveTextContent(/^No match, pick a release with Search$/);
+	});
+
+	it('a matched CD reads its provider with no video detail', () => {
+		renderFacts(
+			createJob({
+				status: 'awaiting_review',
+				disc_type: 'cd',
+				media_type: 'music',
+				title: 'Kind of Blue',
+				year: 1959,
+				actions: actions({ can_resolve: false }),
+				metadata_json: { identity: { provider: 'musicbrainz' } } as never
+			})
+		);
+		expect(row('Match').querySelector('dd')).toHaveTextContent(/^Matched on MusicBrainz$/);
 	});
 
 	it('a disc of unknown kind gets the video facts', () => {

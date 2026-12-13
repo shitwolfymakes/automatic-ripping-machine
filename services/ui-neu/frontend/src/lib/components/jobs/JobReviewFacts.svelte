@@ -19,7 +19,7 @@
 		tracks: TrackView[];
 		/** Where the job stands in review: the Versions switch and the Rip row end once the rip starts. */
 		gate: ReviewGate;
-		/** The session the job will transcode with, or null for none yet. */
+		/** The session the job will transcode with, or null when none is set. */
 		sessionName: string | null;
 		/** An admin may change the session and the versions to rip. */
 		canEdit: boolean;
@@ -54,10 +54,10 @@
 	let plan = $derived(gate.ripStarted ? null : ripPlanSummary(tracks, job));
 	// A whole-disc read still writes the unticked titles.
 	let planWarning = $derived(plan ? ripPlanWarning(plan) : null);
-	// None yet while the job can still take a session: before the rip, or ripped and waiting for one.
+	// None set while the job can still take a session: before the rip, or ripped and waiting for one.
 	// Otherwise an unknown name means one was applied after the rip or routed by default: no row.
 	let waitingForSession = $derived(!gate.ripStarted || gate.isPostRip || gate.rippedNeedsIdentity);
-	let session = $derived(sessionName ?? (waitingForSession ? 'None yet' : null));
+	let session = $derived(sessionName ?? (waitingForSession ? 'None set' : null));
 </script>
 
 {#snippet searchAgain()}

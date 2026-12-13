@@ -25,7 +25,10 @@
 	let isMiss = $derived(isIdentifyMiss(job));
 	// Why the applied title was chosen; a miss has no match to explain (its closest candidate is in the miss line).
 	let whyMatch = $derived(isMiss ? null : identifyReportOf(job));
-	let matchDetail = $derived(matchDetailLine(job, isTv, jobMeta.video_type));
+	// A CD's match is a release: no video kind or year after it, and Search finds a release.
+	let isCd = $derived(job.disc_type === 'cd');
+	let matchDetail = $derived(isCd ? '' : matchDetailLine(job, isTv, jobMeta.video_type));
+	let searchFor = $derived(isTv ? 'show' : isCd ? 'release' : 'title');
 	let showProvider = $derived(matchProviderLabel(job));
 </script>
 
@@ -45,7 +48,7 @@
 			<span class="disc-review-widget-needs">{isTv ? 'Needs show' : 'No match'}</span><span
 				class="disc-review-widget-muted"
 				data-testid={missLine ? 'identify-miss-reason' : undefined}
-				>, {missLine ?? `pick a ${isTv ? 'show' : 'title'} with Search`}</span
+				>, {missLine ?? `pick a ${searchFor} with Search`}</span
 			>
 		{/if}
 		<MatchWhy report={whyMatch} setByHand={job.identity_provenance?.title === 'manual'} />
