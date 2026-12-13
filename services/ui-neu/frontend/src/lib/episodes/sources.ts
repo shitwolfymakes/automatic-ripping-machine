@@ -4,10 +4,17 @@ import { providerLabel } from '$lib/settings/provider-labels';
 import { providersWith } from '$lib/stores/metadata-providers.svelte';
 import type { IdentityView, SourceSummary } from '$lib/types/api.gen';
 
+/** The claim source id prefix of every placement: the disc map and each episode-runtime match. */
+const PLACEMENT_PREFIX = 'placement:';
 /** The claim source id prefix of an episode-runtime placement; the provider follows it. */
 export const EPISODE_PREFIX = 'placement:episode_runtime:';
 /** The claim source id of the disc map placement. */
 export const DISC_MAP_SOURCE = 'placement:disc_map';
+
+/** Whether a claim source id is a placement source: the disc map or an episode-runtime match. */
+export function isPlacementSource(sourceId: string): boolean {
+	return sourceId.startsWith(PLACEMENT_PREFIX);
+}
 
 /** The provider an episode source id names; null for any other source, or a suffix that is no episode provider
  * of the provider list. */
@@ -30,14 +37,14 @@ export function sourceLabel(sourceId: string): string {
 	return sourceId;
 }
 
-/** The episode source the resolver applied, in its order: the pin, then the
+/** The placement source the resolver applied, in its order: the pin, then the
  * source the tracks' provenance names (what actually won), then the first ok
  * clean source, then the first ok held source (applied as a guess). */
 export function activeSource(identity: IdentityView): string | null {
 	const pinned = identity.pin?.episode;
 	if (pinned) return pinned;
 	const sources = identity.sources ?? {};
-	const ok = Object.keys(sources).filter((id) => id.startsWith(EPISODE_PREFIX) && sources[id]?.status === 'ok');
+	const ok = Object.keys(sources).filter((id) => isPlacementSource(id) && sources[id]?.status === 'ok');
 	const counts = new Map<string, number>();
 	for (const t of identity.tracks ?? []) {
 		for (const src of Object.values(t.identity_provenance ?? {})) {
@@ -90,14 +97,18 @@ export function shortSourceLabel(id: string | null | undefined): string {
 	return id ? providerLabel(id) : '';
 }
 
-/** The source the per-row picker lists episodes from: the active source,
- * else the first of `episodeSources` that ran and could answer (ok or
- * miss); null when none did. */
+/** The source the per-row picker lists episodes from: the active source
+ * when it is an episode source, else the first of `episodeSources` that ran
+ * and could answer (ok or miss). With nothing ran, the first of
+ * `episodeSources` when another source (the disc map) placed the tracks;
+ * null otherwise. */
 export function pickerSourceFor(identity: IdentityView | null, active: string | null): string | null {
-	if (active) return episodeProvider(active);
+	const own = episodeProvider(active);
+	if (own) return own;
 	const ran = episodeSources().find((id) => {
 		const st = identity?.sources?.[episodeSourceId(id)]?.status;
 		return st === 'ok' || st === 'miss';
 	});
-	return ran ?? null;
+	if (ran) return ran;
+	return active ? (episodeSources()[0] ?? null) : null;
 }
