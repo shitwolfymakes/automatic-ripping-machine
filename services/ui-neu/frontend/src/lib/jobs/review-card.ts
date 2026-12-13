@@ -1,4 +1,6 @@
 // The review card's text, built from the job's state.
+import type { ReviewGate } from '$lib/jobs/review-gate';
+import { heldReportOf } from '$lib/jobs/review';
 import type { JobView, ScanFailureReason, TitlesReadView } from '$lib/types/api.gen';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import { videoTypeLabel } from '$lib/jobs/fields';
@@ -34,6 +36,23 @@ export function reviewStatusLabel(flags: StatusLabelFlags): string {
 	if (flags.postRip) return 'Ripped: Apply Session';
 	if (flags.rippedNeedsIdentity) return 'Ripped: Needs Identity';
 	return 'Awaiting Review';
+}
+
+/** The status bar's label for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
+export function reviewStatusLabelOf(
+	job: JobView,
+	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
+	previouslyRipped: boolean,
+	titles: TitlesReadView['state'] | undefined
+): string {
+	return reviewStatusLabel({
+		previouslyRipped,
+		suggestion: !!heldReportOf(job),
+		reviewGate: gate.isReviewGate,
+		postRip: gate.isPostRip,
+		rippedNeedsIdentity: gate.rippedNeedsIdentity,
+		titles
+	});
 }
 
 /** The review countdown's state: why the ripper holds it, and whether it is frozen. */

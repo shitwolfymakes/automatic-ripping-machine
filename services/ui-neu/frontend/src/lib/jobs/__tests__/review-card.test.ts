@@ -10,6 +10,7 @@ import {
 	reviewCountdown,
 	reviewSourceRow,
 	reviewStatusLabel,
+	reviewStatusLabelOf,
 	startBlockedReason,
 	titlesFailedNote,
 	type StatusLabelFlags
@@ -24,6 +25,19 @@ const none: StatusLabelFlags = {
 	postRip: false,
 	rippedNeedsIdentity: false
 };
+
+describe('reviewStatusLabelOf', () => {
+	const gate = { isReviewGate: true, isPostRip: false, rippedNeedsIdentity: false };
+
+	it('reads the gate and the held report from the job', () => {
+		const plain = createJob();
+		expect(reviewStatusLabelOf(plain, gate, false, undefined)).toBe('Ready: Review & Start');
+		expect(reviewStatusLabelOf(plain, gate, true, undefined)).toBe('Already ripped: Rip again or Discard');
+		expect(reviewStatusLabelOf(plain, gate, false, 'pending')).toBe('Reading titles with MakeMKV...');
+		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
+		expect(reviewStatusLabelOf(held, gate, false, undefined)).toBe('Confirm the title: use it or search');
+	});
+});
 
 describe('reviewStatusLabel', () => {
 	it('says Awaiting Review when no flag is set', () => {

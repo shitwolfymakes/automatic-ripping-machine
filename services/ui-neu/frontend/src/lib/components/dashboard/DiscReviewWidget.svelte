@@ -18,7 +18,7 @@
 		cancelWording,
 		reviewCountdown,
 		reviewSourceRow,
-		reviewStatusLabel,
+		reviewStatusLabelOf,
 		titlesFailedNote
 	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
@@ -114,7 +114,8 @@
 		wholeDiscOffered,
 		retryPending
 	} = $derived(gate);
-	// Read apart from the gate: the failure note needs the read's reason, not only its state.
+	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason. Read
+	// apart from the gate, whose flags carry only the read's state.
 	let titlesRead = $derived(reviewData.detail?.titles_read);
 	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
@@ -140,16 +141,7 @@
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
 	let suggestion = $derived(heldReportOf(displayJob));
-	let statusLabel = $derived(
-		reviewStatusLabel({
-			previouslyRipped: !!previousId,
-			suggestion: !!suggestion,
-			reviewGate: isReviewGate,
-			postRip: isPostRip,
-			rippedNeedsIdentity,
-			titles: titlesRead?.state
-		})
-	);
+	let statusLabel = $derived(reviewStatusLabelOf(displayJob, gate, !!previousId, titlesRead?.state));
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
 	let episodeRow = $derived(
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
