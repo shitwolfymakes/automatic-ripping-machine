@@ -8,7 +8,9 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackToRow, nonEpisode, factChips } from '$lib/jobs/review-rows';
-	import { refIndexOf, titleClassLabel, manualEdits, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { refIndexOf, NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+	import { plainRowNote } from '$lib/jobs/title-row-note';
+	import FamilyHead, { noSelectAll } from './FamilyHead.svelte';
 	import { familiesOf, familyAnchor, groupTitles, type RowNote } from '$lib/jobs/title-groups';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
@@ -100,22 +102,11 @@
 		openSearchTrackIds = new Set([...openSearchTrackIds].filter((id) => id !== trackId));
 		onrefresh?.();
 	}
-
-	function noteOf(track: TrackView): RowNote {
-		return {
-			reason: null,
-			chooseAnother: null,
-			edits: manualEdits(track),
-			label: titleClassLabel(track, refIndex),
-			facts: factChips(trackToRow(track, refIndex))
-		};
-	}
 </script>
 
 <!-- No select-all over a series' episodes. -->
-{#snippet noSelectAll()}{/snippet}
 {#snippet familyHead()}
-	{@render head?.(noSelectAll)}
+	{#if head}<FamilyHead {head} />{/if}
 {/snippet}
 
 {#snippet cardRow(track: TrackView)}
@@ -252,7 +243,7 @@
 			<tbody>
 				{#each kept as track (track.id)}
 					{#if row}
-						{@render row(track, noteOf(track))}
+						{@render row(track, plainRowNote(track, refIndex))}
 					{:else}
 						{@render cardRow(track)}
 					{/if}

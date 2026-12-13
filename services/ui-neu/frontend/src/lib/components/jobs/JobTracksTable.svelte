@@ -32,6 +32,7 @@
 	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import { isVideoDiscType } from '$lib/jobs/type';
+	import { noSelectAll } from './FamilyHead.svelte';
 
 	interface Props {
 		job: JobView;
@@ -150,8 +151,6 @@
 		<th class="table-header">Transcode</th>
 	{/if}
 {/snippet}
-
-{#snippet noSelectAll()}{/snippet}
 
 <!-- Under a title's name: why it is kept, Choose another while the review is open, its playlist,
      whether MakeMKV can rip it, and whether its tick or category was set by hand. -->

@@ -9,7 +9,7 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
-	import { categoryText, factChips, trackToRow } from '$lib/jobs/review-rows';
+	import { categoryText } from '$lib/jobs/review-rows';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import {
 		NOT_LISTED_LABEL,
@@ -17,10 +17,11 @@
 		manualEdits,
 		notContentText,
 		playlistOf,
-		refIndexOf,
-		titleClassLabel
+		refIndexOf
 	} from '$lib/jobs/title-class';
 	import { familyAnchor, type GroupKey, type RowNote, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
+	import { plainRowNote } from '$lib/jobs/title-row-note';
+	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
@@ -185,12 +186,12 @@
 
 	function noteOf(track: TrackView): RowNote {
 		const skipped = notContent ? undefined : skippedOf(track);
+		const note = plainRowNote(track, refIndex);
 		return {
+			...note,
 			reason: notContent ? notContentText(track, refIndex).detail : keptReason(track),
 			chooseAnother: skipped ? () => chooseAnother(skipped) : null,
-			edits: manualEdits(track),
-			label: titleClassLabel(track, refIndex),
-			facts: factChips(trackToRow(track, refIndex)).filter((c) => c.testid !== 'track-unrippable')
+			facts: note.facts.filter((c) => c.testid !== 'track-unrippable')
 		};
 	}
 </script>
@@ -208,15 +209,13 @@
 	{/if}
 {/snippet}
 
-<!-- A family's caller rows share the caller's columns, without the select-all. -->
-{#snippet noSelectAll()}{/snippet}
 {#snippet familyHead()}
-	{@render head?.(noSelectAll)}
+	{#if head}<FamilyHead {head} />{/if}
 {/snippet}
 
 {#snippet cardRow(track: TrackView)}
 	{@const ticked = !track.excluded}
-	{@const { reason, label, facts, edits } = noteOf(track)}
+	{@const { reason, chooseAnother: openFamily, label, facts, edits } = noteOf(track)}
 	{@const skipped = notContent ? undefined : skippedOf(track)}
 	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
 	<tr class="table-row">
@@ -242,11 +241,7 @@
 				<div class="review-tracks-table-muted" data-testid="track-reason">
 					{reason}
 					{#if skipped}
-						<a
-							class="btn-link"
-							href="#{familyAnchor(skipped)}"
-							onclick={() => (openFamilies[familyAnchor(skipped)] = true)}>Choose another</a
-						>
+						<a class="btn-link" href="#{familyAnchor(skipped)}" onclick={openFamily}>Choose another</a>
 					{/if}
 				</div>
 			{/if}
