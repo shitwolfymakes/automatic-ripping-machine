@@ -34,6 +34,8 @@ export interface EpisodeRow {
 	handSet: boolean;
 	/** The output name was set by hand. */
 	nameSet: boolean;
+	/** The track's own output name; null when the template names it. */
+	customName: string | null;
 	/** The placing source suggests leaving this included track out. */
 	skip: boolean;
 	/** The refs of the other rows placed on the same episode, joined; null when none. */
@@ -122,7 +124,8 @@ function duplicates(tracks: TrackView[], byTrack: Map<string, TrackIdentityView>
 	for (const a of spans) {
 		for (const b of spans) {
 			if (a === b || !a.s || !b.s || a.s.season !== b.s.season) continue;
-			if (a.s.from <= b.s.to && b.s.from <= a.s.to) found.set(a.tr.id, [...(found.get(a.tr.id) ?? []), b.tr.source_ref]);
+			if (a.s.from <= b.s.to && b.s.from <= a.s.to)
+				found.set(a.tr.id, [...(found.get(a.tr.id) ?? []), b.tr.source_ref]);
 		}
 	}
 	return found;
@@ -176,6 +179,7 @@ export function buildRows(
 			changed: proposed !== null && proposed.code !== current,
 			handSet: o.kind === 'you',
 			nameSet: t?.identity_provenance?.custom_filename === MANUAL,
+			customName: t?.custom_filename ?? null,
 			skip: !excluded && proposal?.selected === false,
 			duplicateOf: repeats.get(track.id)?.join(', ') ?? null,
 			season: t?.season ?? track.season ?? null,
@@ -203,7 +207,8 @@ export function placementMark(row: EpisodeRow, headerSource: string | null): Pla
 		const text = row.confidence == null ? 'guess' : `guess ${row.confidence.toFixed(2)}`;
 		return { text, tone: 'warning', title: row.holdReason };
 	}
-	if (kind === 'auto' && source && source !== headerSource) return { text: sourceLabel(source), tone: 'info', title: null };
+	if (kind === 'auto' && source && source !== headerSource)
+		return { text: sourceLabel(source), tone: 'info', title: null };
 	return null;
 }
 

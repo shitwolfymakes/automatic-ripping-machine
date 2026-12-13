@@ -174,7 +174,8 @@ describe('buildRows', () => {
 describe('every claim source places a row', () => {
 	const discMap = () => {
 		const id = identity({ sources: { 'placement:disc_map': { status: 'ok' } } });
-		for (const t of id.tracks!) t.identity_provenance = { episode_number: 'placement:disc_map', role: 'placement:disc_map' };
+		for (const t of id.tracks!)
+			t.identity_provenance = { episode_number: 'placement:disc_map', role: 'placement:disc_map' };
 		return id;
 	};
 	it("TheDiscDB's rows are automatic, from the disc map", () => {
@@ -237,7 +238,7 @@ describe('placementMark', () => {
 });
 
 describe('skip and duplicate marks', () => {
-	it("flags a track the winning source suggests skipping while it is still included", () => {
+	it('flags a track the winning source suggests skipping while it is still included', () => {
 		const id = identity();
 		id.tracks![1].proposals!['placement:episode_runtime:tmdb'].selected = false;
 		expect(buildRows(tracks, id, null)[1].skip).toBe(true);
