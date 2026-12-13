@@ -4,14 +4,14 @@
 	// carries a mark only where it is not the header source's own.
 	import { placementMark, type EpisodeRow } from '../../episodes/episode-model';
 	import type { OutputNames } from '../../episodes/output-names';
-	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { rowRipState, tickMeaning, tickTitle, type RipMark } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
 	import InlineField from '../shared/InlineField.svelte';
 	import SeasonSelect from './SeasonSelect.svelte';
 
 	interface Props {
-		/** The job the rows belong to: its rip mode and state say what a tick does. */
-		job: Pick<JobView, 'rip_method' | 'rip_invocation' | 'status'>;
+		/** The job the rows belong to: its rip mode, state and minimum title length say what a tick does. */
+		job: Pick<JobView, 'rip_method' | 'rip_invocation' | 'status' | 'metadata_json'>;
 		rows: EpisodeRow[];
 		/** The session's output names; null when no session is routed. */
 		output?: OutputNames | null;
@@ -36,6 +36,8 @@
 		onrevert?: (trackId: string) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
+		/** The live rip percent of a track being ripped; null before its first report. */
+		ripPct?: (trackId: string) => number | null;
 	}
 	let {
 		job,
@@ -54,7 +56,8 @@
 		onpick,
 		onrename,
 		onrevert,
-		onexclude
+		onexclude,
+		ripPct
 	}: Props = $props();
 
 	// The row whose placement is open for editing; one at a time.
@@ -90,6 +93,9 @@
 
 	const seasonOf = (row: EpisodeRow) => row.season ?? panelSeason ?? null;
 	const MARK_CHIP = { you: 'chip-success', warning: 'chip-warning', info: 'chip-info' } as const;
+	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
+	const ripStateOf = (row: EpisodeRow) =>
+		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row.trackId) ?? null) : null);
 	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
@@ -157,11 +163,16 @@
 	{/if}
 {/snippet}
 
-<!-- How the placement was reached: the mark, a suggested skip, a repeated episode. -->
+<!-- The rip state, then how the placement was reached: the mark, a suggested skip, a repeated episode. -->
 {#snippet marks(row: EpisodeRow)}
 	{@const mark = matching ? null : placementMark(row, headerSource)}
-	{#if mark || (row.skip && !matching) || row.duplicateOf}
+	{@const rip = ripStateOf(row).mark}
+	{#if mark || (row.skip && !matching) || row.duplicateOf || rip}
 		<div class="episode-rows-marks">
+			{#if rip}
+				{@const chip = RIP_CHIP[rip.tone]}
+				<span class={chip ? `${chip} chip-sm tabular-nums` : 'episode-rows-muted'} title={rip.title}>{rip.text}</span>
+			{/if}
 			{#if mark}<span class="chip chip-sm {MARK_CHIP[mark.tone]}" title={mark.title}>{mark.text}</span>{/if}
 			{#if row.skip && !matching}
 				<span class="chip chip-sm chip-warning" title="{headerLabel ?? 'The source'} suggests skipping this track"
@@ -175,8 +186,9 @@
 
 {#snippet outputName(row: EpisodeRow)}
 	{@const name = output?.names.get(row.trackId)}
-	{#if row.excluded}
-		<span class="episode-rows-muted">Excluded, not transcoded</span>
+	{@const noName = ripStateOf(row).noName}
+	{#if noName}
+		<span class="episode-rows-muted">{noName}</span>
 	{:else}
 		<div class="episode-rows-output" title={name?.path}>
 			{#if name?.prefix}<span class="episode-rows-muted">{name.prefix}</span>{/if}
@@ -195,13 +207,14 @@
 {#snippet include(row: EpisodeRow)}
 	<span class="episode-rows-include">
 		{#if onexclude}
+			{@const locked = ripStateOf(row).locked}
 			<input
 				type="checkbox"
 				aria-label="Include {row.ref}"
 				checked={!row.excluded}
 				onchange={(e) => onexclude?.(row.trackId, !e.currentTarget.checked)}
-				title={tickTitle(tickMeaning(row, job))}
-				disabled={row.status === 'skipped'}
+				title={locked ?? tickTitle(tickMeaning(row, job))}
+				disabled={locked !== null}
 			/>
 		{:else}
 			<span class="episode-rows-muted">{row.excluded ? 'Excluded' : 'Included'}</span>

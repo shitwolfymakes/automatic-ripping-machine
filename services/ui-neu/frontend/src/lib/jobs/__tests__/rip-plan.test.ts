@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { createTrack } from '$lib/__fixtures__/job';
-import { ripPlanSummary, ripPlanWarning, tickMeaning, tickTitle, type RipPlanSummary } from '../rip-plan';
+import { ripPlanSummary, ripPlanWarning, rowRipState, tickMeaning, tickTitle, type RipPlanSummary } from '../rip-plan';
+import type { TrackStatus } from '$lib/types/api.gen';
 
 type Job = Parameters<typeof tickMeaning>[1];
 
@@ -161,5 +162,88 @@ describe('ripPlanWarning', () => {
 		expect(ripPlanWarning(summary({}))).toBeNull();
 		expect(ripPlanWarning(summary({ mode: 'mkv_all', unticked: 0 }))).toBeNull();
 		expect(ripPlanWarning(summary({ mode: 'mkv_all', started: true }))).toBeNull();
+	});
+});
+
+describe('rowRipState', () => {
+	type RowJob = Parameters<typeof rowRipState>[1];
+	const before = (rip_method: RowJob['rip_method']): RowJob => ({
+		rip_method,
+		rip_invocation: null,
+		status: 'awaiting_review',
+		metadata_json: {}
+	});
+	const after = (rip_invocation: RowJob['rip_invocation'], min: number | null = 120): RowJob => ({
+		rip_method: 'auto',
+		rip_invocation,
+		status: 'ripping',
+		metadata_json: { rip_min_length_seconds: min }
+	});
+	const track = (status: TrackStatus, excluded = false, seconds: number | null = 3000) => ({
+		status,
+		excluded,
+		seconds
+	});
+
+	it('leaves a ticked title before Start alone', () => {
+		expect(rowRipState(track('queued'), before('auto'), null)).toEqual({ locked: null, mark: null, noName: null });
+	});
+
+	it.each(['auto', 'per_title'] as const)('says an unticked title is skipped at Start when the method is %s', (m) => {
+		const s = rowRipState(track('queued', true), before(m), null);
+		expect(s.locked).toBeNull();
+		expect(s.mark?.text).toBe('skipped at Start');
+		expect(s.noName).toBe('Not transcoded');
+	});
+
+	it('says an unticked title of a full-disc method still rips', () => {
+		const s = rowRipState(track('queued', true), before('mkv_all'), null);
+		expect(s.locked).toBeNull();
+		expect(s.mark?.text).toBe('rips, not transcoded');
+		expect(s.noName).toBe('Not transcoded');
+	});
+
+	it('shows the rip percent of a title being ripped', () => {
+		const s = rowRipState(track('in_progress'), after('per_title'), 42.4);
+		expect(s).toEqual({ locked: null, mark: { text: 'ripping 42%', tone: 'ripping', title: null }, noName: null });
+		expect(rowRipState(track('in_progress'), after('per_title'), null).mark?.text).toBe('ripping');
+	});
+
+	it('locks a title a per-title rip skipped', () => {
+		const s = rowRipState(track('skipped', true), after('per_title'), null);
+		expect(s.locked).toBe('Not ripped: it was unticked at Start. Rip the disc again to get it.');
+		expect(s.mark?.text).toBe('not ripped');
+		expect(s.noName).toBe('No file');
+	});
+
+	it('locks a title whose rip was cancelled', () => {
+		const s = rowRipState(track('cancelled', true), after('per_title'), null);
+		expect(s.locked).toBe('Not ripped: its rip was cancelled. Rip the disc again to get it.');
+		expect(s.noName).toBe('No file');
+	});
+
+	it('keeps an unticked title of a full-disc rip includable', () => {
+		const s = rowRipState(track('done', true), after('mkv_all'), null);
+		expect(s.locked).toBeNull();
+		expect(s.mark?.text).toBe('ripped, not transcoded');
+		expect(s.noName).toBeNull();
+	});
+
+	it('locks a title shorter than the rip minimum, naming the minimum', () => {
+		const s = rowRipState(track('failed', true, 45), after('mkv_all', 120), null);
+		expect(s.locked).toBe('Not ripped: shorter than the 2:00 minimum this rip used.');
+		expect(s.mark?.text).toBe('not ripped: under 2:00');
+		expect(s.noName).toBe('No file');
+	});
+
+	it('locks a failed title and keeps its name editable', () => {
+		const s = rowRipState(track('failed', false, 3000), after('per_title', 120), null);
+		expect(s.locked).toBe('Rip failed: there is no file to transcode.');
+		expect(s.mark).toEqual({ text: 'rip failed', tone: 'failed', title: null });
+		expect(s.noName).toBeNull();
+	});
+
+	it('reads a failure as a rip failure when the minimum is unknown', () => {
+		expect(rowRipState(track('failed', false, 45), after('mkv_all', null), null).mark?.text).toBe('rip failed');
 	});
 });
