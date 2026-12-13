@@ -18,6 +18,16 @@ describe('JobPanels', () => {
 		expect(panels.searchPart).toBe('episodes');
 	});
 
+	it('remembers the Log tab was shown, after another tab shows', () => {
+		const panels = new JobPanels();
+		expect(panels.logShown).toBe(false);
+		panels.show('metadata');
+		expect(panels.logShown).toBe(false);
+		panels.show('log');
+		panels.show('disc');
+		expect(panels.logShown).toBe(true);
+	});
+
 	it('openSearch opens the Search tab on the given part', () => {
 		const panels = new JobPanels();
 		panels.openSearch('music');

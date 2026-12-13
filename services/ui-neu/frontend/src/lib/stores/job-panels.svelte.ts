@@ -15,9 +15,12 @@ export class JobPanels {
 	searchPart = $state<SearchPart>('title');
 	// Search type TitleSearch opens with; set when the episode panel asks for a series search.
 	titleInitialType = $state<'movie' | 'tv' | undefined>(undefined);
+	// Once shown, the Log panel stays mounted (hidden under other tabs) so its live stream and lines survive tab switches.
+	logShown = $state(false);
 
 	show = (tab: JobTab): void => {
 		this.tab = tab;
+		if (tab === 'log') this.logShown = true;
 	};
 
 	openSearch = (part: SearchPart): void => {

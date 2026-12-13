@@ -412,9 +412,15 @@
 						{:else if !d.fingerprints?.length}
 							<p class="panel-hint">No metadata yet</p>
 						{/if}
-					{:else if tab === 'log'}
-						<!-- Live, per-service job log (backend + ripper + transcode aggregated) -->
-						<JobLogPanel jobId={job.id} {job} defaultOpen />
+					{/if}
+					<!-- Live, per-service job log (backend + ripper + transcode aggregated). Kept mounted once
+					     shown, hidden under the other tabs, so the stream and its lines survive a tab switch. -->
+					{#if panels.logShown}
+						<div hidden={tab !== 'log'}>
+							{#key job.id}
+								<JobLogPanel jobId={job.id} {job} defaultOpen />
+							{/key}
+						</div>
 					{/if}
 				</div>
 			</section>

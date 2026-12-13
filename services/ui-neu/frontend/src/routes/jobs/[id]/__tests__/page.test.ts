@@ -133,6 +133,8 @@ import {
 	retryTitlesRead
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
+import { fetchJobLog } from '$lib/api/logs';
+import { wsClient } from '$lib/api/ws';
 import { fetchIdentity } from '$lib/api/identity';
 import { ApiError } from '$lib/api/client';
 const mockFetchJob = vi.mocked(fetchJob);
@@ -204,6 +206,82 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByRole('tablist').nextElementSibling).toBe(panel);
 		await waitFor(() => {
 			expect(screen.getByTestId('job-log-open')).toHaveAttribute('href', '/logs/job_42');
+		});
+	});
+
+	describe('the live log across tab switches', () => {
+		const logSubscriptions = () =>
+			vi.mocked(wsClient.subscribe).mock.calls.filter(([topic]) => topic === 'logs.job_42');
+
+		// A live job, so the Log panel subscribes to the stream.
+		const ripping = () => ({ ...createJobDetail(), job: createJob({ id: 'job_42', status: 'ripping' }) });
+		const fetchJobImpl = mockFetchJob.getMockImplementation()!;
+		afterEach(() => {
+			mockFetchJob.mockImplementation(fetchJobImpl);
+			vi.mocked(wsClient.subscribe).mockImplementation(() => vi.fn());
+		});
+
+		async function visit(name: string) {
+			await fireEvent.click(await screen.findByRole('tab', { name }));
+		}
+
+		it('opens the stream and fetches the log once over Disc, Log, Disc, Log', async () => {
+			mockFetchJob.mockResolvedValue(ripping());
+			renderComponent(Page);
+			await visit('Disc');
+			await visit('Log');
+			await waitFor(() => expect(logSubscriptions()).toHaveLength(1));
+			await visit('Disc');
+			await visit('Log');
+			expect(logSubscriptions()).toHaveLength(1);
+			expect(fetchJobLog).toHaveBeenCalledTimes(1);
+		});
+
+		it('keeps a visited log out of the accessibility tree while another tab shows', async () => {
+			renderComponent(Page);
+			await visit('Log');
+			const log = await screen.findByTestId('job-log-open');
+			await visit('Disc');
+			expect(screen.getByRole('tabpanel', { name: 'Disc' })).toContainElement(log);
+			expect(screen.queryByTestId('job-log-open')).toBe(log);
+			expect(log.closest('[hidden]')).not.toBeNull();
+			expect(screen.queryByRole('link', { name: 'Open full log' })).toBeNull();
+		});
+
+		it('does not fetch the log before the Log tab is visited', async () => {
+			renderComponent(Page);
+			await screen.findByRole('heading', { name: 'Test Movie' });
+			expect(fetchJobLog).not.toHaveBeenCalled();
+		});
+
+		it("swaps to the next job's log when client-side navigation changes the job id", async () => {
+			mockFetchJob.mockImplementation((id: string) =>
+				Promise.resolve({ ...createJobDetail(), job: createJob({ id, status: 'ripping' }) })
+			);
+			const stores = (await import('$app/stores')) as unknown as { __setPageId: (id: string) => void };
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_42', 200));
+			try {
+				stores.__setPageId('job_43');
+				await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_43', 200));
+				expect(wsClient.subscribe).toHaveBeenCalledWith('logs.job_43', expect.any(Function));
+			} finally {
+				stores.__setPageId('job_42');
+			}
+		});
+
+		it('closes the stream when the page unmounts', async () => {
+			const unsubscribe = vi.fn();
+			vi.mocked(wsClient.subscribe).mockReturnValue(unsubscribe);
+			mockFetchJob.mockResolvedValue(ripping());
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(logSubscriptions()).toHaveLength(1));
+			await visit('Disc');
+			expect(unsubscribe).not.toHaveBeenCalled();
+			cleanup();
+			expect(unsubscribe).toHaveBeenCalled();
 		});
 	});
 
