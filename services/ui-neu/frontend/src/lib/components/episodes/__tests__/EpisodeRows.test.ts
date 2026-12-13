@@ -90,10 +90,27 @@ function rows(list: EpisodeRow[], props: Record<string, unknown> = {}) {
 }
 
 describe('EpisodeRows columns', () => {
-	it('reads Include, Placement, Output name, Track, Length, then actions', () => {
+	it('reads Include, Placement, Match, Output name, Track, Length, then actions', () => {
 		rows([row('queued', { origin: auto })]);
 		const heads = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(heads).toEqual(['Include', 'Placement', 'Output name', 'Track', 'Length', 'Actions']);
+		expect(heads).toEqual(['Include', 'Placement', 'Match', 'Output name', 'Track', 'Length', 'Actions']);
+	});
+	it('puts the guess, the skip suggestion and a repeated episode in the Match column', () => {
+		rows([
+			row('queued', {
+				origin: { kind: 'guess', source: TMDB },
+				confidence: 0.5,
+				skip: true,
+				duplicateOf: 't04'
+			})
+		]);
+		const cells = within(screen.getAllByRole('row')[1]).getAllByRole('cell');
+		const match = cells[2];
+		expect(within(match).getByText('guess 0.50')).toBeInTheDocument();
+		expect(within(match).getByText('skip?')).toBeInTheDocument();
+		expect(within(match).getByText('same episode as t04')).toBeInTheDocument();
+		expect(within(cells[0]).queryByText('skip?')).toBeNull();
+		expect(within(cells[1]).queryByText('guess 0.50')).toBeNull();
 	});
 	it('shows each track its output name inside the shared folder', () => {
 		rows([
