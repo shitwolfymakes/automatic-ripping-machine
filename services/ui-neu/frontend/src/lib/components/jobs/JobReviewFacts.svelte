@@ -2,7 +2,7 @@
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
-	import type { SearchPart } from '$lib/stores/job-panels.svelte';
+	import type { SearchTab } from '$lib/stores/job-panels.svelte';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
@@ -26,8 +26,8 @@
 		canEdit: boolean;
 		/** Episodes are being re-matched right now. */
 		matching?: boolean;
-		/** Opens the Search tab on the given part. */
-		onsearch: (part: SearchPart) => void;
+		/** Opens the Title or Episodes tab. */
+		onsearch: (tab: SearchTab) => void;
 		/** Opens the apply-session dialog. */
 		onchangesession: () => void;
 		/** Called with the new policy: true for one version per film, false for every version. */
@@ -60,7 +60,7 @@
 
 {#snippet searchAgain()}
 	{#if job.actions.can_resolve}
-		<button type="button" class="disc-review-widget-link shrink-0" onclick={() => onsearch(isMusic ? 'music' : 'title')}
+		<button type="button" class="disc-review-widget-link shrink-0" onclick={() => onsearch('title')}
 			>Search again</button
 		>
 	{/if}

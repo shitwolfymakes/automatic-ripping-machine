@@ -19,8 +19,14 @@ describe('JobTabs', () => {
 	it('renders the visible tabs as a tablist with Disc selected', () => {
 		render({ status: 'awaiting_review' });
 		expect(screen.getByRole('tablist')).toBeInTheDocument();
-		expect(tabNames()).toEqual(['Disc', 'Search', 'Metadata', 'Log']);
+		expect(tabNames()).toEqual(['Disc', 'Title', 'Metadata', 'Log']);
 		expect(selected()).toBe('Disc');
+	});
+
+	it('adds the Episodes tab after Title for a TV job', () => {
+		render({ status: 'awaiting_review', media_type: 'tv' });
+		expect(tabNames()).toEqual(['Disc', 'Title', 'Episodes', 'Metadata', 'Log']);
+		expect(screen.getByRole('tab', { name: 'Episodes' })).toHaveAttribute('id', jobTabId('episodes'));
 	});
 
 	it('switches tab on click', async () => {
@@ -43,20 +49,38 @@ describe('JobTabs', () => {
 		const { panels } = render({ status: 'awaiting_review' });
 		const disc = screen.getByRole('tab', { name: 'Disc' });
 		expect(disc).toHaveAttribute('tabindex', '0');
-		expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('tabindex', '-1');
+		expect(screen.getByRole('tab', { name: 'Title' })).toHaveAttribute('tabindex', '-1');
 		await fireEvent.keyDown(disc, { key: 'ArrowRight' });
-		expect(panels.tab).toBe('search');
-		expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Search' }));
+		expect(panels.tab).toBe('title');
+		expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Title' }));
 		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
 		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' });
 		expect(panels.tab).toBe('log');
 	});
 
-	it('falls back to Disc when the active Search tab is hidden', () => {
+	it('steps through Title and Episodes with the arrow keys on a TV job', async () => {
+		const { panels } = render({ status: 'awaiting_review', media_type: 'tv' });
+		await fireEvent.keyDown(screen.getByRole('tab', { name: 'Disc' }), { key: 'ArrowRight' });
+		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+		expect(panels.tab).toBe('episodes');
+		expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Episodes' }));
+		await fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' });
+		expect(panels.tab).toBe('metadata');
+	});
+
+	it('falls back to Disc when the active Title tab is hidden', () => {
 		const panels = new JobPanels();
 		panels.openSearch('title');
 		render({ status: 'ripping' }, panels);
 		expect(tabNames()).toEqual(['Disc', 'Metadata', 'Log']);
+		expect(selected()).toBe('Disc');
+	});
+
+	it('falls back to Disc when the active Episodes tab is hidden on a film', () => {
+		const panels = new JobPanels();
+		panels.openSearch('episodes');
+		render({ status: 'awaiting_review', media_type: 'movie' }, panels);
+		expect(tabNames()).toEqual(['Disc', 'Title', 'Metadata', 'Log']);
 		expect(selected()).toBe('Disc');
 	});
 });

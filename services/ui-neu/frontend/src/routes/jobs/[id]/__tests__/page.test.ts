@@ -392,7 +392,7 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockReset();
 	});
 
-	it('opens the music search from the Search tab on a cd job', async () => {
+	it('opens the music search from the Title tab on a cd job', async () => {
 		mockFetchJob.mockResolvedValueOnce({
 			job: createJob({ id: 'job_cd', disc_type: 'cd', status: 'ripped', title: 'Abbey Road' }),
 			tracks: [],
@@ -401,7 +401,7 @@ describe('Job detail page (v3)', () => {
 			decision: createDecision()
 		});
 		renderComponent(Page);
-		await fireEvent.click(await screen.findByRole('tab', { name: 'Search' }));
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
 		expect(screen.getByPlaceholderText('Album or title...')).toBeInTheDocument();
 	});
 
@@ -418,9 +418,9 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByText('No tracks yet.')).toBeInTheDocument();
 	});
 
-	it('opens the title search, not the music search, from the Search tab on a video job', async () => {
+	it('opens the title search, not the music search, from the Title tab on a video job', async () => {
 		renderComponent(Page);
-		await fireEvent.click(await screen.findByRole('tab', { name: 'Search' }));
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
 		expect(screen.getByRole('combobox', { name: 'Search with' })).toBeInTheDocument();
 		expect(screen.queryByPlaceholderText('Album or title...')).not.toBeInTheDocument();
 	});
@@ -974,17 +974,14 @@ describe('Job detail page (v3)', () => {
 			})
 		});
 
-		const openSearch = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Search' }));
-		const openEpisodes = async () => {
-			await openSearch();
-			await fireEvent.click(screen.getByRole('radio', { name: 'Episodes' }));
-		};
+		const openTitle = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
+		const openEpisodes = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Episodes' }));
 
-		it('offers episode matching on the Search tab for TV jobs', async () => {
+		it('offers an Episodes tab with episode matching for TV jobs', async () => {
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);
-			await openSearch();
-			expect(screen.getByRole('radio', { name: 'Episodes' })).toBeInTheDocument();
+			await openEpisodes();
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 		});
 
 		it('puts the Movie | TV switch, as one control, first: then Start rip', async () => {
@@ -1010,7 +1007,7 @@ describe('Job detail page (v3)', () => {
 		it('has no Info tab: season, disc and total are set in place on the facts grid', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ status: 'identified', season: null, disc_number: 1, disc_total: null }));
 			renderComponent(Page);
-			await screen.findByRole('tab', { name: 'Search' });
+			await screen.findByRole('tab', { name: 'Title' });
 			expect(screen.queryByRole('button', { name: 'Info' })).toBeNull();
 			expect(screen.getByTestId('fact-season')).toHaveTextContent('-');
 			expect(screen.getByTestId('fact-disc_number')).toHaveTextContent('1');
@@ -1071,12 +1068,12 @@ describe('Job detail page (v3)', () => {
 			);
 		});
 
-		it('offers no episode matching on the Search tab for a movie job', async () => {
+		it('offers no Episodes tab for a movie job', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ media_type: 'movie', has_series: false }));
 			renderComponent(Page);
-			await openSearch();
+			await openTitle();
 			expect(screen.getByRole('combobox', { name: 'Search with' })).toBeInTheDocument();
-			expect(screen.queryByRole('radio', { name: 'Episodes' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('tab', { name: 'Episodes' })).not.toBeInTheDocument();
 		});
 
 		it('the header switch flips a movie to TV and opens episode matching', async () => {
@@ -1088,7 +1085,7 @@ describe('Job detail page (v3)', () => {
 			await fireEvent.click(await screen.findByRole('radio', { name: 'TV' }));
 			expect(setJobMediaType).toHaveBeenCalledWith('job_42', 'tv');
 			await waitFor(() =>
-				expect(screen.getByRole('radio', { name: 'Episodes' })).toHaveAttribute('aria-checked', 'true')
+				expect(screen.getByRole('tab', { name: 'Episodes' })).toHaveAttribute('aria-selected', 'true')
 			);
 			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 		});
@@ -1506,12 +1503,12 @@ describe('Job detail page: review', () => {
 		expect(mockFetchJob.mock.calls.length - before).toBe(1);
 	});
 
-	it('Search again opens the Search tab', async () => {
+	it('Search again opens the Title tab', async () => {
 		mockFetchJob.mockResolvedValue(reviewJob());
 		renderComponent(Page);
 		expect(await screen.findByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
 		await fireEvent.click(await screen.findByRole('button', { name: 'Search again' }));
-		await waitFor(() => expect(screen.getByRole('tab', { name: 'Search' })).toHaveAttribute('aria-selected', 'true'));
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'Title' })).toHaveAttribute('aria-selected', 'true'));
 	});
 
 	it('the Versions switch saves the policy and reloads the job', async () => {
