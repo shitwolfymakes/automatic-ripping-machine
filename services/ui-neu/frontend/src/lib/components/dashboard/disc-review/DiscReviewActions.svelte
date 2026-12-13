@@ -75,6 +75,7 @@
 		onripwholedisc
 	}: Props = $props();
 
+	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
 	let cancelLabel = $derived.by(() => {
 		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
 		if (ejects) return 'Eject';
@@ -159,7 +160,7 @@
 	{/if}
 	<ReviewStartButtons
 		{job}
-		gate={{ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered }}
+		gate={startGate}
 		{actions}
 		{previouslyRipped}
 		{onstartrip}
