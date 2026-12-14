@@ -26,7 +26,7 @@
 	// Shared by Settings > Transcoding and the setup walkthrough's Transcoding
 	// step. A probe is a real test encode run in a container (10-60 s); its
 	// result arrives as a `gpu.probed` event, so each device shows its own
-	// in-progress state until that event (or a 2-minute timeout).
+	// in-progress state until that event (or a 4-minute timeout).
 	let {
 		location = null,
 		ongpus
@@ -198,7 +198,7 @@
 					{#if probes.isProbing(g.id)}
 						<StatusStrip tone="busy" title="Testing encoders..." detail="Takes 10 to 60 seconds" progress />
 					{:else if probes.timedOut(g.id)}
-						<StatusStrip tone="danger" title="Couldn't test" detail="No result after 2 minutes. Try Re-probe." />
+						<StatusStrip tone="danger" title="Couldn't test" detail="No result after 4 minutes. Try Re-probe." />
 					{/if}
 					{#if g.probe_error}
 						<p class="mono field-error" data-testid="gpu-probe-error-{g.id}">{g.probe_error}</p>

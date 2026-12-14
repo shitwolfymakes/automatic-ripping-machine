@@ -121,7 +121,7 @@ describe('GpusCard probes', () => {
 		expect(screen.getByText('Testing encoders...')).toBeInTheDocument();
 	});
 
-	it('shows "Couldn\'t test" when a probe has no result after two minutes', async () => {
+	it('shows "Couldn\'t test" when a probe has no result after four minutes', async () => {
 		vi.useFakeTimers();
 		mockFetchGpus.mockResolvedValue([qsv]);
 		mockProbeGpu.mockResolvedValue(undefined);
@@ -131,7 +131,7 @@ describe('GpusCard probes', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(screen.getByText('Testing encoders...')).toBeInTheDocument();
 
-		await vi.advanceTimersByTimeAsync(120_000);
+		await vi.advanceTimersByTimeAsync(240_000);
 		expect(screen.queryByText('Testing encoders...')).not.toBeInTheDocument();
 		expect(screen.getByText("Couldn't test")).toBeInTheDocument();
 	});
@@ -143,7 +143,7 @@ describe('GpusCard probes', () => {
 		renderComponent(GpusCard);
 		await vi.advanceTimersByTimeAsync(0);
 		await fireEvent.click(screen.getByLabelText(/Re-probe qsv/));
-		await vi.advanceTimersByTimeAsync(120_000);
+		await vi.advanceTimersByTimeAsync(240_000);
 		expect(screen.getByText("Couldn't test")).toBeInTheDocument();
 
 		wsHandler?.(probedEvent({ gpu_id: qsv.id }));
