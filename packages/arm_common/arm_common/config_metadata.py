@@ -474,11 +474,15 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Deinterlacing",
-        help="Auto deinterlaces DVDs and turns it off for Blu-ray. Always deinterlaces every encode. "
+        help="Auto deinterlaces every disc except Blu-ray. Always deinterlaces every encode. "
         "Off leaves it to the profile's own filters. Each transcode profile can override this.",
         type="enum",
         enum_values=["auto", "always", "off"],
-        enum_labels={"auto": "Auto (DVD on, Blu-ray off)", "always": "Always", "off": "Off (the profile decides)"},
+        enum_labels={
+            "auto": "Auto (Blu-ray off, other discs on)",
+            "always": "Always",
+            "off": "Off (the profile decides)",
+        },
         editable=True,
     ),
     ConfigFieldMeta(

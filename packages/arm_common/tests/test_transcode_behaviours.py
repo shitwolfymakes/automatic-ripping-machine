@@ -1,3 +1,5 @@
+import pytest
+
 from arm_common.enums import DeinterlaceBehaviour, DiscType, HwDecodeBehaviour
 from arm_common.transcode_behaviours import (
     IMPORT_START_BEHAVIOURS,
@@ -20,8 +22,9 @@ def test_auto_deinterlaces_dvds_only():
     assert _r(disc=DiscType.BLURAY).deinterlace is False
 
 
-def test_auto_leaves_unknown_disc_to_the_profile():
-    assert _r(disc=DiscType.UNKNOWN).deinterlace is None
+@pytest.mark.parametrize("disc", [DiscType.UNKNOWN, DiscType.DATA, DiscType.CD])
+def test_auto_deinterlaces_every_disc_but_bluray(disc):
+    assert _r(disc=disc).deinterlace is True
 
 
 def test_off_leaves_the_profile_filters_and_always_forces_on():

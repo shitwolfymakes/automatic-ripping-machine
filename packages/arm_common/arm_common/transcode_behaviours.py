@@ -42,14 +42,13 @@ def resolve_behaviours(
         if profile.hw_decode is not None:
             hw_decode = profile.hw_decode
 
+    # Auto deinterlaces everything but Blu-ray: comb detection only touches combed frames, so a disc of
+    # unknown type costs speed at worst, never picture.
     resolved_deinterlace: bool | None
     if deinterlace is DeinterlaceBehaviour.ALWAYS:
         resolved_deinterlace = True
-    elif deinterlace is DeinterlaceBehaviour.AUTO and disc_type in (
-        DiscType.DVD,
-        DiscType.BLURAY,
-    ):
-        resolved_deinterlace = disc_type is DiscType.DVD
+    elif deinterlace is DeinterlaceBehaviour.AUTO:
+        resolved_deinterlace = disc_type is not DiscType.BLURAY
     else:
         resolved_deinterlace = None
     return ResolvedBehaviours(

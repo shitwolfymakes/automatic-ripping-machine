@@ -78,7 +78,7 @@ def test_deinterlace_metadata() -> None:
     meta = _meta("transcode_deinterlace")
     assert (meta.group, meta.type, meta.label) == ("Transcoding", "enum", "Deinterlacing")
     assert meta.enum_labels == {
-        "auto": "Auto (DVD on, Blu-ray off)",
+        "auto": "Auto (Blu-ray off, other discs on)",
         "always": "Always",
         "off": "Off (the profile decides)",
     }
