@@ -13,6 +13,7 @@ from sqlalchemy import Select
 from arm_backend.auto_session import (
     SessionNotFoundError,
     apply_session_internal,
+    encode_gate_refusal,
     load_rip_preset,
     media_mismatch_detail,
 )
@@ -1202,3 +1203,45 @@ async def test_draining_survives_a_failing_session_applied_log(
 
     assert [o.skipped_reason for o in outcomes] == [None]
     assert job_log.lines(level="error")[-1]["msg"] == "could not log the session.applied milestone"
+
+
+# --- encode gate: HandBrake schema wait ----------------------------------------------
+
+
+def _gate_preset(encoder: str = "any_h265", settings: dict[str, Any] | None = None) -> TranscodePreset:
+    return TranscodePreset(
+        id="tpr_gate",
+        name="Gate",
+        media_type=MediaType.MOVIE,
+        is_builtin=False,
+        tool=TranscodeTool.HANDBRAKE,
+        preset_ref="H.265 MKV 1080p30",
+        container=ContainerFormat.MKV,
+        encoder=encoder,
+        handbrake_settings=settings,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_gate_waits_for_the_schema() -> None:
+    db = FakeSession()
+    preset = _gate_preset(settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}})
+
+    assert await encode_gate_refusal(db, preset) == ("encoder_unavailable", "waiting for the HandBrake schema")
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_gate_without_settings_ignores_a_missing_schema() -> None:
+    db = FakeSession()
+
+    assert await encode_gate_refusal(db, _gate_preset()) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_lets_a_settings_profile_through_once_the_schema_is_loaded() -> None:
+    db = FakeSession()
+    preset = _gate_preset(settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}})
+
+    assert await encode_gate_refusal(db, preset) is None

@@ -31,6 +31,7 @@ from arm_backend.config import Settings
 from arm_backend.gpu_claim import GpuAssignment
 from arm_backend.transcode_dispatcher import (
     TranscodeDispatcher,
+    active_handbrake_schema,
     gpu_awaiting_probe,
     set_active_dispatcher,
 )
@@ -691,6 +692,24 @@ def test_gpu_awaiting_probe_reads_the_active_dispatcher() -> None:
     assert gpu_awaiting_probe(gpu) is False
 
 
+def test_active_handbrake_schema_reads_the_active_dispatcher() -> None:
+    from arm_backend.handbrake_schema_store import SchemaStore
+    from tests._hb_schema import fixture_schema
+
+    db = _build_db()
+    store = SchemaStore()
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub(), schema_store=store)
+    assert active_handbrake_schema() is None  # no running dispatcher
+    set_active_dispatcher(disp)
+    try:
+        assert active_handbrake_schema() is None  # nothing loaded yet
+        store.replace(fixture_schema())
+        assert active_handbrake_schema() is fixture_schema()
+    finally:
+        set_active_dispatcher(None)
+    assert active_handbrake_schema() is None
+
+
 async def test_spawn_pending_keeps_a_task_queued_while_its_device_awaits_a_probe(job_log: LineCapture) -> None:
     db = _never_probed_db("qsv_h265")
     docker = MagicMock()
@@ -1237,25 +1256,49 @@ async def test_an_unknown_base_preset_fails_the_task_with_its_message() -> None:
 
 
 @pytest.mark.parametrize("store", [None, "empty"])
-async def test_without_a_loaded_schema_settings_are_not_checked(store: Any) -> None:
+@pytest.mark.parametrize("encoder", ["any_h265", "nvenc_h265", "cpu_h265"])
+async def test_claim_queues_a_settings_task_without_a_schema(store: Any, encoder: str) -> None:
     from arm_backend.handbrake_schema_store import SchemaStore
+    from arm_backend.ten_bit import SCHEMA_WAIT_DETAIL
 
-    db = _settings_db(_invalid_blocks("nvenc_h265", "qsv_h265", "x265"))
+    db = _settings_db({"common": {}, "encoders": {"nvenc_h265": {"VideoPreset": "slow"}}}, encoder=encoder)
     assignment = await _settings_claim(db, SchemaStore() if store == "empty" else None)
+    assert assignment.action == "queue"
+    assert assignment.gpu is None
+    assert assignment.reason == SCHEMA_WAIT_DETAIL
+    assert assignment.encoder is not None and assignment.encoder.id == encoder
+    assert all(g.status == GpuStatus.AVAILABLE and g.claimed_by_task_id is None for g in db.rows["gpus"])
+
+
+async def test_claim_queues_a_settings_task_on_the_preset_encoder_without_a_schema() -> None:
+    from arm_backend.ten_bit import SCHEMA_WAIT_DETAIL
+
+    db = _settings_db({"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}, encoder="preset")
+    assignment = await _settings_claim(db, None)
+    assert assignment == GpuAssignment(gpu=None, encoder=None, action="queue", reason=SCHEMA_WAIT_DETAIL)
+
+
+async def test_claim_without_settings_ignores_a_missing_schema() -> None:
+    db = _settings_db(None)
+    assignment = await _settings_claim(db, None)
+    assert assignment.action == "spawn"
     assert assignment.gpu is db.rows["gpus"][0]
     assert assignment.encoder is not None and assignment.encoder.id == "nvenc_h265"
 
 
-@pytest.mark.parametrize("store", [None, "empty"])
-async def test_without_a_loaded_schema_a_settings_preset_never_lands_on_vaapi(store: Any) -> None:
-    """No schema is needed: the ffmpeg VAAPI engine cannot apply HandBrake settings."""
-    from arm_backend.handbrake_schema_store import SchemaStore
-
-    db = _settings_db(_invalid_blocks("x265"), gpus=_AMD_ONLY)
-    assignment = await _settings_claim(db, SchemaStore() if store == "empty" else None)
-    assert assignment == GpuAssignment(gpu=None, encoder=assignment.encoder, action="spawn")
-    assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
-    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+async def test_spawn_pending_logs_the_schema_wait_once(job_log: LineCapture) -> None:
+    db = _settings_db({"common": {}, "encoders": {"nvenc_h265": {"VideoPreset": "slow"}}})
+    subject = _busy_gpu_db()
+    db.rows["jobs"], db.rows["tracks"] = subject.rows["jobs"], subject.rows["tracks"]
+    docker = MagicMock()
+    disp = _settings_dispatcher(db, None, docker)
+    assert await disp.spawn_pending(db) == 0
+    assert await disp.spawn_pending(db) == 0
+    docker.containers.run.assert_not_called()
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+    waits = job_log.lines(event="transcode.waiting")
+    assert [line["fields"]["state"] for line in waits] == ["waiting"]
+    assert waits[0]["fields"]["reason"] == "waiting for the HandBrake schema"
 
 
 async def test_settings_on_an_amd_only_host_spawn_on_cpu_never_vaapi() -> None:

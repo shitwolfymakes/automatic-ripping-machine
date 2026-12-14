@@ -28,7 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import job_events
+from arm_backend import job_events, transcode_dispatcher
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
@@ -47,6 +47,7 @@ from arm_backend.transcode_apply import (
     reopen_session_application,
     transcode_enabled_now,
 )
+from arm_backend.ten_bit import schema_wait_refusal
 from arm_backend.ws import WSHub
 from arm_common import (
     Job,
@@ -227,6 +228,9 @@ async def encode_gate_refusal(
     assert transcode_preset is not None
     if not await encoder_available(db, transcode_preset.encoder):
         return "encoder_unavailable", _encoder_unavailable_detail(transcode_preset)
+    schema_wait = schema_wait_refusal(transcode_preset, transcode_dispatcher.active_handbrake_schema())
+    if schema_wait is not None:
+        return "encoder_unavailable", schema_wait
     return None
 
 

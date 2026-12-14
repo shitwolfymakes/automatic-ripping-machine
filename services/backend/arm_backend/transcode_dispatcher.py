@@ -44,6 +44,7 @@ from arm_backend.gpu_claim import (
     release_gpu_for_task,
 )
 from arm_backend.log_safely import log_safely
+from arm_backend.ten_bit import schema_wait_refusal
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -138,6 +139,12 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     """`TranscodeDispatcher.awaiting_probe` on the running dispatcher; False
     when none is running."""
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
+
+
+def active_handbrake_schema() -> HandbrakeSchema | None:
+    """The running dispatcher's loaded HandBrake schema; None when none is
+    loaded or no dispatcher is running."""
+    return _active_dispatcher._current_schema() if _active_dispatcher is not None else None
 
 
 class _SpawnPass:
@@ -770,13 +777,16 @@ class TranscodeDispatcher:
         - otherwise no eligible device: `any_<codec>` falls back to
           `cpu_<codec>`; a vendor-pinned encoder fails the task.
         - an encoder id missing from the catalog fails the task.
+        - a HandBrake preset with settings, whatever its encoder, queues
+          (`SCHEMA_WAIT_DETAIL`) until a schema is loaded to check them
+          against.
         - with a schema loaded, the families a HandBrake preset cannot run
           on (no base preset of that family's encoder, or settings invalid
           against that family's base) are skipped under `any_<codec>`
           (other devices, then CPU; the task fails only when none is valid)
           and fail a single-family encoder; an unknown base preset fails the
           task. A user preset carrying HandBrake settings never claims a
-          VAAPI device (ffmpeg engine), schema or not.
+          VAAPI device (ffmpeg engine).
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
         a device in `probing_gpu_ids` is never claimed.
@@ -785,7 +795,12 @@ class TranscodeDispatcher:
         if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
             return decided
         assert preset is not None  # a no-preset claim is always decided above
-        invalid = invalid_families_or_failure(self._current_schema(), preset)
+        schema = self._current_schema()
+        schema_wait = schema_wait_refusal(preset, schema)
+        if schema_wait is not None:
+            encoder = decided.encoder if isinstance(decided, GpuAssignment) else decided
+            return GpuAssignment(gpu=None, encoder=encoder, action="queue", reason=schema_wait)
+        invalid = invalid_families_or_failure(schema, preset)
         if isinstance(invalid, GpuAssignment):
             return invalid
         blocked = assignment_when_only_family_invalid(decided, invalid)
@@ -840,9 +855,8 @@ class TranscodeDispatcher:
         self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
     ) -> list[Gpu]:
         """Drop the devices the preset rules out: the ffmpeg VAAPI engine
-        whenever a user preset has settings, schema or not, and the families
-        the claim-time check found invalid (`invalid` is empty without a
-        loaded schema)."""
+        whenever a user preset has settings, and the families the claim-time
+        check found invalid (`invalid` is empty without a loaded schema)."""
         return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
     def _log_skipped_families(
