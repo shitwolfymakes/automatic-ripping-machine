@@ -19,6 +19,7 @@ from arm_common.encoders import (
     gpu_encoder_for,
     gpu_has_ten_bit,
     gpu_is_eligible,
+    ten_bit_engine_encoder,
 )
 from arm_common.enums import TenBitBehaviour
 from arm_common.handbrake_schema.effective import UnknownBasePreset
@@ -125,3 +126,26 @@ async def ten_bit_refusal(
     if not all(rule(g) for g in candidates) or _awaiting_a_probe(spec, gpus, awaiting_probe):
         return None
     return TEN_BIT_REQUIRED_DETAIL.format(codec=codec, encoder=spec.id)
+
+
+def claimed_device_lacks_ten_bit(preset: TranscodePreset, gpus: list[Gpu], task_id: str) -> bool:
+    """Whether the device claimed by `task_id` runs the profile's codec through a 10-bit encoder it has not
+    verified. A CPU run (no claimed device), an encoder without a codec and a device whose encoder has no
+    10-bit variant are never flagged."""
+    try:
+        spec = get_encoder(preset.encoder)
+    except ValueError:
+        return False
+    if spec.codec is None:
+        return False
+    codec = str(spec.codec)
+    for gpu in gpus:
+        if gpu.claimed_by_task_id != task_id:
+            continue
+        device_spec = gpu_encoder_for(gpu.vendor, codec)
+        return (
+            device_spec is not None
+            and ten_bit_engine_encoder(device_spec) is not None
+            and not gpu_has_ten_bit(gpu, codec)
+        )
+    return False

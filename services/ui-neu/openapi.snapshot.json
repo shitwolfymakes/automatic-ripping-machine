@@ -16140,7 +16140,7 @@
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the deinterlace and\nhardware-decode choices resolved for this task's profile and disc; None\nwithout a transcode preset."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the choices resolved\nfor this task's profile, disc and claimed device, including `eight_bit_only`\nand the language lists; None without a transcode preset."
       },
       "RenameRequest": {
         "properties": {

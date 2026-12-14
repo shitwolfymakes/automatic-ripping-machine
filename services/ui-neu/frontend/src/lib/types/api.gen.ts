@@ -4356,9 +4356,9 @@ export type RegisterTranscoderRequest = {
  * (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
  * audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only. `behaviours` are the deinterlace and
- * hardware-decode choices resolved for this task's profile and disc; None
- * without a transcode preset.
+ * music job's track only. `behaviours` are the choices resolved
+ * for this task's profile, disc and claimed device, including `eight_bit_only`
+ * and the language lists; None without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;

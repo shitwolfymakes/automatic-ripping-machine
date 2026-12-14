@@ -23,6 +23,9 @@ from arm_common import (
     Config,
     ContainerFormat,
     DiscType,
+    Gpu,
+    GpuStatus,
+    GpuVendor,
     IdentificationMode,
     Job,
     JobStatus,
@@ -42,6 +45,7 @@ from arm_common import (
     TranscodeTool,
 )
 from arm_common.enums import DeinterlaceBehaviour, HwDecodeBehaviour
+from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS
 from tests._fakes import FakeSession
 from tests._hb_schema import fixture_schema
 from tests._logs import LineCapture, log_commits
@@ -973,3 +977,61 @@ def test_register_without_a_preset_has_no_behaviours() -> None:
     _seed_behaviours(db)
     db.rows["sessions"][0].transcode_preset_id = None
     assert _register(_make_app(db)).json()["behaviours"] is None
+
+
+def _seed_claimed_gpu(
+    db: FakeSession, *, vendor: GpuVendor, kinds: list[str], encoder: str, claimed: bool = True
+) -> None:
+    _seed_behaviours(db)
+    db.rows["transcode_presets"][0].encoder = encoder
+    db.rows["gpus"] = [
+        Gpu(
+            id="gpu_0",
+            vendor=vendor,
+            device_path="dev://0",
+            encoder_kinds=kinds,
+            status=GpuStatus.BUSY if claimed else GpuStatus.AVAILABLE,
+            probed_at=datetime.now(UTC),
+            claimed_by_task_id="txt_1" if claimed else None,
+        )
+    ]
+
+
+def test_register_sends_eight_bit_only_for_a_claimed_gpu_without_ten_bit() -> None:
+    db = FakeSession()
+    _seed_claimed_gpu(db, vendor=GpuVendor.NVENC, kinds=["h264", "h265"], encoder="any_h265")
+    assert _register(_make_app(db)).json()["behaviours"]["eight_bit_only"] is True
+
+
+def test_register_is_not_eight_bit_only_for_a_claimed_gpu_with_ten_bit() -> None:
+    db = FakeSession()
+    _seed_claimed_gpu(db, vendor=GpuVendor.NVENC, kinds=["h264", "h265", "h265_10"], encoder="any_h265")
+    assert _register(_make_app(db)).json()["behaviours"]["eight_bit_only"] is False
+
+
+def test_register_is_never_eight_bit_only_for_a_vaapi_claim() -> None:
+    db = FakeSession()
+    _seed_claimed_gpu(db, vendor=GpuVendor.VAAPI, kinds=["h264", "h265"], encoder="any_h265")
+    assert _register(_make_app(db)).json()["behaviours"]["eight_bit_only"] is False
+
+
+def test_register_cpu_run_is_never_eight_bit_only() -> None:
+    db = FakeSession()
+    _seed_claimed_gpu(db, vendor=GpuVendor.NVENC, kinds=["h264", "h265"], encoder="any_h265", claimed=False)
+    assert _register(_make_app(db)).json()["behaviours"]["eight_bit_only"] is False
+
+
+def test_register_sends_the_global_lists_for_a_builtin() -> None:
+    db = FakeSession()
+    _seed_behaviours(db)
+    db.rows["config"][0].audio_languages = ["eng"]
+    behaviours = _register(_make_app(db)).json()["behaviours"]
+    assert behaviours["audio_languages"] == ["eng"]
+    assert behaviours["subtitle_languages"] is None
+
+
+def test_register_leaves_the_lists_for_an_import() -> None:
+    db = FakeSession()
+    _seed_behaviours(db, profile=IMPORT_START_BEHAVIOURS.model_dump(mode="json"))
+    db.rows["config"][0].audio_languages = ["eng"]
+    assert _register(_make_app(db)).json()["behaviours"]["audio_languages"] is None
