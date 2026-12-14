@@ -117,7 +117,7 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{ title: 'Concurrency', keys: ['max_parallel_transcodes'] },
 		{
 			title: 'Automatic changes',
-			blurb: 'What the transcoder changes on its own. A transcode profile can override either.',
+			blurb: 'What the transcoder changes on its own in HandBrake encodes. A transcode profile can override either.',
 			keys: ['transcode_deinterlace', 'transcode_hw_decode']
 		}
 	]

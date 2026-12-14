@@ -277,6 +277,7 @@ describe('the Transcoding behaviour settings', () => {
 		]);
 		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency', 'Automatic changes']);
 		expect(sections[2].fields.map((f) => f.key)).toEqual(['transcode_deinterlace', 'transcode_hw_decode']);
+		expect(sections[2].blurb).toContain('HandBrake');
 	});
 });
 

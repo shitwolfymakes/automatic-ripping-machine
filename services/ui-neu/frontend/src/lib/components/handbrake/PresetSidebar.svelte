@@ -131,7 +131,7 @@
 	}
 
 	function useImported(imported: ImportedPresetView) {
-		draft = applyProposal(draft, imported);
+		draft = applyProposal(draft, imported, mode === 'new');
 		importing = false;
 		loadBase();
 	}
@@ -240,7 +240,7 @@
 				{onfield}
 			/>
 
-			{#if draft.tool === 'handbrake'}
+			{#if showTabs(draft)}
 				<PresetBehaviours
 					{draft}
 					{readonly}

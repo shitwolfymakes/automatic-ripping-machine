@@ -155,30 +155,36 @@ describe('defaultPick', () => {
 
 describe('applyProposal', () => {
 	it('fills name, container, encoder and settings into an empty draft', () => {
-		const d = applyProposal(initialDraft(null), PLEX);
+		const d = applyProposal(initialDraft(null), PLEX, true);
 		expect(d.name).toBe('Custom_Plex_720p');
 		expect(d.encoder).toBe('any_h264');
 		expect(d.settings).toBe(PLEX.proposal!.handbrake_settings);
 	});
 
-	it('carries whether the export is pinned to its encoder', () => {
-		expect(applyProposal(initialDraft(null), PLEX).imported).toBe(true);
+	it('carries whether the export is pinned when creating a profile', () => {
+		expect(applyProposal(initialDraft(null), PLEX, true).imported).toBe(true);
 		const converted = entry({ proposal: { ...PLEX.proposal!, imported: false } });
-		expect(applyProposal(initialDraft(null), converted).imported).toBe(false);
+		expect(applyProposal(initialDraft(null), converted, true).imported).toBe(false);
+	});
+
+	it('leaves the imported flag of an existing profile alone', () => {
+		expect(applyProposal(initialDraft(null), PLEX, false).imported).toBe(false);
+		const stored = { ...initialDraft(null), imported: true };
+		expect(applyProposal(stored, PLEX, false).imported).toBe(true);
 	});
 
 	it('clears the base preset', () => {
-		const d = applyProposal({ ...initialDraft(null), preset_ref: 'Fast 1080p30' }, PLEX);
+		const d = applyProposal({ ...initialDraft(null), preset_ref: 'Fast 1080p30' }, PLEX, true);
 		expect(d.preset_ref).toBeNull();
 	});
 
 	it('keeps a name the draft already has', () => {
-		const d = applyProposal({ ...initialDraft(null), name: 'Mine' }, PLEX);
+		const d = applyProposal({ ...initialDraft(null), name: 'Mine' }, PLEX, true);
 		expect(d.name).toBe('Mine');
 	});
 
 	it('returns the draft unchanged for an unimportable entry', () => {
 		const d = initialDraft(null);
-		expect(applyProposal(d, entry({ proposal: null }))).toBe(d);
+		expect(applyProposal(d, entry({ proposal: null }), true)).toBe(d);
 	});
 });

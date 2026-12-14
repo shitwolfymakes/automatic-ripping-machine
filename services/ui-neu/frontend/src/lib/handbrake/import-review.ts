@@ -147,8 +147,9 @@ export function defaultPick(presets: ImportedPresetView[]): number | null {
 }
 
 // Fills the draft from a proposal; an existing name is kept. The proposal was
-// validated with no base preset, so the base is cleared. Nothing is saved.
-export function applyProposal(d: Draft, p: ImportedPresetView): Draft {
+// validated with no base preset, so the base is cleared. The imported flag is
+// set at creation only. Nothing is saved.
+export function applyProposal(d: Draft, p: ImportedPresetView, creating: boolean): Draft {
 	const proposal = p.proposal;
 	if (proposal === null) return d;
 	return {
@@ -158,6 +159,6 @@ export function applyProposal(d: Draft, p: ImportedPresetView): Draft {
 		container: proposal.container,
 		encoder: proposal.encoder,
 		settings: proposal.handbrake_settings,
-		imported: proposal.imported
+		imported: creating ? proposal.imported : d.imported
 	};
 }

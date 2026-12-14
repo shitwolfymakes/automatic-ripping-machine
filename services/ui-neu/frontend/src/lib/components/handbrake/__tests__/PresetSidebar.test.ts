@@ -911,6 +911,16 @@ describe('automatic changes', () => {
 		expect(screen.getByLabelText('Hardware decoding')).toHaveValue('auto');
 	});
 
+	it('is left out for a pinned VAAPI encoder, and kept for an any_* encoder', async () => {
+		mountWithGlobals(preset({ encoder: 'vaapi_h264' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.queryByLabelText('Deinterlacing')).not.toBeInTheDocument();
+		cleanup();
+		mountWithGlobals(preset({ encoder: 'any_h264' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.getByLabelText('Deinterlacing')).toBeInTheDocument();
+	});
+
 	it('is left out for a tool other than HandBrake', async () => {
 		mountWithGlobals(preset({ tool: 'abcde' }), 'edit');
 		await screen.findByTestId('tp-name');
@@ -943,6 +953,17 @@ describe('base preset per encoder', () => {
 });
 
 describe('imported profile', () => {
+	it('does not mark an existing profile imported when a converted export is applied to it', async () => {
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(plexImport as never);
+		mountWithGlobals(preset({ imported: false }), 'edit');
+		await ready();
+		await fireEvent.click(screen.getByRole('button', { name: 'Import HandBrake preset' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use these settings' }));
+		await screen.findByRole('tablist');
+		expect(screen.queryByTestId('tp-imported')).not.toBeInTheDocument();
+	});
+
 	it('shows an Imported badge only for an imported preset', async () => {
 		mountWithGlobals(preset({ imported: true }), 'edit');
 		await ready();
