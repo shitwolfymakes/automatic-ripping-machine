@@ -76,7 +76,7 @@ def upgrade() -> None:
         op.execute(
             sa.text(
                 f"UPDATE transcode_presets SET family_bases = {_jsonb_literal(bases)} "
-                f"WHERE preset_ref = '{preset_ref}' AND family_bases IS NULL"
+                f"WHERE preset_ref = '{preset_ref}' AND tool = 'handbrake' AND family_bases IS NULL"
             )
         )
 

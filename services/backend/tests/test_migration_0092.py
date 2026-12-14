@@ -8,8 +8,7 @@ from __future__ import annotations
 import json
 
 from arm_common import Config, TranscodePreset
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
-from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0052_config_min_title_length"
@@ -49,10 +48,10 @@ def test_0092_gives_the_builtins_gpu_bases_and_the_video_policy() -> None:
     assert '"PictureDeinterlaceFilter": "off"' in sql
 
 
-def test_0092_backfills_user_profiles_on_a_stock_base_only() -> None:
+def test_0092_backfills_handbrake_profiles_on_a_stock_base_only() -> None:
     sql = _render_sql(_PARENT, _REV)
     for preset_ref, bases in STOCK_GPU_BASES.items():
-        assert f"preset_ref = '{preset_ref}'" in sql
+        assert f"preset_ref = '{preset_ref}' AND tool = 'handbrake'" in sql
         assert json.dumps(bases) in sql
     assert sql.count("family_bases IS NULL") == len(STOCK_GPU_BASES)
     assert sql.index("ALTER TABLE transcode_presets ADD COLUMN family_bases") < sql.index("UPDATE transcode_presets")
