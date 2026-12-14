@@ -7,7 +7,14 @@ import copy
 import pytest
 
 from arm_common.enums import ContainerFormat
-from arm_common.handbrake_schema.materialise import UnknownBasePreset, materialise, resolve_depth
+from arm_common.handbrake_schema.materialise import (
+    UnknownBasePreset,
+    base_encoder_args,
+    language_fill,
+    materialise,
+    needs_ten_bit,
+    resolve_depth,
+)
 from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 from arm_common.handbrake_schema.reach import unserved_families
 from arm_common.schemas.handbrake import HandbrakeSettings
@@ -199,3 +206,61 @@ def test_unserved_families_of_a_cpu_base_any_profile(hb_schema):
 
 def test_an_empty_base_serves_every_family(hb_schema):
     assert unserved_families(hb_schema, "any_h265", None, None) == []
+
+
+def base_value(hb_schema, ref, key):
+    return hb_schema.builtin_presets[ref][key]
+
+
+def test_global_lists_fill_a_profile_that_sets_none(hb_schema):
+    m = materialise(
+        hb_schema,
+        BASE,
+        HandbrakeSettings(common={}),
+        "x265",
+        MKV,
+        audio_languages=["eng", "jpn"],
+        subtitle_languages=["eng"],
+    )
+    assert one(m)["AudioLanguageList"] == ["eng", "jpn"] and one(m)["SubtitleLanguageList"] == ["eng"]
+
+
+def test_a_profile_list_wins(hb_schema):
+    s = HandbrakeSettings(common={"AudioLanguageList": ["deu"]})
+    assert one(materialise(hb_schema, None, s, None, MKV, audio_languages=["eng"]))["AudioLanguageList"] == ["deu"]
+
+
+def test_an_explicit_empty_list_is_kept():
+    assert language_fill(HandbrakeSettings(common={"AudioLanguageList": []}), ["eng"], None) == {}
+
+
+def test_no_global_list_leaves_the_base(hb_schema):
+    m = materialise(hb_schema, BASE, HandbrakeSettings(common={}), "x265", MKV)
+    assert one(m)["AudioLanguageList"] == base_value(hb_schema, BASE, "AudioLanguageList")
+
+
+def test_eight_bit_only_keeps_an_eight_bit_base_encoder(hb_schema):
+    s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"bit_depth": 10}})
+    m = materialise(hb_schema, "H.265 NVENC 1080p", s, "nvenc_h265", MKV, eight_bit_only=True)
+    assert "--encoder" not in m.flags
+
+
+def test_eight_bit_only_drops_ten_bit_only_block_values(hb_schema, caplog):
+    s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"bit_depth": 10, "VideoProfile": "main10"}})
+    with caplog.at_level("INFO", logger="arm_common.handbrake_schema"):
+        m = materialise(hb_schema, None, s, "nvenc_h265", MKV, eight_bit_only=True)
+    assert m.flags[:2] == ["--encoder", "nvenc_h265"]
+    assert "main10" not in m.flags and "--encoder-profile" not in m.flags
+    assert "VideoProfile=main10" in caplog.text
+
+
+def test_needs_ten_bit(hb_schema):
+    assert needs_ten_bit(hb_schema, "nvenc_h265", "H.265 NVENC 1080p", {"bit_depth": 10}) is True
+    assert needs_ten_bit(hb_schema, "nvenc_h265", "H.265 NVENC 1080p", {}) is False
+    assert needs_ten_bit(hb_schema, "qsv_av1", "AV1 QSV 2160p 4K", {}) is True
+    assert needs_ten_bit(hb_schema, "hevc_vaapi", None, {}) is False
+
+
+def test_base_encoder_args_for_a_ten_bit_plain_base(hb_schema):
+    assert base_encoder_args(hb_schema, "qsv_av1", "AV1 QSV 2160p 4K", eight_bit_only=True) == ["--encoder", "qsv_av1"]
+    assert base_encoder_args(hb_schema, "qsv_av1", "AV1 QSV 2160p 4K", eight_bit_only=False) == []
