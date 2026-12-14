@@ -495,6 +495,8 @@ class ParkedReason(StrEnum):
     MEDIA_MISMATCH = "media_mismatch"
     # Its session, or the session's rip or transcode preset, was deleted.
     SESSION_MISSING = "session_missing"
+    # It files a disc backup, and the job was ripped as titles: there is no backup track to file.
+    NO_BACKUP_TRACK = "no_backup_track"
 
 
 class TranscodeTaskStatus(StrEnum):

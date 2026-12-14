@@ -4773,7 +4773,7 @@ export type ParkedApplicationView = {
  *
  * What holds a parked (WAITING_IDENTIFY) session application, and so what releases it.
  */
-export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing';
+export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing' | 'no_backup_track';
 
 /**
  * PasswordChangeRequest

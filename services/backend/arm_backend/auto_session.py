@@ -314,7 +314,7 @@ _PARKED_REASONS: frozenset[str] = frozenset(ParkedReason)
 
 def record_parked_reason(
     application: SessionApplication,
-    reason: SkippedReason | None,
+    reason: SkippedReason | ParkedReason | None,
     detail: ParkedDetail | None = None,
 ) -> None:
     """Record why `application` stays parked, and the facts behind it, or clear both.
@@ -805,10 +805,12 @@ def _no_backup_track_outcome(
     rip (resolve fan-out, rip-complete drain, redrain) is refused like a
     direct apply. Only once ripped: before the rip there is no backup track
     to look for yet. Like a media mismatch it is a hard stop: a passed-in
-    parked application is returned untouched.
+    parked application stays parked, recording why.
     """
     if not _missing_backup_track(rip_preset, job, tracks):
         return None
+    if application is not None:
+        record_parked_reason(application, ParkedReason.NO_BACKUP_TRACK)
     logger.warning(
         "apply: backup session on a job without a backup track session_id=%s job_id=%s source=%s",
         sess.id,

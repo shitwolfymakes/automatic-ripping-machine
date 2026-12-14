@@ -76,7 +76,7 @@ describe('ParkedSessionNotes', () => {
 		expect(screen.getByTestId('parked-note-withdraw')).toHaveTextContent('Withdraw');
 	});
 
-	it('renders nothing for a session parked until the rip finishes', () => {
+	it('a session parked until the rip finishes: says so, with Withdraw', () => {
 		renderNotes(
 			createJob({
 				id: 'job_me',
@@ -84,7 +84,8 @@ describe('ParkedSessionNotes', () => {
 				parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: null }]
 			})
 		);
-		expect(screen.queryByTestId('parked-note')).toBeNull();
+		expect(screen.getByTestId('parked-note')).toHaveTextContent('is held until the rip finishes');
+		expect(screen.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
 	});
 
 	it.each([

@@ -94,10 +94,24 @@ describe('parkedNotes', () => {
 		});
 	});
 
-	it('no note for a row parked until the rip finishes, or once the job failed', () => {
+	it('a row parked until the rip finishes says so, so it can be withdrawn', () => {
 		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
-		expect(parkedNotes(job(apps, 'awaiting_review'), names)).toEqual([]);
+		const [note] = parkedNotes(job(apps, 'awaiting_review'), names);
+		expect(note.title).toBe('TV Plex 1080p is held until the rip finishes');
+		expect(note.body).toBe('');
+	});
+
+	it('no note once the job failed or was abandoned', () => {
+		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
 		expect(parkedNotes(job(apps, 'failed'), names)).toEqual([]);
+		expect(parkedNotes(job(apps, 'abandoned'), names)).toEqual([]);
+	});
+
+	it('no backup track: says the job was ripped as titles', () => {
+		const note = one({ reason: 'no_backup_track' });
+		expect(note.title).toBe('TV Plex 1080p is held: it files a disc backup, and this job was ripped as titles');
+		expect(note.body).toBe('Choose a session for titles, or rip the disc again as a backup.');
+		expect(note.link).toBeNull();
 	});
 
 	it('no outputs: counts the excluded tracks', () => {
@@ -145,6 +159,11 @@ describe('parkedNotes', () => {
 		const note = one({ reason: 'media_mismatch', job_media_type: 'music', session_media_type: 'tv' });
 		expect(note.title).toBe('TV Plex 1080p is held: it is a TV session and this job is Music');
 		expect(note.body).toBe("Change the job's type, or choose another session.");
+	});
+
+	it('media mismatch: "an" before a vowel', () => {
+		const note = one({ reason: 'media_mismatch', job_media_type: 'movie', session_media_type: 'iso' });
+		expect(note.title).toBe('TV Plex 1080p is held: it is an ISO session and this job is Movie');
 	});
 
 	it('media mismatch without recorded types', () => {

@@ -87,15 +87,19 @@ function collisionsTitle(collisions: CollisionInfo[], name: string, replace: str
 
 const CHOOSE_ANOTHER = 'Include a track, or choose another session.';
 
+/** "a TV session", "an ISO session". */
+function aSession(mediaType: string): string {
+	const label = humanizeMediaType(mediaType);
+	return `${/^[AEIOU]/i.test(label) ? 'an' : 'a'} ${label} session`;
+}
+
 function noOutputsBody(parked: ParkedApplicationView): string {
 	const lines: string[] = [];
 	const excluded = parked.excluded_count ?? 0;
 	const unrouted = parked.unrouted_count ?? 0;
 	if (excluded) lines.push(`${excluded} ${plural(excluded, 'track')} ${plural(excluded, 'is', 'are')} excluded.`);
 	if (unrouted) {
-		const session = parked.session_media_type
-			? `a ${humanizeMediaType(parked.session_media_type)} session`
-			: 'this session';
+		const session = parked.session_media_type ? aSession(parked.session_media_type) : 'this session';
 		lines.push(`${unrouted} ${plural(unrouted, 'track')} ${plural(unrouted, "doesn't", "don't")} fit ${session}.`);
 	}
 	return [...lines, CHOOSE_ANOTHER].join(' ');
@@ -104,8 +108,7 @@ function noOutputsBody(parked: ParkedApplicationView): string {
 function mediaMismatchTitle(parked: ParkedApplicationView, name: string): string {
 	if (!parked.session_media_type || !parked.job_media_type)
 		return `${name} is held: its media type doesn't fit this job`;
-	const session = humanizeMediaType(parked.session_media_type);
-	return `${name} is held: it is a ${session} session and this job is ${humanizeMediaType(parked.job_media_type)}`;
+	return `${name} is held: it is ${aSession(parked.session_media_type)} and this job is ${humanizeMediaType(parked.job_media_type)}`;
 }
 
 const DELETED: Record<NonNullable<ParkedApplicationView['missing']>, string> = {
@@ -117,10 +120,20 @@ const DELETED: Record<NonNullable<ParkedApplicationView['missing']>, string> = {
 type NoteCopy = Pick<ParkedNote, 'title' | 'body' | 'link'>;
 
 // The copy for a note its facts explain alone; null for collisions, which list paths and offer actions.
-function plainCopy(parked: ParkedApplicationView, reason: ParkedReason | null, name: string): NoteCopy | null {
+// `suffix` is what the session line says of a session parked with no reason.
+function plainCopy(
+	parked: ParkedApplicationView,
+	reason: ParkedReason | null,
+	name: string,
+	suffix: string
+): NoteCopy | null {
 	switch (reason) {
 		case null:
-			return { title: `${name}, waiting`, body: '', link: null };
+			return {
+				title: suffix === 'waiting' ? `${name}, waiting` : `${name} is held until the rip finishes`,
+				body: '',
+				link: null
+			};
 		case 'transcode_disabled':
 			return {
 				title: `${name} is held: transcoding is off`,
@@ -151,6 +164,12 @@ function plainCopy(parked: ParkedApplicationView, reason: ParkedReason | null, n
 			const what = parked.missing ? DELETED[parked.missing] : 'its session or one of its presets';
 			return { title: `${name} is held: ${what} was deleted`, body: 'Withdraw it.', link: null };
 		}
+		case 'no_backup_track':
+			return {
+				title: `${name} is held: it files a disc backup, and this job was ripped as titles`,
+				body: 'Choose a session for titles, or rip the disc again as a backup.',
+				link: null
+			};
 		case 'collisions':
 			return null;
 	}
@@ -160,7 +179,8 @@ function parkedNote(
 	parked: ParkedApplicationView,
 	reason: ParkedReason | null,
 	name: string,
-	jobId: string
+	jobId: string,
+	suffix: string
 ): ParkedNote {
 	const base = {
 		applicationId: parked.id,
@@ -171,7 +191,7 @@ function parkedNote(
 		holders: [],
 		replaceJobIds: null
 	};
-	const plain = plainCopy(parked, reason, name);
+	const plain = plainCopy(parked, reason, name, suffix);
 	if (plain) return { ...base, ...plain };
 	const collisions = parked.collisions ?? [];
 	const holders = holdingJobs(collisions, jobId);
@@ -189,18 +209,17 @@ function parkedNote(
 }
 
 /**
- * A note for each parked session, oldest first: why it is held, or, for a row stored
- * without a reason, that it is waiting. A session parked until the rip finishes, or on
- * a failed or abandoned job, has none: the session line says enough.
+ * A note for each parked session, oldest first, so each can be withdrawn: why it is held,
+ * or, with no reason, that it applies when the rip finishes (or waits, on a row stored
+ * before reasons were). A failed or abandoned job has none: its sessions are not applied.
  */
 export function parkedNotes(
 	job: Pick<JobView, 'id' | 'parked_applications' | 'status'>,
 	names: Map<string, string>
 ): ParkedNote[] {
-	const waiting = parkedSuffix(job.status) === 'waiting';
-	return (job.parked_applications ?? []).flatMap((parked) => {
-		const reason = parked.reason ?? null;
-		if (!reason && !waiting) return [];
-		return [parkedNote(parked, reason, sessionDisplayName(parked.session_id, names), job.id)];
-	});
+	if (job.status === 'failed' || job.status === 'abandoned') return [];
+	const suffix = parkedSuffix(job.status);
+	return (job.parked_applications ?? []).map((parked) =>
+		parkedNote(parked, parked.reason ?? null, sessionDisplayName(parked.session_id, names), job.id, suffix)
+	);
 }
