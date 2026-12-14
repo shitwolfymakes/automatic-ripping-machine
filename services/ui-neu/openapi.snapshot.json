@@ -17310,7 +17310,9 @@
               "out_of_range",
               "encoder_not_reachable",
               "engine_ignores_settings",
-              "not_supported_by_encoder"
+              "not_supported_by_encoder",
+              "unknown_base_preset",
+              "base_family_mismatch"
             ],
             "title": "Code"
           },

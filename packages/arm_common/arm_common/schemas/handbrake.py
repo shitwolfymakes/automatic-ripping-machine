@@ -17,6 +17,8 @@ IssueCode = Literal[
     "encoder_not_reachable",
     "engine_ignores_settings",
     "not_supported_by_encoder",
+    "unknown_base_preset",
+    "base_family_mismatch",
 ]
 
 
