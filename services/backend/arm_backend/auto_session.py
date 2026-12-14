@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Collection, Sequence
+from collections.abc import Collection
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -53,6 +53,7 @@ from arm_backend.transcode_apply import (
     explain_duplicates,
     find_collisions,
     is_passthrough_preset,
+    no_output_counts,
     reopen_session_application,
     transcode_enabled_now,
     uses_default_music_identity,
@@ -314,23 +315,21 @@ _PARKED_REASONS: frozenset[str] = frozenset(ParkedReason)
 def record_parked_reason(
     application: SessionApplication,
     reason: SkippedReason | None,
-    *,
-    encoder: str | None = None,
-    collisions: Sequence[CollisionInfo] = (),
+    detail: ParkedDetail | None = None,
 ) -> None:
-    """Record why `application` stays parked, or clear it.
+    """Record why `application` stays parked, and the facts behind it, or clear both.
 
-    Only the reasons an operator can act on are recorded (`ParkedReason`);
-    any other reason, or None, clears a reason left by an earlier park. The
-    encoder is kept for encoder_unavailable and the paths for collisions.
+    Only the reasons in `ParkedReason` are recorded; any other reason (no_tracks:
+    the rip has not finished), or None, clears a reason left by an earlier park.
     """
     application.parked_reason = ParkedReason(reason) if reason in _PARKED_REASONS else None
-    detail: ParkedDetail | None = None
-    if application.parked_reason == ParkedReason.ENCODER_UNAVAILABLE:
-        detail = ParkedDetail(encoder=encoder)
-    elif application.parked_reason == ParkedReason.COLLISIONS:
-        detail = ParkedDetail(collisions=list(collisions))
-    application.parked_detail = detail.model_dump(mode="json") if detail is not None else None
+    kept = detail if application.parked_reason is not None else None
+    application.parked_detail = kept.model_dump(mode="json") if kept is not None else None
+
+
+def encode_refusal_detail(refusal: EncodeRefusal) -> ParkedDetail | None:
+    """The facts behind an encode-gate park: the encoder no device can run, if that is what held it."""
+    return ParkedDetail(encoder=refusal.encoder) if refusal.skipped_reason == "encoder_unavailable" else None
 
 
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
@@ -381,7 +380,7 @@ async def _park_waiting_identify(
         created_by_user_id=created_by_user_id,
     )
     if hold is not None:
-        record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
+        record_parked_reason(application, hold.skipped_reason, encode_refusal_detail(hold))
     db.add(application)
     await db.flush()
     await adopt_session_versions(db, job)
@@ -545,10 +544,11 @@ async def _apply_session_internal(
     )
 
     if outcome.skipped_reason in ("collisions", "media_mismatch"):
-        # Nothing new was persisted in the helper on either branch (both are
-        # hard-stop errors, not parks): no commit needed. On the resolve-drain
-        # path `outcome.application` may be a pre-existing row the caller
-        # passed in, but the helper made no unflushed writes to it here.
+        # Both are hard-stop errors, not parks: no new row was made. A
+        # mismatch on the session's row already parked on this job records
+        # why on that row, which stays parked.
+        if outcome.skipped_reason == "media_mismatch" and outcome.application is not None:
+            await db.commit()
         return outcome
 
     await _refresh_version_ticks(db, hub, job, tracks)
@@ -585,20 +585,26 @@ async def _fan_out_apply(
     the row itself; the fan-out alone reads a handed-in row as a drain's, which is not.
     """
     reparked = await _parked_after_rip(db, sess.id, job)
-    outcome = await fan_out_tasks_for_application(
-        db,
-        application=reparked,
-        job=job,
-        sess=sess,
-        rip_preset=rip_preset,
-        transcode_preset=transcode_preset,
-        tracks=tracks,
-        hub=hub,
-        source=source,
-        overwrite=overwrite,
-        replace_job_ids=replace_job_ids,
-        created_by_user_id=created_by_user_id,
-    )
+    try:
+        outcome = await fan_out_tasks_for_application(
+            db,
+            application=reparked,
+            job=job,
+            sess=sess,
+            rip_preset=rip_preset,
+            transcode_preset=transcode_preset,
+            tracks=tracks,
+            hub=hub,
+            source=source,
+            overwrite=overwrite,
+            replace_job_ids=replace_job_ids,
+            created_by_user_id=created_by_user_id,
+        )
+    except TemplateValidationError:
+        if reparked is not None:
+            # The parked row stays parked: keep why its output path cannot be filled.
+            await db.commit()
+        raise
     if reparked is not None and outcome.application is reparked and not outcome.tasks:
         outcome = outcome._replace(idempotent=True)
     return outcome
@@ -754,9 +760,9 @@ def _media_mismatch_outcome(
         # error, not a "waiting for more info" park: don't create a new
         # application when the caller passed `application=None` (manual
         # apply, which 422s and has nothing to point the new row at).
-        # `application` is only non-None here on the resolve-drain path,
-        # where it's an existing WAITING_IDENTIFY row that simply stays
-        # untouched/parked.
+        # `application` is only non-None for an existing WAITING_IDENTIFY row
+        # (a drain, or a manual re-apply of a session parked on a ripped
+        # job): it stays parked, with the two media types as its reason.
         logger.warning(
             "apply: media type incompatible session_id=%s job_id=%s session_media_type=%s job_media_type=%s source=%s",
             sess.id,
@@ -765,6 +771,12 @@ def _media_mismatch_outcome(
             enum_value_str(job_media_type),
             source,
         )
+        if application is not None:
+            record_parked_reason(
+                application,
+                "media_mismatch",
+                ParkedDetail(job_media_type=job_media_type, session_media_type=sess.media_type),
+            )
         return ApplySessionOutcome(
             application=application,
             tasks=[],
@@ -821,8 +833,9 @@ async def _park_with_reason(
     overwrite: bool,
     created_by_user_id: str | None,
     skipped_reason: SkippedReason,
+    detail: ParkedDetail | None = None,
 ) -> ApplySessionOutcome:
-    """Park a fan-out with `skipped_reason` on its own WAITING_IDENTIFY row.
+    """Park a fan-out with `skipped_reason` on its own WAITING_IDENTIFY row, recording the reason and `detail`.
 
     Reuses the row a repeat apply already parked (idempotent), else creates
     one; an `application` handed in by a drain is parked as it stands.
@@ -835,6 +848,7 @@ async def _park_with_reason(
         application = await _add_application(
             db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
         )
+    record_parked_reason(application, skipped_reason, detail)
     return ApplySessionOutcome(
         application=application,
         tasks=[],
@@ -865,6 +879,7 @@ async def _park_no_outputs(
     application: SessionApplication | None,
     sess: Session,
     job: Job,
+    tracks: list[Track],
     overwrite: bool,
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
@@ -875,7 +890,11 @@ async def _park_no_outputs(
     # that no drain will ever fill, and never claim "no_tracks" (which
     # promises a rip-complete fan-out that can't happen: the tracks are
     # already here and already don't qualify).
-    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
+    counts = no_output_counts(tracks, sess)
+    detail = ParkedDetail(
+        excluded_count=counts.excluded, unrouted_count=counts.unrouted, session_media_type=sess.media_type
+    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs", detail)
 
 
 def _replaces(collision: CollisionInfo, replace_job_ids: Collection[str]) -> bool:
@@ -1010,10 +1029,15 @@ async def fan_out_tasks_for_application(
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
     naming = OutputNaming(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
-    resolved = compute_outputs(*naming)
+    try:
+        resolved = compute_outputs(*naming)
+    except TemplateValidationError as exc:
+        if application is not None:
+            record_parked_reason(application, "template", ParkedDetail(template_error=str(exc)))
+        raise
 
     if not resolved:
-        return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
+        return await _park_no_outputs(db, application, sess, job, tracks, overwrite, created_by_user_id)
 
     media_root = Path(settings.MEDIA_ROOT)
     if uses_default_music_identity(job):
