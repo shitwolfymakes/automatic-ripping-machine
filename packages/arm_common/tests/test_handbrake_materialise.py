@@ -189,9 +189,13 @@ def test_arm_no_longer_forces_hw_decode_off(hb_schema):
 
 
 def test_unserved_families_of_a_cpu_base_any_profile(hb_schema):
-    assert unserved_families(hb_schema, "any_h265", "H.265 MKV 720p30", None, has_settings=False) == [
+    assert unserved_families(hb_schema, "any_h265", "H.265 MKV 720p30", None) == [
         "nvenc_h265",
         "qsv_h265",
     ]
     stock = STOCK_GPU_BASES[BASE]
-    assert unserved_families(hb_schema, "any_h265", BASE, stock, has_settings=False) == []
+    assert unserved_families(hb_schema, "any_h265", BASE, stock) == []
+
+
+def test_an_empty_base_serves_every_family(hb_schema):
+    assert unserved_families(hb_schema, "any_h265", None, None) == []

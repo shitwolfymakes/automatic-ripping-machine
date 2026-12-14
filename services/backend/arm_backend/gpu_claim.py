@@ -117,7 +117,7 @@ def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) ->
         return {}
     has_settings = has_handbrake_settings(preset)
     settings = HandbrakeSettings.model_validate(preset.handbrake_settings) if has_settings else None
-    unserved = set(unserved_families(schema, preset.encoder, preset.preset_ref, preset.family_bases, has_settings))
+    unserved = set(unserved_families(schema, preset.encoder, preset.preset_ref, preset.family_bases))
     found: dict[str, list[SettingIssue]] = {}
     for family in reachable_families(schema, preset.encoder, preset.preset_ref, preset.family_bases):
         if family in unserved:

@@ -81,16 +81,13 @@ def unserved_families(
     encoder_id: str,
     preset_ref: str | None,
     family_bases: Mapping[str, str] | None,
-    has_settings: bool,
 ) -> list[str]:
-    """Reachable families whose base does not encode with them; an empty base serves all when settings exist."""
+    """Reachable families whose base does not encode with them; an empty base serves every family."""
     from arm_common.handbrake_schema.family_bases import base_for_family, base_serves_family  # circular at import
 
     unserved: list[str] = []
     for family in reachable_families(schema, encoder_id, preset_ref, family_bases):
         base = base_for_family(schema, preset_ref, family_bases, family)
-        if base is None and has_settings:
-            continue
         if not base_serves_family(schema, base, family):
             unserved.append(family)
     return unserved
