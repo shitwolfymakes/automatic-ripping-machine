@@ -49,9 +49,11 @@ from arm_common.config_metadata import CONFIG_FIELD_META
 from arm_common.enums import (
     DeinterlaceBehaviour,
     HwDecodeBehaviour,
+    LanguageListsBehaviour,
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
+    TenBitBehaviour,
 )
 from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
@@ -106,6 +108,10 @@ def _to_view(cfg: Config) -> ConfigView:
         miss_titles_kept=cfg.miss_titles_kept or MissTitlesKept.ALL,
         transcode_deinterlace=cfg.transcode_deinterlace or DeinterlaceBehaviour.AUTO,
         transcode_hw_decode=cfg.transcode_hw_decode or HwDecodeBehaviour.AUTO,
+        transcode_ten_bit=cfg.transcode_ten_bit or TenBitBehaviour.ALLOW_8BIT,
+        transcode_language_lists=cfg.transcode_language_lists or LanguageListsBehaviour.FILL,
+        audio_languages=list(cfg.audio_languages or []),
+        subtitle_languages=list(cfg.subtitle_languages or []),
         drive_scan_interval_seconds=int(cfg.drive_scan_interval_seconds or 30),
         drive_detected_prune_days=int(cfg.drive_detected_prune_days or 7),
         # NULL falls back to the env value, exactly as the dispatcher does.

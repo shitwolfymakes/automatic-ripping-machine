@@ -9231,6 +9231,54 @@
               }
             ]
           },
+          "transcode_ten_bit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenBitBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_language_lists": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LanguageListsBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audio_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Languages"
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9506,6 +9554,26 @@
           "transcode_hw_decode": {
             "$ref": "#/components/schemas/HwDecodeBehaviour"
           },
+          "transcode_ten_bit": {
+            "$ref": "#/components/schemas/TenBitBehaviour"
+          },
+          "transcode_language_lists": {
+            "$ref": "#/components/schemas/LanguageListsBehaviour"
+          },
+          "audio_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subtitle Languages"
+          },
           "default_retention_policy": {
             "$ref": "#/components/schemas/RetentionPolicy"
           },
@@ -9661,6 +9729,10 @@
           "miss_titles_kept",
           "transcode_deinterlace",
           "transcode_hw_decode",
+          "transcode_ten_bit",
+          "transcode_language_lists",
+          "audio_languages",
+          "subtitle_languages",
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
@@ -11765,6 +11837,14 @@
               }
             ],
             "title": "Probe Error"
+          },
+          "probe_encoder_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Probe Encoder Errors",
+            "default": {}
           }
         },
         "type": "object",

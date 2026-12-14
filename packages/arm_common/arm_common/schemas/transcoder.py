@@ -125,6 +125,7 @@ class GpuView(BaseModel):
     last_seen_at: datetime | None = None
     probed_at: datetime | None = None
     probe_error: str | None = None
+    probe_encoder_errors: dict[str, str] = {}
 
 
 class GpuUpdateRequest(BaseModel):

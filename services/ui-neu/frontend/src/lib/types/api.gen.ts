@@ -690,6 +690,16 @@ export type ConfigUpdateRequest = {
     miss_titles_kept?: MissTitlesKept | null;
     transcode_deinterlace?: DeinterlaceBehaviour | null;
     transcode_hw_decode?: HwDecodeBehaviour | null;
+    transcode_ten_bit?: TenBitBehaviour | null;
+    transcode_language_lists?: LanguageListsBehaviour | null;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
     /**
      * Notifications Enabled
      */
@@ -847,6 +857,16 @@ export type ConfigView = {
     miss_titles_kept: MissTitlesKept;
     transcode_deinterlace: DeinterlaceBehaviour;
     transcode_hw_decode: HwDecodeBehaviour;
+    transcode_ten_bit: TenBitBehaviour;
+    transcode_language_lists: LanguageListsBehaviour;
+    /**
+     * Audio Languages
+     */
+    audio_languages: Array<string>;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages: Array<string>;
     default_retention_policy: RetentionPolicy;
     /**
      * Notification Apprise Urls
@@ -2003,6 +2023,12 @@ export type GpuView = {
      * Probe Error
      */
     probe_error?: string | null;
+    /**
+     * Probe Encoder Errors
+     */
+    probe_encoder_errors?: {
+        [key: string]: string;
+    };
 };
 
 /**
