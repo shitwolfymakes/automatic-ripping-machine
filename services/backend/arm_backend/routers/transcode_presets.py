@@ -15,7 +15,7 @@ from arm_backend.preset_views import normalise_settings, preset_view
 from arm_common import ContainerFormat, Gpu, MediaType, Session, TranscodePreset, TranscodeTool, User
 from arm_common.enums import transcode_preset_media_types
 from arm_common.encoders import encoder_allowed_for_tool, encoder_supports_container, get_encoder
-from arm_common.handbrake_schema.family_bases import family_bases_issues
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES, family_bases_issues
 from arm_common.handbrake_schema.importer import ExportNotRecognised, import_export
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
@@ -72,18 +72,29 @@ def _check_settings(
     settings: dict[str, Any] | None,
 ) -> None:
     """422 with the issue list unless the family bases and the settings a row will hold are valid; 503 when
-    there are either and no schema to check them against. A row with neither needs no schema."""
+    there are either and no schema to check them against. A row with neither needs no schema, and the stock
+    GPU bases of a stock preset need no check. Only a HandBrake profile may carry family bases."""
+    if family_bases and tool != TranscodeTool.HANDBRAKE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "family_bases apply to HandBrake profiles only")
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
     has_settings = parsed is not None and not parsed.is_empty()
-    if not family_bases and not has_settings:
+    to_check = family_bases if family_bases and family_bases != _stock_bases(tool, preset_ref) else None
+    if not to_check and not has_settings:
         return
     schema = _loaded(store)
-    issues = family_bases_issues(schema, family_bases) if family_bases else []
+    issues = family_bases_issues(schema, to_check) if to_check else []
     if not issues and has_settings:
         issues = validate_settings(
             schema, tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=family_bases, settings=parsed
         )
     _raise_issues(issues)
+
+
+def _stock_bases(tool: TranscodeTool, preset_ref: str | None) -> dict[str, str] | None:
+    """The stock GPU bases of a stock CPU preset, for a HandBrake profile; None otherwise."""
+    if tool != TranscodeTool.HANDBRAKE or preset_ref not in STOCK_GPU_BASES:
+        return None
+    return dict(STOCK_GPU_BASES[preset_ref])
 
 
 def _raise_issues(issues: list[SettingIssue]) -> None:
@@ -183,7 +194,9 @@ async def create_transcode_preset(
 ) -> TranscodePresetView:
     _validate_encoder(req.encoder, req.tool, req.container)
     settings = normalise_settings(req.handbrake_settings)
-    family_bases = req.family_bases or None
+    family_bases = (
+        req.family_bases if "family_bases" in req.model_fields_set else _stock_bases(req.tool, req.preset_ref)
+    )
     _check_settings(
         store,
         tool=req.tool,
@@ -221,8 +234,6 @@ def _patch_fields(req: TranscodePresetUpdateRequest) -> dict[str, Any]:
     fields = {k: v for k, v in req.model_dump(exclude_unset=True).items() if not (k in _NOT_NULL_FIELDS and v is None)}
     if "handbrake_settings" in fields:
         fields["handbrake_settings"] = normalise_settings(req.handbrake_settings)
-    if "family_bases" in fields:
-        fields["family_bases"] = req.family_bases or None
     if "behaviours" in fields:
         fields["behaviours"] = _stored_behaviours(req.behaviours)
     return fields
@@ -231,6 +242,16 @@ def _patch_fields(req: TranscodePresetUpdateRequest) -> dict[str, Any]:
 def _patched(fields: dict[str, Any], row: TranscodePreset, key: str) -> Any:
     """What the row will hold for `key` after the patch."""
     return fields.get(key, getattr(row, key))
+
+
+def _fill_stock_bases(fields: dict[str, Any], row: TranscodePreset) -> None:
+    """A patch moving a profile without family bases onto a stock preset gives it that preset's GPU bases,
+    unless the patch sets the bases itself."""
+    if "preset_ref" not in fields or "family_bases" in fields or row.family_bases is not None:
+        return
+    stock = _stock_bases(_patched(fields, row, "tool"), fields["preset_ref"])
+    if stock is not None:
+        fields["family_bases"] = stock
 
 
 def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePreset) -> None:
@@ -265,6 +286,7 @@ async def update_transcode_preset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
 
     fields = _patch_fields(req)
+    _fill_stock_bases(fields, row)
     if row.is_builtin and fields:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

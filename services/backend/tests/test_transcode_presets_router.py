@@ -543,3 +543,69 @@ def test_stored_behaviours_validate_into_preset_behaviours() -> None:
     assert view.behaviours == PresetBehaviours(deinterlace=DeinterlaceBehaviour.ALWAYS)
     assert isinstance(view.behaviours, PresetBehaviours)
     assert view.behaviours.hw_decode is None
+
+
+def test_create_on_a_stock_base_fills_the_gpu_bases(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=_H265_BODY, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    expected = {"nvenc_h265": "H.265 NVENC 1080p", "qsv_h265": "H.265 QSV 1080p"}
+    assert r.json()["family_bases"] == expected
+    assert db.rows["transcode_presets"][0].family_bases == expected
+
+
+def test_create_with_explicit_empty_family_bases_stays_empty(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json={**_H265_BODY, "family_bases": {}}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["family_bases"] == {}
+
+
+def test_patch_preset_ref_to_a_stock_base_fills_the_gpu_bases(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["transcode_presets"] = [_preset("tpr_s")]
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/transcode-presets/tpr_s", json={"preset_ref": "H.265 MKV 2160p60 4K"}, headers=_auth(token)
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["family_bases"] == {"nvenc_h265": "H.265 NVENC 2160p 4K", "qsv_h265": "H.265 QSV 2160p 4K"}
+
+
+def test_patch_preset_ref_with_explicit_family_bases_keeps_them(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["transcode_presets"] = [_preset("tpr_s")]
+    with TestClient(app) as client:
+        r = client.patch(
+            "/api/transcode-presets/tpr_s",
+            json={"preset_ref": "H.265 MKV 2160p60 4K", "family_bases": {}},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["family_bases"] == {}
+
+
+def test_a_non_handbrake_profile_cannot_carry_family_bases(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    body = {**_CREATE_BODY, "tool": "none", "preset_ref": None, "family_bases": {"nvenc_h265": "H.265 NVENC 1080p"}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert db.rows.get("transcode_presets", []) == []
+
+
+def test_a_non_handbrake_create_needs_no_schema(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    body = {**_CREATE_BODY, "tool": "none", "preset_ref": "H.265 MKV 1080p30", "family_bases": {}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["family_bases"] in (None, {})
