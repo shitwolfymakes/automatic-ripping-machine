@@ -47,6 +47,7 @@ class ImportProposal(BaseModel):
     name: str
     container: ContainerFormat
     encoder: str
+    imported: bool
     handbrake_settings: HandbrakeSettings
 
 
@@ -59,8 +60,6 @@ class ImportedPresetView(BaseModel):
     source_encoder: str
     dropped_keys: list[str]
     not_imported: list[str]
-    copied_depth_to: list[str]
-    eight_bit_only: list[str]
     warnings: list[str]
     issues: list[SettingIssue]
     importable: bool

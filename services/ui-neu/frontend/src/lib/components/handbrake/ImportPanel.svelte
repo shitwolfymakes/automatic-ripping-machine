@@ -113,8 +113,6 @@
 					<dd>{value}</dd>
 				{/each}
 			</dl>
-			{#if review.copiedLine}<p>{review.copiedLine}</p>{/if}
-			{#each review.eightBitOnly as line (line)}<p>{line}</p>{/each}
 
 			<h4 class="import-subtitle">Settings stored</h4>
 			<dl class="import-rows">

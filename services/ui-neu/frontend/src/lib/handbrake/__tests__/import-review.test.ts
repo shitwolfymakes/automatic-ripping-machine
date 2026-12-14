@@ -66,11 +66,6 @@ describe('reviewRows on the Plex export', () => {
 		]);
 	});
 
-	it('reports where the depth was copied', () => {
-		expect(review.copiedTo).toEqual(['Intel QSV H.264', 'CPU x264']);
-		expect(review.copiedLine).toBe('Bit depth 8 also set for Intel QSV H.264, CPU x264');
-	});
-
 	it('counts stored settings per tab and in total', () => {
 		expect(review.tabCounts.video).toBeGreaterThan(0);
 		expect(review.total).toBe(Object.values(review.tabCounts).reduce((a, b) => a + b, 0));
@@ -78,7 +73,6 @@ describe('reviewRows on the Plex export', () => {
 
 	it('writes the one-line notes', () => {
 		expect(review.notes).toEqual([
-			'Only bit depth is copied. Other encoders keep their defaults.',
 			'Not used by NVIDIA H.264, not imported: VideoMultiPass, VideoTurboMultiPass, x264UseAdvancedOptions',
 			'1 key dropped (not in HandBrake 1.11.1): VideoColorMatrixCode'
 		]);
@@ -96,8 +90,7 @@ describe('reviewRows on a 10-bit export', () => {
 		expect(review.values).toHaveLength(7);
 	});
 
-	it('copies the real depth and never shows the variant name', () => {
-		expect(review.copiedLine).toBe('Bit depth 10 also set for NVIDIA H.265, Intel QSV H.265');
+	it('never shows the variant name', () => {
 		expect(review.notes.join(' ')).not.toContain('x265_10bit');
 		expect(review.notes.join(' ')).not.toContain('undefined');
 	});
@@ -109,11 +102,6 @@ describe('reviewRows on a 10-bit export', () => {
 		);
 		expect(reviewRows(entry({ source_encoder: 'x265', proposal: bare }), schema).codecDepth).toBe('H.265, 8-bit');
 	});
-
-	it('lists eight-bit-only families', () => {
-		const r = reviewRows(entry({ ...TEN, eight_bit_only: ['x265'] }), schema, AVAILABILITY);
-		expect(r.eightBitOnly).toEqual(['CPU x265: 8-bit on this encoder']);
-	});
 });
 
 describe('reviewRows edge cases', () => {
@@ -122,24 +110,17 @@ describe('reviewRows edge cases', () => {
 			entry({
 				dropped_keys: ['A', 'B'],
 				not_imported: [],
-				copied_depth_to: [],
 				warnings: ['Exported from HandBrake 9.0.0'],
 				issues: [{ key: 'X', message: 'X is out of range' } as never]
 			}),
 			schema,
 			AVAILABILITY
 		);
-		expect(r.copiedLine).toBeNull();
 		expect(r.notes).toEqual([
 			'2 keys dropped (not in HandBrake 1.11.1): A, B',
 			'Exported from HandBrake 9.0.0',
 			'X is out of range'
 		]);
-	});
-
-	it('lists eight-bit-only families', () => {
-		const r = reviewRows(entry({ eight_bit_only: ['x264'], dropped_keys: [] }), schema, AVAILABILITY);
-		expect(r.eightBitOnly).toEqual(['CPU x264: 8-bit on this encoder']);
 	});
 
 	it('leaves the codec out for an unknown family', () => {

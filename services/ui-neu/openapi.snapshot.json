@@ -12365,6 +12365,10 @@
             "type": "string",
             "title": "Encoder"
           },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
           "handbrake_settings": {
             "$ref": "#/components/schemas/HandbrakeSettings"
           }
@@ -12374,6 +12378,7 @@
           "name",
           "container",
           "encoder",
+          "imported",
           "handbrake_settings"
         ],
         "title": "ImportProposal",
@@ -12420,20 +12425,6 @@
             "type": "array",
             "title": "Not Imported"
           },
-          "copied_depth_to": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Copied Depth To"
-          },
-          "eight_bit_only": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Eight Bit Only"
-          },
           "warnings": {
             "items": {
               "type": "string"
@@ -12472,8 +12463,6 @@
           "source_encoder",
           "dropped_keys",
           "not_imported",
-          "copied_depth_to",
-          "eight_bit_only",
           "warnings",
           "issues",
           "importable"

@@ -2400,6 +2400,10 @@ export type ImportProposal = {
      * Encoder
      */
     encoder: string;
+    /**
+     * Imported
+     */
+    imported: boolean;
     handbrake_settings: HandbrakeSettings;
 };
 
@@ -2430,14 +2434,6 @@ export type ImportedPresetView = {
      * Not Imported
      */
     not_imported: Array<string>;
-    /**
-     * Copied Depth To
-     */
-    copied_depth_to: Array<string>;
-    /**
-     * Eight Bit Only
-     */
-    eight_bit_only: Array<string>;
     /**
      * Warnings
      */
