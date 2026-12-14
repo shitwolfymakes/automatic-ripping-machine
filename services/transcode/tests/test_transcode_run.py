@@ -17,6 +17,7 @@ import pytest
 import arm_transcode.main as m
 from arm_common import ContainerFormat, MediaType, TranscodeTool
 from arm_common.schemas import HardwareCaps, MusicTags, TranscodePresetView, WSEnvelope
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode.heartbeat import ProgressState
 
 
@@ -70,6 +71,7 @@ class Harness:
             ),
             source_track=SimpleNamespace(job_id="job1", duration_seconds=123),
             transcode_preset=_handbrake_preset(preset_ref="x"),
+            behaviours=ResolvedBehaviours(deinterlace=False, hw_decode=True),
             raw_input_path="/raw/in.mkv",
             media_root="/media",
             music_tags=None,
@@ -217,6 +219,7 @@ async def test_success(h: Harness) -> None:
     assert not ek["cancel_event"].is_set()
     assert ek["music_tags"] is None
     assert ek["cover_path"] is None
+    assert ek["behaviours"] is h.response.behaviours
     # No music tags, no music job: the cover is never asked for.
     assert "cover_art" not in h.names()
 

@@ -3,12 +3,20 @@
 from __future__ import annotations
 
 import asyncio
+import functools
+import json
+from pathlib import Path
 
 import pytest
 
 from arm_common import ContainerFormat, MediaType, TranscodeTool
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.loader import load_schema
+from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.schemas import MusicTags, TranscodePresetView
 from arm_common.schemas.handbrake import HandbrakeSettings
+from arm_common.transcode_behaviours import ResolvedBehaviours
+from arm_transcode import handbrake_preset_file
 from arm_transcode.heartbeat import ProgressState
 from arm_transcode.main import _MAX_ERROR_CHARS, _clip_error
 
@@ -222,6 +230,19 @@ async def test_run_encoder_ffmpeg_vaapi_requires_gpu_device(monkeypatch, tmp_pat
         )
 
 
+FIXTURE = Path(__file__).parents[3] / "packages/arm_common/tests/fixtures/handbrake-schema-1.11.1.json"
+
+
+@functools.cache
+def _schema() -> HandbrakeSchema:
+    return load_schema(json.loads(FIXTURE.read_text()))
+
+
+@pytest.fixture
+def baked(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(handbrake_preset_file, "load_baked_schema", _schema)
+
+
 def _clear_encoder_env(monkeypatch) -> None:
     for name in ("ARM_TRANSCODE_ENCODER", "ARM_GPU_VENDOR", "ARM_GPU_CODEC"):
         monkeypatch.delenv(name, raising=False)
@@ -233,7 +254,9 @@ def _audio_preset(*, preset_ref: str | None) -> TranscodePresetView:
     )
 
 
-async def _call_run_encoder(tmp_path, *, tool, preset, state=None, cancel_event=None, duration_seconds=100):
+async def _call_run_encoder(
+    tmp_path, *, tool, preset, state=None, cancel_event=None, duration_seconds=100, behaviours=None
+):
     import arm_transcode.main as m
 
     return await m._run_encoder(
@@ -244,6 +267,7 @@ async def _call_run_encoder(tmp_path, *, tool, preset, state=None, cancel_event=
         duration_seconds=duration_seconds,
         state=state if state is not None else ProgressState(),
         cancel_event=cancel_event if cancel_event is not None else asyncio.Event(),
+        behaviours=behaviours,
     )
 
 
@@ -270,7 +294,7 @@ async def test_run_encoder_none_copies_without_consulting_encoder(monkeypatch, t
 
 
 @pytest.mark.asyncio
-async def test_run_encoder_handbrake_with_handbrake_engine_spec(monkeypatch, tmp_path) -> None:
+async def test_run_encoder_handbrake_gpu_spec_runs_the_family_base(monkeypatch, tmp_path, baked) -> None:
     import arm_transcode.main as m
 
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
@@ -283,21 +307,28 @@ async def test_run_encoder_handbrake_with_handbrake_engine_spec(monkeypatch, tmp
 
     monkeypatch.setattr(m, "transcode_handbrake", fake_transcode_handbrake)
     state = ProgressState()
-    preset = _handbrake_preset(preset_ref="HQ 1080p", extra_args="--foo")
-    size = await _call_run_encoder(tmp_path, tool=TranscodeTool.HANDBRAKE, preset=preset, state=state)
+    preset = _handbrake_preset(preset_ref="H.265 MKV 1080p30", extra_args="--foo").model_copy(
+        update={"family_bases": STOCK_GPU_BASES["H.265 MKV 1080p30"]}
+    )
+    behaviours = ResolvedBehaviours(deinterlace=True, hw_decode=True)
+    size = await _call_run_encoder(
+        tmp_path, tool=TranscodeTool.HANDBRAKE, preset=preset, state=state, behaviours=behaviours
+    )
     assert size == 7
     assert state.pct == 100
     assert called["input_path"] == tmp_path / "in.mkv"
     assert called["output_path"] == tmp_path / "out.mkv.arm-inprogress"
-    assert called["preset_ref"] == "HQ 1080p"
+    assert called["preset_ref"] == "H.265 NVENC 1080p"
     assert called["extra_args"] == "--foo"
-    assert called["encoder_args"] == ["--encoder", "nvenc_h265"]
+    assert called["encoder_args"] == []
+    assert called["behaviours"] is behaviours
+    assert called["family"] == "nvenc_h265"
     assert (tmp_path / "out.mkv").read_bytes() == b"h" * 7
     assert not (tmp_path / "out.mkv.arm-inprogress").exists()
 
 
 @pytest.mark.asyncio
-async def test_run_encoder_handbrake_without_encoder_spec_passes_no_encoder_args(monkeypatch, tmp_path) -> None:
+async def test_run_encoder_handbrake_without_encoder_spec_uses_the_bases_family(monkeypatch, tmp_path, baked) -> None:
     import arm_transcode.main as m
 
     _clear_encoder_env(monkeypatch)
@@ -310,7 +341,49 @@ async def test_run_encoder_handbrake_without_encoder_spec_passes_no_encoder_args
 
     monkeypatch.setattr(m, "transcode_handbrake", fake_transcode_handbrake)
     await _call_run_encoder(tmp_path, tool=TranscodeTool.HANDBRAKE, preset=_handbrake_preset(preset_ref="Fast 1080p30"))
+    assert called["preset_ref"] == "Fast 1080p30"
     assert called["encoder_args"] == []
+    assert called["family"] == "x264"
+    assert called["behaviours"] is None
+
+
+@pytest.mark.asyncio
+async def test_run_encoder_handbrake_without_baked_schema_fails(monkeypatch, tmp_path) -> None:
+    import arm_transcode.main as m
+
+    _clear_encoder_env(monkeypatch)
+    monkeypatch.setattr(handbrake_preset_file, "load_baked_schema", lambda: None)
+
+    async def must_not_call(**_kwargs):
+        raise AssertionError("HandBrake must not launch without the baked schema")
+
+    monkeypatch.setattr(m, "transcode_handbrake", must_not_call)
+    with pytest.raises(RuntimeError, match="no HandBrake schema"):
+        await _call_run_encoder(
+            tmp_path, tool=TranscodeTool.HANDBRAKE, preset=_handbrake_preset(preset_ref="Fast 1080p30")
+        )
+
+
+@pytest.mark.asyncio
+async def test_run_encoder_behaviours_do_not_reach_the_audio_engine(monkeypatch, tmp_path) -> None:
+    import arm_transcode.main as m
+
+    _clear_encoder_env(monkeypatch)
+    called: dict = {}
+
+    async def fake_transcode_audio(**kwargs):
+        called.update(kwargs)
+        kwargs["output_path"].write_bytes(b"a")
+        return 1
+
+    monkeypatch.setattr(m, "transcode_audio", fake_transcode_audio)
+    await _call_run_encoder(
+        tmp_path,
+        tool=TranscodeTool.ABCDE,
+        preset=_audio_preset(preset_ref="mp3"),
+        behaviours=ResolvedBehaviours(deinterlace=True, hw_decode=True),
+    )
+    assert "behaviours" not in called
 
 
 @pytest.mark.asyncio
@@ -496,7 +569,7 @@ async def test_run_encoder_abcde_ignores_vaapi_encoder(monkeypatch, tmp_path) ->
 
 
 @pytest.mark.asyncio
-async def test_run_encoder_cancel_raises_from_progress_after_recording_state(monkeypatch, tmp_path) -> None:
+async def test_run_encoder_cancel_raises_from_progress_after_recording_state(monkeypatch, tmp_path, baked) -> None:
     import arm_transcode.main as m
 
     _clear_encoder_env(monkeypatch)
