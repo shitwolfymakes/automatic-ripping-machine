@@ -1155,11 +1155,12 @@ async def maybe_auto_apply_session(
         return
     except TemplateValidationError as exc:
         logger.warning(
-            "auto-apply skipped: template error session_id=%s job_id=%s: %s",
+            "auto-apply held: template error session_id=%s job_id=%s: %s",
             session_id,
             job.id,
             exc,
         )
+        await _hold_auto_apply(db, job, session_id, ParkedReason.TEMPLATE, ParkedDetail(template_error=str(exc)))
         return
     except IntegrityError as exc:
         await db.rollback()
@@ -1187,3 +1188,36 @@ async def maybe_auto_apply_session(
             session_id,
             job.id,
         )
+    if outcome.application is None and outcome.skipped_reason in ("collisions", "media_mismatch"):
+        # A refusal a manual apply answers with 409/422 has nobody to answer here: hold the
+        # session on the job instead, so its note says why and offers what releases it.
+        reason, detail = await _auto_refusal_reason(db, job, session_id, outcome)
+        await _hold_auto_apply(db, job, session_id, reason, detail)
+
+
+async def _auto_refusal_reason(
+    db: AsyncSession, job: Job, session_id: str, outcome: ApplySessionOutcome
+) -> tuple[ParkedReason, ParkedDetail | None]:
+    """The parked reason and facts for an automatic apply refused for collisions or a media mismatch."""
+    if outcome.skipped_reason == "collisions":
+        return ParkedReason.COLLISIONS, ParkedDetail(collisions=outcome.collisions)
+    if outcome.error_detail == _NO_BACKUP_TRACK_DETAIL:
+        return ParkedReason.NO_BACKUP_TRACK, None
+    sess = (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one()
+    return ParkedReason.MEDIA_MISMATCH, ParkedDetail(job_media_type=job.media_type, session_media_type=sess.media_type)
+
+
+async def _hold_auto_apply(
+    db: AsyncSession, job: Job, session_id: str, reason: ParkedReason, detail: ParkedDetail | None
+) -> None:
+    """Park the routed session on `job` with `reason`, reusing its parked row if it has one. Never raises."""
+    try:
+        application = await _existing_parked_application(db, session_id, job.id)
+        if application is None:
+            sess = (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one()
+            application = await _add_application(db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, False, None)
+        record_parked_reason(application, reason, detail)
+        await db.commit()
+    except Exception:  # noqa: BLE001 - hook must never break rip-complete
+        await db.rollback()
+        logger.exception("auto-apply: holding session_id=%s on job_id=%s failed", session_id, job.id)
