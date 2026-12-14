@@ -46,7 +46,8 @@ def upgrade() -> None:
     )
     op.execute(
         sa.text(
-            "UPDATE transcode_presets SET behaviours = COALESCE(behaviours, CAST('{}' AS JSONB)) || "
+            "UPDATE transcode_presets SET behaviours = "
+            "CASE WHEN jsonb_typeof(behaviours) = 'object' THEN behaviours ELSE CAST('{}' AS JSONB) END || "
             f"{_jsonb_literal({'language_lists': 'leave'})} "
             "WHERE imported AND (behaviours IS NULL OR behaviours->'language_lists' IS NULL)"
         )
@@ -66,7 +67,7 @@ def downgrade() -> None:
     op.execute(
         sa.text(
             "UPDATE transcode_presets SET behaviours = behaviours - 'language_lists' - 'ten_bit' "
-            "WHERE behaviours IS NOT NULL"
+            "WHERE jsonb_typeof(behaviours) = 'object'"
         )
     )
     op.drop_column("config", "subtitle_languages")

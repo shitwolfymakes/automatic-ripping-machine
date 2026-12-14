@@ -14,7 +14,7 @@ _NON_EDITABLE_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if not m.editabl
 
 _RANKED_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "ranked"}
 _LANGUAGE_KEYS = tuple(m.key for m in CONFIG_FIELD_META if m.type == "languages")
-_ISO_639_2 = re.compile(r"^[a-z]{3}$")
+_ISO_639_2 = re.compile(r"[a-z]{3}")
 _ENUM_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "enum" and m.key != "on_previously_ripped"}
 
 
@@ -128,7 +128,7 @@ def _validate_language_lists(fields: dict[str, Any]) -> None:
         values = fields[key]
         if values is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a list")
-        bad = [v for v in values if not _ISO_639_2.match(v)]
+        bad = [v for v in values if not _ISO_639_2.fullmatch(v)]
         if bad:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: not ISO 639-2 code(s) {bad}")
         if len(set(values)) != len(values):

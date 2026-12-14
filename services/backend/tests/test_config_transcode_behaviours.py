@@ -119,6 +119,14 @@ def test_config_rejects_a_bad_language_code(signing_key: bytes) -> None:
     assert "subtitle_languages: not ISO 639-2 code(s) ['english']" == r.json()["detail"]
 
 
+def test_config_rejects_a_code_with_a_trailing_newline(signing_key: bytes) -> None:
+    client, auth = _client(signing_key, FakeSession())
+    with client:
+        r = client.patch("/api/config", json={"audio_languages": ["eng\n"]}, headers=auth)
+    assert r.status_code == 400
+    assert "not ISO 639-2" in r.json()["detail"]
+
+
 def test_config_rejects_duplicate_languages(signing_key: bytes) -> None:
     client, auth = _client(signing_key, FakeSession())
     with client:
@@ -139,7 +147,7 @@ def test_config_rejects_an_unknown_ten_bit_value(signing_key: bytes) -> None:
     client, auth = _client(signing_key, FakeSession())
     with client:
         r = client.patch("/api/config", json={"transcode_ten_bit": "sometimes"}, headers=auth)
-    assert r.status_code in (400, 422)
+    assert r.status_code == 422
 
 
 def test_ten_bit_metadata() -> None:

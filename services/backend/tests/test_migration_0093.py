@@ -23,6 +23,9 @@ def test_0093_adds_the_config_columns() -> None:
 def test_0093_starts_existing_imports_at_leave() -> None:
     sql = _render_sql(_PARENT, _REV)
     assert '"language_lists": "leave"' in sql and "WHERE imported" in sql
+    assert "behaviours->'language_lists' IS NULL" in sql
+    # A stored JSON null is not an object; it is replaced, not merged into an array.
+    assert "CASE WHEN jsonb_typeof(behaviours) = 'object' THEN behaviours ELSE CAST('{}' AS JSONB) END ||" in sql
 
 
 def test_0093_clears_gpu_probe_results() -> None:
@@ -47,6 +50,7 @@ def test_0093_downgrade_strips_the_new_override_keys() -> None:
     ):
         assert f"ALTER TABLE {table} DROP COLUMN {column}" in sql
     assert "- 'language_lists' - 'ten_bit'" in sql
+    assert "WHERE jsonb_typeof(behaviours) = 'object'" in sql
     assert "array_remove(array_remove(encoder_kinds, 'h265_10'), 'av1_10')" in sql
 
 
