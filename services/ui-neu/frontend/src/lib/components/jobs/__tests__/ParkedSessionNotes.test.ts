@@ -29,10 +29,26 @@ function ripped(parked: ParkedApplicationView[]): JobView {
 	return createJob({ id: 'job_me', status: 'ripped', parked_applications: parked });
 }
 
-function renderNotes(job: JobView, canAct = true) {
+function renderNotes(job: JobView, canAct = true, tracks?: { id: string; index: number }[]) {
 	const onapplied = vi.fn();
-	renderComponent(ParkedSessionNotes, { props: { job, sessionNames: NAMES, canAct, onapplied } });
+	renderComponent(ParkedSessionNotes, { props: { job, sessionNames: NAMES, canAct, onapplied, tracks } });
 	return { onapplied };
+}
+
+function shared(over: Partial<CollisionInfo> = {}): CollisionInfo {
+	return collision({
+		output_path: 'TV/Kolchak/Kolchak Disc 1.mkv',
+		on_filesystem: false,
+		reason: 'duplicate_in_request',
+		track_ids: ['trk_1', 'trk_2'],
+		cause: {
+			field: 'custom_filename',
+			source: 'manual',
+			value: 'Kolchak Disc 1',
+			cleared_example: 'TV/Kolchak/S01E01.mkv'
+		},
+		...over
+	});
 }
 
 afterEach(() => {
@@ -77,6 +93,50 @@ describe('ParkedSessionNotes', () => {
 		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [held] }]));
 		expect(screen.getByText('(queued/done in DB in job 12345678)')).toBeTruthy();
 		expect(screen.queryByTestId('parked-note-overwrite')).toBeNull();
+	});
+
+	it('tracks that share a path: the path once, its tracks and the same Why, with no overwrite', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [shared()] }]), true, [
+			{ id: 'trk_1', index: 1 },
+			{ id: 'trk_2', index: 2 }
+		]);
+		expect(screen.getByText('TV Plex 1080p is held: its tracks would be written to one file')).toBeTruthy();
+		expect(screen.getByText('Give the tracks their own names, then apply the session again.')).toBeTruthy();
+		expect(screen.getByText('2 tracks would be written to one file, so nothing was queued.')).toBeTruthy();
+		expect(screen.getAllByText('TV/Kolchak/Kolchak Disc 1.mkv')).toHaveLength(1);
+		expect(screen.getByTestId('duplicate-collision-tracks')).toHaveTextContent('Tracks Track 1, Track 2');
+		expect(screen.getByTestId('duplicate-collision-why')).toHaveTextContent(
+			'Why Each has the filename override "Kolchak Disc 1", set by you.'
+		);
+		expect(screen.getByText('S01E01.mkv').tagName).toBe('CODE');
+		expect(screen.queryByRole('list')).toBeNull();
+		expect(screen.queryByTestId('parked-note-overwrite')).toBeNull();
+	});
+
+	it('a shared path beside an existing one: both, the existing one in the list', () => {
+		renderNotes(
+			ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [shared(), collision()] }])
+		);
+		expect(screen.getByTestId('duplicate-collision')).toBeTruthy();
+		expect(screen.getAllByRole('listitem')).toHaveLength(1);
+		expect(screen.getByText('(exists on disk)')).toBeTruthy();
+		expect(screen.getByTestId('duplicate-collision-tracks')).toHaveTextContent('Tracks trk_1, trk_2');
+	});
+
+	it('a shared path stored with no cause or tracks still reads', () => {
+		renderNotes(
+			ripped([
+				{
+					id: 'sap_1',
+					session_id: 'ses_tv',
+					reason: 'collisions',
+					collisions: [shared({ track_ids: undefined, cause: undefined })]
+				}
+			])
+		);
+		expect(screen.getByText('Two or more tracks would be written to one file, so nothing was queued.')).toBeTruthy();
+		expect(screen.queryByTestId('duplicate-collision-why')).toBeNull();
+		expect(screen.queryByTestId('duplicate-collision-tracks')).toBeNull();
 	});
 
 	it('hides overwrite from a viewer who cannot apply', () => {

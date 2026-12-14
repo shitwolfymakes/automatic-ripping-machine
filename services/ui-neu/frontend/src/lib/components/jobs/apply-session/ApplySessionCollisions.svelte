@@ -3,15 +3,25 @@
 	// and whether Overwrite can get past them. Parked (applied before the rip),
 	// the apply landed and they are a warning: Apply keeps the park, and Apply
 	// and overwrite re-applies so the rip-complete fan-out overwrites them.
+	// Paths two tracks share are explained one by one, with the fixes their
+	// cause allows.
 	import CollisionList from '../CollisionList.svelte';
-	import { hasCrossJobCollision, hasDuplicateInRequest } from '$lib/sessions/apply-collisions';
-	import type { CollisionInfo } from '$lib/types/api.gen';
+	import DuplicateCollision from '../DuplicateCollision.svelte';
+	import {
+		clearableTrackIds,
+		hasCrossJobCollision,
+		offersEpisodeScreen,
+		splitDuplicates
+	} from '$lib/sessions/apply-collisions';
+	import type { CollisionInfo, TrackView } from '$lib/types/api.gen';
 
 	interface Props {
 		/** The output paths that stopped the apply. */
 		collisions: CollisionInfo[];
 		/** The applying job: collisions it owns get no owner suffix and are not cross-job. */
 		jobId: string;
+		/** The job's tracks, to name the ones that share a path. */
+		tracks?: Pick<TrackView, 'id' | 'index'>[];
 		/** True while an apply request is in flight. */
 		submitting: boolean;
 		/** The apply parked before the rip: the collisions are a warning, not a refusal. */
@@ -20,20 +30,42 @@
 		onclose: () => void;
 		/** Called when the user confirms Overwrite. */
 		onoverwrite: () => void;
+		/** Called with the tracks whose filename overrides to revert before applying again. */
+		onclearoverrides?: (trackIds: string[]) => void;
+		/** Opens the job's episode screen; leave it out where there is none to open. */
+		onopenepisodes?: () => void;
 	}
 
-	let { collisions, jobId, submitting, parked = false, onclose, onoverwrite }: Props = $props();
+	let {
+		collisions,
+		jobId,
+		tracks = [],
+		submitting,
+		parked = false,
+		onclose,
+		onoverwrite,
+		onclearoverrides,
+		onopenepisodes
+	}: Props = $props();
 
-	const duplicateInRequest = $derived(hasDuplicateInRequest(collisions));
+	const split = $derived(splitDuplicates(collisions));
+	const duplicateInRequest = $derived(split.duplicates.length > 0);
 	const crossJobCollision = $derived(hasCrossJobCollision(collisions, jobId));
+	const clearable = $derived(clearableTrackIds(collisions));
+	const episodeScreen = $derived(onopenepisodes !== undefined && offersEpisodeScreen(collisions));
 </script>
 
-<p class="apply-session-collision-intro">
-	{parked
-		? 'Applied. When the rip finishes, its outputs would collide with:'
-		: "This session can't be applied because of path collisions:"}
-</p>
-<CollisionList {collisions} {jobId} />
+{#if split.others.length > 0}
+	<p class="apply-session-collision-intro">
+		{parked
+			? 'Applied. When the rip finishes, its outputs would collide with:'
+			: "This session can't be applied because of path collisions:"}
+	</p>
+	<CollisionList collisions={split.others} {jobId} />
+{/if}
+{#each split.duplicates as c (c.output_path)}
+	<DuplicateCollision collision={c} {parked} {tracks} />
+{/each}
 
 {#if crossJobCollision}
 	<p class="apply-session-collision-note" data-testid="cross-job-collision-notice">
@@ -42,12 +74,7 @@
 			: "Some outputs are owned by another job. Cancel, or delete that job's output first."}
 	</p>
 {:else if duplicateInRequest}
-	<p class="apply-session-collision-note">
-		Two or more tracks resolve to the same output path - the session's template doesn't differentiate per track. Pick a
-		session whose template includes <code>{'{track}'}</code>
-		(e.g. <em>Movie -> Archive MKV</em>), or rip with a single-track preset.
-		<strong>Overwrite</strong> won't help here.
-	</p>
+	<!-- Each shared path above says why the tracks share it, and why Overwrite is not offered. -->
 {:else if parked}
 	<p class="apply-session-collision-note">
 		Paths can still change before the rip ends. <strong>Apply and overwrite</strong> replaces these files when it
@@ -65,6 +92,22 @@
 		<button type="button" data-testid="apply-session-keep" onclick={onclose} class="btn btn-ghost">Apply</button>
 	{:else}
 		<button type="button" onclick={onclose} class="btn btn-ghost"> Cancel </button>
+	{/if}
+	{#if episodeScreen}
+		<button type="button" data-testid="apply-session-open-episodes" onclick={onopenepisodes} class="btn btn-ghost">
+			Open episode screen
+		</button>
+	{/if}
+	{#if onclearoverrides && clearable.length > 0}
+		<button
+			type="button"
+			data-testid="apply-session-clear-overrides"
+			disabled={submitting}
+			onclick={() => onclearoverrides(clearable)}
+			class="btn btn-primary"
+		>
+			{submitting ? 'Applying...' : 'Clear overrides and apply'}
+		</button>
 	{/if}
 	{#if !crossJobCollision && !duplicateInRequest}
 		<button

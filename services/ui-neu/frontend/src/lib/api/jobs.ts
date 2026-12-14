@@ -139,6 +139,14 @@ export function clearTrackTitle(jobId: string, trackId: string): Promise<JobView
 	});
 }
 
+// Revert the filename override on each track (hands the name back to the
+// template and the automatic sources), in one PATCH.
+export function clearFilenameOverrides(jobId: string, trackIds: string[]): Promise<JobView> {
+	return patchJob(jobId, {
+		tracks: trackIds.map((trackId) => ({ track_id: trackId, revert_fields: ['custom_filename'] }))
+	});
+}
+
 // Generic per-track field edit → same bulk-PATCH wrap.
 export function updateTrack(
 	jobId: string,

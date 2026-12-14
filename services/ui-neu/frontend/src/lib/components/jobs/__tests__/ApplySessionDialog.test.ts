@@ -455,10 +455,12 @@ describe('ApplySessionDialog', () => {
 
 		await waitFor(() => {
 			expect(screen.getByText('/m/dup.mkv')).toBeInTheDocument();
-			expect(screen.getByText(/duplicate within this apply/)).toBeInTheDocument();
 		});
+		expect(
+			screen.getByText('Two or more tracks would be written to one file, so nothing was queued.')
+		).toBeInTheDocument();
 		expect(screen.queryByTestId('apply-session-overwrite')).not.toBeInTheDocument();
-		expect(screen.getByText(/resolve to the same output path/)).toBeInTheDocument();
+		expect(screen.getByText(/Overwrite is not offered/)).toBeInTheDocument();
 	});
 
 	it('shows recipe panel with rip preset name, transcode preset name, and resolved output path when a session is selected', async () => {

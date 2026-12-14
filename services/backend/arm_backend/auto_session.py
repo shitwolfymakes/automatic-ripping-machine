@@ -49,6 +49,8 @@ from arm_backend.transcode_apply import (
     claim_default_album_dir,
     compute_outputs,
     encoder_available,
+    OutputNaming,
+    explain_duplicates,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
@@ -622,12 +624,13 @@ async def _with_collision_warnings(
     the real check. A template that does not resolve yet (no year before
     identify) has no paths to check.
     """
+    naming = OutputNaming(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
     try:
-        resolved = compute_outputs(job, await job_tracks(db, job), sess, transcode_preset, job_stereo_3d_refs(job))
+        resolved = compute_outputs(*naming)
     except TemplateValidationError:
         return parked
-    collisions = await find_collisions(db, [r.output_path for r in resolved], Path(settings.MEDIA_ROOT))
-    return parked._replace(collisions=collisions)
+    collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT))
+    return parked._replace(collisions=explain_duplicates(collisions, naming))
 
 
 async def _add_application(
@@ -904,18 +907,24 @@ async def _handle_collisions(
         # evict an unowned row, and letting it through would trip the
         # output_path unique index on fan-out.
         #
-        # `on_disk`/`duplicate_in_request` collisions always carry
-        # existing_job_id=None too (see CollisionInfo: the field is only
-        # ever populated for reason="existing_task"), but that's a
-        # structurally different "not applicable" sentinel, not an unowned
-        # task — there's no task row to misattribute, so those stay
-        # evictable/same-job.
-        cross_job_collisions = [c for c in collisions if c.reason == "existing_task" and c.existing_job_id != job.id]
-        if cross_job_collisions:
-            # The cross-job (+ unowned-task) subset is what blocks the
-            # apply, but the response should still tell the whole truth
-            # about every colliding path — report the full collision list,
-            # not just the blocking subset.
+        # A `duplicate_in_request` collision blocks too: overwrite replaces
+        # earlier output, but two tracks of this apply sharing one path would
+        # still queue two transcodes onto one file.
+        #
+        # `on_disk` collisions carry existing_job_id=None too (see
+        # CollisionInfo: the field is only ever populated for
+        # reason="existing_task"), but that's a structurally different "not
+        # applicable" sentinel, not an unowned task — there's no task row to
+        # misattribute, so those stay evictable/same-job.
+        blocking = [
+            c
+            for c in collisions
+            if c.reason == "duplicate_in_request" or (c.reason == "existing_task" and c.existing_job_id != job.id)
+        ]
+        if blocking:
+            # The blocking subset is what stops the apply, but the response
+            # should still tell the whole truth about every colliding path —
+            # report the full collision list, not just the blocking subset.
             return ApplySessionOutcome(
                 application=application,
                 tasks=[],
@@ -984,7 +993,8 @@ async def fan_out_tasks_for_application(
     # track excluded, or none match the session's media_type/track-kind
     # routing); parking as "no_tracks" there would promise a rip-complete
     # fan-out that will never come, because the rip is already done.
-    resolved = compute_outputs(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
+    naming = OutputNaming(job, tracks, sess, transcode_preset, job_stereo_3d_refs(job))
+    resolved = compute_outputs(*naming)
 
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
@@ -992,8 +1002,7 @@ async def fan_out_tasks_for_application(
     media_root = Path(settings.MEDIA_ROOT)
     if uses_default_music_identity(job):
         resolved = await claim_default_album_dir(db, job, resolved, media_root)
-    paths = [r.output_path for r in resolved]
-    collisions = await find_collisions(db, paths, media_root)
+    collisions = explain_duplicates(await find_collisions(db, resolved, media_root), naming)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
         return blocked
 

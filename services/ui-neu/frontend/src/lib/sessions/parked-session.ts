@@ -53,7 +53,7 @@ const TRANSCODING_SETTINGS = '/settings#transcoding';
 
 function collisionsBody(collisions: CollisionInfo[], jobId: string): string {
 	if (hasDuplicateInRequest(collisions)) {
-		return 'Two or more tracks resolve to the same path. Apply a session whose template includes {track}.';
+		return 'Give the tracks their own names, then apply the session again.';
 	}
 	if (hasCrossJobCollision(collisions, jobId)) {
 		return "Another job holds this output. Remove that job's output, then apply the session again.";
@@ -82,7 +82,9 @@ function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: s
 	const collisions = parked.collisions ?? [];
 	return {
 		...base,
-		title: `${name} is held: its output already exists`,
+		title: hasDuplicateInRequest(collisions)
+			? `${name} is held: its tracks would be written to one file`
+			: `${name} is held: its output already exists`,
 		body: collisionsBody(collisions, jobId),
 		link: null,
 		collisions,

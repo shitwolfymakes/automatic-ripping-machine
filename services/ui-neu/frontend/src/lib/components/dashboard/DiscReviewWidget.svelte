@@ -297,6 +297,7 @@
 			<div class="disc-review-widget-banner stack stack-sm">
 				<ParkedSessionNotes
 					job={displayJob}
+					{tracks}
 					sessionNames={reviewData.sessionNames}
 					canAct={$isAdmin}
 					onapplied={handleSessionApplied}
@@ -436,7 +437,13 @@
 	</div>
 
 	{#if showApplySession}
-		<ApplySessionDialog {job} onclose={() => (showApplySession = false)} onapplied={handleSessionApplied} />
+		<ApplySessionDialog
+			{job}
+			{tracks}
+			onclose={() => (showApplySession = false)}
+			onapplied={handleSessionApplied}
+			onopenepisodes={isTv ? () => sections.open('episodes') : undefined}
+		/>
 	{/if}
 
 	<ConfirmDialog
