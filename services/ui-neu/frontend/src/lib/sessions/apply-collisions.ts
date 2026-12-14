@@ -3,7 +3,8 @@
 import { ApiError } from '$lib/api/client';
 import { sourceLabel } from '$lib/episodes/sources';
 import { sourceWording } from '$lib/jobs/provenance';
-import type { CollisionCause, CollisionInfo, TrackView } from '$lib/types/api.gen';
+import { formatShortDateTime } from '$lib/utils/format';
+import type { CollisionCause, CollisionInfo, CollisionJob, TrackView } from '$lib/types/api.gen';
 
 /** The 409 body's `detail.collisions`, or null for any other error. */
 export function collisionsFromApplyError(e: unknown): CollisionInfo[] | null {
@@ -16,26 +17,102 @@ export function collisionsFromApplyError(e: unknown): CollisionInfo[] | null {
 	return null;
 }
 
-/** How a collision's path is taken: by a live task, a file on disk, or another track of the same apply. */
-export function collisionLabel(reason: CollisionInfo['reason']): string {
-	if (reason === 'existing_task') return 'queued/done in DB';
-	if (reason === 'on_disk') return 'exists on disk';
+/** The title a holding job is named by: its title, else "job <last 8 of its id>". */
+function holderTitle(job: CollisionJob): string {
+	return job.title?.trim() || `job ${job.id.slice(-8)}`;
+}
+
+/** How a collision's path is taken: by another job's output, a live task, a file on disk, or another track of the same apply. */
+export function collisionLabel(c: CollisionInfo): string {
+	if (c.reason === 'existing_task')
+		return c.existing_job ? `made by ${holderTitle(c.existing_job)}` : 'queued/done in DB';
+	if (c.reason === 'on_disk') return 'exists on disk';
 	return 'duplicate within this apply';
 }
 
-/** " in job <last 8 of its id>" for a path another job holds, else ''. */
-export function collisionOwnerSuffix(c: CollisionInfo, jobId: string): string {
-	if (!c.existing_job_id || c.existing_job_id === jobId) return '';
-	return ` in job ${c.existing_job_id.slice(-8)}`;
+/** " (file on disk)" for a path a task holds whose file is already there, else ''. */
+export function fileOnDiskSuffix(c: CollisionInfo): string {
+	return c.reason === 'existing_task' && c.on_filesystem ? ' (file on disk)' : '';
 }
 
 /**
  * True when another job holds one of the paths. The backend refuses
  * overwrite then (eviction only removes the applying job's own tasks), so
- * Overwrite is not offered.
+ * Overwrite is not offered; Replace may be (see replaceJobIds).
  */
 export function hasCrossJobCollision(collisions: CollisionInfo[], jobId: string): boolean {
 	return collisions.some((c) => c.existing_job_id != null && c.existing_job_id !== jobId);
+}
+
+function crossJob(collisions: CollisionInfo[], jobId: string): CollisionInfo[] {
+	return collisions.filter((c) => c.existing_job_id != null && c.existing_job_id !== jobId);
+}
+
+/** What the dialog and parked note say of one other job holding paths the apply writes. */
+export interface HoldingJobCopy {
+	jobId: string;
+	/** The job's title, linked to its page. */
+	title: string;
+	href: string;
+	/** The sentence after the title: when it ripped, and what that means for the apply. */
+	rest: string;
+	replaceable: boolean;
+}
+
+function rippedPhrase(job: CollisionJob): string {
+	const when = job.created_at ? formatShortDateTime(job.created_at) : '';
+	return when ? ` (ripped ${when})` : '';
+}
+
+/** Why a holding job's output can't be replaced: not this disc, a later rip of it, or still transcoding. */
+function holderNotReplaceableReason(job: CollisionJob): string {
+	if (!job.same_disc) return "it doesn't match this disc";
+	if (!job.earlier_rip_of_this_disc) return 'it is a later rip of this disc';
+	return 'it is still transcoding';
+}
+
+function holdingJobCopy(job: CollisionJob): HoldingJobCopy {
+	const base = {
+		jobId: job.id,
+		title: holderTitle(job),
+		href: `/jobs/${job.id}`,
+		replaceable: job.replaceable === true
+	};
+	if (base.replaceable) return { ...base, rest: `${rippedPhrase(job)} already made these files.` };
+	const reason = holderNotReplaceableReason(job);
+	return {
+		...base,
+		rest: `${rippedPhrase(job)} holds these paths: ${reason}. Change this session's template, or remove that job, then apply the session again.`
+	};
+}
+
+/**
+ * One entry per other job holding a path, in the order first met; [] when no
+ * other job holds one. Null when a path another job holds was recorded
+ * without that job (a collision stored before jobs were named): the generic
+ * copy stands then.
+ */
+export function holdingJobs(collisions: CollisionInfo[], jobId: string): HoldingJobCopy[] | null {
+	const held = crossJob(collisions, jobId);
+	if (held.some((c) => !c.existing_job)) return null;
+	const byId = new Map<string, HoldingJobCopy>();
+	for (const c of held) {
+		const job = c.existing_job as CollisionJob;
+		if (!byId.has(job.id)) byId.set(job.id, holdingJobCopy(job));
+	}
+	return [...byId.values()];
+}
+
+/**
+ * The jobs Replace names (`replace_job_ids`) when every path another job
+ * holds is an earlier rip of this disc that finished, and no two tracks of
+ * the apply share a path; null when Replace is not offered.
+ */
+export function replaceJobIds(collisions: CollisionInfo[], jobId: string): string[] | null {
+	const held = crossJob(collisions, jobId);
+	if (held.length === 0 || hasDuplicateInRequest(collisions)) return null;
+	if (!held.every((c) => c.existing_job?.replaceable === true)) return null;
+	return [...new Set(held.map((c) => c.existing_job?.id as string))];
 }
 
 /** True when two tracks of the apply resolve to one path: Overwrite cannot help. */

@@ -227,15 +227,17 @@ export function triggerManual(body: ManualTriggerRequest): Promise<ManualTrigger
 	return post<ManualTriggerResponse>('/api/jobs/manual', body);
 }
 
-// v3 POST /api/jobs/{id}/transcode  body: ApplySessionRequest { session_id, overwrite }.
-// Applies a transcode session to the job; `overwrite` defaults to false.
+// v3 POST /api/jobs/{id}/transcode  body: ApplySessionRequest { session_id, overwrite, replace_job_ids }.
+// Applies a transcode session to the job; `overwrite` defaults to false. `replace_job_ids` names the
+// earlier rips of this disc whose output the apply replaces (needs overwrite); sent only when given.
 export function applySession(
 	jobId: string,
-	body: { session_id: string; overwrite?: boolean }
+	body: { session_id: string; overwrite?: boolean; replace_job_ids?: string[] }
 ): Promise<ApplySessionResponse> {
 	return post<ApplySessionResponse>(`/api/jobs/${jobId}/transcode`, {
 		session_id: body.session_id,
-		overwrite: body.overwrite ?? false
+		overwrite: body.overwrite ?? false,
+		...(body.replace_job_ids?.length ? { replace_job_ids: body.replace_job_ids } : {})
 	});
 }
 

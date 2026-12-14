@@ -144,11 +144,16 @@
 		await applyOnce(false);
 	}
 
-	async function applyOnce(overwrite: boolean): Promise<void> {
+	// `replaceJobIds` names the earlier rips of this disc whose output the apply replaces (with overwrite).
+	async function applyOnce(overwrite: boolean, replaceJobIds?: string[]): Promise<void> {
 		submitting = true;
 		error = null;
 		try {
-			const resp = await applySession(job.id, { session_id: selected, overwrite });
+			const resp = await applySession(job.id, {
+				session_id: selected,
+				overwrite,
+				...(replaceJobIds ? { replace_job_ids: replaceJobIds } : {})
+			});
 			if (!overwrite && resp.collisions.length > 0) {
 				parked = resp;
 				collisions = resp.collisions;
@@ -243,6 +248,7 @@
 				parked={parked !== null}
 				onclose={closeCollisions}
 				onoverwrite={() => applyOnce(true)}
+				onreplace={(ids) => applyOnce(true, ids)}
 				onclearoverrides={clearOverridesAndApply}
 				onopenepisodes={onopenepisodes ? openEpisodes : undefined}
 			/>
