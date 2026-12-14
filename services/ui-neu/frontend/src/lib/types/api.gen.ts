@@ -688,6 +688,8 @@ export type ConfigUpdateRequest = {
     on_previously_ripped?: PreviouslyRippedAction | null;
     miss_media_type?: MissMediaType | null;
     miss_titles_kept?: MissTitlesKept | null;
+    transcode_deinterlace?: DeinterlaceBehaviour | null;
+    transcode_hw_decode?: HwDecodeBehaviour | null;
     /**
      * Notifications Enabled
      */
@@ -843,6 +845,8 @@ export type ConfigView = {
     on_previously_ripped: PreviouslyRippedAction;
     miss_media_type: MissMediaType;
     miss_titles_kept: MissTitlesKept;
+    transcode_deinterlace: DeinterlaceBehaviour;
+    transcode_hw_decode: HwDecodeBehaviour;
     default_retention_policy: RetentionPolicy;
     /**
      * Notification Apprise Urls
@@ -992,6 +996,11 @@ export type ContainerView = {
      */
     env: Array<ContainerEnvView>;
 };
+
+/**
+ * DeinterlaceBehaviour
+ */
+export type DeinterlaceBehaviour = 'auto' | 'always' | 'off';
 
 /**
  * DiagnosticDetail
@@ -2204,6 +2213,11 @@ export type HeldJobView = {
      */
     paused: boolean;
 };
+
+/**
+ * HwDecodeBehaviour
+ */
+export type HwDecodeBehaviour = 'auto' | 'off';
 
 /**
  * IdentificationMode
@@ -4184,6 +4198,14 @@ export type PathStatus = {
 };
 
 /**
+ * PresetBehaviours
+ */
+export type PresetBehaviours = {
+    deinterlace?: DeinterlaceBehaviour | null;
+    hw_decode?: HwDecodeBehaviour | null;
+};
+
+/**
  * PreviousRipView
  *
  * The earlier rip a held disc matched (on_previously_ripped=hold), as the
@@ -5953,6 +5975,17 @@ export type TranscodePresetCreateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported?: boolean;
     container: ContainerFormat;
     /**
      * Encoder
@@ -5978,6 +6011,13 @@ export type TranscodePresetUpdateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
     container?: ContainerFormat | null;
     /**
      * Encoder
@@ -6012,6 +6052,17 @@ export type TranscodePresetView = {
      */
     preset_ref: string | null;
     handbrake_settings: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases: {
+        [key: string]: string;
+    } | null;
+    behaviours: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported: boolean;
     /**
      * Issues
      */

@@ -470,6 +470,30 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=False,
     ),
     ConfigFieldMeta(
+        key="transcode_deinterlace",
+        group="Transcoding",
+        tier="operator",
+        label="Deinterlacing",
+        help="Auto deinterlaces DVD video only. Always deinterlaces every encode. Off never does. "
+        "A transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "always", "off"],
+        enum_labels={"auto": "Auto (DVDs only)", "always": "Always", "off": "Off"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_hw_decode",
+        group="Transcoding",
+        tier="operator",
+        label="Hardware decoding",
+        help="Auto decodes on the GPU when the encoder runs on one. Off always decodes on the CPU. "
+        "A transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "off"],
+        enum_labels={"auto": "Auto", "off": "Off"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="max_parallel_transcodes",
         group="Transcoding",
         tier="operator",

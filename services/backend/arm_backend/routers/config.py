@@ -46,7 +46,13 @@ from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.notifications.url_composer import redact_apprise_url
 from arm_common import Config, Job, JobStatus, User
 from arm_common.config_metadata import CONFIG_FIELD_META
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
+from arm_common.enums import (
+    DeinterlaceBehaviour,
+    HwDecodeBehaviour,
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+)
 from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
     ConfigUpdateRequest,
@@ -98,6 +104,8 @@ def _to_view(cfg: Config) -> ConfigView:
         on_previously_ripped=cfg.on_previously_ripped or PreviouslyRippedAction.HOLD,
         miss_media_type=cfg.miss_media_type or MissMediaType.MOVIE,
         miss_titles_kept=cfg.miss_titles_kept or MissTitlesKept.ALL,
+        transcode_deinterlace=cfg.transcode_deinterlace or DeinterlaceBehaviour.AUTO,
+        transcode_hw_decode=cfg.transcode_hw_decode or HwDecodeBehaviour.AUTO,
         drive_scan_interval_seconds=int(cfg.drive_scan_interval_seconds or 30),
         drive_detected_prune_days=int(cfg.drive_detected_prune_days or 7),
         # NULL falls back to the env value, exactly as the dispatcher does.

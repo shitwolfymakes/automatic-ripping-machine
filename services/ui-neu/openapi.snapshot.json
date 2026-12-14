@@ -9211,6 +9211,26 @@
               }
             ]
           },
+          "transcode_deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9480,6 +9500,12 @@
           "miss_titles_kept": {
             "$ref": "#/components/schemas/MissTitlesKept"
           },
+          "transcode_deinterlace": {
+            "$ref": "#/components/schemas/DeinterlaceBehaviour"
+          },
+          "transcode_hw_decode": {
+            "$ref": "#/components/schemas/HwDecodeBehaviour"
+          },
           "default_retention_policy": {
             "$ref": "#/components/schemas/RetentionPolicy"
           },
@@ -9633,6 +9659,8 @@
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
+          "transcode_deinterlace",
+          "transcode_hw_decode",
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
@@ -9803,6 +9831,15 @@
           "env"
         ],
         "title": "ContainerView"
+      },
+      "DeinterlaceBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "always",
+          "off"
+        ],
+        "title": "DeinterlaceBehaviour"
       },
       "DiagnosticDetail": {
         "properties": {
@@ -12055,6 +12092,14 @@
         ],
         "title": "HeldJobView",
         "description": "Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).\n\n`paused` is true when the held disc should survive a ripper reboot as a hold\n(global `ripping_paused`, or the per-job `manual_pause` set by review-pause).\nThe ripper uses it to choose re-park (paused) vs. abandon-and-self-heal\n(counting down) on restart."
+      },
+      "HwDecodeBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "off"
+        ],
+        "title": "HwDecodeBehaviour"
       },
       "IdentificationMode": {
         "type": "string",
@@ -15726,6 +15771,33 @@
         ],
         "title": "PathStatus"
       },
+      "PresetBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PresetBehaviours"
+      },
       "PreviousRipView": {
         "properties": {
           "job_id": {
@@ -19038,6 +19110,35 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported",
+            "default": false
+          },
           "container": {
             "$ref": "#/components/schemas/ContainerFormat"
           },
@@ -19107,6 +19208,30 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HandbrakeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
               },
               {
                 "type": "null"
@@ -19191,6 +19316,34 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/SettingIssue"
@@ -19269,6 +19422,9 @@
           "tool",
           "preset_ref",
           "handbrake_settings",
+          "family_bases",
+          "behaviours",
+          "imported",
           "container",
           "encoder",
           "extra_args",
