@@ -1,4 +1,4 @@
-"""0092_transcode_family_bases_behaviours: per-family base presets, behaviours and
+"""0092_transcode_bases_behaviours: per-family base presets, behaviours and
 the import marker on transcode_presets, plus the two behaviour columns on config.
 Rendered offline like test_migration_chain, so the DDL and the backfill statements
 are checked as SQL text and the model parity as column metadata."""
@@ -13,7 +13,7 @@ from arm_backend.seeders import BUILTIN_VIDEO_POLICY
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0052_config_min_title_length"
-_REV = "0092_transcode_family_bases_behaviours"
+_REV = "0092_transcode_bases_behaviours"
 
 _BUILTIN_IDS = (
     "tpr_builtin_plex_1080p_h265",

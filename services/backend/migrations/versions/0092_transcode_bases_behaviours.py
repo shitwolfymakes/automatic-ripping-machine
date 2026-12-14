@@ -10,7 +10,7 @@ gets that base's GPU siblings. VARCHAR only; no enums.
 Downgrade drops the columns: stored family bases, behaviours and the import
 marker are LOST on downgrade.
 
-Revision ID: 0092_transcode_family_bases_behaviours
+Revision ID: 0092_transcode_bases_behaviours
 Revises: 0052_config_min_title_length
 Create Date: 2026-12-14
 """
@@ -22,7 +22,7 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0092_transcode_family_bases_behaviours"
+revision: str = "0092_transcode_bases_behaviours"
 down_revision: Union[str, None] = "0052_config_min_title_length"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None

@@ -35,6 +35,13 @@ def test_every_down_revision_resolves() -> None:
     assert revisions, "no migrations found"
 
 
+def test_every_revision_id_fits_alembic_version_column() -> None:
+    """alembic_version.version_num is VARCHAR(32); a longer id fails the
+    stamp on a real database, which offline SQL rendering never notices."""
+    too_long = [r.revision for r in _script_directory().walk_revisions("base", "heads") if len(r.revision) > 32]
+    assert not too_long, f"revision ids longer than 32 characters: {too_long}"
+
+
 def test_single_linear_head() -> None:
     """Two heads mean two migrations claim the same parent — ``alembic
     upgrade head`` refuses to run until a merge revision reconciles them."""
