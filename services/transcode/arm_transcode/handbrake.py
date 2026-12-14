@@ -83,6 +83,7 @@ def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None) ->
     if behaviours.deinterlace is True:
         args += ["--comb-detect", "--decomb"]
     elif behaviours.deinterlace is False:
+        # --no-decomb sets PictureDeinterlaceFilter off, which turns off yadif and bwdif too.
         args += ["--no-comb-detect", "--no-decomb"]
     decoder = _hw_decoder(family) if behaviours.hw_decode else None
     if decoder is not None:
