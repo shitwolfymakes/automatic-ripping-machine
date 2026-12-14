@@ -174,7 +174,8 @@ def map_preset(schema: HandbrakeSchema, path: tuple[str, ...], preset: dict[str,
     pinned = encoder_id_for_family(family)
     if pinned is None:
         encoder, blocks, imported = f"any_{codec}", {}, False
-        split.common.pop("VideoHWDecode", None)
+        if split.common.pop("VideoHWDecode", None) is not None:
+            split.not_imported = sorted([*split.not_imported, "VideoHWDecode"])
         warnings.append(VCE_CONVERTED_WARNING)
     else:
         encoder, blocks, imported = pinned, {family: {"bit_depth": depth, **split.specific}}, True

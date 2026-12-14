@@ -128,6 +128,7 @@ def test_a_vce_export_imports_as_a_custom_profile(hb_schema, plex_export):
     assert VCE_CONVERTED_WARNING in p.warnings
     assert p.proposal.handbrake_settings.common["PictureWidth"] == 1280
     assert "VideoHWDecode" not in p.proposal.handbrake_settings.common
+    assert "VideoHWDecode" in p.not_imported
 
 
 def test_av_mov_maps_to_mkv_with_warning(hb_schema, plex_export):
