@@ -10,6 +10,7 @@
 	import EditorFormFooter from '$lib/components/shared/EditorFormFooter.svelte';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import PresetBlock from './PresetBlock.svelte';
+	import PresetBehaviours from './PresetBehaviours.svelte';
 	import SettingsPanel from './SettingsPanel.svelte';
 	import ImportPanel from './ImportPanel.svelte';
 	import { fetchBuiltinPreset } from '$lib/api/handbrake-schema';
@@ -18,6 +19,7 @@
 	import { encodersStore } from '$lib/stores/encoders.svelte';
 	import { PRESET_NAME_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
 	import type { TabId } from '$lib/handbrake/fields';
+	import type { BehaviourKey } from '$lib/handbrake/behaviours';
 	import { focusField, focusFirstInvalid } from '$lib/ui/form-validation';
 	import {
 		VAAPI_NOTE,
@@ -37,6 +39,7 @@
 		HandbrakeSchemaSlimView,
 		ImportedPresetView,
 		SettingIssue,
+		SettingsGroup,
 		TranscodePresetView
 	} from '$lib/types/api.gen';
 
@@ -48,9 +51,12 @@
 		onclone?: (p: TranscodePresetView) => void;
 		onclose: () => void;
 		onsaved: (p: TranscodePresetView) => void;
+		/** The Transcoding settings group and config, for the behaviour selects' labels and Inherit values. */
+		transcodingGroup?: SettingsGroup;
+		config?: Record<string, unknown>;
 	}
 
-	let { preset, mode, usage, onclone, onclose, onsaved }: Props = $props();
+	let { preset, mode, usage, onclone, onclose, onsaved, transcodingGroup, config = {} }: Props = $props();
 
 	const FORM_ID = 'transcode-preset-sidebar-form';
 	const ISSUES_ID = 'transcode-preset-sidebar-issues';
@@ -118,6 +124,10 @@
 		await loadBase();
 		// A base fetched just now can only be resolved once it has loaded.
 		if (field === 'preset_ref') draft = onBaseChange(draft, draft.preset_ref, schema, bases);
+	}
+
+	function onbehaviour(key: BehaviourKey, value: string) {
+		draft = { ...draft, behaviours: { ...draft.behaviours, [key]: value === '' ? null : value } };
 	}
 
 	function useImported(imported: ImportedPresetView) {
@@ -216,6 +226,10 @@
 				</div>
 			{/if}
 
+			{#if draft.imported}
+				<div><span class="badge badge-sm badge-info" data-testid="tp-imported">Imported</span></div>
+			{/if}
+
 			<PresetBlock
 				{draft}
 				{readonly}
@@ -225,6 +239,17 @@
 				{errors}
 				{onfield}
 			/>
+
+			{#if draft.tool === 'handbrake'}
+				<PresetBehaviours
+					{draft}
+					{readonly}
+					group={transcodingGroup}
+					{config}
+					availability={encodersStore.list}
+					{onbehaviour}
+				/>
+			{/if}
 
 			{#if view.settings === 'tabs'}
 				<div class="preset-sidebar-settings">

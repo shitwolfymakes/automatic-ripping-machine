@@ -814,7 +814,154 @@ describe('import', () => {
 		await save();
 		await waitFor(() => expect(onsaved).toHaveBeenCalled());
 		const body = vi.mocked(createTranscodePreset).mock.calls[0][0];
-		expect(body).toMatchObject({ name: 'Custom_Plex_720p', container: 'mkv', encoder: 'any_h264' });
+		expect(body).toMatchObject({ name: 'Custom_Plex_720p', container: 'mkv', encoder: 'any_h264', imported: true });
 		expect(body.handbrake_settings?.encoders?.nvenc_h264).toMatchObject({ VideoPreset: 'slower' });
+	});
+
+	it('saves a converted export (an AMD VCE one) as not imported', async () => {
+		const first = (plexImport as { presets: { proposal: object }[] }).presets[0];
+		const converted = {
+			...plexImport,
+			presets: [{ ...first, proposal: { ...first.proposal, imported: false } }]
+		};
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(converted as never);
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mount({});
+		await openImport();
+		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use these settings' }));
+		await screen.findByRole('tablist');
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].imported).toBe(false);
+	});
+});
+
+const BEHAVIOUR_FIELD = (key: string, label: string, values: string[], labels: Record<string, string>) => ({
+	key,
+	group: 'Transcoding',
+	tier: 'operator',
+	label,
+	help: '',
+	type: 'enum',
+	editable: true,
+	enum_values: values,
+	enum_labels: labels
+});
+const TRANSCODING_GROUP = {
+	name: 'Transcoding',
+	fields: [
+		BEHAVIOUR_FIELD('transcode_deinterlace', 'Deinterlacing', ['auto', 'always', 'off'], {
+			auto: 'Automatic',
+			always: 'Always',
+			off: 'Off'
+		}),
+		BEHAVIOUR_FIELD('transcode_hw_decode', 'Hardware decoding', ['auto', 'off'], { auto: 'Automatic', off: 'Off' })
+	]
+};
+const GLOBALS = { transcode_deinterlace: 'auto', transcode_hw_decode: 'off' };
+
+function mountWithGlobals(p: TranscodePresetView | null, mode: 'new' | 'edit' | 'view' = 'new') {
+	const onsaved = vi.fn();
+	renderComponent(PresetSidebar, {
+		props: {
+			preset: p,
+			mode,
+			usage: 0,
+			onclose: vi.fn(),
+			onsaved,
+			transcodingGroup: TRANSCODING_GROUP,
+			config: GLOBALS
+		}
+	});
+	return { onsaved };
+}
+
+describe('automatic changes', () => {
+	it('offers Inherit with the current global value first on each select', async () => {
+		mountWithGlobals(null);
+		await ready();
+		const deinterlace = screen.getByLabelText('Deinterlacing') as HTMLSelectElement;
+		const hwDecode = screen.getByLabelText('Hardware decoding') as HTMLSelectElement;
+		expect(within(deinterlace).getAllByRole('option')[0]).toHaveTextContent('Inherit (Automatic)');
+		expect(within(hwDecode).getAllByRole('option')[0]).toHaveTextContent('Inherit (Off)');
+		expect(deinterlace.value).toBe('');
+		expect(hwDecode.value).toBe('');
+	});
+
+	it('saves the chosen value and null for the select left on Inherit', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(null);
+		await ready();
+		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByLabelText('Deinterlacing'), { target: { value: 'always' } });
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null
+		});
+	});
+
+	it('shows the stored choice and is read-only on a built-in preset', async () => {
+		mountWithGlobals(preset({ is_builtin: true, behaviours: { deinterlace: 'off', hw_decode: 'auto' } }), 'view');
+		await ready();
+		expect(screen.getByLabelText('Deinterlacing')).toHaveValue('off');
+		expect(screen.getByLabelText('Deinterlacing')).toBeDisabled();
+		expect(screen.getByLabelText('Hardware decoding')).toHaveValue('auto');
+	});
+
+	it('is left out for a tool other than HandBrake', async () => {
+		mountWithGlobals(preset({ tool: 'abcde' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.queryByLabelText('Deinterlacing')).not.toBeInTheDocument();
+	});
+});
+
+describe('base preset per encoder', () => {
+	it('lists the CPU base from preset_ref and each stored family base, read-only', async () => {
+		mountWithGlobals(
+			preset({
+				preset_ref: 'Fast 1080p30',
+				family_bases: { nvenc_h264: 'H.264 NVENC 1080p', qsv_h264: 'H.264 QSV 1080p' }
+			}),
+			'edit'
+		);
+		await ready();
+		const list = screen.getByTestId('tp-family-bases');
+		expect(within(list).getByText('CPU').nextElementSibling).toHaveTextContent('Fast 1080p30');
+		expect(within(list).getByText('NVIDIA H.264').nextElementSibling).toHaveTextContent('H.264 NVENC 1080p');
+		expect(within(list).getByText('qsv_h264').nextElementSibling).toHaveTextContent('H.264 QSV 1080p');
+		expect(within(list).queryByRole('combobox')).not.toBeInTheDocument();
+	});
+
+	it('is left out when the preset has no family bases', async () => {
+		mountWithGlobals(preset({ family_bases: null }), 'edit');
+		await ready();
+		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
+	});
+});
+
+describe('imported profile', () => {
+	it('shows an Imported badge only for an imported preset', async () => {
+		mountWithGlobals(preset({ imported: true }), 'edit');
+		await ready();
+		expect(screen.getByTestId('tp-imported')).toHaveTextContent('Imported');
+		cleanup();
+		mountWithGlobals(preset({ imported: false }), 'edit');
+		await ready();
+		expect(screen.queryByTestId('tp-imported')).not.toBeInTheDocument();
+	});
+});
+
+describe('leaving HandBrake', () => {
+	it('sends family_bases null in the same save', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(preset({ family_bases: { nvenc_h264: 'H.264 NVENC 1080p' } }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-tool'), { target: { value: 'abcde' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1].family_bases).toBeNull();
 	});
 });

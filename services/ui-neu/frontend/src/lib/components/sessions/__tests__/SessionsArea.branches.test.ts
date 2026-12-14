@@ -394,7 +394,9 @@ describe('presets, cloning', () => {
 				handbrake_settings: null,
 				container: 'mkv',
 				encoder: 'any_h265',
-				extra_args: '--x'
+				extra_args: '--x',
+				family_bases: null,
+				behaviours: null
 			})
 		);
 	});

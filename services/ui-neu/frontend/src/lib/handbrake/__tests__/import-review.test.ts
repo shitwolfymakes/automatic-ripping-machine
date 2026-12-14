@@ -161,6 +161,12 @@ describe('applyProposal', () => {
 		expect(d.settings).toBe(PLEX.proposal!.handbrake_settings);
 	});
 
+	it('carries whether the export is pinned to its encoder', () => {
+		expect(applyProposal(initialDraft(null), PLEX).imported).toBe(true);
+		const converted = entry({ proposal: { ...PLEX.proposal!, imported: false } });
+		expect(applyProposal(initialDraft(null), converted).imported).toBe(false);
+	});
+
 	it('clears the base preset', () => {
 		const d = applyProposal({ ...initialDraft(null), preset_ref: 'Fast 1080p30' }, PLEX);
 		expect(d.preset_ref).toBeNull();

@@ -280,6 +280,42 @@ describe('step 2 with a 10-bit export', () => {
 	});
 });
 
+describe('step 2 pinned and converted exports', () => {
+	async function review(imported: boolean, warnings: string[] = []) {
+		const first = PLEX.presets[0];
+		const response = {
+			...PLEX,
+			presets: [{ ...first, warnings, proposal: { ...first.proposal!, imported } }]
+		};
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(response);
+		const handles = mount();
+		await paste('x');
+		await readFile();
+		await screen.findByText('Review the import');
+		return handles;
+	}
+
+	it('shows the pinned encoder and no depth-copy lines for a pinned export', async () => {
+		await review(true);
+		expect(screen.getByText('Encoder in the file').nextElementSibling).toHaveTextContent('NVIDIA H.264');
+		expect(screen.queryByText(/copied/i)).not.toBeInTheDocument();
+		expect(screen.queryByText(/8-bit only/i)).not.toBeInTheDocument();
+		expect(screen.queryByText(/converted to a custom profile/i)).not.toBeInTheDocument();
+	});
+
+	it('shows the converted warning for an export that did not stay pinned', async () => {
+		const note = 'AMD VCE export converted to a custom profile';
+		await review(false, [note]);
+		expect(screen.getByText(note)).toBeInTheDocument();
+	});
+
+	it('hands the proposal over with its imported flag', async () => {
+		const { onuse } = await review(false);
+		await fireEvent.click(screen.getByRole('button', { name: 'Use these settings' }));
+		expect(onuse.mock.calls[0][0].proposal.imported).toBe(false);
+	});
+});
+
 describe('version mismatch', () => {
 	it('shows every warning from the response as a note', async () => {
 		const warning = 'Exported from HandBrake 72.0.1, this ARM reads 72.0.0';

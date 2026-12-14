@@ -49,7 +49,31 @@ describe('initialDraft', () => {
 			container: 'mkv',
 			encoder: 'preset',
 			extra_args: '',
-			settings: { common: {}, encoders: {} }
+			settings: { common: {}, encoders: {} },
+			family_bases: null,
+			behaviours: { deinterlace: null, hw_decode: null },
+			imported: false
+		});
+	});
+
+	it('carries the family bases, the behaviours and the imported flag of an existing preset', () => {
+		const d = initialDraft(
+			preset({
+				family_bases: { nvenc_h264: 'H.264 NVENC 1080p' },
+				behaviours: { deinterlace: 'always', hw_decode: null },
+				imported: true
+			})
+		);
+		expect(d.family_bases).toEqual({ nvenc_h264: 'H.264 NVENC 1080p' });
+		expect(d.behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+		expect(d.imported).toBe(true);
+	});
+
+	it('reads a null behaviours view as Inherit on both', () => {
+		expect(initialDraft(preset({ behaviours: null })).behaviours).toEqual({ deinterlace: null, hw_decode: null });
+		expect(initialDraft(preset({ behaviours: { deinterlace: 'off' } })).behaviours).toEqual({
+			deinterlace: 'off',
+			hw_decode: null
 		});
 	});
 
@@ -80,8 +104,34 @@ describe('draftToCreate / draftToUpdate', () => {
 			container: 'mkv',
 			encoder: 'preset',
 			extra_args: '--y',
-			handbrake_settings: { common: { A: 1 }, encoders: {} }
+			handbrake_settings: { common: { A: 1 }, encoders: {} },
+			family_bases: null,
+			behaviours: { deinterlace: null, hw_decode: null },
+			imported: false
 		});
+	});
+
+	it('saves the behaviours with a null for Inherit', () => {
+		const d = draft({ behaviours: { deinterlace: 'always', hw_decode: null } });
+		expect(draftToUpdate(d).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+		expect(draftToCreate(d).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+	});
+
+	it('creates an imported preset as imported, and updates without the flag', () => {
+		expect(draftToCreate(draft({ imported: true })).imported).toBe(true);
+		expect(draftToUpdate(draft({ imported: true }))).not.toHaveProperty('imported');
+	});
+
+	it('leaves the stored bases out of an update on HandBrake, and clears them for another tool', () => {
+		const bases = { nvenc_h264: 'H.264 NVENC 1080p' };
+		expect(draftToUpdate(draft({ family_bases: bases }))).not.toHaveProperty('family_bases');
+		expect(draftToUpdate(draft({ tool: 'abcde', family_bases: bases })).family_bases).toBeNull();
+		expect(draftToCreate(draft({ tool: 'none', family_bases: bases })).family_bases).toBeNull();
+	});
+
+	it('creates with the bases it carries on HandBrake', () => {
+		const bases = { nvenc_h264: 'H.264 NVENC 1080p' };
+		expect(draftToCreate(draft({ family_bases: bases })).family_bases).toEqual(bases);
 	});
 
 	it('sends null settings once everything is cleared (Review Focus 2)', () => {

@@ -149,6 +149,22 @@ describe('transcodePresetColumns', () => {
 		expect(cell).toEqual({ text: 'H.265 MKV', badges: [{ text: 'Needs review', tone: 'warn' }] });
 	});
 
+	it('flags an imported preset with an Imported badge, after Needs review', () => {
+		expect(transcodePresetColumns({})[0].cell(transcode({ imported: true }))).toEqual({
+			text: 'H.265 MKV',
+			badges: [{ text: 'Imported', tone: 'info' }]
+		});
+		const both = transcodePresetColumns({})[0].cell(
+			transcode({ imported: true, issues: [{ key: 'k', code: 'unknown_key' as const, message: 'm' }] })
+		);
+		expect(both).toMatchObject({
+			badges: [
+				{ text: 'Needs review', tone: 'warn' },
+				{ text: 'Imported', tone: 'info' }
+			]
+		});
+	});
+
 	it('notes that an encoder lands on the CPU on this host', () => {
 		const cell = transcodePresetColumns({})[5].cell(transcode({ host_notes: ['encodes_on_cpu_here'] }));
 		expect(cell).toEqual({ text: 'Any GPU H.265', sub: 'Encodes on CPU on this host' });

@@ -157,6 +157,7 @@ export function applyProposal(d: Draft, p: ImportedPresetView): Draft {
 		preset_ref: null,
 		container: proposal.container,
 		encoder: proposal.encoder,
-		settings: proposal.handbrake_settings
+		settings: proposal.handbrake_settings,
+		imported: proposal.imported
 	};
 }
