@@ -105,6 +105,20 @@ describe('GpusCard', () => {
 		await waitFor(() => expect(screen.getByText('vainfo exited 1')).toBeInTheDocument());
 	});
 
+	it('lists each failed encoder under the GPU with its label and reason', async () => {
+		mockFetchGpus.mockResolvedValue([{ ...qsv, probe_encoder_errors: { nvenc_av1: 'AV1 not supported' } }]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByText('AV1: AV1 not supported')).toBeInTheDocument());
+		expect(screen.getByTestId('gpu-probe-failure-gpu_1-nvenc_av1')).toBeInTheDocument();
+	});
+
+	it('shows no failure line when no encoder failed', async () => {
+		mockFetchGpus.mockResolvedValue([{ ...qsv, probe_encoder_errors: {} }]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByText('Quick Sync')).toBeInTheDocument());
+		expect(screen.queryByTestId(/gpu-probe-failure-/)).not.toBeInTheDocument();
+	});
+
 	it('toggling calls updateGpu and applies the response', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
 		mockUpdateGpu.mockResolvedValue({ ...qsv, enabled: false });

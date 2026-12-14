@@ -856,10 +856,23 @@ const TRANSCODING_GROUP = {
 			always: 'Always',
 			off: 'Off'
 		}),
-		BEHAVIOUR_FIELD('transcode_hw_decode', 'Hardware decoding', ['auto', 'off'], { auto: 'Automatic', off: 'Off' })
+		BEHAVIOUR_FIELD('transcode_hw_decode', 'Hardware decoding', ['auto', 'off'], { auto: 'Automatic', off: 'Off' }),
+		BEHAVIOUR_FIELD('transcode_ten_bit', '10-bit on a GPU without 10-bit', ['allow_8bit', 'require_10bit'], {
+			allow_8bit: 'Encode at 8-bit',
+			require_10bit: 'Wait for a 10-bit encoder'
+		}),
+		BEHAVIOUR_FIELD('transcode_language_lists', 'Language lists', ['fill', 'leave'], {
+			fill: 'Fill with preferences',
+			leave: 'Leave as set'
+		})
 	]
 };
-const GLOBALS = { transcode_deinterlace: 'auto', transcode_hw_decode: 'off' };
+const GLOBALS = {
+	transcode_deinterlace: 'auto',
+	transcode_hw_decode: 'off',
+	transcode_ten_bit: 'allow_8bit',
+	transcode_language_lists: 'fill'
+};
 
 function mountWithGlobals(p: TranscodePresetView | null, mode: 'new' | 'edit' | 'view' = 'new') {
 	const onsaved = vi.fn();
@@ -899,7 +912,30 @@ describe('automatic changes', () => {
 		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
 		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].behaviours).toEqual({
 			deinterlace: 'always',
-			hw_decode: null
+			hw_decode: null,
+			ten_bit: null,
+			language_lists: null
+		});
+	});
+
+	it('saves a 10-bit override alongside the untouched Inherit selects', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(null);
+		await ready();
+		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		expect(within(screen.getByLabelText('Language lists')).getAllByRole('option')[0]).toHaveTextContent(
+			'Inherit (Fill with preferences)'
+		);
+		await fireEvent.change(screen.getByLabelText('10-bit on a GPU without 10-bit'), {
+			target: { value: 'require_10bit' }
+		});
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: null,
+			ten_bit: 'require_10bit',
+			language_lists: null
 		});
 	});
 

@@ -16,6 +16,7 @@
 	import Toggle from '$lib/components/shared/Toggle.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { probeFailures } from '$lib/gpus/encoder-kinds';
 	import GpuEncoderChips from './GpuEncoderChips.svelte';
 	import GpuInventoryRow from '$lib/components/shared/GpuInventoryRow.svelte';
 	import StatusStrip from '$lib/components/shared/StatusStrip.svelte';
@@ -202,6 +203,11 @@
 					{#if g.probe_error}
 						<p class="mono field-error" data-testid="gpu-probe-error-{g.id}">{g.probe_error}</p>
 					{/if}
+					{#each probeFailures(g.probe_encoder_errors ?? {}) as failure (failure.id)}
+						<p class="mono field-error" data-testid="gpu-probe-failure-{g.id}-{failure.id}">
+							{failure.label}: {failure.reason}
+						</p>
+					{/each}
 				</div>
 			{/each}
 		</div>

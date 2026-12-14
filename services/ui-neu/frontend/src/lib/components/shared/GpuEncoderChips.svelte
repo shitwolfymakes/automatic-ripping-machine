@@ -2,6 +2,7 @@
 	// A GPU's encoder chips in Settings > GPUs, saying whether it was tested and
 	// which encoders its probe verified.
 	import type { GpuView } from '$lib/types/api.gen';
+	import { encoderKindLabel } from '$lib/gpus/encoder-kinds';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 
 	let { gpu }: { gpu: GpuView } = $props();
@@ -14,7 +15,8 @@
 		<span class="chip chip-sm chip-danger"><Glyph name="x" class="h-3 w-3" />Nothing verified</span>
 	{:else}
 		{#each gpu.encoder_kinds as kind (kind)}
-			<span class="chip chip-sm chip-success"><Glyph name="check" class="h-3 w-3" />{kind.toUpperCase()} available</span
+			<span class="chip chip-sm chip-success"
+				><Glyph name="check" class="h-3 w-3" />{encoderKindLabel(kind)} available</span
 			>
 		{/each}
 	{/if}

@@ -197,4 +197,19 @@ describe('ConfigSchemaField key rows', () => {
 		expect(onclear).toHaveBeenCalled();
 		expect(screen.getByText('Will be removed')).toBeInTheDocument();
 	});
+
+	it('renders a languages field as labelled chips, and adding a language extends the list', async () => {
+		renderComponent(ConfigSchemaField, {
+			props: {
+				field: f({ key: 'audio_languages', type: 'languages', label: 'Audio languages', help: 'Preferred order' }),
+				value: ['eng']
+			}
+		});
+		expect(screen.getByText('English (eng)')).toBeInTheDocument();
+		expect(screen.getByText('Preferred order')).toBeInTheDocument();
+		await fireEvent.input(screen.getByLabelText('Add value'), { target: { value: 'Japanese' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+		expect(screen.getByText('English (eng)')).toBeInTheDocument();
+		expect(screen.getByText('Japanese (jpn)')).toBeInTheDocument();
+	});
 });
