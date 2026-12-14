@@ -20,15 +20,10 @@ interface ImportReview {
 	container: string;
 	storedFor: string;
 	values: [string, string][];
-	copiedLine: string | null;
-	copiedTo: string[];
-	eightBitOnly: string[];
 	tabCounts: Record<TabId, number>;
 	total: number;
 	notes: string[];
 }
-
-const COPIED_NOTE = 'Only bit depth is copied. Other encoders keep their defaults.';
 
 // The codec a HandBrake family encodes: the catalog suffix (nvenc_h264) or the CPU family name.
 const CODEC_LABELS: Record<string, string> = {
@@ -86,14 +81,8 @@ function tabCounts(settings: HandbrakeSettings, schema: HandbrakeSchemaSlimView)
 	return counts;
 }
 
-function notesFor(
-	p: ImportedPresetView,
-	schema: HandbrakeSchemaSlimView,
-	sourceLabel: string,
-	copiedTo: string[]
-): string[] {
+function notesFor(p: ImportedPresetView, schema: HandbrakeSchemaSlimView, sourceLabel: string): string[] {
 	const notes: string[] = [];
-	if (copiedTo.length > 0) notes.push(COPIED_NOTE);
 	if (p.not_imported.length > 0) {
 		notes.push(`Not used by ${sourceLabel}, not imported: ${p.not_imported.join(', ')}`);
 	}
@@ -120,9 +109,6 @@ function emptyReview(p: ImportedPresetView, availability: EncoderAvailabilityVie
 		container: '',
 		storedFor: '',
 		values: [],
-		copiedLine: null,
-		copiedTo: [],
-		eightBitOnly: [],
 		tabCounts: empty,
 		total: 0,
 		notes: messagesOf(p)
@@ -140,7 +126,6 @@ export function reviewRows(
 	const block: Block = proposal.handbrake_settings.encoders?.[family] ?? {};
 	const depth = depthOf(p.source_encoder, block);
 	const sourceLabel = familyLabel(family, availability);
-	const copiedTo = p.copied_depth_to.map((family) => familyLabel(family, availability));
 	const counts = tabCounts(proposal.handbrake_settings, schema);
 	return {
 		encoderInFile: sourceLabel,
@@ -149,12 +134,9 @@ export function reviewRows(
 		container: proposal.container,
 		storedFor: sourceLabel,
 		values: blockValues(block, schema),
-		copiedLine: copiedTo.length > 0 ? `Bit depth ${depth} also set for ${copiedTo.join(', ')}` : null,
-		copiedTo,
-		eightBitOnly: p.eight_bit_only.map((family) => `${familyLabel(family, availability)}: 8-bit on this encoder`),
 		tabCounts: counts,
 		total: Object.values(counts).reduce((sum, n) => sum + n, 0),
-		notes: notesFor(p, schema, sourceLabel, copiedTo)
+		notes: notesFor(p, schema, sourceLabel)
 	};
 }
 
@@ -165,16 +147,19 @@ export function defaultPick(presets: ImportedPresetView[]): number | null {
 }
 
 // Fills the draft from a proposal; an existing name is kept. The proposal was
-// validated with no base preset, so the base is cleared. Nothing is saved.
-export function applyProposal(d: Draft, p: ImportedPresetView): Draft {
+// validated with no base preset, so the base and its family bases are cleared.
+// The imported flag is set at creation only. Nothing is saved.
+export function applyProposal(d: Draft, p: ImportedPresetView, creating: boolean): Draft {
 	const proposal = p.proposal;
 	if (proposal === null) return d;
 	return {
 		...d,
 		name: d.name.trim() === '' ? proposal.name : d.name,
 		preset_ref: null,
+		family_bases: null,
 		container: proposal.container,
 		encoder: proposal.encoder,
-		settings: proposal.handbrake_settings
+		settings: proposal.handbrake_settings,
+		imported: creating ? proposal.imported : d.imported
 	};
 }

@@ -514,6 +514,34 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=False,
     ),
     ConfigFieldMeta(
+        key="transcode_deinterlace",
+        group="Transcoding",
+        tier="operator",
+        label="Deinterlacing",
+        help="Auto deinterlaces every disc except Blu-ray. Always deinterlaces every encode. "
+        "Off leaves it to the profile's own filters. Each transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "always", "off"],
+        enum_labels={
+            "auto": "Auto (Blu-ray off, other discs on)",
+            "always": "Always",
+            "off": "Off (the profile decides)",
+        },
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_hw_decode",
+        group="Transcoding",
+        tier="operator",
+        label="Hardware decoding",
+        help="Auto decodes on the GPU when the encoder runs on one. Off always decodes on the CPU. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "off"],
+        enum_labels={"auto": "Auto (use the GPU's decoder)", "off": "Off"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="max_parallel_transcodes",
         group="Transcoding",
         tier="operator",

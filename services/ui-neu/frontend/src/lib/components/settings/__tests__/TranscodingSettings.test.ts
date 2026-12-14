@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import TranscodingSettings from '../TranscodingSettings.svelte';
 import { saveArmConfig } from '$lib/api/settings';
 import { setTranscoderEnabled } from '$lib/stores/config';
@@ -30,16 +30,34 @@ const field = (key: string, label: string, type: string, editable = true) => ({
 	enum_values: null
 });
 
+const enumField = (key: string, label: string, values: string[], labels: Record<string, string>) => ({
+	...field(key, label, 'enum'),
+	enum_values: values,
+	enum_labels: labels
+});
+
 const GROUP = {
 	name: 'Transcoding',
 	fields: [
 		field('transcode_enabled', 'Enable transcoding', 'bool'),
 		field('transcode_capable', 'Transcode capable', 'bool', false),
-		field('max_parallel_transcodes', 'Max parallel transcodes', 'int')
+		field('max_parallel_transcodes', 'Max parallel transcodes', 'int'),
+		enumField('transcode_deinterlace', 'Deinterlacing', ['auto', 'always', 'off'], {
+			auto: 'Automatic',
+			always: 'Always',
+			off: 'Off'
+		}),
+		enumField('transcode_hw_decode', 'Hardware decoding', ['auto', 'off'], { auto: 'Automatic', off: 'Off' })
 	]
 } as SettingsGroup;
 
-const CONFIG = { transcode_enabled: true, transcode_capable: true, max_parallel_transcodes: 1 };
+const CONFIG = {
+	transcode_enabled: true,
+	transcode_capable: true,
+	max_parallel_transcodes: 1,
+	transcode_deinterlace: 'auto',
+	transcode_hw_decode: 'off'
+};
 
 function render(group: SettingsGroup | undefined, onsaved = vi.fn()) {
 	renderComponent(TranscodingSettings, { props: { group, config: CONFIG, onsaved } });
@@ -66,6 +84,18 @@ describe('TranscodingSettings', () => {
 		expect(gpus.compareDocumentPosition(limit) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 		expect(screen.queryByText('Transcode capable')).toBeNull();
 		expect(screen.queryByText(HINT)).toBeNull();
+	});
+
+	it('renders Deinterlacing and Hardware decoding as selects from the config metadata', async () => {
+		setTranscoderEnabled(true);
+		render(GROUP);
+		const deinterlace = await screen.findByLabelText('Deinterlacing');
+		const hwDecode = await screen.findByLabelText('Hardware decoding');
+		expect(deinterlace.tagName).toBe('SELECT');
+		expect(deinterlace).toHaveValue('auto');
+		expect(within(deinterlace).getByRole('option', { name: 'Always' })).toBeInTheDocument();
+		expect(hwDecode).toHaveValue('off');
+		expect(within(hwDecode).getAllByRole('option')).toHaveLength(2);
 	});
 
 	it('shows No GPU enabled under the supported status when the GPU list has none enabled', async () => {

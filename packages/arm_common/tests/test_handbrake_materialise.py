@@ -8,6 +8,8 @@ import pytest
 
 from arm_common.enums import ContainerFormat
 from arm_common.handbrake_schema.materialise import UnknownBasePreset, materialise, resolve_depth
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.reach import unserved_families
 from arm_common.schemas.handbrake import HandbrakeSettings
 
 BASE = "H.265 MKV 1080p30"
@@ -42,7 +44,6 @@ def test_no_base_builds_empty_preset(hb_schema):
         "PresetName": "arm",
         "Type": 1,
         "FileFormat": "av_mkv",
-        "VideoHWDecode": 0,
     }
 
 
@@ -99,7 +100,7 @@ def test_flags_ten_bit_encoder_name(hb_schema):
 
 
 def test_flags_ten_bit_from_base(hb_schema):
-    assert materialise(hb_schema, BASE, HandbrakeSettings(), "x265", MKV).flags == ["--encoder", "x265_10bit"]
+    assert materialise(hb_schema, BASE, HandbrakeSettings(), "x265", MKV).flags == []
 
 
 def test_missing_block_only_encoder_flag(hb_schema):
@@ -108,7 +109,7 @@ def test_missing_block_only_encoder_flag(hb_schema):
 
 def test_no_family_no_flags(hb_schema, plex_settings):
     """No family (the ``preset`` encoder without a base): no block, no flags."""
-    result = materialise(hb_schema, None, plex_settings, None, MKV, emit_encoder=False)
+    result = materialise(hb_schema, None, plex_settings, None, MKV)
     assert result.flags == []
     assert "VideoQualitySlider" not in one(result)
 
@@ -117,7 +118,7 @@ def test_preset_encoder_uses_base_family_block_without_encoder_flag(hb_schema):
     """The base family's block is written and flagged, but the base's own encoder is kept."""
     block = {"VideoPreset": "slow", "VideoQualitySlider": 20}
     settings = HandbrakeSettings(encoders={"x265": block})
-    result = materialise(hb_schema, BASE, settings, "x265", MKV, emit_encoder=False)
+    result = materialise(hb_schema, BASE, settings, "x265", MKV)
     assert result.flags == ["--encoder-preset", "slow"]
     assert one(result)["VideoQualitySlider"] == 20
     assert one(result)["VideoEncoder"] == hb_schema.builtin_presets[BASE]["VideoEncoder"]
@@ -158,3 +159,43 @@ def test_version_fields(hb_schema):
     result = materialise(hb_schema, None, HandbrakeSettings(), "x264", MKV)
     assert (result.preset_file["VersionMajor"], result.preset_file["VersionMinor"]) == (72, 0)
     assert result.preset_file["VersionMicro"] == 0
+
+
+def test_a_gpu_family_with_its_own_base_gets_no_encoder_flag(hb_schema):
+    m = materialise(hb_schema, "H.265 NVENC 1080p", HandbrakeSettings(common={}), "nvenc_h265", MKV)
+    assert "--encoder" not in m.flags
+    assert one(m)["VideoEncoder"] == "nvenc_h265"
+
+
+def test_the_cpu_base_keeps_its_10_bit_encoder(hb_schema):
+    m = materialise(hb_schema, BASE, HandbrakeSettings(common={}), "x265", MKV)
+    assert "--encoder" not in m.flags
+
+
+def test_a_depth_change_within_the_family_emits_the_variant(hb_schema):
+    settings = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"bit_depth": 10}})
+    m = materialise(hb_schema, "H.265 NVENC 1080p", settings, "nvenc_h265", MKV)
+    assert m.flags[:2] == ["--encoder", "nvenc_h265_10bit"]
+
+
+def test_an_empty_base_emits_the_family_encoder(hb_schema):
+    settings = HandbrakeSettings(common={}, encoders={"nvenc_h264": {"bit_depth": 8}})
+    assert materialise(hb_schema, None, settings, "nvenc_h264", MKV).flags[:2] == ["--encoder", "nvenc_h264"]
+
+
+def test_arm_no_longer_forces_hw_decode_off(hb_schema):
+    settings = HandbrakeSettings(common={"VideoHWDecode": 4})
+    assert one(materialise(hb_schema, None, settings, None, MKV))["VideoHWDecode"] == 4
+
+
+def test_unserved_families_of_a_cpu_base_any_profile(hb_schema):
+    assert unserved_families(hb_schema, "any_h265", "H.265 MKV 720p30", None) == [
+        "nvenc_h265",
+        "qsv_h265",
+    ]
+    stock = STOCK_GPU_BASES[BASE]
+    assert unserved_families(hb_schema, "any_h265", BASE, stock) == []
+
+
+def test_an_empty_base_serves_every_family(hb_schema):
+    assert unserved_families(hb_schema, "any_h265", None, None) == []

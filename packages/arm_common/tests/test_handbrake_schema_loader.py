@@ -140,8 +140,8 @@ def test_prefix_tab_rule():
 
 
 def test_overlay_constants():
-    assert len(ARM_OWNED_KEYS) == 11
-    assert {"PresetName", "VideoEncoder", "FileFormat", "VideoHWDecode"} <= ARM_OWNED_KEYS
+    assert len(ARM_OWNED_KEYS) == 10
+    assert {"PresetName", "VideoEncoder", "FileFormat"} <= ARM_OWNED_KEYS and "VideoHWDecode" not in ARM_OWNED_KEYS
     assert ENCODER_SPECIFIC_KEYS == {
         "VideoPreset",
         "VideoTune",

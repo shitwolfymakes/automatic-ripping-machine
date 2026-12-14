@@ -95,6 +95,9 @@ const makeTranscode = (id = 't1', name = 'tc t1') => ({
 	tool: 'handbrake' as const,
 	preset_ref: null,
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -396,7 +399,9 @@ describe('presets, cloning', () => {
 				handbrake_settings: null,
 				container: 'mkv',
 				encoder: 'any_h265',
-				extra_args: '--x'
+				extra_args: '--x',
+				family_bases: null,
+				behaviours: null
 			})
 		);
 	});

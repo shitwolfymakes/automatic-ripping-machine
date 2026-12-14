@@ -9,6 +9,7 @@ import pytest
 
 from arm_common.enums import ContainerFormat
 from arm_common.handbrake_schema.importer import (
+    VCE_CONVERTED_WARNING,
     ExportNotRecognised,
     flatten_presets,
     import_export,
@@ -30,43 +31,51 @@ def _only(hb_schema: Any, body: Any) -> Any:
 
 def test_plex_fixture_maps(hb_schema, plex_export):
     p = import_export(hb_schema, plex_export).presets[0]
-    assert p.proposal.encoder == "any_h264" and p.proposal.container == ContainerFormat.MKV
+    assert p.proposal.encoder == "nvenc_h264" and p.proposal.container == ContainerFormat.MKV
     blocks = p.proposal.handbrake_settings.encoders
-    assert blocks["nvenc_h264"] == {
-        "bit_depth": 8,
-        "VideoPreset": "slower",
-        "VideoProfile": "main",
-        "VideoLevel": "4.0",
-        "VideoQualitySlider": 18,
+    assert blocks == {
+        "nvenc_h264": {
+            "bit_depth": 8,
+            "VideoPreset": "slower",
+            "VideoProfile": "main",
+            "VideoLevel": "4.0",
+            "VideoQualitySlider": 18,
+        }
     }
-    assert blocks["x264"] == {"bit_depth": 8} and blocks["qsv_h264"] == {"bit_depth": 8}
     assert p.dropped_keys == ["VideoColorMatrixCode"]
     assert set(p.not_imported) == {"VideoMultiPass", "VideoTurboMultiPass", "x264UseAdvancedOptions"}
-    assert p.copied_depth_to == ["qsv_h264", "x264"] and p.eight_bit_only == []
     common = p.proposal.handbrake_settings.common
-    assert "VideoHWDecode" not in common and "VideoEncoder" not in common
+    assert "VideoEncoder" not in common
     assert p.issues == [] and p.importable
     assert p.name == p.proposal.name == "Custom_Plex_720p" and p.path == [] and p.warnings == []
+
+
+def test_an_nvenc_export_imports_pinned_to_nvenc(hb_schema, plex_export):
+    p = _only(hb_schema, _export(plex_export, VideoHWDecode=4))
+    assert p.proposal.encoder == "nvenc_h264"
+    assert list(p.proposal.handbrake_settings.encoders) == ["nvenc_h264"]
+    assert p.proposal.handbrake_settings.common["VideoHWDecode"] == 4
+    assert p.issues == []
+
+
+def test_a_pinned_import_is_marked_imported(hb_schema, plex_export):
+    assert _only(hb_schema, plex_export).proposal.imported is True
 
 
 def test_response_reports_versions(hb_schema, plex_export):
     assert import_export(hb_schema, plex_export).handbrake_version == {"export": "72.0.0", "schema": "72.0.0"}
 
 
-def test_ten_bit_export_lists_eight_bit_only_families(hb_schema, plex_export):
+def test_ten_bit_export_keeps_its_own_family_only(hb_schema, plex_export):
     p = _only(hb_schema, _export(plex_export, VideoEncoder="x265_10bit"))
-    assert p.proposal.encoder == "any_h265"
+    assert p.proposal.encoder == "cpu_h265"
     blocks = p.proposal.handbrake_settings.encoders
-    assert blocks["x265"]["bit_depth"] == 10 and blocks["nvenc_h265"] == {"bit_depth": 10}
-    assert blocks["qsv_h265"] == {"bit_depth": 10}
-    assert p.copied_depth_to == ["nvenc_h265", "qsv_h265"] and p.eight_bit_only == []
+    assert list(blocks) == ["x265"] and blocks["x265"]["bit_depth"] == 10
 
 
-def test_ten_bit_h264_export_has_eight_bit_only_families(hb_schema, plex_export):
+def test_ten_bit_h264_export_keeps_its_own_family_only(hb_schema, plex_export):
     p = _only(hb_schema, _export(plex_export, VideoEncoder="x264_10bit"))
-    blocks = p.proposal.handbrake_settings.encoders
-    assert set(blocks) == {"x264"}
-    assert p.copied_depth_to == [] and p.eight_bit_only == ["nvenc_h264", "qsv_h264"]
+    assert list(p.proposal.handbrake_settings.encoders) == ["x264"]
 
 
 def test_multi_preset_list_and_nested_folders(hb_schema, plex_export):
@@ -110,12 +119,16 @@ def test_missing_encoder_not_importable(hb_schema, plex_export):
     assert not p.importable and p.source_encoder == "" and "(none)" in p.reason
 
 
-def test_vce_encoder_drops_block_with_warning(hb_schema, plex_export):
-    p = _only(hb_schema, _export(plex_export, VideoEncoder="vce_h265"))
-    assert p.importable and p.proposal.encoder == "any_h265"
-    assert not any(name.startswith("vce") for name in p.proposal.handbrake_settings.encoders)
-    assert any("#602" in w for w in p.warnings)
+def test_a_vce_export_imports_as_a_custom_profile(hb_schema, plex_export):
+    p = _only(hb_schema, _export(plex_export, VideoEncoder="vce_h265", VideoHWDecode=4))
+    assert p.importable is True
+    assert p.proposal.encoder == "any_h265"
+    assert p.proposal.imported is False
+    assert p.proposal.handbrake_settings.encoders == {}
+    assert VCE_CONVERTED_WARNING in p.warnings
     assert p.proposal.handbrake_settings.common["PictureWidth"] == 1280
+    assert "VideoHWDecode" not in p.proposal.handbrake_settings.common
+    assert "VideoHWDecode" in p.not_imported
 
 
 def test_av_mov_maps_to_mkv_with_warning(hb_schema, plex_export):

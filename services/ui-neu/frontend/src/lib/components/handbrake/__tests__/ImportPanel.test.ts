@@ -156,21 +156,18 @@ describe('step 2 with the Plex export', () => {
 		expect(screen.getByText('Encoder in ARM').nextElementSibling).toHaveTextContent('Any H.264');
 		expect(screen.getByText('Container').nextElementSibling).toHaveTextContent('mkv');
 		expect(screen.getByText('Stored for NVIDIA H.264')).toBeInTheDocument();
-		expect(screen.getByText('Bit depth 8 also set for Intel QSV H.264, CPU x264')).toBeInTheDocument();
 		expect(screen.getByText('Video').nextElementSibling).not.toHaveTextContent('0');
 		expect(screen.getByText('Total')).toBeInTheDocument();
-		expect(screen.getByText('Only bit depth is copied. Other encoders keep their defaults.')).toBeInTheDocument();
 		expect(screen.getByText(/^Not used by NVIDIA H\.264, not imported: VideoMultiPass/)).toBeInTheDocument();
 		expect(screen.getByText('1 key dropped (not in HandBrake 1.11.1): VideoColorMatrixCode')).toBeInTheDocument();
 	});
 
-	it('shows no pick list for one preset, and eight-bit-only families when present', async () => {
-		const withEight = { ...PLEX, presets: [{ ...PLEX.presets[0], eight_bit_only: ['x264'], copied_depth_to: [] }] };
-		vi.mocked(parseHandbrakeImport).mockResolvedValue(withEight);
+	it('shows no pick list for one preset', async () => {
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(PLEX);
 		mount();
 		await paste('x');
 		await readFile();
-		expect(await screen.findByText('CPU x264: 8-bit on this encoder')).toBeInTheDocument();
+		expect(await screen.findByText('Container')).toBeInTheDocument();
 		expect(screen.queryByRole('radio')).not.toBeInTheDocument();
 	});
 
@@ -280,7 +277,42 @@ describe('step 2 with a 10-bit export', () => {
 		await readFile();
 		expect(await screen.findByText('Stored for CPU x265')).toBeInTheDocument();
 		expect(screen.getByText('Codec and bit depth').nextElementSibling).toHaveTextContent('H.265, 10-bit');
-		expect(screen.getByText('Bit depth 10 also set for NVIDIA H.265, Intel QSV H.265')).toBeInTheDocument();
+	});
+});
+
+describe('step 2 pinned and converted exports', () => {
+	async function review(imported: boolean, warnings: string[] = []) {
+		const first = PLEX.presets[0];
+		const response = {
+			...PLEX,
+			presets: [{ ...first, warnings, proposal: { ...first.proposal!, imported } }]
+		};
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(response);
+		const handles = mount();
+		await paste('x');
+		await readFile();
+		await screen.findByText('Review the import');
+		return handles;
+	}
+
+	it('shows the pinned encoder and no depth-copy lines for a pinned export', async () => {
+		await review(true);
+		expect(screen.getByText('Encoder in the file').nextElementSibling).toHaveTextContent('NVIDIA H.264');
+		expect(screen.queryByText(/copied/i)).not.toBeInTheDocument();
+		expect(screen.queryByText(/8-bit only/i)).not.toBeInTheDocument();
+		expect(screen.queryByText(/converted to a custom profile/i)).not.toBeInTheDocument();
+	});
+
+	it('shows the converted warning for an export that did not stay pinned', async () => {
+		const note = 'AMD VCE export converted to a custom profile';
+		await review(false, [note]);
+		expect(screen.getByText(note)).toBeInTheDocument();
+	});
+
+	it('hands the proposal over with its imported flag', async () => {
+		const { onuse } = await review(false);
+		await fireEvent.click(screen.getByRole('button', { name: 'Use these settings' }));
+		expect(onuse.mock.calls[0][0].proposal.imported).toBe(false);
 	});
 });
 

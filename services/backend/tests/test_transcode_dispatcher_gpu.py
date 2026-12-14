@@ -54,6 +54,7 @@ from arm_common import (
     TranscodeTaskStatus,
 )
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
+from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
 from tests._staged_sources import staged_by_default
@@ -1198,11 +1199,14 @@ def _settings_db(
     encoder: str = "any_h265",
     gpus: list[tuple[GpuVendor, list[str], str | None]] | None = None,
     preset_ref: str = "H.265 MKV 1080p30",
+    family_bases: dict[str, str] | None = None,
 ) -> FakeSession:
     db = _build_db(encoder=encoder, gpus=_NV_AND_QSV if gpus is None else gpus)
     preset = db.rows["transcode_presets"][0]
+    preset.is_builtin = False
     preset.handbrake_settings = settings
     preset.preset_ref = preset_ref
+    preset.family_bases = STOCK_GPU_BASES.get(preset_ref) if family_bases is None else family_bases
     return db
 
 
@@ -1375,6 +1379,44 @@ async def test_a_queued_claim_carries_no_skipped_family() -> None:
     assignment = await _settings_claim(db)
     assert assignment.action == "queue"
     assert assignment.skipped is None
+
+
+_NV_ONLY: list[tuple[GpuVendor, list[str], str | None]] = [(GpuVendor.NVENC, ["h265"], None)]
+
+
+async def test_any_profile_without_gpu_base_falls_back_to_cpu() -> None:
+    db = _settings_db(None, gpus=_NV_ONLY, preset_ref="H.265 MKV 720p30")
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn" and assignment.gpu is None
+    assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
+    assert assignment.fallback_reason == "the profile has no base preset for nvenc_h265"
+    assert assignment.skipped is not None and list(assignment.skipped) == ["nvenc_h265", "qsv_h265"]
+    assert assignment.skipped["nvenc_h265"][0].message == "no nvenc_h265 base preset for this profile"
+
+
+async def test_gpu_only_base_on_cpu_only_install_fails_with_reason() -> None:
+    db = _settings_db(None, gpus=[], preset_ref="H.265 NVENC 1080p")
+    assignment = await _settings_claim(db)
+    assert assignment.action == "fail"
+    assert "no x265 base preset" in str(assignment.reason)
+
+
+async def test_a_cpu_profile_on_a_gpu_base_fails() -> None:
+    db = _settings_db(None, encoder="cpu_h265", preset_ref="H.265 NVENC 1080p")
+    assignment = await _settings_claim(db)
+    assert assignment.action == "fail"
+    assert "no x265 base preset" in str(assignment.reason)
+
+
+async def test_builtin_any_profile_claims_nvenc() -> None:
+    from arm_backend.seeders import TRANSCODE_PRESETS
+
+    row = next(r for r in TRANSCODE_PRESETS if r["id"] == "tpr_builtin_tv_plex_1080p_h265")
+    db = _build_db(gpus=_NV_ONLY)
+    db.rows["transcode_presets"] = [TranscodePreset(**{**row, "id": "tpr_x"}, is_builtin=True)]
+    assignment = await _settings_claim(db)
+    assert assignment.gpu is db.rows["gpus"][0]
+    assert assignment.encoder is not None and assignment.encoder.id == "nvenc_h265"
 
 
 # --- once-per-wait GPU log ----------------------------------------------------

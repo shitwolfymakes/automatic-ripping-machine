@@ -17,6 +17,9 @@ IssueCode = Literal[
     "encoder_not_reachable",
     "engine_ignores_settings",
     "not_supported_by_encoder",
+    "unknown_base_preset",
+    "base_family_mismatch",
+    "no_base_for_family",
 ]
 
 
@@ -45,6 +48,7 @@ class ImportProposal(BaseModel):
     name: str
     container: ContainerFormat
     encoder: str
+    imported: bool
     handbrake_settings: HandbrakeSettings
 
 
@@ -57,8 +61,6 @@ class ImportedPresetView(BaseModel):
     source_encoder: str
     dropped_keys: list[str]
     not_imported: list[str]
-    copied_depth_to: list[str]
-    eight_bit_only: list[str]
     warnings: list[str]
     issues: list[SettingIssue]
     importable: bool
