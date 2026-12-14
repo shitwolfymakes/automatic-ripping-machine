@@ -2810,6 +2810,7 @@ export type ImportProposal = {
      * Imported
      */
     imported: boolean;
+    behaviours: PresetBehaviours;
     handbrake_settings: HandbrakeSettings;
 };
 

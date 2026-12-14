@@ -13885,6 +13885,9 @@
             "type": "boolean",
             "title": "Imported"
           },
+          "behaviours": {
+            "$ref": "#/components/schemas/PresetBehaviours"
+          },
           "handbrake_settings": {
             "$ref": "#/components/schemas/HandbrakeSettings"
           }
@@ -13895,6 +13898,7 @@
           "container",
           "encoder",
           "imported",
+          "behaviours",
           "handbrake_settings"
         ],
         "title": "ImportProposal",

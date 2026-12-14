@@ -16,6 +16,7 @@ from arm_common.handbrake_schema.importer import (
     map_preset,
     parse_export,
 )
+from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS, PresetBehaviours
 
 
 def _export(plex_export: Any, **keys: Any) -> dict[str, Any]:
@@ -60,6 +61,10 @@ def test_an_nvenc_export_imports_pinned_to_nvenc(hb_schema, plex_export):
 
 def test_a_pinned_import_is_marked_imported(hb_schema, plex_export):
     assert _only(hb_schema, plex_export).proposal.imported is True
+
+
+def test_a_pinned_import_starts_with_arms_changes_off(hb_schema, plex_export):
+    assert _only(hb_schema, plex_export).proposal.behaviours == IMPORT_START_BEHAVIOURS
 
 
 def test_response_reports_versions(hb_schema, plex_export):
@@ -124,6 +129,7 @@ def test_a_vce_export_imports_as_a_custom_profile(hb_schema, plex_export):
     assert p.importable is True
     assert p.proposal.encoder == "any_h265"
     assert p.proposal.imported is False
+    assert p.proposal.behaviours == PresetBehaviours()
     assert p.proposal.handbrake_settings.encoders == {}
     assert VCE_CONVERTED_WARNING in p.warnings
     assert p.proposal.handbrake_settings.common["PictureWidth"] == 1280
