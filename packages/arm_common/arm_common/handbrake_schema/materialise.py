@@ -171,7 +171,7 @@ def materialise(
         block = {**block, "bit_depth": _DEFAULT_DEPTH}
         if was_ten_bit or dropped:
             logger.info(
-                "Encoding %s at 8 bits%s",
+                "10-bit not verified on this GPU for %s; encoding at 8-bit (Allow 8-bit)%s",
                 family,
                 f"; dropped {', '.join(dropped)}" if dropped else "",
             )

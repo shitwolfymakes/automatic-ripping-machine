@@ -628,5 +628,4 @@ def test_behaviours_log_line_names_depth_and_languages() -> None:
         deinterlace=None, hw_decode=False, eight_bit_only=True, audio_languages=None, subtitle_languages=None
     )
     assert _describe_behaviours(off, None).endswith("eight_bit_only=yes languages=profile")
-    filled = ResolvedBehaviours(deinterlace=None, hw_decode=False, subtitle_languages=["eng"])
-    assert _describe_behaviours(filled, None).endswith("eight_bit_only=no languages=preferences")
+    assert _describe_behaviours(off, None, True).endswith("eight_bit_only=yes languages=preferences")

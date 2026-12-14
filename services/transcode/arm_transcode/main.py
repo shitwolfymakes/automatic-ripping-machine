@@ -53,6 +53,7 @@ from arm_transcode.engines.ffmpeg_vaapi import transcode_ffmpeg_vaapi
 from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import (
+    fills_languages,
     log_ten_bit_fallback,
     materialise_for_encode,
     plain_encoder_args,
@@ -171,7 +172,7 @@ async def _encode_handbrake_builtin(
 
     A 10-bit base on a GPU without 10-bit encodes with the 8-bit variant instead.
     """
-    log_ten_bit_fallback(schema, family, base_ref, {}, behaviours)
+    log_ten_bit_fallback(schema, family, base_ref, behaviours)
     with atomic_output(final_output) as tmp:
         return await transcode_handbrake(
             input_path=raw_input,
@@ -211,6 +212,7 @@ async def _encode_handbrake_settings(
                 behaviours=behaviours,
                 family=family,
                 preset_file=preset_file,
+                languages_from_preferences=fills_languages(settings, behaviours),
                 progress_callback=progress_callback,
             )
 

@@ -124,7 +124,9 @@ def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None, ex
     return args
 
 
-def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str | None) -> str:
+def _describe_behaviours(
+    behaviours: ResolvedBehaviours | None, extra_args: str | None, languages_from_preferences: bool = False
+) -> str:
     """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off> eight_bit_only=<yes|no> languages=<preferences|profile>` for the per-job log."""
     deinterlace = None if behaviours is None else behaviours.deinterlace
     hw_decode = behaviours is not None and behaviours.hw_decode
@@ -135,13 +137,10 @@ def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str 
     else:
         deinterlace_text = "on" if deinterlace else "off"
     eight_bit_only = behaviours is not None and behaviours.eight_bit_only
-    from_preferences = behaviours is not None and (
-        behaviours.audio_languages is not None or behaviours.subtitle_languages is not None
-    )
     return (
         f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'} "
         f"eight_bit_only={'yes' if eight_bit_only else 'no'} "
-        f"languages={'preferences' if from_preferences else 'profile'}"
+        f"languages={'preferences' if languages_from_preferences else 'profile'}"
     )
 
 
@@ -192,6 +191,7 @@ async def transcode_handbrake(
     family: str | None,
     progress_callback: ProgressCallback,
     preset_file: Path | None = None,
+    languages_from_preferences: bool = False,
 ) -> int:
     """Run HandBrakeCLI; stream text progress; return final file size in bytes.
 
@@ -209,7 +209,7 @@ async def transcode_handbrake(
         preset_file=preset_file,
     )
 
-    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args))
+    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args, languages_from_preferences))
     logger.info("HandBrakeCLI command: %s", " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
         *cmd,

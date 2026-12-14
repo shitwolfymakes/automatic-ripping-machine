@@ -155,21 +155,25 @@ def log_ten_bit_fallback(
     schema: HandbrakeSchema,
     family: str | None,
     base_ref: str | None,
-    block: dict[str, Any],
     behaviours: ResolvedBehaviours | None,
 ) -> None:
     """Log at INFO when a plain run drops a 10-bit base to 8-bit."""
     if behaviours is None or not behaviours.eight_bit_only or family is None:
         return
-    if needs_ten_bit(schema, family, base_ref, block):
+    if needs_ten_bit(schema, family, base_ref, {}):
         logger.info("10-bit not verified on this GPU for %s; encoding at 8-bit (Allow 8-bit)", family)
+
+
+def fills_languages(settings: HandbrakeSettings, behaviours: ResolvedBehaviours | None) -> bool:
+    """Whether the preferred language lists fill a key the profile leaves unset."""
+    if behaviours is None:
+        return False
+    return bool(language_fill(settings, behaviours.audio_languages, behaviours.subtitle_languages))
 
 
 def log_language_fill(settings: HandbrakeSettings, behaviours: ResolvedBehaviours | None) -> None:
     """Log at INFO the language lists taken from preferences, when any fill applies."""
-    if behaviours is None:
-        return
-    if not language_fill(settings, behaviours.audio_languages, behaviours.subtitle_languages):
+    if behaviours is None or not fills_languages(settings, behaviours):
         return
     audio = ",".join(behaviours.audio_languages or []) or "-"
     subtitle = ",".join(behaviours.subtitle_languages or []) or "-"

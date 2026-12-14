@@ -272,14 +272,14 @@ def test_eight_bit_only_on_an_eight_bit_run_logs_nothing(hb_schema, caplog):
     s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"VideoPreset": "fastest"}})
     with caplog.at_level("INFO", logger="arm_common.handbrake_schema"):
         materialise(hb_schema, "H.265 NVENC 1080p", s, "nvenc_h265", MKV, eight_bit_only=True)
-    assert "8 bits" not in caplog.text
+    assert "encoding at 8-bit" not in caplog.text
 
 
 def test_eight_bit_only_logs_when_a_ten_bit_run_drops_to_eight(hb_schema, caplog):
     s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"bit_depth": 10}})
     with caplog.at_level("INFO", logger="arm_common.handbrake_schema"):
         materialise(hb_schema, None, s, "nvenc_h265", MKV, eight_bit_only=True)
-    assert "8 bits" in caplog.text
+    assert "10-bit not verified on this GPU for nvenc_h265; encoding at 8-bit (Allow 8-bit)" in caplog.text
 
 
 def test_needs_ten_bit(hb_schema):
