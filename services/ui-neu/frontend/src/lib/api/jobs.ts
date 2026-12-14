@@ -18,6 +18,7 @@ import type {
 	ResolveMatch,
 	ResolveResponse,
 	ApplySessionResponse,
+	SessionApplicationView,
 	ManualTriggerRequest,
 	ManualTriggerResponse,
 	RipAgainResponse,
@@ -239,6 +240,12 @@ export function applySession(
 		overwrite: body.overwrite ?? false,
 		...(body.replace_job_ids?.length ? { replace_job_ids: body.replace_job_ids } : {})
 	});
+}
+
+// v3 POST /api/jobs/{id}/transcode/{application_id}/cancel: withdraw a session parked on the job.
+// It ends cancelled; the server refuses (409) one that is no longer parked or already has tasks.
+export function withdrawParkedSession(jobId: string, applicationId: string): Promise<SessionApplicationView> {
+	return post<SessionApplicationView>(`/api/jobs/${jobId}/transcode/${applicationId}/cancel`);
 }
 
 // ---------------------------------------------------------------------------

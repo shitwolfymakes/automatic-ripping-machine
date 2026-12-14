@@ -3,11 +3,14 @@
 import type { ApplySessionResponse, ResolveResponse } from '$lib/types/api.gen';
 import { plural } from '$lib/utils/plural';
 
-// "N sessions resumed" when the resolve fanned out to any sessions, else null.
+// "N sessions queued" when the resolve fanned out to any sessions, then ", N held"
+// when some stay parked (their notes on the job say why); else null.
 export function identifyNote(resp: ResolveResponse): string | null {
 	if (!resp.fan_out?.length) return null;
-	const n = resp.fan_out.length;
-	return `${n} ${plural(n, 'session')} resumed`;
+	const queued = resp.fan_out.filter((o) => o.status === 'queued').length;
+	const held = resp.fan_out.length - queued;
+	const line = `${queued} ${plural(queued, 'session')} queued`;
+	return held ? `${line}, ${held} held` : line;
 }
 
 export function applyNote(resp: ApplySessionResponse, postRip: boolean): string {
