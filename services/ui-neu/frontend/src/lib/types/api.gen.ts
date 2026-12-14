@@ -4322,12 +4322,15 @@ export type RegisterTranscoderRequest = {
  * (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
  * audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only.
+ * music job's track only. `behaviours` are the deinterlace and
+ * hardware-decode choices resolved for this task's profile and disc; None
+ * without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;
     session: SessionView;
     transcode_preset: TranscodePresetView | null;
+    behaviours?: ResolvedBehaviours | null;
     source_track: TrackView;
     /**
      * Raw Input Path
@@ -4485,6 +4488,20 @@ export type ResolveResponse = {
      * Fan Out
      */
     fan_out: Array<ResolveFanOutOutcomeView>;
+};
+
+/**
+ * ResolvedBehaviours
+ */
+export type ResolvedBehaviours = {
+    /**
+     * Deinterlace
+     */
+    deinterlace: boolean | null;
+    /**
+     * Hw Decode
+     */
+    hw_decode: boolean;
 };
 
 /**
@@ -5070,7 +5087,7 @@ export type SettingIssue = {
     /**
      * Code
      */
-    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch';
+    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family';
     /**
      * Message
      */

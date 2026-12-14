@@ -9,7 +9,7 @@ from typing import Literal, NamedTuple
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_common import Gpu, GpuStatus, TranscodePreset
+from arm_common import Gpu, GpuStatus, TranscodePreset, TranscodeTool
 from arm_common.encoders import (
     VENDOR_RANK,
     EncoderSpec,
@@ -21,7 +21,8 @@ from arm_common.encoders import (
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.reach import reachable_families
+from arm_common.handbrake_schema.family_bases import base_for_family
+from arm_common.handbrake_schema.reach import reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_family
 from arm_common.schemas import HandbrakeSettings, SettingIssue
@@ -108,16 +109,31 @@ def has_handbrake_settings(preset: TranscodePreset) -> bool:
 
 
 def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) -> dict[str, list[SettingIssue]]:
-    """The preset's reachable families its settings make invalid, in claim order, with their issues.
-    Empty with no schema loaded or no settings. Raises UnknownBasePreset for a bad `preset_ref`."""
-    if schema is None or not has_handbrake_settings(preset):
+    """The preset's reachable families it cannot run on, in claim order, with their issues: a family with no
+    base preset of its own encoder, or one its settings (checked against that family's base) make invalid.
+    Empty with no schema loaded or for a preset that is not HandBrake. Raises UnknownBasePreset for a bad
+    `preset_ref`."""
+    if schema is None or preset.tool != TranscodeTool.HANDBRAKE:
         return {}
-    settings = HandbrakeSettings.model_validate(preset.handbrake_settings)
-    issues = {
-        family: validate_family(schema, family=family, preset_ref=preset.preset_ref, settings=settings)
-        for family in reachable_families(schema, preset.encoder, preset.preset_ref, None)
-    }
-    return {family: found for family, found in issues.items() if found}
+    has_settings = has_handbrake_settings(preset)
+    settings = HandbrakeSettings.model_validate(preset.handbrake_settings) if has_settings else None
+    unserved = set(unserved_families(schema, preset.encoder, preset.preset_ref, preset.family_bases, has_settings))
+    found: dict[str, list[SettingIssue]] = {}
+    for family in reachable_families(schema, preset.encoder, preset.preset_ref, preset.family_bases):
+        if family in unserved:
+            found[family] = [_no_base_issue(family)]
+        elif settings is not None:
+            base = base_for_family(schema, preset.preset_ref, preset.family_bases, family)
+            issues = validate_family(schema, family=family, preset_ref=base, settings=settings)
+            if issues:
+                found[family] = issues
+    return found
+
+
+def _no_base_issue(family: str) -> SettingIssue:
+    return SettingIssue(
+        key=f"family_bases.{family}", code="no_base_for_family", message=f"no {family} base preset for this profile"
+    )
 
 
 def invalid_families_or_failure(
@@ -157,9 +173,9 @@ def _runs_ffmpeg_engine(gpu: Gpu) -> bool:
 
 
 def exclude_ffmpeg_engine(gpus: list[Gpu], preset: TranscodePreset) -> list[Gpu]:
-    """Drop devices whose encoder runs the ffmpeg VAAPI engine when the preset has HandBrake settings,
-    which that engine cannot apply."""
-    if not has_handbrake_settings(preset):
+    """Drop devices whose encoder runs the ffmpeg VAAPI engine when a user preset has HandBrake settings,
+    which that engine cannot apply. A built-in's settings only restate what the engine already does."""
+    if preset.is_builtin or not has_handbrake_settings(preset):
         return gpus
     return [g for g in gpus if not _runs_ffmpeg_engine(g)]
 

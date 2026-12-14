@@ -386,3 +386,160 @@ def test_delete_success_204(signing_key: bytes) -> None:
     with TestClient(app) as client:
         r = client.delete("/api/transcode-presets/tpr_del", headers=_auth(token))
     assert r.status_code == 204
+
+
+# --- family bases, behaviours and the import marker ------------------------------------------
+
+
+def _with_schema(app: FastAPI) -> None:
+    from tests._hb_schema import fixture_schema
+
+    app.state.handbrake_schema_store.replace(fixture_schema())
+
+
+_H265_BODY = {**_CREATE_BODY, "preset_ref": "H.265 MKV 1080p30", "encoder": "any_h265"}
+
+
+def test_create_rejects_a_family_base_of_another_family(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_H265_BODY, "family_bases": {"nvenc_h265": "H.265 QSV 1080p"}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert [issue["code"] for issue in r.json()["detail"]["issues"]] == ["base_family_mismatch"]
+    assert r.json()["detail"]["issues"][0]["key"] == "family_bases.nvenc_h265"
+    assert db.rows.get("transcode_presets", []) == []
+
+
+def test_create_rejects_an_unknown_family_base(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_H265_BODY, "family_bases": {"nvenc_h265": "No Such Preset"}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert [issue["code"] for issue in r.json()["detail"]["issues"]] == ["unknown_base_preset"]
+
+
+def test_create_with_family_bases_needs_a_schema(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    body = {**_H265_BODY, "family_bases": {"nvenc_h265": "H.265 NVENC 1080p"}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 503
+
+
+def test_create_stores_family_bases_and_behaviours(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {
+        **_H265_BODY,
+        "family_bases": {"nvenc_h265": "H.265 NVENC 1080p"},
+        "behaviours": {"deinterlace": "always"},
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 201
+    out = r.json()
+    assert out["family_bases"] == {"nvenc_h265": "H.265 NVENC 1080p"}
+    assert out["behaviours"] == {"deinterlace": "always", "hw_decode": None}
+    assert out["imported"] is False
+    row = db.rows["transcode_presets"][0]
+    assert row.family_bases == {"nvenc_h265": "H.265 NVENC 1080p"}
+    assert row.behaviours == {"deinterlace": "always", "hw_decode": None}
+
+
+def test_create_rejects_an_unknown_behaviour_value(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcode-presets",
+            json={**_CREATE_BODY, "behaviours": {"deinterlace": "sometimes"}},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422
+
+
+def test_import_create_starts_with_behaviours_off(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json={**_CREATE_BODY, "imported": True}, headers=_auth(token))
+    assert r.status_code == 201
+    assert r.json()["behaviours"] == {"deinterlace": "off", "hw_decode": "off"}
+    assert r.json()["imported"] is True
+    assert db.rows["transcode_presets"][0].imported is True
+
+
+def test_import_create_keeps_the_behaviours_it_is_given(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    body = {**_CREATE_BODY, "imported": True, "behaviours": {"hw_decode": "auto"}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.json()["behaviours"] == {"deinterlace": None, "hw_decode": "auto"}
+
+
+def test_patch_cannot_clear_the_import_marker(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    row = _preset("tpr_i")
+    row.imported = True
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_i", json={"imported": False, "name": "n"}, headers=_auth(token))
+    assert r.status_code == 200
+    assert r.json()["imported"] is True
+    assert row.imported is True
+
+
+def test_patch_validates_family_bases(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    db.rows["transcode_presets"] = [_preset("tpr_f")]
+    with TestClient(app) as client:
+        bad = client.patch(
+            "/api/transcode-presets/tpr_f", json={"family_bases": {"x265": "H.265 NVENC 1080p"}}, headers=_auth(token)
+        )
+        good = client.patch(
+            "/api/transcode-presets/tpr_f",
+            json={"family_bases": {"nvenc_h265": "H.265 NVENC 1080p"}, "behaviours": {"hw_decode": "off"}},
+            headers=_auth(token),
+        )
+    assert bad.status_code == 422
+    assert bad.json()["detail"]["issues"][0]["code"] == "base_family_mismatch"
+    assert good.status_code == 200
+    assert good.json()["family_bases"] == {"nvenc_h265": "H.265 NVENC 1080p"}
+    assert db.rows["transcode_presets"][0].behaviours == {"deinterlace": None, "hw_decode": "off"}
+
+
+def test_stored_behaviours_round_trip_into_the_view(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    row = _preset("tpr_b")
+    row.behaviours = {"deinterlace": "auto", "hw_decode": "off"}
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        r = client.get("/api/transcode-presets/tpr_b", headers=_auth(token))
+    assert r.json()["behaviours"] == {"deinterlace": "auto", "hw_decode": "off"}
+
+
+def test_stored_behaviours_validate_into_preset_behaviours() -> None:
+    from arm_common.enums import DeinterlaceBehaviour
+    from arm_common.schemas import TranscodePresetView
+    from arm_common.transcode_behaviours import PresetBehaviours
+
+    row = _preset("tpr_b")
+    row.imported = False
+    row.behaviours = {"deinterlace": "always"}
+    view = TranscodePresetView.model_validate(row)
+    assert view.behaviours == PresetBehaviours(deinterlace=DeinterlaceBehaviour.ALWAYS)
+    assert isinstance(view.behaviours, PresetBehaviours)
+    assert view.behaviours.hw_decode is None

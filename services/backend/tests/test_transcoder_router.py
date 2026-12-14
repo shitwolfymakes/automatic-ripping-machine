@@ -20,6 +20,7 @@ from arm_backend.routers import transcoder as transcoder_router
 from arm_backend.routers.images import ImageUnavailable
 from arm_backend.ws import WSHub
 from arm_common import (
+    Config,
     ContainerFormat,
     DiscType,
     IdentificationMode,
@@ -40,6 +41,7 @@ from arm_common import (
     TranscodeTaskStatus,
     TranscodeTool,
 )
+from arm_common.enums import DeinterlaceBehaviour, HwDecodeBehaviour
 from tests._fakes import FakeSession
 from tests._hb_schema import fixture_schema
 from tests._logs import LineCapture, log_commits
@@ -910,3 +912,61 @@ def test_a_failed_commit_logs_no_session_completed(job_log: LineCapture, path: s
     with TestClient(_make_app(db)) as client, pytest.raises(RuntimeError, match="db gone"):
         client.patch(f"/api/transcoder/tasks/txt_1/{path}", json=body, headers=_SERVICE_AUTH)
     assert job_log.lines(event="session.completed") == []
+
+
+# --- resolved transcode behaviours -------------------------------------------
+
+
+def _seed_behaviours(
+    db: FakeSession,
+    *,
+    disc_type: DiscType = DiscType.DVD,
+    deinterlace: DeinterlaceBehaviour = DeinterlaceBehaviour.AUTO,
+    hw_decode: HwDecodeBehaviour = HwDecodeBehaviour.AUTO,
+    profile: dict[str, Any] | None = None,
+) -> None:
+    _seed(db)
+    db.rows["jobs"][0].disc_type = disc_type
+    db.rows["config"] = [Config(id=1, transcode_deinterlace=deinterlace, transcode_hw_decode=hw_decode)]
+    db.rows["transcode_presets"][0].behaviours = profile
+
+
+def test_register_resolves_behaviours_for_a_dvd_job() -> None:
+    db = FakeSession()
+    _seed_behaviours(db)
+    r = _register(_make_app(db))
+    assert r.status_code == 200, r.text
+    assert r.json()["behaviours"] == {"deinterlace": True, "hw_decode": True}
+
+
+def test_register_resolves_behaviours_for_a_bluray_job() -> None:
+    db = FakeSession()
+    _seed_behaviours(db, disc_type=DiscType.BLURAY)
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": False, "hw_decode": True}
+
+
+def test_register_applies_the_global_behaviours() -> None:
+    db = FakeSession()
+    _seed_behaviours(
+        db, disc_type=DiscType.BLURAY, deinterlace=DeinterlaceBehaviour.ALWAYS, hw_decode=HwDecodeBehaviour.OFF
+    )
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": False}
+
+
+def test_register_lets_the_profile_override_the_global_behaviours() -> None:
+    db = FakeSession()
+    _seed_behaviours(db, deinterlace=DeinterlaceBehaviour.ALWAYS, profile={"deinterlace": "off", "hw_decode": "off"})
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": None, "hw_decode": False}
+
+
+def test_register_without_a_config_row_resolves_the_defaults() -> None:
+    db = FakeSession()
+    _seed(db)
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": True}
+
+
+def test_register_without_a_preset_has_no_behaviours() -> None:
+    db = FakeSession()
+    _seed_behaviours(db)
+    db.rows["sessions"][0].transcode_preset_id = None
+    assert _register(_make_app(db)).json()["behaviours"] is None

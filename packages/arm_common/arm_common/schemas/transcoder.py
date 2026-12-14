@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from arm_common.enums import GpuStatus, GpuVendor
 from arm_common.schemas.jobs import TrackView
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_common.schemas.sessions import (
     SessionView,
     TranscodePresetView,
@@ -60,12 +61,15 @@ class RegisterTranscoderResponse(BaseModel):
     (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
     audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
     `output_path` is where the final file lands. `music_tags` is set for a
-    music job's track only.
+    music job's track only. `behaviours` are the deinterlace and
+    hardware-decode choices resolved for this task's profile and disc; None
+    without a transcode preset.
     """
 
     task: TranscodeTaskView
     session: SessionView
     transcode_preset: TranscodePresetView | None
+    behaviours: ResolvedBehaviours | None = None
     source_track: TrackView
     raw_input_path: str
     media_root: str

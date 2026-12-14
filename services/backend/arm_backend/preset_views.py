@@ -47,7 +47,7 @@ def _issues(preset: TranscodePreset, schema: HandbrakeSchema | None) -> list[Set
         tool=preset.tool,
         encoder_id=preset.encoder,
         preset_ref=preset.preset_ref,
-        family_bases=None,
+        family_bases=preset.family_bases,
         settings=HandbrakeSettings.model_validate(preset.handbrake_settings),
     )
 

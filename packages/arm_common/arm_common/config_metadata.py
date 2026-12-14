@@ -474,11 +474,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Deinterlacing",
-        help="Auto deinterlaces DVD video only. Always deinterlaces every encode. Off never does. "
-        "A transcode profile can override this.",
+        help="Auto deinterlaces DVDs and turns it off for Blu-ray. Always deinterlaces every encode. "
+        "Off leaves it to the profile's own filters. Each transcode profile can override this.",
         type="enum",
         enum_values=["auto", "always", "off"],
-        enum_labels={"auto": "Auto (DVDs only)", "always": "Always", "off": "Off"},
+        enum_labels={"auto": "Auto (DVD on, Blu-ray off)", "always": "Always", "off": "Off (the profile decides)"},
         editable=True,
     ),
     ConfigFieldMeta(
@@ -487,10 +487,10 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         tier="operator",
         label="Hardware decoding",
         help="Auto decodes on the GPU when the encoder runs on one. Off always decodes on the CPU. "
-        "A transcode profile can override this.",
+        "Each transcode profile can override this.",
         type="enum",
         enum_values=["auto", "off"],
-        enum_labels={"auto": "Auto", "off": "Off"},
+        enum_labels={"auto": "Auto (use the GPU's decoder)", "off": "Off"},
         editable=True,
     ),
     ConfigFieldMeta(

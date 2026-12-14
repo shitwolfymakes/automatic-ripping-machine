@@ -15986,6 +15986,16 @@
               }
             ]
           },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_track": {
             "$ref": "#/components/schemas/TrackView"
           },
@@ -16018,7 +16028,7 @@
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the deinterlace and\nhardware-decode choices resolved for this task's profile and disc; None\nwithout a transcode preset."
       },
       "RenameRequest": {
         "properties": {
@@ -16280,6 +16290,31 @@
         ],
         "title": "ResolveResponse",
         "description": "POST /api/jobs/{id}/resolve response. The job always reflects the\njust-applied identity (status flipped to `identified`); `fan_out` lists\nthe per-application outcomes from the parked-applications promotion\npass \u2014 empty when no session was applied to the job before resolve."
+      },
+      "ResolvedBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deinterlace"
+          },
+          "hw_decode": {
+            "type": "boolean",
+            "title": "Hw Decode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deinterlace",
+          "hw_decode"
+        ],
+        "title": "ResolvedBehaviours"
       },
       "RetentionPolicy": {
         "type": "string",
@@ -17373,7 +17408,8 @@
               "engine_ignores_settings",
               "not_supported_by_encoder",
               "unknown_base_preset",
-              "base_family_mismatch"
+              "base_family_mismatch",
+              "no_base_for_family"
             ],
             "title": "Code"
           },
