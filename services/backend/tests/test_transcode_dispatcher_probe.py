@@ -995,6 +995,73 @@ async def test_startup_check_never_raises(caplog) -> None:
     assert "transcode startup check failed" in caplog.text
 
 
+_URL_DOWN = "backend URL https://192.168.0.71:8080 (192.168.0.71) not reachable from the backend host: EOF"
+
+
+def _remote_dispatcher(monkeypatch, url_answers: list[tuple[bool, str | None]]):
+    """A remote-spawning dispatcher whose backend URL probe gives `url_answers` in turn, then the last
+    one again; rechecks run without waiting."""
+    from arm_backend import transcode_dispatcher
+
+    monkeypatch.setattr(transcode_dispatcher, "STARTUP_URL_RECHECK_SECONDS", 0)
+    d = _disp(
+        FakeSession(),
+        ARM_TRANSCODE_IMAGE="arm-transcode:test",
+        ARM_TRANSCODE_DOCKER_HOST="ssh://sam@gpu-box",
+        ARM_TRANSCODE_BACKEND_URL="https://192.168.0.71:8080",
+    )
+    d._docker.ping.return_value = True
+    answers = list(url_answers)
+    d._backend_url_probe = TtlProbe(lambda: answers.pop(0) if len(answers) > 1 else answers[0])
+    return d
+
+
+async def test_startup_check_rechecks_a_backend_url_this_backend_is_not_serving_yet(monkeypatch, caplog) -> None:
+    """At startup the backend's own URL fails until uvicorn listens: warn, recheck, and say when it answers."""
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN), (False, _URL_DOWN), (True, None)])
+    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+        assert d._startup_recheck is not None
+        await d._startup_recheck
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert errors == []
+    messages = [r.getMessage() for r in caplog.records]
+    assert f"transcode startup check: {_URL_DOWN}; rechecking while this backend starts serving" in messages
+    assert "transcode startup check: backend URL https://192.168.0.71:8080 reachable now" in messages
+    assert d.probe() == (True, None)
+
+
+async def test_startup_check_reports_a_backend_url_that_stays_unreachable(monkeypatch, caplog) -> None:
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN)])
+    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+        assert d._startup_recheck is not None
+        await d._startup_recheck
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert errors == [f"transcode startup check failed; encode spawns held: {_URL_DOWN}"]
+    assert "reachable now" not in caplog.text
+
+
+async def test_startup_recheck_ends_quietly_when_the_dispatcher_stops(monkeypatch, caplog) -> None:
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN)])
+    d.stop()
+    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+        assert d._startup_recheck is not None
+        await d._startup_recheck
+    assert [r for r in caplog.records if r.levelname == "ERROR"] == []
+    assert "reachable now" not in caplog.text
+
+
+async def test_startup_check_still_errors_at_once_for_other_failures(monkeypatch, caplog) -> None:
+    d = _remote_dispatcher(monkeypatch, [(True, None)])
+    d._ca_probe = lambda: (False, "CA mismatch detail")
+    with caplog.at_level("WARNING", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+    assert d._startup_recheck is None
+    assert "encode spawns held: CA mismatch detail" in caplog.text
+
+
 async def test_diagnostics_reports_the_ca_mismatch_as_a_warning() -> None:
     from arm_backend.system_diagnostics import _probed_transcoder_status
 
