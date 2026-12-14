@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from typing import Any
 
 from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.reach import base_families
@@ -13,6 +14,17 @@ from arm_common.schemas.handbrake import SettingIssue
 STOCK_GPU_BASES: dict[str, dict[str, str]] = {
     "H.265 MKV 1080p30": {"nvenc_h265": "H.265 NVENC 1080p", "qsv_h265": "H.265 QSV 1080p"},
     "H.265 MKV 2160p60 4K": {"nvenc_h265": "H.265 NVENC 2160p 4K", "qsv_h265": "H.265 QSV 2160p 4K"},
+}
+
+# Video policy the built-in H.265 profiles carry, the picture the stock GPU presets give: source frame
+# rate, no deinterlace filter, automatic crop. Carried as common settings it holds on every family base,
+# so a run looks the same on any encoder; deinterlacing comes from the deinterlace behaviour instead.
+BUILTIN_VIDEO_POLICY: dict[str, Any] = {
+    "PictureCropMode": 0,
+    "VideoFramerate": "auto",
+    "VideoFramerateMode": "vfr",
+    "PictureDeinterlaceFilter": "off",
+    "PictureCombDetectPreset": "off",
 }
 
 

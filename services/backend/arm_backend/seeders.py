@@ -35,7 +35,7 @@ from arm_common import (
     TranscodeTool,
 )
 
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_backend.constants import ADMIN_USERNAME, CONFIG_SINGLETON_ID, GUEST_USERNAME
 from arm_backend.min_title_length import env_min_title_length_seconds
 from arm_backend.notification_dispatcher import DEFAULT_INBOX_EVENT_TYPES
@@ -255,16 +255,6 @@ RIP_PRESETS: list[dict[str, Any]] = [
 
 
 # --- Built-in transcode presets -----------------------------------------------
-
-# Video policy the built-in H.265 profiles carry: what the stock CPU presets do
-# on their own, so a run on a GPU family base behaves the same way.
-BUILTIN_VIDEO_POLICY: dict[str, Any] = {
-    "PictureCropMode": 0,
-    "VideoFramerate": "auto",
-    "VideoFramerateMode": "vfr",
-    "PictureDeinterlaceFilter": "off",
-    "PictureCombDetectPreset": "off",
-}
 
 
 def _gpu_family_fields(preset_ref: str) -> dict[str, Any]:

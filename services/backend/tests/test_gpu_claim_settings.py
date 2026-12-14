@@ -23,7 +23,7 @@ from arm_common import Gpu, GpuStatus, GpuVendor, TranscodePreset
 from arm_common.encoders import get_encoder
 from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_common.schemas import SettingIssue
 from tests._hb_schema import fixture_schema
 
@@ -192,6 +192,29 @@ def test_builtin_profiles_keep_vaapi_devices() -> None:
     preset = TranscodePreset(**row, is_builtin=True)
     gpus = [_gpu(GpuVendor.VAAPI, 0), _gpu(GpuVendor.QSV, 1)]
     assert exclude_ffmpeg_engine(gpus, preset) == gpus
+
+
+@pytest.mark.parametrize(
+    "encoders",
+    [{}, {"x265": {}}],
+)
+def test_a_profile_carrying_only_the_builtin_policy_keeps_vaapi_devices(encoders: dict[str, Any]) -> None:
+    preset = _preset(settings={"common": dict(BUILTIN_VIDEO_POLICY), "encoders": encoders})
+    gpus = [_gpu(GpuVendor.VAAPI, 0), _gpu(GpuVendor.QSV, 1)]
+    assert exclude_ffmpeg_engine(gpus, preset) == gpus
+
+
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"common": {**BUILTIN_VIDEO_POLICY, "PictureWidth": 1280}, "encoders": {}},
+        {"common": BUILTIN_VIDEO_POLICY, "encoders": {"x265": {"VideoPreset": "slow"}}},
+        {"common": {**BUILTIN_VIDEO_POLICY, "PictureDeinterlaceFilter": "decomb"}, "encoders": {}},
+    ],
+)
+def test_a_profile_changing_the_builtin_policy_drops_vaapi_devices(settings: dict[str, Any]) -> None:
+    gpus = [_gpu(GpuVendor.VAAPI, 0), _gpu(GpuVendor.QSV, 1)]
+    assert exclude_ffmpeg_engine(gpus, _preset(settings=settings)) == [gpus[1]]
 
 
 # --- exclude_invalid_families -------------------------------------------------------------------

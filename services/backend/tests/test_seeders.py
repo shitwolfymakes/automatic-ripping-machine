@@ -52,7 +52,8 @@ async def test_seed_admin_sets_admin_role() -> None:
 
 
 def test_builtin_h265_presets_seed_gpu_bases_and_the_video_policy() -> None:
-    from arm_backend.seeders import BUILTIN_VIDEO_POLICY, TRANSCODE_PRESETS
+    from arm_backend.seeders import TRANSCODE_PRESETS
+    from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
     from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 
     by_id = {p["id"]: p for p in TRANSCODE_PRESETS}

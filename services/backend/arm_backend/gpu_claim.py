@@ -21,7 +21,7 @@ from arm_common.encoders import (
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import base_for_family
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_for_family
 from arm_common.handbrake_schema.reach import reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_family
@@ -172,10 +172,17 @@ def _runs_ffmpeg_engine(gpu: Gpu) -> bool:
     return any(spec.engine == "ffmpeg_vaapi" for spec in gpu_encoders_for_vendor(gpu.vendor))
 
 
+def _carries_only_builtin_policy(preset: TranscodePreset) -> bool:
+    """Whether the preset's settings are exactly the built-in video policy, as a clone of a built-in holds."""
+    settings = HandbrakeSettings.model_validate(preset.handbrake_settings or {})
+    return settings.common == BUILTIN_VIDEO_POLICY and not any(settings.encoders.values())
+
+
 def exclude_ffmpeg_engine(gpus: list[Gpu], preset: TranscodePreset) -> list[Gpu]:
     """Drop devices whose encoder runs the ffmpeg VAAPI engine when a user preset has HandBrake settings,
-    which that engine cannot apply. A built-in's settings only restate what the engine already does."""
-    if preset.is_builtin or not has_handbrake_settings(preset):
+    which that engine cannot apply. The built-in video policy only restates what the engine already does,
+    so a built-in, or a preset carrying nothing but that policy, keeps them."""
+    if preset.is_builtin or not has_handbrake_settings(preset) or _carries_only_builtin_policy(preset):
         return gpus
     return [g for g in gpus if not _runs_ffmpeg_engine(g)]
 

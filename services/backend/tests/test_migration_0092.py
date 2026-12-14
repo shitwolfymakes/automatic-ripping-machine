@@ -9,7 +9,7 @@ import json
 
 from arm_common import Config, TranscodePreset
 from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
-from arm_backend.seeders import BUILTIN_VIDEO_POLICY
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0052_config_min_title_length"
