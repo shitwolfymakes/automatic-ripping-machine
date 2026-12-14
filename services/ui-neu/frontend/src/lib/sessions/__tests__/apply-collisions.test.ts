@@ -3,15 +3,18 @@ import { ApiError } from '$lib/api/client';
 import {
 	clearableTrackIds,
 	collisionLabel,
-	collisionOwnerSuffix,
 	collisionsFromApplyError,
 	duplicateCopy,
+	fileOnDiskSuffix,
 	hasCrossJobCollision,
 	hasDuplicateInRequest,
+	holdingJobs,
 	offersEpisodeScreen,
+	replaceJobIds,
 	splitDuplicates,
 	trackNames
 } from '$lib/sessions/apply-collisions';
+import { formatShortDateTime } from '$lib/utils/format';
 import type { CollisionCause, CollisionInfo } from '$lib/types/api.gen';
 
 const collision = { output_path: '/out/a.mkv', reason: 'on_disk' } as any;
@@ -73,13 +76,22 @@ describe('collision helpers', () => {
 		['on_disk', 'exists on disk'],
 		['duplicate_in_request', 'duplicate within this apply']
 	] as const)('labels %s', (reason, label) => {
-		expect(collisionLabel(reason)).toBe(label);
+		expect(collisionLabel(at({ reason }))).toBe(label);
 	});
 
-	it('suffixes only a path another job holds', () => {
-		expect(collisionOwnerSuffix(at({ existing_job_id: 'job_someone_12345678' }), 'job_me')).toBe(' in job 12345678');
-		expect(collisionOwnerSuffix(at({ existing_job_id: 'job_me' }), 'job_me')).toBe('');
-		expect(collisionOwnerSuffix(at({}), 'job_me')).toBe('');
+	it('names the job that made a path another job holds', () => {
+		expect(collisionLabel(at({ existing_job_id: 'job_x', existing_job: { id: 'job_x', title: 'Kolchak' } }))).toBe(
+			'made by Kolchak'
+		);
+		expect(collisionLabel(at({ existing_job_id: 'job_x', existing_job: { id: 'job_untitled_12345678' } }))).toBe(
+			'made by job 12345678'
+		);
+	});
+
+	it('says a held path whose file is there is on disk', () => {
+		expect(fileOnDiskSuffix(at({ on_filesystem: true }))).toBe(' (file on disk)');
+		expect(fileOnDiskSuffix(at({ on_filesystem: false }))).toBe('');
+		expect(fileOnDiskSuffix(at({ reason: 'on_disk', on_filesystem: true }))).toBe('');
 	});
 
 	it('finds a cross-job collision', () => {
@@ -241,5 +253,93 @@ describe('duplicate copy', () => {
 		expect(offersEpisodeScreen([dup({ field: 'custom_filename' })])).toBe(true);
 		expect(offersEpisodeScreen([dup({ field: 'template' }), dup(null)])).toBe(false);
 		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(false);
+	});
+});
+
+describe('holding jobs and Replace', () => {
+	const RIPPED = '2026-12-12T20:00:00Z';
+	const ripped = formatShortDateTime(RIPPED);
+	const job = (over: Record<string, unknown> = {}) => ({
+		id: 'job_earlier',
+		title: 'Kolchak S1D1',
+		created_at: RIPPED,
+		earlier_rip_of_this_disc: true,
+		finished: true,
+		replaceable: true,
+		...over
+	});
+	const held = (over: Record<string, unknown> = {}, path = 'TV/Kolchak/S01E01.mkv') =>
+		({
+			output_path: path,
+			existing_task_id: 'txt_1',
+			on_filesystem: true,
+			reason: 'existing_task',
+			existing_job_id: 'job_earlier',
+			existing_job: job(over),
+			track_ids: ['trk_1']
+		}) as CollisionInfo;
+
+	it('a finished earlier rip of this disc already made the files, and Replace names it once', () => {
+		const collisions = [held(), held({}, 'TV/Kolchak/S01E02.mkv')];
+		expect(holdingJobs(collisions, 'job_me')).toEqual([
+			{
+				jobId: 'job_earlier',
+				title: 'Kolchak S1D1',
+				href: '/jobs/job_earlier',
+				rest: ` (ripped ${ripped}) already made these files.`,
+				replaceable: true
+			}
+		]);
+		expect(replaceJobIds(collisions, 'job_me')).toEqual(['job_earlier']);
+	});
+
+	it('an earlier rip still transcoding holds the paths, and Replace is not offered', () => {
+		const collisions = [held({ finished: false, replaceable: false })];
+		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
+			` (ripped ${ripped}) holds these paths: it is still transcoding. Change this session's template, or remove that job, then apply the session again.`
+		);
+		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
+	});
+
+	it('a job of another disc holds the paths, and Replace is not offered', () => {
+		const collisions = [held({ earlier_rip_of_this_disc: false, replaceable: false })];
+		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
+			` (ripped ${ripped}) holds these paths: it is another disc. Change this session's template, or remove that job, then apply the session again.`
+		);
+		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
+	});
+
+	it('leaves out the rip date the job does not have', () => {
+		expect(holdingJobs([held({ created_at: null })], 'job_me')?.[0].rest).toBe(' already made these files.');
+	});
+
+	it('one holder that is not replaceable keeps Replace from the others', () => {
+		const other = { ...held({ id: 'job_other', earlier_rip_of_this_disc: false, replaceable: false }, 'b.mkv') };
+		other.existing_job_id = 'job_other';
+		expect(holdingJobs([held(), other], 'job_me')?.map((h) => h.jobId)).toEqual(['job_earlier', 'job_other']);
+		expect(replaceJobIds([held(), other], 'job_me')).toBeNull();
+	});
+
+	it('a collision stored without its holding job keeps the generic copy', () => {
+		const old = { ...held(), existing_job: undefined };
+		expect(holdingJobs([old], 'job_me')).toBeNull();
+		expect(replaceJobIds([old], 'job_me')).toBeNull();
+		expect(collisionLabel(old)).toBe('queued/done in DB');
+	});
+
+	it('no other job holding a path: no holders and no Replace', () => {
+		const own = { ...held(), existing_job_id: 'job_me', existing_job: null };
+		expect(holdingJobs([own], 'job_me')).toEqual([]);
+		expect(replaceJobIds([own], 'job_me')).toBeNull();
+	});
+
+	it('two tracks sharing a path keep Replace away', () => {
+		const dup = {
+			...held(),
+			reason: 'duplicate_in_request',
+			existing_job_id: null,
+			existing_job: null
+		} as CollisionInfo;
+		expect(replaceJobIds([held(), dup], 'job_me')).toBeNull();
 	});
 });

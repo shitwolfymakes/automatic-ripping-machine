@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup } from '$lib/testing/render';
 import ApplySessionCollisions from '../ApplySessionCollisions.svelte';
-import type { CollisionCause, CollisionInfo } from '$lib/types/api.gen';
+import type { CollisionCause, CollisionInfo, CollisionJob } from '$lib/types/api.gen';
+import { formatShortDateTime } from '$lib/utils/format';
 
 const JOB_ID = 'job-applying-0001';
 const OTHER_JOB_ID = 'job-someone-else-12345678';
@@ -44,10 +45,31 @@ function dup(cause: CollisionCause, over: Partial<CollisionInfo> = {}): Collisio
 function renderView(collisions: CollisionInfo[], over: Record<string, unknown> = {}) {
 	const onclose = vi.fn();
 	const onoverwrite = vi.fn();
+	const onreplace = vi.fn();
 	renderComponent(ApplySessionCollisions, {
-		props: { collisions, jobId: JOB_ID, submitting: false, onclose, onoverwrite, ...over }
+		props: { collisions, jobId: JOB_ID, submitting: false, onclose, onoverwrite, onreplace, ...over }
 	});
-	return { onclose, onoverwrite };
+	return { onclose, onoverwrite, onreplace };
+}
+
+const RIPPED = '2026-12-12T20:00:00Z';
+
+function heldBy(over: Partial<CollisionJob> = {}, path = '/out/a.mkv'): CollisionInfo {
+	return collision({
+		output_path: path,
+		existing_task_id: 'txt_1',
+		on_filesystem: true,
+		existing_job_id: 'job_earlier',
+		existing_job: {
+			id: 'job_earlier',
+			title: 'Kolchak S1D1',
+			created_at: RIPPED,
+			earlier_rip_of_this_disc: true,
+			finished: true,
+			replaceable: true,
+			...over
+		}
+	});
 }
 
 afterEach(() => {
@@ -70,19 +92,15 @@ describe('ApplySessionCollisions', () => {
 		expect(screen.getByText(text)).toBeTruthy();
 	});
 
-	it('adds no owner suffix when the owner is unknown', () => {
-		renderView([collision({ existing_job_id: null })]);
-		expect(screen.getByText('(queued/done in DB)')).toBeTruthy();
-	});
-
-	it('adds no owner suffix when the applying job owns the collision', () => {
+	it('labels a path the applying job holds without naming a job', () => {
 		renderView([collision({ existing_job_id: JOB_ID })]);
 		expect(screen.getByText('(queued/done in DB)')).toBeTruthy();
 	});
 
-	it("names the last 8 characters of another job's id", () => {
+	it('labels a path another job holds, recorded without that job, with no job id', () => {
 		renderView([collision({ existing_job_id: OTHER_JOB_ID })]);
-		expect(screen.getByText('(queued/done in DB in job 12345678)')).toBeTruthy();
+		expect(screen.getByText('(queued/done in DB)')).toBeTruthy();
+		expect(screen.queryByText(/in job/)).toBeNull();
 	});
 
 	it('shows the cross-job notice without Overwrite, even beside a duplicate', () => {
@@ -121,6 +139,54 @@ describe('ApplySessionCollisions', () => {
 		expect(onclose).toHaveBeenCalledTimes(1);
 		await fireEvent.click(screen.getByTestId('apply-session-overwrite'));
 		expect(onoverwrite).toHaveBeenCalledTimes(1);
+	});
+
+	describe('a path another job made', () => {
+		it('an earlier rip of this disc: names it, links it, and offers Replace instead of Overwrite', async () => {
+			const { onreplace } = renderView([heldBy(), heldBy({}, '/out/b.mkv')]);
+			expect(screen.getAllByText('(made by Kolchak S1D1)')).toHaveLength(2);
+			expect(screen.getAllByText('(file on disk)')).toHaveLength(2);
+			expect(screen.getByRole('link', { name: 'Kolchak S1D1' })).toHaveAttribute('href', '/jobs/job_earlier');
+			expect(screen.getByTestId('holding-job')).toHaveTextContent(
+				`Kolchak S1D1 (ripped ${formatShortDateTime(RIPPED)}) already made these files.`
+			);
+			expect(screen.queryByTestId('cross-job-collision-notice')).toBeNull();
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+			const replace = screen.getByTestId('apply-session-replace');
+			expect(replace).toHaveTextContent("Replace the earlier rip's output");
+			await fireEvent.click(replace);
+			expect(onreplace).toHaveBeenCalledWith(['job_earlier']);
+		});
+
+		it('an earlier rip still transcoding: says so, with no Replace', () => {
+			renderView([heldBy({ finished: false, replaceable: false })]);
+			expect(screen.getByTestId('holding-job')).toHaveTextContent(
+				"holds these paths: it is still transcoding. Change this session's template, or remove that job, then apply the session again."
+			);
+			expect(screen.queryByTestId('apply-session-replace')).toBeNull();
+			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
+		});
+
+		it('a job of another disc: says so, with no Replace', () => {
+			renderView([heldBy({ earlier_rip_of_this_disc: false, replaceable: false })]);
+			expect(screen.getByTestId('holding-job')).toHaveTextContent('holds these paths: it is another disc.');
+			expect(screen.queryByTestId('apply-session-replace')).toBeNull();
+		});
+
+		it('parked before the rip: no Replace yet, the note says the job page offers it', () => {
+			renderView([heldBy()], { parked: true });
+			expect(screen.queryByTestId('apply-session-replace')).toBeNull();
+			expect(screen.getByTestId('cross-job-collision-notice')).toHaveTextContent(
+				"When the rip finishes, the session is held and the job page offers to replace the earlier rip's output."
+			);
+		});
+
+		it('disables Replace and reads Applying... while submitting', () => {
+			renderView([heldBy()], { submitting: true });
+			const btn = screen.getByTestId('apply-session-replace') as HTMLButtonElement;
+			expect(btn.disabled).toBe(true);
+			expect(btn.textContent?.trim()).toBe('Applying...');
+		});
 	});
 
 	describe('tracks that share a path', () => {

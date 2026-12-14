@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
 import type { CollisionInfo, ParkedApplicationView } from '$lib/types/api.gen';
+import { formatShortDateTime } from '$lib/utils/format';
 
 function parked(...sessionIds: string[]): ParkedApplicationView[] {
 	return sessionIds.map((sessionId, n) => ({ id: `sap_${n}`, session_id: sessionId }));
@@ -82,7 +83,9 @@ describe('parkedNotes', () => {
 			body: 'It queues when transcoding is switched on in',
 			link: { href: '/settings#transcoding', label: 'Settings > Transcoding' },
 			collisions: [],
-			canOverwrite: false
+			canOverwrite: false,
+			holders: [],
+			replaceJobIds: null
 		});
 	});
 
@@ -122,6 +125,58 @@ describe('parkedNotes', () => {
 		);
 		expect(note.body).toBe("Another job holds this output. Remove that job's output, then apply the session again.");
 		expect(note.canOverwrite).toBe(false);
+		expect(note.holders).toEqual([]);
+		expect(note.replaceJobIds).toBeNull();
+	});
+
+	it('collisions held by an earlier rip of this disc: its own title, the holder and Replace', () => {
+		const c = collision({
+			reason: 'existing_task',
+			existing_job_id: 'job_earlier',
+			existing_job: {
+				id: 'job_earlier',
+				title: 'Kolchak S1D1',
+				created_at: '2026-12-12T20:00:00Z',
+				earlier_rip_of_this_disc: true,
+				finished: true,
+				replaceable: true
+			}
+		});
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: an earlier rip of this disc made these files');
+		expect(note.body).toBe('');
+		expect(note.holders).toEqual([
+			{
+				jobId: 'job_earlier',
+				title: 'Kolchak S1D1',
+				href: '/jobs/job_earlier',
+				rest: ` (ripped ${formatShortDateTime('2026-12-12T20:00:00Z')}) already made these files.`,
+				replaceable: true
+			}
+		]);
+		expect(note.replaceJobIds).toEqual(['job_earlier']);
+		expect(note.canOverwrite).toBe(false);
+	});
+
+	it('collisions held by a job that is not replaceable: the old title, the holder and no Replace', () => {
+		const c = collision({
+			reason: 'existing_task',
+			existing_job_id: 'job_other',
+			existing_job: { id: 'job_other', title: 'Night Gallery', earlier_rip_of_this_disc: false, finished: true }
+		});
+		const [note] = parkedNotes(
+			job([{ id: 'sap_1', session_id: 'ses_a', reason: 'collisions', collisions: [c] }]),
+			names
+		);
+		expect(note.title).toBe('TV Plex 1080p is held: its output already exists');
+		expect(note.body).toBe('');
+		expect(note.holders[0].rest).toBe(
+			" holds these paths: it is another disc. Change this session's template, or remove that job, then apply the session again."
+		);
+		expect(note.replaceJobIds).toBeNull();
 	});
 
 	it('collisions between its own tracks: no overwrite', () => {
