@@ -982,7 +982,49 @@ def test_timeout_constant() -> None:
 
 
 def test_probe_outcome_keeps_ten_bit_kinds():
-    assert runner_mod.probe_outcome({"verified": ["h265", "h265_10"], "errors": {}}) == (["h265", "h265_10"], None)
+    assert runner_mod.probe_outcome({"verified": ["h265", "h265_10"], "errors": {}}) == (
+        ["h265", "h265_10"],
+        None,
+        {},
+    )
+
+
+def test_probe_outcome_keeps_per_encoder_errors():
+    errors_in = {"nvenc_av1": "x" * 900, "nvenc_h265_10bit": "no 10-bit", "bogus": "y"}
+    _, _, errors = runner_mod.probe_outcome({"verified": ["h265"], "errors": errors_in})
+    assert errors is not None
+    assert set(errors) == {"nvenc_av1", "nvenc_h265_10bit"}
+    assert len(errors["nvenc_av1"]) == runner_mod.MAX_ERROR_CHARS
+
+
+async def test_runner_stores_the_error_map() -> None:
+    container = _Container(stdout=_payload(["h264", "h265"], {"nvenc_av1": "unsupported"}))
+    runner, db, *_ = _build([_gpu(GpuVendor.NVENC.value, vendor=GpuVendor.NVENC)], container)
+    await runner.probe_gpu(GpuVendor.NVENC.value)
+    assert db.rows["gpus"][0].probe_encoder_errors == {"nvenc_av1": "unsupported"}
+
+
+async def test_all_verified_stores_an_empty_map() -> None:
+    runner, db, *_ = _build([_gpu(probe_encoder_errors={"nvenc_av1": "old"})])
+    await runner.probe_gpu("gpu_1")
+    assert db.rows["gpus"][0].probe_encoder_errors == {}
+
+
+async def test_a_probe_that_never_ran_keeps_the_map() -> None:
+    container = _Container(wait_exc=RuntimeError("connection reset"))
+    runner, db, *_ = _build([_gpu(probe_encoder_errors={"nvenc_av1": "old"})], container)
+    await runner.probe_gpu("gpu_1")
+    row = db.rows["gpus"][0]
+    assert row.probe_encoder_errors == {"nvenc_av1": "old"}
+    assert row.probe_error is not None
+
+
+async def test_a_refused_device_clears_the_map() -> None:
+    runner, db, docker, *_ = _build([_gpu(probe_encoder_errors={"nvenc_av1": "old"})])
+    assert docker is not None
+    docker.containers.run_exc = RuntimeError("error gathering device information")
+    await runner.probe_gpu("gpu_1")
+    assert db.rows["gpus"][0].probe_encoder_errors == {}
 
 
 def test_ten_bit_only_kinds_need_a_boot_probe():

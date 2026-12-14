@@ -85,6 +85,14 @@ def test_list_surfaces_probe_state() -> None:
     assert by_id["gpu_2"]["probe_error"] == "vaapi init failed"
 
 
+def test_gpu_view_carries_probe_encoder_errors() -> None:
+    app, token, _db = _app([_gpu(probe_encoder_errors={"nvenc_h265_10bit": "no 10-bit"})])
+    with TestClient(app) as c:
+        r = c.get("/api/gpus", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["probe_encoder_errors"] == {"nvenc_h265_10bit": "no 10-bit"}
+
+
 def test_patch_toggles_enabled() -> None:
     app, token, db = _app([_gpu()])
     with TestClient(app) as c:
