@@ -836,25 +836,25 @@ describe('action note', () => {
 	const resumed = (n: number) =>
 		vi.mocked(acceptIdentitySuggestion).mockResolvedValueOnce({
 			job: createJob({ id: JOB }),
-			fan_out: Array.from({ length: n }, () => ({}))
+			fan_out: Array.from({ length: n }, () => ({ status: 'queued' }))
 		} as never);
 
-	it('says one session resumed after identify', async () => {
+	it('says one session queued after identify', async () => {
 		resumed(1);
 		loadJobPage(heldDetail());
 		await accept();
-		expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session resumed');
+		expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session queued');
 		expect(screen.getByTestId('action-note').textContent).not.toContain('sessions');
 	});
 
-	it('says several sessions resumed after identify', async () => {
+	it('says several sessions queued after identify', async () => {
 		resumed(3);
 		loadJobPage(heldDetail());
 		await accept();
-		expect(await screen.findByTestId('action-note')).toHaveTextContent('3 sessions resumed');
+		expect(await screen.findByTestId('action-note')).toHaveTextContent('3 sessions queued');
 	});
 
-	it('shows no note after identify when no session resumed', async () => {
+	it('shows no note after identify when no session was parked', async () => {
 		resumed(0);
 		loadJobPage(heldDetail());
 		await accept();
@@ -941,10 +941,10 @@ describe('action note', () => {
 			resumed(1);
 			loadJobPage(heldDetail());
 			await accept();
-			expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions resumed');
+			expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions queued');
 			await vi.advanceTimersByTimeAsync(4000);
 			await accept();
-			await waitFor(() => expect(screen.getByTestId('action-note')).toHaveTextContent('1 session resumed'));
+			await waitFor(() => expect(screen.getByTestId('action-note')).toHaveTextContent('1 session queued'));
 			// 6.5s after the first note, 2.5s after the second: still shown.
 			await vi.advanceTimersByTimeAsync(2500);
 			expect(screen.getByTestId('action-note')).toBeInTheDocument();

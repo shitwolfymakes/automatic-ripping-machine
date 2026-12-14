@@ -15,7 +15,8 @@ import {
 	fetchNamingVariables,
 	namingPreview,
 	resolveJob,
-	applySession
+	applySession,
+	withdrawParkedSession
 } from '../jobs';
 
 beforeEach(() => mockFetch.mockReset());
@@ -238,6 +239,17 @@ describe('resolveJob season', () => {
 		expect(bodies[0].season).toBe(2);
 		expect(bodies[1]).toHaveProperty('season', null);
 		expect(bodies[2]).not.toHaveProperty('season');
+	});
+});
+
+describe('withdrawParkedSession', () => {
+	it('POSTs /api/jobs/{id}/transcode/{application_id}/cancel with no body', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ id: 'sap_1', status: 'cancelled' }));
+		await withdrawParkedSession('job_1', 'sap_1');
+		expect(mockFetch).toHaveBeenCalledWith(
+			'/api/jobs/job_1/transcode/sap_1/cancel',
+			expect.objectContaining({ method: 'POST' })
+		);
 	});
 });
 
