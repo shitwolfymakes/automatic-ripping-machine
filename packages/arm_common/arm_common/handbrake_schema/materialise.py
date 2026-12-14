@@ -33,10 +33,10 @@ _FILE_FORMATS: dict[ContainerFormat, str] = {
     ContainerFormat.MP4: "av_mp4",
     ContainerFormat.WEBM: "av_webm",
 }
-# Keys whose meaning differs per encoder and which HandBrake does not clear on an encoder switch.
 # Block keys checked against the variant's value lists, with the variant attribute listing them.
 _LISTED_KEYS = {"VideoPreset": "presets", "VideoTune": "tunes", "VideoProfile": "profiles", "VideoLevel": "levels"}
 _LANGUAGE_KEYS = {"audio": "AudioLanguageList", "subtitle": "SubtitleLanguageList"}
+# Keys whose meaning differs per encoder and which HandBrake does not clear on an encoder switch.
 _BLOCK_SCALARS = (
     "VideoQualitySlider",
     "VideoMultiPass",

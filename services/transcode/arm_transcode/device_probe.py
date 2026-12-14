@@ -10,13 +10,18 @@ from collections.abc import Callable
 from pathlib import Path
 
 from arm_common import GpuVendor
-from arm_common.encoders import EncoderSpec, gpu_encoders_for_vendor, ten_bit_engine_encoder, ten_bit_kind
+from arm_common.encoders import (
+    PROBE_ENCODE_TIMEOUT_S,
+    EncoderSpec,
+    gpu_encoders_for_vendor,
+    ten_bit_engine_encoder,
+    ten_bit_kind,
+)
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 
 CLIP_ARGS = ["-f", "lavfi", "-i", "testsrc2=duration=2:size=320x240:rate=24"]
 CLIP_TIMEOUT_S = 30.0
-ENCODE_TIMEOUT_S = 30.0
 
 
 class ProbeSetupError(Exception):
@@ -85,7 +90,7 @@ def probe_device(
                 if kind != str(spec.codec) and str(spec.codec) not in verified:
                     break
                 target = tmpdir / f"{key}.mkv"
-                rc, out = runner(probe_command(spec, clip, target, device, encoder=encoder), ENCODE_TIMEOUT_S)
+                rc, out = runner(probe_command(spec, clip, target, device, encoder=encoder), PROBE_ENCODE_TIMEOUT_S)
                 if rc == 0 and target.exists() and target.stat().st_size > 0:
                     verified.append(kind)
                 else:

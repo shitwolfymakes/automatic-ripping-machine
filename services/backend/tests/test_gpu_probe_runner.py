@@ -22,6 +22,7 @@ from sqlalchemy.orm.exc import StaleDataError
 
 from arm_backend import gpu_probe_runner as runner_mod
 from arm_backend.config import Settings
+from arm_common.encoders import PROBE_ENCODE_TIMEOUT_S, max_probe_runs
 from arm_backend.gpu_probe_runner import PROBE_TIMEOUT_S, GpuProbeRunner
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_common import Gpu
@@ -386,11 +387,11 @@ async def test_wait_timeout_removes_container_and_records_timeout() -> None:
     assert f"timed out after {PROBE_TIMEOUT_S} s" in row.probe_error
 
 
-@pytest.mark.parametrize("exc", [TimeoutError("slow"), ConnectionError("Read timed out. (read timeout=120)")])
+@pytest.mark.parametrize("exc", [TimeoutError("slow"), ConnectionError("Read timed out. (read timeout=210)")])
 async def test_other_timeout_shapes_are_recognised(exc: Exception) -> None:
     runner, db, *_ = _build([_gpu()], _Container(wait_exc=exc))
     await runner.probe_gpu("gpu_1")
-    assert "timed out after 120 s" in (db.rows["gpus"][0].probe_error or "")
+    assert f"timed out after {PROBE_TIMEOUT_S} s" in (db.rows["gpus"][0].probe_error or "")
 
 
 async def test_wait_failure_that_is_not_a_timeout_is_recorded() -> None:
@@ -978,7 +979,9 @@ async def test_orphan_cleanup_without_docker_is_a_no_op() -> None:
 
 
 def test_timeout_constant() -> None:
-    assert runner_mod.PROBE_TIMEOUT_S == 120
+    assert max_probe_runs() == 5
+    assert runner_mod.PROBE_TIMEOUT_S == runner_mod.PROBE_STARTUP_MARGIN_S + 5 * PROBE_ENCODE_TIMEOUT_S
+    assert runner_mod.PROBE_TIMEOUT_S >= 5 * PROBE_ENCODE_TIMEOUT_S
 
 
 def test_probe_outcome_keeps_ten_bit_kinds():

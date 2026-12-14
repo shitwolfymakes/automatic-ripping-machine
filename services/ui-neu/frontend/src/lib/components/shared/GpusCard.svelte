@@ -204,7 +204,10 @@
 						<p class="mono field-error" data-testid="gpu-probe-error-{g.id}">{g.probe_error}</p>
 					{/if}
 					{#each probeFailures(g.probe_encoder_errors ?? {}) as failure (failure.id)}
-						<p class="mono field-error" data-testid="gpu-probe-failure-{g.id}-{failure.id}">
+						<p
+							class="mono {failure.id.endsWith('_10bit') ? 'gpus-card-note' : 'field-error'}"
+							data-testid="gpu-probe-failure-{g.id}-{failure.id}"
+						>
 							{failure.label}: {failure.reason}
 						</p>
 					{/each}

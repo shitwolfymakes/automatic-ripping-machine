@@ -57,16 +57,24 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.transcode_images import image_for
 from arm_backend.ws import WSHub
 from arm_common import Gpu
-from arm_common.encoders import ENCODERS, PROBE_KINDS, ten_bit_engine_encoder
+from arm_common.encoders import (
+    ENCODERS,
+    PROBE_ENCODE_TIMEOUT_S,
+    PROBE_KINDS,
+    max_probe_runs,
+    ten_bit_engine_encoder,
+)
 from arm_common.enums import GpuStatus, VideoCodec
 
 logger = logging.getLogger("arm_backend.gpu_probe_runner")
 
-# Overall budget for one probe container: startup, test-clip generation, and
-# one short test encode per catalog encoder of the vendor. Choosing the image
-# can pull a missing per-vendor variant first; that pull happens before the
-# container starts and is not counted against this timeout.
-PROBE_TIMEOUT_S = 120
+# Overall budget for one probe container: a startup margin (which also covers
+# test-clip generation) plus the per-encode timeout for every test encode the
+# busiest vendor runs. A probe that times out counts as never having run.
+# Choosing the image can pull a missing per-vendor variant first; that pull
+# happens before the container starts and is not counted against this timeout.
+PROBE_STARTUP_MARGIN_S = 60
+PROBE_TIMEOUT_S = PROBE_STARTUP_MARGIN_S + int(max_probe_runs() * PROBE_ENCODE_TIMEOUT_S)
 PROBE_COMMAND = ["python", "-m", "arm_transcode.main", "--probe-device"]
 # Distinct from the dispatcher's task label so the transcode orphan sweeps
 # never mistake a probe container for a task's transcoder.

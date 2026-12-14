@@ -145,6 +145,22 @@ def ten_bit_kind(codec: str) -> str:
 PROBE_KINDS: frozenset[str] = frozenset({*_CODECS, *(ten_bit_kind(c) for c in _TEN_BIT_CODECS)})
 
 
+# Time allowed for one test encode in a device probe.
+PROBE_ENCODE_TIMEOUT_S = 30.0
+
+
+def max_probe_runs() -> int:
+    """The most test encodes a device probe runs for any one vendor: each
+    catalog encoder, plus its 10-bit variant where the catalog has one."""
+    return max(
+        (
+            sum(2 if ten_bit_engine_encoder(spec) else 1 for spec in gpu_encoders_for_vendor(vendor))
+            for vendor in GpuVendor
+        ),
+        default=0,
+    )
+
+
 def ten_bit_engine_encoder(spec: EncoderSpec) -> str | None:
     """The HandBrake 10-bit encoder name for a GPU spec, or None where the
     catalog has no 10-bit variant (h264, VAAPI, cpu, any, preset)."""
