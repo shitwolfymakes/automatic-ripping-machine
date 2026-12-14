@@ -20,7 +20,8 @@ with HandBrake settings instead imports a materialised one-preset file
 (`--preset-import-file <file> --preset arm`) and its `encoder_args` come
 from `materialise`. The resolved behaviours (deinterlacing, hardware
 decoding) follow as flags, and `extra_args` from the user-defined preset
-still appends last (escape hatch).
+still appends last (escape hatch); extra args that set a deinterlace option
+replace ARM's deinterlace flags.
 """
 
 from __future__ import annotations
@@ -75,27 +76,64 @@ def _hw_decoder(family: str | None) -> str | None:
     return next((decoder for prefix, decoder in _HW_DECODERS.items() if family.startswith(prefix)), None)
 
 
-def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None) -> list[str]:
-    """The HandBrakeCLI flags for the resolved behaviours on `family`: deinterlacing, then hardware decoding."""
+# HandBrakeCLI 1.11.1's deinterlace options. Extra args naming any of them own deinterlacing:
+# ARM's own flags would either clash (`--decomb` with `--no-decomb` is refused outright) or race them.
+_DEINTERLACE_OPTIONS = frozenset(
+    {
+        "--decomb",
+        "--no-decomb",
+        "--deinterlace",
+        "--no-deinterlace",
+        "--bwdif",
+        "--no-bwdif",
+        "--comb-detect",
+        "--no-comb-detect",
+    }
+)
+# Short forms of --deinterlace and --decomb; a value attaches directly (`-5bob`).
+_DEINTERLACE_SHORT_OPTIONS = ("-d", "-5")
+
+
+def _extra_args_set_deinterlace(extra_args: str | None) -> bool:
+    """Whether `extra_args` carry any HandBrakeCLI deinterlace option."""
+    for token in (extra_args or "").split():
+        if token.split("=", 1)[0] in _DEINTERLACE_OPTIONS:
+            return True
+        if not token.startswith("--") and token[:2] in _DEINTERLACE_SHORT_OPTIONS:
+            return True
+    return False
+
+
+def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None, extra_args: str | None) -> list[str]:
+    """The HandBrakeCLI flags for the resolved behaviours on `family`: deinterlacing, then hardware decoding.
+
+    Deinterlacing is left to `extra_args` when they set it themselves.
+    """
     if behaviours is None:
         return []
     args: list[str] = []
-    if behaviours.deinterlace is True:
-        args += ["--comb-detect", "--decomb"]
-    elif behaviours.deinterlace is False:
-        # --no-decomb sets PictureDeinterlaceFilter off, which turns off yadif and bwdif too.
-        args += ["--no-comb-detect", "--no-decomb"]
+    if not _extra_args_set_deinterlace(extra_args):
+        if behaviours.deinterlace is True:
+            args += ["--comb-detect", "--decomb"]
+        elif behaviours.deinterlace is False:
+            # --no-decomb sets PictureDeinterlaceFilter off, which turns off yadif and bwdif too.
+            args += ["--no-comb-detect", "--no-decomb"]
     decoder = _hw_decoder(family) if behaviours.hw_decode else None
     if decoder is not None:
         args += ["--enable-hw-decoding", decoder]
     return args
 
 
-def _describe_behaviours(behaviours: ResolvedBehaviours | None) -> str:
-    """`deinterlace=<on|off|profile> hw_decode=<on|off>` for the per-job log."""
+def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str | None) -> str:
+    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off>` for the per-job log."""
     deinterlace = None if behaviours is None else behaviours.deinterlace
     hw_decode = behaviours is not None and behaviours.hw_decode
-    deinterlace_text = "profile" if deinterlace is None else ("on" if deinterlace else "off")
+    if deinterlace is None:
+        deinterlace_text = "profile"
+    elif _extra_args_set_deinterlace(extra_args):
+        deinterlace_text = "extra_args"
+    else:
+        deinterlace_text = "on" if deinterlace else "off"
     return f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'}"
 
 
@@ -159,11 +197,11 @@ async def transcode_handbrake(
         preset_ref=preset_ref,
         extra_args=extra_args,
         encoder_args=encoder_args,
-        behaviour_args=behaviour_args(behaviours, family),
+        behaviour_args=behaviour_args(behaviours, family, extra_args),
         preset_file=preset_file,
     )
 
-    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours))
+    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args))
     logger.info("HandBrakeCLI command: %s", " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
         *cmd,

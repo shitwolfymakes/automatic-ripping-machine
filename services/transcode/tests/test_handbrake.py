@@ -504,7 +504,7 @@ def test_build_handbrake_command_without_preset_file_or_ref_raises() -> None:
     [(True, ["--comb-detect", "--decomb"]), (False, ["--no-comb-detect", "--no-decomb"]), (None, [])],
 )
 def test_behaviour_args_deinterlace(deinterlace: bool | None, args: list[str]) -> None:
-    assert behaviour_args(ResolvedBehaviours(deinterlace=deinterlace, hw_decode=False), "x265") == args
+    assert behaviour_args(ResolvedBehaviours(deinterlace=deinterlace, hw_decode=False), "x265", None) == args
 
 
 @pytest.mark.parametrize(
@@ -516,26 +516,101 @@ def test_behaviour_args_deinterlace(deinterlace: bool | None, args: list[str]) -
     ],
 )
 def test_hw_decode_flag_on_gpu_families(family: str, args: list[str]) -> None:
-    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=True), family) == args
+    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=True), family, None) == args
 
 
 @pytest.mark.parametrize("family", ["x265", "svt_av1", "vce_h265", None])
 def test_hw_decode_flag_only_on_gpu_families(family: str | None) -> None:
-    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=True), family) == []
+    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=True), family, None) == []
 
 
 def test_hw_decode_off_adds_no_flag_on_a_gpu_family() -> None:
-    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=False), "nvenc_h265") == []
+    assert behaviour_args(ResolvedBehaviours(deinterlace=None, hw_decode=False), "nvenc_h265", None) == []
 
 
 def test_behaviour_args_without_behaviours_add_nothing() -> None:
-    assert behaviour_args(None, "nvenc_h265") == []
+    assert behaviour_args(None, "nvenc_h265", None) == []
 
 
 def test_behaviour_args_deinterlace_before_hw_decode() -> None:
-    assert behaviour_args(ResolvedBehaviours(deinterlace=False, hw_decode=True), "qsv_h265") == [
+    assert behaviour_args(ResolvedBehaviours(deinterlace=False, hw_decode=True), "qsv_h265", None) == [
         "--no-comb-detect",
         "--no-decomb",
         "--enable-hw-decoding",
         "qsv",
     ]
+
+
+# Every deinterlace option HandBrakeCLI 1.11.1 accepts, long and short, bare and with a value.
+_EXTRA_DEINTERLACE_ARGS = [
+    "--decomb",
+    "--decomb=bob",
+    "--no-decomb",
+    "-5",
+    "-5bob",
+    "--deinterlace",
+    "--deinterlace=slower",
+    "--no-deinterlace",
+    "-d",
+    "-dbob",
+    "--bwdif",
+    "--bwdif=bob",
+    "--no-bwdif",
+    "--comb-detect",
+    "--comb-detect=permissive",
+    "--no-comb-detect",
+]
+
+
+@pytest.mark.parametrize("extra", _EXTRA_DEINTERLACE_ARGS)
+@pytest.mark.parametrize("deinterlace", [True, False])
+def test_extra_args_deinterlace_option_replaces_arm_deinterlace_flags(extra: str, deinterlace: bool) -> None:
+    behaviours = ResolvedBehaviours(deinterlace=deinterlace, hw_decode=True)
+    assert behaviour_args(behaviours, "nvenc_h265", f"--crop 0:0:0:0 {extra}") == ["--enable-hw-decoding", "nvdec"]
+
+
+@pytest.mark.parametrize("extra", ["--detelecine", "--no-detelecine", "-D 1.5", "--crop 0:0:0:0", "--denoise=light"])
+def test_extra_args_without_a_deinterlace_option_keep_arm_deinterlace_flags(extra: str) -> None:
+    behaviours = ResolvedBehaviours(deinterlace=True, hw_decode=False)
+    assert behaviour_args(behaviours, "x265", extra) == ["--comb-detect", "--decomb"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("deinterlace", "line"),
+    [
+        (True, "deinterlace=extra_args hw_decode=off"),
+        (False, "deinterlace=extra_args hw_decode=off"),
+        (None, "deinterlace=profile hw_decode=off"),
+    ],
+)
+async def test_transcode_handbrake_extra_args_deinterlace_wins_and_is_logged(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    deinterlace: bool | None,
+    line: str,
+) -> None:
+    async def fake_exec(*args: str, **kwargs: object) -> _FakeProc:
+        return _FakeProc([], rc=3)
+
+    async def cb(*_args: object) -> None:  # pragma: no cover - no progress is emitted
+        raise AssertionError("no progress expected")
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+
+    with caplog.at_level(logging.INFO, logger="arm_transcode.handbrake"), pytest.raises(RuntimeError):
+        await transcode_handbrake(
+            input_path=tmp_path / "in.mkv",
+            output_path=tmp_path / "out.mkv",
+            preset_ref="H.265 MKV 1080p30",
+            extra_args="--decomb=bob",
+            encoder_args=[],
+            behaviours=ResolvedBehaviours(deinterlace=deinterlace, hw_decode=False),
+            family="x265",
+            progress_callback=cb,
+        )
+
+    messages = [r.getMessage() for r in caplog.records]
+    argv = f"HandBrakeCLI -i {tmp_path / 'in.mkv'} -o {tmp_path / 'out.mkv'} --preset H.265 MKV 1080p30 --decomb=bob"
+    assert messages[:2] == [f"transcode behaviours: {line}", f"HandBrakeCLI command: {argv}"]
