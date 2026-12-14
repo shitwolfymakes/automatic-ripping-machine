@@ -192,6 +192,11 @@ def exclude_invalid_families(gpus: list[Gpu], codec: str, invalid: Mapping[str, 
     return [g for g in gpus if _family_for(g, codec) not in invalid]
 
 
+def exclude_without_ten_bit(gpus: list[Gpu], *, rule: Callable[[Gpu], bool]) -> list[Gpu]:
+    """Drop the devices `rule` flags as lacking the 10-bit encode the profile requires on them."""
+    return [g for g in gpus if not rule(g)]
+
+
 def _family_for(gpu: Gpu, codec: str) -> str | None:
     spec = gpu_encoder_for(gpu.vendor, codec)
     return spec.engine_encoder if spec is not None else None

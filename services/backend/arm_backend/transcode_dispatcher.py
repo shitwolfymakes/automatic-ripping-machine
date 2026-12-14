@@ -38,13 +38,14 @@ from arm_backend.gpu_claim import (
     assignment_with_no_candidate,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
+    exclude_without_ten_bit,
     invalid_families_or_failure,
     issue_messages,
     pick_free_gpu,
     release_gpu_for_task,
 )
 from arm_backend.log_safely import log_safely
-from arm_backend.ten_bit import schema_wait_refusal
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_rule, ten_bit_wait
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -780,6 +781,12 @@ class TranscodeDispatcher:
         - a HandBrake preset with settings, whatever its encoder, queues
           (`SCHEMA_WAIT_DETAIL`) until a schema is loaded to check them
           against.
+        - under Require 10-bit (the profile's, else the global setting), a
+          device that has not verified 10-bit for the codec is not eligible
+          when the profile would encode its family at 10 bits. When that
+          leaves no eligible device the task queues (a device awaiting its
+          probe, else `TEN_BIT_REQUIRED_DETAIL`), never falling back to the
+          CPU; `any_<codec>` takes the CPU only when no device has the codec.
         - with a schema loaded, the families a HandBrake preset cannot run
           on (no base preset of that family's encoder, or settings invalid
           against that family's base) are skipped under `any_<codec>`
@@ -824,7 +831,8 @@ class TranscodeDispatcher:
         invalid: dict[str, list[SettingIssue]],
     ) -> GpuAssignment:
         """Claim the best free device that can run `spec` for this preset,
-        or decide what to do when none can (`assignment_with_no_candidate`)."""
+        or decide what to do when none can (`ten_bit_wait`,
+        `assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
@@ -839,6 +847,14 @@ class TranscodeDispatcher:
         eligible = [
             g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
         ]
+        # Require 10-bit narrows the eligible devices only: `all_gpus` keeps
+        # the never-probed ones the awaiting-probe wait looks at.
+        ten_bit_eligible = exclude_without_ten_bit(
+            eligible, rule=await ten_bit_rule(db, self._current_schema(), preset, codec)
+        )
+        if eligible and not ten_bit_eligible:
+            return ten_bit_wait(spec, all_gpus, self.awaiting_probe)
+        eligible = ten_bit_eligible
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
             return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)

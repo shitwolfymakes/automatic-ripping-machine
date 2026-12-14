@@ -43,6 +43,7 @@ from arm_common import (
     TranscodeTaskStatus,
     TranscodeTool,
 )
+from arm_common.enums import TenBitBehaviour
 
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
@@ -1243,5 +1244,85 @@ async def test_gate_without_settings_ignores_a_missing_schema() -> None:
 async def test_gate_lets_a_settings_profile_through_once_the_schema_is_loaded() -> None:
     db = FakeSession()
     preset = _gate_preset(settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}})
+
+    assert await encode_gate_refusal(db, preset) is None
+
+
+# --- encode gate: Require 10-bit -----------------------------------------------------
+
+_TEN_BIT_SETTINGS = {"common": {}, "encoders": {"nvenc_h265": {"bit_depth": 10}}}
+
+
+def _require_db(*gpus: Gpu, ten_bit: TenBitBehaviour = TenBitBehaviour.REQUIRE_10BIT) -> FakeSession:
+    db = FakeSession()
+    db.rows["gpus"] = list(gpus)
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=ten_bit)]
+    return db
+
+
+def _nvenc(*kinds: str, **kw: object) -> Gpu:
+    return _gpu("gpu_nv", GpuVendor.NVENC, device_path="nvidia://0", encoder_kinds=list(kinds), **kw)
+
+
+@pytest.mark.asyncio
+async def test_gate_parks_pinned_require_without_ten_bit() -> None:
+    db = _require_db(_nvenc("h265"))
+    refusal = await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS))
+
+    assert refusal == (
+        "encoder_unavailable",
+        "Require 10-bit: no enabled device has verified 10-bit h265 for nvenc_h265; re-probe or enable one in "
+        "Settings > GPUs, or allow 8-bit",
+    )
+
+
+@pytest.mark.asyncio
+async def test_gate_parks_any_on_eight_bit_only_gpus_under_require() -> None:
+    db = _require_db(_nvenc("h265"))
+    refusal = await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS))
+
+    assert refusal is not None
+    assert refusal[0] == "encoder_unavailable"
+    assert refusal[1].startswith("Require 10-bit: no enabled device has verified 10-bit h265 for any_h265")
+
+
+@pytest.mark.asyncio
+async def test_gate_lets_any_through_with_no_gpu_for_the_codec() -> None:
+    db = _require_db(_nvenc("h264"))
+
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_lets_require_through_with_a_ten_bit_device() -> None:
+    db = _require_db(_nvenc("h265"), _gpu("gpu_qsv", GpuVendor.QSV, encoder_kinds=["h265", "h265_10"]))
+
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_lets_allow_through_on_eight_bit_only_gpus() -> None:
+    db = _require_db(_nvenc("h265"), ten_bit=TenBitBehaviour.ALLOW_8BIT)
+
+    assert await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS)) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_lets_require_through_while_a_device_awaits_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    from arm_backend import transcode_dispatcher
+
+    unprobed = _gpu("gpu_qsv", GpuVendor.QSV, encoder_kinds=[], probed_at=None)
+    db = _require_db(_nvenc("h265"), unprobed)
+    monkeypatch.setattr(transcode_dispatcher, "gpu_awaiting_probe", lambda gpu: gpu is unprobed)
+
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_gate_without_a_schema_skips_the_rule_for_a_plain_profile() -> None:
+    db = _require_db(_gpu("gpu_qsv", GpuVendor.QSV, encoder_kinds=["av1"]))
+    preset = _gate_preset("any_av1")
+    preset.preset_ref = "AV1 QSV 2160p 4K"
 
     assert await encode_gate_refusal(db, preset) is None

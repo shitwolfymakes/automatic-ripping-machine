@@ -47,7 +47,7 @@ from arm_backend.transcode_apply import (
     reopen_session_application,
     transcode_enabled_now,
 )
-from arm_backend.ten_bit import schema_wait_refusal
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_refusal
 from arm_backend.ws import WSHub
 from arm_common import (
     Job,
@@ -228,9 +228,13 @@ async def encode_gate_refusal(
     assert transcode_preset is not None
     if not await encoder_available(db, transcode_preset.encoder):
         return "encoder_unavailable", _encoder_unavailable_detail(transcode_preset)
-    schema_wait = schema_wait_refusal(transcode_preset, transcode_dispatcher.active_handbrake_schema())
+    schema = transcode_dispatcher.active_handbrake_schema()
+    schema_wait = schema_wait_refusal(transcode_preset, schema)
     if schema_wait is not None:
         return "encoder_unavailable", schema_wait
+    ten_bit = await ten_bit_refusal(db, transcode_preset, schema, transcode_dispatcher.gpu_awaiting_probe)
+    if ten_bit is not None:
+        return "encoder_unavailable", ten_bit
     return None
 
 

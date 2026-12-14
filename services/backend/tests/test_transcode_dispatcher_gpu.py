@@ -37,6 +37,7 @@ from arm_backend.transcode_dispatcher import (
 )
 from arm_backend.ws import WSHub
 from arm_common import (
+    Config,
     DiscType,
     Job,
     JobStatus,
@@ -52,7 +53,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
-from arm_common.enums import ContainerFormat, MediaType, TranscodeTool
+from arm_common.enums import ContainerFormat, MediaType, TenBitBehaviour, TranscodeTool
 from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 from tests._fakes import FakeSession
 from tests._logs import LineCapture
@@ -1467,3 +1468,175 @@ async def test_the_spawn_line_is_debug(caplog: pytest.LogCaptureFixture) -> None
         assert await disp.spawn_pending(db) == 1
     (record,) = [r for r in caplog.records if r.getMessage().startswith("transcode spawned")]
     assert record.levelname == "DEBUG"
+
+
+# --- Require 10-bit ------------------------------------------------------------------
+
+
+def _ten_bit_db(
+    *,
+    ten_bit: TenBitBehaviour = TenBitBehaviour.REQUIRE_10BIT,
+    encoder: str = "any_h265",
+    depth: int = 10,
+    gpus: list[tuple[GpuVendor, GpuStatus, list[str], str | None]] | None = None,
+) -> FakeSession:
+    """A user profile whose NVENC and QSV blocks encode at `depth` bits, under the global `ten_bit`."""
+    blocks = {"nvenc_h265": {"bit_depth": depth}, "qsv_h265": {"bit_depth": depth}}
+    db = _settings_db(
+        {"common": {}, "encoders": blocks},
+        encoder=encoder,
+        gpus=[(GpuVendor.NVENC, GpuStatus.AVAILABLE, ["h265"], None)] if gpus is None else gpus,
+    )
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=ten_bit)]
+    return db
+
+
+async def test_allow_claims_an_eight_bit_gpu_for_a_ten_bit_profile() -> None:
+    db = _ten_bit_db(ten_bit=TenBitBehaviour.ALLOW_8BIT, encoder="nvenc_h265")
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn"
+    assert assignment.gpu is db.rows["gpus"][0]
+
+
+async def test_require_with_only_eight_bit_gpus_queues_any_instead_of_cpu() -> None:
+    db = _ten_bit_db()
+    assignment = await _settings_claim(db)
+    assert assignment.action == "queue"
+    assert assignment.gpu is None
+    assert assignment.encoder is not None and assignment.encoder.id == "any_h265"
+    assert assignment.reason == (
+        "Require 10-bit: no enabled device has verified 10-bit h265 for any_h265; re-probe or enable one in "
+        "Settings > GPUs, or allow 8-bit"
+    )
+    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+
+
+async def test_pinned_require_with_no_ten_bit_device_queues_with_the_ten_bit_reason() -> None:
+    db = _ten_bit_db(encoder="nvenc_h265")
+    assignment = await _settings_claim(db)
+    assert assignment.action == "queue"
+    assert str(assignment.reason).startswith(
+        "Require 10-bit: no enabled device has verified 10-bit h265 for nvenc_h265"
+    )
+    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+
+
+@pytest.mark.parametrize("kinds", [None, ["h264"]])
+async def test_require_without_any_gpu_for_the_codec_falls_back_to_cpu(kinds: list[str] | None) -> None:
+    gpus = [] if kinds is None else [(GpuVendor.NVENC, GpuStatus.AVAILABLE, kinds, None)]
+    db = _ten_bit_db(gpus=gpus)
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn"
+    assert assignment.gpu is None
+    assert assignment.encoder is not None and assignment.encoder.id == "cpu_h265"
+
+
+async def test_require_claims_the_ten_bit_device_over_an_eight_bit_one() -> None:
+    db = _ten_bit_db(
+        gpus=[
+            (GpuVendor.NVENC, GpuStatus.AVAILABLE, ["h265"], None),
+            (GpuVendor.QSV, GpuStatus.AVAILABLE, ["h265", "h265_10"], None),
+        ]
+    )
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn"
+    assert assignment.gpu is db.rows["gpus"][1]
+    assert assignment.encoder is not None and assignment.encoder.id == "qsv_h265"
+
+
+async def test_require_waits_for_the_busy_ten_bit_device() -> None:
+    db = _ten_bit_db(
+        gpus=[
+            (GpuVendor.QSV, GpuStatus.AVAILABLE, ["h265"], None),
+            (GpuVendor.NVENC, GpuStatus.BUSY, ["h265", "h265_10"], "other-task"),
+        ]
+    )
+    assignment = await _settings_claim(db)
+    assert assignment.action == "queue"
+    assert assignment.reason is None
+    assert db.rows["gpus"][0].status == GpuStatus.AVAILABLE
+
+
+async def test_require_on_an_eight_bit_profile_changes_nothing() -> None:
+    db = _ten_bit_db(depth=8)
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn"
+    assert assignment.gpu is db.rows["gpus"][0]
+
+
+@pytest.mark.parametrize("encoder", ["any_h265", "nvenc_h265"])
+async def test_unprobed_after_0093_queues_instead_of_cpu_fallback(encoder: str) -> None:
+    db = _ten_bit_db(encoder=encoder)
+    db.rows["gpus"][0].probed_at = None
+    db.rows["gpus"][0].encoder_kinds = []
+    disp = _settings_dispatcher(db)
+    disp.pending_probe_gpu_ids.add("gpu_0")
+    assignment = await _claim(db, disp)
+    assert assignment.action == "queue"
+    assert assignment.reason == "waiting for GPU probe"
+
+
+async def test_require_waits_for_the_probe_of_a_device_that_may_have_ten_bit() -> None:
+    db = _ten_bit_db(
+        gpus=[
+            (GpuVendor.NVENC, GpuStatus.AVAILABLE, ["h265"], None),
+            (GpuVendor.QSV, GpuStatus.AVAILABLE, [], None),
+        ]
+    )
+    db.rows["gpus"][1].probed_at = None
+    disp = _settings_dispatcher(db)
+    disp.pending_probe_gpu_ids.add("gpu_1")
+    assignment = await _claim(db, disp)
+    assert assignment.action == "queue"
+    assert assignment.reason == "waiting for GPU probe"
+
+
+@pytest.mark.parametrize(
+    ("global_ten_bit", "profile_ten_bit", "action"),
+    [
+        (TenBitBehaviour.ALLOW_8BIT, TenBitBehaviour.REQUIRE_10BIT, "queue"),
+        (TenBitBehaviour.REQUIRE_10BIT, TenBitBehaviour.ALLOW_8BIT, "spawn"),
+    ],
+)
+async def test_profile_override_beats_global_in_the_claim(
+    global_ten_bit: TenBitBehaviour, profile_ten_bit: TenBitBehaviour, action: str
+) -> None:
+    db = _ten_bit_db(ten_bit=global_ten_bit)
+    db.rows["transcode_presets"][0].behaviours = {"ten_bit": profile_ten_bit.value}
+    assignment = await _settings_claim(db)
+    assert assignment.action == action
+
+
+async def test_require_without_a_config_row_uses_the_allow_default() -> None:
+    db = _ten_bit_db()
+    db.rows["config"] = []
+    assignment = await _settings_claim(db)
+    assert assignment.action == "spawn"
+
+
+@pytest.mark.parametrize(("store", "action"), [("fixture", "queue"), (None, "spawn")])
+async def test_a_plain_profile_on_a_ten_bit_base_needs_the_schema_for_the_rule(store: Any, action: str) -> None:
+    """A profile without settings is not held for the schema, so the rule applies only once one is loaded."""
+    db = _settings_db(
+        None,
+        encoder="any_av1",
+        gpus=[(GpuVendor.QSV, GpuStatus.AVAILABLE, ["av1"], None)],
+        preset_ref="AV1 QSV 2160p 4K",
+        family_bases={},
+    )
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=TenBitBehaviour.REQUIRE_10BIT)]
+    assignment = await _settings_claim(db, store)
+    assert assignment.action == action
+
+
+async def test_spawn_pending_keeps_a_require_task_queued_and_logs_why(job_log: LineCapture) -> None:
+    db = _ten_bit_db()
+    subject = _busy_gpu_db()
+    db.rows["jobs"], db.rows["tracks"] = subject.rows["jobs"], subject.rows["tracks"]
+    docker = MagicMock()
+    disp = _settings_dispatcher(db, docker=docker)
+    assert await disp.spawn_pending(db) == 0
+    docker.containers.run.assert_not_called()
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+    (waiting,) = job_log.lines(event="transcode.waiting")
+    assert str(waiting["fields"]["reason"]).startswith("Require 10-bit")
