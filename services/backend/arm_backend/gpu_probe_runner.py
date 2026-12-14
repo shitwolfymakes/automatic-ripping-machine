@@ -58,7 +58,7 @@ from arm_backend.transcode_images import image_for
 from arm_backend.ws import WSHub
 from arm_common import Gpu
 from arm_common.encoders import PROBE_KINDS
-from arm_common.enums import GpuStatus
+from arm_common.enums import GpuStatus, VideoCodec
 
 logger = logging.getLogger("arm_backend.gpu_probe_runner")
 
@@ -88,7 +88,9 @@ def _needs_boot_probe(gpu: Gpu) -> bool:
     """An enabled row that was never probed, has no verified encoder, or last
     reported a folder problem (so a restart after fixing it clears the warning)."""
     folder_problem = (gpu.probe_error or "").startswith(ACCESS_ERROR_PREFIX)
-    return gpu.enabled and (gpu.probed_at is None or not gpu.encoder_kinds or folder_problem)
+    return gpu.enabled and (
+        gpu.probed_at is None or not any(c in (gpu.encoder_kinds or []) for c in VideoCodec) or folder_problem
+    )
 
 
 def _truncate(text: str) -> str:

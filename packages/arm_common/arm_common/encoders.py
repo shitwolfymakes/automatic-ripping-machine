@@ -160,13 +160,13 @@ def gpu_has_ten_bit(gpu: Gpu, codec: str) -> bool:
 def gpu_is_eligible(gpu: Gpu, codec: str) -> bool:
     """The one eligibility rule: enabled, probed, and the probe
     verified this codec."""
-    return bool(gpu.enabled) and gpu.probed_at is not None and codec in (gpu.encoder_kinds or [])
+    return bool(gpu.enabled) and gpu.probed_at is not None and codec in _CODECS and codec in (gpu.encoder_kinds or [])
 
 
 def gpu_is_usable(gpu: Gpu) -> bool:
     """Whether `gpu_is_eligible` holds for at least one codec, so the
     dispatcher can hand this row some task."""
-    return any(gpu_is_eligible(gpu, codec) for codec in gpu.encoder_kinds or [])
+    return any(gpu_is_eligible(gpu, codec) for codec in _CODECS)
 
 
 def gpu_could_serve(gpu: Gpu, spec: EncoderSpec) -> bool:

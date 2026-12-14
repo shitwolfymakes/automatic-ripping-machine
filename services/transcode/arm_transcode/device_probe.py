@@ -1,6 +1,6 @@
 """Per-device encoder probe: a real 2-second test encode per catalog
 encoder of the vendor, plus one for its 10-bit variant where the catalog
-has one. Verified = exit 0 AND a non-empty output file."""
+has one (run only when the 8-bit encode verified). Verified = exit 0 AND a non-empty output file."""
 
 from __future__ import annotations
 
@@ -82,6 +82,8 @@ def probe_device(
             if ten_bit:
                 runs.append((f"{spec.id}_10bit", ten_bit, ten_bit_kind(str(spec.codec))))
             for key, encoder, kind in runs:
+                if kind != str(spec.codec) and str(spec.codec) not in verified:
+                    break
                 target = tmpdir / f"{key}.mkv"
                 rc, out = runner(probe_command(spec, clip, target, device, encoder=encoder), ENCODE_TIMEOUT_S)
                 if rc == 0 and target.exists() and target.stat().st_size > 0:

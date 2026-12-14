@@ -15,6 +15,7 @@ from arm_common.encoders import (
     gpu_could_serve,
     gpu_encoders_for_vendor,
     gpu_is_eligible,
+    gpu_has_ten_bit,
     gpu_is_usable,
     ten_bit_engine_encoder,
 )
@@ -145,3 +146,16 @@ def test_ten_bit_variants_exist_in_the_schema(hb_raw):
 def test_no_ten_bit_probe_for_h264_or_vaapi():
     assert ten_bit_engine_encoder(get_encoder("nvenc_h264")) is None
     assert ten_bit_engine_encoder(get_encoder("vaapi_h265")) is None
+
+
+def test_ten_bit_only_kinds_are_not_usable_or_eligible() -> None:
+    gpu = _gpu(encoder_kinds=["h265_10"])
+    assert not gpu_is_usable(gpu)
+    assert not gpu_is_eligible(gpu, "h265_10")
+
+
+def test_gpu_has_ten_bit() -> None:
+    gpu = _gpu(encoder_kinds=["h265", "h265_10"])
+    assert gpu_has_ten_bit(gpu, "h265")
+    assert not gpu_has_ten_bit(gpu, "av1")
+    assert not gpu_has_ten_bit(_gpu(encoder_kinds=None), "h265")
