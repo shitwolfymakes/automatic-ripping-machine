@@ -115,7 +115,7 @@ def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) ->
     settings = HandbrakeSettings.model_validate(preset.handbrake_settings)
     issues = {
         family: validate_family(schema, family=family, preset_ref=preset.preset_ref, settings=settings)
-        for family in reachable_families(schema, preset.encoder, preset.preset_ref)
+        for family in reachable_families(schema, preset.encoder, preset.preset_ref, None)
     }
     return {family: found for family, found in issues.items() if found}
 

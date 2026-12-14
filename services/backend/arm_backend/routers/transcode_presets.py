@@ -72,7 +72,9 @@ def _check_settings(
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
     if parsed is None or parsed.is_empty():
         return
-    issues = validate_settings(_loaded(store), tool=tool, encoder_id=encoder, preset_ref=preset_ref, settings=parsed)
+    issues = validate_settings(
+        _loaded(store), tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=None, settings=parsed
+    )
     if issues:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,

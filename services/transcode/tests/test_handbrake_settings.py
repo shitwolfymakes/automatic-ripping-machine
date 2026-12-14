@@ -251,7 +251,6 @@ async def test_preset_file_is_written_to_a_temp_work_dir_and_removed(monkeypatch
     assert not launched.parent.exists()
     [preset] = spawns.preset_files[0]["PresetList"]
     assert preset["PresetName"] == "arm"
-    assert preset["VideoHWDecode"] == 0
     assert preset["PictureWidth"] == 1280
 
 

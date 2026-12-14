@@ -31,21 +31,25 @@ def check(
     ref: str | None = None,
     tool: TranscodeTool = TranscodeTool.HANDBRAKE,
 ) -> list[tuple[str, str]]:
-    return codes(validate_settings(schema, tool=tool, encoder_id=encoder_id, preset_ref=ref, settings=settings))
+    return codes(
+        validate_settings(
+            schema, tool=tool, encoder_id=encoder_id, preset_ref=ref, family_bases=None, settings=settings
+        )
+    )
 
 
 def test_any_h264_reaches_gpu_families_then_cpu(hb_schema):
-    assert reachable_families(hb_schema, "any_h264", None) == ["nvenc_h264", "qsv_h264", "x264"]
+    assert reachable_families(hb_schema, "any_h264", None, None) == ["nvenc_h264", "qsv_h264", "x264"]
 
 
 def test_pinned_and_cpu(hb_schema):
-    assert reachable_families(hb_schema, "nvenc_h265", None) == ["nvenc_h265"]
-    assert reachable_families(hb_schema, "cpu_av1", None) == ["svt_av1"]
+    assert reachable_families(hb_schema, "nvenc_h265", None, None) == ["nvenc_h265"]
+    assert reachable_families(hb_schema, "cpu_av1", None, None) == ["svt_av1"]
 
 
 def test_preset_encoder_uses_base_family(hb_schema):
-    assert reachable_families(hb_schema, "preset", "H.265 MKV 1080p30") == ["x265"]
-    assert reachable_families(hb_schema, "preset", None) == []
+    assert reachable_families(hb_schema, "preset", "H.265 MKV 1080p30", None) == ["x265"]
+    assert reachable_families(hb_schema, "preset", None, None) == []
 
 
 def test_base_families(hb_schema):
@@ -55,16 +59,16 @@ def test_base_families(hb_schema):
 
 def test_preset_encoder_with_base_lacking_encoder(hb_schema):
     schema = replace(hb_schema, builtin_presets={"Bare": {}})
-    assert reachable_families(schema, "preset", "Bare") == []
+    assert reachable_families(schema, "preset", "Bare", None) == []
 
 
 def test_vaapi_reaches_nothing(hb_schema):
-    assert reachable_families(hb_schema, "vaapi_h264", None) == []
+    assert reachable_families(hb_schema, "vaapi_h264", None, None) == []
 
 
 def test_unknown_base_raises_from_reachable_families(hb_schema):
     with pytest.raises(UnknownBasePreset):
-        reachable_families(hb_schema, "preset", "No Such Preset")
+        reachable_families(hb_schema, "preset", "No Such Preset", None)
 
 
 @pytest.mark.parametrize("settings", [None, HandbrakeSettings(), blocks(x264={})])
@@ -86,6 +90,7 @@ def test_issue_names_its_block(hb_schema):
         tool=TranscodeTool.HANDBRAKE,
         encoder_id="any_h264",
         preset_ref=None,
+        family_bases=None,
         settings=blocks(x264={"bit_depth": 9}),
     )[0]
     assert (issue.encoder, issue.key, issue.code) == ("x264", "bit_depth", "not_in_list")

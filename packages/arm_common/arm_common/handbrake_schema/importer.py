@@ -160,6 +160,7 @@ def _validate_proposal(schema: HandbrakeSchema, proposal: ImportProposal) -> lis
         tool=TranscodeTool.HANDBRAKE,
         encoder_id=proposal.encoder,
         preset_ref=None,
+        family_bases=None,
         settings=proposal.handbrake_settings,
     )
 
@@ -192,7 +193,7 @@ def map_preset(schema: HandbrakeSchema, path: tuple[str, ...], preset: dict[str,
     container, warnings = _map_container(preset.get("FileFormat"))
     encoder = f"any_{codec}"
     split = _split_keys(schema, preset, family)
-    reachable = reachable_families(schema, encoder, None)
+    reachable = reachable_families(schema, encoder, None, None)
     blocks, own_warnings = _own_block(family, depth, split, reachable)
     copied, copied_to, eight_only = _copy_depth(schema, reachable, family, depth)
     proposal = ImportProposal(

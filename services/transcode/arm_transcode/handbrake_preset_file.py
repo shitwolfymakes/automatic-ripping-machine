@@ -88,8 +88,7 @@ def materialise_for_encode(
     schema = require_baked_schema()
     family = family_of(schema, spec, preset.preset_ref)
     check_settings(schema, family, preset.preset_ref, settings)
-    # The preset's own encoder (no spec) keeps the base's encoder: no --encoder.
-    return materialise(schema, preset.preset_ref, settings, family, preset.container, emit_encoder=spec is not None)
+    return materialise(schema, preset.preset_ref, settings, family, preset.container)
 
 
 def write_preset_file(work_dir: Path, preset_file: dict[str, Any]) -> Path:
