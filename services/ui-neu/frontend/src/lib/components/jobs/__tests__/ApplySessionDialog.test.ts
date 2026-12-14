@@ -352,6 +352,7 @@ describe('ApplySessionDialog', () => {
 					id: 'job_0',
 					title: 'Iron Man',
 					created_at: null,
+					same_disc: true,
 					earlier_rip_of_this_disc: true,
 					finished: true,
 					replaceable: true

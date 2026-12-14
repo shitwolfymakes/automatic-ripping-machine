@@ -263,6 +263,7 @@ describe('holding jobs and Replace', () => {
 		id: 'job_earlier',
 		title: 'Kolchak S1D1',
 		created_at: RIPPED,
+		same_disc: true,
 		earlier_rip_of_this_disc: true,
 		finished: true,
 		replaceable: true,
@@ -301,10 +302,18 @@ describe('holding jobs and Replace', () => {
 		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
 	});
 
-	it('a job of another disc holds the paths, and Replace is not offered', () => {
+	it('a job that does not match this disc holds the paths, and Replace is not offered', () => {
+		const collisions = [held({ same_disc: false, earlier_rip_of_this_disc: false, replaceable: false })];
+		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
+			` (ripped ${ripped}) holds these paths: it doesn't match this disc. Change this session's template, or remove that job, then apply the session again.`
+		);
+		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
+	});
+
+	it('a later rip of this disc holds the paths, and Replace is not offered', () => {
 		const collisions = [held({ earlier_rip_of_this_disc: false, replaceable: false })];
 		expect(holdingJobs(collisions, 'job_me')?.[0].rest).toBe(
-			` (ripped ${ripped}) holds these paths: it is another disc. Change this session's template, or remove that job, then apply the session again.`
+			` (ripped ${ripped}) holds these paths: it is a later rip of this disc. Change this session's template, or remove that job, then apply the session again.`
 		);
 		expect(replaceJobIds(collisions, 'job_me')).toBeNull();
 	});

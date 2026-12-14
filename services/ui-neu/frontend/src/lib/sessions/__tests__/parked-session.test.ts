@@ -137,6 +137,7 @@ describe('parkedNotes', () => {
 				id: 'job_earlier',
 				title: 'Kolchak S1D1',
 				created_at: '2026-12-12T20:00:00Z',
+				same_disc: true,
 				earlier_rip_of_this_disc: true,
 				finished: true,
 				replaceable: true
@@ -174,7 +175,7 @@ describe('parkedNotes', () => {
 		expect(note.title).toBe('TV Plex 1080p is held: its output already exists');
 		expect(note.body).toBe('');
 		expect(note.holders[0].rest).toBe(
-			" holds these paths: it is another disc. Change this session's template, or remove that job, then apply the session again."
+			" holds these paths: it doesn't match this disc. Change this session's template, or remove that job, then apply the session again."
 		);
 		expect(note.replaceJobIds).toBeNull();
 	});

@@ -308,7 +308,9 @@ class CollisionJob(BaseModel):
     id: str
     title: str | None = None
     created_at: datetime | None = None
-    # Shares a disc fingerprint with the applying job and was created before it.
+    # Shares a disc fingerprint with the applying job.
+    same_disc: bool = False
+    # Of the same disc, and created before the applying job.
     earlier_rip_of_this_disc: bool = False
     # Ripped, and every one of its tasks at the colliding paths is done or failed.
     finished: bool = False

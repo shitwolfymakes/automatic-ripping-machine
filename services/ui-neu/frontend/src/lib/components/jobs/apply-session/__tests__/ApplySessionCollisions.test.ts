@@ -64,6 +64,7 @@ function heldBy(over: Partial<CollisionJob> = {}, path = '/out/a.mkv'): Collisio
 			id: 'job_earlier',
 			title: 'Kolchak S1D1',
 			created_at: RIPPED,
+			same_disc: true,
 			earlier_rip_of_this_disc: true,
 			finished: true,
 			replaceable: true,
@@ -167,9 +168,9 @@ describe('ApplySessionCollisions', () => {
 			expect(screen.queryByTestId('apply-session-overwrite')).toBeNull();
 		});
 
-		it('a job of another disc: says so, with no Replace', () => {
-			renderView([heldBy({ earlier_rip_of_this_disc: false, replaceable: false })]);
-			expect(screen.getByTestId('holding-job')).toHaveTextContent('holds these paths: it is another disc.');
+		it('a job that does not match this disc: says so, with no Replace', () => {
+			renderView([heldBy({ same_disc: false, earlier_rip_of_this_disc: false, replaceable: false })]);
+			expect(screen.getByTestId('holding-job')).toHaveTextContent("holds these paths: it doesn't match this disc.");
 			expect(screen.queryByTestId('apply-session-replace')).toBeNull();
 		});
 

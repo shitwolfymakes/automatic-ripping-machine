@@ -158,6 +158,7 @@ def test_collision_with_an_earlier_finished_rip_names_it_as_replaceable(signing_
     assert held_by["id"] == EARLIER
     assert held_by["title"] == "Iron Man (first rip)"
     assert datetime.fromisoformat(held_by["created_at"]) == EARLIER_CREATED
+    assert held_by["same_disc"] is True
     assert held_by["earlier_rip_of_this_disc"] is True
     assert held_by["finished"] is True
     assert held_by["replaceable"] is True
@@ -207,6 +208,7 @@ def test_a_job_on_another_disc_is_not_an_earlier_rip(signing_key: bytes, tmp_pat
 
     (collision,) = _apply(signing_key, db, tmp_path).json()["detail"]["collisions"]
 
+    assert collision["existing_job"]["same_disc"] is False
     assert collision["existing_job"]["earlier_rip_of_this_disc"] is False
     assert collision["existing_job"]["finished"] is True
     assert collision["existing_job"]["replaceable"] is False
@@ -219,6 +221,7 @@ def test_a_job_without_fingerprints_never_qualifies(signing_key: bytes, tmp_path
 
     (collision,) = _apply(signing_key, db, tmp_path).json()["detail"]["collisions"]
 
+    assert collision["existing_job"]["same_disc"] is False
     assert collision["existing_job"]["earlier_rip_of_this_disc"] is False
     assert collision["existing_job"]["replaceable"] is False
 
@@ -230,6 +233,7 @@ def test_a_later_job_of_the_same_disc_is_not_an_earlier_rip(signing_key: bytes, 
 
     (collision,) = _apply(signing_key, db, tmp_path).json()["detail"]["collisions"]
 
+    assert collision["existing_job"]["same_disc"] is True
     assert collision["existing_job"]["earlier_rip_of_this_disc"] is False
     assert collision["existing_job"]["replaceable"] is False
 

@@ -117,6 +117,7 @@ describe('ParkedSessionNotes', () => {
 					id: 'job_earlier',
 					title: 'Kolchak S1D1',
 					created_at: RIPPED,
+					same_disc: true,
 					earlier_rip_of_this_disc: true,
 					finished: true,
 					replaceable: true,

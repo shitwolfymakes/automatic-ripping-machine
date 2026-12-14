@@ -64,6 +64,13 @@ function rippedPhrase(job: CollisionJob): string {
 	return when ? ` (ripped ${when})` : '';
 }
 
+/** Why a holding job's output can't be replaced: not this disc, a later rip of it, or still transcoding. */
+function holderNotReplaceableReason(job: CollisionJob): string {
+	if (!job.same_disc) return "it doesn't match this disc";
+	if (!job.earlier_rip_of_this_disc) return 'it is a later rip of this disc';
+	return 'it is still transcoding';
+}
+
 function holdingJobCopy(job: CollisionJob): HoldingJobCopy {
 	const base = {
 		jobId: job.id,
@@ -72,7 +79,7 @@ function holdingJobCopy(job: CollisionJob): HoldingJobCopy {
 		replaceable: job.replaceable === true
 	};
 	if (base.replaceable) return { ...base, rest: `${rippedPhrase(job)} already made these files.` };
-	const reason = job.earlier_rip_of_this_disc ? 'it is still transcoding' : 'it is another disc';
+	const reason = holderNotReplaceableReason(job);
 	return {
 		...base,
 		rest: `${rippedPhrase(job)} holds these paths: ${reason}. Change this session's template, or remove that job, then apply the session again.`

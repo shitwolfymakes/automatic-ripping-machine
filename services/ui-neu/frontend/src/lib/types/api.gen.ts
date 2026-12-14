@@ -655,6 +655,10 @@ export type CollisionJob = {
      */
     created_at?: string | null;
     /**
+     * Same Disc
+     */
+    same_disc?: boolean;
+    /**
      * Earlier Rip Of This Disc
      */
     earlier_rip_of_this_disc?: boolean;

@@ -538,7 +538,8 @@ async def _holding_jobs(
     same_disc = await jobs_of_the_same_disc(db, job_id)
     described: dict[str, CollisionJob] = {}
     for other in jobs:
-        earlier = other.id in same_disc and other.id < job_id
+        shares_disc = other.id in same_disc
+        earlier = shares_disc and other.id < job_id
         finished = other.status in POST_RIP_JOB_STATUSES and all(
             hits[path].status in _FINISHED_TASK_STATES for path, holder in holders.items() if holder == other.id
         )
@@ -546,6 +547,7 @@ async def _holding_jobs(
             id=other.id,
             title=other.title,
             created_at=other.created_at,
+            same_disc=shares_disc,
             earlier_rip_of_this_disc=earlier,
             finished=finished,
             replaceable=earlier and finished,

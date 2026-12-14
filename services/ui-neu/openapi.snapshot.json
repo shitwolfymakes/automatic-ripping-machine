@@ -9773,6 +9773,11 @@
             ],
             "title": "Created At"
           },
+          "same_disc": {
+            "type": "boolean",
+            "title": "Same Disc",
+            "default": false
+          },
           "earlier_rip_of_this_disc": {
             "type": "boolean",
             "title": "Earlier Rip Of This Disc",
