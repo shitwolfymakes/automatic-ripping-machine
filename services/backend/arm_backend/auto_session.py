@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from typing import Literal, NamedTuple
 
 from fastapi import HTTPException, status
@@ -159,6 +159,7 @@ async def apply_session_internal(
     job: Job,
     session_id: str,
     overwrite: bool = False,
+    replace_job_ids: Collection[str] = (),
     created_by_user_id: str | None,
     source: ApplySource,
     hub: WSHub | None = None,
@@ -177,6 +178,7 @@ async def apply_session_internal(
             job=job,
             session_id=session_id,
             overwrite=overwrite,
+            replace_job_ids=replace_job_ids,
             created_by_user_id=created_by_user_id,
             source=source,
             hub=hub,
@@ -328,7 +330,7 @@ def record_parked_reason(
         detail = ParkedDetail(encoder=encoder)
     elif application.parked_reason == ParkedReason.COLLISIONS:
         detail = ParkedDetail(collisions=list(collisions))
-    application.parked_detail = detail.model_dump() if detail is not None else None
+    application.parked_detail = detail.model_dump(mode="json") if detail is not None else None
 
 
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
@@ -447,6 +449,7 @@ async def _apply_session_internal(
     job: Job,
     session_id: str,
     overwrite: bool,
+    replace_job_ids: Collection[str],
     created_by_user_id: str | None,
     source: ApplySource,
     hub: WSHub | None,
@@ -537,6 +540,7 @@ async def _apply_session_internal(
         hub=hub,
         source=source,
         overwrite=overwrite,
+        replace_job_ids=replace_job_ids,
         created_by_user_id=created_by_user_id,
     )
 
@@ -572,6 +576,7 @@ async def _fan_out_apply(
     hub: WSHub | None,
     source: ApplySource,
     overwrite: bool,
+    replace_job_ids: Collection[str],
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Fan an apply out, filling the session's row already parked on a ripped job (`_parked_after_rip`).
@@ -591,6 +596,7 @@ async def _fan_out_apply(
         hub=hub,
         source=source,
         overwrite=overwrite,
+        replace_job_ids=replace_job_ids,
         created_by_user_id=created_by_user_id,
     )
     if reparked is not None and outcome.application is reparked and not outcome.tasks:
@@ -629,7 +635,7 @@ async def _with_collision_warnings(
         resolved = compute_outputs(*naming)
     except TemplateValidationError:
         return parked
-    collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT))
+    collisions = await find_collisions(db, resolved, Path(settings.MEDIA_ROOT), job_id=job.id)
     return parked._replace(collisions=explain_duplicates(collisions, naming))
 
 
@@ -872,16 +878,24 @@ async def _park_no_outputs(
     return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
 
 
+def _replaces(collision: CollisionInfo, replace_job_ids: Collection[str]) -> bool:
+    """True when `collision` is held by a replaceable earlier rip the apply names in `replace_job_ids`."""
+    held_by = collision.existing_job
+    return held_by is not None and held_by.replaceable and held_by.id in replace_job_ids
+
+
 async def _handle_collisions(
     db: AsyncSession,
     application: SessionApplication | None,
     collisions: list[CollisionInfo],
     job: Job,
     overwrite: bool,
+    replace_job_ids: Collection[str],
 ) -> ApplySessionOutcome | None:
     """Return the collisions outcome when the collisions block the apply.
 
-    Otherwise evict the job's own colliding tasks (on overwrite) and return None.
+    Otherwise evict the colliding tasks (on overwrite) of the job and of the
+    earlier rips it replaces, and return None.
     """
     if collisions and not overwrite:
         return ApplySessionOutcome(
@@ -893,19 +907,18 @@ async def _handle_collisions(
         )
 
     if overwrite and collisions:
-        # overwrite=True only ever licenses evicting the *applying* job's own
-        # colliding tasks. A collision whose owning job differs, OR whose
-        # owning job is unknown for an actual existing task
-        # (existing_job_id=None with reason="existing_task": a dangling
-        # session_application_id, unreachable in real Postgres via CASCADE
-        # but modeled reachable by the fake tier / find_collisions), is
-        # never silently clobbered — re-ripping a disc and overwriting must
-        # not destroy another job's finished output, and an unowned task
-        # can't be proven to belong to THIS job either. Any such cross-job
-        # (or unowned-task) collision is a hard skip, even though overwrite
-        # was requested; same-job eviction can neither refuse nor safely
-        # evict an unowned row, and letting it through would trip the
-        # output_path unique index on fan-out.
+        # overwrite=True licenses evicting the *applying* job's own colliding
+        # tasks, and those of a finished earlier rip of the same disc the
+        # apply names in `replace_job_ids` (`CollisionJob.replaceable`). A
+        # collision whose owning job is any other, OR whose owning job is
+        # unknown for an actual existing task (existing_job_id=None with
+        # reason="existing_task": a dangling session_application_id,
+        # unreachable in real Postgres via CASCADE but modeled reachable by
+        # the fake tier / find_collisions), is never silently clobbered — an
+        # unowned task can't be proven to belong to THIS job either. Any such
+        # collision is a hard skip, even though overwrite was requested, and
+        # nothing is evicted; letting it through would trip the output_path
+        # unique index on fan-out.
         #
         # A `duplicate_in_request` collision blocks too: overwrite replaces
         # earlier output, but two tracks of this apply sharing one path would
@@ -919,7 +932,8 @@ async def _handle_collisions(
         blocking = [
             c
             for c in collisions
-            if c.reason == "duplicate_in_request" or (c.reason == "existing_task" and c.existing_job_id != job.id)
+            if c.reason == "duplicate_in_request"
+            or (c.reason == "existing_task" and c.existing_job_id != job.id and not _replaces(c, replace_job_ids))
         ]
         if blocking:
             # The blocking subset is what stops the apply, but the response
@@ -932,10 +946,11 @@ async def _handle_collisions(
                 idempotent=False,
                 skipped_reason="collisions",
             )
-        same_job_paths = [
-            c.output_path for c in collisions if c.reason != "existing_task" or c.existing_job_id == job.id
-        ]
-        await evict_colliding_tasks(db, same_job_paths, job_id=job.id)
+        replacing = sorted(
+            {c.existing_job_id for c in collisions if c.existing_job_id and _replaces(c, replace_job_ids)}
+        )
+        evict_paths = [c.output_path for c in collisions]
+        await evict_colliding_tasks(db, evict_paths, job_ids=[job.id, *replacing])
     return None
 
 
@@ -952,6 +967,7 @@ async def fan_out_tasks_for_application(
     source: ApplySource,
     overwrite: bool,
     created_by_user_id: str | None,
+    replace_job_ids: Collection[str] = (),
 ) -> ApplySessionOutcome:
     """Compute outputs, check collisions, fan out TranscodeTask rows, emit session.queued.
 
@@ -1002,8 +1018,8 @@ async def fan_out_tasks_for_application(
     media_root = Path(settings.MEDIA_ROOT)
     if uses_default_music_identity(job):
         resolved = await claim_default_album_dir(db, job, resolved, media_root)
-    collisions = explain_duplicates(await find_collisions(db, resolved, media_root), naming)
-    if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
+    collisions = explain_duplicates(await find_collisions(db, resolved, media_root, job_id=job.id), naming)
+    if (blocked := await _handle_collisions(db, application, collisions, job, overwrite, replace_job_ids)) is not None:
         return blocked
 
     if application is None:

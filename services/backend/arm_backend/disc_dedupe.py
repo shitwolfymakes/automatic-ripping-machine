@@ -206,19 +206,7 @@ async def find_previous_rips(
     Failed and abandoned jobs never count; deleting a job deletes its
     fingerprints, so a deleted rip no longer matches.
     """
-    wanted = {(a, v) for a, v in fingerprints if a and v}
-    if not wanted:
-        return []
-    fps: Sequence[DiscFingerprint] = (
-        (
-            await session.execute(
-                select(DiscFingerprint).where(col(DiscFingerprint.value).in_(tuple({v for _, v in wanted})))
-            )
-        )
-        .scalars()
-        .all()
-    )
-    job_ids = {fp.job_id for fp in fps if (fp.algo, fp.value) in wanted}
+    job_ids = await _jobs_with_a_fingerprint(session, fingerprints)
     if not job_ids:
         return []
     ripped: Sequence[Job] = (
@@ -234,3 +222,31 @@ async def find_previous_rips(
     )
     # ULIDs sort by creation, so the greatest id is the newest rip.
     return sorted(ripped, key=lambda j: j.id, reverse=True)
+
+
+async def _jobs_with_a_fingerprint(session: AsyncSession, fingerprints: Sequence[tuple[str, str]]) -> set[str]:
+    """The ids of every job storing any non-empty (algo, value) of `fingerprints`."""
+    wanted = {(a, v) for a, v in fingerprints if a and v}
+    if not wanted:
+        return set()
+    fps: Sequence[DiscFingerprint] = (
+        (
+            await session.execute(
+                select(DiscFingerprint).where(col(DiscFingerprint.value).in_(tuple({v for _, v in wanted})))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {fp.job_id for fp in fps if (fp.algo, fp.value) in wanted}
+
+
+async def jobs_of_the_same_disc(session: AsyncSession, job_id: str) -> set[str]:
+    """The ids of the other jobs sharing a disc fingerprint with `job_id`, whatever their status.
+
+    A job with no fingerprints shares a disc with none.
+    """
+    rows: Sequence[DiscFingerprint] = (
+        (await session.execute(select(DiscFingerprint).where(col(DiscFingerprint.job_id) == job_id))).scalars().all()
+    )
+    return await _jobs_with_a_fingerprint(session, [(fp.algo, fp.value) for fp in rows]) - {job_id}

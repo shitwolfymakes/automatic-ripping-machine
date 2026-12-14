@@ -9,7 +9,7 @@ be smuggled in.
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.schemas.naming import TemplateScope
@@ -266,6 +266,15 @@ class TranscodeTaskView(BaseModel):
 class ApplySessionRequest(BaseModel):
     session_id: str
     overwrite: bool = False
+    # Earlier rips of this disc whose finished output this apply replaces: their
+    # tasks at the colliding paths are deleted. Needs `overwrite`.
+    replace_job_ids: list[str] = []
+
+    @model_validator(mode="after")
+    def _replace_needs_overwrite(self) -> "ApplySessionRequest":
+        if self.replace_job_ids and not self.overwrite:
+            raise ValueError("replace_job_ids needs overwrite")
+        return self
 
 
 class CollisionCause(BaseModel):
@@ -289,9 +298,27 @@ class CollisionCause(BaseModel):
     cleared_example: str | None = None
 
 
+class CollisionJob(BaseModel):
+    """The other job whose task holds a colliding path, as it stood when the collision was found.
+
+    `replaceable` is `earlier_rip_of_this_disc and finished`: the apply may then
+    take the path over by naming the job in `replace_job_ids`.
+    """
+
+    id: str
+    title: str | None = None
+    created_at: datetime | None = None
+    # Shares a disc fingerprint with the applying job and was created before it.
+    earlier_rip_of_this_disc: bool = False
+    # Ripped, and every one of its tasks at the colliding paths is done or failed.
+    finished: bool = False
+    replaceable: bool = False
+
+
 class CollisionInfo(BaseModel):
     output_path: str
     existing_task_id: str | None
+    # Whether a file sits at the path under MEDIA_ROOT (checked for existing_task too).
     on_filesystem: bool
     # Why the path was flagged: an existing live task in the DB, an existing
     # file on disk under MEDIA_ROOT, or two tracks in the same apply request
@@ -301,6 +328,8 @@ class CollisionInfo(BaseModel):
     # job_id), populated only for reason="existing_task". Lets the UI say
     # "this path is claimed by job <X>" instead of a bare path string.
     existing_job_id: str | None = None
+    # That job, when it is not the applying one. None on collisions stored before it was recorded.
+    existing_job: CollisionJob | None = None
     # The applying job's tracks that resolve to this path, in apply order.
     track_ids: list[str] = []
     # Why the tracks share the path; set for reason="duplicate_in_request" only.

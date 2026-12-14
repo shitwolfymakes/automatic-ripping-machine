@@ -340,7 +340,7 @@ async def test_evict_skips_application_deleted_before_cleanup() -> None:
 
     db.flush = flush_with_concurrent_delete  # type: ignore[method-assign]
 
-    await evict_colliding_tasks(db, [_COLLIDE_PATH], job_id=job.id)
+    await evict_colliding_tasks(db, [_COLLIDE_PATH], job_ids=[job.id])
 
     assert db.rows["transcode_tasks"] == []
     assert db.deleted == [task]

@@ -25,6 +25,7 @@ from sqlmodel import col, select
 
 from arm_backend import job_events
 from arm_backend.config_row import load_config_or_none
+from arm_backend.disc_dedupe import jobs_of_the_same_disc
 from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
 from arm_backend.output_category import output_category
 from arm_backend.path_sanitize import sanitize_path_component
@@ -56,10 +57,17 @@ from arm_common import (
     TranscodePreset,
 )
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
-from arm_common.enums import EXTRA_ROLES, DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
+from arm_common.enums import (
+    EXTRA_ROLES,
+    POST_RIP_JOB_STATUSES,
+    DiscType,
+    SessionApplicationStatus,
+    TranscodeTaskStatus,
+    TranscodeTool,
+)
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
-from arm_common.schemas import CollisionCause, CollisionInfo, GenreVote, MusicTags
+from arm_common.schemas import CollisionCause, CollisionInfo, CollisionJob, GenreVote, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -472,23 +480,27 @@ def compute_outputs(
     return resolved
 
 
-async def _live_task_hits(db: AsyncSession, paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:
-    """Return the live tasks holding `paths` as (task id, application id) maps keyed by path."""
+class _TaskHit(NamedTuple):
+    """A live task holding an output path."""
+
+    task_id: str
+    application_id: str | None
+    status: TranscodeTaskStatus
+
+
+async def _live_task_hits(db: AsyncSession, paths: list[str]) -> dict[str, _TaskHit]:
+    """Return the live task holding each of `paths` that one holds, keyed by path."""
     stmt = (
-        select(TranscodeTask.id, TranscodeTask.output_path, TranscodeTask.session_application_id)
+        select(TranscodeTask.id, TranscodeTask.output_path, TranscodeTask.session_application_id, TranscodeTask.status)
         .where(col(TranscodeTask.output_path).in_(paths))
         .where(col(TranscodeTask.status).in_(LIVE_STATES))
     )
     result = await db.execute(stmt)
-    db_hits: dict[str, str] = {}
-    hit_application_ids: dict[str, str] = {}
-    for row in result.all():
-        if not row.output_path:
-            continue
-        db_hits[row.output_path] = row.id
-        if row.session_application_id:
-            hit_application_ids[row.output_path] = row.session_application_id
-    return db_hits, hit_application_ids
+    return {
+        row.output_path: _TaskHit(row.id, row.session_application_id or None, row.status)
+        for row in result.all()
+        if row.output_path
+    }
 
 
 async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) -> dict[str, str]:
@@ -506,27 +518,62 @@ async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) 
     return job_id_by_application
 
 
+_FINISHED_TASK_STATES = frozenset({TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED})
+
+
+async def _holding_jobs(
+    db: AsyncSession, job_id: str, holders: dict[str, str], hits: dict[str, _TaskHit]
+) -> dict[str, CollisionJob]:
+    """Describe each job other than `job_id` holding a path, keyed by job id.
+
+    `holders` maps each held path to the job holding it. A holder is an earlier
+    rip of this disc when it shares a disc fingerprint with `job_id` and was
+    created first (smaller ULID); it is finished when it ripped and every one of
+    its tasks at these paths is done or failed.
+    """
+    other_ids = sorted({holder for holder in holders.values() if holder != job_id})
+    if not other_ids:
+        return {}
+    jobs = (await db.execute(select(Job).where(col(Job.id).in_(other_ids)))).scalars().all()
+    same_disc = await jobs_of_the_same_disc(db, job_id)
+    described: dict[str, CollisionJob] = {}
+    for other in jobs:
+        earlier = other.id in same_disc and other.id < job_id
+        finished = other.status in POST_RIP_JOB_STATUSES and all(
+            hits[path].status in _FINISHED_TASK_STATES for path, holder in holders.items() if holder == other.id
+        )
+        described[other.id] = CollisionJob(
+            id=other.id,
+            title=other.title,
+            created_at=other.created_at,
+            earlier_rip_of_this_disc=earlier,
+            finished=finished,
+            replaceable=earlier and finished,
+        )
+    return described
+
+
 def _collisions_for_paths(
     track_ids_by_path: dict[str, list[str]],
-    db_hits: dict[str, str],
-    hit_application_ids: dict[str, str],
-    job_id_by_application: dict[str, str],
+    hits: dict[str, _TaskHit],
+    holders: dict[str, str],
+    holding_jobs: dict[str, CollisionJob],
     media_root: Path,
 ) -> list[CollisionInfo]:
     """Flag each distinct path held by a live task or already on disk."""
     collisions: list[CollisionInfo] = []
     for path, track_ids in track_ids_by_path.items():
-        existing_id = db_hits.get(path)
-        if existing_id is not None:
-            application_id = hit_application_ids.get(path)
-            existing_job_id = job_id_by_application.get(application_id) if application_id else None
+        hit = hits.get(path)
+        if hit is not None:
+            existing_job_id = holders.get(path)
             collisions.append(
                 CollisionInfo(
                     output_path=path,
-                    existing_task_id=existing_id,
-                    on_filesystem=False,
+                    existing_task_id=hit.task_id,
+                    on_filesystem=stat_exists(media_root, path),
                     reason="existing_task",
                     existing_job_id=existing_job_id,
+                    existing_job=holding_jobs.get(existing_job_id) if existing_job_id else None,
                     track_ids=track_ids,
                 )
             )
@@ -563,22 +610,29 @@ async def find_collisions(
     db: AsyncSession,
     resolved: Sequence[ResolvedTask],
     media_root: Path,
+    *,
+    job_id: str,
 ) -> list[CollisionInfo]:
     """Return any `output_path` already claimed by a live task, sitting on disk, or resolved by two tracks of
-    `resolved`, each with the tracks that resolve to it."""
+    `resolved`, each with the tracks that resolve to it. `job_id` is the applying job: a path another job
+    holds names that job (`existing_job`)."""
     if not resolved:
         return []
 
     track_ids_by_path: dict[str, list[str]] = {}
     for task in resolved:
         track_ids_by_path.setdefault(task.output_path, []).append(task.track_id)
-    paths = list(track_ids_by_path)
-    db_hits, hit_application_ids = await _live_task_hits(db, paths)
-    application_ids = sorted(set(hit_application_ids.values()))
-    job_id_by_application = await _job_ids_by_application(db, application_ids)
-    collisions = _collisions_for_paths(
-        track_ids_by_path, db_hits, hit_application_ids, job_id_by_application, media_root
+    hits = await _live_task_hits(db, list(track_ids_by_path))
+    job_id_by_application = await _job_ids_by_application(
+        db, sorted({hit.application_id for hit in hits.values() if hit.application_id})
     )
+    holders = {
+        path: job_id_by_application[hit.application_id]
+        for path, hit in hits.items()
+        if hit.application_id in job_id_by_application
+    }
+    holding_jobs = await _holding_jobs(db, job_id, holders, hits)
+    collisions = _collisions_for_paths(track_ids_by_path, hits, holders, holding_jobs, media_root)
     _add_duplicate_collisions(track_ids_by_path, collisions)
     return collisions
 
