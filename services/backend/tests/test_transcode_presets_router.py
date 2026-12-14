@@ -4,6 +4,7 @@ and the session-reference delete guard. Mirrors test_rip_presets_router.py."""
 from __future__ import annotations
 
 import secrets
+from typing import Any
 
 
 from fastapi import FastAPI
@@ -609,3 +610,42 @@ def test_a_non_handbrake_create_needs_no_schema(signing_key: bytes) -> None:
         r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
     assert r.status_code == 201, r.text
     assert r.json()["family_bases"] in (None, {})
+
+
+def _stock_row(preset_id: str, family_bases: dict[str, str] | None) -> TranscodePreset:
+    row = _preset(preset_id)
+    row.preset_ref = "H.265 MKV 1080p30"
+    row.encoder = "any_h265"
+    row.family_bases = family_bases
+    return row
+
+
+def _patch_ref(signing_key: bytes, row: TranscodePreset, preset_ref: str) -> Any:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        return client.patch(f"/api/transcode-presets/{row.id}", json={"preset_ref": preset_ref}, headers=_auth(token))
+
+
+_STOCK_1080 = {"nvenc_h265": "H.265 NVENC 1080p", "qsv_h265": "H.265 QSV 1080p"}
+
+
+def test_patch_from_one_stock_preset_to_another_swaps_the_stock_bases(signing_key: bytes) -> None:
+    r = _patch_ref(signing_key, _stock_row("tpr_s", dict(_STOCK_1080)), "H.265 MKV 2160p60 4K")
+    assert r.status_code == 200, r.text
+    assert r.json()["family_bases"] == {"nvenc_h265": "H.265 NVENC 2160p 4K", "qsv_h265": "H.265 QSV 2160p 4K"}
+
+
+def test_patch_from_a_stock_preset_to_one_without_gpu_bases_clears_them(signing_key: bytes) -> None:
+    r = _patch_ref(signing_key, _stock_row("tpr_s", dict(_STOCK_1080)), "H.265 MKV 720p30")
+    assert r.status_code == 200, r.text
+    assert r.json()["family_bases"] is None
+
+
+def test_patch_preset_ref_keeps_customised_bases(signing_key: bytes) -> None:
+    custom = {"nvenc_h265": "H.265 NVENC 2160p 4K"}
+    r = _patch_ref(signing_key, _stock_row("tpr_s", dict(custom)), "H.265 MKV 720p30")
+    assert r.status_code == 200, r.text
+    assert r.json()["family_bases"] == custom

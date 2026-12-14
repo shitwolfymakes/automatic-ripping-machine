@@ -245,13 +245,13 @@ def _patched(fields: dict[str, Any], row: TranscodePreset, key: str) -> Any:
 
 
 def _fill_stock_bases(fields: dict[str, Any], row: TranscodePreset) -> None:
-    """A patch moving a profile without family bases onto a stock preset gives it that preset's GPU bases,
-    unless the patch sets the bases itself."""
-    if "preset_ref" not in fields or "family_bases" in fields or row.family_bases is not None:
+    """A patch that changes the base preset and leaves the family bases alone moves bases ARM filled in
+    (none, or the old preset's stock GPU bases) to the new preset's stock GPU bases; customised bases stay."""
+    if "preset_ref" not in fields or "family_bases" in fields:
         return
-    stock = _stock_bases(_patched(fields, row, "tool"), fields["preset_ref"])
-    if stock is not None:
-        fields["family_bases"] = stock
+    if row.family_bases is not None and row.family_bases != STOCK_GPU_BASES.get(row.preset_ref or ""):
+        return
+    fields["family_bases"] = _stock_bases(_patched(fields, row, "tool"), fields["preset_ref"])
 
 
 def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePreset) -> None:
