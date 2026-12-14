@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 
 import pytest
 
@@ -13,6 +14,7 @@ from arm_common.handbrake_schema.materialise import (
     language_fill,
     materialise,
     needs_ten_bit,
+    _eight_bit_block,
     resolve_depth,
 )
 from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
@@ -252,6 +254,32 @@ def test_eight_bit_only_drops_ten_bit_only_block_values(hb_schema, caplog):
     assert m.flags[:2] == ["--encoder", "nvenc_h265"]
     assert "main10" not in m.flags and "--encoder-profile" not in m.flags
     assert "VideoProfile=main10" in caplog.text
+
+
+def test_eight_bit_only_keeps_a_value_the_eight_bit_variant_lists(hb_schema):
+    block = {"bit_depth": 10, "VideoProfile": "main10", "VideoPreset": "fastest"}
+    kept, dropped = _eight_bit_block(hb_schema.families["nvenc_h265"].variants[8], block)
+    assert kept == {"VideoPreset": "fastest"} and dropped == ["VideoProfile=main10"]
+
+
+def test_eight_bit_only_drops_nothing_when_the_variant_lists_no_values(hb_schema):
+    bare = dataclasses.replace(hb_schema.families["nvenc_h265"].variants[8], profiles=())
+    kept, dropped = _eight_bit_block(bare, {"VideoProfile": "main10"})
+    assert kept == {"VideoProfile": "main10"} and dropped == []
+
+
+def test_eight_bit_only_on_an_eight_bit_run_logs_nothing(hb_schema, caplog):
+    s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"VideoPreset": "fastest"}})
+    with caplog.at_level("INFO", logger="arm_common.handbrake_schema"):
+        materialise(hb_schema, "H.265 NVENC 1080p", s, "nvenc_h265", MKV, eight_bit_only=True)
+    assert "8 bits" not in caplog.text
+
+
+def test_eight_bit_only_logs_when_a_ten_bit_run_drops_to_eight(hb_schema, caplog):
+    s = HandbrakeSettings(common={}, encoders={"nvenc_h265": {"bit_depth": 10}})
+    with caplog.at_level("INFO", logger="arm_common.handbrake_schema"):
+        materialise(hb_schema, None, s, "nvenc_h265", MKV, eight_bit_only=True)
+    assert "8 bits" in caplog.text
 
 
 def test_needs_ten_bit(hb_schema):

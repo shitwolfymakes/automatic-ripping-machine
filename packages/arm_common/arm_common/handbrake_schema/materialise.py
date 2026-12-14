@@ -122,8 +122,8 @@ def _eight_bit_block(variant: EncoderVariant, block: dict[str, Any]) -> tuple[di
     for key, value in block.items():
         if key == "bit_depth":
             continue
-        attr = _LISTED_KEYS.get(key)
-        if attr is not None and isinstance(value, str) and value and value not in getattr(variant, attr):
+        allowed = getattr(variant, _LISTED_KEYS[key]) if key in _LISTED_KEYS else ()
+        if allowed and isinstance(value, str) and value and value not in allowed:
             dropped.append(f"{key}={value}")
             continue
         kept[key] = value
@@ -166,13 +166,15 @@ def materialise(
     """
     block = settings.encoders.get(family, {}) if family is not None else {}
     if eight_bit_only and family is not None and family in schema.families:
+        was_ten_bit = needs_ten_bit(schema, family, base_ref, block)
         block, dropped = _eight_bit_block(schema.families[family].variants[_DEFAULT_DEPTH], block)
         block = {**block, "bit_depth": _DEFAULT_DEPTH}
-        logger.info(
-            "Encoding %s at 8 bits%s",
-            family,
-            f"; dropped {', '.join(dropped)}" if dropped else "",
-        )
+        if was_ten_bit or dropped:
+            logger.info(
+                "Encoding %s at 8 bits%s",
+                family,
+                f"; dropped {', '.join(dropped)}" if dropped else "",
+            )
     preset = _start_from_base(schema, base_ref)
     _layer_common(preset, settings)
     preset.update(language_fill(settings, audio_languages, subtitle_languages))
