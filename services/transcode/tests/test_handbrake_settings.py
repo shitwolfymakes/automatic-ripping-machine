@@ -6,6 +6,7 @@ import asyncio
 import dataclasses
 import functools
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -399,3 +400,64 @@ async def test_valid_common_and_block_launch(monkeypatch, tmp_path, spawns, bake
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h264")
     await _run(tmp_path, _preset(preset_ref=None, encoder="nvenc_h264", handbrake_settings=PLEX))
     assert len(spawns.argvs) == 1
+
+
+def _behaviours(**update: Any) -> ResolvedBehaviours:
+    return ResolvedBehaviours(deinterlace=None, hw_decode=False, **update)
+
+
+@pytest.mark.asyncio
+async def test_settings_run_on_an_eight_bit_gpu_drops_to_eight_bit(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    caplog.set_level(logging.INFO)
+    settings = HandbrakeSettings(common={"PictureWidth": 1920}, encoders={"nvenc_h265": {"bit_depth": 10}})
+    preset = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings})
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    [cmd] = spawns.argvs
+    assert "nvenc_h265_10bit" not in cmd
+    assert "at 8 bits" in caplog.text
+    assert caplog.text.count("at 8 bits") == 1
+
+
+@pytest.mark.asyncio
+async def test_plain_10_bit_base_on_8_bit_gpu_emits_the_8_bit_variant(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "qsv_av1")
+    caplog.set_level(logging.INFO)
+    preset = _preset(preset_ref="AV1 QSV 2160p 4K", encoder="qsv_av1")
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    [cmd] = spawns.argvs
+    assert cmd[cmd.index("--encoder") : cmd.index("--encoder") + 2] == ["--encoder", "qsv_av1"]
+    assert "10-bit not verified on this GPU for qsv_av1; encoding at 8-bit (Allow 8-bit)" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_keeps_the_base_encoder_without_eight_bit_only(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "qsv_av1")
+    preset = _preset(preset_ref="AV1 QSV 2160p 4K", encoder="qsv_av1")
+    await _run(tmp_path, preset, _behaviours())
+    assert "--encoder" not in spawns.argvs[0]
+    assert "10-bit not verified" not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_preferences_fill_the_materialised_file(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours(audio_languages=["eng"]))
+    [preset] = spawns.preset_files[0]["PresetList"]
+    assert preset["AudioLanguageList"] == ["eng"]
+    assert "language lists from preferences: audio=eng subtitle=-" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_no_preferences_log_no_language_line(monkeypatch, tmp_path, spawns, baked, caplog) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    caplog.set_level(logging.INFO)
+    await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours())
+    assert "language lists from preferences" not in caplog.text

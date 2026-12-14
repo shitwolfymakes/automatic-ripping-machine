@@ -9,19 +9,29 @@ owns the temp directory and the launch.
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 from typing import Any
 
 from arm_common.encoders import EncoderSpec
 from arm_common.handbrake_schema.family_bases import base_for_family, base_serves_family
-from arm_common.handbrake_schema.materialise import Materialised, materialise
+from arm_common.handbrake_schema.materialise import (
+    Materialised,
+    base_encoder_args,
+    language_fill,
+    materialise,
+    needs_ten_bit,
+)
 from arm_common.handbrake_schema.reach import base_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_common, validate_family
 from arm_common.schemas import TranscodePresetView
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
+from arm_common.transcode_behaviours import ResolvedBehaviours
 
 from arm_transcode.schema_file import load_baked_schema
+
+logger = logging.getLogger(__name__)
 
 PRESET_FILE_NAME = "arm-preset.json"
 NO_SCHEMA_MESSAGE = "this transcode image has no HandBrake schema; rebuild or pull it"
@@ -107,16 +117,63 @@ def check_settings(
 
 
 def materialise_for_encode(
-    preset: TranscodePresetView, settings: HandbrakeSettings, spec: EncoderSpec | None
+    preset: TranscodePresetView,
+    settings: HandbrakeSettings,
+    spec: EncoderSpec | None,
+    behaviours: ResolvedBehaviours | None,
 ) -> Materialised:
     """Validate `settings` against the resolved family's base, then build the preset file and encoder flags.
 
+    `behaviours` supplies the 8-bit cap and the preferred language lists (none without it).
     Raises `SettingsRejected`, `UnknownBasePreset`, or `RuntimeError` when the image has no schema or the
     profile has no base for the family.
     """
     schema, family, base_ref = resolve_run(preset, spec)
     check_settings(schema, family, base_ref, settings)
-    return materialise(schema, base_ref, settings, family, preset.container)
+    log_language_fill(settings, behaviours)
+    return materialise(
+        schema,
+        base_ref,
+        settings,
+        family,
+        preset.container,
+        eight_bit_only=behaviours is not None and behaviours.eight_bit_only,
+        audio_languages=None if behaviours is None else behaviours.audio_languages,
+        subtitle_languages=None if behaviours is None else behaviours.subtitle_languages,
+    )
+
+
+def plain_encoder_args(
+    schema: HandbrakeSchema, family: str | None, base_ref: str | None, behaviours: ResolvedBehaviours | None
+) -> list[str]:
+    """`--encoder` flags for a run without settings: the 8-bit variant when the GPU cannot do 10-bit."""
+    eight_bit_only = behaviours is not None and behaviours.eight_bit_only
+    return base_encoder_args(schema, family, base_ref, eight_bit_only=eight_bit_only)
+
+
+def log_ten_bit_fallback(
+    schema: HandbrakeSchema,
+    family: str | None,
+    base_ref: str | None,
+    block: dict[str, Any],
+    behaviours: ResolvedBehaviours | None,
+) -> None:
+    """Log at INFO when a plain run drops a 10-bit base to 8-bit."""
+    if behaviours is None or not behaviours.eight_bit_only or family is None:
+        return
+    if needs_ten_bit(schema, family, base_ref, block):
+        logger.info("10-bit not verified on this GPU for %s; encoding at 8-bit (Allow 8-bit)", family)
+
+
+def log_language_fill(settings: HandbrakeSettings, behaviours: ResolvedBehaviours | None) -> None:
+    """Log at INFO the language lists taken from preferences, when any fill applies."""
+    if behaviours is None:
+        return
+    if not language_fill(settings, behaviours.audio_languages, behaviours.subtitle_languages):
+        return
+    audio = ",".join(behaviours.audio_languages or []) or "-"
+    subtitle = ",".join(behaviours.subtitle_languages or []) or "-"
+    logger.info("language lists from preferences: audio=%s subtitle=%s", audio, subtitle)
 
 
 def write_preset_file(work_dir: Path, preset_file: dict[str, Any]) -> Path:

@@ -125,7 +125,7 @@ def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None, ex
 
 
 def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str | None) -> str:
-    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off>` for the per-job log."""
+    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off> eight_bit_only=<yes|no> languages=<preferences|profile>` for the per-job log."""
     deinterlace = None if behaviours is None else behaviours.deinterlace
     hw_decode = behaviours is not None and behaviours.hw_decode
     if deinterlace is None:
@@ -134,7 +134,15 @@ def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str 
         deinterlace_text = "extra_args"
     else:
         deinterlace_text = "on" if deinterlace else "off"
-    return f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'}"
+    eight_bit_only = behaviours is not None and behaviours.eight_bit_only
+    from_preferences = behaviours is not None and (
+        behaviours.audio_languages is not None or behaviours.subtitle_languages is not None
+    )
+    return (
+        f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'} "
+        f"eight_bit_only={'yes' if eight_bit_only else 'no'} "
+        f"languages={'preferences' if from_preferences else 'profile'}"
+    )
 
 
 def _preset_args(preset_ref: str | None, preset_file: Path | None) -> list[str]:
