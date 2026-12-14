@@ -126,13 +126,7 @@ def _session_app_is_terminal(sa: SessionApplicationStatus, task_count: int) -> b
 
 def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
     detail = ParkedDetail.model_validate(sa.parked_detail or {})
-    return ParkedApplicationView(
-        id=sa.id,
-        session_id=sa.session_id,
-        reason=sa.parked_reason,
-        encoder=detail.encoder,
-        collisions=detail.collisions,
-    )
+    return ParkedApplicationView(id=sa.id, session_id=sa.session_id, reason=sa.parked_reason, **dict(detail))
 
 
 def _parked_applications(sas: list[SessionApplication]) -> list[ParkedApplicationView]:

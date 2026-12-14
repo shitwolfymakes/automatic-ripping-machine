@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
-import type { CollisionInfo, ParkedApplicationView } from '$lib/types/api.gen';
+import type { CollisionInfo, JobView, ParkedApplicationView } from '$lib/types/api.gen';
+import { explainNamingProblem } from '$lib/jobs/naming-problem';
 import { formatShortDateTime } from '$lib/utils/format';
 
 function parked(...sessionIds: string[]): ParkedApplicationView[] {
@@ -66,11 +67,118 @@ describe('parkedSessionLine', () => {
 
 describe('parkedNotes', () => {
 	const names = new Map([['ses_a', 'TV Plex 1080p']]);
-	const job = (apps: ParkedApplicationView[]) => ({ id: 'job_me', parked_applications: apps });
+	const job = (apps: ParkedApplicationView[], status: JobView['status'] = 'ripped') => ({
+		id: 'job_me',
+		status,
+		parked_applications: apps
+	});
+	const one = (over: Partial<ParkedApplicationView>) =>
+		parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', ...over }]), names)[0];
 
-	it('none without parked applications, or with no reason to act on', () => {
-		expect(parkedNotes({ id: 'job_me' }, names)).toEqual([]);
-		expect(parkedNotes(job([{ id: 'sap_1', session_id: 'ses_a', reason: null }]), names)).toEqual([]);
+	it('none without parked applications', () => {
+		expect(parkedNotes({ id: 'job_me', status: 'ripped' }, names)).toEqual([]);
+	});
+
+	it('a stored row without a reason still reads waiting after the rip', () => {
+		expect(one({ reason: null })).toEqual({
+			applicationId: 'sap_1',
+			sessionId: 'ses_a',
+			reason: null,
+			title: 'TV Plex 1080p, waiting',
+			body: '',
+			link: null,
+			collisions: [],
+			canOverwrite: false,
+			holders: [],
+			replaceJobIds: null
+		});
+	});
+
+	it('a row parked until the rip finishes says so, so it can be withdrawn', () => {
+		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
+		const [note] = parkedNotes(job(apps, 'awaiting_review'), names);
+		expect(note.title).toBe('TV Plex 1080p is held until the rip finishes');
+		expect(note.body).toBe('');
+	});
+
+	it('no note once the job failed or was abandoned', () => {
+		const apps = [{ id: 'sap_1', session_id: 'ses_a', reason: null }];
+		expect(parkedNotes(job(apps, 'failed'), names)).toEqual([]);
+		expect(parkedNotes(job(apps, 'abandoned'), names)).toEqual([]);
+	});
+
+	it('no backup track: says the job was ripped as titles', () => {
+		const note = one({ reason: 'no_backup_track' });
+		expect(note.title).toBe('TV Plex 1080p is held: it files a disc backup, and this job was ripped as titles');
+		expect(note.body).toBe('Choose a session for titles, or rip the disc again as a backup.');
+		expect(note.link).toBeNull();
+	});
+
+	it('no outputs: counts the excluded tracks', () => {
+		const note = one({ reason: 'no_outputs', excluded_count: 2, unrouted_count: 0, session_media_type: 'tv' });
+		expect(note.title).toBe('TV Plex 1080p is held: no track gives it an output');
+		expect(note.body).toBe('2 tracks are excluded. Include a track, or choose another session.');
+		expect(note.link).toBeNull();
+	});
+
+	it("no outputs: counts the tracks that don't fit the session", () => {
+		const note = one({ reason: 'no_outputs', excluded_count: 0, unrouted_count: 1, session_media_type: 'music' });
+		expect(note.body).toBe("1 track doesn't fit a Music session. Include a track, or choose another session.");
+	});
+
+	it('no outputs: both counts, singular and plural', () => {
+		const note = one({ reason: 'no_outputs', excluded_count: 1, unrouted_count: 3, session_media_type: 'movie' });
+		expect(note.body).toBe(
+			"1 track is excluded. 3 tracks don't fit a Movie session. Include a track, or choose another session."
+		);
+	});
+
+	it('no outputs without recorded counts: only the fix', () => {
+		expect(one({ reason: 'no_outputs' }).body).toBe('Include a track, or choose another session.');
+	});
+
+	it("no outputs without the session's media type", () => {
+		const note = one({ reason: 'no_outputs', unrouted_count: 2 });
+		expect(note.body).toBe("2 tracks don't fit this session. Include a track, or choose another session.");
+	});
+
+	it('template: explains the naming error', () => {
+		const error =
+			"track index=1: token {year} resolved empty against the job's metadata; mark it optional as {year?} to allow that";
+		const note = one({ reason: 'template', template_error: error });
+		expect(note.title).toBe("TV Plex 1080p is held: its output path can't be filled");
+		expect(note.body).toBe(explainNamingProblem(error));
+		expect(note.body).toContain('This job has no year');
+	});
+
+	it('template without a recorded error', () => {
+		expect(one({ reason: 'template' }).body).toBe('');
+	});
+
+	it('media mismatch: names both types', () => {
+		const note = one({ reason: 'media_mismatch', job_media_type: 'music', session_media_type: 'tv' });
+		expect(note.title).toBe('TV Plex 1080p is held: it is a TV session and this job is Music');
+		expect(note.body).toBe("Change the job's type, or choose another session.");
+	});
+
+	it('media mismatch: "an" before a vowel', () => {
+		const note = one({ reason: 'media_mismatch', job_media_type: 'movie', session_media_type: 'iso' });
+		expect(note.title).toBe('TV Plex 1080p is held: it is an ISO session and this job is Movie');
+	});
+
+	it('media mismatch without recorded types', () => {
+		expect(one({ reason: 'media_mismatch' }).title).toBe("TV Plex 1080p is held: its media type doesn't fit this job");
+	});
+
+	it.each([
+		['session', 'TV Plex 1080p is held: its session was deleted'],
+		['rip_preset', 'TV Plex 1080p is held: its rip preset was deleted'],
+		['transcode_preset', 'TV Plex 1080p is held: its transcode preset was deleted'],
+		[null, 'TV Plex 1080p is held: its session or one of its presets was deleted']
+	] as const)('session missing (%s): says what was deleted', (missing, title) => {
+		const note = one({ reason: 'session_missing', missing });
+		expect(note.title).toBe(title);
+		expect(note.body).toBe('Withdraw it.');
 	});
 
 	it('transcoding off: links to Settings > Transcoding', () => {

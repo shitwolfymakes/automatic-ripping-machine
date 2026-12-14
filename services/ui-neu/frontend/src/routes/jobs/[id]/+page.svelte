@@ -217,6 +217,7 @@
 				{sessionNames}
 				canAct={$isAdmin && jobDetail.canApply}
 				onapplied={handleApplied}
+				onwithdrawn={() => jobDetail.load()}
 			/>
 
 			<!-- Main header container -->

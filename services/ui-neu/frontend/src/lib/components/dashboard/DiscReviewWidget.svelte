@@ -301,6 +301,7 @@
 					sessionNames={reviewData.sessionNames}
 					canAct={$isAdmin}
 					onapplied={handleSessionApplied}
+					onwithdrawn={handleSessionApplied}
 				/>
 			</div>
 		{/if}

@@ -13,11 +13,13 @@ import type {
 import { formatShortDateTime } from '$lib/utils/format';
 
 vi.mock('$lib/api/jobs', () => ({
-	applySession: vi.fn()
+	applySession: vi.fn(),
+	withdrawParkedSession: vi.fn()
 }));
 
-import { applySession } from '$lib/api/jobs';
+import { applySession, withdrawParkedSession } from '$lib/api/jobs';
 const mockApply = vi.mocked(applySession);
+const mockWithdraw = vi.mocked(withdrawParkedSession);
 
 const NAMES = new Map([['ses_tv', 'TV Plex 1080p']]);
 
@@ -38,8 +40,11 @@ function ripped(parked: ParkedApplicationView[]): JobView {
 
 function renderNotes(job: JobView, canAct = true, tracks?: { id: string; index: number }[]) {
 	const onapplied = vi.fn();
-	renderComponent(ParkedSessionNotes, { props: { job, sessionNames: NAMES, canAct, onapplied, tracks } });
-	return { onapplied };
+	const onwithdrawn = vi.fn();
+	renderComponent(ParkedSessionNotes, {
+		props: { job, sessionNames: NAMES, canAct, onapplied, onwithdrawn, tracks }
+	});
+	return { onapplied, onwithdrawn };
 }
 
 function shared(over: Partial<CollisionInfo> = {}): CollisionInfo {
@@ -61,12 +66,87 @@ function shared(over: Partial<CollisionInfo> = {}): CollisionInfo {
 afterEach(() => {
 	cleanup();
 	mockApply.mockReset();
+	mockWithdraw.mockReset();
 });
 
 describe('ParkedSessionNotes', () => {
-	it('renders nothing without a reason to act on', () => {
+	it('a stored row without a reason reads waiting and offers Withdraw', () => {
 		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]));
-		expect(screen.queryByTestId('parked-note')).toBeNull();
+		expect(screen.getByText('TV Plex 1080p, waiting')).toBeTruthy();
+		expect(screen.getByTestId('parked-note-withdraw')).toHaveTextContent('Withdraw');
+	});
+
+	it('a session parked until the rip finishes: says so, with Withdraw', () => {
+		renderNotes(
+			createJob({
+				id: 'job_me',
+				status: 'identified',
+				parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: null }]
+			})
+		);
+		expect(screen.getByTestId('parked-note')).toHaveTextContent('is held until the rip finishes');
+		expect(screen.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
+	});
+
+	it.each([
+		{ reason: 'transcode_disabled' },
+		{ reason: 'encoder_unavailable', encoder: 'qsv_h265' },
+		{ reason: 'collisions', collisions: [collision()] },
+		{ reason: 'no_outputs', excluded_count: 1, unrouted_count: 0 },
+		{ reason: 'template', template_error: 'token {year} resolved empty' },
+		{ reason: 'media_mismatch', job_media_type: 'music', session_media_type: 'tv' },
+		{ reason: 'session_missing', missing: 'session' }
+	] as Partial<ParkedApplicationView>[])('every parked note offers Withdraw ($reason)', (over) => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', ...over }]));
+		expect(screen.getByTestId('parked-note-withdraw')).toHaveClass('btn', 'btn-sm');
+	});
+
+	it('no outputs: says how many tracks are excluded and how to fix it', () => {
+		renderNotes(
+			ripped([
+				{
+					id: 'sap_1',
+					session_id: 'ses_tv',
+					reason: 'no_outputs',
+					excluded_count: 2,
+					unrouted_count: 1,
+					session_media_type: 'tv'
+				}
+			])
+		);
+		expect(screen.getByText('TV Plex 1080p is held: no track gives it an output')).toBeTruthy();
+		expect(
+			screen.getByText(
+				"2 tracks are excluded. 1 track doesn't fit a TV session. Include a track, or choose another session."
+			)
+		).toBeTruthy();
+	});
+
+	it('hides Withdraw from a viewer who cannot act', () => {
+		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'session_missing', missing: 'session' }]), false);
+		expect(screen.getByTestId('parked-note')).toBeTruthy();
+		expect(screen.queryByTestId('parked-note-withdraw')).toBeNull();
+	});
+
+	it('Withdraw cancels the parked application and refreshes the job', async () => {
+		mockWithdraw.mockResolvedValueOnce({ id: 'sap_1', status: 'cancelled' } as never);
+		const { onwithdrawn, onapplied } = renderNotes(
+			ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'session_missing', missing: 'session' }])
+		);
+		await fireEvent.click(screen.getByTestId('parked-note-withdraw'));
+		expect(mockWithdraw).toHaveBeenCalledWith('job_me', 'sap_1');
+		await waitFor(() => expect(onwithdrawn).toHaveBeenCalledTimes(1));
+		expect(onapplied).not.toHaveBeenCalled();
+	});
+
+	it('shows why a withdraw failed and lets it be tried again', async () => {
+		const detail = 'session application already has transcode tasks';
+		mockWithdraw.mockRejectedValueOnce(new ApiError(409, detail, { detail }));
+		const { onwithdrawn } = renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]));
+		await fireEvent.click(screen.getByTestId('parked-note-withdraw'));
+		await waitFor(() => expect(screen.getByTestId('parked-note-error')).toHaveTextContent(detail));
+		expect(onwithdrawn).not.toHaveBeenCalled();
+		expect(screen.getByTestId('parked-note-withdraw')).not.toBeDisabled();
 	});
 
 	it('transcoding off: names the session and links to Settings > Transcoding', () => {
