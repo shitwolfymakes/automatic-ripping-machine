@@ -12,6 +12,7 @@
 				"container": "mkv",
 				"encoder": "any_h265",
 				"imported": true,
+				"behaviours": { "deinterlace": "off", "hw_decode": "off" },
 				"handbrake_settings": {
 					"common": {
 						"AlignAVStart": false,

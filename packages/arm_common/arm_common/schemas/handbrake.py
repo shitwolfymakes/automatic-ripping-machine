@@ -7,6 +7,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from arm_common.enums import ContainerFormat
+from arm_common.transcode_behaviours import PresetBehaviours
 
 IssueCode = Literal[
     "unknown_key",
@@ -49,6 +50,8 @@ class ImportProposal(BaseModel):
     container: ContainerFormat
     encoder: str
     imported: bool
+    # The overrides for ARM's automatic changes the new profile starts with.
+    behaviours: PresetBehaviours
     handbrake_settings: HandbrakeSettings
 
 
