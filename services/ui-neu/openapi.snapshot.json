@@ -13884,6 +13884,14 @@
         "title": "KeydbStatusReport",
         "description": "Body of POST /api/ripper/keydb-status \u2014 the ripper's community-keydb\nfetch outcome. Global (not per-drive); the backend writes it to the Config\nsingleton. `vuk_count` / `age_days` are present on ok / fresh_kept.\nBoth fields are None on all other states."
       },
+      "LanguageListsBehaviour": {
+        "type": "string",
+        "enum": [
+          "fill",
+          "leave"
+        ],
+        "title": "LanguageListsBehaviour"
+      },
       "LoginRequest": {
         "properties": {
           "username": {
@@ -15796,6 +15804,26 @@
                 "type": "null"
               }
             ]
+          },
+          "ten_bit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenBitBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language_lists": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LanguageListsBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -16311,6 +16339,39 @@
           "hw_decode": {
             "type": "boolean",
             "title": "Hw Decode"
+          },
+          "eight_bit_only": {
+            "type": "boolean",
+            "title": "Eight Bit Only",
+            "default": false
+          },
+          "audio_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Languages"
           }
         },
         "type": "object",
@@ -18311,6 +18372,14 @@
           "expansion"
         ],
         "title": "TemplatePreviewResponse"
+      },
+      "TenBitBehaviour": {
+        "type": "string",
+        "enum": [
+          "allow_8bit",
+          "require_10bit"
+        ],
+        "title": "TenBitBehaviour"
       },
       "TrackClaim": {
         "properties": {

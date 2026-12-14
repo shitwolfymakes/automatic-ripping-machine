@@ -931,18 +931,21 @@ def _seed_behaviours(
     db.rows["transcode_presets"][0].behaviours = profile
 
 
+_NO_LISTS = {"eight_bit_only": False, "audio_languages": None, "subtitle_languages": None}
+
+
 def test_register_resolves_behaviours_for_a_dvd_job() -> None:
     db = FakeSession()
     _seed_behaviours(db)
     r = _register(_make_app(db))
     assert r.status_code == 200, r.text
-    assert r.json()["behaviours"] == {"deinterlace": True, "hw_decode": True}
+    assert r.json()["behaviours"] == {"deinterlace": True, "hw_decode": True, **_NO_LISTS}
 
 
 def test_register_resolves_behaviours_for_a_bluray_job() -> None:
     db = FakeSession()
     _seed_behaviours(db, disc_type=DiscType.BLURAY)
-    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": False, "hw_decode": True}
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": False, "hw_decode": True, **_NO_LISTS}
 
 
 def test_register_applies_the_global_behaviours() -> None:
@@ -950,19 +953,19 @@ def test_register_applies_the_global_behaviours() -> None:
     _seed_behaviours(
         db, disc_type=DiscType.BLURAY, deinterlace=DeinterlaceBehaviour.ALWAYS, hw_decode=HwDecodeBehaviour.OFF
     )
-    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": False}
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": False, **_NO_LISTS}
 
 
 def test_register_lets_the_profile_override_the_global_behaviours() -> None:
     db = FakeSession()
     _seed_behaviours(db, deinterlace=DeinterlaceBehaviour.ALWAYS, profile={"deinterlace": "off", "hw_decode": "off"})
-    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": None, "hw_decode": False}
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": None, "hw_decode": False, **_NO_LISTS}
 
 
 def test_register_without_a_config_row_resolves_the_defaults() -> None:
     db = FakeSession()
     _seed(db)
-    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": True}
+    assert _register(_make_app(db)).json()["behaviours"] == {"deinterlace": True, "hw_decode": True, **_NO_LISTS}
 
 
 def test_register_without_a_preset_has_no_behaviours() -> None:

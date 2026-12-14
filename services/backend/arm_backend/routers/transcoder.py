@@ -53,7 +53,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
-from arm_common.enums import DeinterlaceBehaviour, HwDecodeBehaviour
+from arm_common.enums import DeinterlaceBehaviour, HwDecodeBehaviour, LanguageListsBehaviour, TenBitBehaviour
 from arm_common.models import Job, Track
 from arm_common.schemas import (
     ClaimTaskResponse,
@@ -118,6 +118,11 @@ async def _resolved_behaviours(db: AsyncSession, preset: TranscodePreset, job: J
         global_hw_decode=cfg.transcode_hw_decode if cfg is not None else HwDecodeBehaviour.AUTO,
         profile=PresetBehaviours.model_validate(preset.behaviours) if preset.behaviours is not None else None,
         disc_type=job.disc_type,
+        global_ten_bit=TenBitBehaviour.ALLOW_8BIT,
+        global_language_lists=LanguageListsBehaviour.FILL,
+        audio_languages=(),
+        subtitle_languages=(),
+        device_lacks_ten_bit=False,
     )
 
 

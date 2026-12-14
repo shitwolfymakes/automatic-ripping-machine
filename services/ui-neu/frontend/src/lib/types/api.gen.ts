@@ -3174,6 +3174,11 @@ export type KeydbStatusReport = {
 };
 
 /**
+ * LanguageListsBehaviour
+ */
+export type LanguageListsBehaviour = 'fill' | 'leave';
+
+/**
  * LoginRequest
  */
 export type LoginRequest = {
@@ -4204,6 +4209,8 @@ export type PathStatus = {
 export type PresetBehaviours = {
     deinterlace?: DeinterlaceBehaviour | null;
     hw_decode?: HwDecodeBehaviour | null;
+    ten_bit?: TenBitBehaviour | null;
+    language_lists?: LanguageListsBehaviour | null;
 };
 
 /**
@@ -4503,6 +4510,18 @@ export type ResolvedBehaviours = {
      * Hw Decode
      */
     hw_decode: boolean;
+    /**
+     * Eight Bit Only
+     */
+    eight_bit_only?: boolean;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
 };
 
 /**
@@ -5640,6 +5659,11 @@ export type TemplatePreviewResponse = {
      */
     expansion_without_optional?: string | null;
 };
+
+/**
+ * TenBitBehaviour
+ */
+export type TenBitBehaviour = 'allow_8bit' | 'require_10bit';
 
 /**
  * TrackClaim
