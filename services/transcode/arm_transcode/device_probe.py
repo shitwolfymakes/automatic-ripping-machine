@@ -1,5 +1,6 @@
-"""Per-device encoder probe: a real 2-second test encode per
-catalog encoder of the vendor. Verified = exit 0 AND a non-empty output file."""
+"""Per-device encoder probe: a real 2-second test encode per catalog
+encoder of the vendor, plus one for its 10-bit variant where the catalog
+has one. Verified = exit 0 AND a non-empty output file."""
 
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from arm_common import GpuVendor
-from arm_common.encoders import EncoderSpec, gpu_encoders_for_vendor
+from arm_common.encoders import EncoderSpec, gpu_encoders_for_vendor, ten_bit_engine_encoder, ten_bit_kind
 
 Runner = Callable[[list[str], float], tuple[int, str]]
 
@@ -40,7 +41,7 @@ def _default_run(argv: list[str], timeout: float) -> tuple[int, str]:
     return proc.returncode, " | ".join([line for line in lines if line][-5:])
 
 
-def probe_command(spec: EncoderSpec, clip: Path, out: Path, device: str) -> list[str]:
+def probe_command(spec: EncoderSpec, clip: Path, out: Path, device: str, *, encoder: str) -> list[str]:
     if spec.engine == "ffmpeg_vaapi":
         return [
             "ffmpeg",
@@ -55,12 +56,12 @@ def probe_command(spec: EncoderSpec, clip: Path, out: Path, device: str) -> list
             "-vf",
             "format=nv12,hwupload",
             "-c:v",
-            str(spec.engine_encoder),
+            encoder,
             "-f",
             "matroska",
             str(out),
         ]
-    return ["HandBrakeCLI", "-i", str(clip), "--encoder", str(spec.engine_encoder), "-o", str(out)]
+    return ["HandBrakeCLI", "-i", str(clip), "--encoder", encoder, "-o", str(out)]
 
 
 def probe_device(
@@ -76,10 +77,15 @@ def probe_device(
         verified: list[str] = []
         errors: dict[str, str] = {}
         for spec in gpu_encoders_for_vendor(vendor):
-            target = tmpdir / f"{spec.id}.mkv"
-            rc, out = runner(probe_command(spec, clip, target, device), ENCODE_TIMEOUT_S)
-            if rc == 0 and target.exists() and target.stat().st_size > 0:
-                verified.append(str(spec.codec))
-            else:
-                errors[spec.id] = out or f"exit {rc}, no output"
+            runs = [(spec.id, str(spec.engine_encoder), str(spec.codec))]
+            ten_bit = ten_bit_engine_encoder(spec)
+            if ten_bit:
+                runs.append((f"{spec.id}_10bit", ten_bit, ten_bit_kind(str(spec.codec))))
+            for key, encoder, kind in runs:
+                target = tmpdir / f"{key}.mkv"
+                rc, out = runner(probe_command(spec, clip, target, device, encoder=encoder), ENCODE_TIMEOUT_S)
+                if rc == 0 and target.exists() and target.stat().st_size > 0:
+                    verified.append(kind)
+                else:
+                    errors[key] = out or f"exit {rc}, no output"
         return {"verified": verified, "errors": errors}

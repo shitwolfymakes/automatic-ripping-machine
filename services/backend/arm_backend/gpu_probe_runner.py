@@ -57,7 +57,8 @@ from arm_backend.transcode_dispatcher import TranscodeDispatcher
 from arm_backend.transcode_images import image_for
 from arm_backend.ws import WSHub
 from arm_common import Gpu
-from arm_common.enums import GpuStatus, VideoCodec
+from arm_common.encoders import PROBE_KINDS
+from arm_common.enums import GpuStatus
 
 logger = logging.getLogger("arm_backend.gpu_probe_runner")
 
@@ -75,7 +76,6 @@ MAX_ERROR_CHARS = 500
 # How long shutdown waits for cancelled probes to remove their containers.
 SHUTDOWN_GRACE_S = 5.0
 _STDERR_TAIL_LINES = 5
-_KNOWN_CODECS = frozenset(c.value for c in VideoCodec)
 
 # (verified encoders, error). Verified is None when the probe never got to
 # test the device (no container, a docker error, a timeout, or the entrypoint
@@ -168,7 +168,7 @@ def probe_outcome(payload: dict[str, Any]) -> ProbeOutcome:
     verified: list[str] = []
     unknown: list[str] = []
     for codec in payload["verified"]:
-        if isinstance(codec, str) and codec in _KNOWN_CODECS:
+        if isinstance(codec, str) and codec in PROBE_KINDS:
             if codec not in verified:
                 verified.append(codec)
         elif str(codec) not in unknown:

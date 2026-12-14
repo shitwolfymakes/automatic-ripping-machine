@@ -35,6 +35,7 @@ _CPU_ENGINE_ENCODER = {"h264": "x264", "h265": "x265", "av1": "svt_av1"}
 _VAAPI_ENGINE_ENCODER = {"h264": "h264_vaapi", "h265": "hevc_vaapi", "av1": "av1_vaapi"}
 _VENDOR_LABEL = {GpuVendor.QSV: "Intel QSV", GpuVendor.NVENC: "NVIDIA NVENC", GpuVendor.VAAPI: "AMD VAAPI"}
 
+_TEN_BIT_CODECS = frozenset({"h265", "av1"})
 VENDOR_RANK: dict[GpuVendor, int] = {GpuVendor.NVENC: 0, GpuVendor.QSV: 1, GpuVendor.VAAPI: 2}
 
 
@@ -134,6 +135,26 @@ def gpu_encoder_for(vendor: GpuVendor, codec: str) -> EncoderSpec | None:
         if s.codec == codec:
             return s
     return None
+
+
+def ten_bit_kind(codec: str) -> str:
+    """The probe kind recording that a GPU verified ``codec`` at 10-bit."""
+    return f"{codec}_10"
+
+
+PROBE_KINDS: frozenset[str] = frozenset({*_CODECS, *(ten_bit_kind(c) for c in _TEN_BIT_CODECS)})
+
+
+def ten_bit_engine_encoder(spec: EncoderSpec) -> str | None:
+    """The HandBrake 10-bit encoder name for a GPU spec, or None where the
+    catalog has no 10-bit variant (h264, VAAPI, cpu, any, preset)."""
+    if spec.engine == "handbrake" and spec.kind == "gpu" and spec.codec in _TEN_BIT_CODECS:
+        return f"{spec.engine_encoder}_10bit"
+    return None
+
+
+def gpu_has_ten_bit(gpu: Gpu, codec: str) -> bool:
+    return ten_bit_kind(codec) in (gpu.encoder_kinds or [])
 
 
 def gpu_is_eligible(gpu: Gpu, codec: str) -> bool:

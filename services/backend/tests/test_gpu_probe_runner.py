@@ -979,3 +979,7 @@ async def test_orphan_cleanup_without_docker_is_a_no_op() -> None:
 
 def test_timeout_constant() -> None:
     assert runner_mod.PROBE_TIMEOUT_S == 120
+
+
+def test_probe_outcome_keeps_ten_bit_kinds():
+    assert runner_mod.probe_outcome({"verified": ["h265", "h265_10"], "errors": {}}) == (["h265", "h265_10"], None)

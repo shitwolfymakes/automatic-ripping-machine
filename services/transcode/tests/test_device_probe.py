@@ -33,12 +33,12 @@ class FakeRunner:
 
 def test_qsv_all_verified(tmp_path):
     r = probe_device(GpuVendor.QSV, "/dev/dri/renderD129", run=FakeRunner(), workdir=tmp_path)
-    assert r == {"verified": ["h264", "h265", "av1"], "errors": {}}
+    assert r == {"verified": ["h264", "h265", "h265_10", "av1", "av1_10"], "errors": {}}
 
 
 def test_partial_verification(tmp_path):
     r = probe_device(GpuVendor.QSV, "/dev/dri/renderD129", run=FakeRunner(fail_for={"qsv_av1"}), workdir=tmp_path)
-    assert r["verified"] == ["h264", "h265"]
+    assert r["verified"] == ["h264", "h265", "h265_10", "av1_10"]
     assert "qsv_av1" in r["errors"]
 
 
@@ -58,7 +58,13 @@ def test_empty_output_is_not_verified(tmp_path):
             return 0, ""  # exit 0 but no file written
 
     r = probe_device(GpuVendor.NVENC, "nvidia://0", run=EmptyOut(), workdir=tmp_path)
-    assert r["verified"] == [] and set(r["errors"]) == {"nvenc_h264", "nvenc_h265", "nvenc_av1"}
+    assert r["verified"] == [] and set(r["errors"]) == {
+        "nvenc_h264",
+        "nvenc_h265",
+        "nvenc_h265_10bit",
+        "nvenc_av1",
+        "nvenc_av1_10bit",
+    }
 
 
 def test_clip_failure_raises(tmp_path):
@@ -67,7 +73,9 @@ def test_clip_failure_raises(tmp_path):
 
 
 def test_handbrake_test_command_shape(tmp_path):
-    cmd = probe_command(get_encoder("nvenc_h265"), tmp_path / "c.mkv", tmp_path / "o.mkv", "nvidia://0")
+    cmd = probe_command(
+        get_encoder("nvenc_h265"), tmp_path / "c.mkv", tmp_path / "o.mkv", "nvidia://0", encoder="nvenc_h265"
+    )
     assert cmd[0] == "HandBrakeCLI" and cmd[cmd.index("--encoder") + 1] == "nvenc_h265"
 
 
@@ -81,7 +89,7 @@ def test_permission_denied_encoder_lands_in_errors(tmp_path):
             return super().__call__(argv, timeout)
 
     r = probe_device(GpuVendor.QSV, "/dev/dri/renderD129", run=DeniedRunner(), workdir=tmp_path)
-    assert r["verified"] == ["h264", "av1"]
+    assert r["verified"] == ["h264", "h265_10", "av1", "av1_10"]
     assert r["errors"]["qsv_h265"] == "permission denied: HandBrakeCLI"
 
 
@@ -148,3 +156,15 @@ def test_default_run_permission_denied_returns_126(monkeypatch):
     rc, out = device_probe._default_run(["HandBrakeCLI"], 5.0)
     assert rc == 126
     assert "Permission denied" in out
+
+
+def test_nvenc_probe_records_ten_bit_kinds(tmp_path):
+    r = probe_device(GpuVendor.NVENC, "nvidia://0", run=FakeRunner(), workdir=tmp_path)
+    assert r["verified"] == ["h264", "h265", "h265_10", "av1", "av1_10"]
+
+
+def test_a_failed_ten_bit_encode_keeps_the_codec(tmp_path):
+    runner = FakeRunner(fail_for={"qsv_h265_10bit"})
+    r = probe_device(GpuVendor.QSV, "/dev/dri/renderD129", run=runner, workdir=tmp_path)
+    assert "h265" in r["verified"] and "h265_10" not in r["verified"]
+    assert "qsv_h265_10bit" in r["errors"]
