@@ -32,7 +32,8 @@ export interface Draft {
 	encoder: string;
 	extra_args: string;
 	settings: HandbrakeSettings;
-	/** Encoder family -> HandBrake preset name, as stored; the editor shows it and does not change it. */
+	/** Encoder family -> HandBrake preset name, as stored; the editor shows it and does not change it.
+	 * Null once the base preset moves: ARM then fills the stock bases of the new one. */
 	family_bases: Record<string, string> | null;
 	behaviours: DraftBehaviours;
 	/** Pinned to the encoder of a HandBrake export; set at creation only. */
@@ -65,6 +66,13 @@ export function initialDraft(preset: TranscodePresetView | null): Draft {
 		},
 		imported: preset?.imported ?? false
 	};
+}
+
+// The source's family bases belong to its base preset: they stay while the draft is on that preset and
+// drop to null on any other, so the save leaves ARM to fill the stock bases of the new one.
+export function sourceBases(d: Draft, source: TranscodePresetView | null): Draft {
+	const onSource = source !== null && d.preset_ref === (source.preset_ref ?? null);
+	return { ...d, family_bases: onSource ? (source.family_bases ?? null) : null };
 }
 
 // vaapi_* catalog ids are the ffmpeg_vaapi engine: HandBrake settings do not apply to them.

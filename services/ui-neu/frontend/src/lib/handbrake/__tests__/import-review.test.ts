@@ -178,6 +178,11 @@ describe('applyProposal', () => {
 		expect(d.preset_ref).toBeNull();
 	});
 
+	it('clears the family bases, so ARM fills them for the new base', () => {
+		const stored = { ...initialDraft(null), family_bases: { nvenc_h264: 'H.264 NVENC 1080p' } };
+		expect(applyProposal(stored, PLEX, false).family_bases).toBeNull();
+	});
+
 	it('keeps a name the draft already has', () => {
 		const d = applyProposal({ ...initialDraft(null), name: 'Mine' }, PLEX, true);
 		expect(d.name).toBe('Mine');

@@ -30,7 +30,14 @@
 		type SidebarMode
 	} from '$lib/handbrake/display';
 	import { applyField, onBaseChange, type Bases } from '$lib/handbrake/draft-rules';
-	import { draftToCreate, draftToUpdate, initialDraft, showTabs, type PresetField } from '$lib/handbrake/draft';
+	import {
+		draftToCreate,
+		draftToUpdate,
+		initialDraft,
+		showTabs,
+		sourceBases,
+		type PresetField
+	} from '$lib/handbrake/draft';
 	import { panelCards, type FilterState } from '$lib/handbrake/visibility';
 	import { saveFailure, type SaveFailure } from '$lib/api/save-failure';
 	import { applyProposal } from '$lib/handbrake/import-review';
@@ -123,7 +130,7 @@
 		draft = applyField(draft, field, value, schema, bases);
 		await loadBase();
 		// A base fetched just now can only be resolved once it has loaded.
-		if (field === 'preset_ref') draft = onBaseChange(draft, draft.preset_ref, schema, bases);
+		if (field === 'preset_ref') draft = sourceBases(onBaseChange(draft, draft.preset_ref, schema, bases), preset);
 	}
 
 	function onbehaviour(key: BehaviourKey, value: string) {

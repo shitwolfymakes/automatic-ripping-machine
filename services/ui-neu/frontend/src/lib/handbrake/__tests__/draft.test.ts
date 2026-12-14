@@ -8,7 +8,8 @@ import {
 	initialDraft,
 	isVaapiEncoder,
 	settingsCount,
-	showTabs
+	showTabs,
+	sourceBases
 } from '../draft';
 
 function preset(over: Partial<TranscodePresetView> = {}): TranscodePresetView {
@@ -67,6 +68,26 @@ describe('initialDraft', () => {
 		expect(d.family_bases).toEqual({ nvenc_h264: 'H.264 NVENC 1080p' });
 		expect(d.behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
 		expect(d.imported).toBe(true);
+	});
+});
+
+describe('sourceBases', () => {
+	const stored = { nvenc_h265: 'H.265 NVENC 1080p' };
+	const source = preset({ preset_ref: 'H.265 MKV 1080p30', family_bases: stored });
+
+	it('keeps the source bases while the draft is on the source base preset', () => {
+		expect(sourceBases(draft({ preset_ref: 'H.265 MKV 1080p30' }), source).family_bases).toEqual(stored);
+	});
+
+	it('drops them once the base preset moves elsewhere, so ARM fills the stock ones', () => {
+		expect(
+			sourceBases(draft({ preset_ref: 'H.265 MKV 2160p60 4K', family_bases: stored }), source).family_bases
+		).toBeNull();
+		expect(sourceBases(draft({ preset_ref: null, family_bases: stored }), source).family_bases).toBeNull();
+	});
+
+	it('has nothing to keep for a draft with no source', () => {
+		expect(sourceBases(draft({ preset_ref: 'H.265 MKV 1080p30', family_bases: stored }), null).family_bases).toBeNull();
 	});
 
 	it('reads a null behaviours view as Inherit on both', () => {

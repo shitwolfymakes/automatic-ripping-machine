@@ -194,9 +194,8 @@ async def create_transcode_preset(
 ) -> TranscodePresetView:
     _validate_encoder(req.encoder, req.tool, req.container)
     settings = normalise_settings(req.handbrake_settings)
-    family_bases = (
-        req.family_bases if "family_bases" in req.model_fields_set else _stock_bases(req.tool, req.preset_ref)
-    )
+    # Null or omitted lets ARM fill the stock GPU bases; an explicit {} means none.
+    family_bases = req.family_bases if req.family_bases is not None else _stock_bases(req.tool, req.preset_ref)
     _check_settings(
         store,
         tool=req.tool,

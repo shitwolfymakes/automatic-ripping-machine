@@ -557,6 +557,15 @@ def test_create_on_a_stock_base_fills_the_gpu_bases(signing_key: bytes) -> None:
     assert db.rows["transcode_presets"][0].family_bases == expected
 
 
+def test_create_with_null_family_bases_fills_the_gpu_bases(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json={**_H265_BODY, "family_bases": None}, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["family_bases"] == {"nvenc_h265": "H.265 NVENC 1080p", "qsv_h265": "H.265 QSV 1080p"}
+
+
 def test_create_with_explicit_empty_family_bases_stays_empty(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)

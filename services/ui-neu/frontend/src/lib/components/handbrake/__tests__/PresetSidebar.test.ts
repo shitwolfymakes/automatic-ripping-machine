@@ -945,6 +945,32 @@ describe('base preset per encoder', () => {
 		expect(within(list).queryByRole('combobox')).not.toBeInTheDocument();
 	});
 
+	it('drops the stored bases once the base preset moves off the loaded one, and saves without them', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		const stored = { nvenc_h265: 'H.265 NVENC 1080p' };
+		mountWithGlobals(preset({ preset_ref: 'H.265 MKV 1080p30', family_bases: stored }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 1080p30' } });
+		expect(screen.getByTestId('tp-family-bases')).toBeInTheDocument();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1]).not.toHaveProperty('family_bases');
+	});
+
+	it('creates with null bases once the base preset moves off the source one', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		const source = preset({ preset_ref: 'H.265 MKV 1080p30', family_bases: { nvenc_h265: 'H.265 NVENC 1080p' } });
+		mountWithGlobals(source, 'new');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].family_bases).toBeNull();
+	});
+
 	it('is left out when the preset has no family bases', async () => {
 		mountWithGlobals(preset({ family_bases: null }), 'edit');
 		await ready();
