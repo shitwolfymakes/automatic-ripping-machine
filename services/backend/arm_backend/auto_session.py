@@ -29,7 +29,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
-from arm_backend import job_events
+from arm_backend import job_events, transcode_dispatcher
 from arm_backend.config import effective_transcode_capable, settings
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.session_eviction import evict_colliding_tasks
@@ -58,6 +58,7 @@ from arm_backend.transcode_apply import (
     transcode_enabled_now,
     uses_default_music_identity,
 )
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_refusal
 from arm_backend.ws import WSHub
 from arm_common import (
     Job,
@@ -259,6 +260,13 @@ async def encode_gate_refusal(db: AsyncSession, transcode_preset: TranscodePrese
         return EncodeRefusal(
             "encoder_unavailable", _encoder_unavailable_detail(transcode_preset), transcode_preset.encoder
         )
+    schema = transcode_dispatcher.active_handbrake_schema()
+    schema_wait = schema_wait_refusal(transcode_preset, schema)
+    if schema_wait is not None:
+        return EncodeRefusal("encoder_unavailable", schema_wait, transcode_preset.encoder)
+    ten_bit = await ten_bit_refusal(db, transcode_preset, schema, transcode_dispatcher.gpu_awaiting_probe)
+    if ten_bit is not None:
+        return EncodeRefusal("encoder_unavailable", ten_bit, transcode_preset.encoder)
     return None
 
 

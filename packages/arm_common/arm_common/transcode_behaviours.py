@@ -5,9 +5,17 @@ inherits). The backend resolves both against the disc type; the transcoder
 applies the result.
 """
 
+from collections.abc import Sequence
+
 from pydantic import BaseModel, ConfigDict
 
-from arm_common.enums import DeinterlaceBehaviour, DiscType, HwDecodeBehaviour
+from arm_common.enums import (
+    DeinterlaceBehaviour,
+    DiscType,
+    HwDecodeBehaviour,
+    LanguageListsBehaviour,
+    TenBitBehaviour,
+)
 
 
 class PresetBehaviours(BaseModel):
@@ -15,9 +23,33 @@ class PresetBehaviours(BaseModel):
 
     deinterlace: DeinterlaceBehaviour | None = None
     hw_decode: HwDecodeBehaviour | None = None
+    ten_bit: TenBitBehaviour | None = None
+    language_lists: LanguageListsBehaviour | None = None
 
 
-IMPORT_START_BEHAVIOURS = PresetBehaviours(deinterlace=DeinterlaceBehaviour.OFF, hw_decode=HwDecodeBehaviour.OFF)
+IMPORT_START_BEHAVIOURS = PresetBehaviours(
+    deinterlace=DeinterlaceBehaviour.OFF,
+    hw_decode=HwDecodeBehaviour.OFF,
+    language_lists=LanguageListsBehaviour.LEAVE,
+)
+
+
+class GlobalBehaviours(BaseModel):
+    """The global behaviour settings read from the config row in one go; the defaults match the config defaults."""
+
+    deinterlace: DeinterlaceBehaviour = DeinterlaceBehaviour.AUTO
+    hw_decode: HwDecodeBehaviour = HwDecodeBehaviour.AUTO
+    ten_bit: TenBitBehaviour = TenBitBehaviour.ALLOW_8BIT
+    language_lists: LanguageListsBehaviour = LanguageListsBehaviour.FILL
+    audio_languages: list[str] = []
+    subtitle_languages: list[str] = []
+
+
+def effective_ten_bit(global_ten_bit: TenBitBehaviour, profile: PresetBehaviours | None) -> TenBitBehaviour:
+    """The profile's 10-bit behaviour when it sets one, else the global one."""
+    if profile is not None and profile.ten_bit is not None:
+        return profile.ten_bit
+    return global_ten_bit
 
 
 class ResolvedBehaviours(BaseModel):
@@ -25,6 +57,11 @@ class ResolvedBehaviours(BaseModel):
     # profile's own filters alone.
     deinterlace: bool | None
     hw_decode: bool
+    # True caps the encode at 8-bit. The language lists are filled in only where the profile sets none;
+    # None leaves the profile's own lists alone.
+    eight_bit_only: bool = False
+    audio_languages: list[str] | None = None
+    subtitle_languages: list[str] | None = None
 
 
 def resolve_behaviours(
@@ -33,14 +70,22 @@ def resolve_behaviours(
     global_hw_decode: HwDecodeBehaviour,
     profile: PresetBehaviours | None,
     disc_type: DiscType,
+    global_ten_bit: TenBitBehaviour,
+    global_language_lists: LanguageListsBehaviour,
+    audio_languages: Sequence[str],
+    subtitle_languages: Sequence[str],
+    device_lacks_ten_bit: bool,
 ) -> ResolvedBehaviours:
     deinterlace = global_deinterlace
     hw_decode = global_hw_decode
+    language_lists = global_language_lists
     if profile is not None:
         if profile.deinterlace is not None:
             deinterlace = profile.deinterlace
         if profile.hw_decode is not None:
             hw_decode = profile.hw_decode
+        if profile.language_lists is not None:
+            language_lists = profile.language_lists
 
     # Auto deinterlaces everything but Blu-ray: comb detection only touches combed frames, so a disc of
     # unknown type costs speed at worst, never picture.
@@ -51,7 +96,12 @@ def resolve_behaviours(
         resolved_deinterlace = disc_type is not DiscType.BLURAY
     else:
         resolved_deinterlace = None
+    fill = language_lists is LanguageListsBehaviour.FILL
     return ResolvedBehaviours(
         deinterlace=resolved_deinterlace,
         hw_decode=hw_decode is HwDecodeBehaviour.AUTO,
+        eight_bit_only=device_lacks_ten_bit
+        and effective_ten_bit(global_ten_bit, profile) is TenBitBehaviour.ALLOW_8BIT,
+        audio_languages=list(audio_languages) if fill and audio_languages else None,
+        subtitle_languages=list(subtitle_languages) if fill and subtitle_languages else None,
     )

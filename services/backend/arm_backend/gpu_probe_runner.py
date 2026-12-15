@@ -65,15 +65,24 @@ from arm_backend.transcode_images import image_for
 from arm_backend.transcode_queue import live_slots
 from arm_backend.ws import WSHub
 from arm_common import Gpu
+from arm_common.encoders import (
+    ENCODERS,
+    PROBE_ENCODE_TIMEOUT_S,
+    PROBE_KINDS,
+    max_probe_runs,
+    ten_bit_engine_encoder,
+)
 from arm_common.enums import VideoCodec
 
 logger = logging.getLogger("arm_backend.gpu_probe_runner")
 
-# Overall budget for one probe container: startup, test-clip generation, and
-# one short test encode per catalog encoder of the vendor. Choosing the image
-# can pull a missing per-vendor variant first; that pull happens before the
-# container starts and is not counted against this timeout.
-PROBE_TIMEOUT_S = 120
+# Overall budget for one probe container: a startup margin (which also covers
+# test-clip generation) plus the per-encode timeout for every test encode the
+# busiest vendor runs. A probe that times out counts as never having run.
+# Choosing the image can pull a missing per-vendor variant first; that pull
+# happens before the container starts and is not counted against this timeout.
+PROBE_STARTUP_MARGIN_S = 60
+PROBE_TIMEOUT_S = PROBE_STARTUP_MARGIN_S + int(max_probe_runs() * PROBE_ENCODE_TIMEOUT_S)
 PROBE_COMMAND = ["python", "-m", "arm_transcode.main", "--probe-device"]
 # Distinct from the dispatcher's task label so the transcode orphan sweeps
 # never mistake a probe container for a task's transcoder.
@@ -83,20 +92,38 @@ MAX_ERROR_CHARS = 500
 # How long shutdown waits for cancelled probes to remove their containers.
 SHUTDOWN_GRACE_S = 5.0
 _STDERR_TAIL_LINES = 5
-_KNOWN_CODECS = frozenset(c.value for c in VideoCodec)
 
-# (verified encoders, error). Verified is None when the probe never got to
-# test the device (no container, a docker error, a timeout, or the entrypoint
-# refusing a folder it cannot use): that says nothing about its encoders, so
-# the row keeps the ones it had.
-ProbeOutcome = tuple[list[str] | None, str | None]
+# (verified encoders, error, per-encoder errors). Verified is None when the
+# probe never got to test the device (no container, a docker error, a timeout,
+# or the entrypoint refusing a folder it cannot use): that says nothing about
+# its encoders, so the row keeps the ones it had and its per-encoder errors.
+# The per-encoder errors are None exactly when verified is None.
+ProbeOutcome = tuple[list[str] | None, str | None, dict[str, str] | None]
+
+
+def _known_probe_encoder_ids() -> frozenset[str]:
+    """Catalog GPU encoder ids, plus the `<id>_10bit` key of each one the
+    worker also probes at 10-bit."""
+    ids: set[str] = set()
+    for encoder_id, spec in ENCODERS.items():
+        if spec.kind != "gpu":
+            continue
+        ids.add(encoder_id)
+        if ten_bit_engine_encoder(spec) is not None:
+            ids.add(f"{encoder_id}_10bit")
+    return frozenset(ids)
+
+
+KNOWN_PROBE_ENCODER_IDS = _known_probe_encoder_ids()
 
 
 def _needs_boot_probe(gpu: Gpu) -> bool:
     """An enabled row that was never probed, has no verified encoder, or last
     reported a folder problem (so a restart after fixing it clears the warning)."""
     folder_problem = (gpu.probe_error or "").startswith(ACCESS_ERROR_PREFIX)
-    return gpu.enabled and (gpu.probed_at is None or not gpu.encoder_kinds or folder_problem)
+    return gpu.enabled and (
+        gpu.probed_at is None or not any(c in (gpu.encoder_kinds or []) for c in VideoCodec) or folder_problem
+    )
 
 
 def _truncate(text: str) -> str:
@@ -171,24 +198,30 @@ def _device_refused(exc: Exception, gpu: Gpu) -> bool:
 
 
 def probe_outcome(payload: dict[str, Any]) -> ProbeOutcome:
-    """`(verified codecs, probe_error)` from a successful probe's result.
-    Codecs outside the catalog vocabulary are dropped and noted."""
+    """`(verified codecs, probe_error, per-encoder errors)` from a successful
+    probe's result. Codecs outside the catalog vocabulary are dropped and
+    noted; per-encoder errors keep only catalog encoder ids, truncated."""
     verified: list[str] = []
     unknown: list[str] = []
     for codec in payload["verified"]:
-        if isinstance(codec, str) and codec in _KNOWN_CODECS:
+        if isinstance(codec, str) and codec in PROBE_KINDS:
             if codec not in verified:
                 verified.append(codec)
         elif str(codec) not in unknown:
             unknown.append(str(codec))
+    errors = payload.get("errors")
+    encoder_errors = (
+        {enc: _truncate(str(msg)) for enc, msg in errors.items() if enc in KNOWN_PROBE_ENCODER_IDS}
+        if isinstance(errors, dict)
+        else {}
+    )
     notes: list[str] = []
     if not verified:
-        errors = payload.get("errors")
         details = [f"{enc}: {msg}" for enc, msg in errors.items()] if isinstance(errors, dict) else []
         notes.append("no encoder verified" + (": " + "; ".join(details) if details else ""))
     if unknown:
         notes.append("ignored unknown codec(s) from the probe: " + ", ".join(unknown))
-    return verified, _truncate("; ".join(notes)) if notes else None
+    return verified, _truncate("; ".join(notes)) if notes else None, encoder_errors
 
 
 class GpuProbeRunner:
@@ -360,8 +393,8 @@ class GpuProbeRunner:
             if docker is None:
                 logger.info("gpu probe: no docker client; not probing %s", gpu_id)
                 return
-            verified, error = await self._run_container(docker, gpu)
-            await self._write(gpu_id, verified, error)
+            verified, error, encoder_errors = await self._run_container(docker, gpu)
+            await self._write(gpu_id, verified, error, encoder_errors)
         except Exception as exc:  # noqa: BLE001 - a probe failure must never escape its task
             logger.exception("gpu probe: %s failed unexpectedly: %s", gpu_id, exc)
 
@@ -411,14 +444,16 @@ class GpuProbeRunner:
             detail = _truncate(f"probe container could not start: {exc}")
             # Docker refusing the device itself says the device is gone or
             # broken: that verifies nothing, unlike a daemon or transport fault.
-            return ([] if _device_refused(exc, gpu) else None), detail
+            if _device_refused(exc, gpu):
+                return [], detail, {}
+            return None, detail, None
         try:
             try:
                 result = await asyncio.to_thread(container.wait, timeout=PROBE_TIMEOUT_S)
             except Exception as exc:  # noqa: BLE001 - reported on the row
                 if is_timeout(exc):
-                    return None, f"probe timed out after {PROBE_TIMEOUT_S} s; the probe container was removed"
-                return None, _truncate(f"probe failed while waiting for the container: {exc}")
+                    return None, f"probe timed out after {PROBE_TIMEOUT_S} s; the probe container was removed", None
+                return None, _truncate(f"probe failed while waiting for the container: {exc}"), None
             raw_code = result.get("StatusCode")
             status_code = raw_code if isinstance(raw_code, int) else -1
             stdout = await asyncio.to_thread(container.logs, stdout=True, stderr=False)
@@ -439,8 +474,8 @@ class GpuProbeRunner:
         else is a failed probe that verified nothing."""
         failure = parse_access_failure(stderr)
         if failure is not None:
-            return None, _truncate(access_failure_message(failure, self._settings))
-        return [], probe_failure_error(status_code, stderr)
+            return None, _truncate(access_failure_message(failure, self._settings)), None
+        return [], probe_failure_error(status_code, stderr), {}
 
     async def _remove_probe_containers(self, docker: Any, gpu_id: str) -> None:
         """Remove every container labelled as this row's probe. Only called
@@ -459,7 +494,13 @@ class GpuProbeRunner:
             except Exception as exc:  # noqa: BLE001 - best-effort cleanup
                 logger.warning("gpu probe: could not remove the unstarted probe container for %s: %s", gpu_id, exc)
 
-    async def _write(self, gpu_id: str, verified: list[str] | None, error: str | None) -> None:
+    async def _write(
+        self,
+        gpu_id: str,
+        verified: list[str] | None,
+        error: str | None,
+        encoder_errors: dict[str, str] | None,
+    ) -> None:
         async with self._db_factory() as db:
             gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
             if gpu is None:
@@ -469,9 +510,10 @@ class GpuProbeRunner:
             # eligibility rule already excludes disabled rows. A probe that
             # never ran records only its error: wiping a verified list over
             # a transient docker fault would fail every pinned task queued
-            # for the device.
+            # for the device. Its per-encoder errors are kept for the same reason.
             if verified is not None:
                 gpu.encoder_kinds = verified
+                gpu.probe_encoder_errors = encoder_errors or {}
             gpu.probed_at = datetime.now(UTC)
             gpu.probe_error = error
             db.add(gpu)

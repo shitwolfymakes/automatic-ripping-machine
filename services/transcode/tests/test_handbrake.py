@@ -14,6 +14,7 @@ from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode.handbrake import (
     behaviour_args,
     build_handbrake_command,
+    _describe_behaviours,
     _PROGRESS_LINE_RE,
     _STDERR_TAIL_LINES,
     _consume_progress,
@@ -299,7 +300,7 @@ async def test_transcode_handbrake_logs_behaviours_and_command_line_at_info(
     argv = f"HandBrakeCLI -i {tmp_path / 'in.mkv'} -o {tmp_path / 'out.mkv'} --preset H.265 NVENC 1080p"
     argv += " --comb-detect --decomb --enable-hw-decoding nvdec"
     assert messages[:2] == [
-        (logging.INFO, "transcode behaviours: deinterlace=on hw_decode=on"),
+        (logging.INFO, "transcode behaviours: deinterlace=on hw_decode=on eight_bit_only=no languages=profile"),
         (logging.INFO, f"HandBrakeCLI command: {argv}"),
     ]
     assert not [m for _, m in messages if m.startswith("HandBrakeCLI launching")]
@@ -309,9 +310,15 @@ async def test_transcode_handbrake_logs_behaviours_and_command_line_at_info(
 @pytest.mark.parametrize(
     ("behaviours", "line"),
     [
-        (ResolvedBehaviours(deinterlace=False, hw_decode=False), "deinterlace=off hw_decode=off"),
-        (ResolvedBehaviours(deinterlace=None, hw_decode=True), "deinterlace=profile hw_decode=on"),
-        (None, "deinterlace=profile hw_decode=off"),
+        (
+            ResolvedBehaviours(deinterlace=False, hw_decode=False),
+            "deinterlace=off hw_decode=off eight_bit_only=no languages=profile",
+        ),
+        (
+            ResolvedBehaviours(deinterlace=None, hw_decode=True),
+            "deinterlace=profile hw_decode=on eight_bit_only=no languages=profile",
+        ),
+        (None, "deinterlace=profile hw_decode=off eight_bit_only=no languages=profile"),
     ],
 )
 async def test_transcode_handbrake_behaviours_line_renders_each_value(
@@ -572,9 +579,9 @@ def test_extra_args_without_a_deinterlace_option_keep_arm_deinterlace_flags(extr
 @pytest.mark.parametrize(
     ("deinterlace", "line"),
     [
-        (True, "deinterlace=extra_args hw_decode=off"),
-        (False, "deinterlace=extra_args hw_decode=off"),
-        (None, "deinterlace=profile hw_decode=off"),
+        (True, "deinterlace=extra_args hw_decode=off eight_bit_only=no languages=profile"),
+        (False, "deinterlace=extra_args hw_decode=off eight_bit_only=no languages=profile"),
+        (None, "deinterlace=profile hw_decode=off eight_bit_only=no languages=profile"),
     ],
 )
 async def test_transcode_handbrake_extra_args_deinterlace_wins_and_is_logged(
@@ -608,3 +615,11 @@ async def test_transcode_handbrake_extra_args_deinterlace_wins_and_is_logged(
     messages = [r.getMessage() for r in caplog.records]
     argv = f"HandBrakeCLI -i {tmp_path / 'in.mkv'} -o {tmp_path / 'out.mkv'} --preset H.265 MKV 1080p30 --decomb=bob"
     assert messages[:2] == [f"transcode behaviours: {line}", f"HandBrakeCLI command: {argv}"]
+
+
+def test_behaviours_log_line_names_depth_and_languages() -> None:
+    off = ResolvedBehaviours(
+        deinterlace=None, hw_decode=False, eight_bit_only=True, audio_languages=None, subtitle_languages=None
+    )
+    assert _describe_behaviours(off, None).endswith("eight_bit_only=yes languages=profile")
+    assert _describe_behaviours(off, None, True).endswith("eight_bit_only=yes languages=preferences")

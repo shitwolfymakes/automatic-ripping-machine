@@ -14,6 +14,7 @@ from arm_backend.gpu_claim import (
     assignment_with_no_candidate,
     exclude_ffmpeg_engine,
     exclude_invalid_families,
+    exclude_without_ten_bit,
     has_handbrake_settings,
     invalid_families,
     invalid_families_or_failure,
@@ -294,3 +295,12 @@ def test_cpu_fallback_fails_with_every_family_when_the_cpu_family_is_invalid() -
         action="fail",
         reason="no valid encoder for this preset: nvenc_h264: a; x264: c",
     )
+
+
+# --- exclude_without_ten_bit ----------------------------------------------------------------------
+
+
+def test_exclude_without_ten_bit_drops_the_devices_the_rule_flags() -> None:
+    nvenc, qsv = _gpu(GpuVendor.NVENC, 0), _gpu(GpuVendor.QSV, 1)
+    assert exclude_without_ten_bit([nvenc, qsv], rule=lambda g: g is nvenc) == [qsv]
+    assert exclude_without_ten_bit([nvenc, qsv], rule=lambda _g: False) == [nvenc, qsv]

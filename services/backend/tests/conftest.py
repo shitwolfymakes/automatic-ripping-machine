@@ -43,6 +43,25 @@ def job_log() -> LineCapture:
     return capture
 
 
+@pytest.fixture(autouse=True)
+def loaded_hb_schema(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The apply gate sees the committed HandBrake schema as loaded, as a running backend does once its first
+    dump is stored; without one, profiles with HandBrake settings (every built-in) would wait for it. Tests of
+    the missing-schema path use `no_hb_schema`."""
+    from arm_backend import transcode_dispatcher
+    from tests._hb_schema import fixture_schema
+
+    monkeypatch.setattr(transcode_dispatcher, "active_handbrake_schema", fixture_schema)
+
+
+@pytest.fixture
+def no_hb_schema(loaded_hb_schema: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No HandBrake schema loaded (a fresh install before its first dump)."""
+    from arm_backend import transcode_dispatcher
+
+    monkeypatch.setattr(transcode_dispatcher, "active_handbrake_schema", lambda: None)
+
+
 # The staging tests' database fixture (real aiosqlite, a recording hub); imported last so the
 # environment above is in place before `arm_backend` loads.
 from tests._stage_env import env  # noqa: E402, F401

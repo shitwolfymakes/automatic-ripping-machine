@@ -6,6 +6,8 @@
 	import { HIDDEN_SECRET } from '$lib/api/config';
 	import { readOnlyValue } from '$lib/settings/config-field';
 	import { providerDocsLink } from '$lib/settings/provider-settings';
+	import ChipPicker from '$lib/components/handbrake/ChipPicker.svelte';
+	import { languageListChoices } from '$lib/handbrake/languages';
 	import RankedListField from './RankedListField.svelte';
 	import MakemkvKeyField from './MakemkvKeyField.svelte';
 	import DiscHandlingField from './DiscHandlingField.svelte';
@@ -93,6 +95,16 @@
 	{:else if field.type === 'ranked'}
 		<FieldLabel label={field.label} {docsId} {docsLink} />
 		<RankedListField {field} bind:value {config} {helpId} {keyTab} {disabled} />
+	{:else if field.type === 'languages'}
+		<FieldLabel for={controlId} label={field.label} {docsId} />
+		<ChipPicker
+			id={controlId}
+			values={value as string[]}
+			options={null}
+			choices={languageListChoices()}
+			{disabled}
+			onchange={(v) => (value = v)}
+		/>
 	{:else}
 		{#if !labelledBy}<FieldLabel for={controlId} label={field.label} {docsId} {docsLink} />{/if}
 		<!-- The control and an optional trailing action (e.g. a Check button)

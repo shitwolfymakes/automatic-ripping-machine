@@ -20,6 +20,16 @@ class HwDecodeBehaviour(StrEnum):
     OFF = "off"
 
 
+class TenBitBehaviour(StrEnum):
+    ALLOW_8BIT = "allow_8bit"
+    REQUIRE_10BIT = "require_10bit"
+
+
+class LanguageListsBehaviour(StrEnum):
+    FILL = "fill"
+    LEAVE = "leave"
+
+
 # Video discs: a miss parks in review with every title listed, and an
 # unidentified rip of one finishes plain ripped, and a job's version policy
 # applies only to them. Any other disc that misses keeps the plain miss path.

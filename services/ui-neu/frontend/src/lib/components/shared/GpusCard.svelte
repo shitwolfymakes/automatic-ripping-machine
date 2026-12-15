@@ -16,6 +16,7 @@
 	import Toggle from '$lib/components/shared/Toggle.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import { probeFailures } from '$lib/gpus/encoder-kinds';
 	import GpuEncoderChips from './GpuEncoderChips.svelte';
 	import GpuInventoryRow from '$lib/components/shared/GpuInventoryRow.svelte';
 	import StatusStrip from '$lib/components/shared/StatusStrip.svelte';
@@ -25,7 +26,7 @@
 	// Shared by Settings > Transcoding and the setup walkthrough's Transcoding
 	// step. A probe is a real test encode run in a container (10-60 s); its
 	// result arrives as a `gpu.probed` event, so each device shows its own
-	// in-progress state until that event (or a 2-minute timeout). Each card's
+	// in-progress state until that event (or a 4-minute timeout). Each card's
 	// limit is edited in the GPU lane (GpuLane), which shares this list
 	// through `bind:gpus` and `bind:loaded`.
 	let {
@@ -197,11 +198,19 @@
 					{#if probes.isProbing(g.id)}
 						<StatusStrip tone="busy" title="Testing encoders..." detail="Takes 10 to 60 seconds" progress />
 					{:else if probes.timedOut(g.id)}
-						<StatusStrip tone="danger" title="Couldn't test" detail="No result after 2 minutes. Try Re-probe." />
+						<StatusStrip tone="danger" title="Couldn't test" detail="No result after 4 minutes. Try Re-probe." />
 					{/if}
 					{#if g.probe_error}
 						<p class="mono field-error" data-testid="gpu-probe-error-{g.id}">{g.probe_error}</p>
 					{/if}
+					{#each probeFailures(g.probe_encoder_errors ?? {}) as failure (failure.id)}
+						<p
+							class="mono {failure.id.endsWith('_10bit') ? 'gpus-card-note' : 'field-error'}"
+							data-testid="gpu-probe-failure-{g.id}-{failure.id}"
+						>
+							{failure.label}: {failure.reason}
+						</p>
+					{/each}
 				</div>
 			{/each}
 		</div>
