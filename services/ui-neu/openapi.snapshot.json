@@ -18981,7 +18981,9 @@
                   "no_outputs",
                   "media_mismatch",
                   "transcode_disabled",
-                  "encoder_unavailable"
+                  "encoder_unavailable",
+                  "schema_pending",
+                  "ten_bit_unavailable"
                 ]
               },
               {

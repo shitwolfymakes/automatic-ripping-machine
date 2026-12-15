@@ -263,10 +263,10 @@ async def encode_gate_refusal(db: AsyncSession, transcode_preset: TranscodePrese
     schema = transcode_dispatcher.active_handbrake_schema()
     schema_wait = schema_wait_refusal(transcode_preset, schema)
     if schema_wait is not None:
-        return EncodeRefusal("encoder_unavailable", schema_wait, transcode_preset.encoder)
+        return EncodeRefusal("schema_pending", schema_wait, transcode_preset.encoder)
     ten_bit = await ten_bit_refusal(db, transcode_preset, schema, transcode_dispatcher.gpu_awaiting_probe)
     if ten_bit is not None:
-        return EncodeRefusal("encoder_unavailable", ten_bit, transcode_preset.encoder)
+        return EncodeRefusal("ten_bit_unavailable", ten_bit, transcode_preset.encoder)
     return None
 
 
