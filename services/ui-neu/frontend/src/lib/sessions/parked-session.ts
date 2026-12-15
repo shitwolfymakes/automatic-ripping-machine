@@ -146,6 +146,18 @@ function plainCopy(
 				body: 'It queues when a GPU that offers this encoder is enabled or probed in',
 				link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
 			};
+		case 'schema_pending':
+			return {
+				title: `${name} is held: waiting for the transcoder's HandBrake options`,
+				body: 'It queues on its own once a transcoder reports them.',
+				link: null
+			};
+		case 'ten_bit_unavailable':
+			return {
+				title: `${name} is held: no GPU has verified 10-bit ${parked.encoder ?? 'for its encoder'}`,
+				body: 'Its profile requires 10-bit. It queues when a GPU with 10-bit is enabled or probed in',
+				link: { href: TRANSCODING_SETTINGS, label: 'Transcode GPUs' }
+			};
 		case 'no_outputs':
 			return { title: `${name} is held: no track gives it an output`, body: noOutputsBody(parked), link: null };
 		case 'template':

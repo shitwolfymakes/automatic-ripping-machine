@@ -46,9 +46,10 @@ _NO_OUTPUTS_DETAIL = (
 
 # Drain outcomes that keep the operator's pre-rip application as this disc's
 # choice: promoted now, or held until it can encode (transcoding switched back
-# on, or a GPU usable for its pinned encoder) and redrained then.
+# on, a GPU usable for its pinned encoder or with verified 10-bit, or a
+# HandBrake schema stored) and redrained then.
 _OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset(
-    {None, "transcode_disabled", "encoder_unavailable"}
+    {None, "transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"}
 )
 
 
@@ -317,8 +318,8 @@ async def drain_parked_applications_after_rip(
 
     Also reused by `redrain_parked_applications` (`trigger` labels the log
     lines): encode applications that hit this drain while they could not
-    encode stayed parked with reason `transcode_disabled` or
-    `encoder_unavailable`.
+    encode stayed parked with reason `transcode_disabled`,
+    `encoder_unavailable`, `schema_pending` or `ten_bit_unavailable`.
     """
     # Read before the try: a rollback expires every loaded instance, and an
     # expired attribute cannot lazy-load on an AsyncSession (MissingGreenlet).

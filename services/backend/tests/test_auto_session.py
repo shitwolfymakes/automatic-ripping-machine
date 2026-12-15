@@ -155,7 +155,9 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
     return Gpu(**defaults)
 
 
-def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
+def _add_vendor_pinned_session(
+    db: FakeSession, *, encoder: str, handbrake_settings: dict[str, Any] | None = None
+) -> None:
     db.rows["transcode_presets"].append(
         TranscodePreset(
             id="tpr_vendor",
@@ -165,6 +167,7 @@ def _add_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             tool=TranscodeTool.HANDBRAKE,
             container=ContainerFormat.MKV,
             encoder=encoder,
+            handbrake_settings=handbrake_settings,
         )
     )
     db.rows["sessions"].append(

@@ -506,6 +506,10 @@ class ParkedReason(StrEnum):
     TRANSCODE_DISABLED = "transcode_disabled"
     # No usable device verifies the session's pinned encoder; enabling or probing one redrains it.
     ENCODER_UNAVAILABLE = "encoder_unavailable"
+    # Its HandBrake settings wait for a schema to check them against; storing one redrains it.
+    SCHEMA_PENDING = "schema_pending"
+    # Its profile requires 10-bit and no usable device verifies it; enabling or probing one redrains it.
+    TEN_BIT_UNAVAILABLE = "ten_bit_unavailable"
     # Its output paths are already on disk or claimed by another live task; overwrite or remove them.
     COLLISIONS = "collisions"
     # The job is ripped but no track gives it an output: each is excluded or does not fit the session.

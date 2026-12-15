@@ -468,7 +468,10 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
 
 @pytest.mark.parametrize(
     "reason",
-    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled", "encoder_unavailable"}),
+    sorted(
+        set(get_args(ApplySkippedReason))
+        - {"transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"}
+    ),
 )
 async def test_an_application_held_for_another_reason_leaves_the_drive_default_to_apply(
     monkeypatch: pytest.MonkeyPatch, reason: str
@@ -497,7 +500,9 @@ async def test_an_application_held_for_another_reason_leaves_the_drive_default_t
     assert auto_applied == ["job_1"]
 
 
-@pytest.mark.parametrize("reason", ["transcode_disabled", "encoder_unavailable"])
+@pytest.mark.parametrize(
+    "reason", ["transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"]
+)
 async def test_an_application_held_until_it_can_encode_keeps_the_operators_choice(
     monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:

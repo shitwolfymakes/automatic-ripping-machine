@@ -17823,6 +17823,8 @@
         "enum": [
           "transcode_disabled",
           "encoder_unavailable",
+          "schema_pending",
+          "ten_bit_unavailable",
           "collisions",
           "no_outputs",
           "template",

@@ -16,6 +16,7 @@ from arm_backend.session_drain import fan_out_waiting_identify_applications
 from arm_backend.transcode_apply import compute_outputs
 from arm_common import (
     Config,
+    GpuVendor,
     Job,
     JobStatus,
     MediaType,
@@ -28,6 +29,7 @@ from arm_common import (
     TranscodeTask,
     TranscodeTaskStatus,
 )
+from arm_common.enums import TenBitBehaviour
 from arm_common.schemas import ParkedDetail
 from tests._fakes import FakeSession
 from tests.test_auto_session import CapturingHub, _add_vendor_pinned_session, _gpu, _seed, _set_media_root
@@ -93,6 +95,70 @@ async def test_auto_park_for_an_unavailable_encoder_records_the_encoder(tmp_path
 
     assert application.parked_reason == ParkedReason.ENCODER_UNAVAILABLE
     assert _stored_detail(application) == ParkedDetail(encoder="qsv_h265")
+
+
+_SCHEMA_SETTINGS = {"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}
+_TEN_BIT_SETTINGS = {"common": {}, "encoders": {"nvenc_h265": {"bit_depth": 10}}}
+
+
+def _require_ten_bit_on_an_eight_bit_gpu(db: FakeSession) -> None:
+    _add_vendor_pinned_session(db, encoder="nvenc_h265", handbrake_settings=_TEN_BIT_SETTINGS)
+    db.rows["gpus"] = [_gpu("gpu_nv", GpuVendor.NVENC, device_path="nvidia://0", encoder_kinds=["h265"])]
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=TenBitBehaviour.REQUIRE_10BIT)]
+
+
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_auto_park_while_the_handbrake_schema_is_pending_records_no_facts(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="any_h265", handbrake_settings=_SCHEMA_SETTINGS)
+
+    application = await _auto_apply(db, job, "ses_vendor")
+
+    assert application.parked_reason == ParkedReason.SCHEMA_PENDING
+    assert application.parked_detail is None
+
+
+async def test_auto_park_under_require_ten_bit_records_the_encoder(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _require_ten_bit_on_an_eight_bit_gpu(db)
+
+    application = await _auto_apply(db, job, "ses_vendor")
+
+    assert application.parked_reason == ParkedReason.TEN_BIT_UNAVAILABLE
+    assert _stored_detail(application) == ParkedDetail(encoder="nvenc_h265")
+
+
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_drain_records_the_pending_handbrake_schema(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="any_h265", handbrake_settings=_SCHEMA_SETTINGS)
+    db.rows["session_applications"] = [_parked(job, session_id="ses_vendor")]
+
+    await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason == ParkedReason.SCHEMA_PENDING
+    assert app.parked_detail is None
+
+
+async def test_drain_records_the_require_ten_bit_hold(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _require_ten_bit_on_an_eight_bit_gpu(db)
+    db.rows["session_applications"] = [_parked(job, session_id="ses_vendor")]
+
+    await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    (app,) = db.rows["session_applications"]
+    assert app.parked_reason == ParkedReason.TEN_BIT_UNAVAILABLE
+    assert _stored_detail(app) == ParkedDetail(encoder="nvenc_h265")
 
 
 async def test_drain_records_transcode_disabled(tmp_path: Path) -> None:
