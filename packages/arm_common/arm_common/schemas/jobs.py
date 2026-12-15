@@ -461,6 +461,13 @@ class RipStartResponse(BaseModel):
 # vendor/codec; checked after the `transcode_disabled` gate, so a deployment
 # with transcoding off reports "transcode_disabled" even when the encoder
 # would also be unavailable.
+# "schema_pending": the session resolves a HandBrake preset with settings and
+# no HandBrake schema is loaded yet to check them against; storing a schema
+# re-drains parked applications. Checked after "encoder_unavailable".
+# "ten_bit_unavailable": the preset requires 10-bit and every enabled, probed
+# device for its encoder's codec lacks a verified 10-bit variant; it applies
+# once a device verifies 10-bit (probe) or the preset allows 8-bit. Checked
+# last.
 ApplySkippedReason = Literal[
     "collisions",
     "template",
@@ -470,6 +477,8 @@ ApplySkippedReason = Literal[
     "media_mismatch",
     "transcode_disabled",
     "encoder_unavailable",
+    "schema_pending",
+    "ten_bit_unavailable",
 ]
 
 

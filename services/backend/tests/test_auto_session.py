@@ -1229,7 +1229,7 @@ async def test_gate_waits_for_the_schema() -> None:
     db = FakeSession()
     preset = _gate_preset(settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}})
 
-    assert await encode_gate_refusal(db, preset) == ("encoder_unavailable", "waiting for the HandBrake schema")
+    assert await encode_gate_refusal(db, preset) == ("schema_pending", "waiting for the HandBrake schema")
 
 
 @pytest.mark.asyncio
@@ -1270,7 +1270,7 @@ async def test_gate_parks_pinned_require_without_ten_bit() -> None:
     refusal = await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS))
 
     assert refusal == (
-        "encoder_unavailable",
+        "ten_bit_unavailable",
         "Require 10-bit: no enabled device has verified 10-bit h265 for nvenc_h265; re-probe or enable one in "
         "Settings > GPUs, or allow 8-bit",
     )
@@ -1282,7 +1282,7 @@ async def test_gate_parks_any_on_eight_bit_only_gpus_under_require() -> None:
     refusal = await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS))
 
     assert refusal is not None
-    assert refusal[0] == "encoder_unavailable"
+    assert refusal[0] == "ten_bit_unavailable"
     assert refusal[1].startswith("Require 10-bit: no enabled device has verified 10-bit h265 for any_h265")
 
 

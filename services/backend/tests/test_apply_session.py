@@ -42,6 +42,7 @@ from arm_common import (
     User,
 )
 
+from arm_common.enums import TenBitBehaviour
 from tests._fakes import FakeSession
 
 
@@ -1058,7 +1059,7 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
     return Gpu(**defaults)
 
 
-def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
+def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str, handbrake_settings: dict | None = None) -> None:
     db.rows["transcode_presets"].append(
         TranscodePreset(
             id="tpr_vendor",
@@ -1068,6 +1069,7 @@ def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             tool=TranscodeTool.HANDBRAKE,
             container=ContainerFormat.MKV,
             encoder=encoder,
+            handbrake_settings=handbrake_settings,
         )
     )
     db.rows["sessions"].append(
@@ -1164,6 +1166,51 @@ def test_encode_apply_with_a_device_awaiting_its_first_probe(
     finally:
         td.set_active_dispatcher(None)
     assert r.status_code == expected_status, r.text
+
+
+@pytest.mark.usefixtures("no_hb_schema")
+def test_encode_apply_refused_while_the_handbrake_schema_is_pending(signing_key: bytes, tmp_path: Path) -> None:
+    """A profile with HandBrake settings is refused with a typed 422 while no
+    HandBrake schema is loaded to check them against; no application row is
+    created."""
+    db = FakeSession()
+    _seed(db)
+    _seed_vendor_pinned_session(
+        db, encoder="any_h265", handbrake_settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}
+    )
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_vendor"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == "waiting for the HandBrake schema"
+    assert db.rows["session_applications"] == []
+
+
+def test_encode_apply_refused_when_require_ten_bit_has_no_device(signing_key: bytes, tmp_path: Path) -> None:
+    """Under Require 10-bit, a profile whose only device has not verified the
+    10-bit variant is refused with a typed 422; no application row is
+    created."""
+    db = FakeSession()
+    _seed(db)
+    _seed_vendor_pinned_session(
+        db, encoder="nvenc_h265", handbrake_settings={"common": {}, "encoders": {"nvenc_h265": {"bit_depth": 10}}}
+    )
+    db.rows["gpus"] = [_gpu("gpu_nv", GpuVendor.NVENC, device_path="nvidia://0", encoder_kinds=["h265"])]
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=TenBitBehaviour.REQUIRE_10BIT)]
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_vendor"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"].startswith("Require 10-bit: no enabled device has verified 10-bit h265 for nvenc_h265")
+    assert db.rows["session_applications"] == []
 
 
 def test_transcode_disabled_wins_over_encoder_unavailable(signing_key: bytes, tmp_path: Path) -> None:

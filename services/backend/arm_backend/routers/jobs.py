@@ -874,6 +874,18 @@ async def apply_session(
             detail=outcome.error_detail or "no enabled device has verified this encoder",
         )
 
+    if outcome.skipped_reason == "schema_pending":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=outcome.error_detail or "waiting for the HandBrake schema",
+        )
+
+    if outcome.skipped_reason == "ten_bit_unavailable":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=outcome.error_detail or "no enabled device has verified 10-bit for this encoder",
+        )
+
     assert outcome.application is not None
     return ApplySessionResponse(
         session_application=SessionApplicationView.model_validate(outcome.application),
