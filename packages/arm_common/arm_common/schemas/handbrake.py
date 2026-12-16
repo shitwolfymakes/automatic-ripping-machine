@@ -21,6 +21,7 @@ IssueCode = Literal[
     "unknown_base_preset",
     "base_family_mismatch",
     "no_base_for_family",
+    "missing_base",
 ]
 
 

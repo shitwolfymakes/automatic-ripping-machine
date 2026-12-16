@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import type { HandbrakeSchemaSlimView } from '$lib/types/api.gen';
-import { BASE_MISMATCH, baseErrors, unfitBases } from '../base-match';
+import { BASE_MISMATCH, MISSING_BASE, baseErrors, missingBaseErrors, unfitBases } from '../base-match';
 import { initialDraft, type Draft } from '../draft';
 import fixture from './fixtures/slim-schema.json';
 
@@ -51,5 +51,22 @@ describe('unfitBases', () => {
 		expect(unfit).toContain('H.264 MKV 1080p30');
 		expect(unfit).not.toContain('H.265 MKV 1080p30');
 		expect(unfitBases(draft({ encoder: 'cpu_h265' }), null)).toEqual([]);
+	});
+});
+
+describe('missingBaseErrors', () => {
+	const settings = { common: { PictureCropMode: 0 }, encoders: {} };
+
+	it('marks a HandBrake draft with neither a base preset nor a setting', () => {
+		expect(missingBaseErrors('ref', draft({}))).toEqual({ ref: MISSING_BASE });
+	});
+
+	it.each<[string, Partial<Draft>]>([
+		['a base preset', { preset_ref: 'H.265 MKV 1080p30' }],
+		['a setting', { settings }],
+		['an ffmpeg encoder', { encoder: 'vaapi_h265' }],
+		['another tool', { tool: 'none' }]
+	])('accepts %s', (_name, over) => {
+		expect(missingBaseErrors('ref', draft(over))).toEqual({});
 	});
 });

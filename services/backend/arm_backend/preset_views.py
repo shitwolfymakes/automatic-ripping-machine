@@ -11,7 +11,7 @@ from typing import Any
 from arm_common import Gpu, GpuVendor, TranscodePreset, TranscodeTool
 from arm_common.encoders import get_encoder, gpu_is_eligible
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import base_mismatch_issue
+from arm_common.handbrake_schema.family_bases import base_mismatch_issue, missing_base_issue
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
 from arm_common.schemas import HandbrakeSettings, SettingIssue, TranscodePresetView
@@ -42,7 +42,7 @@ def host_notes(preset: TranscodePreset, gpus: Sequence[Gpu]) -> list[str]:
 
 
 def saved_mismatch(issue: SettingIssue) -> SettingIssue:
-    """`base_mismatch_issue` for a profile saved before ARM refused the pairing: ARM does not convert it."""
+    """A base preset issue for a profile saved before ARM refused it: ARM does not convert it."""
     guidance = "so this profile cannot run. Delete it, then import it or create it again."
     return issue.model_copy(update={"message": f"{issue.message}, {guidance}"})
 
@@ -59,6 +59,11 @@ def _base_issue(preset: TranscodePreset, schema: HandbrakeSchema) -> SettingIssu
 
 
 def _issues(preset: TranscodePreset, schema: HandbrakeSchema | None) -> list[SettingIssue]:
+    if preset.tool == TranscodeTool.HANDBRAKE:
+        settings = HandbrakeSettings.model_validate(preset.handbrake_settings or {})
+        missing = missing_base_issue(preset.encoder, preset.preset_ref, has_settings=not settings.is_empty())
+        if missing is not None:
+            return [saved_mismatch(missing)]
     if schema is None:
         return []
     base_issue = _base_issue(preset, schema)

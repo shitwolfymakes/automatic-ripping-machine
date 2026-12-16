@@ -11,7 +11,7 @@ import {
 	type PresetSidebarInput
 } from '../panel-view';
 import type { HandbrakeSchemaSlimView } from '$lib/types/api.gen';
-import { BASE_MISMATCH } from '../base-match';
+import { BASE_MISMATCH, MISSING_BASE } from '../base-match';
 import { initialDraft, type Draft } from '../draft';
 import fixture from './fixtures/slim-schema.json';
 
@@ -181,12 +181,18 @@ describe('presetSidebarView', () => {
 
 describe('presetErrors', () => {
 	it('requires a name on the name input', () => {
-		expect(presetErrors(draft({ name: '  ' }), null)).toEqual({ [PRESET_NAME_ID]: 'Name is required' });
+		expect(presetErrors(draft({ name: '  ', preset_ref: 'Fast 1080p30' }), null)).toEqual({
+			[PRESET_NAME_ID]: 'Name is required'
+		});
 		expect(PRESET_NAME_ID).toBe('tp-name');
 	});
 
 	it('has no errors for a named draft', () => {
-		expect(presetErrors(draft(), null)).toEqual({});
+		expect(presetErrors(draft({ preset_ref: 'Fast 1080p30' }), null)).toEqual({});
+	});
+
+	it('asks for a base preset or a setting when the draft has neither', () => {
+		expect(presetErrors(draft({ preset_ref: null }), null)).toEqual({ 'tp-preset-ref': MISSING_BASE });
 	});
 
 	it('marks a base preset the encoder cannot run on', () => {

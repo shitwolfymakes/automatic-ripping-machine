@@ -20,6 +20,7 @@ from arm_common.handbrake_schema.family_bases import (
     base_for_encoder,
     base_mismatch_issue,
     family_bases_issues,
+    missing_base_issue,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.importer import ExportNotRecognised, import_export
@@ -77,7 +78,7 @@ def _check_settings(
     family_bases: dict[str, str] | None,
     settings: dict[str, Any] | None,
 ) -> None:
-    """422 with the issue list unless the family bases, the encoder's pairing with the base preset and the
+    """422 with the issue list unless a HandBrake row has a base preset or settings, and the family bases, the encoder's pairing with the base preset and the
     settings a row will hold are valid; 503 when there is any of them and no schema to check them against.
     A row with none needs no schema, and the stock GPU bases of a stock preset need no check. Only a HandBrake
     profile may carry family bases."""
@@ -85,6 +86,8 @@ def _check_settings(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "family_bases apply to HandBrake profiles only")
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
     has_settings = parsed is not None and not parsed.is_empty()
+    if tool == TranscodeTool.HANDBRAKE:
+        _refuse_missing_base(encoder, preset_ref, has_settings=has_settings)
     to_check = family_bases if family_bases and family_bases != _stock_bases(tool, preset_ref) else None
     pairs_encoder = _pairs_encoder_with_base(tool, encoder, preset_ref)
     if not to_check and not has_settings and not pairs_encoder:
@@ -98,6 +101,13 @@ def _check_settings(
             schema, tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=family_bases, settings=parsed
         )
     _raise_issues(issues)
+
+
+def _refuse_missing_base(encoder: str, preset_ref: str | None, *, has_settings: bool) -> None:
+    issue = missing_base_issue(encoder, preset_ref, has_settings=has_settings)
+    if issue is not None:
+        message = f"{issue.message}; choose a base preset or change a setting"
+        _raise_issues([issue.model_copy(update={"message": message})])
 
 
 def _pairs_encoder_with_base(tool: TranscodeTool, encoder: str, preset_ref: str | None) -> bool:

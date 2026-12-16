@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from arm_common.encoders import get_encoder
 from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.reach import base_families, reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
@@ -80,6 +81,14 @@ def base_for_encoder(schema: HandbrakeSchema, encoder_id: str) -> str | None:
     family = reachable_families(schema, encoder_id, None, None)[-1]
     names = [*STOCK_GPU_BASES, *schema.builtin_presets]
     return next((name for name in names if family in base_families(schema, name)), None)
+
+
+def missing_base_issue(encoder_id: str, preset_ref: str | None, *, has_settings: bool) -> SettingIssue | None:
+    """The issue of a HandBrake profile with neither a base preset nor settings, which gives HandBrake nothing to
+    encode with; None for the ``vaapi_*`` encoders, which run ffmpeg and need neither."""
+    if preset_ref is not None or has_settings or get_encoder(encoder_id).engine != "handbrake":
+        return None
+    return SettingIssue(key="preset_ref", code="missing_base", message="No base preset or setting is chosen")
 
 
 def base_mismatch_issue(
