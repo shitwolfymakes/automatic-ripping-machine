@@ -132,10 +132,12 @@ staging_host_path() {
     printf '%s' "${STAGING_PATH:-${RAW_PATH}/.staging}"
 }
 
-# Staging must exist before the stack starts, or Docker creates it as root and
-# the backend cannot write to it.
+# A chosen staging folder must exist before the stack starts, or Docker creates
+# it as root and the backend cannot write to it. The default, `.staging` inside
+# raw, is reached through /raw and the backend creates it.
 prepare_staging() {
-    prepare_storage "$(staging_host_path)"
+    [[ -n "${STAGING_PATH}" ]] || return 0
+    prepare_storage "${STAGING_PATH}"
 }
 
 # The ISO library is only ever read (the backend mounts it read-only), so unlike
