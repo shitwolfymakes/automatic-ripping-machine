@@ -166,7 +166,8 @@ RUN --mount=type=secret,id=makemkv_mirror_password \
         fi; \
         curl -fsSL --connect-timeout 15 --max-time 120 "$@" \
             -o /usr/local/share/arm/makemkv-seed/sdf.bin "$url" && break; \
-    done || true; \
+        rm -f /usr/local/share/arm/makemkv-seed/sdf.bin; \
+    done; \
     if [ "$(stat -c %s /usr/local/share/arm/makemkv-seed/sdf.bin 2>/dev/null || echo 0)" -lt 262144 ] \
         && [ -s /makemkv-local/sdf.bin ]; then \
         echo "every remote sdf.bin source failed; using /makemkv-local/sdf.bin"; \

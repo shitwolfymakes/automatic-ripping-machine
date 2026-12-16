@@ -81,7 +81,7 @@ fetch_any() {
         if [[ "$src" == /* ]]; then
             [[ -s "$src" ]] && cp "$src" "$out"
         else
-            fetch "$src" -o "$out" || true
+            fetch "$src" -o "$out" || rm -f "$out"  # never keep a partial download
         fi
         if [[ ! -s "$out" ]]; then
             echo "WARNING: ${src} unavailable" >&2
