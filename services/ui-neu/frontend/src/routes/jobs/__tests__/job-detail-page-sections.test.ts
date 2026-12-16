@@ -47,6 +47,7 @@ vi.mock('$lib/api/jobs', () => ({
 	resolveJob: vi.fn(),
 	acceptIdentitySuggestion: vi.fn(),
 	applySession: vi.fn(),
+	withdrawParkedSession: vi.fn(),
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
 	updateJobTitle: vi.fn(),
@@ -104,6 +105,7 @@ import {
 	resolveJob,
 	acceptIdentitySuggestion,
 	applySession,
+	withdrawParkedSession,
 	searchMetadata,
 	updateJobTitle,
 	searchMusicMetadata,
@@ -879,6 +881,21 @@ describe('action note', () => {
 		} as unknown as ApplySessionResponse);
 		expect(await screen.findByTestId('action-note')).toHaveTextContent('Session parked; applies when the rip finishes');
 		expect(screen.queryByTestId('apply-session-select')).not.toBeInTheDocument();
+	});
+
+	it('reloads the job once a parked session is withdrawn', async () => {
+		vi.mocked(withdrawParkedSession).mockResolvedValue(undefined as never);
+		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: null }] as never;
+		loadJobPage(detailOf({ parked_applications: parked }));
+		const withdraw = await screen.findByRole('button', { name: 'Withdraw' });
+		mockFetchJob.mockClear();
+		mockFetchJob.mockResolvedValue(detailOf({ parked_applications: [] }));
+
+		await fireEvent.click(withdraw);
+
+		await waitFor(() => expect(screen.queryByTestId('parked-note')).not.toBeInTheDocument());
+		expect(withdrawParkedSession).toHaveBeenCalledWith(JOB, 'sap_1');
+		expect(mockFetchJob).toHaveBeenCalledWith(JOB);
 	});
 
 	it('says a post-rip apply is parked and waiting', async () => {
