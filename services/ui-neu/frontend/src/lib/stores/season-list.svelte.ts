@@ -1,5 +1,5 @@
 // The seasons a job's episode source lists, fetched once per job and
-// source: what the Fix match form and the per-row season selects offer.
+// source: what the source options and the per-row season selects offer.
 import { fetchSeasons } from '$lib/api/identity';
 
 export class SeasonList {

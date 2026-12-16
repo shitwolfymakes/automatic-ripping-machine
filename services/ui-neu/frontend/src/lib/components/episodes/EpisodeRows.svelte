@@ -1,8 +1,10 @@
 <script lang="ts">
 	// The Match Episodes rows: a table on desktop, stacked cards below 640px.
 	// Presentational only - the panel owns the data and the saves. A value
-	// carries a mark only where it is not the header source's own.
-	import { placementMark, type EpisodeRow } from '../../episodes/episode-model';
+	// carries a mark only where it is not the header source's own. With a
+	// preview on screen, the table compares the placement now with the
+	// previewed source's and shows the output names after the apply.
+	import { placementMark, proposalCell, type EpisodeRow } from '../../episodes/episode-model';
 	import type { OutputNames } from '../../episodes/output-names';
 	import { rowRipState, tickMeaning, tickTitle, type RipMark } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
@@ -19,6 +21,8 @@
 		phone?: boolean;
 		/** Label of the source being previewed; null when no preview is shown. */
 		proposedLabel?: string | null;
+		/** The output names after applying the preview; null when it names none (no session routed). */
+		proposedNames?: OutputNames | null;
 		/** The header's source id and label: values from it carry no mark. */
 		headerSource?: string | null;
 		headerLabel?: string | null;
@@ -46,6 +50,7 @@
 		matching = false,
 		phone = false,
 		proposedLabel = null,
+		proposedNames = null,
 		headerSource = null,
 		headerLabel = null,
 		optionsFor = null,
@@ -110,7 +115,7 @@
 {#snippet proposal(p: { code: string; name: string; confidence: number | null })}
 	<span class="episode-rows-code">{p.code}</span>
 	{#if p.name}<span class="episode-rows-name">{p.name}</span>{/if}
-	<span class="chip chip-sm chip-warning">CHANGED</span>
+	<span class="chip chip-sm chip-warning">changed</span>
 	{#if p.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(p.confidence)}</span>{/if}
 {/snippet}
 
@@ -184,11 +189,41 @@
 	{/if}
 {/snippet}
 
+{#snippet proposes(row: EpisodeRow, label: string)}
+	{@const cell = proposalCell(row, label)}
+	{#if cell.kind === 'kept'}
+		<span class="episode-rows-placement">
+			<span class="chip chip-sm {MARK_CHIP.you}">you</span>
+			<span class="episode-rows-muted">kept, set by you</span>
+		</span>
+	{:else if cell.kind === 'changed'}
+		<div class="episode-rows-placement">{@render proposal(cell)}</div>
+	{:else if cell.kind === 'same'}
+		<span class="episode-rows-placement">
+			<span class="episode-rows-muted">same</span>
+			{#if cell.confidence != null}<span class="episode-rows-muted tabular-nums">{conf(cell.confidence)}</span>{/if}
+		</span>
+	{:else}
+		<span class="episode-rows-muted">{cell.text}</span>
+	{/if}
+{/snippet}
+
+{#snippet proposedName(row: EpisodeRow, names: OutputNames)}
+	{@const after = names.names.get(row.trackId)}
+	{@const renamed = after?.path !== output?.names.get(row.trackId)?.path}
+	<div class="episode-rows-output" title={after?.path}>
+		{#if after?.prefix}<span class="episode-rows-muted">{after.prefix}</span>{/if}
+		<span class="episode-rows-name-value" data-renamed={renamed}>{after?.stem ?? '-'}</span>
+	</div>
+{/snippet}
+
 {#snippet outputName(row: EpisodeRow)}
 	{@const name = output?.names.get(row.trackId)}
 	{@const noName = ripStateOf(row).noName}
 	{#if noName}
 		<span class="episode-rows-muted">{noName}</span>
+	{:else if proposedNames}
+		{@render proposedName(row, proposedNames)}
 	{:else}
 		<div class="episode-rows-output" title={name?.path}>
 			{#if name?.prefix}<span class="episode-rows-muted">{name.prefix}</span>{/if}
@@ -255,10 +290,15 @@
 			<thead>
 				<tr>
 					<th class="table-header">Include</th>
-					<th class="table-header">Placement</th>
-					<th class="table-header">Match</th>
-					{#if proposedLabel}<th class="table-header">Proposed, {proposedLabel}</th>{/if}
-					<th class="table-header">Output name</th>
+					{#if proposedLabel}
+						<th class="table-header">Placement now</th>
+						<th class="table-header">{proposedLabel} proposes</th>
+						<th class="table-header">Output name after apply</th>
+					{:else}
+						<th class="table-header">Placement</th>
+						<th class="table-header">Match</th>
+						<th class="table-header">Output name</th>
+					{/if}
 					<th class="table-header">Track</th>
 					<th class="table-header">Length</th>
 					<th class="table-header table-right"><span class="sr-only">Actions</span></th>
@@ -268,18 +308,14 @@
 				{#each rows as row (row.trackId)}
 					<tr class="table-row">
 						<td class="table-cell">{@render include(row)}</td>
-						<td class="table-cell episode-rows-wide">{@render placement(row)}</td>
-						<td class="table-cell">{@render marks(row)}</td>
+						<td class="table-cell episode-rows-wide">
+							{@render placement(row)}
+							{#if proposedLabel}{@render marks(row)}{/if}
+						</td>
 						{#if proposedLabel}
-							<td class="table-cell" data-changed={row.changed}>
-								{#if row.proposed && row.changed}
-									<div class="episode-rows-placement">{@render proposal(row.proposed)}</div>
-								{:else if row.proposed}
-									<span class="episode-rows-muted">Same</span>
-								{:else}
-									<span class="episode-rows-muted">-</span>
-								{/if}
-							</td>
+							<td class="table-cell" data-changed={row.changed}>{@render proposes(row, proposedLabel)}</td>
+						{:else}
+							<td class="table-cell">{@render marks(row)}</td>
 						{/if}
 						<td class="table-cell episode-rows-wide">{@render outputName(row)}</td>
 						<td class="table-cell episode-rows-ref">{row.ref}</td>
@@ -347,6 +383,9 @@
 		flex: 1 1 auto;
 		min-width: 0;
 		overflow-wrap: anywhere;
+	}
+	span[data-renamed='true'] {
+		color: var(--color-accent-4);
 	}
 	.episode-rows-warn {
 		font-size: 0.75rem;

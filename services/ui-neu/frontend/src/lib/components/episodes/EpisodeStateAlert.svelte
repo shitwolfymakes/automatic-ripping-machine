@@ -57,7 +57,7 @@
 				<li>{`After the rip: ${conflict.postRip}`}</li>
 			</ul>
 			<p class="alert-body">
-				ARM kept the disc scan answer on those tracks. Use Fix match to pick a source, or set the tracks by hand.
+				ARM kept the disc scan answer on those tracks. Pick a source above, or set the tracks by hand.
 			</p>
 		</div>
 	{/if}

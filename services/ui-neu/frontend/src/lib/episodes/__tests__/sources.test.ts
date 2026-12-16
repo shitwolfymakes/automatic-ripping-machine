@@ -1,7 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
 	activeSource,
-	episodeSourceOptions,
 	notConfigured,
 	episodeProvider,
 	episodeSourceId,
@@ -173,41 +172,6 @@ describe('activeSource agrees with the resolver', () => {
 	});
 });
 
-describe('episodeSourceOptions', () => {
-	const withSource = (s: Record<string, unknown>) =>
-		({ sources: { 'placement:episode_runtime:tvmaze': s } }) as unknown as IdentityView;
-	const tvmaze = (i: IdentityView | null) => episodeSourceOptions(i).find((o) => o.id === 'tvmaze');
-
-	it('lists the three sources in order with their labels', () => {
-		expect(episodeSourceOptions(null).map((o) => [o.id, o.label])).toEqual([
-			['tmdb', 'TMDb'],
-			['tvmaze', 'TVmaze'],
-			['tvdb', 'TVDB']
-		]);
-	});
-
-	it('turns a source off when the backend says its provider cannot be asked', () => {
-		const off = { status: 'skipped', detail: 'tvmaze is switched off', unusable_reason: 'tvmaze is switched off' };
-		expect(tvmaze(withSource(off))?.disabled).toBe(true);
-	});
-
-	it('keeps a source on when it was skipped for another reason', () => {
-		expect(tvmaze(withSource({ status: 'skipped', detail: 'rate limited' }))?.disabled).toBe(false);
-	});
-
-	it('keeps a source on when it was skipped with no detail', () => {
-		expect(tvmaze(withSource({ status: 'skipped' }))?.disabled).toBe(false);
-	});
-
-	it('keeps a source on whose detail merely reads like a missing setting', () => {
-		expect(tvmaze(withSource({ status: 'skipped', detail: 'not configured' }))?.disabled).toBe(false);
-	});
-
-	it('keeps every source on with no identity', () => {
-		expect(episodeSourceOptions(null).map((o) => o.disabled)).toEqual([false, false, false]);
-	});
-});
-
 describe('shortSourceLabel', () => {
 	it('names a known source', () => {
 		expect(shortSourceLabel('tmdb')).toBe('TMDb');
@@ -322,7 +286,6 @@ describe('the episode sources come from the provider list', () => {
 		expect(episodeSources()).toEqual(['tmdb', 'tvmaze', 'tvdb', 'newtv']);
 		expect(episodeProvider('placement:episode_runtime:newtv')).toBe('newtv');
 		expect(sourceLabel('placement:episode_runtime:newtv')).toBe('New TV');
-		expect(episodeSourceOptions(null).at(-1)).toEqual({ id: 'newtv', label: 'New TV', disabled: false });
 	});
 
 	it('name the disc map after the provider that has one, and stay readable before the list loads', () => {

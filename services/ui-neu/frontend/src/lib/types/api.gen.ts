@@ -3763,6 +3763,12 @@ export type MatchPreview = {
      * Outcomes
      */
     outcomes?: Array<MatchOutcomeView>;
+    /**
+     * Names
+     */
+    names?: {
+        [key: string]: string;
+    };
 };
 
 /**

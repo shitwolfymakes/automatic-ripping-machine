@@ -2503,7 +2503,7 @@
           "identity"
         ],
         "summary": "Match Identity",
-        "description": "Match the job's titles to episodes by runtime, with the operator's provider, season, disc and tolerance.\n`apply=False` previews; `apply=True` stores the results as that provider's placement, the season and disc as\nthe operator's claims and the named provider as the pinned one, then settles the job. Works on any job.",
+        "description": "Match the job's titles to episodes by runtime, with the operator's provider, season, disc and tolerance.\n`apply=False` previews, with the output names the first outcome would give; `apply=True` stores the results as\nthat provider's placement, the season and disc as the operator's claims and the named provider as the pinned\none, then settles the job. The disc-map provider previews or pins its stored placement instead. Works on any\njob.",
         "operationId": "match_identity_api_jobs__job_id__identity_match_post",
         "security": [
           {
@@ -15770,6 +15770,13 @@
             },
             "type": "array",
             "title": "Outcomes"
+          },
+          "names": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Names"
           }
         },
         "type": "object",

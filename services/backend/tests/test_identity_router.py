@@ -21,7 +21,7 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata.base import ProviderRecord
 from arm_backend.routers import identity as identity_router
 from arm_backend.seeders import RIP_PRESETS
-from arm_common import Config, DiscType, Job, JobStatus, RipPreset, Track, TrackKind, User
+from arm_common import Config, DiscType, Job, JobStatus, RipPreset, Session, Track, TrackKind, TrackRole, User
 from arm_common.enums import MediaType
 from arm_common.models.user import GUEST_ROLE
 from arm_common.schemas import ExternalIds
@@ -726,6 +726,273 @@ def test_match_with_source_asks_only_that_provider(signing_key: bytes) -> None:
         )
     assert r.status_code == 200
     assert [o["source_id"] for o in r.json()["outcomes"]] == ["placement:episode_runtime:tvmaze"]
+
+
+DISC_MAP_SOURCE = "placement:disc_map"
+# The disc map's stored placement: tracks 0 and 1 as S01E01 and S01E02, track 2 an extra; track 3 left out.
+DISC_MAP_CLAIMS: dict[str, Any] = {
+    "status": "ok",
+    "tracks": {
+        "0": {"role": "episode", "season": 1, "episode": 1, "episode_name": "Pilot"},
+        "1": {"role": "episode", "season": 1, "episode": 2, "episode_name": "Second"},
+        "2": {"role": "extra", "title": "Gag reel"},
+    },
+}
+SESSION_ID = "ses_01JZXR7K3M5Q8N4VWA00000001"
+
+
+def _tv_session() -> Session:
+    return Session(
+        id=SESSION_ID,
+        name="TV",
+        media_type=MediaType.TV,
+        is_builtin=False,
+        rip_preset_id="rpr_x",
+        transcode_preset_id=None,
+        output_path_template="{show}/{show} - S{season?}E{episode?} {track}.mkv",
+    )
+
+
+def _routed(db: FakeSession, job: Job) -> None:
+    """Routes the TV session to `job` as its picked session."""
+    db.rows["sessions"] = [_tv_session()]
+    job.pending_session_id = SESSION_ID
+
+
+def _disc_map_job(**sources: Any) -> Job:
+    return _mjob(identity_claims={"sources": {DISC_MAP_SOURCE: copy.deepcopy(DISC_MAP_CLAIMS), **sources}})
+
+
+def test_disc_map_preview_returns_its_stored_placement_without_a_lookup(signing_key: bytes) -> None:
+    job = _disc_map_job()
+    before = copy.deepcopy(job.metadata_json)
+    db = _db(job, tracks=_disc_tracks(job))
+    provider = FakeProvider(seasons={1: _season(1, DISTINCT)})
+    hub = _Hub()
+    runner = _FakePlacement([provider])
+    app, admin_token, _ = _make_app(signing_key, db, hub=hub, placement=runner)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    [outcome] = r.json()["outcomes"]
+    assert (outcome["source_id"], outcome["status"]) == (DISC_MAP_SOURCE, "ok")
+    assert {(m["source_ref"], m["episode"]) for m in outcome["matches"]} == {("0", 1), ("1", 2)}
+    # No session is routed, so there are no names.
+    assert r.json()["names"] == {}
+    # Nothing looked up and nothing written.
+    assert provider.calls == [] and runner.provider_calls == [] and runner.invalidate_calls == []
+    assert hub.events == []
+    assert job.metadata_json == before
+    assert all(t.episode_number is None for t in db.rows["tracks"])
+
+
+def test_disc_map_preview_of_a_disc_map_that_never_ran_says_so(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 200, r.text
+    [outcome] = r.json()["outcomes"]
+    assert (outcome["source_id"], outcome["status"], outcome["matches"]) == (DISC_MAP_SOURCE, "skipped", [])
+
+
+def test_disc_map_apply_pins_it_over_a_pinned_matcher_and_settles(signing_key: bytes) -> None:
+    """Applying the disc map pins it in place of the episode matcher the operator pinned before, and the settle
+    puts the disc map's placements on the tracks."""
+    job = _disc_map_job(
+        **{
+            TMDB_SOURCE: {
+                "status": "ok",
+                "tracks": {
+                    "0": {"role": "episode", "season": 1, "episode": 5},
+                    "1": {"role": "episode", "season": 1, "episode": 6},
+                },
+            }
+        }
+    )
+    claims = job.metadata_json["identity_claims"]
+    claims["pin"] = {"episode": TMDB_SOURCE}
+    db = _db(job, tracks=_disc_tracks(job))
+    runner = _FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    app, admin_token, _ = _make_app(signing_key, db, placement=runner)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": True, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    assert db.locked == ["jobs"]
+    assert claims_of(job).pin == {"episode": DISC_MAP_SOURCE}
+    assert [o["source_id"] for o in r.json()["outcomes"]] == [DISC_MAP_SOURCE]
+    by_ref = {t.source_ref: t for t in db.rows["tracks"]}
+    assert (by_ref["0"].episode_number, by_ref["1"].episode_number) == (1, 2)
+    assert by_ref["0"].identity_provenance["episode_number"] == DISC_MAP_SOURCE
+    # The disc map's result is pinned as stored: nothing is looked up, and no matcher run is held.
+    assert runner.provider_calls == [] and runner.invalidate_calls == []
+
+
+def test_disc_map_apply_without_a_stored_placement_409(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": True, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 409
+    assert claims_of(job).pin == {}
+
+
+def test_disc_map_apply_of_a_disc_map_miss_409(signing_key: bytes) -> None:
+    """A disc map with no entry for the disc has no placement to pin."""
+    job = _mjob(identity_claims={"sources": {DISC_MAP_SOURCE: {"status": "miss", "detail": "no entry"}}})
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": True, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+    assert r.status_code == 409
+    assert claims_of(job).pin == {}
+
+
+def test_disc_map_match_reader_403_and_unknown_job_404(signing_key: bytes) -> None:
+    job = _disc_map_job()
+    db = _db(job, tracks=_disc_tracks(job))
+    app, admin_token, guest_token = _make_app(signing_key, db, placement=None)
+    body = {"apply": True, "source": "thediscdb"}
+    with TestClient(app) as client:
+        forbidden = client.post(f"/api/jobs/{JOB_ID}/identity/match", json=body, headers=_auth(guest_token))
+        missing = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000099/identity/match", json=body, headers=_auth(admin_token)
+        )
+    assert (forbidden.status_code, missing.status_code) == (403, 404)
+    assert claims_of(job).pin == {}
+
+
+def test_match_preview_names_each_track_with_the_proposal_applied(signing_key: bytes) -> None:
+    """With a session routed, the preview names each track as the proposal would; the tracks themselves keep their
+    (empty) placement."""
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    _routed(db, job)
+    app, admin_token, _ = _make_app(
+        signing_key, db, placement=_FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    )
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, "source": "tmdb"}, headers=_auth(admin_token)
+        )
+
+    assert r.status_code == 200, r.text
+    names = r.json()["names"]
+    episodes = {m["source_ref"]: m["episode"] for m in r.json()["outcomes"][0]["matches"]}
+    assert episodes == {"0": 3, "1": 4, "2": 5, "3": 6}
+    for t in db.rows["tracks"]:
+        assert f"E{episodes[t.source_ref]:02d} " in names[t.id], names[t.id]
+        assert t.episode_number is None and t.role is None
+    assert claims_of(job).sources.keys() == {"hint:volume_label"}
+
+
+def test_match_preview_names_keep_a_field_set_by_hand(signing_key: bytes) -> None:
+    job = _disc_map_job(
+        manual={"status": "ok", "tracks": {"0": {"role": "episode", "season": 1, "episode": 9}}},
+    )
+    tracks = _disc_tracks(job)
+    tracks[0].role, tracks[0].season, tracks[0].episode_number = TrackRole.EPISODE, 1, 9
+    tracks[0].identity_provenance = dict.fromkeys(("role", "season", "episode_number"), "manual")
+    db = _db(job, tracks=tracks)
+    _routed(db, job)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    names = r.json()["names"]
+    assert "E09 " in names[tracks[0].id]  # the disc map proposes E01; the hand-set E09 is kept
+    assert "E02 " in names[tracks[1].id]
+    assert tracks[0].episode_number == 9 and tracks[1].episode_number is None
+
+
+def test_match_preview_names_keep_the_placement_of_a_track_the_proposal_leaves(signing_key: bytes) -> None:
+    """Track 3 is not in the disc map: its name keeps the episode it holds now."""
+    job = _disc_map_job()
+    tracks = _disc_tracks(job)
+    tracks[3].role, tracks[3].season, tracks[3].episode_number = TrackRole.EPISODE, 1, 7
+    tracks[3].identity_provenance = dict.fromkeys(("role", "season", "episode_number"), TMDB_SOURCE)
+    db = _db(job, tracks=tracks)
+    _routed(db, job)
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    assert "E07 " in r.json()["names"][tracks[3].id]
+
+
+def test_match_preview_has_no_names_when_the_template_cannot_be_filled(signing_key: bytes) -> None:
+    """The session's template needs a year the job doesn't have: the preview still answers, without names."""
+    job = _disc_map_job()
+    job.year = None
+    db = _db(job, tracks=_disc_tracks(job))
+    _routed(db, job)
+    db.rows["sessions"][0].output_path_template = "{show} ({year})/{show} - S{season?}E{episode?} {track}.mkv"
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    assert len(r.json()["outcomes"][0]["matches"]) == 2
+    assert r.json()["names"] == {}
+
+
+def test_match_apply_returns_no_names(signing_key: bytes) -> None:
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    _routed(db, job)
+    app, admin_token, _ = _make_app(
+        signing_key, db, placement=_FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    )
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": True, "source": "tmdb"}, headers=_auth(admin_token)
+        )
+    assert r.status_code == 200, r.text
+    assert r.json()["names"] == {}
 
 
 def test_pin_then_unpin_keeps_the_guess_on_the_tracks(signing_key: bytes) -> None:
