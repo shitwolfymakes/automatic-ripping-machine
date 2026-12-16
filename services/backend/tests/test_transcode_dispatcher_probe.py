@@ -11,6 +11,7 @@ too.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from unittest.mock import MagicMock
 
@@ -1051,6 +1052,34 @@ async def test_startup_recheck_ends_quietly_when_the_dispatcher_stops(monkeypatc
         await d._startup_recheck
     assert [r for r in caplog.records if r.levelname == "ERROR"] == []
     assert "reachable now" not in caplog.text
+
+
+async def test_startup_recheck_stops_waiting_when_the_dispatcher_stops(monkeypatch, caplog) -> None:
+    """A stop during the wait between two rechecks ends the recheck at once, without another probe."""
+    from arm_backend import transcode_dispatcher
+
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN), (True, None)])
+    monkeypatch.setattr(transcode_dispatcher, "STARTUP_URL_RECHECK_SECONDS", 60)
+    with caplog.at_level("INFO", logger="arm_backend.transcode_dispatcher"):
+        await d.startup_checks()
+        assert d._startup_recheck is not None
+        await asyncio.sleep(0)  # let the recheck reach its wait
+        d.stop()
+        await asyncio.wait_for(d._startup_recheck, 5)
+    assert [r for r in caplog.records if r.levelname == "ERROR"] == []
+    assert "reachable now" not in caplog.text
+
+
+async def test_startup_recheck_never_raises(monkeypatch, caplog) -> None:
+    d = _remote_dispatcher(monkeypatch, [(False, _URL_DOWN)])
+    await d.startup_checks()
+    d._backend_url_probe = TtlProbe(MagicMock(side_effect=RuntimeError("boom")))
+    with caplog.at_level("ERROR", logger="arm_backend.transcode_dispatcher"):
+        assert d._startup_recheck is not None
+        await d._startup_recheck
+    errors = [r.getMessage() for r in caplog.records if r.levelname == "ERROR"]
+    assert errors == ["transcode startup check failed"]
+    assert "boom" in caplog.text
 
 
 async def test_startup_check_still_errors_at_once_for_other_failures(monkeypatch, caplog) -> None:
