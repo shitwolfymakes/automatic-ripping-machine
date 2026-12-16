@@ -20,6 +20,9 @@ from arm_common import (
     ParkedReason,
     SessionApplication,
     SessionApplicationStatus,
+    Track,
+    TrackKind,
+    TrackStatus,
     TranscodeTask,
     TranscodeTaskStatus,
 )
@@ -140,6 +143,8 @@ async def test_drain_records_on_disk_collisions(tmp_path: Path) -> None:
                 "on_filesystem": True,
                 "reason": "on_disk",
                 "existing_job_id": None,
+                "track_ids": ["trk_1"],
+                "cause": None,
             }
         ],
     }
@@ -328,3 +333,60 @@ async def test_post_rip_reapply_without_overwrite_reports_the_collisions_on_the_
     assert outcome.skipped_reason == "collisions"
     assert outcome.application.id == "sap_parked"
     assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
+def _second_track(db: FakeSession, **kw: object) -> None:
+    """A second ripped title: with the seeded template (no `{track}`) it resolves to the first one's path."""
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id=db.rows["jobs"][0].id,
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+            **kw,
+        )
+    )
+
+
+async def test_pre_rip_manual_apply_explains_a_duplicate_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db, job_status=JobStatus.IDENTIFIED)
+    _second_track(db)
+
+    outcome = await _manual_apply(db, job)
+
+    (collision,) = outcome.collisions
+    assert collision.reason == "duplicate_in_request"
+    assert collision.track_ids == ["trk_1", "trk_2"]
+    assert collision.cause is not None
+    assert collision.cause.field == "template"
+    assert collision.cause.template_has_track_token is False
+
+
+async def test_drain_records_why_tracks_share_a_path(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    for track in db.rows["tracks"]:
+        track.custom_filename = "Disc"
+        track.identity_provenance = {"custom_filename": "manual"}
+    _second_track(db, custom_filename="Disc", identity_provenance={"custom_filename": "manual"})
+    db.rows["session_applications"] = [_parked(job)]
+
+    (outcome,) = await fan_out_waiting_identify_applications(db, job=job, hub=None)
+
+    assert outcome.skipped_reason == "collisions"
+    (app,) = db.rows["session_applications"]
+    (collision,) = app.parked_detail["collisions"]
+    assert collision["track_ids"] == ["trk_1", "trk_2"]
+    assert collision["cause"] == {
+        "field": "custom_filename",
+        "source": "manual",
+        "value": "Disc",
+        "template_has_track_token": False,
+        "cleared_example": "Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv",
+    }

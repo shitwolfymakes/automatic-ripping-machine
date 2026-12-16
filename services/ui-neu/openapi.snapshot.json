@@ -9600,6 +9600,63 @@
         ],
         "title": "ClaimTaskResponse"
       },
+      "CollisionCause": {
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "custom_filename",
+              "placement",
+              "template"
+            ],
+            "title": "Field"
+          },
+          "source": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "template_has_track_token": {
+            "type": "boolean",
+            "title": "Template Has Track Token",
+            "default": false
+          },
+          "cleared_example": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared Example"
+          }
+        },
+        "type": "object",
+        "required": [
+          "field"
+        ],
+        "title": "CollisionCause",
+        "description": "What made two or more tracks of one apply resolve to the same path.\n\n`field` is the first that holds for the whole group: every track carries the\nsame filename override (`custom_filename`), else every track sits on the same\nepisode (`placement`), else the session template names them alike (`template`)."
+      },
       "CollisionInfo": {
         "properties": {
           "output_path": {
@@ -9640,6 +9697,24 @@
               }
             ],
             "title": "Existing Job Id"
+          },
+          "track_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Track Ids",
+            "default": []
+          },
+          "cause": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollisionCause"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

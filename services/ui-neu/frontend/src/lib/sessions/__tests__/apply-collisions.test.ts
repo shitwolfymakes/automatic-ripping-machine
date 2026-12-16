@@ -1,12 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import {
+	clearableTrackIds,
 	collisionLabel,
 	collisionOwnerSuffix,
 	collisionsFromApplyError,
+	duplicateCopy,
 	hasCrossJobCollision,
-	hasDuplicateInRequest
+	hasDuplicateInRequest,
+	offersEpisodeScreen,
+	splitDuplicates,
+	trackNames
 } from '$lib/sessions/apply-collisions';
+import type { CollisionCause, CollisionInfo } from '$lib/types/api.gen';
 
 const collision = { output_path: '/out/a.mkv', reason: 'on_disk' } as any;
 
@@ -84,5 +90,156 @@ describe('collision helpers', () => {
 	it('finds a duplicate within the apply', () => {
 		expect(hasDuplicateInRequest([at({ reason: 'duplicate_in_request' })])).toBe(true);
 		expect(hasDuplicateInRequest([at({ reason: 'on_disk' })])).toBe(false);
+	});
+});
+
+describe('duplicate copy', () => {
+	const dup = (cause: Partial<CollisionCause> | null, over: Partial<CollisionInfo> = {}): CollisionInfo => ({
+		output_path: 'TV/Galactica/Season 04/Galactica Season 4 Disc 1.mkv',
+		existing_task_id: null,
+		on_filesystem: false,
+		reason: 'duplicate_in_request',
+		existing_job_id: null,
+		track_ids: ['trk_0', 'trk_1', 'trk_2', 'trk_3', 'trk_4'],
+		cause: cause ? { field: 'template', ...cause } : null,
+		...over
+	});
+
+	it('a manual override: names it and its source, the cleared name, and offers both fixes', () => {
+		const copy = duplicateCopy(
+			dup({
+				field: 'custom_filename',
+				source: 'manual',
+				value: 'Galactica Season 4 Disc 1',
+				template_has_track_token: false,
+				cleared_example: 'TV/Galactica/Season 04/Galactica - S04E01 - He That Believeth in Me.mkv'
+			}),
+			false
+		);
+		expect(copy).toEqual({
+			headline: '5 tracks would be written to one file, so nothing was queued.',
+			why: 'Each has the filename override "Galactica Season 4 Disc 1", set by you. An override replaces the whole name the template builds.',
+			clearedName: 'Galactica - S04E01 - He That Believeth in Me.mkv',
+			advice: null,
+			overwriteNote: "Overwrite is not offered: it can't separate 5 files.",
+			canClearOverrides: true,
+			canOpenEpisodes: true
+		});
+	});
+
+	it('an override another source set: names the source, and offers no clearing', () => {
+		const copy = duplicateCopy(dup({ field: 'custom_filename', source: 'placement:disc_map', value: 'Disc' }), false);
+		expect(copy.why).toBe(
+			'Each has the filename override "Disc", from TheDiscDB. An override replaces the whole name the template builds.'
+		);
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(true);
+		expect(copy.clearedName).toBeNull();
+	});
+
+	it('an override from a source with no wording reads as its label', () => {
+		const copy = duplicateCopy(dup({ field: 'custom_filename', source: 'src_other', value: 'Disc' }), false);
+		expect(copy.why).toBe(
+			'Each has the filename override "Disc", from src_other. An override replaces the whole name the template builds.'
+		);
+	});
+
+	it('an override with no source and no value', () => {
+		const copy = duplicateCopy(dup({ field: 'custom_filename' }), false);
+		expect(copy.why).toBe(
+			'Each has the filename override "". An override replaces the whole name the template builds.'
+		);
+		expect(copy.canClearOverrides).toBe(false);
+	});
+
+	it('a shared placement: names the episode and who placed it, no {track} advice', () => {
+		const copy = duplicateCopy(
+			dup({ field: 'placement', source: 'placement:episode_runtime:tmdb', value: 'S04E01' }),
+			false
+		);
+		expect(copy.why).toBe('Each is placed on S04E01, matched by TMDb, so the template gives them one name.');
+		expect(copy.advice).toBeNull();
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(true);
+	});
+
+	it('a placement with no value or source', () => {
+		const copy = duplicateCopy(dup({ field: 'placement' }), false);
+		expect(copy.why).toBe('Each is placed on the same episode, so the template gives them one name.');
+	});
+
+	it('a template with no per-track token: gives the {track} advice', () => {
+		const copy = duplicateCopy(dup({ field: 'template', value: 'Galactica - Disc.mkv' }), false);
+		expect(copy.why).toBe('The session template names every track "Galactica - Disc.mkv": it has no per-track token.');
+		expect(copy.advice).toBe('Pick a session whose template includes {track}, or rip with a single-track preset.');
+		expect(copy.canClearOverrides).toBe(false);
+		expect(copy.canOpenEpisodes).toBe(false);
+	});
+
+	it('a template that has {track}: no advice', () => {
+		const copy = duplicateCopy(dup({ field: 'template', value: 'x.mkv', template_has_track_token: true }), false);
+		expect(copy.why).toBe('The session template names these tracks "x.mkv".');
+		expect(copy.advice).toBeNull();
+	});
+
+	it('a template with no value', () => {
+		expect(duplicateCopy(dup({ field: 'template' }), false).why).toBe(
+			'The session template names every track "": it has no per-track token.'
+		);
+		expect(duplicateCopy(dup({ field: 'template', template_has_track_token: true }), false).why).toBe(
+			'The session template names these tracks "".'
+		);
+	});
+
+	it('parked: the headline is a warning about the rip', () => {
+		expect(duplicateCopy(dup({ field: 'template' }), true).headline).toBe(
+			'When the rip finishes, 5 tracks would be written to one file.'
+		);
+	});
+
+	it('no cause and no track ids (stored before either): a plain headline and nothing to offer', () => {
+		const copy = duplicateCopy(dup(null, { track_ids: [] }), false);
+		expect(copy).toEqual({
+			headline: 'Two or more tracks would be written to one file, so nothing was queued.',
+			why: null,
+			clearedName: null,
+			advice: null,
+			overwriteNote: "Overwrite is not offered: it can't separate these files.",
+			canClearOverrides: false,
+			canOpenEpisodes: false
+		});
+		expect(duplicateCopy(dup(null, { track_ids: undefined }), true).headline).toBe(
+			'When the rip finishes, two or more tracks would be written to one file.'
+		);
+	});
+
+	it('a cleared example with no folder is its own name', () => {
+		expect(duplicateCopy(dup({ field: 'custom_filename', cleared_example: 'a.mkv' }), false).clearedName).toBe('a.mkv');
+	});
+
+	it('splits duplicates from the other collisions', () => {
+		const other = dup(null, { reason: 'on_disk' });
+		const shared = dup({ field: 'template' });
+		expect(splitDuplicates([other, shared])).toEqual({ duplicates: [shared], others: [other] });
+	});
+
+	it('names tracks as the tracks table numbers them, an unknown id as itself', () => {
+		expect(trackNames(['trk_2', 'trk_9'], [{ id: 'trk_2', index: 3 }])).toEqual(['Track 3', 'trk_9']);
+	});
+
+	it('clears the tracks of every manual-override duplicate, once each', () => {
+		const manual = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['a', 'b'] });
+		const again = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: ['b', 'c'] });
+		const placed = dup({ field: 'placement' }, { track_ids: ['d', 'e'] });
+		const onDisk = dup({ field: 'custom_filename', source: 'manual' }, { reason: 'on_disk', track_ids: ['f'] });
+		const legacy = dup({ field: 'custom_filename', source: 'manual' }, { track_ids: undefined });
+		expect(clearableTrackIds([manual, again, placed, onDisk, legacy])).toEqual(['a', 'b', 'c']);
+	});
+
+	it('offers the episode screen for an override or a placement only', () => {
+		expect(offersEpisodeScreen([dup({ field: 'placement' })])).toBe(true);
+		expect(offersEpisodeScreen([dup({ field: 'custom_filename' })])).toBe(true);
+		expect(offersEpisodeScreen([dup({ field: 'template' }), dup(null)])).toBe(false);
+		expect(offersEpisodeScreen([dup({ field: 'placement' }, { reason: 'on_disk' })])).toBe(false);
 	});
 });

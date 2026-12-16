@@ -581,7 +581,14 @@ def test_parked_applications_carry_the_parked_reason_and_detail() -> None:
     with TestClient(app) as client:
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
     assert detail["job"]["parked_applications"] == [
-        {"id": "sap_1", "session_id": "ses_a", "reason": "collisions", "encoder": None, "collisions": [collision]},
+        {
+            "id": "sap_1",
+            "session_id": "ses_a",
+            "reason": "collisions",
+            "encoder": None,
+            # Stored before collisions named their tracks and cause: those read as empty.
+            "collisions": [{**collision, "track_ids": [], "cause": None}],
+        },
         {
             "id": "sap_2",
             "session_id": "ses_b",
