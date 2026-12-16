@@ -1170,6 +1170,7 @@ async def apply_session(
             job=job,
             session_id=req.session_id,
             overwrite=req.overwrite,
+            replace_job_ids=req.replace_job_ids,
             created_by_user_id=user.id,
             source="manual",
             hub=hub,
@@ -1193,7 +1194,7 @@ async def apply_session(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "message": "output_path collisions detected",
-                "collisions": [c.model_dump() for c in outcome.collisions],
+                "collisions": [c.model_dump(mode="json") for c in outcome.collisions],
             },
         )
 

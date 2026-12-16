@@ -298,7 +298,7 @@ describe('ApplySessionDialog', () => {
 		});
 	});
 
-	it('appends "in job <short-id>" to a collision row whose existing_job_id differs from the current job, and hides Overwrite', async () => {
+	it('shows a collision row another job holds without its id, and hides Overwrite', async () => {
 		fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_movie', name: 'Movie MKV' })]);
 		const collisions: CollisionInfo[] = [
 			{
@@ -327,7 +327,7 @@ describe('ApplySessionDialog', () => {
 
 		await waitFor(() => {
 			expect(screen.getByText('/m/x.mkv')).toBeInTheDocument();
-			expect(screen.getByText(/queued\/done in DB in job 0000000J/)).toBeInTheDocument();
+			expect(screen.getByText('(queued/done in DB)')).toBeInTheDocument();
 		});
 
 		// The backend refuses overwrite unconditionally on a cross-job
@@ -337,6 +337,51 @@ describe('ApplySessionDialog', () => {
 		expect(screen.getByTestId('cross-job-collision-notice')).toHaveTextContent(
 			"Some outputs are owned by another job. Cancel, or delete that job's output first."
 		);
+	});
+
+	it('replaces an earlier rip of this disc: re-applies with overwrite naming it', async () => {
+		fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_movie', name: 'Movie MKV' })]);
+		const collisions: CollisionInfo[] = [
+			{
+				output_path: '/m/x.mkv',
+				existing_task_id: 'txt_1',
+				on_filesystem: true,
+				reason: 'existing_task',
+				existing_job_id: 'job_0',
+				existing_job: {
+					id: 'job_0',
+					title: 'Iron Man',
+					created_at: null,
+					same_disc: true,
+					earlier_rip_of_this_disc: true,
+					finished: true,
+					replaceable: true
+				}
+			}
+		];
+		applySessionMock
+			.mockRejectedValueOnce(new ApiError(409, 'API 409: Conflict', { detail: { message: 'collision', collisions } }))
+			.mockResolvedValueOnce(makeApplyResp());
+		const onapplied = vi.fn();
+		const job = createJob({ id: 'job_1', disc_type: 'bluray' });
+		renderComponent(ApplySessionDialog, { props: { job, onclose: vi.fn(), onapplied } });
+
+		await waitFor(() => expect(screen.getByText(/Movie MKV/)).toBeInTheDocument());
+		await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_movie' } });
+		await fireEvent.click(screen.getByTestId('apply-session-apply'));
+		await waitFor(() => expect(screen.getByTestId('apply-session-replace')).toBeInTheDocument());
+		expect(screen.getByRole('link', { name: 'Iron Man' })).toHaveAttribute('href', '/jobs/job_0');
+
+		await fireEvent.click(screen.getByTestId('apply-session-replace'));
+
+		await waitFor(() => {
+			expect(applySessionMock).toHaveBeenLastCalledWith('job_1', {
+				session_id: 'ses_movie',
+				overwrite: true,
+				replace_job_ids: ['job_0']
+			});
+			expect(onapplied).toHaveBeenCalledTimes(1);
+		});
 	});
 
 	it('keeps the Overwrite flow for a collision owned by the current job only', async () => {

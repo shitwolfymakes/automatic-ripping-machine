@@ -265,4 +265,16 @@ describe('applySession', () => {
 			})
 		);
 	});
+
+	it('names the earlier rips a Replace takes over', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ collisions: [] }));
+		await applySession('job_1', { session_id: 'ses_1', overwrite: true, replace_job_ids: ['job_0'] });
+		expect(mockFetch).toHaveBeenCalledWith(
+			'/api/jobs/job_1/transcode',
+			expect.objectContaining({
+				method: 'POST',
+				body: JSON.stringify({ session_id: 'ses_1', overwrite: true, replace_job_ids: ['job_0'] })
+			})
+		);
+	});
 });

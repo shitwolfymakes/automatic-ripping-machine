@@ -8788,6 +8788,14 @@
             "type": "boolean",
             "title": "Overwrite",
             "default": false
+          },
+          "replace_job_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Replace Job Ids",
+            "default": []
           }
         },
         "type": "object",
@@ -9698,6 +9706,16 @@
             ],
             "title": "Existing Job Id"
           },
+          "existing_job": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CollisionJob"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "track_ids": {
             "items": {
               "type": "string"
@@ -9725,6 +9743,63 @@
           "reason"
         ],
         "title": "CollisionInfo"
+      },
+      "CollisionJob": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date-time"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "same_disc": {
+            "type": "boolean",
+            "title": "Same Disc",
+            "default": false
+          },
+          "earlier_rip_of_this_disc": {
+            "type": "boolean",
+            "title": "Earlier Rip Of This Disc",
+            "default": false
+          },
+          "finished": {
+            "type": "boolean",
+            "title": "Finished",
+            "default": false
+          },
+          "replaceable": {
+            "type": "boolean",
+            "title": "Replaceable",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "CollisionJob",
+        "description": "The other job whose task holds a colliding path, as it stood when the collision was found.\n\n`replaceable` is `earlier_rip_of_this_disc and finished`: the apply may then\ntake the path over by naming the job in `replace_job_ids`."
       },
       "CompleteTaskRequest": {
         "properties": {

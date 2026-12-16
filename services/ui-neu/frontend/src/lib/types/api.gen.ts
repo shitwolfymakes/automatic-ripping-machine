@@ -62,6 +62,10 @@ export type ApplySessionRequest = {
      * Overwrite
      */
     overwrite?: boolean;
+    /**
+     * Replace Job Ids
+     */
+    replace_job_ids?: Array<string>;
 };
 
 /**
@@ -621,11 +625,51 @@ export type CollisionInfo = {
      * Existing Job Id
      */
     existing_job_id?: string | null;
+    existing_job?: CollisionJob | null;
     /**
      * Track Ids
      */
     track_ids?: Array<string>;
     cause?: CollisionCause | null;
+};
+
+/**
+ * CollisionJob
+ *
+ * The other job whose task holds a colliding path, as it stood when the collision was found.
+ *
+ * `replaceable` is `earlier_rip_of_this_disc and finished`: the apply may then
+ * take the path over by naming the job in `replace_job_ids`.
+ */
+export type CollisionJob = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Created At
+     */
+    created_at?: string | null;
+    /**
+     * Same Disc
+     */
+    same_disc?: boolean;
+    /**
+     * Earlier Rip Of This Disc
+     */
+    earlier_rip_of_this_disc?: boolean;
+    /**
+     * Finished
+     */
+    finished?: boolean;
+    /**
+     * Replaceable
+     */
+    replaceable?: boolean;
 };
 
 /**
