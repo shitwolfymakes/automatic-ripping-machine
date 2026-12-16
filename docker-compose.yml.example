@@ -260,6 +260,15 @@ services:
     build:
       context: .
       dockerfile: services/ripper/Dockerfile
+      # The MakeMKV mirror and local directory from .env (see .env.example),
+      # tried after makemkv.com. The password goes in as a BuildKit secret so
+      # it stays out of the image history and the build log.
+      args:
+        MAKEMKV_MIRROR_URL: ${MAKEMKV_MIRROR_URL:-}
+      secrets:
+        - makemkv_mirror_password
+      additional_contexts:
+        makemkv-local: ${MAKEMKV_LOCAL_DIR:-docker-image://scratch}
     deploy:
       replicas: 0
 
@@ -278,6 +287,11 @@ services:
       - ./arm/certs/arm-ca.crt:/etc/ssl/arm/arm-ca.crt:ro
       - ./arm/certs/arm-ui.crt:/etc/ssl/arm/tls.crt:ro
       - ./arm/certs/arm-ui.key:/etc/ssl/arm/tls.key:ro
+
+# Empty when MAKEMKV_MIRROR_PASSWORD is unset; the build skips an empty one.
+secrets:
+  makemkv_mirror_password:
+    environment: MAKEMKV_MIRROR_PASSWORD
 
 volumes:
   arm-data:
