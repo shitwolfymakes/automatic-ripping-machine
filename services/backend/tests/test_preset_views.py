@@ -91,7 +91,9 @@ def test_view_without_a_schema_has_no_issues() -> None:
 
 
 def test_view_without_settings_has_no_issues() -> None:
-    view = preset_view(_preset(None), fixture_schema(), [])
+    preset = _preset(None)
+    preset.preset_ref = "H.264 MKV 1080p30"
+    view = preset_view(preset, fixture_schema(), [])
     assert view.issues == [] and view.host_notes == [] and view.handbrake_settings is None
 
 

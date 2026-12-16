@@ -4,7 +4,7 @@
 import type { EncoderAvailabilityView, HandbrakeSchemaSlimView } from '$lib/types/api.gen';
 import { nameErrors, type FieldErrors } from '$lib/ui/form-validation';
 import { availabilityLabel } from './encoder-availability';
-import { baseErrors } from './base-match';
+import { baseErrors, missingBaseErrors } from './base-match';
 import { showsAmdNote } from './encoder-cards';
 import type { TabId } from './fields';
 import { clearsSettings, isVaapiEncoder, showTabs, type Draft } from './draft';
@@ -155,7 +155,12 @@ export const FIELD_IDS = {
 	extra_args: 'form.transcode_preset.extra_args'
 } as const;
 
-/** What the sidebar marks on Save before any request: a blank name, a base preset the encoder cannot run on. */
+/** What the sidebar marks on Save before any request: a blank name, no base preset or setting, a base preset
+ * the encoder cannot run on. */
 export function presetErrors(draft: Draft, schema: HandbrakeSchemaSlimView | null): FieldErrors {
-	return { ...nameErrors(PRESET_NAME_ID, draft.name), ...baseErrors(PRESET_REF_ID, draft, schema) };
+	return {
+		...nameErrors(PRESET_NAME_ID, draft.name),
+		...missingBaseErrors(PRESET_REF_ID, draft),
+		...baseErrors(PRESET_REF_ID, draft, schema)
+	};
 }

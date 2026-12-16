@@ -747,12 +747,9 @@ def test_patch_of_the_encoder_alone_refuses_a_mismatch_and_leaves_the_row(signin
         ("any_h265", "H.265 NVENC 1080p"),  # the NVENC family is served
         ("preset", "H.264 MKV 1080p30"),
         ("vaapi_h264", "H.265 MKV 1080p30"),  # ffmpeg ignores the base
-        ("cpu_h265", None),
     ],
 )
-def test_create_accepts_a_profile_some_encoder_can_run(
-    signing_key: bytes, encoder: str, preset_ref: str | None
-) -> None:
+def test_create_accepts_a_profile_some_encoder_can_run(signing_key: bytes, encoder: str, preset_ref: str) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
     _with_schema(app)
@@ -816,3 +813,56 @@ def test_create_with_a_codec_encoder_refuses_an_unknown_base(signing_key: bytes)
     assert r.status_code == 422
     [issue] = r.json()["detail"]["issues"]
     assert (issue["key"], issue["code"]) == ("preset_ref", "not_in_list")
+
+
+# --- a HandBrake profile with neither a base preset nor settings ---------------------------------------
+
+
+@pytest.mark.parametrize("encoder", ["preset", "cpu_h265", "any_h265"])
+def test_create_refuses_a_handbrake_profile_with_nothing_to_run(signing_key: bytes, encoder: str) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    body = {**_CREATE_BODY, "preset_ref": None, "encoder": encoder}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 422, r.text
+    (issue,) = r.json()["detail"]["issues"]
+    assert (issue["key"], issue["code"]) == ("preset_ref", "missing_base")
+    assert issue["message"] == "No base preset or setting is chosen; choose a base preset or change a setting"
+    assert db.rows.get("transcode_presets", []) == []
+
+
+@pytest.mark.parametrize("over", [{"encoder": "vaapi_h265"}, {"tool": "none"}])
+def test_create_accepts_no_base_where_handbrake_does_not_run(signing_key: bytes, over: dict[str, str]) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcode-presets", json={**_CREATE_BODY, "preset_ref": None, **over}, headers=_auth(token)
+        )
+    assert r.status_code == 201, r.text
+
+
+def test_patch_refuses_to_clear_the_only_base(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    db.rows["transcode_presets"] = [_preset("tpr_1", name="x")]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_1", json={"preset_ref": None}, headers=_auth(token))
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["issues"][0]["code"] == "missing_base"
+
+
+def test_a_saved_profile_with_nothing_to_run_is_marked_and_can_be_renamed(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    row = _preset("tpr_1", name="x")
+    row.preset_ref = None
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_1", json={"name": "y"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    (issue,) = r.json()["issues"]
+    assert issue["message"] == (
+        "No base preset or setting is chosen, so this profile cannot run. Delete it, then import it or create it again."
+    )
