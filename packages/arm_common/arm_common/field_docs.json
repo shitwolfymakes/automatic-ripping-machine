@@ -162,6 +162,12 @@
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
     },
+    "config.remove_raw_on_abandon": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
+    },
+    "config.remove_raw_on_delete": {
+      "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
+    },
     "config.ripping_paused": {
       "type": "internal",
       "page": "guide/configuring-arm",

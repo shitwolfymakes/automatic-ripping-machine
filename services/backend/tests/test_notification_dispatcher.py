@@ -28,7 +28,6 @@ from arm_common import (
     Job,
     JobStatus,
     NotificationChannel,
-    RetentionPolicy,
 )
 from tests._fakes import FakeSession
 
@@ -81,7 +80,6 @@ def _seed_config(
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=urls or [],
             notifications_enabled=enabled,
         )

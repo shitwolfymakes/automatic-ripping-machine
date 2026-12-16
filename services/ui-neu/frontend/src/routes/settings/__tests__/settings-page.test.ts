@@ -1,11 +1,19 @@
-import { describe, it, expect, vi, afterEach } from 'vitest';
+import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
 import SettingsPage from '../+page.svelte';
 import { fetchSettings } from '$lib/api/settings';
 import { fetchDrives, fetchDriveDiagnostic } from '$lib/api/drives';
 import { fetchGpus } from '$lib/api/gpus';
 import { get } from 'svelte/store';
-import { setTranscoderEnabled, setTranscodeRuntimeEnabled, transcodeRuntimeEnabled } from '$lib/stores/config';
+import {
+	removeRawOnAbandon,
+	removeRawOnDelete,
+	setRemoveRawOnAbandon,
+	setRemoveRawOnDelete,
+	setTranscoderEnabled,
+	setTranscodeRuntimeEnabled,
+	transcodeRuntimeEnabled
+} from '$lib/stores/config';
 import type { DriveView } from '$lib/types/api.gen';
 import { IDENTITY_METAS, IDENTITY_DEFAULTS } from '$lib/__fixtures__/identity-metas';
 
@@ -117,6 +125,26 @@ const mockSchema = {
 					type: 'int',
 					editable: true,
 					enum_values: null
+				},
+				{
+					key: 'remove_raw_on_abandon',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Remove raw files when a job is abandoned',
+					help: '',
+					type: 'bool',
+					editable: true,
+					enum_values: null
+				},
+				{
+					key: 'remove_raw_on_delete',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Remove raw files when a job is deleted',
+					help: '',
+					type: 'bool',
+					editable: true,
+					enum_values: null
 				}
 			]
 		},
@@ -219,6 +247,8 @@ const mockConfig = {
 	auto_rip_on_insert: true,
 	block_on_miss: true,
 	min_title_length_seconds: 120,
+	remove_raw_on_delete: true,
+	remove_raw_on_abandon: true,
 	// The column's real default: a ripper-only box still has it true, so the
 	// not-capable branch must render the locked toggle off regardless.
 	transcode_enabled: true,
@@ -399,6 +429,13 @@ vi.mock('$lib/stores/polling', async () => {
 	};
 });
 
+// The raw-files settings are module-level store state: each test starts with
+// both unknown, whatever an earlier test set.
+beforeEach(() => {
+	setRemoveRawOnDelete(null);
+	setRemoveRawOnAbandon(null);
+});
+
 describe('Settings Page', () => {
 	afterEach(() => {
 		cleanup();
@@ -538,6 +575,41 @@ describe('Settings Page', () => {
 			await renderAndWait();
 			await fireEvent.click(screen.getByRole('tab', { name: 'Ripping' }));
 			await waitFor(() => expect(screen.getByRole('checkbox', { name: /auto-rip on insert/i })).toBeInTheDocument());
+		});
+
+		it("saving the Ripping tab refreshes the delete dialogs' raw-files setting", async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setRemoveRawOnDelete(true);
+			await renderAndOpenTab('Ripping');
+			await fireEvent.click(await screen.findByRole('checkbox', { name: /remove raw files when a job is deleted/i }));
+			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ remove_raw_on_delete: false }));
+			await waitFor(() => expect(get(removeRawOnDelete)).toBe(false));
+		});
+
+		it("saving the Ripping tab refreshes the abandon dialogs' raw-files setting", async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setRemoveRawOnAbandon(true);
+			await renderAndOpenTab('Ripping');
+			await fireEvent.click(await screen.findByRole('checkbox', { name: /remove raw files when a job is abandoned/i }));
+			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ remove_raw_on_abandon: false }));
+			await waitFor(() => expect(get(removeRawOnAbandon)).toBe(false));
+			expect(get(removeRawOnDelete)).toBeNull();
+		});
+
+		it('a Ripping save without either raw-files key leaves both settings alone', async () => {
+			const { saveArmConfig } = await import('$lib/api/settings');
+			vi.mocked(saveArmConfig).mockClear();
+			setRemoveRawOnDelete(true);
+			await renderAndOpenTab('Ripping');
+			await fireEvent.click(await screen.findByRole('checkbox', { name: /auto-rip on insert/i }));
+			await fireEvent.click(screen.getByRole('button', { name: /^save/i }));
+			await waitFor(() => expect(vi.mocked(saveArmConfig)).toHaveBeenCalledWith({ auto_rip_on_insert: false }));
+			expect(get(removeRawOnDelete)).toBe(true);
+			expect(get(removeRawOnAbandon)).toBeNull();
 		});
 
 		it('renders the minimum title length on the Ripping tab', async () => {

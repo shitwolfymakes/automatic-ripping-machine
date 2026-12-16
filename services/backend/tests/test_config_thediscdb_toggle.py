@@ -20,7 +20,7 @@ import pytest
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 
 from tests._fakes import FakeSession
 
@@ -43,7 +43,6 @@ def _seed(db: FakeSession) -> None:
             block_on_miss=True,
             thediscdb_enabled=True,
             thediscdb_refresh_days=7,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )

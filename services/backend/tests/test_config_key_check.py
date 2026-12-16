@@ -20,7 +20,7 @@ from fastapi.testclient import TestClient
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -46,7 +46,6 @@ def _seed(db: FakeSession, **config_keys: object) -> None:
         auto_transcode_on_idle=False,
         auto_rip_on_insert=True,
         block_on_miss=True,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
         notification_apprise_urls=[],
         notifications_enabled=False,
     )

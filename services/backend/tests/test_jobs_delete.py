@@ -1,12 +1,13 @@
 """Tests for DELETE /api/jobs/{id} and DELETE /api/jobs.
 
 Covers the real failure modes:
-  1. Single delete on a terminal job → 204, row gone, no filesystem touch when delete_raw=False.
-  2. Single delete with delete_raw=True → raw rmtree + media unlink + empty-dir prune, all in-process.
-  3. Single delete on a non-terminal job → 409, row preserved.
-  4. Bulk delete partitions terminal vs non-terminal correctly.
-  5. `delete_job_files` helper: raw rmtree, per-file media unlink (sibling re-rips not clobbered),
-     empty title-dir prune, idempotent over missing files.
+  1. Single delete on a terminal job → 204, row gone.
+  2. Raw cleanup: `delete_raw` when sent, else the `remove_raw_on_delete` setting (on by default).
+  3. `delete_media=true` → media unlink + empty-dir prune; never without it.
+  4. Single delete on a non-terminal job → 409, row preserved.
+  5. Bulk delete partitions terminal vs non-terminal correctly.
+  6. `remove_job_raw_dir` / `delete_media_outputs` helpers: raw rmtree, per-file media unlink
+     (sibling re-rips not clobbered), empty title-dir prune, idempotent over missing files.
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import jobs as jobs_router
 from arm_backend import log_reader
 from arm_common import (
+    Config,
     DiscType,
     Gpu,
     GpuStatus,
@@ -99,6 +101,39 @@ def _seed_admin(db: FakeSession) -> None:
     db.rows["users"] = [User(id="usr_admin", username="admin", password_hash="x", password_must_change=False)]
 
 
+@pytest.fixture(autouse=True)
+def roots(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Path]:
+    """Raw and media roots under tmp_path, so a delete never reaches the real mounts."""
+    raw_root = tmp_path / "roots" / "raw"
+    media_root = tmp_path / "roots" / "media"
+    raw_root.mkdir(parents=True)
+    media_root.mkdir()
+    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
+    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(media_root))
+    return raw_root, media_root
+
+
+def _seed_raw(raw_root: Path, job_id: str) -> Path:
+    raw_dir = raw_root / job_id
+    raw_dir.mkdir()
+    (raw_dir / "title00.mkv").write_bytes(b"x")
+    return raw_dir
+
+
+def _seed_media(media_root: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """One recorded media output for the job, alone in its title dir."""
+    title_dir = media_root / "X (2000)"
+    title_dir.mkdir()
+    output_file = title_dir / "X (2000) - Track 01 - plex-1080p.mkv"
+    output_file.write_bytes(b"y")
+
+    async def _fake_resolve(_db: Any, _job_id: str) -> list[Path]:
+        return [output_file]
+
+    monkeypatch.setattr(jobs_router, "_resolve_media_outputs", _fake_resolve)
+    return output_file
+
+
 def test_delete_terminal_job_no_raw(signing_key: bytes) -> None:
     db = FakeSession()
     _seed_admin(db)
@@ -113,31 +148,16 @@ def test_delete_terminal_job_no_raw(signing_key: bytes) -> None:
     assert hub.events == []
 
 
-def test_delete_with_delete_raw_runs_filesystem_cleanup(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_delete_with_delete_raw_and_media_runs_filesystem_cleanup(
+    signing_key: bytes, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """delete_raw=true unlinks every recorded transcode output and rmtrees
-    raw/<job_id>/. Runs in-process — no WS, no ripper dependency. (The
-    previous WS-hop made deletes silently no-op when the owning drive's
-    ripper was offline; this is the regression guard.)"""
-    raw_root = tmp_path / "raw"
-    media_root = tmp_path / "media"
-    raw_root.mkdir()
-    media_root.mkdir()
-    (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002").mkdir()
-    (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002" / "title00.mkv").write_bytes(b"x")
-    title_dir = media_root / "X (2000)"
-    title_dir.mkdir()
-    output_file = title_dir / "X (2000) - Track 01 - plex-1080p.mkv"
-    output_file.write_bytes(b"y")
-
-    monkeypatch.setattr(jobs_router.settings, "RAW_ROOT", str(raw_root))
-    monkeypatch.setattr(jobs_router.settings, "MEDIA_ROOT", str(media_root))
-
-    async def _fake_resolve(_db: Any, _job_id: str) -> list[Path]:
-        return [output_file]
-
-    monkeypatch.setattr(jobs_router, "_resolve_media_outputs", _fake_resolve)
+    """delete_raw=true&delete_media=true rmtrees raw/<job_id>/ and unlinks
+    every recorded transcode output. Runs in-process — no WS, no ripper
+    dependency. (The previous WS-hop made deletes silently no-op when the
+    owning drive's ripper was offline; this is the regression guard.)"""
+    raw_root, media_root = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+    output_file = _seed_media(media_root, monkeypatch)
 
     db = FakeSession()
     _seed_admin(db)
@@ -145,15 +165,96 @@ def test_delete_with_delete_raw_runs_filesystem_cleanup(
     hub = _CapturingHub()
     app, token = _make_app(signing_key, db, hub)
     with TestClient(app) as client:
-        r = client.delete("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002?delete_raw=true", headers=_auth(token))
+        r = client.delete(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002?delete_raw=true&delete_media=true", headers=_auth(token)
+        )
     assert r.status_code == 204
     assert db.rows["jobs"] == []
-    assert not (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002").exists()
+    assert not raw_dir.exists()
     assert not output_file.exists()
     # Title dir is the only output's parent and is now empty — should be pruned.
-    assert not title_dir.exists()
+    assert not output_file.parent.exists()
     # No WS dispatched for this path.
     assert hub.events == []
+
+
+@pytest.mark.parametrize("config_rows", [[], [Config(id=1, remove_raw_on_delete=True)]])
+def test_delete_removes_raw_by_default_and_keeps_media(
+    signing_key: bytes, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch, config_rows: list[Config]
+) -> None:
+    """No `delete_raw`: remove_raw_on_delete (on, or no Config row) removes the
+    raw dir. Library files stay without `delete_media=true`."""
+    raw_root, media_root = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+    output_file = _seed_media(media_root, monkeypatch)
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["config"] = config_rows
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002", headers=_auth(token))
+    assert r.status_code == 204
+    assert not raw_dir.exists()
+    assert output_file.exists()
+
+
+def test_delete_keeps_raw_when_setting_is_off(signing_key: bytes, roots: tuple[Path, Path]) -> None:
+    raw_root, _ = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["config"] = [Config(id=1, remove_raw_on_delete=False)]
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002", headers=_auth(token))
+    assert r.status_code == 204
+    assert db.rows["jobs"] == []
+    assert raw_dir.exists()
+
+
+@pytest.mark.parametrize(
+    ("setting", "query", "raw_kept"),
+    [(True, "?delete_raw=false", True), (False, "?delete_raw=true", False)],
+)
+def test_delete_raw_param_overrides_setting(
+    signing_key: bytes, roots: tuple[Path, Path], setting: bool, query: str, raw_kept: bool
+) -> None:
+    raw_root, _ = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["config"] = [Config(id=1, remove_raw_on_delete=setting)]
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete(f"/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002{query}", headers=_auth(token))
+    assert r.status_code == 204
+    assert raw_dir.exists() is raw_kept
+
+
+def test_delete_media_without_raw_keeps_raw(
+    signing_key: bytes, roots: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    raw_root, media_root = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+    output_file = _seed_media(media_root, monkeypatch)
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000002?delete_raw=false&delete_media=true", headers=_auth(token)
+        )
+    assert r.status_code == 204
+    assert raw_dir.exists()
+    assert not output_file.exists()
 
 
 @pytest.mark.parametrize(
@@ -268,6 +369,41 @@ def test_bulk_delete_with_raw_cleans_each_terminal_job(
     assert hub.events == []
 
 
+def test_bulk_delete_keeps_raw_when_setting_is_off(signing_key: bytes, roots: tuple[Path, Path]) -> None:
+    raw_root, _ = roots
+    raw_dirs = [
+        _seed_raw(raw_root, jid) for jid in ("job_01JZXR7K3M5Q8N4VWA00000002", "job_01JZXR7K3M5Q8N4VWA00000003")
+    ]
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["config"] = [Config(id=1, remove_raw_on_delete=False)]
+    db.rows["jobs"] = [
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED),
+        _make_job("job_01JZXR7K3M5Q8N4VWA00000003", status=JobStatus.FAILED),
+    ]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs", headers=_auth(token))
+    assert r.status_code == 200
+    assert len(r.json()["deleted_ids"]) == 2
+    assert all(d.exists() for d in raw_dirs)
+
+
+def test_bulk_delete_removes_raw_by_default(signing_key: bytes, roots: tuple[Path, Path]) -> None:
+    raw_root, _ = roots
+    raw_dir = _seed_raw(raw_root, "job_01JZXR7K3M5Q8N4VWA00000002")
+
+    db = FakeSession()
+    _seed_admin(db)
+    db.rows["jobs"] = [_make_job("job_01JZXR7K3M5Q8N4VWA00000002", status=JobStatus.RIPPED)]
+    app, token = _make_app(signing_key, db, _CapturingHub())
+    with TestClient(app) as client:
+        r = client.delete("/api/jobs", headers=_auth(token))
+    assert r.status_code == 200
+    assert not raw_dir.exists()
+
+
 def test_bulk_delete_empty_db_returns_empty_lists(signing_key: bytes) -> None:
     db = FakeSession()
     _seed_admin(db)
@@ -346,10 +482,10 @@ def test_bulk_delete_removes_per_job_logs(tmp_path: Any, signing_key: bytes, mon
     assert (jobs_dir / "job_01JZXR7K3M5Q8N4VWA00000008.log").exists()
 
 
-# ---- delete_job_files helper ---------------------------------------------
+# ---- remove_job_raw_dir / delete_media_outputs helpers ---------------------------------------------
 
 
-def test_delete_job_files_rmtrees_raw_dir(tmp_path: Path) -> None:
+def test_remove_job_raw_dir_rmtrees_raw_dir(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     media_root = tmp_path / "media"
     media_root.mkdir()
@@ -357,14 +493,11 @@ def test_delete_job_files_rmtrees_raw_dir(tmp_path: Path) -> None:
     (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002" / "title00.mkv").write_bytes(b"x")
     (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002" / "manifest.json").write_text("{}")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [], raw_root=raw_root, media_root=media_root
-    )
-    assert counters == {"raw_dir_removed": 1, "media_files_removed": 0, "media_dirs_pruned": 0}
+    assert job_files.remove_job_raw_dir("job_01JZXR7K3M5Q8N4VWA00000002", raw_root) == 1
     assert not (raw_root / "job_01JZXR7K3M5Q8N4VWA00000002").exists()
 
 
-def test_delete_job_files_unlinks_media_files_individually(tmp_path: Path) -> None:
+def test_delete_media_outputs_unlinks_media_files_individually(tmp_path: Path) -> None:
     """Per-file unlink because re-rips of the same disc share `media/<Title>/`.
     Track-A from a deleted job must not take Track-B from a sibling re-rip
     down with it."""
@@ -378,9 +511,7 @@ def test_delete_job_files_unlinks_media_files_individually(tmp_path: Path) -> No
     job_a_file.write_bytes(b"a")
     sibling_file.write_bytes(b"b")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [job_a_file], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([job_a_file], media_root=media_root)
     assert counters["media_files_removed"] == 1
     assert not job_a_file.exists()
     # Sibling re-rip's output is preserved; title dir is non-empty so survives prune.
@@ -389,7 +520,7 @@ def test_delete_job_files_unlinks_media_files_individually(tmp_path: Path) -> No
     assert counters["media_dirs_pruned"] == 0
 
 
-def test_delete_job_files_prunes_empty_title_dir(tmp_path: Path) -> None:
+def test_delete_media_outputs_prunes_empty_title_dir(tmp_path: Path) -> None:
     """When the unlink leaves the title dir empty, rmdir it. Stops at
     `media_root` — never removes the root itself."""
     raw_root = tmp_path / "raw"
@@ -400,16 +531,14 @@ def test_delete_job_files_prunes_empty_title_dir(tmp_path: Path) -> None:
     only_file = title_dir / "Sintel (2010) - Track 01 - plex-1080p.mkv"
     only_file.write_bytes(b"a")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [only_file], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([only_file], media_root=media_root)
     assert counters["media_dirs_pruned"] >= 1
     assert not title_dir.exists()
     # The media root itself is intact.
     assert media_root.exists()
 
 
-def test_delete_job_files_prunes_nested_dirs(tmp_path: Path) -> None:
+def test_delete_media_outputs_prunes_nested_dirs(tmp_path: Path) -> None:
     """Shows like `media/<Show>/Season 01/episode.mkv` should prune from
     the leaf upward until a non-empty stem is reached."""
     raw_root = tmp_path / "raw"
@@ -420,29 +549,24 @@ def test_delete_job_files_prunes_nested_dirs(tmp_path: Path) -> None:
     ep = season_dir / "S01E01.mkv"
     ep.write_bytes(b"a")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [ep], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([ep], media_root=media_root)
     assert counters["media_dirs_pruned"] == 2
     assert not season_dir.exists()
     assert not (media_root / "ShowName").exists()
     assert media_root.exists()
 
 
-def test_delete_job_files_is_idempotent_over_missing_files(tmp_path: Path) -> None:
+def test_delete_media_outputs_is_idempotent_over_missing_files(tmp_path: Path) -> None:
     """All-missing inputs are a no-op return — same shape, all zeros."""
     raw_root = tmp_path / "raw"
     media_root = tmp_path / "media"
     raw_root.mkdir()
     media_root.mkdir()
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA0000000N",
-        [media_root / "Ghost (1990)" / "Ghost (1990) - Track 01.mkv"],
-        raw_root=raw_root,
-        media_root=media_root,
+    counters = job_files.delete_media_outputs(
+        [media_root / "Ghost (1990)" / "Ghost (1990) - Track 01.mkv"], media_root=media_root
     )
-    assert counters == {"raw_dir_removed": 0, "media_files_removed": 0, "media_dirs_pruned": 0}
+    assert counters == {"media_files_removed": 0, "media_dirs_pruned": 0}
 
 
 def test_prune_empty_dirs_refuses_path_outside_root(tmp_path: Path) -> None:
@@ -559,13 +683,13 @@ def test_bulk_delete_invalid_status_returns_400(signing_key: bytes) -> None:
     assert [j.id for j in db.rows["jobs"]] == ["job_01JZXR7K3M5Q8N4VWA00000007"]
 
 
-# ---- delete_job_files OSError exception paths -----------------------------
+# ---- job_files OSError exception paths -----------------------------
 
 
-def test_delete_job_files_logs_rmtree_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_remove_job_raw_dir_logs_rmtree_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """When shutil.rmtree raises OSError (e.g. permission denied), the
-    exception is caught, logged, and the function returns with raw_dir_removed=0.
-    That is the `OSError` branch of `_remove_raw_dir`."""
+    exception is caught, logged, and the function returns 0.
+    That is the `OSError` branch of `remove_job_raw_dir`."""
     raw_root = tmp_path / "raw"
     media_root = tmp_path / "media"
     raw_root.mkdir()
@@ -578,15 +702,12 @@ def test_delete_job_files_logs_rmtree_oserror(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr("shutil.rmtree", _boom)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [], raw_root=raw_root, media_root=media_root
-    )
-    assert counters["raw_dir_removed"] == 0
+    assert job_files.remove_job_raw_dir("job_01JZXR7K3M5Q8N4VWA00000002", raw_root) == 0
     # Dir still exists because rmtree was blocked.
     assert raw_dir.exists()
 
 
-def test_delete_job_files_logs_unlink_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_delete_media_outputs_logs_unlink_oserror(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """When path.unlink() raises OSError, the exception is caught and logged,
     the file is counted as not removed, and processing continues.
     That is the `OSError` branch of `_remove_media_output`."""
@@ -603,9 +724,7 @@ def test_delete_job_files_logs_unlink_oserror(tmp_path: Path, monkeypatch: pytes
 
     monkeypatch.setattr(Path, "unlink", _boom)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [output_file], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([output_file], media_root=media_root)
     assert counters["media_files_removed"] == 0
     # File survived because unlink was blocked.
     assert output_file.exists()
@@ -627,7 +746,7 @@ async def test_resolve_media_outputs_returns_empty_when_no_tasks(
     assert result == []
 
 
-def test_delete_job_files_removes_a_disc_backup_folder(tmp_path: Path) -> None:
+def test_delete_media_outputs_removes_a_disc_backup_folder(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -635,15 +754,13 @@ def test_delete_job_files_removes_a_disc_backup_folder(tmp_path: Path) -> None:
     (backup / "BDMV").mkdir(parents=True)
     (backup / "BDMV" / "index.bdmv").write_bytes(b"i")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [backup], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([backup], media_root=media_root)
     assert counters["media_files_removed"] == 1
     assert not backup.exists()
     assert media_root.exists()
 
 
-def test_delete_job_files_keeps_a_sibling_jobs_file_in_the_backup_folder(tmp_path: Path) -> None:
+def test_delete_media_outputs_keeps_a_sibling_jobs_file_in_the_backup_folder(tmp_path: Path) -> None:
     """Movie templates also write into "{title} ({year?})/": deleting the
     backup removes only its BDMV/ and CERTIFICATE/, never a sibling job's
     .mkv, and the folder stays while it still holds something."""
@@ -658,9 +775,7 @@ def test_delete_job_files_keeps_a_sibling_jobs_file_in_the_backup_folder(tmp_pat
     sibling = backup / "Iron Man (2008).mkv"
     sibling.write_bytes(b"m")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [backup], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([backup], media_root=media_root)
     assert counters["media_files_removed"] == 1
     assert not (backup / "BDMV").exists()
     assert not (backup / "CERTIFICATE").exists()
@@ -668,7 +783,7 @@ def test_delete_job_files_keeps_a_sibling_jobs_file_in_the_backup_folder(tmp_pat
     assert counters["media_dirs_pruned"] == 0
 
 
-def test_delete_job_files_does_not_follow_a_symlinked_bdmv(tmp_path: Path) -> None:
+def test_delete_media_outputs_does_not_follow_a_symlinked_bdmv(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -679,15 +794,13 @@ def test_delete_job_files_does_not_follow_a_symlinked_bdmv(tmp_path: Path) -> No
     (elsewhere / "index.bdmv").write_bytes(b"i")
     (backup / "BDMV").symlink_to(elsewhere, target_is_directory=True)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [backup], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([backup], media_root=media_root)
     assert counters["media_files_removed"] == 0
     assert (elsewhere / "index.bdmv").exists()
     assert (backup / "BDMV").is_symlink()
 
 
-def test_delete_job_files_does_not_follow_a_symlinked_folder(tmp_path: Path) -> None:
+def test_delete_media_outputs_does_not_follow_a_symlinked_folder(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -698,14 +811,12 @@ def test_delete_job_files_does_not_follow_a_symlinked_folder(tmp_path: Path) -> 
     link = media_root / "Iron Man (2008)"
     link.symlink_to(elsewhere, target_is_directory=True)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [link], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([link], media_root=media_root)
     assert counters["media_files_removed"] == 0
     assert (elsewhere / "BDMV" / "index.bdmv").exists()
 
 
-def test_delete_job_files_refuses_a_folder_outside_media_root(tmp_path: Path) -> None:
+def test_delete_media_outputs_refuses_a_folder_outside_media_root(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -713,18 +824,13 @@ def test_delete_job_files_refuses_a_folder_outside_media_root(tmp_path: Path) ->
     outside = tmp_path / "other" / "Iron Man (2008)"
     (outside / "BDMV").mkdir(parents=True)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002",
-        [media_root / ".." / "other" / "Iron Man (2008)"],
-        raw_root=raw_root,
-        media_root=media_root,
-    )
+    counters = job_files.delete_media_outputs([media_root / ".." / "other" / "Iron Man (2008)"], media_root=media_root)
     assert counters["media_files_removed"] == 0
     assert outside.exists()
 
 
 @pytest.mark.parametrize("spelling", ["root", "dotdot"])
-def test_delete_job_files_never_removes_media_root_itself(tmp_path: Path, spelling: str) -> None:
+def test_delete_media_outputs_never_removes_media_root_itself(tmp_path: Path, spelling: str) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -733,14 +839,12 @@ def test_delete_job_files_never_removes_media_root_itself(tmp_path: Path, spelli
     keep.write_bytes(b"k")
     target = media_root if spelling == "root" else media_root / "sub" / ".."
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [target], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([target], media_root=media_root)
     assert counters["media_files_removed"] == 0
     assert keep.exists()
 
 
-def test_delete_job_files_skips_a_dangling_symlink(tmp_path: Path) -> None:
+def test_delete_media_outputs_skips_a_dangling_symlink(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -748,14 +852,12 @@ def test_delete_job_files_skips_a_dangling_symlink(tmp_path: Path) -> None:
     link = media_root / "gone.mkv"
     link.symlink_to(tmp_path / "missing.mkv")
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [link], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([link], media_root=media_root)
     assert counters["media_files_removed"] == 0
     assert link.is_symlink()
 
 
-def test_delete_job_files_unlinks_a_symlinked_file_but_keeps_its_target(tmp_path: Path) -> None:
+def test_delete_media_outputs_unlinks_a_symlinked_file_but_keeps_its_target(tmp_path: Path) -> None:
     raw_root = tmp_path / "raw"
     raw_root.mkdir()
     media_root = tmp_path / "media"
@@ -765,9 +867,7 @@ def test_delete_job_files_unlinks_a_symlinked_file_but_keeps_its_target(tmp_path
     link = media_root / "link.mkv"
     link.symlink_to(target)
 
-    counters = job_files.delete_job_files(
-        "job_01JZXR7K3M5Q8N4VWA00000002", [link], raw_root=raw_root, media_root=media_root
-    )
+    counters = job_files.delete_media_outputs([link], media_root=media_root)
     assert counters["media_files_removed"] == 1
     assert not link.is_symlink()
     assert target.exists()

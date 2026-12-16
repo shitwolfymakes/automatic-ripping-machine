@@ -60,9 +60,15 @@ describe('startIsoRip', () => {
 });
 
 describe('cancelIsoRip', () => {
+	it.each([true, false])('sends delete_raw=%s when the confirmation named it', async (deleteRaw) => {
+		mockFetch.mockResolvedValue(emptyResponse());
+		await cancelIsoRip('drv_iso1', deleteRaw);
+		expect(mockFetch).toHaveBeenCalledWith(`/api/iso/rips/drv_iso1?delete_raw=${deleteRaw}`, expect.anything());
+	});
+
 	it('DELETEs /api/iso/rips/:drive_id', async () => {
 		mockFetch.mockResolvedValue(emptyResponse());
-		await expect(cancelIsoRip('drv_iso1')).resolves.toBeUndefined();
+		await expect(cancelIsoRip('drv_iso1', null)).resolves.toBeUndefined();
 		expect(mockFetch).toHaveBeenCalledWith('/api/iso/rips/drv_iso1', expect.objectContaining({ method: 'DELETE' }));
 	});
 });

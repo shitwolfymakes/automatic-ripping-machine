@@ -112,7 +112,8 @@ def _to_view(cfg: Config) -> ConfigView:
         # enforcement point already treats it.
         transcode_enabled=effective_transcode_capable(settings) and cfg.transcode_enabled is not False,
         transcode_capable=effective_transcode_capable(settings),
-        default_retention_policy=cfg.default_retention_policy,
+        remove_raw_on_abandon=cfg.remove_raw_on_abandon,
+        remove_raw_on_delete=cfg.remove_raw_on_delete,
         # Credentials live inside the URLs; the read shows only their scheme.
         notification_apprise_urls=[redact_apprise_url(u) for u in cfg.notification_apprise_urls or []],
         notifications_enabled=cfg.notifications_enabled,
