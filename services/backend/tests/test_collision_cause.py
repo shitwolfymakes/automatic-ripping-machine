@@ -155,6 +155,21 @@ def test_the_token_check_holds_for_a_template_with_track() -> None:
     assert collision.cause.cleared_example == "Galactica/Season 04/Galactica - S04E01 - T01.mkv"
 
 
+def test_the_cleared_example_keeps_the_overrides_of_tracks_outside_the_collision() -> None:
+    """Only the colliding tracks are cleared; a track with its own name is neither listed nor changed."""
+    tracks = [
+        *_episodes(2, custom_filename="Disc"),
+        _track(2, episode_number=3, episode_name="Episode 3", custom_filename="Finale"),
+    ]
+
+    (collision,) = _explain(NO_TRACK, tracks)
+
+    assert collision.track_ids == ["trk_0", "trk_1"]
+    assert collision.cause is not None
+    assert collision.cause.cleared_example == "Galactica/Season 04/Galactica - S04E01 - Episode 1.mkv"
+    assert [t.custom_filename for t in tracks] == ["Disc", "Disc", "Finale"]
+
+
 def test_the_cleared_example_never_touches_the_tracks() -> None:
     tracks = _episodes(2, custom_filename="Disc", provenance={"custom_filename": "manual"})
 
