@@ -9,6 +9,7 @@ import asyncio
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -296,12 +297,12 @@ async def test_cancel_track_stops_only_that_tracks_copy(
     await _until(_staged(env, ids["a1"]))
 
 
-async def _exclude(env: Env, track_id: str) -> None:
-    """Disable a track through the shared exclude hook, as every resolver run does, and commit."""
+async def _exclude(env: Env, track_id: str, *, excluded: bool = True) -> None:
+    """Disable (or enable) a track through the shared exclude hook, as every resolver run does, and commit."""
     async with env.factory() as db:
         track = await db.get(Track, track_id)
         assert track is not None
-        track.excluded = True
+        track.excluded = excluded
         await stage_selection_change(db, [track])
         await db.commit()
 
@@ -364,6 +365,69 @@ async def test_excluding_a_track_mid_copy_cancels_its_queued_task_and_its_copy(
     async with env.factory() as db:
         assert await db.get(TranscodeTask, "txt_a0") is None
         assert (await db.execute(select(TrackStage))).scalars().all() == []
+
+
+async def _stage_of(env: Env, track_id: str) -> TrackStage:
+    async with env.factory() as db:
+        return (await db.execute(select(TrackStage).where(TrackStage.track_id == track_id))).scalar_one()
+
+
+class _SlowFirstCopy:
+    """`place_staged` whose first copy is stuck in one chunk until `release`; every copy then writes its file,
+    unless it was cancelled."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+        self.dests: list[Path] = []
+
+    def place(self, plan: _Plan, cancel: CancelFlag, progress: _StageProgress, on_checkpoint: Any) -> PlaceResult:
+        self.dests.append(plan.dest)
+        if len(self.dests) == 1:
+            self.release.wait(10)
+        if cancel.is_set():
+            raise CopyCancelled(plan.track_id)
+        plan.dest.parent.mkdir(parents=True, exist_ok=True)
+        plan.dest.write_bytes(plan.source.read_bytes())
+        return PlaceResult(size=plan.stamp.size, linked=False)
+
+
+@pytest.mark.parametrize("stall_seconds", [300, 0.2], ids=["cancelled copy", "copy given up on after a stall"])
+async def test_a_track_enabled_again_waits_for_its_old_copy_to_end(
+    env: Env,
+    limit: list[int],
+    published: TrackStager,
+    monkeypatch: pytest.MonkeyPatch,
+    stall_seconds: float,
+) -> None:
+    """Disabling and enabling a track gives it a new stage row with the same destination. The old copy still
+    owns that path, and removes it when it ends, so the new row is not claimed before then."""
+    monkeypatch.setattr(stager, "PROGRESS_INTERVAL_SECONDS", 0.01)
+    monkeypatch.setattr(stager, "IDLE_POLL_SECONDS", 0.02)
+    env.settings.ARM_STAGE_STALL_SECONDS = stall_seconds  # type: ignore[assignment]
+    limit[0] = 2
+    slow = _SlowFirstCopy()
+    monkeypatch.setattr(stager, "place_staged", slow.place)
+    ids = await _seed(env, JOB, ["a0"])
+    try:
+        published.wake()
+        await _until(lambda: len(slow.dests) == 1)
+        if stall_seconds < 1:
+            await _until(lambda: not published._runs)
+
+        await _exclude(env, "a0")
+        await _exclude(env, "a0", excluded=False)
+        again = await _stage_of(env, "a0")
+        assert again.id != ids["a0"]
+        published.wake()
+        await _settle_briefly()
+        assert len(slow.dests) == 1
+        assert await _status(env, again.id) == StageStatus.PENDING
+    finally:
+        slow.release.set()
+
+    await _until(_staged(env, again.id))
+    assert slow.dests == [Path(again.dest_path)] * 2
+    assert Path(again.dest_path).exists()
 
 
 async def test_stop_cancels_all_running_copies(env: Env, copies: Copies, limit: list[int]) -> None:

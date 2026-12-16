@@ -115,9 +115,11 @@ def stage_claim_order() -> list[ColumnElement[Any]]:
     ]
 
 
-async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = ()) -> str | None:
+async def claim_next_stage(
+    db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = (), exclude_tracks: Collection[str] = ()
+) -> str | None:
     """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping and is not disabled,
-    and whose id is not in `exclude`; commits. Returns its id, or None."""
+    and which neither `exclude` (stage ids) nor `exclude_tracks` names; commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
@@ -127,6 +129,7 @@ async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[
                 col(Track.status) == TrackStatus.DONE,
                 col(Track.excluded).is_(False),
                 col(TrackStage.id).not_in(list(exclude)),
+                col(TrackStage.track_id).not_in(list(exclude_tracks)),
             )
             .order_by(*stage_claim_order())
             .limit(1)
@@ -650,9 +653,9 @@ class TrackStager:
         self._tasks = TrackedTasks()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
-        # Stages whose copy thread was given up on after a stall and has not returned yet. That thread may
-        # still write to, or rename, the temp file a new claim would resume, so they are not claimed.
-        self._left_behind: set[str] = set()
+        # Runs whose copy thread was given up on after a stall and has not returned yet. That thread may still
+        # write to, or rename, the temp file a new claim would resume, so their tracks are not claimed.
+        self._left_behind: set[_StageRun] = set()
 
     def wake(self) -> None:
         """New work may be waiting."""
@@ -737,10 +740,10 @@ class TrackStager:
         thread = run.left_behind
         if thread is None:
             return
-        self._left_behind.add(run.stage_id)
+        self._left_behind.add(run)
 
         def returned(_placement: asyncio.Future[PlaceResult]) -> None:
-            self._left_behind.discard(run.stage_id)
+            self._left_behind.discard(run)
             self.wake()
 
         thread.add_done_callback(returned)
@@ -803,8 +806,15 @@ class TrackStager:
     async def _claim(self) -> str | None:
         # A stage whose run has not ended yet is never claimed again, even once its row is PENDING (a run
         # that gave up on its thread requeues the row before it ends), nor one whose thread was left behind.
+        # Nor is a newer row of the same track (disabled, then enabled again): both write the same path.
+        busy = [*self._runs.values(), *self._left_behind]
         async with self._db_factory() as db:
-            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind | self._runs.keys()))
+            return await claim_next_stage(
+                db,
+                self._hub,
+                exclude=sorted(run.stage_id for run in busy),
+                exclude_tracks=sorted(run.track_id for run in busy if run.track_id is not None),
+            )
 
 
 # The stager the running backend uses, so a fan-out can wake it (see `set_active_stager`).
