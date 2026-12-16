@@ -1,114 +1,19 @@
-"""A track that finishes ripping is staged at once when the auto-apply session will encode it."""
+"""Every finished track is staged at once while the stager runs, except a disabled (excluded) one; a track's
+`excluded` flipping later releases or restages it."""
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlmodel import select
 
 from arm_backend import early_staging
-from arm_backend.early_staging import _auto_apply_session, _encodes_track, is_held_for_review, stage_finished_track
-from arm_backend.path_template import TemplateValidationError
-from arm_common import Config, Job, JobStatus, Session, StageStatus, TrackStage, TranscodeTool
-from arm_common.models import Track
-from tests._fakes import FakeSession
-from tests._stage_env import JOB, Env, add_job, add_track
-
-_JOB = Job(id=JOB, drive_id="drv_x", status=JobStatus.RIPPING, metadata_json={}, manual_pause=False)
-_SESSION = Session(id="ses_a", name="a", transcode_preset_id="tp_a", rip_preset_id="rp_a")
-_ENCODE = SimpleNamespace(tool=TranscodeTool.HANDBRAKE)
-_PASSTHROUGH = SimpleNamespace(tool=TranscodeTool.NONE)
-
-
-# --- is_held_for_review --------------------------------------------------------------------
-
-
-@pytest.mark.parametrize(
-    ("status", "manual_pause", "held"),
-    [
-        (JobStatus.AWAITING_REVIEW, False, True),
-        (JobStatus.RIPPING, True, True),
-        (JobStatus.RIPPING, False, False),
-    ],
-)
-def test_a_job_is_held_while_awaiting_review_or_manually_paused(
-    status: JobStatus, manual_pause: bool, held: bool
-) -> None:
-    job = Job(id=JOB, drive_id="drv_x", status=status, metadata_json={}, manual_pause=manual_pause)
-    assert is_held_for_review(job) is held
-
-
-# --- _auto_apply_session -------------------------------------------------------------------
-
-
-async def test_the_auto_apply_session_is_the_routed_one_when_auto_apply_is_allowed() -> None:
-    db = FakeSession()
-    db.rows["sessions"] = [_SESSION]
-    job = Job(id=JOB, drive_id="drv_x", status=JobStatus.RIPPING, metadata_json={}, pending_session_id="ses_a")
-    assert await _auto_apply_session(db, job) is _SESSION  # type: ignore[arg-type]
-
-
-async def test_no_auto_apply_means_no_session() -> None:
-    db = FakeSession()
-    db.rows["config"] = [Config(id=1, auto_transcode_on_idle=False, auto_rip_on_insert=True, block_on_miss=True)]
-    db.rows["drives"] = []
-    assert await _auto_apply_session(db, _JOB) is None  # type: ignore[arg-type]
-
-
-async def test_an_unrouted_job_has_no_auto_apply_session() -> None:
-    db = FakeSession()
-    db.rows["config"] = [Config(id=1, auto_transcode_on_idle=True, auto_rip_on_insert=True, block_on_miss=True)]
-    db.rows["drives"] = []
-    assert await _auto_apply_session(db, _JOB) is None  # type: ignore[arg-type]
-
-
-# --- _encodes_track ------------------------------------------------------------------------
-
-
-def _outputs(monkeypatch: pytest.MonkeyPatch, preset: Any, track_ids: list[str] | Exception) -> None:
-    async def load(_db: Any, _sess: Any) -> Any:
-        return preset
-
-    async def tracks(_db: Any, _job: Any) -> list[Any]:
-        return []
-
-    def compute(_job: Any, _tracks: Any, _sess: Any, _preset: Any) -> list[Any]:
-        if isinstance(track_ids, Exception):
-            raise track_ids
-        return [SimpleNamespace(track_id=t) for t in track_ids]
-
-    monkeypatch.setattr(early_staging, "load_transcode_preset", load)
-    monkeypatch.setattr(early_staging, "job_tracks", tracks)
-    monkeypatch.setattr(early_staging, "compute_outputs", compute)
-
-
-def _track(track_id: str = "trk_a") -> Track:
-    return Track(id=track_id, job_id=JOB, index=1, source_ref="1")
-
-
-async def test_an_encode_session_with_an_output_for_the_track_encodes_it(monkeypatch: pytest.MonkeyPatch) -> None:
-    _outputs(monkeypatch, _ENCODE, ["trk_a"])
-    assert await _encodes_track(FakeSession(), _JOB, _SESSION, _track()) is True  # type: ignore[arg-type]
-
-
-async def test_a_passthrough_session_does_not_encode_the_track(monkeypatch: pytest.MonkeyPatch) -> None:
-    _outputs(monkeypatch, _PASSTHROUGH, ["trk_a"])
-    assert await _encodes_track(FakeSession(), _JOB, _SESSION, _track()) is False  # type: ignore[arg-type]
-
-
-async def test_a_track_without_an_output_is_not_encoded(monkeypatch: pytest.MonkeyPatch) -> None:
-    _outputs(monkeypatch, _ENCODE, ["trk_other"])
-    assert await _encodes_track(FakeSession(), _JOB, _SESSION, _track()) is False  # type: ignore[arg-type]
-
-
-async def test_a_template_error_means_not_encoded(monkeypatch: pytest.MonkeyPatch) -> None:
-    _outputs(monkeypatch, _ENCODE, TemplateValidationError("bad"))
-    assert await _encodes_track(FakeSession(), _JOB, _SESSION, _track()) is False  # type: ignore[arg-type]
-
-
-# --- stage_finished_track ------------------------------------------------------------------
+from arm_backend.early_staging import stage_finished_track, stage_selection_change
+from arm_common import Config, JobStatus, StageStatus, TrackStage, TrackStatus, TranscodeTask, TranscodeTaskStatus
+from arm_common.models import Job, Track
+from tests._stage_env import JOB, Env, add_job, add_stage, add_track
 
 
 @pytest.fixture
@@ -118,71 +23,85 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     return calls
 
 
-def _decide(monkeypatch: pytest.MonkeyPatch, env: Env, *, session: Any = _SESSION, encodes: bool = True) -> None:
-    async def routed(_db: Any, _job: Any) -> Any:
-        return session
-
-    async def encodes_track(_db: Any, _job: Any, _sess: Any, _track: Any) -> bool:
-        return encodes
-
+@pytest.fixture
+def running(monkeypatch: pytest.MonkeyPatch, env: Env) -> None:
     monkeypatch.setattr(early_staging, "settings", env.settings)
-    monkeypatch.setattr(early_staging, "_auto_apply_session", routed)
-    monkeypatch.setattr(early_staging, "_encodes_track", encodes_track)
+    monkeypatch.setattr(early_staging, "stager_running", lambda: True)
 
 
-async def _run(env: Env, *, job_status: JobStatus = JobStatus.RIPPING, seed_job: bool = True) -> list[TrackStage]:
+async def _rows(env: Env) -> list[TrackStage]:
+    async with env.factory() as db:
+        return list((await db.execute(select(TrackStage))).scalars().all())
+
+
+# --- stage_finished_track ------------------------------------------------------------------
+
+
+async def _run(
+    env: Env,
+    *,
+    job_status: JobStatus = JobStatus.RIPPING,
+    manual_pause: bool = False,
+    seed_job: bool = True,
+    excluded: bool = False,
+) -> list[TrackStage]:
     async with env.factory() as db:
         if seed_job:
             await add_job(db)
             job = await db.get(Job, JOB)
             assert job is not None
-            job.status = job_status
+            job.status, job.manual_pause = job_status, manual_pause
         track = await add_track(env, db)
+        track.excluded = excluded
         await stage_finished_track(db, env.hub, track)  # type: ignore[arg-type]
+    return await _rows(env)
+
+
+@pytest.mark.usefixtures("running")
+async def test_every_finished_track_is_staged_when_the_stager_runs(env: Env, woken: list[int]) -> None:
+    """No auto-apply, no route, no session: the stage row is still created, committed and the stager woken."""
     async with env.factory() as db:
-        return list((await db.execute(select(TrackStage))).scalars().all())
-
-
-async def test_a_finished_track_is_staged_committed_and_the_stager_woken(
-    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _decide(monkeypatch, env)
+        db.add(Config(id=1, auto_transcode_on_idle=False, auto_rip_on_insert=True, block_on_miss=True))
+        await db.commit()
     rows = await _run(env)
     assert [(r.track_id, r.status) for r in rows] == [("trk_a", StageStatus.PENDING)]
     assert woken == [1]
     assert env.hub.types() == ["stage.queued"]
 
 
-async def test_a_held_job_stages_nothing(env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
-    _decide(monkeypatch, env)
-    assert await _run(env, job_status=JobStatus.AWAITING_REVIEW) == []
+@pytest.mark.usefixtures("running")
+async def test_an_excluded_track_is_never_staged(env: Env, woken: list[int]) -> None:
+    assert await _run(env, excluded=True) == []
     assert woken == []
 
 
-async def test_a_missing_job_stages_nothing(env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch) -> None:
-    _decide(monkeypatch, env)
+async def test_nothing_is_staged_when_the_stager_is_not_running(
+    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(early_staging, "settings", env.settings)
+    monkeypatch.setattr(early_staging, "stager_running", lambda: False)
+    assert await _run(env) == []
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+@pytest.mark.parametrize(("status", "manual_pause"), [(JobStatus.AWAITING_REVIEW, False), (JobStatus.RIPPING, True)])
+async def test_a_held_for_review_job_still_stages_its_tracks(
+    env: Env, woken: list[int], status: JobStatus, manual_pause: bool
+) -> None:
+    rows = await _run(env, job_status=status, manual_pause=manual_pause)
+    assert [r.track_id for r in rows] == ["trk_a"]
+    assert woken == [1]
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_missing_job_stages_nothing(env: Env, woken: list[int]) -> None:
     assert await _run(env, seed_job=False) == []
-
-
-async def test_no_auto_apply_session_stages_nothing(
-    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _decide(monkeypatch, env, session=None)
-    assert await _run(env) == []
     assert woken == []
 
 
-async def test_a_session_that_does_not_encode_the_track_stages_nothing(
-    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _decide(monkeypatch, env, encodes=False)
-    assert await _run(env) == []
-
-
-async def test_a_track_that_already_has_a_row_does_not_wake_the_stager_again(
-    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _decide(monkeypatch, env)
+@pytest.mark.usefixtures("running")
+async def test_a_track_that_already_has_a_row_does_not_wake_the_stager_again(env: Env, woken: list[int]) -> None:
     await _run(env)
     woken.clear()
     async with env.factory() as db:
@@ -192,14 +111,163 @@ async def test_a_track_that_already_has_a_row_does_not_wake_the_stager_again(
     assert woken == []
 
 
+@pytest.mark.usefixtures("running")
 async def test_a_failure_is_swallowed_so_the_track_update_still_succeeds(
     env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    _decide(monkeypatch, env)
-
     async def boom(*_a: Any, **_k: Any) -> Any:
         raise RuntimeError("db down")
 
     monkeypatch.setattr(early_staging, "ensure_stage_rows", boom)
     assert await _run(env) == []
+    assert woken == []
     assert "early staging skipped track_id=trk_a: db down" in caplog.text
+
+
+# --- stage_selection_change ----------------------------------------------------------------
+
+
+async def _seed_staged(env: Env, track_id: str = "trk_a") -> Path:
+    """A job, a DONE track and a STAGED row with a real staged file; returns the staged file."""
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db, track_id)
+        stage = await add_stage(env, db, track, status=StageStatus.STAGED)
+        staged = Path(stage.dest_path)
+        staged.parent.mkdir(parents=True, exist_ok=True)
+        staged.write_bytes(b"staged")
+        await db.commit()
+    return staged
+
+
+async def _change(env: Env, track_ids: list[str], *, excluded: bool) -> None:
+    async with env.factory() as db:
+        tracks = [t for tid in track_ids if (t := await db.get(Track, tid)) is not None]
+        for track in tracks:
+            track.excluded = excluded
+        await db.flush()
+        await stage_selection_change(db, tracks, hub=env.hub)  # type: ignore[arg-type]
+        await db.commit()
+
+
+@pytest.mark.usefixtures("running")
+async def test_excluding_a_staged_track_releases_its_stage_once_the_change_commits(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        assert staged.exists()  # not before the commit
+        await db.commit()
+    assert await _rows(env) == []
+    assert not staged.exists()
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_rolled_back_selection_change_keeps_the_staged_file(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        await db.rollback()
+        await db.commit()  # the rolled-back release does not run on a later commit
+    assert staged.exists()
+    assert len(await _rows(env)) == 1
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_savepoint_ending_keeps_the_release_for_the_outer_commit(env: Env, woken: list[int]) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        track = await db.get(Track, "trk_a")
+        assert track is not None
+        track.excluded = True
+        await stage_selection_change(db, [track])
+        async with db.begin_nested():
+            pass
+        assert staged.exists()
+        await db.commit()
+    assert not staged.exists()
+
+
+@pytest.mark.usefixtures("running")
+async def test_enabling_a_finished_track_stages_it_again(env: Env, woken: list[int]) -> None:
+    """A track still ripping is left to `stage_finished_track`."""
+    async with env.factory() as db:
+        await add_job(db)
+        await add_track(env, db)
+        await add_track(env, db, "trk_b", status=TrackStatus.IN_PROGRESS, index=2)
+        await db.commit()
+    await _change(env, ["trk_a", "trk_b"], excluded=False)
+    assert [r.track_id for r in await _rows(env)] == ["trk_a"]
+    assert woken == [1]
+    assert env.hub.types() == ["stage.queued"]
+
+
+async def test_enabling_a_track_while_the_stager_is_stopped_stages_nothing(
+    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(early_staging, "settings", env.settings)
+    monkeypatch.setattr(early_staging, "stager_running", lambda: False)
+    async with env.factory() as db:
+        await add_job(db)
+        await add_track(env, db)
+        await db.commit()
+    await _change(env, ["trk_a"], excluded=False)
+    assert await _rows(env) == []
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_no_flipped_track_changes_nothing(env: Env, woken: list[int]) -> None:
+    async with env.factory() as db:
+        await stage_selection_change(db, [])
+        await db.commit()
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_an_excluded_track_with_a_live_task_keeps_its_stage_through_a_selection_change(
+    env: Env, woken: list[int]
+) -> None:
+    staged = await _seed_staged(env)
+    async with env.factory() as db:
+        db.add(
+            TranscodeTask(
+                id="txt_a",
+                session_application_id="sap_x",
+                source_track_id="trk_a",
+                status=TranscodeTaskStatus.IN_PROGRESS,
+                output_path="out.mkv",
+            )
+        )
+        await db.commit()
+    await _change(env, ["trk_a"], excluded=True)
+    assert staged.exists()
+    assert len(await _rows(env)) == 1
+    assert woken == []
+
+
+@pytest.mark.usefixtures("running")
+async def test_a_failing_post_commit_action_is_logged_and_the_rest_still_run(
+    env: Env, woken: list[int], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The change already committed: a failing unlink neither raises out of the commit nor skips the copy
+    stop that follows."""
+    await _seed_staged(env)
+    stopped: list[str] = []
+
+    def _unlink_fails(_paths: Any) -> None:
+        raise OSError("share gone")
+
+    monkeypatch.setattr(early_staging, "unlink_staged_copies", _unlink_fails)
+    monkeypatch.setattr(early_staging, "cancel_track_staging", stopped.append)
+    with caplog.at_level("ERROR", logger="arm_backend.early_staging"):
+        await _change(env, ["trk_a"], excluded=True)
+    assert await _rows(env) == []
+    assert stopped == ["trk_a"]
+    assert "after a selection change: unlink released copies failed" in caplog.text

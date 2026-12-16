@@ -107,10 +107,11 @@ async def ensure_stage_rows(
 ) -> list[TrackStage]:
     """Insert a PENDING row for each track that has none; existing rows (any status) are left alone.
 
-    Skips tracks without an output file. Flushes and emits `stage.queued` per new row; does not commit.
+    Skips tracks without an output file and disabled (excluded) tracks, whose work is cancelled. Flushes and emits `stage.queued` per new row; does not commit.
     Returns the rows it created."""
-    existing = await _staged_track_ids(db, [t.id for t in tracks])
-    created = [row for t in tracks if t.id not in existing and (row := _new_stage_row(settings, t)) is not None]
+    enabled = [t for t in tracks if not t.excluded]
+    existing = await _staged_track_ids(db, [t.id for t in enabled])
+    created = [row for t in enabled if t.id not in existing and (row := _new_stage_row(settings, t)) is not None]
     if not created:
         return []
     db.add_all(created)
@@ -144,6 +145,14 @@ def _releasable(tasks: list[TranscodeTask], *, job_settled: bool) -> bool:
     if not tasks:
         return job_settled
     return all(t.status == TranscodeTaskStatus.DONE for t in tasks)
+
+
+async def has_other_unfinished_task(db: AsyncSession, track_id: str, task_id: str) -> bool:
+    """Whether a task other than `task_id` on the track is not DONE, so may still read its staged copy.
+
+    Mirrors `_releasable`: a queued, running or FAILED task (its retry reads the stage) all count."""
+    tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
+    return any(t.id != task_id and t.status != TranscodeTaskStatus.DONE for t in tasks)
 
 
 def unlink_staged_copies(paths: Sequence[Path]) -> None:
@@ -191,6 +200,30 @@ async def drop_stages(db: AsyncSession, track_ids: Sequence[str]) -> list[Path]:
     for stage in stages:
         await db.delete(stage)
     return [Path(s.dest_path) for s in stages]
+
+
+async def release_excluded_stage(db: AsyncSession, track_id: str, *, hub: WSHub | None = None) -> list[Path]:
+    """Delete the stage row of a disabled (excluded) track, announcing `stage.released` on `hub`; return its file.
+
+    The row stays while a queued or in-progress task still reads the copy (the exclude hook cancels those
+    first, and `cancel_running` releases the row once a running one is gone). A row the stager is copying is
+    deleted too. The delete joins the caller's transaction. Once it commits, the caller passes the files to
+    `unlink_staged_copies` and stops a copy in flight with `cancel_track_staging` (the copy removes its own
+    files)."""
+    track = (await db.execute(select(Track).where(col(Track.id) == track_id))).scalar_one_or_none()
+    if track is None or not track.excluded:
+        return []
+    stage = (
+        await db.execute(select(TrackStage).where(col(TrackStage.track_id) == track_id).with_for_update())
+    ).scalar_one_or_none()
+    if stage is None:
+        return []
+    tasks = (await _tasks_by_track(db, [track_id])).get(track_id, [])
+    if any(t.status in _LIVE_TASK_STATUSES for t in tasks):
+        return []
+    if hub is not None:
+        await emit_stage_event(hub, db, "stage.released", stage)
+    return await drop_stages(db, [track_id])
 
 
 class StageNotRetryable(Exception):

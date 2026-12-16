@@ -58,11 +58,13 @@ from arm_backend.transcode_images import image_for
 from arm_backend.stager import wake_active_stager
 from arm_backend.staging import (
     ensure_stage_rows,
+    release_excluded_stage,
     release_if_settled,
     stage_failed_task_error,
     stage_for_track,
     unlink_staged_copies,
 )
+from arm_backend.task_cancel import cancelling, delete_task_row
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -145,32 +147,45 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
+# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
+_cancel_tasks: set[asyncio.Task[None]] = set()
+
+
+def cancel_running_task(task_id: str) -> None:
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
+    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
+    if _active_dispatcher is None:
+        return
+    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
+    _cancel_tasks.add(task)
+    task.add_done_callback(_cancel_tasks.discard)
+
+
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
     """`TranscodeDispatcher.awaiting_probe` on the running dispatcher; False
     when none is running."""
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
 
 
-_ACTIVE_STAGE = (StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED)
-
-
 def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
     """Whether a queued task must wait for its source track's stage.
 
-    An encode task needs the staged copy, so it waits unless the stage is STAGED (a FAILED stage fails it
-    first, see `failed_stage_reason`). A passthrough task moves raw, so it only waits while a stage is still
-    reading it."""
+    Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
+    media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
+    and moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
-    if is_passthrough_preset(preset):
-        return stage is not None and stage.status in _ACTIVE_STAGE
+    if is_passthrough_preset(preset) and stage is None:
+        return False
     return stage is None or stage.status != StageStatus.STAGED
 
 
 def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
     """Why an encode task can never run because its source's stage failed; None when it can still run.
 
-    A passthrough task moves raw and never reads the staged copy, so a failed stage does not stop it."""
+    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
+    stage is retried."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
@@ -349,6 +364,7 @@ class _SpawnPass:
                 return
             if held_for_staging(stage, preset):
                 self.held_staging += 1
+                self._log_failed_stage_hold(task, stage)
                 return
             if is_passthrough_preset(preset):
                 await self._run_passthrough_isolated(task, task_id)
@@ -356,6 +372,24 @@ class _SpawnPass:
             if not await self._admit_encode():
                 return
             await self._claim_and_spawn(task, task_id, preset)
+
+    def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
+        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
+        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
+        track has a stage (S7)."""
+        logged = self._dispatcher._failed_stage_logged
+        if stage is None or stage.status != StageStatus.FAILED:
+            logged.discard(task.id)  # held by a retried stage: its next failure warns again
+            return
+        if task.id in logged:
+            return
+        logged.add(task.id)
+        logger.warning(
+            "task_id=%s held: the stage of track_id=%s failed (%s); retry the stage to run it",
+            task.id,
+            task.source_track_id,
+            stage.last_error,
+        )
 
     async def _queue_missing_stage(self, task: TranscodeTask) -> TrackStage | None:
         """Queue a stage row for an encode task whose track has none (a task queued before staging existed).
@@ -534,6 +568,8 @@ class TranscodeDispatcher:
         self._probe_hold_logged: tuple[str | None, float] | None = None
         # Task ids already logged as held for having no stage row at all.
         self._unstaged_logged: set[str] = set()
+        # Task ids already logged as held by a FAILED stage (dropped once the stage is retried).
+        self._failed_stage_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
         # The URL a remote-spawned transcoder calls home on; only checked
         # when spawning remotely (see `probe`).
@@ -1067,69 +1103,70 @@ class TranscodeDispatcher:
         fires over WS. If the transcoder honoured the cancel cleanly by
         calling `/fail` during the grace window the row was already
         marked FAILED — we delete it anyway, since the user's intent was
-        to remove it entirely.
+        to remove it entirely. The task is held in `cancelling` throughout,
+        so that `/fail` (or a stopped passthrough) records it silently; the
+        delete then settles the task's application (CANCELLED once no task
+        is left, so a cancel never ends as or announces a failure) and
+        releases the stage of a disabled track.
         """
         # An in-process passthrough has no container and no WS listener;
         # stop its copy directly (it then fails itself as "cancelled").
         from arm_backend.passthrough_executor import request_cancel
 
-        request_cancel(task_id)
-        async with self._db_factory() as db:
-            await self._hub.emit(
-                topic=f"transcoder.commands.{task_id}",
-                event_type="task.cancel",
-                payload={"task_id": task_id},
-                job_id=None,
-                session=db,
-            )
-            await db.commit()
+        with cancelling(task_id):
+            request_cancel(task_id)
+            async with self._db_factory() as db:
+                await self._hub.emit(
+                    topic=f"transcoder.commands.{task_id}",
+                    event_type="task.cancel",
+                    payload={"task_id": task_id},
+                    job_id=None,
+                    session=db,
+                )
+                await db.commit()
 
-        await asyncio.sleep(_CANCEL_GRACE_SECONDS)
+            await asyncio.sleep(_CANCEL_GRACE_SECONDS)
 
-        # Fetch once to decide whether docker-stop is still needed and to
-        # capture the metadata we need for the task.deleted emit.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            if row is None:
-                return  # already gone (race with another delete or rollback)
-            still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
-            application_id = row.session_application_id
-            track_id = row.source_track_id
+            # Fetch once to decide whether docker-stop is still needed and to
+            # capture the track whose stage the delete may release.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                if row is None:
+                    return  # already gone (race with another delete or rollback)
+                still_running = row.status == TranscodeTaskStatus.IN_PROGRESS
+                track_id = row.source_track_id
 
-        # Force-stop the container if the transcoder didn't honour the WS
-        # cancel inside the grace window. No docker client (ripper-only
-        # deployment) means there's no container to stop; the row delete
-        # below still runs.
-        if still_running and self._docker_client is not None:
-            try:
-                for container_id in self._stop_labelled_containers(task_id):
-                    logger.warning(
-                        "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
-                    )
-            except Exception as exc:
-                logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
+            # Force-stop the container if the transcoder didn't honour the WS
+            # cancel inside the grace window. No docker client (ripper-only
+            # deployment) means there's no container to stop; the row delete
+            # below still runs.
+            if still_running and self._docker_client is not None:
+                try:
+                    for container_id in self._stop_labelled_containers(task_id):
+                        logger.warning(
+                            "force-stopped unresponsive transcoder task_id=%s container=%s", task_id, container_id
+                        )
+                except Exception as exc:
+                    logger.exception("docker-stop fallback failed for task_id=%s: %s", task_id, exc)
 
-        # Delete the row + emit task.deleted. Re-select fresh in case the
-        # transcoder /fail call mutated the row between our fetch and now.
-        async with self._db_factory() as db:
-            row = (await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))).scalar_one_or_none()
-            # Race guard: row deleted between the post-grace fetch and here.
-            if row is None:  # pragma: no cover
-                return
-            application = (
-                await db.execute(select(SessionApplication).where(col(SessionApplication.id) == application_id))
-            ).scalar_one_or_none()
-            job_id = application.job_id if application is not None else None
-            # A docker-stopped transcoder never calls /fail, and the FK only
-            # nulls the claim; release here or the GPU stays BUSY for good.
-            await release_gpu_for_task(db, task_id)
-            await db.delete(row)
-            await self._hub.emit(
-                topic="transcode.events",
-                event_type="task.deleted",
-                payload={"task_id": task_id, "session_application_id": application_id},
-                job_id=job_id,
-                track_id=track_id,
-                session=db,
-            )
-            await db.commit()
+            # Delete the row + emit task.deleted. Re-select fresh in case the
+            # transcoder /fail call mutated the row between our fetch and now.
+            async with self._db_factory() as db:
+                row = (
+                    await db.execute(select(TranscodeTask).where(col(TranscodeTask.id) == task_id))
+                ).scalar_one_or_none()
+                # Race guard: row deleted between the post-grace fetch and here.
+                if row is None:  # pragma: no cover
+                    return
+                # A docker-stopped transcoder never calls /fail, and the FK only
+                # nulls the claim; the delete releases the GPU or it stays BUSY for good.
+                await delete_task_row(db, self._hub, row)
+                # A disabled track's stage goes even while the job still has live tasks (announced first).
+                released = await release_excluded_stage(db, track_id, hub=self._hub)
+                # Then, once no live task is left, the cancelled task's copy and the job's copies no task
+                # reads (the silent `/fail` and passthrough paths return before they would).
+                released += await release_if_settled(db, track_id)
+                await db.commit()
+            unlink_staged_copies(released)

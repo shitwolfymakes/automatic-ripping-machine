@@ -1,5 +1,6 @@
-"""The dispatcher's staging gate: encode tasks wait for a STAGED source and fail with a FAILED one, passthrough
-waits only on an active stage, and held tasks neither spawn nor use the encode cap."""
+"""The dispatcher's staging gate: encode tasks wait for a STAGED source and fail with a FAILED one, a
+passthrough waits for its stage unless the track has none, and held tasks neither spawn nor use the encode
+cap."""
 
 from __future__ import annotations
 
@@ -67,7 +68,7 @@ _ENCODE = TranscodePreset(
         (StageStatus.PENDING, True, True),
         (StageStatus.COPYING, True, True),
         (StageStatus.STALLED, True, True),
-        (StageStatus.FAILED, True, False),
+        (StageStatus.FAILED, True, True),
         (StageStatus.STAGED, False, False),
     ],
 )
@@ -233,8 +234,10 @@ async def test_a_held_task_with_a_stage_row_is_not_logged_as_unstaged(caplog: py
     assert "has no stage row" not in caplog.text
 
 
-@pytest.mark.parametrize("stage_status", [StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED])
-async def test_passthrough_waits_while_a_stage_is_active(tmp_path: Path, stage_status: StageStatus) -> None:
+@pytest.mark.parametrize(
+    "stage_status", [StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED, StageStatus.FAILED]
+)
+async def test_passthrough_waits_for_its_stage_to_finish(tmp_path: Path, stage_status: StageStatus) -> None:
     db, raw = _passthrough_db(tmp_path)
     db.rows["track_stages"] = [_stage(stage_status)]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
@@ -245,8 +248,51 @@ async def test_passthrough_waits_while_a_stage_is_active(tmp_path: Path, stage_s
     assert raw.exists()
 
 
-@pytest.mark.parametrize("stage_status", [None, StageStatus.FAILED, StageStatus.STAGED])
-async def test_passthrough_runs_without_an_active_stage(tmp_path: Path, stage_status: StageStatus | None) -> None:
+async def test_a_passthrough_held_by_a_failed_stage_is_logged_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """S7 stays strict: a FAILED stage holds the passthrough (raw is not used), but the hold is visible, once
+    per task however many passes find it."""
+    db, raw = _passthrough_db(tmp_path)
+    stage = _stage(StageStatus.FAILED)
+    stage.last_error = "OSError: [Errno 28] No space left on device"
+    db.rows["track_stages"] = [stage]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
+        for _ in range(3):
+            await disp.spawn_pending(db)
+
+    assert db.rows["transcode_tasks"][0].status == TranscodeTaskStatus.QUEUED
+    assert raw.exists()
+    held = [r.getMessage() for r in caplog.records if "held: the stage of" in r.getMessage()]
+    assert held == [
+        "task_id=txt_1 held: the stage of track_id=trk_1 failed (OSError: [Errno 28] No space left on device); "
+        "retry the stage to run it"
+    ]
+
+
+async def test_a_retried_stage_that_fails_again_is_logged_again(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pass that finds the retried stage pending clears the once-only mark, so its next failure warns."""
+    db, _raw = _passthrough_db(tmp_path)
+    stage = _stage(StageStatus.FAILED)
+    db.rows["track_stages"] = [stage]
+    disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
+
+    with caplog.at_level(logging.WARNING, logger="arm_backend.transcode_dispatcher"):
+        for status in (StageStatus.FAILED, StageStatus.PENDING, StageStatus.FAILED):
+            stage.status = status
+            await disp.spawn_pending(db)
+
+    assert len([r for r in caplog.records if "held: the stage of" in r.getMessage()]) == 2
+
+
+@pytest.mark.parametrize("stage_status", [None, StageStatus.STAGED])
+async def test_passthrough_runs_once_staged_or_without_a_stage(
+    tmp_path: Path, stage_status: StageStatus | None
+) -> None:
     db, raw = _passthrough_db(tmp_path)
     db.rows["track_stages"] = [] if stage_status is None else [_stage(stage_status)]
     disp = TranscodeDispatcher(_settings(MEDIA_ROOT=str(tmp_path / "media")), _db_factory(db), MagicMock(), WSHub())
@@ -270,8 +316,8 @@ async def test_a_finished_passthrough_releases_the_staged_copy(tmp_path: Path) -
     assert db.rows["track_stages"] == []
 
 
-async def test_a_passthrough_whose_commit_fails_keeps_the_staged_copy(tmp_path: Path) -> None:
-    db, _raw = _passthrough_db(tmp_path)
+async def test_a_passthrough_whose_commit_fails_keeps_raw_and_the_stage_row(tmp_path: Path) -> None:
+    db, raw = _passthrough_db(tmp_path)
     staged = tmp_path / "staged.mkv"
     staged.write_bytes(b"data")
     db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]
@@ -291,12 +337,16 @@ async def test_a_passthrough_whose_commit_fails_keeps_the_staged_copy(tmp_path: 
     await disp.spawn_pending(db)
 
     assert commits >= 2
-    assert staged.exists()
+    assert raw.exists()  # removed only after the DONE commit
 
 
-async def test_a_failed_passthrough_keeps_the_staged_copy(tmp_path: Path) -> None:
-    db, raw = _passthrough_db(tmp_path)
-    raw.unlink()  # the move fails: the source is gone
+async def test_a_failed_passthrough_keeps_the_staged_copy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    db, _raw = _passthrough_db(tmp_path)
+
+    def _refuse(*_a: object, **_k: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr("arm_backend.passthrough_executor.transcode_none", _refuse)
     staged = tmp_path / "staged.mkv"
     staged.write_bytes(b"data")
     db.rows["track_stages"] = [_stage(StageStatus.STAGED, dest=str(staged))]

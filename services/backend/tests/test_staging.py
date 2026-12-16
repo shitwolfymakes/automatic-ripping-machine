@@ -11,6 +11,8 @@ from sqlmodel import select
 from arm_backend.staging import (
     dest_path_for,
     ensure_stage_rows,
+    has_other_unfinished_task,
+    release_excluded_stage,
     release_if_settled,
     retry_failed_stage,
     stage_for_track,
@@ -21,6 +23,7 @@ from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
     StageStatus,
+    Track,
     TrackKind,
     TrackStage,
     TranscodeTask,
@@ -187,6 +190,32 @@ async def _stage_rows(env: Env) -> list[TrackStage]:
         return list((await db.execute(select(TrackStage))).scalars().all())
 
 
+@pytest.mark.parametrize(
+    ("statuses", "expected"),
+    [
+        ([TranscodeTaskStatus.DONE], False),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.DONE], False),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.QUEUED], True),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.IN_PROGRESS], True),
+        ([TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED], True),
+    ],
+)
+async def test_another_task_that_is_not_done_still_reads_the_stage(
+    env: Env, statuses: list[TranscodeTaskStatus], expected: bool
+) -> None:
+    """Mirrors `_releasable`: the first task is the asker; any other not DONE (a FAILED one retries) counts."""
+    await _seed_staged_with_tasks(env, statuses)
+    async with env.factory() as db:
+        tasks = (await db.execute(select(TranscodeTask).order_by(TranscodeTask.output_path))).scalars().all()
+        assert await has_other_unfinished_task(db, "trk_a", tasks[0].id) is expected
+
+
+async def test_a_track_with_no_other_task_has_no_other_reader(env: Env) -> None:
+    await _seed_staged_with_tasks(env, [])
+    async with env.factory() as db:
+        assert await has_other_unfinished_task(db, "trk_a", "txt_none") is False
+
+
 async def test_release_drops_the_row_and_returns_the_copy_to_unlink_once_every_task_is_done(env: Env) -> None:
     staged = await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE, TranscodeTaskStatus.DONE])
     assert await _release(env) == [staged]
@@ -239,6 +268,101 @@ async def test_a_rolled_back_release_keeps_the_row(env: Env) -> None:
     async with env.factory() as db:
         assert await release_if_settled(db, "trk_a") != []
         await db.rollback()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def _exclude(env: Env, track_id: str = "trk_a") -> None:
+    async with env.factory() as db:
+        track = await db.get(Track, track_id)
+        assert track is not None
+        track.excluded = True
+        await db.commit()
+
+
+async def _release_excluded(env: Env, track_id: str = "trk_a") -> list[Path]:
+    async with env.factory() as db:
+        released = await release_excluded_stage(db, track_id)
+        await db.commit()
+    unlink_staged_copies(released)
+    return released
+
+
+@pytest.mark.parametrize("settled", [TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED])
+async def test_excluding_a_staged_track_releases_its_stage(env: Env, settled: TranscodeTaskStatus) -> None:
+    staged = await _seed_staged_with_tasks(env, [settled])
+    await _exclude(env)
+    assert await _release_excluded(env) == [staged]
+    assert await _stage_rows(env) == []
+    assert not staged.exists()
+
+
+@pytest.mark.parametrize("live", [TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS])
+async def test_an_excluded_track_with_a_live_task_keeps_its_stage(env: Env, live: TranscodeTaskStatus) -> None:
+    staged = await _seed_staged_with_tasks(env, [TranscodeTaskStatus.DONE, live])
+    await _exclude(env)
+    assert await _release_excluded(env) == []
+    assert staged.exists()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def test_a_rolled_back_exclude_keeps_the_staged_file(env: Env) -> None:
+    staged = await _seed_staged_with_tasks(env, [])
+    await _exclude(env)
+    async with env.factory() as db:
+        assert await release_excluded_stage(db, "trk_a") == [staged]
+        await db.rollback()
+    assert staged.exists()
+    assert len(await _stage_rows(env)) == 1
+
+
+async def test_a_track_still_enabled_keeps_its_stage(env: Env) -> None:
+    staged = await _seed_staged_with_tasks(env, [])
+    assert await _release_excluded(env) == []
+    assert staged.exists()
+
+
+async def test_releasing_an_unknown_or_unstaged_track_does_nothing(env: Env) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        await db.commit()
+    assert await _release_excluded(env, "trk_none") == []
+    assert await _release_excluded(env) == []
+
+
+async def _seed_excluded_copying(env: Env, tasks: list[TranscodeTaskStatus]) -> None:
+    async with env.factory() as db:
+        await add_job(db)
+        track = await add_track(env, db)
+        track.excluded = True
+        await add_stage(env, db, track, status=StageStatus.COPYING)
+        for n, status in enumerate(tasks):
+            db.add(
+                TranscodeTask(
+                    id=f"txt_{n}",
+                    session_application_id="sap_x",
+                    source_track_id="trk_a",
+                    status=status,
+                    output_path="o",
+                )
+            )
+        await db.commit()
+
+
+async def test_an_excluded_track_mid_copy_has_its_row_deleted(env: Env) -> None:
+    """The caller then stops the copy, which removes its own files."""
+    await _seed_excluded_copying(env, [])
+    async with env.factory() as db:
+        assert [p.name for p in await release_excluded_stage(db, "trk_a")] == ["trk_a.mkv"]
+        await db.commit()
+    assert await _stage_rows(env) == []
+
+
+async def test_an_excluded_track_mid_copy_with_a_live_task_keeps_its_stage(env: Env) -> None:
+    await _seed_excluded_copying(env, [TranscodeTaskStatus.QUEUED])
+    async with env.factory() as db:
+        assert await release_excluded_stage(db, "trk_a") == []
     assert len(await _stage_rows(env)) == 1
 
 
