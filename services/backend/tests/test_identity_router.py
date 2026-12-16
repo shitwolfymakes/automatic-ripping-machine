@@ -959,6 +959,27 @@ def test_match_preview_names_keep_the_placement_of_a_track_the_proposal_leaves(s
     assert "E07 " in r.json()["names"][tracks[3].id]
 
 
+def test_match_preview_has_no_names_when_the_template_cannot_be_filled(signing_key: bytes) -> None:
+    """The session's template needs a year the job doesn't have: the preview still answers, without names."""
+    job = _disc_map_job()
+    job.year = None
+    db = _db(job, tracks=_disc_tracks(job))
+    _routed(db, job)
+    db.rows["sessions"][0].output_path_template = "{show} ({year})/{show} - S{season?}E{episode?} {track}.mkv"
+    app, admin_token, _ = _make_app(signing_key, db, placement=None)
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match",
+            json={"apply": False, "source": "thediscdb"},
+            headers=_auth(admin_token),
+        )
+
+    assert r.status_code == 200, r.text
+    assert len(r.json()["outcomes"][0]["matches"]) == 2
+    assert r.json()["names"] == {}
+
+
 def test_match_apply_returns_no_names(signing_key: bytes) -> None:
     job = _mjob()
     db = _db(job, tracks=_disc_tracks(job))
