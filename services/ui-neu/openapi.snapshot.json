@@ -17613,6 +17613,75 @@
             "type": "array",
             "title": "Collisions",
             "default": []
+          },
+          "excluded_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded Count"
+          },
+          "unrouted_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrouted Count"
+          },
+          "template_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Template Error"
+          },
+          "job_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_media_type": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "missing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "session",
+                  "rip_preset",
+                  "transcode_preset"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Missing"
           }
         },
         "type": "object",
@@ -17621,14 +17690,19 @@
           "session_id"
         ],
         "title": "ParkedApplicationView",
-        "description": "A session application parked on a job (waiting_identify), and why it is\nheld when that is a reason the operator can act on (`reason`, None\notherwise): the encoder no device can run, or the colliding paths."
+        "description": "A session application parked on a job (waiting_identify), why it is\nheld (`reason`, None on rows stored before a reason was recorded, or\nparked only until the rip finishes), and the facts behind it (see\n`ParkedDetail`)."
       },
       "ParkedReason": {
         "type": "string",
         "enum": [
           "transcode_disabled",
           "encoder_unavailable",
-          "collisions"
+          "collisions",
+          "no_outputs",
+          "template",
+          "media_mismatch",
+          "session_missing",
+          "no_backup_track"
         ],
         "title": "ParkedReason",
         "description": "What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."

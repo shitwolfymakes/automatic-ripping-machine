@@ -576,16 +576,35 @@ def test_parked_applications_carry_the_parked_reason_and_detail() -> None:
             parked_detail={"encoder": "qsv_h265", "collisions": []},
         ),
         SessionApplication(id="sap_3", session_id="ses_c", job_id=job_id, status=waiting, overwrite=False),
+        SessionApplication(
+            id="sap_4",
+            session_id="ses_d",
+            job_id=job_id,
+            status=waiting,
+            overwrite=False,
+            parked_reason=ParkedReason.NO_OUTPUTS,
+            parked_detail={"excluded_count": 2, "unrouted_count": 1, "session_media_type": "movie"},
+        ),
     ]
     app, token = _make_app(db)
     with TestClient(app) as client:
         detail = client.get(f"/api/jobs/{job_id}", headers=_auth(token)).json()
+    no_facts = {
+        "encoder": None,
+        "collisions": [],
+        "excluded_count": None,
+        "unrouted_count": None,
+        "template_error": None,
+        "job_media_type": None,
+        "session_media_type": None,
+        "missing": None,
+    }
     assert detail["job"]["parked_applications"] == [
         {
             "id": "sap_1",
             "session_id": "ses_a",
             "reason": "collisions",
-            "encoder": None,
+            **no_facts,
             # Stored before collisions named their tracks and cause: those read as empty.
             "collisions": [{**collision, "existing_job": None, "track_ids": [], "cause": None}],
         },
@@ -593,10 +612,19 @@ def test_parked_applications_carry_the_parked_reason_and_detail() -> None:
             "id": "sap_2",
             "session_id": "ses_b",
             "reason": "encoder_unavailable",
+            **no_facts,
             "encoder": "qsv_h265",
-            "collisions": [],
         },
-        {"id": "sap_3", "session_id": "ses_c", "reason": None, "encoder": None, "collisions": []},
+        {"id": "sap_3", "session_id": "ses_c", "reason": None, **no_facts},
+        {
+            "id": "sap_4",
+            "session_id": "ses_d",
+            "reason": "no_outputs",
+            **no_facts,
+            "excluded_count": 2,
+            "unrouted_count": 1,
+            "session_media_type": "movie",
+        },
     ]
 
 

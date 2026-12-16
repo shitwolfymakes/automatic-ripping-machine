@@ -744,17 +744,17 @@ describe('Job detail page (v3)', () => {
 			}
 		});
 
-		it('accepting hands the resolve response on, so resumed sessions are announced', async () => {
+		it('accepting hands the resolve response on, so queued and held sessions are announced', async () => {
 			const original = mockFetchJob.getMockImplementation();
 			mockFetchJob.mockImplementation(() => Promise.resolve(held()));
 			vi.mocked(acceptIdentitySuggestion).mockResolvedValueOnce({
 				job: createJob({ id: 'job_42' }),
-				fan_out: [{}, {}]
+				fan_out: [{ status: 'queued' }, { status: 'waiting_identify', skipped_reason: 'no_outputs' }]
 			} as never);
 			try {
 				renderComponent(Page);
 				await fireEvent.click(await screen.findByRole('button', { name: 'Use this title' }));
-				expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions resumed');
+				expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session queued, 1 held');
 			} finally {
 				mockFetchJob.mockImplementation(original!);
 			}

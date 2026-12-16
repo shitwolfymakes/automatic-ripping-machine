@@ -443,6 +443,26 @@ def _render_path(job: Job, track: Track, session: Session, category: TrackRole, 
     return expand_template(template, ctx)
 
 
+def _routed_tracks(tracks: list[Track], session: Session) -> list[Track]:
+    """The tracks whose kind `session` takes, by its media type."""
+    relevant_kinds = _track_kinds_for_media(session.media_type)
+    return [t for t in tracks if t.kind in relevant_kinds]
+
+
+class NoOutputCounts(NamedTuple):
+    """Why no track gave a session an output: how many are excluded, and how many it does not take."""
+
+    excluded: int
+    unrouted: int
+
+
+def no_output_counts(tracks: list[Track], session: Session) -> NoOutputCounts:
+    """Count the tracks `compute_outputs` passes over for `session`: excluded ones of a kind it takes, and the
+    ones of a kind it does not take (excluded or not)."""
+    routed = _routed_tracks(tracks, session)
+    return NoOutputCounts(excluded=sum(1 for t in routed if t.excluded), unrouted=len(tracks) - len(routed))
+
+
 def compute_outputs(
     job: Job,
     tracks: list[Track],
@@ -452,8 +472,7 @@ def compute_outputs(
 ) -> list[ResolvedTask]:
     """Resolve every track's output path. Empty token → `TemplateValidationError`. `stereo_3d` holds the
     `source_ref`s of the titles that play a 3D view, which name the 3D and 2D versions of a film."""
-    relevant_kinds = _track_kinds_for_media(session.media_type)
-    candidates = [t for t in tracks if t.kind in relevant_kinds and not t.excluded]
+    candidates = [t for t in _routed_tracks(tracks, session) if not t.excluded]
     if not candidates:
         return []
 
