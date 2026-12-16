@@ -2443,6 +2443,12 @@ export type HandbrakeSchemaSlimView = {
      */
     builtin_names: Array<string>;
     /**
+     * Base Families
+     */
+    base_families: {
+        [key: string]: Array<string>;
+    };
+    /**
      * Static Enums
      */
     static_enums: {

@@ -563,7 +563,7 @@ def _record_redrains(monkeypatch: pytest.MonkeyPatch, events: list[object]) -> N
 
 
 def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The redrain runs once the probe is reserved, so a pinned encoder whose
+    """The redrain runs once the probe is reserved, so an application whose
     only device is awaiting that probe queues rather than staying parked."""
     events: list[object] = []
     _record_redrains(monkeypatch, events)

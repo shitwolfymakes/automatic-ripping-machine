@@ -5,12 +5,14 @@ import { ApiError } from '$lib/api/client';
 
 // Branch pins for GpusCard, beside GpusCard.test.ts.
 //
-// The coverage tool also reports eight open arms that are Svelte's: each
+// The coverage tool also reports thirteen open arms that are Svelte's: each
 // `{...}` in an attribute value compiles to `(...) ?? ''`, and none of these
 // values is ever null (GpuView types id, vendor and device_path as required).
 // They are g.id in the row's data-testid and in the probe error's data-testid,
 // and g.vendor and g.device_path in the Enable toggle's label and in the
-// Re-probe and Delete buttons' aria-labels.
+// Re-probe and Delete buttons' aria-labels. The other five are on each per-encoder
+// probe failure: its class, g.id and failure.id in its data-testid, and its
+// label and reason (ProbeFailure types these as strings).
 
 const mockFetchGpus = vi.fn();
 const mockUpdateGpu = vi.fn();

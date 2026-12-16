@@ -12,10 +12,17 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import normalise_settings, preset_view
+from arm_backend.session_drain import redrain_parked_applications
 from arm_common import ContainerFormat, Gpu, MediaType, Session, TranscodePreset, TranscodeTool, User
 from arm_common.enums import transcode_preset_media_types
 from arm_common.encoders import encoder_allowed_for_tool, encoder_supports_container, get_encoder
-from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES, family_bases_issues
+from arm_common.handbrake_schema.family_bases import (
+    STOCK_GPU_BASES,
+    base_for_encoder,
+    base_mismatch_issue,
+    family_bases_issues,
+)
+from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.importer import ExportNotRecognised, import_export
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
@@ -35,6 +42,8 @@ _NO_SCHEMA = "No HandBrake schema loaded yet"
 _MAX_IMPORT_BYTES = 1_048_576
 # A patch touching one of these can change what the settings mean, so it re-validates them.
 _SETTINGS_INPUTS = frozenset({"handbrake_settings", "tool", "encoder", "preset_ref", "family_bases"})
+# A patch touching one of these can let an application held by the encode gate go ahead.
+_GATE_INPUTS = _SETTINGS_INPUTS | {"behaviours"}
 # Fields whose post-patch combination `_validate_encoder` checks.
 _ENCODER_INPUTS = frozenset({"encoder", "tool", "container"})
 
@@ -71,23 +80,57 @@ def _check_settings(
     family_bases: dict[str, str] | None,
     settings: dict[str, Any] | None,
 ) -> None:
-    """422 with the issue list unless the family bases and the settings a row will hold are valid; 503 when
-    there are either and no schema to check them against. A row with neither needs no schema, and the stock
-    GPU bases of a stock preset need no check. Only a HandBrake profile may carry family bases."""
+    """422 with the issue list unless the family bases, the encoder's pairing with the base preset and the
+    settings a row will hold are valid; 503 when there is any of them and no schema to check them against.
+    A row with none needs no schema, and the stock GPU bases of a stock preset need no check. Only a HandBrake
+    profile may carry family bases."""
     if family_bases and tool != TranscodeTool.HANDBRAKE:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "family_bases apply to HandBrake profiles only")
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
     has_settings = parsed is not None and not parsed.is_empty()
     to_check = family_bases if family_bases and family_bases != _stock_bases(tool, preset_ref) else None
-    if not to_check and not has_settings:
+    pairs_encoder = _pairs_encoder_with_base(tool, encoder, preset_ref)
+    if not to_check and not has_settings and not pairs_encoder:
         return
     schema = _loaded(store)
     issues = family_bases_issues(schema, to_check) if to_check else []
+    if not issues and pairs_encoder:
+        issues = _mismatch_issues(schema, encoder, preset_ref, family_bases)
     if not issues and has_settings:
         issues = validate_settings(
             schema, tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=family_bases, settings=parsed
         )
     _raise_issues(issues)
+
+
+def _pairs_encoder_with_base(tool: TranscodeTool, encoder: str, preset_ref: str | None) -> bool:
+    """Whether the row names both a base preset and a HandBrake encoder of its own, which then have to match."""
+    spec = get_encoder(encoder)
+    return (
+        tool == TranscodeTool.HANDBRAKE
+        and preset_ref is not None
+        and spec.engine == "handbrake"
+        and spec.codec is not None
+    )
+
+
+def _mismatch_issues(
+    schema: HandbrakeSchema, encoder: str, preset_ref: str | None, family_bases: dict[str, str] | None
+) -> list[SettingIssue]:
+    """The issue of a base preset that cannot encode with the encoder, naming one that can; or of an unknown base."""
+    try:
+        issue = base_mismatch_issue(schema, encoder, preset_ref, family_bases)
+    except UnknownBasePreset as error:
+        return [SettingIssue(key="preset_ref", code="not_in_list", message=str(error))]
+    if issue is None:
+        return []
+    example = base_for_encoder(schema, encoder)
+    advice = (
+        f"choose a base preset that does, such as {example!r}, and set the resolution you want"
+        if example
+        else "HandBrake has no preset that does, so leave the base preset empty and choose the encoder's settings"
+    )
+    return [issue.model_copy(update={"message": f"{issue.message}; {advice}"})]
 
 
 def _stock_bases(tool: TranscodeTool, preset_ref: str | None) -> dict[str, str] | None:
@@ -276,6 +319,7 @@ def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePr
 async def update_transcode_preset(
     preset_id: str,
     req: TranscodePresetUpdateRequest,
+    request: Request,
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     store: SchemaStore = Depends(get_schema_store),
@@ -297,7 +341,10 @@ async def update_transcode_preset(
         setattr(row, key, value)
     await db.commit()
     await db.refresh(row)
-    return preset_view(row, store.current(), await _load_gpus(db))
+    view = preset_view(row, store.current(), await _load_gpus(db))
+    if fields.keys() & _GATE_INPUTS:
+        await redrain_parked_applications(db, getattr(request.app.state, "ws_hub", None), trigger="preset edited")
+    return view
 
 
 @router.delete("/{preset_id}", status_code=status.HTTP_204_NO_CONTENT)

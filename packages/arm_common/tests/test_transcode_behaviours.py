@@ -120,3 +120,14 @@ def test_global_behaviours_defaults_are_the_config_defaults():
     assert g.deinterlace is DeinterlaceBehaviour.AUTO and g.hw_decode is HwDecodeBehaviour.AUTO
     assert g.ten_bit is TenBitBehaviour.ALLOW_8BIT and g.language_lists is LanguageListsBehaviour.FILL
     assert g.audio_languages == [] and g.subtitle_languages == []
+
+
+def test_a_profile_that_sets_one_behaviour_takes_the_other_from_the_global():
+    only_deinterlace = PresetBehaviours(deinterlace=DeinterlaceBehaviour.ALWAYS)
+    assert _r(h=HwDecodeBehaviour.OFF, profile=only_deinterlace) == ResolvedBehaviours(
+        deinterlace=True, hw_decode=False
+    )
+    only_hw_decode = PresetBehaviours(hw_decode=HwDecodeBehaviour.OFF)
+    assert _r(d=DeinterlaceBehaviour.OFF, profile=only_hw_decode) == ResolvedBehaviours(
+        deinterlace=None, hw_decode=False
+    )

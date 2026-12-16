@@ -49,13 +49,13 @@ from arm_backend.gpu_claim import (
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
     cpu_fallback_reason,
-    exclude_ffmpeg_engine,
-    exclude_invalid_families,
+    eligible_gpus,
     exclude_without_ten_bit,
     invalid_families_or_failure,
     pick_free_gpu,
     record_assignment,
     release_gpu_for_task,
+    usable_gpus,
 )
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
@@ -106,8 +106,6 @@ from arm_common import (
 )
 from arm_common.encoders import (
     gpu_encoder_for,
-    gpu_is_eligible,
-    vendor_supports_container,
 )
 
 if TYPE_CHECKING:
@@ -1217,30 +1215,24 @@ class TranscodeDispatcher:
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
-        rows = (await db.execute(select(Gpu))).scalars().all()
-        self._enabled_gpu_vendors = _enabled_vendors(rows)
-        # An `any_*` WebM preset must not land on a VAAPI device, whose
-        # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
-        # refused at create time).
-        all_gpus = [g for g in rows if vendor_supports_container(g.vendor, preset.container)]
-        all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
-        eligible = [
-            g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
-        ]
-        # Require 10-bit narrows the eligible devices only: `all_gpus` keeps
+        all_gpus = (await db.execute(select(Gpu))).scalars().all()
+        self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
+        usable = usable_gpus(all_gpus, preset, codec, invalid)
+        eligible = eligible_gpus(usable, spec)
+        # Require 10-bit narrows the eligible devices only: `usable` keeps
         # the never-probed ones the awaiting-probe wait looks at.
         ten_bit_eligible = exclude_without_ten_bit(
             eligible, rule=await ten_bit_rule(db, self._current_schema(), preset, codec)
         )
         if eligible and not ten_bit_eligible:
-            return ten_bit_wait(spec, all_gpus, self.awaiting_probe)
+            return ten_bit_wait(spec, usable, self.awaiting_probe)
         eligible = ten_bit_eligible
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            assignment = assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            assignment = assignment_with_no_candidate(spec, codec, eligible, usable, self.awaiting_probe, invalid)
             if assignment.action == "spawn":
                 # Only an `any_*` preset spawns from here, on its CPU encoder.
-                return assignment._replace(fallback_reason=cpu_fallback_reason(rows, codec, preset, invalid))
+                return assignment._replace(fallback_reason=cpu_fallback_reason(all_gpus, codec, preset, invalid))
             return assignment
         gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
@@ -1249,14 +1241,6 @@ class TranscodeDispatcher:
         self.pending_gpu_claims[gpu.id] += 1
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
-
-    def _exclude_for_settings(
-        self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
-    ) -> list[Gpu]:
-        """Drop the devices the preset rules out: the ffmpeg VAAPI engine
-        whenever a user preset has settings, and the families the claim-time
-        check found invalid (`invalid` is empty without a loaded schema)."""
-        return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit

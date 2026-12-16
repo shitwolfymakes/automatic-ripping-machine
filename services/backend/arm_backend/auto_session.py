@@ -348,11 +348,11 @@ def encode_refusal_detail(refusal: EncodeRefusal) -> ParkedDetail | None:
 def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
     """Should a refused apply park until it can encode?
 
-    Only the unattended apply, only when it was refused because transcoding
-    is switched off, no GPU can run its pinned encoder (or verifies 10-bit
-    for a Require 10-bit profile) or no HandBrake schema is loaded yet, and
-    only on a deployment that can transcode: a ripper-only one never will,
-    and a job parked there would read as waiting forever.
+    Only the unattended apply, only when what refused it can change
+    (transcoding switched on, a GPU for its pinned encoder, the HandBrake
+    schema loaded, a 10-bit device or 8-bit allowed), and only on a
+    deployment that can transcode: a ripper-only one never will, and a job
+    parked there would read as waiting forever.
     """
     return (
         source == "auto" and skipped_reason in _PARK_UNTIL_ENCODABLE_REASONS and effective_transcode_capable(settings)
@@ -502,10 +502,9 @@ async def _apply_session_internal(
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None and _park_until_encodable(source, refusal.skipped_reason):
-        # The unattended apply parks instead, so switching transcoding back
-        # on or a GPU becoming usable promotes it
-        # (`redrain_parked_applications`); a skip left the rip in /raw with
-        # nothing to pick it up.
+        # The unattended apply parks instead, so the change that lets it
+        # encode promotes it (`redrain_parked_applications`); a skip left the
+        # rip in /raw with nothing to pick it up.
         return await _park_waiting_identify(db, session_id, job, created_by_user_id, hold=refusal)
     if refusal is not None:
         return ApplySessionOutcome(

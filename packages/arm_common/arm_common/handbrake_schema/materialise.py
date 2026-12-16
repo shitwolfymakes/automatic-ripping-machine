@@ -19,6 +19,7 @@ __all__ = [
     "Materialised",
     "UnknownBasePreset",
     "base_encoder_args",
+    "file_format",
     "language_fill",
     "materialise",
     "needs_ten_bit",
@@ -36,6 +37,16 @@ _FILE_FORMATS: dict[ContainerFormat, str] = {
 # Block keys checked against the variant's value lists, with the variant attribute listing them.
 _LISTED_KEYS = {"VideoPreset": "presets", "VideoTune": "tunes", "VideoProfile": "profiles", "VideoLevel": "levels"}
 _LANGUAGE_KEYS = {"audio": "AudioLanguageList", "subtitle": "SubtitleLanguageList"}
+# Output choices that say nothing about the encoder: a run on another family's base takes them from the
+# profile's own base, so the stock GPU presets neither stop cropping nor drop foreign-audio subtitles.
+OWN_BASE_KEYS = (
+    "PictureCropMode",
+    "SubtitleAddForeignAudioSearch",
+    "SubtitleBurnBehavior",
+    "SubtitleBurnBDSub",
+    "SubtitleBurnDVDSub",
+    "AudioEncoderFallback",
+)
 # Keys whose meaning differs per encoder and which HandBrake does not clear on an encoder switch.
 _BLOCK_SCALARS = (
     "VideoQualitySlider",
@@ -63,8 +74,20 @@ def resolve_depth(schema: HandbrakeSchema, family: str, base_ref: str | None, bl
     return next(v.depth for v in schema.families[family].variants.values() if v.encoder == encoder)
 
 
+def file_format(container: ContainerFormat) -> str | None:
+    """HandBrake's name for the container's format; None for one HandBrake does not write."""
+    return _FILE_FORMATS.get(container)
+
+
 def _start_from_base(schema: HandbrakeSchema, base_ref: str | None) -> dict[str, Any]:
     return copy.deepcopy(base_preset(schema, base_ref))
+
+
+def _keep_own_base_output(preset: dict[str, Any], schema: HandbrakeSchema, own_ref: str | None) -> None:
+    if own_ref is None:
+        return
+    own = base_preset(schema, own_ref)
+    preset.update({key: own[key] for key in OWN_BASE_KEYS})
 
 
 def _layer_common(preset: dict[str, Any], settings: HandbrakeSettings) -> None:
@@ -72,7 +95,10 @@ def _layer_common(preset: dict[str, Any], settings: HandbrakeSettings) -> None:
 
 
 def _apply_arm_keys(preset: dict[str, Any], container: ContainerFormat) -> None:
-    preset.update(PresetName="arm", Type=1, FileFormat=_FILE_FORMATS[container])
+    preset.update(PresetName="arm", Type=1)
+    format_name = file_format(container)
+    if format_name is not None:
+        preset["FileFormat"] = format_name
 
 
 def _apply_block_scalars(preset: dict[str, Any], block: dict[str, Any]) -> None:
@@ -152,6 +178,7 @@ def materialise(
     settings: HandbrakeSettings,
     family: str | None,
     container: ContainerFormat,
+    own_ref: str | None = None,
     *,
     eight_bit_only: bool = False,
     audio_languages: list[str] | None = None,
@@ -159,7 +186,8 @@ def materialise(
 ) -> Materialised:
     """The one-preset file and flags for ``family``'s block (None: no block, no flags).
 
-    ``base_ref`` is the chosen family's own base. ``--encoder`` is emitted only when the variant at the
+    ``base_ref`` is the chosen family's own base; ``own_ref`` is the profile's, which decides the
+    ``OWN_BASE_KEYS`` unless the settings do. ``--encoder`` is emitted only when the variant at the
     resolved bit depth differs from the base's encoder. ``eight_bit_only`` encodes at 8 bits and drops block
     values the 8-bit variant does not offer. A language list fills only where the profile sets none.
     Does not validate; callers validate first.
@@ -176,6 +204,7 @@ def materialise(
                 f"; dropped {', '.join(dropped)}" if dropped else "",
             )
     preset = _start_from_base(schema, base_ref)
+    _keep_own_base_output(preset, schema, own_ref)
     _layer_common(preset, settings)
     preset.update(language_fill(settings, audio_languages, subtitle_languages))
     _apply_arm_keys(preset, container)

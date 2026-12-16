@@ -27,6 +27,6 @@ export function probeFailures(errors: Record<string, string>): ProbeFailure[] {
 		.map((id) => ({
 			id,
 			label: encoderKindLabel(encoderIdKind(id)),
-			reason: (errors[id].split(' | ').pop() ?? '').slice(0, REASON_LIMIT)
+			reason: errors[id].replace(/^.* \| /s, '').slice(0, REASON_LIMIT)
 		}));
 }

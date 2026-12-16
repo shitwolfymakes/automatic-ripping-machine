@@ -16,18 +16,20 @@ from arm_common.encoders import (
     EncoderSpec,
     cpu_encoder_for,
     get_encoder,
-    gpu_is_eligible,
     gpu_could_serve,
     gpu_encoder_for,
     gpu_encoders_for_vendor,
+    gpu_is_eligible,
     vendor_supports_container,
 )
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_for_family
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, base_for_family, base_mismatch_issue
 from arm_common.handbrake_schema.reach import reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_family
 from arm_common.schemas import HandbrakeSettings, SettingIssue
+
+from arm_backend.preset_views import saved_mismatch
 
 
 class GpuAssignment(NamedTuple):
@@ -113,15 +115,20 @@ def has_handbrake_settings(preset: TranscodePreset) -> bool:
 def invalid_families(schema: HandbrakeSchema | None, preset: TranscodePreset) -> dict[str, list[SettingIssue]]:
     """The preset's reachable families it cannot run on, in claim order, with their issues: a family with no
     base preset of its own encoder, or one its settings (checked against that family's base) make invalid.
+    When no family has such a base, each carries the one issue about the whole profile.
     Empty with no schema loaded or for a preset that is not HandBrake. Raises UnknownBasePreset for a bad
     `preset_ref`."""
     if schema is None or preset.tool != TranscodeTool.HANDBRAKE:
         return {}
+    families = reachable_families(schema, preset.encoder, preset.preset_ref, preset.family_bases)
+    mismatch = base_mismatch_issue(schema, preset.encoder, preset.preset_ref, preset.family_bases)
+    if mismatch is not None:
+        return {family: [saved_mismatch(mismatch)] for family in families}
     has_settings = has_handbrake_settings(preset)
     settings = HandbrakeSettings.model_validate(preset.handbrake_settings) if has_settings else None
     unserved = set(unserved_families(schema, preset.encoder, preset.preset_ref, preset.family_bases))
     found: dict[str, list[SettingIssue]] = {}
-    for family in reachable_families(schema, preset.encoder, preset.preset_ref, preset.family_bases):
+    for family in families:
         if family in unserved:
             found[family] = [_no_base_issue(family)]
         elif settings is not None:
@@ -150,7 +157,10 @@ def invalid_families_or_failure(
 
 
 def invalid_settings_reason(invalid: Mapping[str, list[SettingIssue]]) -> str:
-    """The failure reason naming every invalid family and each of its issues."""
+    """The failure reason naming every invalid family and each of its issues, or the one issue they share."""
+    shared = next(iter(invalid.values()))
+    if shared[0].key == "preset_ref":
+        return f"no valid encoder for this preset: {issue_messages(shared)}"
     return f"no valid encoder for this preset: {settings_issues(invalid)}"
 
 
@@ -191,6 +201,21 @@ def exclude_ffmpeg_engine(gpus: list[Gpu], preset: TranscodePreset) -> list[Gpu]
 def exclude_invalid_families(gpus: list[Gpu], codec: str, invalid: Mapping[str, list[SettingIssue]]) -> list[Gpu]:
     """Drop devices whose encoder for `codec` is a family the claim-time check found invalid."""
     return [g for g in gpus if _family_for(g, codec) not in invalid]
+
+
+def usable_gpus(
+    gpus: Sequence[Gpu], preset: TranscodePreset, codec: str, invalid: Mapping[str, list[SettingIssue]]
+) -> list[Gpu]:
+    """The devices the preset does not rule out, for the apply gate and the claim alike: an engine that cannot
+    write its container (VAAPI and WebM) or apply its settings (the ffmpeg VAAPI engine), and the families
+    `invalid_families` found (none without a loaded schema)."""
+    writable = [g for g in gpus if vendor_supports_container(g.vendor, preset.container)]
+    return exclude_invalid_families(exclude_ffmpeg_engine(writable, preset), codec, invalid)
+
+
+def eligible_gpus(gpus: Sequence[Gpu], spec: EncoderSpec) -> list[Gpu]:
+    """The enabled, probed devices verified for the encoder's codec, of its vendor for a pinned one."""
+    return [g for g in gpus if gpu_is_eligible(g, str(spec.codec)) and (spec.kind == "any" or g.vendor == spec.vendor)]
 
 
 def exclude_without_ten_bit(gpus: list[Gpu], *, rule: Callable[[Gpu], bool]) -> list[Gpu]:

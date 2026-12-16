@@ -46,8 +46,8 @@ _NO_OUTPUTS_DETAIL = (
 
 # Drain outcomes that keep the operator's pre-rip application as this disc's
 # choice: promoted now, or held until it can encode (transcoding switched back
-# on, a GPU usable for its pinned encoder or with verified 10-bit, or a
-# HandBrake schema stored) and redrained then.
+# on, a GPU usable for its pinned encoder, the HandBrake schema loaded, 10-bit
+# verified or 8-bit allowed) and redrained then.
 _OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset(
     {None, "transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"}
 )
@@ -286,10 +286,9 @@ async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOu
 
     An application the operator applied before the rip wins over the drive
     default, so the auto-apply is skipped when the drain promoted one to
-    QUEUED-with-tasks, or held one only because it cannot encode yet
-    (transcoding off, or no GPU for its pinned encoder): the redrain promotes
-    that application once it can (`redrain_parked_applications`), and an
-    auto-apply parked beside it
+    QUEUED-with-tasks, or held one only because it cannot encode yet: the
+    redrain promotes that application once it can
+    (`redrain_parked_applications`), and an auto-apply parked beside it
     would queue a second encode of the same disc. Without this, a disc with
     both a parked session (explicit, pre-rip apply) and a drive default
     (auto_transcode_on_idle) would fan out tasks for both.
@@ -318,8 +317,7 @@ async def drain_parked_applications_after_rip(
 
     Also reused by `redrain_parked_applications` (`trigger` labels the log
     lines): encode applications that hit this drain while they could not
-    encode stayed parked with reason `transcode_disabled`,
-    `encoder_unavailable`, `schema_pending` or `ten_bit_unavailable`.
+    encode stayed parked.
     """
     # Read before the try: a rollback expires every loaded instance, and an
     # expired attribute cannot lazy-load on an AsyncSession (MissingGreenlet).
@@ -357,7 +355,8 @@ async def redrain_parked_applications(db: AsyncSession, hub: WSHub | None, *, tr
     """Promote encode applications parked because they could not encode.
 
     Callers run it once encoding may have become possible: transcoding
-    switched back on, a GPU enabled or verified by a probe, and once at boot.
+    switched back on, 8-bit allowed, a GPU enabled or verified by a probe, the
+    HandBrake schema stored, a transcode preset edited, and once at boot.
     Reuses the after-rip drain, which re-checks the encode gate (a job still
     blocked stays parked), commits per job and never raises; a listing
     failure here is logged and swallowed, so the caller's own commit always

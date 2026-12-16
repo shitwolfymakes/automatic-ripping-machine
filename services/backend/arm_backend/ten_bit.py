@@ -9,7 +9,14 @@ from collections.abc import Callable
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import select
 
-from arm_backend.gpu_claim import WAITING_FOR_PROBE_REASON, GpuAssignment, has_handbrake_settings
+from arm_backend.gpu_claim import (
+    WAITING_FOR_PROBE_REASON,
+    GpuAssignment,
+    eligible_gpus,
+    has_handbrake_settings,
+    invalid_families_or_failure,
+    usable_gpus,
+)
 from arm_backend.transcode_globals import load_global_behaviours
 from arm_common import Gpu, TranscodePreset, TranscodeTool
 from arm_common.encoders import (
@@ -18,7 +25,6 @@ from arm_common.encoders import (
     gpu_could_serve,
     gpu_encoder_for,
     gpu_has_ten_bit,
-    gpu_is_eligible,
     ten_bit_engine_encoder,
 )
 from arm_common.enums import TenBitBehaviour
@@ -109,8 +115,9 @@ async def ten_bit_refusal(
 ) -> str | None:
     """`TEN_BIT_REQUIRED_DETAIL` when a `gpu`/`any` encoder's codec has enabled, probed devices (of its vendor
     for a pinned one) and Require 10-bit rules every one out, unless a device that could serve the encoder
-    is awaiting its probe. None otherwise: with no device for the codec `any_` falls back to the CPU at
-    claim time, and a pinned encoder is refused by the encoder check before this."""
+    is awaiting its probe. Counts only the devices the claim would consider (`usable_gpus`). None otherwise:
+    with no device for the codec `any_` falls back to the CPU at claim time, and a pinned encoder is refused by
+    the encoder check before this."""
     try:
         spec = get_encoder(preset.encoder)
     except ValueError:
@@ -118,8 +125,11 @@ async def ten_bit_refusal(
     if spec.kind not in ("gpu", "any") or spec.codec is None:
         return None
     codec = str(spec.codec)
-    gpus = list((await db.execute(select(Gpu))).scalars().all())
-    candidates = [g for g in gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)]
+    invalid = invalid_families_or_failure(schema, preset)
+    if isinstance(invalid, GpuAssignment):
+        return None  # an unknown base preset: the claim fails the task with the reason
+    gpus = usable_gpus((await db.execute(select(Gpu))).scalars().all(), preset, codec, invalid)
+    candidates = eligible_gpus(gpus, spec)
     if not candidates:
         return None
     rule = await ten_bit_rule(db, schema, preset, codec)

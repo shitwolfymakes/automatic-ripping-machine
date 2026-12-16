@@ -69,6 +69,24 @@ def probe_command(spec: EncoderSpec, clip: Path, out: Path, device: str, *, enco
     return ["HandBrakeCLI", "-i", str(clip), "--encoder", encoder, "-o", str(out)]
 
 
+def _probe_runs(spec: EncoderSpec) -> list[tuple[str, str, str]]:
+    """`(error key, engine encoder, verified kind)` per test encode: the 8-bit variant, then the 10-bit one if any."""
+    codec = str(spec.codec)
+    runs = [(spec.id, str(spec.engine_encoder), codec)]
+    ten_bit = ten_bit_engine_encoder(spec)
+    if ten_bit:
+        runs.append((f"{spec.id}_10bit", ten_bit, ten_bit_kind(codec)))
+    return runs
+
+
+def _encode_error(runner: Runner, command: list[str], target: Path) -> str | None:
+    """Run one test encode; why it failed, or None when it wrote `target`."""
+    rc, out = runner(command, PROBE_ENCODE_TIMEOUT_S)
+    if rc == 0 and target.exists() and target.stat().st_size > 0:
+        return None
+    return out or f"exit {rc}, no output"
+
+
 def probe_device(
     vendor: GpuVendor, device: str, *, run: Runner | None = None, workdir: Path | None = None
 ) -> dict[str, list[str] | dict[str, str]]:
@@ -82,17 +100,13 @@ def probe_device(
         verified: list[str] = []
         errors: dict[str, str] = {}
         for spec in gpu_encoders_for_vendor(vendor):
-            runs = [(spec.id, str(spec.engine_encoder), str(spec.codec))]
-            ten_bit = ten_bit_engine_encoder(spec)
-            if ten_bit:
-                runs.append((f"{spec.id}_10bit", ten_bit, ten_bit_kind(str(spec.codec))))
-            for key, encoder, kind in runs:
-                if kind != str(spec.codec) and str(spec.codec) not in verified:
-                    break
+            for key, encoder, kind in _probe_runs(spec):
                 target = tmpdir / f"{key}.mkv"
-                rc, out = runner(probe_command(spec, clip, target, device, encoder=encoder), PROBE_ENCODE_TIMEOUT_S)
-                if rc == 0 and target.exists() and target.stat().st_size > 0:
-                    verified.append(kind)
-                else:
-                    errors[key] = out or f"exit {rc}, no output"
+                command = probe_command(spec, clip, target, device, encoder=encoder)
+                error = _encode_error(runner, command, target)
+                if error is not None:
+                    # A device that fails the 8-bit encode is not asked for 10-bit.
+                    errors[key] = error
+                    break
+                verified.append(kind)
         return {"verified": verified, "errors": errors}
