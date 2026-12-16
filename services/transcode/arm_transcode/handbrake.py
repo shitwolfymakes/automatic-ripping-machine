@@ -13,14 +13,15 @@ non-greedy `\\{.*?\\}` regex stops at the first inner `}` instead of the
 outer one — `json.loads` then fails on truncated input and progress
 silently never advances). Text mode is naturally one-liner per tick.
 
-The caller (`main._run_encoder`) resolves the encoder via the engine seam
-(`arm_transcode.engines.selected_encoder` + `.engines.handbrake_engine.
-encoder_args`) and passes the resulting `--encoder <id>` pair in as
-`encoder_args`, appended *after* `--preset` so HandBrake's preset-driven
-encoder is overridden. A preset with HandBrake settings instead imports a
-materialised one-preset file (`--preset-import-file <file> --preset arm`)
-and its `encoder_args` come from `materialise`. `extra_args`
-from the user-defined preset still appends last (escape hatch).
+The caller (`main._encode_handbrake`) starts every run from the base preset
+of the encoder family the dispatcher chose, so a plain run is just
+`--preset <base>` and the base's own encoder is never overridden. A preset
+with HandBrake settings instead imports a materialised one-preset file
+(`--preset-import-file <file> --preset arm`) and its `encoder_args` come
+from `materialise`. The resolved behaviours (deinterlacing, hardware
+decoding) follow as flags, and `extra_args` from the user-defined preset
+still appends last (escape hatch); extra args that set a deinterlace option
+replace ARM's deinterlace flags.
 """
 
 from __future__ import annotations
@@ -31,6 +32,8 @@ import logging
 import re
 from pathlib import Path
 from typing import Awaitable, Callable
+
+from arm_common.transcode_behaviours import ResolvedBehaviours
 
 logger = logging.getLogger("arm_transcode.handbrake")
 
@@ -62,6 +65,78 @@ _PROGRESS_LINE_RE = re.compile(
 )
 
 
+# The HandBrake decoder that pairs with each GPU encoder family prefix.
+_HW_DECODERS = {"nvenc_": "nvdec", "qsv_": "qsv"}
+
+
+def _hw_decoder(family: str | None) -> str | None:
+    """The `--enable-hw-decoding` value for a GPU family HandBrake can decode on; None otherwise."""
+    if family is None:
+        return None
+    return next((decoder for prefix, decoder in _HW_DECODERS.items() if family.startswith(prefix)), None)
+
+
+# HandBrakeCLI 1.11.1's deinterlace options. Extra args naming any of them own deinterlacing:
+# ARM's own flags would either clash (`--decomb` with `--no-decomb` is refused outright) or race them.
+_DEINTERLACE_OPTIONS = frozenset(
+    {
+        "--decomb",
+        "--no-decomb",
+        "--deinterlace",
+        "--no-deinterlace",
+        "--bwdif",
+        "--no-bwdif",
+        "--comb-detect",
+        "--no-comb-detect",
+    }
+)
+# Short forms of --deinterlace and --decomb; a value attaches directly (`-5bob`).
+_DEINTERLACE_SHORT_OPTIONS = ("-d", "-5")
+
+
+def _extra_args_set_deinterlace(extra_args: str | None) -> bool:
+    """Whether `extra_args` carry any HandBrakeCLI deinterlace option."""
+    for token in (extra_args or "").split():
+        if token.split("=", 1)[0] in _DEINTERLACE_OPTIONS:
+            return True
+        if not token.startswith("--") and token[:2] in _DEINTERLACE_SHORT_OPTIONS:
+            return True
+    return False
+
+
+def behaviour_args(behaviours: ResolvedBehaviours | None, family: str | None, extra_args: str | None) -> list[str]:
+    """The HandBrakeCLI flags for the resolved behaviours on `family`: deinterlacing, then hardware decoding.
+
+    Deinterlacing is left to `extra_args` when they set it themselves.
+    """
+    if behaviours is None:
+        return []
+    args: list[str] = []
+    if not _extra_args_set_deinterlace(extra_args):
+        if behaviours.deinterlace is True:
+            args += ["--comb-detect", "--decomb"]
+        elif behaviours.deinterlace is False:
+            # --no-decomb sets PictureDeinterlaceFilter off, which turns off yadif and bwdif too.
+            args += ["--no-comb-detect", "--no-decomb"]
+    decoder = _hw_decoder(family) if behaviours.hw_decode else None
+    if decoder is not None:
+        args += ["--enable-hw-decoding", decoder]
+    return args
+
+
+def _describe_behaviours(behaviours: ResolvedBehaviours | None, extra_args: str | None) -> str:
+    """`deinterlace=<on|off|profile|extra_args> hw_decode=<on|off>` for the per-job log."""
+    deinterlace = None if behaviours is None else behaviours.deinterlace
+    hw_decode = behaviours is not None and behaviours.hw_decode
+    if deinterlace is None:
+        deinterlace_text = "profile"
+    elif _extra_args_set_deinterlace(extra_args):
+        deinterlace_text = "extra_args"
+    else:
+        deinterlace_text = "on" if deinterlace else "off"
+    return f"deinterlace={deinterlace_text} hw_decode={'on' if hw_decode else 'off'}"
+
+
 def _preset_args(preset_ref: str | None, preset_file: Path | None) -> list[str]:
     """`--preset-import-file <file> --preset arm` for a settings run; today's `--preset <ref>` otherwise."""
     if preset_file is not None:
@@ -79,17 +154,20 @@ def build_handbrake_command(
     preset_ref: str | None,
     extra_args: str | None,
     encoder_args: list[str],
+    behaviour_args: list[str],
     preset_file: Path | None = None,
 ) -> list[str]:
     """The HandBrakeCLI argv for one encode.
 
     Input, output and preset come first (the imported `arm` preset when
     `preset_file` is given, else the built-in `preset_ref`), then the
-    encoder args, then any extra args split on whitespace.
+    encoder args, then the behaviour args, then any extra args split on
+    whitespace.
     """
     cmd: list[str] = ["HandBrakeCLI", "-i", str(input_path), "-o", str(output_path)]
     cmd.extend(_preset_args(preset_ref, preset_file))
     cmd.extend(encoder_args)
+    cmd.extend(behaviour_args)
     if extra_args:
         cmd.extend(extra_args.split())
     return cmd
@@ -102,11 +180,14 @@ async def transcode_handbrake(
     preset_ref: str | None,
     extra_args: str | None,
     encoder_args: list[str],
+    behaviours: ResolvedBehaviours | None,
+    family: str | None,
     progress_callback: ProgressCallback,
     preset_file: Path | None = None,
 ) -> int:
     """Run HandBrakeCLI; stream text progress; return final file size in bytes.
 
+    `behaviours` become flags for `family`, the encoder family the run uses.
     Raises `RuntimeError` on non-zero exit. The caller is responsible for
     catching and dispatching to `BackendClient.fail`.
     """
@@ -116,10 +197,12 @@ async def transcode_handbrake(
         preset_ref=preset_ref,
         extra_args=extra_args,
         encoder_args=encoder_args,
+        behaviour_args=behaviour_args(behaviours, family, extra_args),
         preset_file=preset_file,
     )
 
-    logger.debug("HandBrakeCLI launching: %s", " ".join(cmd))
+    logger.info("transcode behaviours: %s", _describe_behaviours(behaviours, extra_args))
+    logger.info("HandBrakeCLI command: %s", " ".join(cmd))
     proc = await asyncio.create_subprocess_exec(
         *cmd,
         stdout=asyncio.subprocess.PIPE,

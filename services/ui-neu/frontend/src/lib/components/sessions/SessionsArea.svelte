@@ -42,6 +42,8 @@
 	interface Props {
 		/** The Defaults settings group (auto-apply and the unidentified-disc choices), shown above the matrix on a transcode-capable deployment. */
 		defaultsGroup?: SettingsGroup;
+		/** The Transcoding settings group, for the preset editor's behaviour selects. */
+		transcodingGroup?: SettingsGroup;
 		config?: Record<string, unknown>;
 		/** Saves a Defaults setting as soon as its switch or select changes. */
 		onsave?: (key: string, value: unknown) => void;
@@ -49,7 +51,7 @@
 		initialView?: View;
 	}
 
-	let { defaultsGroup, config = {}, onsave, initialView = 'sessions' }: Props = $props();
+	let { defaultsGroup, transcodingGroup, config = {}, onsave, initialView = 'sessions' }: Props = $props();
 
 	// Auto-apply queues transcodes, so a ripper-only deployment hides it; the
 	// other Defaults shape ripping and always show.
@@ -417,6 +419,8 @@
 		preset={sidebar.preset}
 		mode={sidebar.mode}
 		usage={sidebar.preset ? data.transcodeUsage(sidebar.preset.id) : 0}
+		{transcodingGroup}
+		{config}
 		onclone={cloneTranscodeFromSidebar}
 		onclose={closeSidebar}
 		onsaved={handleTranscodePresetSaved}

@@ -41,17 +41,23 @@ from arm_common.schemas import (
     WSEnvelope,
 )
 from arm_common.enums import GpuVendor, TranscodeTool
+from arm_common.handbrake_schema.materialise import file_format
 from arm_common.fileops import atomic_output, transcode_none
+from arm_common.transcode_behaviours import ResolvedBehaviours
 
 from arm_transcode.api_client import BackendClient
 from arm_transcode.config import TranscoderConfig
 from arm_transcode.device_probe import ProbeSetupError, probe_device
 from arm_transcode.engines import selected_encoder
 from arm_transcode.engines.ffmpeg_vaapi import transcode_ffmpeg_vaapi
-from arm_transcode.engines.handbrake_engine import encoder_args as handbrake_encoder_args
 from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
-from arm_transcode.handbrake_preset_file import materialise_for_encode, settings_of, write_preset_file
+from arm_transcode.handbrake_preset_file import (
+    materialise_for_encode,
+    resolve_run,
+    settings_of,
+    write_preset_file,
+)
 from arm_transcode.heartbeat import HeartbeatPump, ProgressState
 from arm_transcode.schema_file import dump_schema
 from arm_transcode.ws_client import EnvelopeHandler, WSClient
@@ -151,19 +157,28 @@ async def _encode_ffmpeg_vaapi(
 async def _encode_handbrake_builtin(
     *,
     preset: TranscodePresetView,
-    spec: EncoderSpec | None,
+    base_ref: str | None,
+    family: str | None,
+    behaviours: ResolvedBehaviours | None,
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
 ) -> int:
-    """The run for a preset without settings: `--preset <preset_ref> --encoder X`."""
+    """The run for a preset without settings on its own base: `--preset <base>`, keeping the base's encoder.
+
+    `--format` is explicit: HandBrake otherwise takes the base's own format, as the output name ends in
+    `.arm-inprogress`.
+    """
+    format_name = file_format(preset.container)
     with atomic_output(final_output) as tmp:
         return await transcode_handbrake(
             input_path=raw_input,
             output_path=tmp,
-            preset_ref=preset.preset_ref,
+            preset_ref=base_ref,
             extra_args=preset.extra_args,
-            encoder_args=handbrake_encoder_args(spec),
+            encoder_args=["--format", format_name] if format_name else [],
+            behaviours=behaviours,
+            family=family,
             progress_callback=progress_callback,
         )
 
@@ -173,6 +188,8 @@ async def _encode_handbrake_settings(
     preset: TranscodePresetView,
     settings: HandbrakeSettings,
     spec: EncoderSpec | None,
+    family: str | None,
+    behaviours: ResolvedBehaviours | None,
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
@@ -189,6 +206,8 @@ async def _encode_handbrake_settings(
                 preset_ref=preset.preset_ref,
                 extra_args=preset.extra_args,
                 encoder_args=materialised.flags,
+                behaviours=behaviours,
+                family=family,
                 preset_file=preset_file,
                 progress_callback=progress_callback,
             )
@@ -198,24 +217,33 @@ async def _encode_handbrake(
     *,
     preset: TranscodePresetView,
     spec: EncoderSpec | None,
+    behaviours: ResolvedBehaviours | None,
     raw_input: Path,
     final_output: Path,
     progress_callback: ProgressCallback,
 ) -> int:
-    """Run HandBrakeCLI into an atomic output and return the size written."""
+    """Run HandBrakeCLI from the chosen family's base into an atomic output and return the size written.
+
+    A run on another base than the profile's own goes through a preset file even without settings, because
+    the profile's own base decides part of the output."""
+    _schema, family, base_ref = resolve_run(preset, spec)
     settings = settings_of(preset)
-    if settings is None:
+    if settings is None and base_ref == preset.preset_ref:
         return await _encode_handbrake_builtin(
             preset=preset,
-            spec=spec,
+            base_ref=base_ref,
+            family=family,
+            behaviours=behaviours,
             raw_input=raw_input,
             final_output=final_output,
             progress_callback=progress_callback,
         )
     return await _encode_handbrake_settings(
         preset=preset,
-        settings=settings,
+        settings=settings or HandbrakeSettings(),
         spec=spec,
+        family=family,
+        behaviours=behaviours,
         raw_input=raw_input,
         final_output=final_output,
         progress_callback=progress_callback,
@@ -274,9 +302,10 @@ async def _encode(
     progress_callback: ProgressCallback,
     music_tags: MusicTags | None,
     cover_path: Path | None,
+    behaviours: ResolvedBehaviours | None,
 ) -> int:
     """Run the engine `tool` selects and return the size it wrote; only the
-    audio engine writes `music_tags` and the cover."""
+    audio engine writes `music_tags` and the cover, and only HandBrake applies `behaviours`."""
     if tool == TranscodeTool.NONE:
         return transcode_none(raw_input, final_output)
 
@@ -301,6 +330,7 @@ async def _encode(
         return await _encode_handbrake(
             preset=preset,
             spec=spec,
+            behaviours=behaviours,
             raw_input=raw_input,
             final_output=final_output,
             progress_callback=progress_callback,
@@ -331,6 +361,7 @@ async def _run_encoder(
     cancel_event: asyncio.Event,
     music_tags: MusicTags | None = None,
     cover_path: Path | None = None,
+    behaviours: ResolvedBehaviours | None = None,
 ) -> int:
     """Encode with the engine for `tool`, recording progress on `state`; returns the size written."""
     size = await _encode(
@@ -342,6 +373,7 @@ async def _run_encoder(
         progress_callback=_progress_recorder(state, cancel_event),
         music_tags=music_tags,
         cover_path=cover_path,
+        behaviours=behaviours,
     )
     state.pct = 100
     return size
@@ -450,6 +482,7 @@ async def _encode_and_report(
                 cancel_event=cancel_event,
                 music_tags=registered.music_tags,
                 cover_path=cover_path,
+                behaviours=registered.behaviours,
             )
     except CancelRequested:
         await api.fail(task_id, last_error="cancelled by user")

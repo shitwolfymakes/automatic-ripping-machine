@@ -84,8 +84,11 @@ const makeTranscode = (id = 't1', name = 'tc t1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	tool: 'handbrake' as const,
-	preset_ref: null,
+	preset_ref: 'Fast 1080p30',
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -599,6 +602,7 @@ describe('creating a preset from the session sidebar keeps the session form', ()
 		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New transcode preset' })).not.toBeInTheDocument());
 		await waitFor(() => expect(screen.getByLabelText(/^transcode preset/i)).toHaveValue('t2'));

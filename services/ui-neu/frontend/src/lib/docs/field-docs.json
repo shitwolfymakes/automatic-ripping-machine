@@ -201,7 +201,17 @@
       "page": "guide/configuring-arm",
       "section": "Ripper-only installs"
     },
+    "config.transcode_deinterlace": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
     "config.transcode_enabled": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
+    "config.transcode_hw_decode": {
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"

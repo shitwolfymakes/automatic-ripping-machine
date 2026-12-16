@@ -86,8 +86,11 @@ const makeTranscode = (id = 't1', name = 'tc t1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	tool: 'handbrake' as const,
-	preset_ref: null,
+	preset_ref: 'Fast 1080p30',
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -391,7 +394,9 @@ describe('presets, cloning', () => {
 				handbrake_settings: null,
 				container: 'mkv',
 				encoder: 'any_h265',
-				extra_args: '--x'
+				extra_args: '--x',
+				family_bases: null,
+				behaviours: null
 			})
 		);
 	});
@@ -608,6 +613,7 @@ describe('the inline dialog and the transcode preset sidebar', () => {
 		await fireEvent.change(select, { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New transcode preset' })).not.toBeInTheDocument());
@@ -623,6 +629,7 @@ describe('the inline dialog and the transcode preset sidebar', () => {
 		await fireEvent.change(select, { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(select.value).toBe('t2'));
 		await fireEvent.click(

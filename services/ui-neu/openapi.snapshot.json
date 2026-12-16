@@ -9211,6 +9211,26 @@
               }
             ]
           },
+          "transcode_deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9480,6 +9500,12 @@
           "miss_titles_kept": {
             "$ref": "#/components/schemas/MissTitlesKept"
           },
+          "transcode_deinterlace": {
+            "$ref": "#/components/schemas/DeinterlaceBehaviour"
+          },
+          "transcode_hw_decode": {
+            "$ref": "#/components/schemas/HwDecodeBehaviour"
+          },
           "default_retention_policy": {
             "$ref": "#/components/schemas/RetentionPolicy"
           },
@@ -9633,6 +9659,8 @@
           "on_previously_ripped",
           "miss_media_type",
           "miss_titles_kept",
+          "transcode_deinterlace",
+          "transcode_hw_decode",
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
@@ -9803,6 +9831,15 @@
           "env"
         ],
         "title": "ContainerView"
+      },
+      "DeinterlaceBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "always",
+          "off"
+        ],
+        "title": "DeinterlaceBehaviour"
       },
       "DiagnosticDetail": {
         "properties": {
@@ -11846,6 +11883,16 @@
             "type": "array",
             "title": "Builtin Names"
           },
+          "base_families": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Base Families"
+          },
           "static_enums": {
             "additionalProperties": {
               "items": {},
@@ -11903,6 +11950,7 @@
           "audio_mixdowns_by_encoder",
           "filters",
           "builtin_names",
+          "base_families",
           "static_enums",
           "source_extras",
           "selector_filter_aliases",
@@ -12055,6 +12103,14 @@
         ],
         "title": "HeldJobView",
         "description": "Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).\n\n`paused` is true when the held disc should survive a ripper reboot as a hold\n(global `ripping_paused`, or the per-job `manual_pause` set by review-pause).\nThe ripper uses it to choose re-park (paused) vs. abandon-and-self-heal\n(counting down) on restart."
+      },
+      "HwDecodeBehaviour": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "off"
+        ],
+        "title": "HwDecodeBehaviour"
       },
       "IdentificationMode": {
         "type": "string",
@@ -12365,6 +12421,13 @@
             "type": "string",
             "title": "Encoder"
           },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
+          "behaviours": {
+            "$ref": "#/components/schemas/PresetBehaviours"
+          },
           "handbrake_settings": {
             "$ref": "#/components/schemas/HandbrakeSettings"
           }
@@ -12374,6 +12437,8 @@
           "name",
           "container",
           "encoder",
+          "imported",
+          "behaviours",
           "handbrake_settings"
         ],
         "title": "ImportProposal",
@@ -12420,20 +12485,6 @@
             "type": "array",
             "title": "Not Imported"
           },
-          "copied_depth_to": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Copied Depth To"
-          },
-          "eight_bit_only": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Eight Bit Only"
-          },
           "warnings": {
             "items": {
               "type": "string"
@@ -12472,8 +12523,6 @@
           "source_encoder",
           "dropped_keys",
           "not_imported",
-          "copied_depth_to",
-          "eight_bit_only",
           "warnings",
           "issues",
           "importable"
@@ -15737,6 +15786,33 @@
         ],
         "title": "PathStatus"
       },
+      "PresetBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeinterlaceBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "hw_decode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HwDecodeBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "PresetBehaviours"
+      },
       "PreviousRipView": {
         "properties": {
           "job_id": {
@@ -15925,6 +16001,16 @@
               }
             ]
           },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ResolvedBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_track": {
             "$ref": "#/components/schemas/TrackView"
           },
@@ -15957,7 +16043,7 @@
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the deinterlace and\nhardware-decode choices resolved for this task's profile and disc; None\nwithout a transcode preset."
       },
       "RenameRequest": {
         "properties": {
@@ -16219,6 +16305,31 @@
         ],
         "title": "ResolveResponse",
         "description": "POST /api/jobs/{id}/resolve response. The job always reflects the\njust-applied identity (status flipped to `identified`); `fan_out` lists\nthe per-application outcomes from the parked-applications promotion\npass \u2014 empty when no session was applied to the job before resolve."
+      },
+      "ResolvedBehaviours": {
+        "properties": {
+          "deinterlace": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deinterlace"
+          },
+          "hw_decode": {
+            "type": "boolean",
+            "title": "Hw Decode"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deinterlace",
+          "hw_decode"
+        ],
+        "title": "ResolvedBehaviours"
       },
       "RetentionPolicy": {
         "type": "string",
@@ -17310,7 +17421,11 @@
               "out_of_range",
               "encoder_not_reachable",
               "engine_ignores_settings",
-              "not_supported_by_encoder"
+              "not_supported_by_encoder",
+              "unknown_base_preset",
+              "base_family_mismatch",
+              "no_base_for_family",
+              "missing_base"
             ],
             "title": "Code"
           },
@@ -19047,6 +19162,35 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported",
+            "default": false
+          },
           "container": {
             "$ref": "#/components/schemas/ContainerFormat"
           },
@@ -19116,6 +19260,30 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HandbrakeSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
               },
               {
                 "type": "null"
@@ -19200,6 +19368,34 @@
               }
             ]
           },
+          "family_bases": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Family Bases"
+          },
+          "behaviours": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PresetBehaviours"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "type": "boolean",
+            "title": "Imported"
+          },
           "issues": {
             "items": {
               "$ref": "#/components/schemas/SettingIssue"
@@ -19278,6 +19474,9 @@
           "tool",
           "preset_ref",
           "handbrake_settings",
+          "family_bases",
+          "behaviours",
+          "imported",
           "container",
           "encoder",
           "extra_args",

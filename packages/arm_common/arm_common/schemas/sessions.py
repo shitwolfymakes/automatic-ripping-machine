@@ -11,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from arm_common.transcode_behaviours import PresetBehaviours
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.enums import (
     ContainerFormat,
@@ -86,6 +87,9 @@ class TranscodePresetView(BaseModel):
     tool: TranscodeTool
     preset_ref: str | None
     handbrake_settings: HandbrakeSettings | None
+    family_bases: dict[str, str] | None
+    behaviours: PresetBehaviours | None
+    imported: bool
     issues: list[SettingIssue] = Field(default_factory=list)
     host_notes: list[Literal["encodes_on_cpu_here"]] = Field(default_factory=list)
     container: ContainerFormat
@@ -102,6 +106,9 @@ class TranscodePresetCreateRequest(BaseModel):
     tool: TranscodeTool
     preset_ref: str | None = None
     handbrake_settings: HandbrakeSettings | None = None
+    family_bases: dict[str, str] | None = None
+    behaviours: PresetBehaviours | None = None
+    imported: bool = False
     container: ContainerFormat
     encoder: str = Field(default="preset", min_length=1)
     extra_args: str | None = None
@@ -112,6 +119,8 @@ class TranscodePresetUpdateRequest(BaseModel):
     tool: TranscodeTool | None = None
     preset_ref: str | None = None
     handbrake_settings: HandbrakeSettings | None = None
+    family_bases: dict[str, str] | None = None
+    behaviours: PresetBehaviours | None = None
     container: ContainerFormat | None = None
     encoder: str | None = Field(default=None, min_length=1)
     extra_args: str | None = None

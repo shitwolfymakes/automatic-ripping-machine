@@ -9,6 +9,7 @@ from arm_common.encoders import (
     VENDOR_RANK,
     cpu_encoder_for,
     encoder_allowed_for_tool,
+    encoder_id_for_family,
     get_encoder,
     gpu_encoder_for,
     gpu_could_serve,
@@ -125,3 +126,10 @@ def test_could_serve_ignores_probe_state() -> None:
     assert not gpu_could_serve(_gpu(enabled=False), get_encoder("any_h265"))
     assert not gpu_could_serve(unprobed, get_encoder("cpu_h265"))
     assert not gpu_could_serve(unprobed, get_encoder(PRESET_ENCODER_ID))
+
+
+def test_encoder_id_for_family():
+    assert encoder_id_for_family("x265") == "cpu_h265"
+    assert encoder_id_for_family("nvenc_h264") == "nvenc_h264"
+    assert encoder_id_for_family("qsv_h265") == "qsv_h265"
+    assert encoder_id_for_family("vce_h265") is None

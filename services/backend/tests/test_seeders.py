@@ -49,3 +49,25 @@ async def test_seed_admin_sets_admin_role() -> None:
     created = [u for u in db.added if isinstance(u, User)]
     assert len(created) == 1
     assert created[0].role == ADMIN_ROLE
+
+
+def test_builtin_h265_presets_seed_gpu_bases_and_the_video_policy() -> None:
+    from arm_backend.seeders import TRANSCODE_PRESETS
+    from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY
+    from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
+
+    by_id = {p["id"]: p for p in TRANSCODE_PRESETS}
+    gpu_based = (
+        "tpr_builtin_plex_1080p_h265",
+        "tpr_builtin_plex_1080p_h265_gpu",
+        "tpr_builtin_plex_2160p_hevc",
+        "tpr_builtin_tv_plex_1080p_h265",
+    )
+    for preset_id in gpu_based:
+        preset = by_id[preset_id]
+        assert preset["family_bases"] == STOCK_GPU_BASES[preset["preset_ref"]]
+        assert preset["handbrake_settings"] == {"common": BUILTIN_VIDEO_POLICY, "encoders": {}}
+    assert BUILTIN_VIDEO_POLICY["PictureDeinterlaceFilter"] == "off"
+    for preset_id, preset in by_id.items():
+        if preset_id not in gpu_based:
+            assert "family_bases" not in preset
