@@ -8,6 +8,7 @@
 	import { formatElapsed } from '$lib/utils/format';
 	import { pathBasename } from '$lib/utils/path';
 	import { transcodeTaskNote } from '$lib/transcode/task-note';
+	import { cpuFallbackNote, encoderChoiceLabel } from '$lib/transcode/encoder-choice';
 	import { canRetryTask, canStopTask } from '$lib/transcode/task-actions';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { TranscodeTaskView } from '$lib/types/api.gen';
@@ -23,6 +24,8 @@
 
 	const sourceFile = $derived(pathBasename(job.output_path));
 	const note = $derived(transcodeTaskNote(job));
+	const encoderChoice = $derived(encoderChoiceLabel(job));
+	const fallbackNote = $derived(cpuFallbackNote(job));
 	const stoppable = $derived(canStopTask(job));
 	const retryable = $derived(canRetryTask(job));
 </script>
@@ -75,6 +78,9 @@
 			{#if job.claimed_by}
 				<span class="mono truncate transcoder-page-claimed-by">{job.claimed_by}</span>
 			{/if}
+			{#if encoderChoice}
+				<span class="chip mono" data-testid="transcode-encoder">{encoderChoice}</span>
+			{/if}
 		</div>
 
 		<!-- Error message for failed tasks; otherwise why the previous attempt or the task stopped -->
@@ -84,6 +90,9 @@
 			</p>
 		{:else if note}
 			<p class="mt-2 alert alert-warning">{note}</p>
+		{/if}
+		{#if fallbackNote}
+			<p class="mt-2 alert alert-warning" data-testid="transcode-cpu-fallback">{fallbackNote}</p>
 		{/if}
 
 		<!-- Progress bar for queued/in_progress -->

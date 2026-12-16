@@ -6208,6 +6208,18 @@ export type TranscodeTaskView = {
     status: TranscodeTaskStatus;
     pool?: TranscodePool | null;
     /**
+     * Encoder
+     */
+    encoder?: string | null;
+    /**
+     * Encoder Device
+     */
+    encoder_device?: string | null;
+    /**
+     * Cpu Fallback Reason
+     */
+    cpu_fallback_reason?: string | null;
+    /**
      * Output Path
      */
     output_path: string | null;
