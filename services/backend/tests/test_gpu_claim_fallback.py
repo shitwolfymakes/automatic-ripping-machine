@@ -85,6 +85,7 @@ _SETTINGS = {"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}
             {"nvenc_h265": [_issue("bad nv")], "qsv_h265": [_issue("bad qsv")]},
             "the profile's settings are invalid for nvenc_h265: bad nv; qsv_h265: bad qsv",
         ),
+        ([_gpu(GpuVendor.NVENC)], _preset(), {}, "no GPU could run this profile"),
     ],
 )
 def test_cpu_fallback_reason_names_the_rule_that_left_no_device(
