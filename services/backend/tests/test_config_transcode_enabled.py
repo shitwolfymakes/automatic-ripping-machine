@@ -579,3 +579,24 @@ def test_a_profile_override_promotes_an_application_held_by_require(
 
     assert r.status_code == 200, r.text
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+
+
+@pytest.mark.parametrize("remove", ["disable", "delete"])
+def test_removing_the_last_eight_bit_gpu_promotes_an_any_encode_held_by_require(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path, remove: str
+) -> None:
+    """With no device left for the codec an `any_*` profile encodes on the CPU, which needs no 10-bit GPU."""
+    from arm_backend.routers import gpus
+
+    preset = _seed_held_for_ten_bit(db, config_row)
+    preset.encoder = "any_h265"
+    c, _hub = _client_with_hub(signing_key, db)
+    c.app.include_router(gpus.router)  # type: ignore[attr-defined]
+
+    if remove == "disable":
+        r = c.patch("/api/gpus/gpu_nv", json={"enabled": False})
+    else:
+        r = c.delete("/api/gpus/gpu_nv")
+
+    assert r.status_code in (200, 204), r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED

@@ -938,6 +938,7 @@ describe('automatic changes', () => {
 		mountWithGlobals(null);
 		await ready();
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.264 MKV 1080p30' } });
 		expect(within(screen.getByLabelText('Language lists')).getAllByRole('option')[0]).toHaveTextContent(
 			'Inherit (Fill with preferences)'
 		);

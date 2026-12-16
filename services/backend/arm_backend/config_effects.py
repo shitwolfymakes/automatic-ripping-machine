@@ -91,7 +91,7 @@ async def redrain_parked_applications(
 
     Callers run it once encoding may have become possible: transcoding
     switched back on, the HandBrake schema stored, a probe that verified a
-    codec, a GPU enabled, 8-bit allowed, or a transcode preset edited. `trigger` labels the
+    codec, a GPU enabled, disabled or deleted, 8-bit allowed, or a transcode preset edited. `trigger` labels the
     log lines. Runs after the caller's commit, so the encode gate reads the new
     values; a job still blocked stays parked. Reuses the after-rip drain (which commits per job, logs per
     application, and never raises); any failure here is logged and swallowed

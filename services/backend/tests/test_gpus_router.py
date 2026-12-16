@@ -391,11 +391,11 @@ def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.
     assert events == [("probe", "gpu_1"), ("redrain", "gpu enabled")]
 
 
-@pytest.mark.parametrize("body", [{"enabled": False}, {"enabled": True}])
-def test_updating_an_enabled_row_redrains_nothing(monkeypatch: pytest.MonkeyPatch, body: dict[str, bool]) -> None:
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_patch_that_changes_nothing_redrains_nothing(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
     events: list[object] = []
     _record_redrains(monkeypatch, events)
-    app, token, _db = _app([_gpu(enabled=True)])
+    app, token, _db = _app([_gpu(enabled=enabled)])
     with TestClient(app) as c:
-        assert c.patch("/api/gpus/gpu_1", json=body, headers=_auth(token)).status_code == 200
+        assert c.patch("/api/gpus/gpu_1", json={"enabled": enabled}, headers=_auth(token)).status_code == 200
     assert events == []
