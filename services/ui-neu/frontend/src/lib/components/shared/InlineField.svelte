@@ -87,27 +87,8 @@
 {/if}
 
 <style>
-	/* The value box and its editor both fill their container, so they are the
-	   same size and opening the editor doesn't shift the layout. */
-	.inline-field-value {
-		display: block;
-		width: 100%;
-		padding: 0 0.25rem 1px;
-		/* A faint dashed box marks the value as editable even at rest. */
-		border: 1px dashed var(--color-border);
-		border-radius: var(--radius-sm);
-		background: none;
-		font: inherit;
-		color: inherit;
-		text-align: left;
-		cursor: text;
-	}
-	.inline-field-value:hover,
-	.inline-field-value:focus-visible {
-		border-color: var(--color-primary);
-		background: var(--color-primary-tint-2);
-		outline: none;
-	}
+	/* The editor fills its container like the value box (field.css), so
+	   opening it doesn't shift the layout. */
 	.inline-field-input {
 		width: 100%;
 		min-height: 0;
