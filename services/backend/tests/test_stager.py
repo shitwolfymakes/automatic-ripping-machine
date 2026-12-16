@@ -278,6 +278,15 @@ async def test_pending_becomes_staged(env: Env) -> None:
     assert env.hub.calls[-1]["payload"]["status"] == "staged"
 
 
+async def test_the_stager_creates_the_default_staging_folder_inside_raw(env: Env) -> None:
+    """Nothing else creates `<raw>/.staging`: neither the installer nor a compose mount."""
+    stage_id = await seed_stage(env)
+    assert not (env.raw / ".staging").exists()
+    await _run_one(env, stage_id)
+    assert (await load_stage(env, stage_id)).status == StageStatus.STAGED
+    assert _dest(env).read_bytes() == BYTES
+
+
 async def test_a_track_deleted_before_the_commit_still_stages(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
     stage_id = await seed_stage(env)
 
