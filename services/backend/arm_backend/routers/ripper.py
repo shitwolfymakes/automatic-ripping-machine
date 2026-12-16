@@ -13,6 +13,7 @@ from arm_backend.auth import (
     require_service_token,
 )
 from arm_backend.session_drain import after_rip, cancel_parked_applications
+from arm_backend.staging import unlink_staged_copies
 from arm_backend.crash_recovery import reset_job_for_recovery
 from arm_backend.db import get_session
 from arm_backend.early_staging import stage_finished_track
@@ -650,10 +651,11 @@ async def resume(
         # One routed-session resolution for this request (see _routed_rip_choice).
         preset_id, min_length_seconds = await _routed_rip_choice(session, job)
 
-        await reset_job_for_recovery(session, job)
+        reset = await reset_job_for_recovery(session, job)
         # The ripper starts a new rip attempt (see _ensure_ripping).
         job.started_at = datetime.now(timezone.utc)
         await session.commit()
+        unlink_staged_copies(reset.released)
 
         refreshed = await _job_tracks(session, job.id)
         logger.info("rip-resume tracks=%d", len(refreshed))

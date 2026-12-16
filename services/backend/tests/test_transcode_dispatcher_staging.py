@@ -339,3 +339,49 @@ def test_a_staging_path_outside_raw_is_the_staging_mount() -> None:
     volumes = task_volumes(_settings(ARM_HOST_STAGING_PATH="/mnt/fast"))
     assert volumes["/mnt/fast"] == {"bind": "/staging", "mode": "ro"}
     assert "/host/raw" not in volumes
+
+
+_JOB_ID = "job_01JZXR7K3M5Q8N4VWA00000001"
+
+
+def _seed_excluded_copy(db: FakeSession, tmp_path: Path) -> tuple[Path, Path]:
+    """The task's track and a track excluded at review (no task), both staged; returns their copies."""
+    kept, excluded = tmp_path / "t1.mkv", tmp_path / "t9.mkv"
+    kept.write_bytes(b"1")
+    excluded.write_bytes(b"9")
+    db.rows["tracks"] = [
+        Track(id=tid, job_id=_JOB_ID, kind=TrackKind.VIDEO_TITLE, status=TrackStatus.DONE) for tid in ("trk_1", "trk_9")
+    ]
+    db.rows["track_stages"] = [
+        _stage(StageStatus.STAGED, "trk_1", dest=str(kept)),
+        _stage(StageStatus.STAGED, "trk_9", dest=str(excluded)),
+    ]
+    return kept, excluded
+
+
+async def test_a_task_failed_before_spawn_releases_the_copies_no_task_will_read(tmp_path: Path) -> None:
+    db = _encode_db(None)
+    kept, excluded = _seed_excluded_copy(db, tmp_path)
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+
+    await disp._fail_queued_task(db, db.rows["transcode_tasks"][0], "no encoder")
+
+    assert not excluded.exists()
+    assert kept.exists()  # a FAILED task keeps its copy for a retry
+    assert [s.track_id for s in db.rows["track_stages"]] == ["trk_1"]
+
+
+async def test_a_stale_task_hard_failed_by_the_sweep_releases_the_copies_no_task_will_read(tmp_path: Path) -> None:
+    db = _app_with_one_task(
+        TranscodeTaskStatus.IN_PROGRESS,
+        claimed_by="dead-host",
+        claim_heartbeat_at=datetime.now(UTC) - timedelta(seconds=200),
+        attempts=3,
+    )
+    kept, excluded = _seed_excluded_copy(db, tmp_path)
+    disp = TranscodeDispatcher(_settings(ARM_TRANSCODE_MAX_ATTEMPTS=3), _db_factory(db), MagicMock(), WSHub())
+
+    await disp.sweeps.sweep_stale_claims(db)
+
+    assert not excluded.exists() and kept.exists()
+    assert [s.track_id for s in db.rows["track_stages"]] == ["trk_1"]

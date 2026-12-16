@@ -56,7 +56,13 @@ from arm_backend.transcode_container_spec import (
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
 from arm_backend.stager import wake_active_stager
-from arm_backend.staging import ensure_stage_rows, stage_failed_task_error, stage_for_track
+from arm_backend.staging import (
+    ensure_stage_rows,
+    release_if_settled,
+    stage_failed_task_error,
+    stage_for_track,
+    unlink_staged_copies,
+)
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
 from arm_backend.transcode_queue import max_parallel_transcodes, resolve_preset_for_task
@@ -928,7 +934,8 @@ class TranscodeDispatcher:
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
-        `task.failed`, settle its session application, commit, then log
+        `task.failed`, settle its session application, release the staged copies
+        no task will read again, commit, then log
         `transcode.failed` and any `session.completed` to the job log."""
         from arm_backend.transcode_apply import emit_task_failed, log_session_settled, settle_session_application
 
@@ -942,7 +949,9 @@ class TranscodeDispatcher:
             )
         ).scalar_one()
         outcome = await settle_session_application(db, self._hub, application)
+        released = await release_if_settled(db, task.source_track_id)
         await db.commit()
+        unlink_staged_copies(released)
         await log_safely("transcode.failed", announce_failed(db, task, reason))
         await log_session_settled(db, application, outcome)
 

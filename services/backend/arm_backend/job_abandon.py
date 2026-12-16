@@ -35,19 +35,19 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
     `/raw` mounted; doing the rmtree here would silently no-op. Even when
     there's no active task, the ripper still runs the rmtree against any
     orphaned partial-rip directory. The staged copies live under the
-    backend's own mount, so the backend removes `<staging>/<id>/` itself.
+    backend's own mount and nothing reads them once the job is abandoned, so
+    the backend stops its staging and removes `<staging>/<id>/` whatever
+    `delete_raw` says.
     """
-    if delete_raw:
-        # Before the staging folder goes, so a running copy cannot recreate files inside it.
-        await cancel_job_staging(job.id)
+    # Before the staging folder goes, so a running copy cannot recreate files inside it.
+    await cancel_job_staging(job.id)
     job.status = JobStatus.ABANDONED
     db.add(job)
     # A parked application would otherwise promise "applies when the rip
     # finishes" for a rip that never will.
     await cancel_parked_applications(db, job)
     await db.flush()
-    if delete_raw:
-        await asyncio.to_thread(remove_staging_dir, job.id, staging_root(settings))
+    await asyncio.to_thread(remove_staging_dir, job.id, staging_root(settings))
 
     payload: dict[str, Any] = {
         "job_id": job.id,

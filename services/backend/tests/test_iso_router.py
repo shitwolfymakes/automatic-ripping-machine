@@ -576,7 +576,7 @@ def test_cancel_abandons_and_retires(signing_key: bytes) -> None:
     db = FakeSession()
     drive = _virtual()
     db.rows["drives"] = [drive]
-    db.rows["jobs"] = [Job(id="job_1", drive_id=drive.id, status=JobStatus.AWAITING_REVIEW)]
+    db.rows["jobs"] = [Job(id="job_01JZXR7K3M5Q8N4VWA00000001", drive_id=drive.id, status=JobStatus.AWAITING_REVIEW)]
     token = _admin_token(db, signing_key)
     manager = _StubManager()
     hub = _Hub()

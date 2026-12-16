@@ -60,7 +60,7 @@ async def test_reset_flips_in_progress_to_queued_and_increments_attempts() -> No
     track = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.IN_PROGRESS, attempts=2)
     db.rows["tracks"] = [track]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 1
     assert job.resumed_from_crash is True
@@ -77,7 +77,7 @@ async def test_reset_idempotent_on_already_queued_tracks() -> None:
     track = _make_track(track_id="trk_1", job_id=job.id, status=TrackStatus.QUEUED, attempts=2)
     db.rows["tracks"] = [track]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 0
     assert track.attempts == 2  # Not inflated.
@@ -94,7 +94,7 @@ async def test_reset_handles_done_and_failed_tracks() -> None:
     queued = _make_track(track_id="trk_3", job_id=job.id, status=TrackStatus.QUEUED, attempts=0)
     db.rows["tracks"] = [done, failed, queued]
 
-    touched = await reset_job_for_recovery(db, job)  # type: ignore[arg-type]
+    touched = (await reset_job_for_recovery(db, job)).touched  # type: ignore[arg-type]
 
     assert touched == 2
     assert done.status == TrackStatus.QUEUED

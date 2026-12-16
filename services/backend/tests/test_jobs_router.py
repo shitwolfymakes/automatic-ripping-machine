@@ -2583,10 +2583,11 @@ def test_accept_keeps_a_previously_ripped_hold_in_place(signing_key: bytes, hold
     assert body["metadata_json"]["previously_ripped"] == {"job_id": _PRIOR_JOB_ID}
 
 
-def test_abandon_with_delete_raw_removes_the_jobs_staging_dir(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("body", [{"delete_raw": True}, None])
+def test_abandon_removes_the_jobs_staging_dir_with_or_without_delete_raw(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict | None
 ) -> None:
-    """The ripper wipes /raw/<id>; the staged copies live under the backend's mount, so the backend removes them."""
+    """The ripper wipes /raw/<id> only on request; the staged copies are never needed again, so they always go."""
     from arm_backend import job_abandon
 
     monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
@@ -2597,29 +2598,9 @@ def test_abandon_with_delete_raw_removes_the_jobs_staging_dir(
     app, token = _make_app(signing_key, db, _Hub())
     db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
     with TestClient(app) as client:
-        r = client.post(
-            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json={"delete_raw": True}, headers=_auth(token)
-        )
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
     assert r.status_code == 200
     assert not staged.parent.exists()
-
-
-def test_abandon_without_delete_raw_keeps_the_staging_dir(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    from arm_backend import job_abandon
-
-    monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
-    staged = tmp_path / ".staging" / "job_01JZXR7K3M5Q8N4VWA00000001" / "t.mkv"
-    staged.parent.mkdir(parents=True)
-    staged.write_bytes(b"staged")
-    db = FakeSession()
-    app, token = _make_app(signing_key, db, _Hub())
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
-    with TestClient(app) as client:
-        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
-    assert r.status_code == 200
-    assert staged.exists()
 
 
 # --- retry_track_stage -------------------------------------------------------
@@ -2719,17 +2700,10 @@ def _abandon_with_spy(signing_key: bytes, tmp_path: Path, monkeypatch: pytest.Mo
     return spy
 
 
-def test_abandon_with_delete_raw_stops_the_stage_copy_before_removing_the_staging_dir(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("body", [{"delete_raw": True}, None])
+def test_abandon_stops_the_stage_copy_before_removing_the_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, body: dict | None
 ) -> None:
-    spy = _abandon_with_spy(signing_key, tmp_path, monkeypatch, {"delete_raw": True})
+    spy = _abandon_with_spy(signing_key, tmp_path, monkeypatch, body)
     assert spy.calls == [("job_01JZXR7K3M5Q8N4VWA00000001", True)]
     assert not spy.staged_dir.exists()
-
-
-def test_abandon_without_delete_raw_leaves_the_stage_copy_alone(
-    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    spy = _abandon_with_spy(signing_key, tmp_path, monkeypatch, None)
-    assert spy.calls == []
-    assert spy.staged_dir.exists()

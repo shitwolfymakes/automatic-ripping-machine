@@ -383,7 +383,12 @@ class _StageRun:
             outcome = exc
         finally:
             await self._stop_publisher(publisher, stop)
-        await self._settle(outcome)
+        try:
+            await self._settle(outcome)
+        except _StageGone:
+            # The row was released or dropped while the copy ran: nothing owns the placed file.
+            await asyncio.to_thread(_remove_staged_files, self.plan.dest)
+            raise
 
     async def _stop_publisher(self, publisher: asyncio.Future[None], stop: asyncio.Event) -> None:
         """Stop the publisher and wait for it, so nothing else writes the row while it is settled."""
