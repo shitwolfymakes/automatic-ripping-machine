@@ -8132,7 +8132,12 @@ export type CancelRipApiIsoRipsDriveIdDeleteData = {
          */
         drive_id: string;
     };
-    query?: never;
+    query?: {
+        /**
+         * Delete Raw
+         */
+        delete_raw?: boolean | null;
+    };
     url: '/api/iso/rips/{drive_id}';
 };
 
