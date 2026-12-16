@@ -164,6 +164,17 @@ def test_patch_empty_clears_secret(signing_key, value):
     assert _stored_key(db, "tmdb") is None
 
 
+def test_patch_hidden_preserves_the_stored_makemkv_key(signing_key):
+    db = FakeSession()
+    _seed(db, makemkv_key="M-real")
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as c:
+        r = c.patch("/api/config", json={"makemkv_key": HIDDEN_SECRET}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["makemkv_key"] == HIDDEN_SECRET
+    assert db.rows["config"][0].makemkv_key == "M-real"  # preserved, NOT "<hidden>"
+
+
 # --- timed review gate: un-pause resets held discs' countdown -----------------
 
 
