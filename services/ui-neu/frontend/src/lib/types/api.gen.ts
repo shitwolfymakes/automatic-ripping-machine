@@ -6748,7 +6748,7 @@ export type TheDiscDbSettings = {
     /**
      * TheDiscDB disc map
      *
-     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely.
      */
     enabled: boolean;
     /**
@@ -6770,7 +6770,7 @@ export type TheDiscDbSettingsUpdate = {
     /**
      * TheDiscDB disc map
      *
-     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below.
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely.
      */
     enabled?: boolean;
     /**

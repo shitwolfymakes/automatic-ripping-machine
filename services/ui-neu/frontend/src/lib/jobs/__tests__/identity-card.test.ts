@@ -84,9 +84,10 @@ const MOVIES = [
 	{ rank: 2, label: 'OMDb' }
 ];
 const TV = [
-	{ rank: 1, label: 'TMDb' },
-	{ rank: 2, label: 'TVmaze' },
-	{ rank: 3, label: 'TVDB' }
+	{ rank: 1, label: 'TheDiscDB' },
+	{ rank: 2, label: 'TMDb' },
+	{ rank: 3, label: 'TVmaze' },
+	{ rank: 4, label: 'TVDB' }
 ];
 const TRUSTED = 'Applies confident matches';
 
@@ -127,6 +128,19 @@ describe('previewRows states', () => {
 		expect(disc('bluray', { 'provider_settings.thediscdb.enabled': false })).toBe(
 			'Disc title metadata and volume label'
 		);
+	});
+
+	it('TheDiscDB leaves the TV shows ranking when its disc database is off, the others keep their order', () => {
+		const tv = (over: Record<string, unknown>) => previewRows('bluray', v(over), IDENTITY_METAS)[2].sources;
+		expect(tv({ 'provider_settings.thediscdb.enabled': false })).toEqual([
+			{ rank: 1, label: 'TMDb' },
+			{ rank: 2, label: 'TVmaze' },
+			{ rank: 3, label: 'TVDB' }
+		]);
+		expect(tv({ episode_sources: ['tmdb', 'thediscdb'] })).toEqual([
+			{ rank: 1, label: 'TMDb' },
+			{ rank: 2, label: 'TheDiscDB' }
+		]);
 	});
 
 	it('an ignored hint drops out of the Disc sentence', () => {

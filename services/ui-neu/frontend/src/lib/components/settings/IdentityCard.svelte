@@ -105,6 +105,7 @@
 						/>
 						{#if list.key === 'episode_sources'}
 							{@const tolerance = meta('episode_match_tolerance_seconds')}
+							<p class="field-help">{field.help}</p>
 							{#if tolerance}
 								<ConfigSchemaField
 									field={{ ...tolerance, label: 'Episode match tolerance (seconds)' }}

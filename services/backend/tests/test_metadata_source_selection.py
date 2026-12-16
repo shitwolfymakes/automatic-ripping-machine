@@ -157,6 +157,7 @@ def test_online_source_ids_reads_the_movie_and_music_lists():
     assert online_source_ids(_cfg(music_sources=[]), "music") == ()
     assert online_source_ids(_cfg(episode_sources=["tvmaze", "tmdb"]), "tv") == ("tvmaze", "tmdb")
     assert online_source_ids(_cfg(episode_sources=[]), "tv") == ()
+    assert online_source_ids(_cfg(episode_sources=["thediscdb", "tvdb"]), "tv") == ("tvdb",)
     assert online_source_ids(None, "tv") == ("tmdb", "tvmaze", "tvdb")
 
 

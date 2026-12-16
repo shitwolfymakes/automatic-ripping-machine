@@ -266,10 +266,10 @@ def _job_page(web: _Web, cfg: Config | None = None) -> tuple[TestClient, dict[st
 
 def test_a_fresh_install_ranks_the_provider_in_its_lists(web: _Web) -> None:
     """A config that never saved its provider lists ranks every registered provider, the new one included, in
-    registration order; a saved list stays as saved."""
+    registration order after the disc map's provider; a saved list stays as saved."""
     from arm_backend.identify.settings import episode_sources_setting, search_provider_setting
 
-    assert episode_sources_setting(Config(id=1)) == ("tmdb", "tvmaze", "tvdb", FAKE)
+    assert episode_sources_setting(Config(id=1)) == ("thediscdb", "tmdb", "tvmaze", "tvdb", FAKE)
     assert search_provider_setting(Config(id=1), "tv") == "tmdb"
     assert FAKE not in episode_sources_setting(Config(id=1, episode_sources=["tvmaze"]))
 
