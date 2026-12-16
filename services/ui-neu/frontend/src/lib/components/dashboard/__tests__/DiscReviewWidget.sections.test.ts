@@ -460,6 +460,8 @@ describe('DiscReviewWidget sections', () => {
 				renderCard();
 				await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
 				expect(screen.getByText(`Cancel this job? ${note}`)).toBeInTheDocument();
+				await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
+				expect(abandonJob).toHaveBeenLastCalledWith(expect.any(String), removeRaw);
 			}
 		);
 
@@ -506,6 +508,9 @@ describe('DiscReviewWidget sections', () => {
 			expect(
 				screen.getByText(`Delete this job? Files already in your library are kept. ${note} This cannot be undone.`)
 			).toBeInTheDocument();
+			const buttons = screen.getAllByRole('button', { name: 'Delete' });
+			await fireEvent.click(buttons[buttons.length - 1]);
+			expect(deleteJob).toHaveBeenLastCalledWith(expect.any(String), removeRaw);
 		});
 	});
 

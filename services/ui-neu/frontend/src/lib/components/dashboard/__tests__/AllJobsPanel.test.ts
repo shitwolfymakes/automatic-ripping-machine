@@ -182,7 +182,7 @@ describe('AllJobsPanel', () => {
 		await fireEvent.click(await screen.findByText('Delete selected'));
 		await confirmDelete();
 		await waitFor(() => expect(screen.getByText('Deleted 1 job(s)')).toBeInTheDocument());
-		expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['job_2'] });
+		expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['job_2'] }, null);
 		expect(list.selected.size).toBe(0);
 		expect(fetchJobsPage).toHaveBeenCalledTimes(1);
 		expect(document.querySelector('.dashboard-jobs-feedback')).toHaveAttribute('data-tone', 'success');
@@ -227,6 +227,16 @@ describe('AllJobsPanel', () => {
 		).toBeInTheDocument();
 	});
 
+	it.each([true, false])('sends the raw-files choice the confirmation named (%s)', async (removeRaw) => {
+		setRemoveRawOnDelete(removeRaw);
+		const { list, bulkDeleteJobs } = await renderLoaded();
+		bulkDeleteJobs.mockResolvedValue({ deleted_ids: ['job_2'], skipped_non_terminal: [] });
+		list.selected.add('job_2');
+		await fireEvent.click(await screen.findByText('Delete selected'));
+		await confirmDelete();
+		expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['job_2'] }, removeRaw);
+	});
+
 	it('does nothing when the confirmation is cancelled', async () => {
 		const { list, bulkDeleteJobs } = await renderLoaded();
 		list.selected.add('job_2');
@@ -244,7 +254,7 @@ describe('AllJobsPanel', () => {
 		await fireEvent.click(screen.getByText(/Actions/));
 		await fireEvent.click(await screen.findByText('Delete All Failed'));
 		await confirmDelete();
-		await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ status: 'failed' }));
+		await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ status: 'failed' }, null));
 		await waitFor(() => expect(screen.getByText('Deleted 1, skipped 1 in-flight job(s)')).toBeInTheDocument());
 		expect(document.querySelector('.dashboard-jobs-feedback')).toHaveAttribute('data-tone', 'error');
 	});

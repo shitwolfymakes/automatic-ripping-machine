@@ -425,7 +425,7 @@ describe('Dashboard sections', () => {
 
 			await fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
-			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('rev'));
+			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('rev', null));
 			await waitFor(() => expect(screen.queryByText(/WAITING FOR REVIEW/)).toBeNull());
 
 			const afterDismiss = vi.mocked(fetchDashboardSnapshot).mock.calls.length;
@@ -439,7 +439,7 @@ describe('Dashboard sections', () => {
 			setDashboard(dash({ active_jobs: [job('done', 'ripped')] }));
 			await renderPage();
 			await deleteFirstReviewCard();
-			await waitFor(() => expect(deleteJob).toHaveBeenCalledWith('done'));
+			await waitFor(() => expect(deleteJob).toHaveBeenCalledWith('done', null));
 			await waitFor(() => expect(screen.queryByText(/WAITING FOR REVIEW/)).toBeNull());
 		});
 
@@ -887,7 +887,7 @@ describe('Dashboard All Jobs list', () => {
 			const before = vi.mocked(fetchJobsPage).mock.calls.length;
 			await fireEvent.click(screen.getByText('Delete selected'));
 			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['l1', 'l2'] }));
+			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ job_ids: ['l1', 'l2'] }, null));
 			const feedback = await screen.findByText('Deleted 2 job(s)');
 			expect(feedback.closest('[data-tone]')).toHaveAttribute('data-tone', 'success');
 			await waitFor(() => expect(screen.queryByTestId('jobs-selection-bar')).toBeNull());
@@ -949,7 +949,7 @@ describe('Dashboard All Jobs list', () => {
 			await fireEvent.click(await screen.findByText('Delete All Failed'));
 			expect(screen.getByRole('dialog')).toHaveTextContent('Are you sure you want to delete all failed jobs?');
 			await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
-			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ status: 'failed' }));
+			await waitFor(() => expect(bulkDeleteJobs).toHaveBeenCalledWith({ status: 'failed' }, null));
 			expect(await screen.findByText('Deleted 0 job(s)')).toBeInTheDocument();
 		});
 	});

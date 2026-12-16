@@ -54,7 +54,7 @@
 
 	async function abandon() {
 		await runAction('abandon', 'Failed to abandon', async () => {
-			await abandonJob(job.id);
+			await abandonJob(job.id, $removeRawOnAbandon);
 			return 'Job abandoned';
 		});
 	}
@@ -70,7 +70,7 @@
 
 	async function remove() {
 		await runAction('delete', 'Failed to delete', async () => {
-			await deleteJob(job.id);
+			await deleteJob(job.id, $removeRawOnDelete);
 			if (ondelete) {
 				ondelete();
 				return null;

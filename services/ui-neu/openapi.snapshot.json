@@ -2846,6 +2846,7 @@
           "iso"
         ],
         "summary": "Cancel Rip",
+        "description": "Cancel an ISO rip and remove its virtual drive. `delete_raw` decides whether the partial rip in /raw is\nremoved; left out, the `remove_raw_on_abandon` setting does.",
         "operationId": "cancel_rip_api_iso_rips__drive_id__delete",
         "security": [
           {
@@ -2860,6 +2861,22 @@
             "schema": {
               "type": "string",
               "title": "Drive Id"
+            }
+          },
+          {
+            "name": "delete_raw",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Delete Raw"
             }
           }
         ],
