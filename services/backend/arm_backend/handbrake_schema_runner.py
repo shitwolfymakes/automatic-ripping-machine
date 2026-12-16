@@ -145,7 +145,7 @@ class HandbrakeSchemaRunner:
         self._store.replace(schema)
         # Applications parked waiting for a schema can go ahead now.
         async with self._db_factory() as db:
-            await redrain_parked_applications(db, self._hub)
+            await redrain_parked_applications(db, self._hub, trigger="handbrake schema")
         return None
 
     async def _pick_image(self) -> str:

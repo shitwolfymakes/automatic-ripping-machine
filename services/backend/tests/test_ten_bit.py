@@ -9,14 +9,17 @@ import pytest
 
 from arm_backend.ten_bit import (
     SCHEMA_WAIT_DETAIL,
+    claimed_device_lacks_ten_bit,
     preset_needs_ten_bit,
     requires_ten_bit_on,
     schema_wait_refusal,
+    ten_bit_refusal,
 )
 from arm_common import Gpu, GpuStatus, GpuVendor, TranscodePreset
 from arm_common.enums import ContainerFormat, MediaType, TenBitBehaviour, TranscodeTool
 from arm_common.handbrake_schema.family_bases import STOCK_GPU_BASES
 from arm_common.transcode_behaviours import GlobalBehaviours
+from tests._fakes import FakeSession
 from tests._hb_schema import fixture_schema
 
 BASE = "H.265 MKV 1080p30"
@@ -109,3 +112,10 @@ def test_the_profile_override_decides_the_rule() -> None:
 
 def test_no_schema_means_no_ten_bit_rule() -> None:
     assert requires_ten_bit_on(None, _preset(None), REQUIRE, "h265", _nvenc("h265")) is False
+
+
+async def test_an_unknown_encoder_is_left_to_the_claim() -> None:
+    preset = _preset(_ten_bit_block())
+    preset.encoder = "vce_h265"
+    assert await ten_bit_refusal(FakeSession(), preset, fixture_schema(), lambda _gpu: False) is None
+    assert claimed_device_lacks_ten_bit(preset, [_nvenc("h265")], "tsk_1") is False

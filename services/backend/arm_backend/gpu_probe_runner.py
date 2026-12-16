@@ -50,6 +50,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.exc import StaleDataError
 from sqlmodel import col, select
 
+from arm_backend.config_effects import redrain_parked_applications
 from arm_backend.config import Settings, effective_transcode_capable
 from arm_backend.transcode_access_message import ACCESS_ERROR_PREFIX, access_failure_message, parse_access_failure
 from arm_backend.transcode_container_spec import container_identity_env, gpu_run_kwargs, task_volumes
@@ -189,6 +190,12 @@ def _device_refused(exc: Exception, gpu: Gpu) -> bool:
     return gpu.device_path.startswith("/dev/") and gpu.device_path in message
 
 
+def _reported_errors(payload: dict[str, Any]) -> dict[str, str]:
+    """The probe's per-encoder errors; none when the result carries no map of them."""
+    errors = payload.get("errors")
+    return {enc: str(msg) for enc, msg in errors.items()} if isinstance(errors, dict) else {}
+
+
 def probe_outcome(payload: dict[str, Any]) -> ProbeOutcome:
     """`(verified codecs, probe_error, per-encoder errors)` from a successful
     probe's result. Codecs outside the catalog vocabulary are dropped and
@@ -201,16 +208,12 @@ def probe_outcome(payload: dict[str, Any]) -> ProbeOutcome:
                 verified.append(codec)
         elif str(codec) not in unknown:
             unknown.append(str(codec))
-    errors = payload.get("errors")
-    encoder_errors = (
-        {enc: _truncate(str(msg)) for enc, msg in errors.items() if enc in KNOWN_PROBE_ENCODER_IDS}
-        if isinstance(errors, dict)
-        else {}
-    )
+    errors = _reported_errors(payload)
+    encoder_errors = {enc: _truncate(msg) for enc, msg in errors.items() if enc in KNOWN_PROBE_ENCODER_IDS}
     notes: list[str] = []
     if not verified:
-        details = [f"{enc}: {msg}" for enc, msg in errors.items()] if isinstance(errors, dict) else []
-        notes.append("no encoder verified" + (": " + "; ".join(details) if details else ""))
+        details = "; ".join(f"{enc}: {msg}" for enc, msg in errors.items())
+        notes.append("no encoder verified" + (f": {details}" if details else ""))
     if unknown:
         notes.append("ignored unknown codec(s) from the probe: " + ", ".join(unknown))
     return verified, _truncate("; ".join(notes)) if notes else None, encoder_errors
@@ -536,6 +539,10 @@ class GpuProbeRunner:
                 topic="transcode.events", event_type="gpu.probed", payload={"gpu_id": gpu_id}, session=db
             )
             await db.commit()
+            if verified:
+                # A verified codec may be what a parked rip was waiting for;
+                # the drain re-checks the gate per job.
+                await redrain_parked_applications(db, self._hub, trigger="gpu probe")
         if verified is None:
             logger.warning("gpu probe: %s did not run (%s); kept its previous encoders", gpu_id, error)
         else:

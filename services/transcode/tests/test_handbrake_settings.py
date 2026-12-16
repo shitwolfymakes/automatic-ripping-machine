@@ -545,3 +545,14 @@ async def test_settings_run_that_fills_logs_languages_preferences(monkeypatch, t
     caplog.set_level(logging.INFO)
     await _run(tmp_path, _preset(**BUILTIN_TV_PLEX), _behaviours(audio_languages=["eng"]))
     assert "languages=preferences" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_plain_run_on_an_eight_bit_base_logs_no_ten_bit_fallback(
+    monkeypatch, tmp_path, spawns, baked, caplog
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    caplog.set_level(logging.INFO)
+    preset = _preset(preset_ref="H.265 NVENC 1080p", encoder="nvenc_h265")
+    await _run(tmp_path, preset, _behaviours(eight_bit_only=True))
+    assert "encoding at 8-bit" not in caplog.text

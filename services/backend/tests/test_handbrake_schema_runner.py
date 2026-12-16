@@ -136,7 +136,7 @@ async def test_storing_a_schema_redrains_parked_applications(monkeypatch: Any) -
     monkeypatch.setattr(runner_mod, "redrain_parked_applications", redrain)
     runner, db, _docker, store, _c = _build()
     assert await runner.refresh() is None
-    redrain.assert_awaited_once_with(db, runner._hub)
+    redrain.assert_awaited_once_with(db, runner._hub, trigger="handbrake schema")
     assert redrain.await_args is not None and redrain.await_args.args[1] is not None
 
 

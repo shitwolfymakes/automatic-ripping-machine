@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
+from arm_backend.config_effects import redrain_parked_applications
 from arm_backend.db import get_session
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import normalise_settings, preset_view
@@ -41,6 +42,8 @@ _NO_SCHEMA = "No HandBrake schema loaded yet"
 _MAX_IMPORT_BYTES = 1_048_576
 # A patch touching one of these can change what the settings mean, so it re-validates them.
 _SETTINGS_INPUTS = frozenset({"handbrake_settings", "tool", "encoder", "preset_ref", "family_bases"})
+# A patch touching one of these can let an application held by the encode gate go ahead.
+_GATE_INPUTS = _SETTINGS_INPUTS | {"behaviours"}
 # Fields whose post-patch combination `_validate_encoder` checks.
 _ENCODER_INPUTS = frozenset({"encoder", "tool", "container"})
 
@@ -316,6 +319,7 @@ def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePr
 async def update_transcode_preset(
     preset_id: str,
     req: TranscodePresetUpdateRequest,
+    request: Request,
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     store: SchemaStore = Depends(get_schema_store),
@@ -337,7 +341,10 @@ async def update_transcode_preset(
         setattr(row, key, value)
     await db.commit()
     await db.refresh(row)
-    return preset_view(row, store.current(), await _load_gpus(db))
+    view = preset_view(row, store.current(), await _load_gpus(db))
+    if fields.keys() & _GATE_INPUTS:
+        await redrain_parked_applications(db, getattr(request.app.state, "ws_hub", None), trigger="preset edited")
+    return view
 
 
 @router.delete("/{preset_id}", status_code=status.HTTP_204_NO_CONTENT)

@@ -284,14 +284,23 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
     return None
 
 
-def _park_until_transcoding_resumes(source: ApplySource, skipped_reason: SkippedReason) -> bool:
-    """Should a refused apply park until transcoding is switched back on?
+_PARK_UNTIL_ENCODABLE_REASONS: frozenset[SkippedReason] = frozenset(
+    {"transcode_disabled", "schema_pending", "ten_bit_unavailable"}
+)
 
-    Only the unattended apply, and only when the switch is off on a
-    deployment that can transcode: a ripper-only one never will, and a job
-    parked there would read as waiting forever.
+
+def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
+    """Should a refused apply park until it can encode?
+
+    Only the unattended apply, only when what refused it can change
+    (transcoding switched on, the HandBrake schema loaded, a 10-bit device or
+    8-bit allowed), and only on a deployment that can transcode: a
+    ripper-only one never will, and a job parked there would read as waiting
+    forever.
     """
-    return source == "auto" and skipped_reason == "transcode_disabled" and effective_transcode_capable(settings)
+    return (
+        source == "auto" and skipped_reason in _PARK_UNTIL_ENCODABLE_REASONS and effective_transcode_capable(settings)
+    )
 
 
 async def _park_waiting_identify(
@@ -405,9 +414,9 @@ async def _apply_session_internal(
     # the auto idempotency block on purpose: a repeat auto apply of an
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
-    if refusal is not None and _park_until_transcoding_resumes(source, refusal[0]):
-        # The unattended apply parks instead, so switching transcoding back
-        # on promotes it (`redrain_parked_applications`); a skip left the
+    if refusal is not None and _park_until_encodable(source, refusal[0]):
+        # The unattended apply parks instead, so the change that lets it
+        # encode promotes it (`redrain_parked_applications`); a skip left the
         # rip in /raw with nothing to pick it up.
         return await _park_waiting_identify(db, session_id, job, created_by_user_id)
     if refusal is not None:

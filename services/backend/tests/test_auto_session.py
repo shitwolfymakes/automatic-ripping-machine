@@ -11,6 +11,7 @@ import pytest
 from sqlalchemy import Select
 
 from arm_backend.auto_session import (
+    ApplySessionOutcome,
     SessionNotFoundError,
     apply_session_internal,
     encode_gate_refusal,
@@ -1209,14 +1210,19 @@ async def test_draining_survives_a_failing_session_applied_log(
 # --- encode gate: HandBrake schema wait ----------------------------------------------
 
 
-def _gate_preset(encoder: str = "any_h265", settings: dict[str, Any] | None = None) -> TranscodePreset:
+def _gate_preset(
+    encoder: str = "any_h265",
+    settings: dict[str, Any] | None = None,
+    *,
+    preset_ref: str | None = "H.265 MKV 1080p30",
+) -> TranscodePreset:
     return TranscodePreset(
         id="tpr_gate",
         name="Gate",
         media_type=MediaType.MOVIE,
         is_builtin=False,
         tool=TranscodeTool.HANDBRAKE,
-        preset_ref="H.265 MKV 1080p30",
+        preset_ref=preset_ref,
         container=ContainerFormat.MKV,
         encoder=encoder,
         handbrake_settings=settings,
@@ -1267,7 +1273,7 @@ def _nvenc(*kinds: str, **kw: object) -> Gpu:
 @pytest.mark.asyncio
 async def test_gate_parks_pinned_require_without_ten_bit() -> None:
     db = _require_db(_nvenc("h265"))
-    refusal = await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS))
+    refusal = await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS, preset_ref=None))
 
     assert refusal == (
         "ten_bit_unavailable",
@@ -1279,7 +1285,7 @@ async def test_gate_parks_pinned_require_without_ten_bit() -> None:
 @pytest.mark.asyncio
 async def test_gate_parks_any_on_eight_bit_only_gpus_under_require() -> None:
     db = _require_db(_nvenc("h265"))
-    refusal = await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS))
+    refusal = await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref=None))
 
     assert refusal is not None
     assert refusal[0] == "ten_bit_unavailable"
@@ -1290,21 +1296,21 @@ async def test_gate_parks_any_on_eight_bit_only_gpus_under_require() -> None:
 async def test_gate_lets_any_through_with_no_gpu_for_the_codec() -> None:
     db = _require_db(_nvenc("h264"))
 
-    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref=None)) is None
 
 
 @pytest.mark.asyncio
 async def test_gate_lets_require_through_with_a_ten_bit_device() -> None:
     db = _require_db(_nvenc("h265"), _gpu("gpu_qsv", GpuVendor.QSV, encoder_kinds=["h265", "h265_10"]))
 
-    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref=None)) is None
 
 
 @pytest.mark.asyncio
 async def test_gate_lets_allow_through_on_eight_bit_only_gpus() -> None:
     db = _require_db(_nvenc("h265"), ten_bit=TenBitBehaviour.ALLOW_8BIT)
 
-    assert await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS)) is None
+    assert await encode_gate_refusal(db, _gate_preset("nvenc_h265", _TEN_BIT_SETTINGS, preset_ref=None)) is None
 
 
 @pytest.mark.asyncio
@@ -1315,7 +1321,7 @@ async def test_gate_lets_require_through_while_a_device_awaits_its_probe(monkeyp
     db = _require_db(_nvenc("h265"), unprobed)
     monkeypatch.setattr(transcode_dispatcher, "gpu_awaiting_probe", lambda gpu: gpu is unprobed)
 
-    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref=None)) is None
 
 
 @pytest.mark.asyncio
@@ -1326,3 +1332,69 @@ async def test_gate_without_a_schema_skips_the_rule_for_a_plain_profile() -> Non
     preset.preset_ref = "AV1 QSV 2160p 4K"
 
     assert await encode_gate_refusal(db, preset) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_and_claim_rule_out_the_same_devices_under_require() -> None:
+    """An AMD device cannot apply the profile's settings, so it does not count as a way past Require 10-bit."""
+    db = _require_db(_nvenc("h265"), _gpu("gpu_amd", GpuVendor.VAAPI, encoder_kinds=["h265"]))
+
+    refusal = await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref=None))
+
+    assert refusal is not None
+    assert refusal[0] == "ten_bit_unavailable"
+
+
+@pytest.mark.asyncio
+async def test_gate_does_not_wait_for_a_family_the_profile_has_no_base_for() -> None:
+    """The base encodes on the CPU only, so the claim never uses the NVENC device and 10-bit on it is moot."""
+    db = _require_db(_nvenc("h265"))
+
+    assert await encode_gate_refusal(db, _gate_preset("any_h265", _TEN_BIT_SETTINGS)) is None
+
+
+@pytest.mark.asyncio
+async def test_gate_leaves_an_unknown_base_preset_to_the_claim() -> None:
+    db = _require_db(_nvenc("h265"))
+    preset = _gate_preset("any_h265", _TEN_BIT_SETTINGS, preset_ref="No Such Preset")
+
+    assert await encode_gate_refusal(db, preset) is None
+
+
+async def _auto_apply(db: FakeSession, job: Job) -> ApplySessionOutcome:
+    return await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_x",
+        overwrite=False,
+        created_by_user_id=None,
+        source="auto",
+        hub=CapturingHub(),  # type: ignore[arg-type]
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.usefixtures("no_hb_schema")
+async def test_auto_apply_parks_while_the_schema_is_pending() -> None:
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["transcode_presets"][0].handbrake_settings = _TEN_BIT_SETTINGS
+
+    outcome = await _auto_apply(db, job)
+
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert db.rows["session_applications"] == [outcome.application]
+
+
+@pytest.mark.asyncio
+async def test_auto_apply_parks_under_require_without_a_ten_bit_gpu() -> None:
+    db = _require_db(_nvenc("h265"))
+    job = _seed(db)
+    preset = db.rows["transcode_presets"][0]
+    preset.encoder, preset.preset_ref, preset.handbrake_settings = "nvenc_h265", None, _TEN_BIT_SETTINGS
+
+    outcome = await _auto_apply(db, job)
+
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY

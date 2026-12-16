@@ -1033,3 +1033,18 @@ async def test_a_refused_device_clears_the_map() -> None:
 def test_ten_bit_only_kinds_need_a_boot_probe():
     assert runner_mod._needs_boot_probe(_gpu(probed_at=datetime.now(UTC), encoder_kinds=["h265_10"]))
     assert not runner_mod._needs_boot_probe(_gpu(probed_at=datetime.now(UTC), encoder_kinds=["h265", "h265_10"]))
+
+
+@pytest.mark.parametrize(("verified", "redrains"), [(["h265", "h265_10"], 1), ([], 0)])
+async def test_a_probe_that_verifies_a_codec_redrains_parked_applications(
+    monkeypatch: pytest.MonkeyPatch, verified: list[str], redrains: int
+) -> None:
+    calls: list[str] = []
+
+    async def _redrain(_db: object, _hub: object, *, trigger: str) -> None:
+        calls.append(trigger)
+
+    monkeypatch.setattr(runner_mod, "redrain_parked_applications", _redrain)
+    runner, *_ = _build([_gpu()], _Container(stdout=_payload(verified)))
+    await runner.probe_gpu("gpu_1")
+    assert calls == ["gpu probe"] * redrains
