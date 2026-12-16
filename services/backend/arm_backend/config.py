@@ -307,7 +307,7 @@ def staging_root(s: Settings) -> Path:
     """Where the backend reaches the staging area.
 
     Inside raw (`<raw>/.staging`, or the configured subpath of raw) while staging shares raw's
-    mount, so a stage can be a hard link (D26); `STAGING_ROOT` otherwise."""
+    mount, so a stage can be a hard link; `STAGING_ROOT` otherwise."""
     return Path(_staging_location(s, s.RAW_ROOT, s.STAGING_ROOT))
 
 

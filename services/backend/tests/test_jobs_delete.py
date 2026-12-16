@@ -907,7 +907,7 @@ def test_delete_checks_the_tasks_under_their_row_locks(signing_key: bytes, bulk:
     assert "transcode_tasks" in db.locked
 
 
-# ---- staging dir cleanup (#708) ------------------------------------------
+# ---- staging dir cleanup ------------------------------------------
 
 
 _JOB_A = "job_01JZXR7K3M5Q8N4VWA00000002"
