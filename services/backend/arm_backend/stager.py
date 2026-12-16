@@ -47,6 +47,7 @@ from arm_common.fileops import (
     SourceStamp,
     copy_file_resumable,
     inprogress_path,
+    is_link_of,
     is_placed,
     place_by_link,
 )
@@ -205,6 +206,12 @@ def _adopt_placed(source: Path, dest: Path, stamp: SourceStamp) -> PlaceResult:
     return PlaceResult(size=dest.stat().st_size, linked=source.samefile(dest))
 
 
+def _has_partial_copy(plan: _Plan) -> bool:
+    """A checkpointed temp file that holds copied bytes; a link of raw left under the temp name does not."""
+    temp = inprogress_path(plan.dest)
+    return plan.resume_from > 0 and temp.exists() and not is_link_of(temp, plan.source)
+
+
 def place_staged(
     plan: _Plan,
     cancel: CancelFlag,
@@ -218,7 +225,7 @@ def place_staged(
     raw must survive for a re-stage."""
     if plan.resume_from == 0 and is_placed(plan.stamp, plan.dest):
         return _adopt_placed(plan.source, plan.dest, plan.stamp)
-    if plan.resume_from == 0 or not inprogress_path(plan.dest).exists():
+    if not _has_partial_copy(plan):
         linked = _try_link(plan, progress)
         if linked is not None:
             return linked
@@ -1031,6 +1038,13 @@ def _remove_job_dirs(root: Path, job_dirs: list[Path]) -> int:
     return removed
 
 
+def _forget_deleted_copies(stages: Sequence[TrackStage]) -> None:
+    """A FAILED row keeps no checkpoint once its temp file is gone, so a retry starts from nothing."""
+    for stage in stages:
+        if stage.status == StageStatus.FAILED and not inprogress_path(Path(stage.dest_path)).exists():
+            stage.bytes_durable = 0
+
+
 async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     """Reconcile stage rows with the disk after a restart; returns how many rows, files and folders it touched.
 
@@ -1043,4 +1057,5 @@ async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
     job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
     orphans = _delete_orphans(_orphan_temp_files(root, job_ids, live))
+    _forget_deleted_copies(stages)
     return changed + orphans + _remove_job_dirs(root, orphan_job_dirs(root, set(job_ids)))
