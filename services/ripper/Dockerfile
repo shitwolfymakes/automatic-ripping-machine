@@ -162,7 +162,8 @@ RUN --mount=type=secret,id=makemkv_mirror_password \
         fi; \
         curl -fsSL --connect-timeout 15 --max-time 120 "$@" \
             -o /home/arm/.MakeMKV/sdf.bin "$url" && break; \
-    done || true; \
+        rm -f /home/arm/.MakeMKV/sdf.bin; \
+    done; \
     if [ "$(stat -c %s /home/arm/.MakeMKV/sdf.bin 2>/dev/null || echo 0)" -lt 262144 ] \
         && [ -s /makemkv-local/sdf.bin ]; then \
         echo "every remote sdf.bin source failed; using /makemkv-local/sdf.bin"; \
