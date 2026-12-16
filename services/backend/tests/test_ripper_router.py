@@ -4324,6 +4324,23 @@ def test_rip_start_existing_tracks_mkv_all_keeps_the_unticked_titles_queued() ->
     assert unticked.status == TrackStatus.QUEUED
 
 
+def test_rip_start_records_the_minimum_title_length_once() -> None:
+    """The countdown's auto-start records the minimum the rip uses; a repeat call keeps the first."""
+    db = FakeSession()
+    _start_held_with_an_unticked_title(db, RipMethod.AUTO)
+    job = db.rows["jobs"][0]
+    job.metadata_json["scan_result"]["min_title_length_seconds"] = 120
+    with TestClient(_make_app(db)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert job.metadata_json["rip_min_length_seconds"] == 120
+    job.metadata_json["scan_result"]["min_title_length_seconds"] = 300
+    with TestClient(_make_app(db)) as client:
+        r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA00000001/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200
+    assert job.metadata_json["rip_min_length_seconds"] == 120
+
+
 def test_rip_start_keeps_the_invocation_an_earlier_start_chose_whatever_the_settings_say() -> None:
     db = FakeSession()
     unticked = _start_held_with_an_unticked_title(db, RipMethod.PER_TITLE)

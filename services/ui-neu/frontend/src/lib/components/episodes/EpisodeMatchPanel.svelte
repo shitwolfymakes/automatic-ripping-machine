@@ -45,6 +45,9 @@
 		type SeasonCandidate
 	} from '$lib/episodes/hold';
 	import { fillRestForm, fixMatchForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
+	import { shownPct } from '$lib/jobs/high-water';
+	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
+	import { jobLive } from '$lib/stores/job-live.svelte';
 	import Glyph from '../shared/Glyph.svelte';
 	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
 	import EpisodeRows from './EpisodeRows.svelte';
@@ -62,6 +65,16 @@
 	}
 	let { job, tracks, matching = false, onsearchseries, onchanged }: Props = $props();
 	const STATUS_WORD: Record<string, string> = { ok: 'matched', miss: 'no match', skipped: 'skipped', error: 'failed' };
+
+	// Follow the rip feed while the job rips, so a row being ripped shows its percent.
+	$effect(() => jobLive.watch({ id: job.id, status: job.status }));
+	const ripAttempts = $derived(new Map(tracks.map((t) => [t.id, t.attempts])));
+	// The percent the job page's rip bar draws for the track: its own sample, else the job-level one naming it.
+	function ripPct(trackId: string): number | null {
+		const current = currentRipSample(jobLive.ripTrack(trackId), ripAttempts.get(trackId) ?? 0);
+		if (current) return shownPct(jobLive.ripHighWater(trackId), current.attempts, current.live.pct).pct;
+		return jobRipFallback(jobLive.get(job.id).rip, jobLive.ripSendsTrackFigures(job.id), trackId)?.pct ?? null;
+	}
 
 	const episodeIdentity = new EpisodeIdentity(() => job.id);
 	const identity = $derived(episodeIdentity.identity);
@@ -473,6 +486,7 @@
 				onrename={rename}
 				onrevert={revert}
 				onexclude={canAct ? setExcluded : undefined}
+				{ripPct}
 			/>
 		{/if}
 	{/if}

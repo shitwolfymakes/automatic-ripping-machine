@@ -226,3 +226,13 @@ def test_jobview_episodes_unsure_reads_the_claims_flag_for_tv_only() -> None:
     sure_tv.media_type = "tv"
     assert JobView.model_validate(sure_tv).episodes_unsure is False
     assert JobView.model_validate(make_job(metadata_json={})).episodes_unsure is False
+
+
+def test_jobview_carries_the_shortest_title_the_rip_writes() -> None:
+    assert (
+        JobView.model_validate(
+            make_job(metadata_json={"rip_min_length_seconds": 300})
+        ).metadata_json.rip_min_length_seconds
+        == 300
+    )
+    assert JobView.model_validate(make_job(metadata_json={})).metadata_json.rip_min_length_seconds is None

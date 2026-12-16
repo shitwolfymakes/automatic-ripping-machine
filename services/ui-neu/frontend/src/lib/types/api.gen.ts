@@ -3278,6 +3278,10 @@ export type JobMetadata = {
      */
     identify_source_name?: string | null;
     /**
+     * Rip Min Length Seconds
+     */
+    rip_min_length_seconds?: number | null;
+    /**
      * Provider Raw
      */
     provider_raw?: {

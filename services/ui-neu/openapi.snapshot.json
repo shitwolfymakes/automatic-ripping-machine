@@ -14869,6 +14869,17 @@
             ],
             "title": "Identify Source Name"
           },
+          "rip_min_length_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip Min Length Seconds"
+          },
           "provider_raw": {
             "additionalProperties": {
               "additionalProperties": true,
