@@ -6,8 +6,6 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Any
 
-from pydantic import BaseModel
-
 from arm_common import Job
 
 # claim field -> Job target. A bare name is a Job column; a dotted path starts at a Job attribute and walks into
@@ -44,18 +42,16 @@ def current_value(job: Job, field: str) -> Any:
 
 
 def comparable(value: Any) -> Any:
-    """`value` in a form that compares equal whether it is a model, a stored dict or a scalar; blank entries of
-    an id set do not count."""
-    if isinstance(value, BaseModel):
-        value = value.model_dump(mode="json", exclude_none=True)
+    """`value` in a form that compares equal whether it is a stored dict or a scalar; blank entries of an id set
+    do not count."""
     if isinstance(value, dict):
         return {k: v for k, v in value.items() if v is not None}
     return value
 
 
 def set_value(job: Job, field: str, value: Any) -> None:
-    """Write `value` to the target of the claim field `field`. Inside `metadata_json` a model is stored as its
-    JSON dict, None removes the key, and the dicts along the path are copied (never mutated in place)."""
+    """Write `value` to the target of the claim field `field`. Inside `metadata_json` None removes the
+    key, and the dicts along the path are copied (never mutated in place)."""
     head, *path = IDENTITY_JOB_FIELDS[field].split(".")
     if not path:
         setattr(job, head, value)
