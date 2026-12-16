@@ -20,9 +20,7 @@
 	import IdentifyDialog from '$lib/components/jobs/IdentifyDialog.svelte';
 	import ApplySessionDialog from '$lib/components/jobs/ApplySessionDialog.svelte';
 	import StageRail from '$lib/components/jobs/StageRail.svelte';
-	import LiveProgressLine from '$lib/components/jobs/LiveProgressLine.svelte';
 	import { railRipProgress } from '$lib/jobs/rip-progress';
-	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { wsClient } from '$lib/api/ws';
 	import { identitySuggestionOf } from '$lib/jobs/review';
 	import IdentitySuggestionBanner from '$lib/components/jobs/IdentitySuggestionBanner.svelte';
@@ -258,17 +256,6 @@
 				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" />
 			</div>
 
-			{#if job.status === 'ripping'}
-				{@const sample = jobLive.get(job.id).rip}
-				<!-- StageRail above holds the watch on this job, so the card only reads. -->
-				<section class="job-detail-lifecycle-card stack" data-testid="job-rip-progress">
-					<h2 class="job-detail-section-title">
-						{sample?.phase === 'verifying' ? 'Verifying ripped files' : 'Ripping'}
-					</h2>
-					<LiveProgressLine {sample} />
-				</section>
-			{/if}
-
 			<!-- Tracks -->
 			{#if tracks.length > 0}
 				<JobTracksTable
@@ -382,12 +369,6 @@
 	.job-detail-panel-content {
 		border-top: 1px solid var(--color-border);
 		padding: 1.25rem;
-	}
-	.job-detail-section-title {
-		font-size: 1.125rem;
-		line-height: 1.75rem;
-		font-weight: 600;
-		color: var(--color-text);
 	}
 	.job-detail-lifecycle-card {
 		border: 1px solid var(--color-border);
