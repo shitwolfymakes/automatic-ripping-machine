@@ -165,6 +165,27 @@ async def test_run_encoder_ffmpeg_vaapi_routes_without_preset_ref(monkeypatch, t
 
 
 @pytest.mark.asyncio
+async def test_run_encoder_ffmpeg_vaapi_gets_the_presets_maximum_size(monkeypatch, tmp_path) -> None:
+    import arm_transcode.main as m
+
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "vaapi_h265")
+    monkeypatch.setenv("ARM_GPU_DEVICE", "/dev/dri/renderD128")
+    called: dict = {}
+
+    async def fake_transcode_ffmpeg_vaapi(**kwargs):
+        called.update(kwargs)
+        kwargs["output_path"].write_bytes(b"z")
+        return 1
+
+    monkeypatch.setattr(m, "transcode_ffmpeg_vaapi", fake_transcode_ffmpeg_vaapi)
+    monkeypatch.setattr(m, "picture_limit", lambda preset: (preset.preset_ref, "limit"))
+    await _call_run_encoder(
+        tmp_path, tool=TranscodeTool.HANDBRAKE, preset=_handbrake_preset(preset_ref="H.265 MKV 1080p30")
+    )
+    assert called["limit"] == ("H.265 MKV 1080p30", "limit")
+
+
+@pytest.mark.asyncio
 async def test_run_encoder_progress_callback_records_frame_rates(monkeypatch, tmp_path) -> None:
     """Every field the engine reports lands on the ProgressState the heartbeat
     pump reads, the frame rates included."""
