@@ -9,6 +9,7 @@ import pytest
 from arm_backend import job_events
 from arm_backend.track_labels import TrackLabel
 from arm_common import DiscType, Job, JobStatus, MediaType, Track, TrackKind, TrackStatus
+from arm_common.schemas.identify import ReportCandidate
 from tests._logs import LineCapture
 
 
@@ -295,3 +296,15 @@ def test_log_session_completed_with_failures_warns(job_log: LineCapture) -> None
     job_events.log_session_completed(_job(), 17, 2, 19, cancelled=0)
     (line,) = job_log.lines(event="session.completed")
     assert line["level"] == "warning" and line["job_id"] == "job_1"
+
+
+@pytest.mark.parametrize(
+    ("year", "closest"),
+    [(1982, "Blade Runner (1982), score 61"), (None, "Blade Runner, score 61")],
+)
+def test_a_searched_miss_names_the_closest_candidate_and_its_provider(year: int | None, closest: str) -> None:
+    top = ReportCandidate(title="Blade Runner", year=year, kind="movie", provider="tmdb", score=61.4)
+
+    cause = job_events.searched_miss_cause("blade runer", top)
+
+    assert cause == ("tmdb", f'no close match for "blade runer"; closest: {closest}')
