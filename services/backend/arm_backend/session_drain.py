@@ -355,8 +355,9 @@ async def redrain_parked_applications(db: AsyncSession, hub: WSHub | None, *, tr
     """Promote encode applications parked because they could not encode.
 
     Callers run it once encoding may have become possible: transcoding
-    switched back on, 8-bit allowed, a GPU enabled or verified by a probe, the
-    HandBrake schema stored, a transcode preset edited, and once at boot.
+    switched back on, 8-bit allowed, a GPU enabled, disabled, deleted or
+    verified by a probe, the HandBrake schema stored, a transcode preset
+    edited, and once at boot.
     Reuses the after-rip drain, which re-checks the encode gate (a job still
     blocked stays parked), commits per job and never raises; a listing
     failure here is logged and swallowed, so the caller's own commit always

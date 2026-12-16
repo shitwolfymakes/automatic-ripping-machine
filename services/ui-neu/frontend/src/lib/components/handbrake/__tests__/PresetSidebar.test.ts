@@ -5,6 +5,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { EncoderAvailabilityView, HandbrakeSchemaSlimView, TranscodePresetView } from '$lib/types/api.gen';
 import plexImport from '$lib/handbrake/__tests__/fixtures/plex-import-response.json';
+import { MISSING_BASE } from '$lib/handbrake/base-match';
 import fixture from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
 import { ApiError } from '$lib/api/client';
 import { fetchBuiltinPreset, fetchHandbrakeSchema, refreshHandbrakeSchema } from '$lib/api/handbrake-schema';
@@ -58,7 +59,7 @@ function preset(over: Partial<TranscodePresetView> = {}): TranscodePresetView {
 		media_type: 'movie',
 		is_builtin: false,
 		tool: 'handbrake',
-		preset_ref: null,
+		preset_ref: 'H.264 MKV 1080p30',
 		handbrake_settings: null,
 		family_bases: null,
 		behaviours: null,
@@ -154,7 +155,7 @@ describe('view mode', () => {
 
 describe('base preset', () => {
 	it('fetches a built-in once per name and shows its values as inherited', async () => {
-		mount({ mode: 'edit', preset: preset() });
+		mount({ mode: 'edit', preset: preset({ preset_ref: null }) });
 		await ready();
 		const base = screen.getByTestId('tp-preset-ref');
 		expect(within(base).getByRole('option', { name: 'None (HandBrake defaults)' })).toBeInTheDocument();
@@ -484,10 +485,20 @@ describe('editing and saving', () => {
 		]);
 	});
 
+	it('asks for a base preset or a setting instead of saving a profile with neither', async () => {
+		mount({ mode: 'edit', preset: preset({ preset_ref: null }) });
+		await ready();
+		expect(screen.queryByText(MISSING_BASE)).toBeNull();
+		await save();
+		expect(await screen.findByText(MISSING_BASE)).toBeInTheDocument();
+		expect(document.activeElement).toBe(screen.getByTestId('tp-preset-ref'));
+		expect(updateTranscodePreset).not.toHaveBeenCalled();
+	});
+
 	it('an encoder change drops blocks the new encoder cannot reach (Review Focus 4)', async () => {
 		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
 		const settings = { common: {}, encoders: { x264: { VideoTune: 'film' }, x265: { VideoTune: 'grain' } } };
-		mount({ mode: 'edit', preset: preset({ handbrake_settings: settings }) });
+		mount({ mode: 'edit', preset: preset({ preset_ref: null, handbrake_settings: settings }) });
 		await ready();
 		const encoder = screen.getByTestId('tp-encoder');
 		await waitFor(() => expect(encoder.querySelector('option[value="any_h265"]')).not.toBeNull());
@@ -910,6 +921,7 @@ describe('automatic changes', () => {
 		mountWithGlobals(null);
 		await ready();
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.264 MKV 1080p30' } });
 		await fireEvent.change(screen.getByLabelText('Deinterlacing'), { target: { value: 'always' } });
 		await save();
 		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
@@ -926,6 +938,7 @@ describe('automatic changes', () => {
 		mountWithGlobals(null);
 		await ready();
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.264 MKV 1080p30' } });
 		expect(within(screen.getByLabelText('Language lists')).getAllByRole('option')[0]).toHaveTextContent(
 			'Inherit (Fill with preferences)'
 		);

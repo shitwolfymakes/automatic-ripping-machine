@@ -584,17 +584,17 @@ def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.
 @pytest.mark.parametrize(
     ("row", "body"),
     [
-        ({"enabled": True}, {"enabled": False}),
         ({"enabled": True}, {"enabled": True}),
+        ({"enabled": False}, {"enabled": False}),
         ({"enabled": True}, {"max_concurrent_tasks": 3}),
         ({"enabled": False}, {"max_concurrent_tasks": 3}),
     ],
 )
-def test_a_patch_that_enables_nothing_does_not_redrain(
+def test_a_patch_that_toggles_nothing_does_not_redrain(
     monkeypatch: pytest.MonkeyPatch, row: dict[str, object], body: dict[str, object]
 ) -> None:
-    """Only enabling a disabled row can make an encoder usable: the task limit
-    is at least 1, so changing it never does."""
+    """Only toggling a row can release a parked rip: the task limit is at least
+    1, so changing it never does."""
     events: list[object] = []
     _record_redrains(monkeypatch, events)
     app, token, _db = _app([_gpu(**row)])

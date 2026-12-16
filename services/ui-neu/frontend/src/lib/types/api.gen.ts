@@ -6353,7 +6353,7 @@ export type SettingIssue = {
     /**
      * Code
      */
-    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family';
+    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family' | 'missing_base';
     /**
      * Message
      */

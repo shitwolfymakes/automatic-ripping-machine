@@ -20867,7 +20867,8 @@
               "not_supported_by_encoder",
               "unknown_base_preset",
               "base_family_mismatch",
-              "no_base_for_family"
+              "no_base_for_family",
+              "missing_base"
             ],
             "title": "Code"
           },
