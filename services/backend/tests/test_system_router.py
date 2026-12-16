@@ -395,11 +395,13 @@ class _StubDispatcher:
         probe=(True, None),
         last_spawn_error: str | None = None,
         backend_url_warning: str | None = None,
+        certs_dir_warning: str | None = None,
     ) -> None:
         self._host_paths = host_paths
         self._probe = probe
         self.last_spawn_error = last_spawn_error
         self.backend_url_warning = backend_url_warning
+        self.certs_dir_warning = certs_dir_warning
 
     def host_paths_set(self) -> bool:
         return self._host_paths
@@ -683,6 +685,20 @@ def test_diagnostics_transcoder_warns_about_a_backend_url_check_set_to_warn(sign
     check = next(ch for ch in r.json()["checks"] if ch["name"] == "transcoder")
     assert check["status"] == "warning"
     assert check["detail"] == "backend URL x unreachable (ARM_TRANSCODE_BACKEND_URL_CHECK=warn: spawning anyway)"
+
+
+def test_diagnostics_transcoder_warns_about_differing_certs_dirs(signing_key: bytes, tmp_path) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp=tmp_path)
+    app.state.transcode_dispatcher = _StubDispatcher(
+        host_paths=True, certs_dir_warning="ARM_RIPPER_CERTS_PATH (/b) differs"
+    )
+    with TestClient(app) as c:
+        r = c.get("/api/system/diagnostics", headers=_auth(token))
+    check = next(ch for ch in r.json()["checks"] if ch["name"] == "transcoder")
+    assert check["status"] == "warning"
+    assert check["detail"] == "ARM_RIPPER_CERTS_PATH (/b) differs"
 
 
 def test_diagnostics_transcoder_ok_when_probe_and_spawns_clean(signing_key: bytes, tmp_path) -> None:
