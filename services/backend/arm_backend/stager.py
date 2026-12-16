@@ -47,6 +47,7 @@ from arm_common.fileops import (
     SourceStamp,
     copy_file_resumable,
     inprogress_path,
+    is_link_of,
     is_placed,
     place_by_link,
 )
@@ -139,9 +140,11 @@ def stage_claim_order() -> list[ColumnElement[Any]]:
     ]
 
 
-async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = ()) -> str | None:
+async def claim_next_stage(
+    db: AsyncSession, hub: WSHub, *, exclude: Collection[str] = (), exclude_tracks: Collection[str] = ()
+) -> str | None:
     """Claim the next PENDING stage (see `stage_claim_order`) whose track finished ripping and is not disabled,
-    and whose id is not in `exclude`; commits. Returns its id, or None."""
+    and which neither `exclude` (stage ids) nor `exclude_tracks` names; commits. Returns its id, or None."""
     stage = (
         await db.execute(
             select(TrackStage)
@@ -151,6 +154,7 @@ async def claim_next_stage(db: AsyncSession, hub: WSHub, *, exclude: Collection[
                 col(Track.status) == TrackStatus.DONE,
                 col(Track.excluded).is_(False),
                 col(TrackStage.id).not_in(list(exclude)),
+                col(TrackStage.track_id).not_in(list(exclude_tracks)),
             )
             .order_by(*stage_claim_order())
             .limit(1)
@@ -230,6 +234,12 @@ def _adopt_placed(source: Path, dest: Path, stamp: SourceStamp) -> PlaceResult:
     return PlaceResult(size=dest.stat().st_size, linked=source.samefile(dest))
 
 
+def _has_partial_copy(plan: _Plan) -> bool:
+    """A checkpointed temp file that holds copied bytes; a link of raw left under the temp name does not."""
+    temp = inprogress_path(plan.dest)
+    return plan.resume_from > 0 and temp.exists() and not is_link_of(temp, plan.source)
+
+
 def place_staged(
     plan: _Plan,
     cancel: CancelFlag,
@@ -243,7 +253,7 @@ def place_staged(
     raw must survive for a re-stage."""
     if plan.resume_from == 0 and is_placed(plan.stamp, plan.dest):
         return _adopt_placed(plan.source, plan.dest, plan.stamp)
-    if plan.resume_from == 0 or not inprogress_path(plan.dest).exists():
+    if not _has_partial_copy(plan):
         linked = _try_link(plan, progress)
         if linked is not None:
             return linked
@@ -668,9 +678,9 @@ class TrackStager:
         self._tasks: set[asyncio.Task[None]] = set()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
-        # Stages whose copy thread was given up on after a stall and has not returned yet. That thread may
-        # still write to, or rename, the temp file a new claim would resume, so they are not claimed.
-        self._left_behind: set[str] = set()
+        # Runs whose copy thread was given up on after a stall and has not returned yet. That thread may still
+        # write to, or rename, the temp file a new claim would resume, so their tracks are not claimed.
+        self._left_behind: set[_StageRun] = set()
 
     def wake(self) -> None:
         """New work may be waiting."""
@@ -763,10 +773,10 @@ class TrackStager:
         thread = run.left_behind
         if thread is None:
             return
-        self._left_behind.add(run.stage_id)
+        self._left_behind.add(run)
 
         def returned(_placement: asyncio.Future[PlaceResult]) -> None:
-            self._left_behind.discard(run.stage_id)
+            self._left_behind.discard(run)
             self.wake()
 
         thread.add_done_callback(returned)
@@ -829,8 +839,15 @@ class TrackStager:
     async def _claim(self) -> str | None:
         # A stage whose run has not ended yet is never claimed again, even once its row is PENDING (a run
         # that gave up on its thread requeues the row before it ends), nor one whose thread was left behind.
+        # Nor is a newer row of the same track (disabled, then enabled again): both write the same path.
+        busy = [*self._runs.values(), *self._left_behind]
         async with self._db_factory() as db:
-            return await claim_next_stage(db, self._hub, exclude=sorted(self._left_behind | self._runs.keys()))
+            return await claim_next_stage(
+                db,
+                self._hub,
+                exclude=sorted(run.stage_id for run in busy),
+                exclude_tracks=sorted(run.track_id for run in busy if run.track_id is not None),
+            )
 
 
 # The stager the running backend uses, so a fan-out can wake it (see `set_active_stager`).
@@ -1064,6 +1081,13 @@ def _remove_job_dirs(root: Path, job_dirs: list[Path]) -> int:
     return removed
 
 
+def _forget_deleted_copies(stages: Sequence[TrackStage]) -> None:
+    """A FAILED row keeps no checkpoint once its temp file is gone, so a retry starts from nothing."""
+    for stage in stages:
+        if stage.status == StageStatus.FAILED and not inprogress_path(Path(stage.dest_path)).exists():
+            stage.bytes_durable = 0
+
+
 async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     """Reconcile stage rows with the disk after a restart; returns how many rows, files and folders it touched.
 
@@ -1076,4 +1100,5 @@ async def sweep_track_stages(db: AsyncSession, settings: Settings) -> int:
     live = {s.dest_path for s in stages if s.status in (StageStatus.PENDING, StageStatus.COPYING)}
     job_ids = [str(j) for j in (await db.execute(select(Job.id))).scalars().all()]
     orphans = _delete_orphans(_orphan_temp_files(root, job_ids, live))
+    _forget_deleted_copies(stages)
     return changed + orphans + _remove_job_dirs(root, orphan_job_dirs(root, set(job_ids)))
