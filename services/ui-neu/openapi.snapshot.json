@@ -11963,6 +11963,16 @@
             "type": "array",
             "title": "Builtin Names"
           },
+          "base_families": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "type": "object",
+            "title": "Base Families"
+          },
           "static_enums": {
             "additionalProperties": {
               "items": {},
@@ -12020,6 +12030,7 @@
           "audio_mixdowns_by_encoder",
           "filters",
           "builtin_names",
+          "base_families",
           "static_enums",
           "source_extras",
           "selector_filter_aliases",

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from arm_common.handbrake_schema.family_bases import (
     STOCK_GPU_BASES,
+    base_for_encoder,
     base_for_family,
     base_serves_family,
+    families_by_base,
     family_bases_issues,
 )
 
@@ -41,3 +43,17 @@ def test_an_unknown_base_is_an_issue(hb_schema):
     [issue] = family_bases_issues(hb_schema, {"nvenc_h265": "No Such Preset"})
     assert issue.code == "unknown_base_preset"
     assert issue.key == "family_bases.nvenc_h265"
+
+
+def test_families_by_base_adds_the_stock_gpu_bases_to_a_presets_own_family(hb_schema):
+    by_base = families_by_base(hb_schema)
+    assert list(by_base) == list(hb_schema.builtin_presets)
+    assert by_base[CPU_BASE] == ["x265", "nvenc_h265", "qsv_h265"]
+    assert by_base["H.265 MKV 720p30"] == ["x265"]
+    assert by_base[NVENC_BASE] == ["nvenc_h265"]
+
+
+def test_base_for_encoder_names_a_preset_that_encodes_with_it(hb_schema):
+    assert base_for_encoder(hb_schema, "any_h265") == CPU_BASE
+    assert base_for_encoder(hb_schema, "nvenc_h265") == NVENC_BASE
+    assert base_for_encoder(hb_schema, "nvenc_h264") is None

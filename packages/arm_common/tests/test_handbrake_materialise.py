@@ -292,3 +292,8 @@ def test_needs_ten_bit(hb_schema):
 def test_base_encoder_args_for_a_ten_bit_plain_base(hb_schema):
     assert base_encoder_args(hb_schema, "qsv_av1", "AV1 QSV 2160p 4K", eight_bit_only=True) == ["--encoder", "qsv_av1"]
     assert base_encoder_args(hb_schema, "qsv_av1", "AV1 QSV 2160p 4K", eight_bit_only=False) == []
+
+
+def test_a_container_without_a_handbrake_format_keeps_the_bases(hb_schema):
+    preset = one(materialise(hb_schema, BASE, HandbrakeSettings(), "x265", ContainerFormat.OGG))
+    assert preset["FileFormat"] == "av_mkv"

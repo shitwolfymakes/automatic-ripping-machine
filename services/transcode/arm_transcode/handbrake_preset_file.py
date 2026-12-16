@@ -137,6 +137,7 @@ def materialise_for_encode(
         settings,
         family,
         preset.container,
+        preset.preset_ref,
         eight_bit_only=behaviours is not None and behaviours.eight_bit_only,
         audio_languages=None if behaviours is None else behaviours.audio_languages,
         subtitle_languages=None if behaviours is None else behaviours.subtitle_languages,
@@ -162,6 +163,13 @@ def log_ten_bit_fallback(
         return
     if needs_ten_bit(schema, family, base_ref, {}):
         logger.info("10-bit not verified on this GPU for %s; encoding at 8-bit (Allow 8-bit)", family)
+
+
+def without_language_fill(behaviours: ResolvedBehaviours | None) -> ResolvedBehaviours | None:
+    """The behaviours for a profile without settings, whose language lists are its base preset's on every encoder."""
+    if behaviours is None:
+        return None
+    return behaviours.model_copy(update={"audio_languages": None, "subtitle_languages": None})
 
 
 def fills_languages(settings: HandbrakeSettings, behaviours: ResolvedBehaviours | None) -> bool:

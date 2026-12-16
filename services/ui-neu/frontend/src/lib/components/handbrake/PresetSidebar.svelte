@@ -1,7 +1,8 @@
 <script lang="ts">
 	// The transcode preset sidebar on Settings > Sessions: the preset block,
 	// the schema-driven HandBrake settings below it, and one Save that writes
-	// both. Built-in presets open read-only. A Save with a blank name, or one the
+	// both. Built-in presets open read-only. A Save with a blank name or a base
+	// preset the encoder cannot run on, or one the
 	// backend refuses with per-setting issues, clears the settings filter, opens the
 	// tab of the first marked field in form order and focuses it; when no input shows
 	// an issue, focus goes to the banner that lists them.
@@ -17,7 +18,8 @@
 	import { createTranscodePreset, updateTranscodePreset } from '$lib/api/transcode-presets';
 	import { handbrakeSchema } from '$lib/stores/handbrake-schema.svelte';
 	import { encodersStore } from '$lib/stores/encoders.svelte';
-	import { PRESET_NAME_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
+	import { CHECKED_IDS, PRESET_REF_ID, presetErrors, presetSidebarView } from '$lib/handbrake/panel-view';
+	import { baseErrors, unfitBases } from '$lib/handbrake/base-match';
 	import type { TabId } from '$lib/handbrake/fields';
 	import type { BehaviourKey } from '$lib/handbrake/behaviours';
 	import { focusField, focusFirstInvalid } from '$lib/ui/form-validation';
@@ -92,7 +94,7 @@
 		schema && showTabs(draft) ? { schema, settings: draft.settings, base, cards, expanded } : null
 	);
 	const loose = $derived(unplacedIssues(issues, panel));
-	const errors = $derived(attempted ? presetErrors(draft) : {});
+	const errors = $derived(attempted ? presetErrors(draft, schema) : {});
 	const cloneAction = $derived(preset && onclone ? () => onclone(preset) : null);
 	const view = $derived(
 		presetSidebarView({
@@ -166,7 +168,7 @@
 		event.preventDefault();
 		if (!view.canSave) return;
 		attempted = true;
-		if (await focusFirstInvalid(presetErrors(draft), [PRESET_NAME_ID])) return;
+		if (await focusFirstInvalid(presetErrors(draft, schema), CHECKED_IDS)) return;
 		submitting = true;
 		failure = null;
 		try {
@@ -242,7 +244,9 @@
 				{readonly}
 				editing={mode !== 'new'}
 				builtinNames={schema?.builtin_names ?? null}
+				unfitBases={unfitBases(draft, schema)}
 				{issues}
+				hints={baseErrors(PRESET_REF_ID, draft, schema)}
 				{errors}
 				{onfield}
 			/>
