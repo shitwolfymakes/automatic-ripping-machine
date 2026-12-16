@@ -306,6 +306,38 @@ async def test_media_mismatch_holds_the_session_with_both_types(tmp_path: Path) 
 
 
 @pytest.mark.asyncio
+async def test_a_backup_session_on_a_job_ripped_as_titles_is_held_for_the_missing_backup(tmp_path: Path) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    db.rows["rip_presets"][0].output_mode = OutputMode.FOLDER
+
+    await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    app = _held(db)
+    assert app.parked_reason == ParkedReason.NO_BACKUP_TRACK
+    assert app.parked_detail is None
+    assert db.rows["transcode_tasks"] == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_hold_is_logged_and_never_breaks_rip_complete(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    job.year = None  # the template can't be filled, so the session is to be held
+    db.commit_raises = RuntimeError("database gone")
+
+    with caplog.at_level(logging.ERROR, logger="arm_backend.auto_session"):
+        await maybe_auto_apply_session(db, job, CapturingHub())  # type: ignore[arg-type]
+
+    assert db.call_log[-2:] == ["commit", "rollback"]
+    assert f"auto-apply: holding session_id=ses_x on job_id={job.id} failed" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_a_repeat_rip_complete_reuses_the_held_session(tmp_path: Path) -> None:
     _set_media_root(tmp_path)
     db = FakeSession()
