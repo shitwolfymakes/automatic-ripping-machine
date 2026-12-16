@@ -454,7 +454,7 @@ describe('job actions', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Delete' }));
 		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete' }));
 		await waitFor(() => expect(mockGoto).toHaveBeenCalledWith('/'));
-		expect(deleteJob).toHaveBeenCalledWith(JOB);
+		expect(deleteJob).toHaveBeenCalledWith(JOB, null);
 	});
 
 	it('Rip again reloads the job', async () => {

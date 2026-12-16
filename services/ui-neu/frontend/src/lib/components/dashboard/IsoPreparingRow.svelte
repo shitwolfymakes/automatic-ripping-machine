@@ -28,7 +28,7 @@
 	async function handleCancel() {
 		cancelling = true;
 		try {
-			await cancelIsoRip(prepare.drive_id);
+			await cancelIsoRip(prepare.drive_id, null);
 		} catch (e) {
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
 		} finally {

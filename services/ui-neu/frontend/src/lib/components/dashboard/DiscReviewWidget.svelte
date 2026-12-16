@@ -453,7 +453,7 @@
 		message={cancelMessage}
 		confirmLabel={cancelText.confirmLabel}
 		variant="danger"
-		onconfirm={() => actions.cancel(job, fromIso)}
+		onconfirm={() => actions.cancel(job, fromIso, $removeRawOnAbandon)}
 		oncancel={() => (actions.confirmCancel = false)}
 	/>
 
@@ -463,7 +463,7 @@
 		message={`Delete this job? Files already in your library are kept. ${rawFolderDeleteNote($removeRawOnDelete)} This cannot be undone.`}
 		confirmLabel="Delete"
 		variant="danger"
-		onconfirm={() => actions.remove(job)}
+		onconfirm={() => actions.remove(job, $removeRawOnDelete)}
 		oncancel={() => (actions.confirmDelete = false)}
 	/>
 {/if}

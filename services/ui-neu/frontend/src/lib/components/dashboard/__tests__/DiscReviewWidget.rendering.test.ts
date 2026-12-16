@@ -240,7 +240,7 @@ describe('DiscReviewWidget', () => {
 			await fireEvent.click(screen.getByText('Cancel'));
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
 			await waitFor(() => {
-				expect(mockCancel).toHaveBeenCalledWith('job_9');
+				expect(mockCancel).toHaveBeenCalledWith('job_9', null);
 			});
 		});
 

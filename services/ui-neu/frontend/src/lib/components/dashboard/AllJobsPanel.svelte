@@ -50,7 +50,7 @@
 		try {
 			// v3 only exposes bulk delete; purge has no endpoint and the menu
 			// routes both actions here.
-			const result = await bulkDeleteJobs(params);
+			const result = await bulkDeleteJobs(params, $removeRawOnDelete);
 			bulkFeedback = bulkDeleteFeedback(result);
 			jobsList.selected.clear();
 			await jobsList.load();

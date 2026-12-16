@@ -26,7 +26,7 @@ import type {
 	TrackView,
 	WholeDiscRipRequest
 } from '$lib/types/api.gen';
-import { apiFetch, apiFetchResponse, post } from './client';
+import { apiFetch, apiFetchResponse, buildQuery, post } from './client';
 
 // ---------------------------------------------------------------------------
 // Job listing / detail
@@ -88,8 +88,13 @@ export function fetchJob(id: string): Promise<JobDetailView> {
 	return apiFetch<JobDetailView>(`/api/jobs/${id}`);
 }
 
-export function abandonJob(id: string): Promise<JobView> {
-	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST' });
+// What a confirmation said happens to the raw files, sent along so the action does just that even when the
+// setting changed since this page read it. null (setting not known here) leaves it to the setting.
+const rawQuery = (deleteRaw: boolean | null) => buildQuery({ delete_raw: deleteRaw });
+
+export function abandonJob(id: string, deleteRaw: boolean | null): Promise<JobView> {
+	const body = deleteRaw === null ? {} : { body: JSON.stringify({ delete_raw: deleteRaw }) };
+	return apiFetch<JobView>(`/api/jobs/${id}/abandon`, { method: 'POST', ...body });
 }
 
 /** Cancel one title's rip while the job rips; the ripper stops or skips it and marks it cancelled. */
@@ -101,13 +106,16 @@ export function cancelJobTranscodes(id: string): Promise<JobView> {
 	return apiFetch<JobView>(`/api/jobs/${id}/cancel-transcodes`, { method: 'POST' });
 }
 
-// Raw files follow the remove_raw_on_delete setting; library files are never removed.
-export function deleteJob(id: string): Promise<void> {
-	return apiFetch<void>(`/api/jobs/${id}`, { method: 'DELETE' });
+// Library files are never removed.
+export function deleteJob(id: string, deleteRaw: boolean | null): Promise<void> {
+	return apiFetch<void>(`/api/jobs/${id}${rawQuery(deleteRaw)}`, { method: 'DELETE' });
 }
 
-export function bulkDeleteJobs(params: { job_ids?: string[]; status?: string }): Promise<BulkDeleteJobsResponse> {
-	return apiFetch<BulkDeleteJobsResponse>('/api/jobs', {
+export function bulkDeleteJobs(
+	params: { job_ids?: string[]; status?: string },
+	deleteRaw: boolean | null
+): Promise<BulkDeleteJobsResponse> {
+	return apiFetch<BulkDeleteJobsResponse>(`/api/jobs${rawQuery(deleteRaw)}`, {
 		method: 'DELETE',
 		body: JSON.stringify({ job_ids: params.job_ids ?? null, status: params.status ?? null })
 	});

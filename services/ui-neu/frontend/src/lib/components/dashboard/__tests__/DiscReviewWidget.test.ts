@@ -118,7 +118,7 @@ describe('DiscReviewWidget', () => {
 				).toBeInTheDocument();
 				const buttons = screen.getAllByRole('button', { name: 'Delete' });
 				await fireEvent.click(buttons[buttons.length - 1]);
-				await waitFor(() => expect(deleteJob).toHaveBeenCalledWith('job_1'));
+				await waitFor(() => expect(deleteJob).toHaveBeenCalledWith('job_1', null));
 				await waitFor(() => expect(ondismiss).toHaveBeenCalled());
 			} finally {
 				vi.mocked(fetchJob).mockImplementation(original!);
@@ -285,7 +285,7 @@ describe('DiscReviewWidget', () => {
 				)
 			).toBeInTheDocument();
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
-			await waitFor(() => expect(cancelIsoRip).toHaveBeenCalledWith('drv_iso_1'));
+			await waitFor(() => expect(cancelIsoRip).toHaveBeenCalledWith('drv_iso_1', null));
 			const { abandonJob } = await import('$lib/api/jobs');
 			expect(abandonJob).not.toHaveBeenCalled();
 		});
@@ -311,6 +311,9 @@ describe('DiscReviewWidget', () => {
 				renderWidget({ status: 'awaiting_review', drive_id: 'drv_iso_1' }, createIsoDrive('a.iso'));
 				await fireEvent.click(await screen.findByText('Cancel'));
 				expect(screen.getByText(`Cancel this rip and remove the virtual drive? ${note}`)).toBeInTheDocument();
+				await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
+				const { cancelIsoRip } = await import('$lib/api/iso');
+				expect(cancelIsoRip).toHaveBeenLastCalledWith('drv_iso_1', removeRaw);
 			}
 		);
 
@@ -327,7 +330,7 @@ describe('DiscReviewWidget', () => {
 			expect(container.querySelector('.disc-review-widget')).toHaveAttribute('data-source', 'disc');
 			await fireEvent.click(screen.getByText('Cancel'));
 			await fireEvent.click(screen.getByRole('button', { name: 'Cancel job' }));
-			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_r'));
+			await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_r', null));
 			expect(cancelIsoRip).not.toHaveBeenCalled();
 		});
 	});
@@ -387,7 +390,7 @@ describe('DiscReviewWidget', () => {
 				expect(abandonJob).not.toHaveBeenCalled();
 				const buttons = screen.getAllByRole('button', { name: 'Discard' });
 				await fireEvent.click(buttons[buttons.length - 1]);
-				await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_1'));
+				await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_1', null));
 			} finally {
 				restore();
 			}

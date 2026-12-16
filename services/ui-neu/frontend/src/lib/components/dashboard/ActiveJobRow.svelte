@@ -54,7 +54,7 @@
 		if (!job?.drive_id) return;
 		cancelling = true;
 		try {
-			await cancelIsoRip(job.drive_id);
+			await cancelIsoRip(job.drive_id, null);
 		} catch (e) {
 			// The card stays; tell the operator why (e.g. 409 once the rip ended).
 			addToast({ tone: 'error', title: 'Cancel failed', body: errorMessage(e, 'Unknown error') });
