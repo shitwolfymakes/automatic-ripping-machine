@@ -395,7 +395,9 @@ describe('JobTracksTable grouped like the review card', () => {
 			'Rip'
 		]);
 		expect(cellOf(trackRows()[0], 'Rip status')).toBeNull();
-		expect(within(screen.getByTestId('title-group-feature')).getByRole('checkbox', { name: /Rip every title/ }));
+		expect(
+			within(screen.getByTestId('title-group-feature')).getByRole('checkbox', { name: /Rip every title/ })
+		).toBeInTheDocument();
 	});
 
 	it('live rows add Rip status and Transcode', () => {
