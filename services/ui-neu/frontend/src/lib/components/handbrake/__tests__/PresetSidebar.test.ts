@@ -1,3 +1,6 @@
+// This file also covers PresetBehaviours, which has no test file of its own. The coverage tool reports
+// open arms there that are Svelte's: `<select value={...}>` and `<option value={...}>` compile to
+// `(... ) ?? ''`, and neither value is ever null (`current` falls back to '', option values are strings).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { EncoderAvailabilityView, HandbrakeSchemaSlimView, TranscodePresetView } from '$lib/types/api.gen';
@@ -903,6 +906,19 @@ describe('automatic changes', () => {
 		});
 	});
 
+	it('saves null when a stored choice goes back to Inherit', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(preset({ behaviours: { deinterlace: 'always', hw_decode: 'off' } }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByLabelText('Deinterlacing'), { target: { value: '' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1].behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: 'off'
+		});
+	});
+
 	it('shows the stored choice and is read-only on a built-in preset', async () => {
 		mountWithGlobals(preset({ is_builtin: true, behaviours: { deinterlace: 'off', hw_decode: 'auto' } }), 'view');
 		await ready();
@@ -948,7 +964,7 @@ describe('base preset per encoder', () => {
 	it('drops the stored bases once the base preset moves off the loaded one, and saves without them', async () => {
 		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
 		const stored = { nvenc_h265: 'H.265 NVENC 1080p' };
-		mountWithGlobals(preset({ preset_ref: 'H.265 MKV 1080p30', family_bases: stored }), 'edit');
+		mountWithGlobals(preset({ encoder: 'any_h265', preset_ref: 'H.265 MKV 1080p30', family_bases: stored }), 'edit');
 		await ready();
 		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
 		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
@@ -962,7 +978,11 @@ describe('base preset per encoder', () => {
 
 	it('creates with null bases once the base preset moves off the source one', async () => {
 		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
-		const source = preset({ preset_ref: 'H.265 MKV 1080p30', family_bases: { nvenc_h265: 'H.265 NVENC 1080p' } });
+		const source = preset({
+			encoder: 'any_h265',
+			preset_ref: 'H.265 MKV 1080p30',
+			family_bases: { nvenc_h265: 'H.265 NVENC 1080p' }
+		});
 		mountWithGlobals(source, 'new');
 		await ready();
 		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
@@ -975,6 +995,47 @@ describe('base preset per encoder', () => {
 		mountWithGlobals(preset({ family_bases: null }), 'edit');
 		await ready();
 		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
+	});
+});
+
+describe('a base preset the encoder cannot run on', () => {
+	const MISMATCH =
+		'This base preset does not encode with the chosen encoder. Choose another base preset or encoder, or None.';
+	const refSelect = () => screen.getByTestId('tp-preset-ref');
+	const option = (name: string) => within(refSelect()).getByRole('option', { name });
+
+	it('cannot be chosen', async () => {
+		mount({ preset: preset({ encoder: 'any_h264' }), mode: 'edit' });
+		await ready();
+		expect(option('H.265 MKV 1080p30')).toBeDisabled();
+		expect(option('H.264 MKV 1080p30')).toBeEnabled();
+		expect(option('None (HandBrake defaults)')).toBeEnabled();
+	});
+
+	it('is marked as soon as the encoder changes, and Save focuses it instead of sending', async () => {
+		mount({ preset: preset({ encoder: 'any_h264', preset_ref: 'H.264 MKV 1080p30' }), mode: 'edit' });
+		await ready();
+		expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole('option', { name: 'any_h265' })).toBeInTheDocument());
+		await fireEvent.change(screen.getByTestId('tp-encoder'), { target: { value: 'any_h265' } });
+		expect(screen.getByText(MISMATCH)).toBeInTheDocument();
+		expect(refSelect()).toHaveValue('H.264 MKV 1080p30');
+		await save();
+		await waitFor(() => expect(refSelect()).toHaveFocus());
+		expect(updateTranscodePreset).not.toHaveBeenCalled();
+	});
+
+	it('shows what the backend says about a stored one', async () => {
+		const message = 'it cannot run. Delete it, then import it or create it again.';
+		const stored = preset({
+			encoder: 'any_h265',
+			preset_ref: 'H.264 MKV 1080p30',
+			issues: [{ key: 'preset_ref', encoder: null, code: 'no_base_for_family', message }]
+		});
+		mount({ preset: stored, mode: 'edit' });
+		await ready();
+		expect(screen.getByText(message)).toBeInTheDocument();
+		expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
 	});
 });
 

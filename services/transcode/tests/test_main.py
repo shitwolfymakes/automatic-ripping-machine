@@ -318,7 +318,7 @@ async def test_run_encoder_handbrake_gpu_spec_runs_the_family_base(monkeypatch, 
     assert state.pct == 100
     assert called["input_path"] == tmp_path / "in.mkv"
     assert called["output_path"] == tmp_path / "out.mkv.arm-inprogress"
-    assert called["preset_ref"] == "H.265 NVENC 1080p"
+    assert called["preset_file"].name == "arm-preset.json"
     assert called["extra_args"] == "--foo"
     assert called["encoder_args"] == []
     assert called["behaviours"] is behaviours
@@ -342,7 +342,7 @@ async def test_run_encoder_handbrake_without_encoder_spec_uses_the_bases_family(
     monkeypatch.setattr(m, "transcode_handbrake", fake_transcode_handbrake)
     await _call_run_encoder(tmp_path, tool=TranscodeTool.HANDBRAKE, preset=_handbrake_preset(preset_ref="Fast 1080p30"))
     assert called["preset_ref"] == "Fast 1080p30"
-    assert called["encoder_args"] == []
+    assert called["encoder_args"] == ["--format", "av_mkv"]
     assert called["family"] == "x264"
     assert called["behaviours"] is None
 

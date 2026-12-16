@@ -140,8 +140,10 @@ def test_create_201(signing_key: bytes) -> None:
 def test_create_persists_encoder(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_CREATE_BODY, "preset_ref": "H.265 QSV 1080p", "encoder": "qsv_h265"}
     with TestClient(app) as client:
-        r = client.post("/api/transcode-presets", json={**_CREATE_BODY, "encoder": "qsv_h265"}, headers=_auth(token))
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
     assert r.status_code == 201
     assert r.json()["encoder"] == "qsv_h265"
     assert db.rows["transcode_presets"][0].encoder == "qsv_h265"
@@ -172,6 +174,7 @@ def test_vaapi_encoder_with_webm_is_refused_on_create_and_patch(signing_key: byt
     fail every task at run time; refuse it whichever field the patch changes."""
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
     db.rows["transcode_presets"] = [_preset("tpr_enc", name="enc")]
     db.rows["transcode_presets"][0].encoder = "vaapi_av1"
     detail = "encoder 'vaapi_av1' cannot write webm; AMD VAAPI encoders write mkv or mp4"
@@ -184,7 +187,7 @@ def test_vaapi_encoder_with_webm_is_refused_on_create_and_patch(signing_key: byt
         to_webm = client.patch("/api/transcode-presets/tpr_enc", json={"container": "webm"}, headers=_auth(token))
         any_webm = client.post(
             "/api/transcode-presets",
-            json={**_CREATE_BODY, "container": "webm", "encoder": "any_av1"},
+            json={**_CREATE_BODY, "container": "webm", "encoder": "any_av1", "preset_ref": "AV1 MKV 2160p60 4K"},
             headers=_auth(token),
         )
     assert create.status_code == 422 and create.json()["detail"] == detail
@@ -197,15 +200,16 @@ def test_vaapi_encoder_with_webm_is_refused_on_create_and_patch(signing_key: byt
 def test_patch_encoder_validated_against_stored_tool(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
     db.rows["transcode_presets"] = [_preset("tpr_enc", name="enc")]
     with TestClient(app) as client:
-        ok = client.patch("/api/transcode-presets/tpr_enc", json={"encoder": "cpu_av1"}, headers=_auth(token))
+        ok = client.patch("/api/transcode-presets/tpr_enc", json={"encoder": "cpu_h264"}, headers=_auth(token))
         unknown = client.patch("/api/transcode-presets/tpr_enc", json={"encoder": "nope"}, headers=_auth(token))
     assert ok.status_code == 200
-    assert ok.json()["encoder"] == "cpu_av1"
+    assert ok.json()["encoder"] == "cpu_h264"
     assert unknown.status_code == 422
     assert "unknown encoder" in unknown.json()["detail"]
-    assert db.rows["transcode_presets"][0].encoder == "cpu_av1"
+    assert db.rows["transcode_presets"][0].encoder == "cpu_h264"
 
 
 def test_patch_encoder_validated_against_requested_tool(signing_key: bytes) -> None:
@@ -549,6 +553,7 @@ def test_stored_behaviours_validate_into_preset_behaviours() -> None:
 def test_create_on_a_stock_base_fills_the_gpu_bases(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
     with TestClient(app) as client:
         r = client.post("/api/transcode-presets", json=_H265_BODY, headers=_auth(token))
     assert r.status_code == 201, r.text
@@ -560,6 +565,7 @@ def test_create_on_a_stock_base_fills_the_gpu_bases(signing_key: bytes) -> None:
 def test_create_with_null_family_bases_fills_the_gpu_bases(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
     with TestClient(app) as client:
         r = client.post("/api/transcode-presets", json={**_H265_BODY, "family_bases": None}, headers=_auth(token))
     assert r.status_code == 201, r.text
@@ -569,6 +575,7 @@ def test_create_with_null_family_bases_fills_the_gpu_bases(signing_key: bytes) -
 def test_create_with_explicit_empty_family_bases_stays_empty(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
+    _with_schema(app)
     with TestClient(app) as client:
         r = client.post("/api/transcode-presets", json={**_H265_BODY, "family_bases": {}}, headers=_auth(token))
     assert r.status_code == 201, r.text
@@ -658,3 +665,154 @@ def test_patch_preset_ref_keeps_customised_bases(signing_key: bytes) -> None:
     r = _patch_ref(signing_key, _stock_row("tpr_s", dict(custom)), "H.265 MKV 720p30")
     assert r.status_code == 200, r.text
     assert r.json()["family_bases"] == custom
+
+
+# --- an encoder the base preset does not encode with ------------------------------------------------
+
+_MISMATCHED = [
+    ("any_h264", "H.265 MKV 1080p30"),
+    ("any_h265", "H.264 MKV 1080p30"),
+    ("cpu_h265", "H.264 MKV 1080p30"),
+    ("nvenc_h265", "H.265 MKV 720p30"),
+]
+
+
+@pytest.mark.parametrize(("encoder", "preset_ref"), _MISMATCHED)
+def test_create_refuses_a_base_that_does_not_encode_with_the_encoder(
+    signing_key: bytes, encoder: str, preset_ref: str
+) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcode-presets",
+            json={**_CREATE_BODY, "encoder": encoder, "preset_ref": preset_ref},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422, r.text
+    [issue] = r.json()["detail"]["issues"]
+    assert (issue["key"], issue["code"]) == ("preset_ref", "no_base_for_family")
+    assert issue["message"].startswith(f"'{preset_ref}' does not encode with ")
+    assert db.rows.get("transcode_presets", []) == []
+
+
+def test_the_refusal_names_a_base_for_the_encoder(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_CREATE_BODY, "encoder": "nvenc_h265", "preset_ref": "H.265 MKV 720p30"}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    [issue] = r.json()["detail"]["issues"]
+    assert issue["message"] == (
+        "'H.265 MKV 720p30' does not encode with nvenc_h265; "
+        "choose a base preset that does, such as 'H.265 NVENC 1080p', and set the resolution you want"
+    )
+
+
+def test_a_mismatch_hides_the_settings_issues(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {
+        **_CREATE_BODY,
+        "encoder": "cpu_h265",
+        "preset_ref": "H.264 MKV 1080p30",
+        "handbrake_settings": {"encoders": {"x265": {"VideoPreset": "warp"}}},
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert [issue["key"] for issue in r.json()["detail"]["issues"]] == ["preset_ref"]
+
+
+def test_patch_of_the_encoder_alone_refuses_a_mismatch_and_leaves_the_row(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    row = _stock_row("tpr_s", dict(_STOCK_1080))
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_s", json={"encoder": "any_h264"}, headers=_auth(token))
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["issues"][0]["code"] == "no_base_for_family"
+    assert row.encoder == "any_h265"
+
+
+@pytest.mark.parametrize(
+    ("encoder", "preset_ref"),
+    [
+        ("nvenc_h265", "H.265 MKV 1080p30"),  # ARM fills the stock NVENC base
+        ("any_h265", "H.265 MKV 720p30"),  # the CPU family is served
+        ("any_h265", "H.265 NVENC 1080p"),  # the NVENC family is served
+        ("preset", "H.264 MKV 1080p30"),
+        ("vaapi_h264", "H.265 MKV 1080p30"),  # ffmpeg ignores the base
+        ("cpu_h265", None),
+    ],
+)
+def test_create_accepts_a_profile_some_encoder_can_run(
+    signing_key: bytes, encoder: str, preset_ref: str | None
+) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/transcode-presets",
+            json={**_CREATE_BODY, "encoder": encoder, "preset_ref": preset_ref},
+            headers=_auth(token),
+        )
+    assert r.status_code == 201, r.text
+    assert r.json()["issues"] == []
+
+
+def test_create_with_a_codec_encoder_on_a_base_needs_a_schema(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=_H265_BODY, headers=_auth(token))
+    assert r.status_code == 503
+    assert db.rows.get("transcode_presets", []) == []
+
+
+def test_a_mismatch_already_saved_can_be_renamed_and_says_to_delete_it(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    row = _preset("tpr_s")
+    row.preset_ref, row.encoder = "H.264 MKV 1080p30", "cpu_h265"
+    db.rows["transcode_presets"] = [row]
+    with TestClient(app) as client:
+        r = client.patch("/api/transcode-presets/tpr_s", json={"name": "n"}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    [issue] = r.json()["issues"]
+    assert issue["message"] == (
+        "'H.264 MKV 1080p30' does not encode with x265, so this profile cannot run. "
+        "Delete it, then import it or create it again."
+    )
+
+
+def test_the_refusal_for_an_encoder_without_any_base_says_to_leave_it_empty(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_CREATE_BODY, "encoder": "nvenc_h264", "preset_ref": "H.264 MKV 1080p30"}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    [issue] = r.json()["detail"]["issues"]
+    assert issue["message"] == (
+        "'H.264 MKV 1080p30' does not encode with nvenc_h264; "
+        "HandBrake has no preset that does, so leave the base preset empty and choose the encoder's settings"
+    )
+
+
+def test_create_with_a_codec_encoder_refuses_an_unknown_base(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_CREATE_BODY, "encoder": "cpu_h265", "preset_ref": "No Such Preset"}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    [issue] = r.json()["detail"]["issues"]
+    assert (issue["key"], issue["code"]) == ("preset_ref", "not_in_list")

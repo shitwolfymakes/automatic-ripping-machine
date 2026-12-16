@@ -199,3 +199,8 @@ def test_unserved_families_of_a_cpu_base_any_profile(hb_schema):
 
 def test_an_empty_base_serves_every_family(hb_schema):
     assert unserved_families(hb_schema, "any_h265", None, None) == []
+
+
+def test_a_container_without_a_handbrake_format_keeps_the_bases(hb_schema):
+    preset = one(materialise(hb_schema, BASE, HandbrakeSettings(), "x265", ContainerFormat.OGG))
+    assert preset["FileFormat"] == "av_mkv"

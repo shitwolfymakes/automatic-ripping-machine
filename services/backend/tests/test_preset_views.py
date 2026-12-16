@@ -113,3 +113,16 @@ def test_normalise_strips_empty_encoder_blocks() -> None:
 
 def test_normalise_turns_only_empty_blocks_into_none() -> None:
     assert normalise_settings(HandbrakeSettings(encoders={"x265": {}})) is None
+
+
+def test_view_reports_an_unknown_base_without_settings() -> None:
+    row = _preset(None, encoder="cpu_h264")
+    row.preset_ref = "No Such Preset"
+    [issue] = preset_view(row, fixture_schema(), []).issues
+    assert (issue.key, issue.code) == ("preset_ref", "not_in_list")
+
+
+def test_view_does_not_check_the_base_of_another_tool() -> None:
+    row = _preset(None, encoder="preset")
+    row.tool, row.preset_ref = TranscodeTool.ABCDE, "flac"
+    assert preset_view(row, fixture_schema(), []).issues == []

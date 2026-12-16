@@ -6,7 +6,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from arm_common.handbrake_schema.effective import UnknownBasePreset
-from arm_common.handbrake_schema.reach import base_families
+from arm_common.handbrake_schema.reach import base_families, reachable_families, unserved_families
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.schemas.handbrake import SettingIssue
 
@@ -17,8 +17,9 @@ STOCK_GPU_BASES: dict[str, dict[str, str]] = {
 }
 
 # Video policy the built-in H.265 profiles carry, the picture the stock GPU presets give: source frame
-# rate, no deinterlace filter, automatic crop. Carried as common settings it holds on every family base,
-# so a run looks the same on any encoder; deinterlacing comes from the deinterlace behaviour instead.
+# rate, no deinterlace filter, automatic crop. Carried as common settings it holds on every family base;
+# deinterlacing comes from the deinterlace behaviour instead. The subtitle and audio fallback choices come
+# from the profile's own base on every family (materialise.OWN_BASE_KEYS).
 BUILTIN_VIDEO_POLICY: dict[str, Any] = {
     "PictureCropMode": 0,
     "VideoFramerate": "auto",
@@ -66,3 +67,31 @@ def family_bases_issues(schema: HandbrakeSchema, family_bases: Mapping[str, str]
                 )
             )
     return issues
+
+
+def families_by_base(schema: HandbrakeSchema) -> dict[str, list[str]]:
+    """Each built-in preset -> the families a profile on it can run: its own, then its stock GPU bases'."""
+    return {name: [*base_families(schema, name), *STOCK_GPU_BASES.get(name, {})] for name in schema.builtin_presets}
+
+
+def base_for_encoder(schema: HandbrakeSchema, encoder_id: str) -> str | None:
+    """A built-in preset that encodes with the encoder (the CPU family of an ``any_*`` one), a stock base first;
+    None when HandBrake has none, as for H.264 on NVENC or QSV."""
+    family = reachable_families(schema, encoder_id, None, None)[-1]
+    names = [*STOCK_GPU_BASES, *schema.builtin_presets]
+    return next((name for name in names if family in base_families(schema, name)), None)
+
+
+def base_mismatch_issue(
+    schema: HandbrakeSchema, encoder_id: str, preset_ref: str | None, family_bases: Mapping[str, str] | None
+) -> SettingIssue | None:
+    """The issue of a HandBrake profile no family can run, because no base encodes with any family its encoder
+    can resolve to; None when at least one can. Raises UnknownBasePreset for a bad ``preset_ref``."""
+    reachable = reachable_families(schema, encoder_id, preset_ref, family_bases)
+    if not reachable or unserved_families(schema, encoder_id, preset_ref, family_bases) != reachable:
+        return None
+    return SettingIssue(
+        key="preset_ref",
+        code="no_base_for_family",
+        message=f"{preset_ref!r} does not encode with {' or '.join(reachable)}",
+    )

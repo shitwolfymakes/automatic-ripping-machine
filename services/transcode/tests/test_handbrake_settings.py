@@ -152,6 +152,8 @@ async def test_plain_profile_on_cpu_keeps_the_presets_10_bit_encoder(monkeypatch
             str(tmp_path / "out.mkv.arm-inprogress"),
             "--preset",
             "H.265 MKV 1080p30",
+            "--format",
+            "av_mkv",
             "--quality",
             "20",
         ]
@@ -163,7 +165,53 @@ async def test_plain_profile_on_nvenc_runs_the_family_base(monkeypatch, tmp_path
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
     preset = _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": None})
     await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 NVENC 1080p", "--enable-hw-decoding", "nvdec"]
+    assert spawns.argvs[0][7:] == ["--preset", "arm", "--enable-hw-decoding", "nvdec"]
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert written["VideoEncoder"] == "nvenc_h265"
+    assert written["VideoQualitySlider"] == 27.0
+
+
+# What a profile's own CPU base decides about the output, whichever family runs it.
+_OWN_BASE_OUTPUT = {
+    "FileFormat": "av_mkv",
+    "PictureCropMode": 0,
+    "SubtitleAddForeignAudioSearch": True,
+    "SubtitleBurnBehavior": "foreign",
+    "SubtitleBurnBDSub": True,
+    "SubtitleBurnDVDSub": True,
+    "AudioEncoderFallback": "av_aac",
+}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("encoder", ["nvenc_h265", "qsv_h265"])
+@pytest.mark.parametrize("settings", [None, BUILTIN_TV_PLEX["handbrake_settings"]], ids=["plain", "settings"])
+async def test_a_gpu_run_keeps_the_output_of_the_profiles_own_base(
+    monkeypatch, tmp_path, spawns, baked, encoder, settings
+) -> None:
+    """The GPU presets write MP4, do not crop and drop foreign-audio subtitles; the profile's CPU base does not."""
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", encoder)
+    await _run(tmp_path, _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings}))
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert {key: written[key] for key in _OWN_BASE_OUTPUT} == _OWN_BASE_OUTPUT
+
+
+@pytest.mark.asyncio
+async def test_the_profiles_own_settings_win_over_its_base(monkeypatch, tmp_path, spawns, baked) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "nvenc_h265")
+    settings = HandbrakeSettings(common={"SubtitleBurnBehavior": "none", "PictureCropMode": 2})
+    await _run(tmp_path, _preset(**{**BUILTIN_TV_PLEX, "handbrake_settings": settings}))
+    [written] = spawns.preset_files[0]["PresetList"]
+    assert (written["SubtitleBurnBehavior"], written["PictureCropMode"]) == ("none", 2)
+
+
+@pytest.mark.asyncio
+async def test_a_plain_run_leaves_the_format_to_the_preset_for_a_container_handbrake_has_no_format_for(
+    monkeypatch, tmp_path, spawns, baked
+) -> None:
+    monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
+    await _run(tmp_path, _preset(container=ContainerFormat.OGG))
+    assert "--format" not in spawns.argvs[0]
 
 
 @pytest.mark.asyncio
@@ -226,7 +274,14 @@ async def test_preset_encoder_hw_decodes_on_the_bases_gpu_family(monkeypatch, tm
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "preset")
     preset = _preset(preset_ref="H.265 QSV 1080p", encoder="preset")
     await _run(tmp_path, preset, ResolvedBehaviours(deinterlace=None, hw_decode=True))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 QSV 1080p", "--enable-hw-decoding", "qsv"]
+    assert spawns.argvs[0][5:] == [
+        "--preset",
+        "H.265 QSV 1080p",
+        "--format",
+        "av_mkv",
+        "--enable-hw-decoding",
+        "qsv",
+    ]
 
 
 def _import_argv(tmp_path: Path, preset_file: str, *tail: str) -> list[str]:
@@ -253,7 +308,7 @@ def _launched_preset_file(spawns: _Spawns) -> str:
 async def test_empty_settings_run_the_plain_preset(monkeypatch, tmp_path, spawns, baked) -> None:
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "cpu_h265")
     await _run(tmp_path, _preset(handbrake_settings=HandbrakeSettings(encoders={"x265": {}})))
-    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30"]
+    assert spawns.argvs[0][5:] == ["--preset", "H.265 MKV 1080p30", "--format", "av_mkv"]
 
 
 @pytest.mark.asyncio

@@ -1310,7 +1310,10 @@ async def test_a_cpu_profile_on_a_gpu_base_fails() -> None:
     db = _settings_db(None, encoder="cpu_h265", preset_ref="H.265 NVENC 1080p")
     assignment = await _settings_claim(db)
     assert assignment.action == "fail"
-    assert "no x265 base preset" in str(assignment.reason)
+    assert assignment.reason == (
+        "no valid encoder for this preset: 'H.265 NVENC 1080p' does not encode with x265, so this profile cannot run. "
+        "Delete it, then import it or create it again."
+    )
 
 
 async def test_builtin_any_profile_claims_nvenc() -> None:

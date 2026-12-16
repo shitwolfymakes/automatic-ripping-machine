@@ -116,7 +116,7 @@ def materialise_for_encode(
     """
     schema, family, base_ref = resolve_run(preset, spec)
     check_settings(schema, family, base_ref, settings)
-    return materialise(schema, base_ref, settings, family, preset.container)
+    return materialise(schema, base_ref, settings, family, preset.container, preset.preset_ref)
 
 
 def write_preset_file(work_dir: Path, preset_file: dict[str, Any]) -> Path:
