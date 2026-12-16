@@ -70,7 +70,7 @@ from arm_backend.routers import (
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
-from arm_backend.stager import TrackStager, set_active_stager, sweep_track_stages
+from arm_backend.stager import TrackStager, ensure_staging_root, set_active_stager, sweep_track_stages
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.utils import ensure_roots, default_roots
 from arm_backend.ws import WSHub
@@ -333,10 +333,11 @@ class _BackendServices:
         set_active_dispatcher(self._transcode_dispatcher)
 
     def _start_stager(self) -> None:
-        """Start the track stager and publish its wake hook, when the host paths are configured."""
+        """Create the staging folder, start the track stager and publish its wake hook, when the host paths are configured."""
         if not self._transcode_dispatcher.host_paths_set():
             logger.info("staging host paths not set; the track stager is not started")
             return
+        ensure_staging_root(settings)
         stager = TrackStager(settings, self._app.state.ws_hub, StagerSessionLocal)
         self._stager = stager
         self._stager_task = asyncio.create_task(stager.run())
