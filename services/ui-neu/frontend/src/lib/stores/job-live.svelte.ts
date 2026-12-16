@@ -85,6 +85,12 @@ function mergeTask(
 export class JobLiveStore {
 	#rip = $state<Record<string, LiveSample>>({});
 	#samples = $state<Record<string, LiveSample>>({});
+	/**
+	 * track id -> last staging sample, kept past an unfollow so a remount draws it at once. It carries
+	 * its attempt, so a later attempt never draws it. Like the high-water below it goes with the job's
+	 * last unwatch: a row that leaves the page (staged, released) can't be told from a remount, and the
+	 * entries are bounded by the tracks of the watched jobs.
+	 */
 	#stages = $state<Record<string, LiveSample>>({});
 	/** track id -> highest stage percent drawn in its current attempt, with the job that shows it */
 	#stageHighWater = $state<Record<string, StageHighWater & { jobId: string }>>({});
@@ -237,11 +243,14 @@ export class JobLiveStore {
 
 	/** Forget a job's staging samples and high-water marks once nothing watches it. */
 	#dropStages(jobId: string): void {
-		const tracks = Object.entries(this.#stageHighWater)
-			.filter(([, mark]) => mark.jobId === jobId)
-			.map(([trackId]) => trackId);
+		// eslint-disable-next-line svelte/prefer-svelte-reactivity -- local lookup, never stored
+		const tracks = new Set(
+			Object.entries(this.#stageHighWater)
+				.filter(([, mark]) => mark.jobId === jobId)
+				.map(([trackId]) => trackId)
+		);
 		const without = <T>(rec: Record<string, T>): Record<string, T> =>
-			Object.fromEntries(Object.entries(rec).filter(([id]) => !tracks.includes(id)));
+			Object.fromEntries(Object.entries(rec).filter(([id]) => !tracks.has(id)));
 		this.#stageHighWater = without(this.#stageHighWater);
 		this.#stages = without(this.#stages);
 	}

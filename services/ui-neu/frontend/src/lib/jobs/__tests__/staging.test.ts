@@ -97,9 +97,16 @@ describe('stageSnapshot and stageProgressSample', () => {
 	});
 
 	it('prefers the live report over the checkpoint', () => {
-		const live = { ...EMPTY_SAMPLE, pct: 60 };
-		expect(stageProgressSample(stage('copying', { source_size: 100 }), live, undefined)).toEqual(live);
+		const live = { ...EMPTY_SAMPLE, pct: 60, attempts: 1 };
+		expect(stageProgressSample(stage('copying', { source_size: 100, attempts: 1 }), live, undefined)).toEqual(live);
 		expect(stageProgressSample(stage('copying', { source_size: 100 }), null, undefined).pct).toBe(0);
+	});
+
+	it('ignores a live report from another attempt, so a new attempt draws its own progress', () => {
+		const previous = { ...EMPTY_SAMPLE, pct: 95, attempts: 1 };
+		const retry = stage('copying', { source_size: 100, bytes_durable: 5, attempts: 2 });
+		expect(stageProgressSample(retry, previous, { attempts: 1, pct: 95 }).pct).toBe(5);
+		expect(stageProgressSample(retry, { ...EMPTY_SAMPLE, pct: 6, attempts: 2 }, { attempts: 2, pct: 5 }).pct).toBe(6);
 	});
 
 	it('holds the percent at the high-water within one attempt', () => {

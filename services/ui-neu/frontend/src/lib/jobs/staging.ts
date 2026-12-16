@@ -69,12 +69,15 @@ export function shownStagePct(
 	return { attempts, pct: pct === null ? highWater.pct : Math.max(highWater.pct, pct) };
 }
 
-/** The sample the stage's progress line draws: the live report, else the checkpoint, held at its high-water. */
+/**
+ * The sample the stage's progress line draws: the live report of this attempt, else the checkpoint,
+ * held at its high-water. A report kept from an earlier attempt is not this attempt's progress.
+ */
 export function stageProgressSample(
 	stage: Pick<TrackStageView, 'bytes_durable' | 'source_size' | 'attempts'>,
 	live: LiveSample | null,
 	highWater: StageHighWater | undefined
 ): LiveSample {
-	const sample = live ?? stageSnapshot(stage);
+	const sample = live?.attempts === stage.attempts ? live : stageSnapshot(stage);
 	return { ...sample, pct: shownStagePct(highWater, stage.attempts, sample.pct).pct };
 }

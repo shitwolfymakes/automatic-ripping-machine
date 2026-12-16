@@ -210,6 +210,11 @@ describe('stageSample', () => {
 		).toMatchObject({ pct: 25, bytesDone: 250, bytesTotal: 1000, rateBps: 50, etaSeconds: 15, trackId: 't1' });
 	});
 
+	it('carries the attempt it belongs to', () => {
+		expect(stageSample({ track_id: 't1', attempts: 2 }).attempts).toBe(2);
+		expect(stageSample({ track_id: 't1' }).attempts).toBeNull();
+	});
+
 	it('has no percent or ETA when the message carries none', () => {
 		expect(stageSample({ track_id: 't1' })).toMatchObject({ pct: null, etaSeconds: null, rateBps: null });
 	});

@@ -108,6 +108,11 @@
       "page": "guide/configuring-arm",
       "section": "Rip / transcode behaviour"
     },
+    "config.max_parallel_stages": {
+      "type": "internal",
+      "page": "guide/configuring-arm",
+      "section": "Rip / transcode behaviour"
+    },
     "config.max_parallel_transcodes": {
       "type": "internal",
       "page": "guide/configuring-arm",
