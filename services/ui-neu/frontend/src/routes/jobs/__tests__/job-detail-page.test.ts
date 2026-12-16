@@ -2,7 +2,7 @@
 // `<title>` text `{detail?.job.title || 'Job Detail'}` compiles to
 // `(...) ?? ''`, and the expression is always a string.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
-import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobDetailPage from '../[id]/+page.svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, JobDetailView, SessionView, ApplySessionResponse } from '$lib/types/api.gen';
@@ -56,7 +56,8 @@ vi.mock('$lib/api/jobs', () => ({
 	fetchNamingPreview: vi.fn(() => Promise.resolve({ job_output_dir: '', job_output_name: '', items: [] })),
 	updateTrack: vi.fn(() => Promise.resolve()),
 	resolveJob: vi.fn(() => Promise.resolve({ job: {}, fan_out: [] })),
-	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false }))
+	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false })),
+	retryTrackStage: vi.fn(() => Promise.resolve())
 }));
 
 vi.mock('$lib/api/sessions', () => ({
@@ -360,6 +361,31 @@ describe('Job Detail Page', () => {
 			const afterEvent = vi.mocked(fetchJob).mock.calls.length;
 			await vi.advanceTimersByTimeAsync(10000);
 			expect(vi.mocked(fetchJob).mock.calls.length).toBeGreaterThanOrEqual(afterEvent + 2);
+		});
+	});
+
+	describe('staging', () => {
+		it('reloads the job once a failed stage is retried', async () => {
+			const { fetchJob, retryTrackStage } = await import('$lib/api/jobs');
+			const detail = buildDetail();
+			detail.tracks[0].stage = {
+				status: 'failed',
+				bytes_durable: 0,
+				source_size: 200,
+				linked: null,
+				attempts: 3,
+				last_error: 'source file is gone',
+				staged_at: null
+			};
+			vi.mocked(fetchJob).mockResolvedValueOnce(detail);
+			renderComponent(JobDetailPage);
+			const row = await screen.findByTestId('track-stage-row');
+			const loads = vi.mocked(fetchJob).mock.calls.length;
+
+			await fireEvent.click(within(row).getByRole('button', { name: 'Retry' }));
+
+			expect(vi.mocked(retryTrackStage)).toHaveBeenCalledWith('job_1', 'trk_1');
+			await waitFor(() => expect(vi.mocked(fetchJob).mock.calls.length).toBe(loads + 1));
 		});
 	});
 });
