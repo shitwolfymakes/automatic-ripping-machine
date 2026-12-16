@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from arm_common.handbrake_schema.family_bases import families_by_base
 from arm_common.handbrake_schema.overlay import (
     ARM_OWNED_KEYS,
     HIDDEN_KEYS,
@@ -117,6 +118,7 @@ def slim_view(schema: HandbrakeSchema) -> HandbrakeSchemaSlimView:
         audio_mixdowns_by_encoder=_slim_mixdowns(schema.lists),
         filters={name: _slim_filter(f) for name, f in schema.filters.items()},
         builtin_names=list(schema.builtin_presets),
+        base_families=families_by_base(schema),
         static_enums=_slim_static_enums(),
         source_extras=_slim_source_extras(),
         selector_filter_aliases=dict(SELECTOR_FILTER_ALIASES),

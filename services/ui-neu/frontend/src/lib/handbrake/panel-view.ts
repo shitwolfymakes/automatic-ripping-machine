@@ -1,9 +1,10 @@
 // What the preset sidebar's panels show, as flat flags the templates branch on
 // one at a time. Pure functions; the components call them inside $derived.
 
-import type { EncoderAvailabilityView } from '$lib/types/api.gen';
+import type { EncoderAvailabilityView, HandbrakeSchemaSlimView } from '$lib/types/api.gen';
 import { nameErrors, type FieldErrors } from '$lib/ui/form-validation';
 import { availabilityLabel } from './encoder-availability';
+import { baseErrors } from './base-match';
 import { showsAmdNote } from './encoder-cards';
 import type { TabId } from './fields';
 import { clearsSettings, isVaapiEncoder, showTabs, type Draft } from './draft';
@@ -138,8 +139,10 @@ export function presetSidebarView(input: PresetSidebarInput): PresetSidebarView 
 	};
 }
 
-/** The preset block's name input, the one field the sidebar checks before sending. */
+/** The preset block's name and base preset inputs, the fields the sidebar checks before sending, in form order. */
 export const PRESET_NAME_ID = 'tp-name';
+export const PRESET_REF_ID = 'tp-preset-ref';
+export const CHECKED_IDS = [PRESET_NAME_ID, PRESET_REF_ID];
 
 /** The preset block's fields in the field docs registry. */
 export const FIELD_IDS = {
@@ -152,7 +155,7 @@ export const FIELD_IDS = {
 	extra_args: 'form.transcode_preset.extra_args'
 } as const;
 
-/** What the sidebar marks on Save before any request: a blank name. */
-export function presetErrors(draft: Draft): FieldErrors {
-	return nameErrors(PRESET_NAME_ID, draft.name);
+/** What the sidebar marks on Save before any request: a blank name, a base preset the encoder cannot run on. */
+export function presetErrors(draft: Draft, schema: HandbrakeSchemaSlimView | null): FieldErrors {
+	return { ...nameErrors(PRESET_NAME_ID, draft.name), ...baseErrors(PRESET_REF_ID, draft, schema) };
 }

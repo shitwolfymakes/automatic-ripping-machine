@@ -123,6 +123,11 @@ describe('reviewRows edge cases', () => {
 		]);
 	});
 
+	it('has no notes when nothing was dropped or left out', () => {
+		const clean = entry({ dropped_keys: [], not_imported: [], warnings: [], issues: [] });
+		expect(reviewRows(clean, schema, AVAILABILITY).notes).toEqual([]);
+	});
+
 	it('leaves the codec out for an unknown family', () => {
 		const proposal = { ...PLEX.proposal!, handbrake_settings: { common: {}, encoders: {} } };
 		const r = reviewRows(entry({ source_encoder: 'mystery', proposal }), schema);

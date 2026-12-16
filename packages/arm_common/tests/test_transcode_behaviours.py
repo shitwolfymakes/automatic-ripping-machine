@@ -3,6 +3,7 @@ import pytest
 from arm_common.enums import DeinterlaceBehaviour, DiscType, HwDecodeBehaviour
 from arm_common.transcode_behaviours import (
     IMPORT_START_BEHAVIOURS,
+    PresetBehaviours,
     ResolvedBehaviours,
     resolve_behaviours,
 )
@@ -39,3 +40,14 @@ def test_profile_override_beats_global():
 def test_hw_decode_follows_the_global_when_profile_is_silent():
     assert _r(h=HwDecodeBehaviour.AUTO).hw_decode is True
     assert _r(h=HwDecodeBehaviour.OFF).hw_decode is False
+
+
+def test_a_profile_that_sets_one_behaviour_takes_the_other_from_the_global():
+    only_deinterlace = PresetBehaviours(deinterlace=DeinterlaceBehaviour.ALWAYS)
+    assert _r(h=HwDecodeBehaviour.OFF, profile=only_deinterlace) == ResolvedBehaviours(
+        deinterlace=True, hw_decode=False
+    )
+    only_hw_decode = PresetBehaviours(hw_decode=HwDecodeBehaviour.OFF)
+    assert _r(d=DeinterlaceBehaviour.OFF, profile=only_hw_decode) == ResolvedBehaviours(
+        deinterlace=None, hw_decode=False
+    )
