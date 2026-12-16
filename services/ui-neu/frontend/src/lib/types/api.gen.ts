@@ -4931,6 +4931,10 @@ export type SessionCreateRequest = {
     overrides_json?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete?: boolean;
 };
 
 /**
@@ -4995,6 +4999,10 @@ export type SessionUpdateRequest = {
     overrides_json?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete?: boolean | null;
 };
 
 /**
@@ -5032,6 +5040,10 @@ export type SessionView = {
     overrides_json: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Remove Raw On Complete
+     */
+    remove_raw_on_complete: boolean;
     /**
      * Created By User Id
      */

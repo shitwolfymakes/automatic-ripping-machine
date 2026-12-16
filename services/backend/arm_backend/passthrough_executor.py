@@ -31,6 +31,7 @@ from sqlmodel import col, select
 
 from arm_backend.config import Settings
 from arm_backend.log_safely import log_safely
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
 from arm_backend.transcode_task_events import (
     announce_completed,
     announce_failed,
@@ -318,7 +319,7 @@ class _PassthroughRun:
         # transaction, separate from the claim commit above.
         await self._db.commit()
         await self._log_terminal(fresh_task, size, error, previous_pct)
-        await self._log_settled(outcome)
+        await self._run_settle_hooks(outcome)
         return error is None
 
     async def _settle_application(self) -> AggregateOutcome | None:
@@ -331,13 +332,15 @@ class _PassthroughRun:
 
         return await settle_session_application(self._db, self._hub, self._application)
 
-    async def _log_settled(self, outcome: AggregateOutcome | None) -> None:
-        """Log the committed settle's `session.completed`, after the task's own line."""
+    async def _run_settle_hooks(self, outcome: AggregateOutcome | None) -> None:
+        """After the task's own line: log the committed settle's `session.completed`,
+        then run the raw cleanup it may call for."""
         if outcome is None or self._application is None:
             return
         from arm_backend.transcode_apply import log_session_settled  # noqa: PLC0415 - matches the settle import
 
         await log_session_settled(self._db, self._application, outcome)
+        await remove_raw_when_session_settled(self._db, self._application, outcome)
 
     async def _log_terminal(self, task: TranscodeTask, size: int | None, error: str | None, previous_pct: int) -> None:
         """Log the committed terminal state: the last progress quarter and `transcode.completed`, or

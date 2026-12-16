@@ -679,7 +679,7 @@ async def settle_session_application(
 ) -> AggregateOutcome:
     """Recompute the application's status from its tasks and announce a terminal
     transition. The caller commits, logs its task's own milestone, then passes the
-    outcome to `log_session_settled`."""
+    outcome to `log_session_settled` and `remove_raw_when_session_settled`."""
     outcome = await aggregate_session_application(db, application)
     if outcome.event_type is not None:
         await emit_session_outcome(hub, db, application, outcome.event_type)
