@@ -598,7 +598,7 @@ def test_cancel_follows_the_request_on_raw_files_over_the_setting(signing_key: b
     db = FakeSession()
     drive = _virtual()
     db.rows["drives"] = [drive]
-    db.rows["jobs"] = [Job(id="job_1", drive_id=drive.id, status=JobStatus.AWAITING_REVIEW)]
+    db.rows["jobs"] = [Job(id="job_01JZXR7K3M5Q8N4VWA00000001", drive_id=drive.id, status=JobStatus.AWAITING_REVIEW)]
     db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, remove_raw_on_abandon=not choice)]
     token = _admin_token(db, signing_key)
     hub = _Hub()

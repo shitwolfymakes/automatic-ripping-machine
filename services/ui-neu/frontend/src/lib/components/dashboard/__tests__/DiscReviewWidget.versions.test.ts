@@ -194,7 +194,7 @@ describe('DiscReviewWidget, the outcomes of a failed title read', () => {
 		const dialog = await screen.findByRole('dialog');
 		expect(dialog).toHaveTextContent('Eject the disc and end this job?');
 		await fireEvent.click(within(dialog).getByRole('button', { name: 'Eject' }));
-		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith(job.id));
+		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith(job.id, null));
 	});
 });
 

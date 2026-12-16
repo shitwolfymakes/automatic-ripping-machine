@@ -35,7 +35,7 @@ describe('ActiveJobRow cancel', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel rip' }));
 		expect(abandonJob).not.toHaveBeenCalled();
 		await fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel rip' }));
-		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_r'));
+		await waitFor(() => expect(abandonJob).toHaveBeenCalledWith('job_r', null));
 		expect(onrefresh).toHaveBeenCalled();
 	});
 
