@@ -157,6 +157,27 @@ async def test_orphan_temp_files_go_but_a_live_rows_temp_stays(env: Env, caplog:
     assert "swept staging orphan" in caplog.text
 
 
+async def test_a_failed_row_forgets_its_checkpoint_with_its_temp_file(env: Env) -> None:
+    stage_id, _, dest = await _seed(env, status=StageStatus.FAILED, bytes_durable=4)
+    dest.parent.mkdir(parents=True)
+    inprogress_path(dest).write_bytes(b"ripp")
+    assert await _sweep(env) == 1
+    stage = await load_stage(env, stage_id)
+    assert not inprogress_path(dest).exists()
+    assert (stage.status, stage.bytes_durable) == (StageStatus.FAILED, 0)
+
+
+async def test_a_failed_row_keeps_its_checkpoint_when_its_temp_file_will_not_go(
+    env: Env, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stage_id, _, dest = await _seed(env, status=StageStatus.FAILED, bytes_durable=4)
+    dest.parent.mkdir(parents=True)
+    inprogress_path(dest).write_bytes(b"ripp")
+    monkeypatch.setattr(stager, "_delete_orphans", lambda _paths: 0)
+    assert await _sweep(env) == 0
+    assert (await load_stage(env, stage_id)).bytes_durable == 4
+
+
 async def test_the_sweep_touches_only_the_folders_of_existing_jobs(env: Env) -> None:
     """Staging may share storage with media or other tools: a temp file outside a known job's folder is not ours."""
     _, src, dest = await _seed(env, status=StageStatus.STAGED)

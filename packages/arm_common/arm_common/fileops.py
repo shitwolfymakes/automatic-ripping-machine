@@ -212,6 +212,15 @@ def _check_expected(src: Path, expect: SourceStamp | None, tmp: Path) -> SourceS
     return stamp
 
 
+def is_link_of(tmp: Path, src: Path) -> bool:
+    """Whether `tmp` exists and is the same file as `src`: what a hard link leaves under the temp name when its
+    rename never happened."""
+    try:
+        return tmp.samefile(src)
+    except OSError:
+        return False
+
+
 def _can_resume(tmp: Path, resume_from: int) -> bool:
     try:
         return tmp.stat().st_size >= resume_from
@@ -330,6 +339,8 @@ def copy_file_resumable(
     tmp = inprogress_path(dst)
     stamp = _check_expected(src, expect, tmp)
     _make_parent_dirs(dst.parent)
+    if is_link_of(tmp, src):
+        tmp.unlink()  # writing to it would truncate the source
     fout, start = _open_temp(tmp, resume_from, on_checkpoint)
     ckpt = (_CheckpointClock(clock), on_checkpoint) if on_checkpoint is not None else None
     with fout, src.open("rb") as fin:
