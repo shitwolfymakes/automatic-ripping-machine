@@ -22,7 +22,8 @@
 #     anyway, so a label would not confine it.
 #   - a file or folder inside ARM_DIR: adds `selinux: z` (the long form of
 #     `:z`), so Docker gives it the shared container label when it creates the
-#     container. Everything in ARM_DIR is ARM's own.
+#     container. Everything in ARM_DIR is ARM's own. A mount Compose cannot
+#     label (below) gets the hint instead, like a folder outside.
 #   - anything else (a NAS share, a media library, an ISO folder elsewhere):
 #     left alone, like ownership (06-deployment.md: ARM never changes a user's
 #     folders). Relabelling would replace a label something else may rely on,
@@ -32,8 +33,15 @@
 #     sysfs): skipped. udev manages those labels, and relabelling them would
 #     do harm.
 # Compose merges an overlay's mounts into the template's by target path, so the
-# overlay restates each mount's source, mode, create_host_path and propagation
-# and adds the label. With nothing to label it is `services: {}`.
+# overlay restates each mount's source, mode and create_host_path and adds the
+# label. With nothing to label it is `services: {}`.
+#
+# Compose passes `selinux: z` on only for a mount it hands Docker the old way,
+# as a -v string. A mount that turns create_host_path off, or sets propagation
+# or recursive, goes through Docker's Mount API, which has no relabel option:
+# the label would be dropped without a word (bindRequiresMountAPI and
+# toBindString in compose's pkg/compose/create.go, Compose 2.40 and 5.8). Such
+# a mount is left out of the overlay.
 #
 # `:z` also works for the backend, which runs with label=disable: Docker then
 # gives the container the shared container mount label, so the backend's own
@@ -44,6 +52,12 @@
 # Flow: selinux_bind_mounts (parse) -> selinux_plan (decide, one line per
 # mount) -> selinux_report (hints and summary, stderr) and selinux_emit_overlay
 # (YAML, stdout). selinux_apply is the entry point both callers share.
+#
+# Because the overlay restates each source, it holds them as they were when it
+# was written. Between runs, a change to .env, an override or the compose files
+# leaves it behind (selinux_overlay_drift). setup-dev.sh down and armctl compose
+# leave out the entries that no longer match; a plain `docker compose` in dev
+# cannot, which .env.example states.
 #
 # ARM_SELINUX_LABELS in .env: auto (default; follow `docker info`), on, off.
 
@@ -212,22 +226,56 @@ selinux_dev_prepare() {
     selinux_sync_compose_files keep "$1" "$2"
 }
 
+# --- create_host_path, as each Compose version prints it --------------------
+# Compose creates a missing host folder for a bind mount unless the mount turns
+# create_host_path off. A mount with no `bind:` block creates it in every
+# version. A `bind:` block that leaves the key out is where versions differ:
+# Compose 2.40 prints `create_host_path: true` and leaves false out, so there
+# it means false; Compose 5.8 prints `create_host_path: false` and leaves true
+# out, so there it means true. SELINUX_CHP_UNSTATED holds what it means to the
+# installed Compose (0 or 1); selinux_compose_style asks Compose once. The
+# overlay always writes the key, which every version reads the same way.
+SELINUX_CHP_UNSTATED="${SELINUX_CHP_UNSTATED:-}"
+
+# selinux_compose_probe: how this Compose prints a short-form mount, which
+# always creates its folder.
+selinux_compose_probe() {
+    printf 'services:\n  probe:\n    image: probe\n    volumes:\n      - /probe:/probe\n' \
+        | docker compose --project-name arm-selinux-probe --project-directory / -f - config 2>/dev/null
+}
+
+# selinux_compose_style: set SELINUX_CHP_UNSTATED, once per shell. Callers run
+# it before reading configs in subshells, which then inherit the answer. When
+# Compose cannot run at all, nothing after it can either; it assumes Compose 5.
+selinux_compose_style() {
+    local out
+    [[ -z "${SELINUX_CHP_UNSTATED}" ]] || return 0
+    out="$(selinux_compose_probe)" || out=""
+    if grep -q '^ *create_host_path: true$' <<<"${out}"; then
+        SELINUX_CHP_UNSTATED=0
+    else
+        SELINUX_CHP_UNSTATED=1
+    fi
+}
+
 # --- reading the compose config -------------------------------------------
 
 # The bind mounts of a `docker compose config` document on stdin, one per line:
-# service <TAB> target <TAB> read_only (0|1) <TAB> create_host_path (0|1) <TAB>
-# propagation (- for none) <TAB> source. Compose prints every mount in the long
-# form, keys at fixed indents. Values are read as YAML reads them: compose
-# folds a long one at a space onto more-indented lines, which are joined back
-# with one space each, and a quoted one is unquoted with every escape decoded
-# in a single pass from the left.
+# service <TAB> target <TAB> read_only (0|1) <TAB> create_host_path (0|1, as
+# Compose acts on it) <TAB> the options that send it through Docker's Mount API
+# (propagation=<v>,recursive=<v>; - for none) <TAB> source. Compose prints every
+# mount in the long form, keys at fixed indents. Values are read as YAML reads
+# them: compose folds a long one at a space onto more-indented lines, which are
+# joined back with one space each, and a quoted one is unquoted with every
+# escape decoded in a single pass from the left.
 #
 # A bind mount whose source or target cannot be read, or holds what the plan
 # (tab-separated lines) and the overlay cannot carry (a control character or a
 # line break), is printed as: ! <TAB> service <TAB> what <TAB> why.
 # awk runs with LC_ALL=C, so a path is bytes and passes through unchanged.
 selinux_bind_mounts() {
-    LC_ALL=C awk -v sq="'" '
+    selinux_compose_style
+    LC_ALL=C awk -v sq="'" -v chp_unstated="${SELINUX_CHP_UNSTATED}" '
         function ltrim(s) { sub(/^[ \t]+/, "", s); return s }
         function rtrim(s) { sub(/[ \t]+$/, "", s); return s }
         # The UTF-8 bytes of a code point.
@@ -344,17 +392,30 @@ selinux_bind_mounts() {
             else if (pkey == "read_only") ro = (v == "true")
             pkey = ""
         }
+        # create_host_path as Compose acts on it: the key when it is there;
+        # with no bind: block, true (Compose hands Docker a -v string, and
+        # Docker creates the folder); a bind: block without the key, what the
+        # installed Compose means by that (chp_unstated).
+        function chp_now() {
+            if (chp != "") return chp == "true"
+            return hasbind ? chp_unstated : 1
+        }
+        function mount_api_opts(    o) {
+            if (prop != "") o = "propagation=" prop
+            if (rec != "") o = o (o == "" ? "" : ",") "recursive=" rec
+            return o == "" ? "-" : o
+        }
         function emit() {
             if (tgtbad != "") printf "!\t%s\ta bind mount target\t%s\n", svc, tgtbad
             else if (srcbad != "") printf "!\t%s\tthe source for %s\t%s\n", svc, tgt, srcbad
-            else if (src != "" && tgt != "") printf "%s\t%s\t%d\t%d\t%s\t%s\n", svc, tgt, ro, chp, prop, src
+            else if (src != "" && tgt != "") printf "%s\t%s\t%d\t%d\t%s\t%s\n", svc, tgt, ro, chp_now(), mount_api_opts(), src
         }
         # The end of one mount: print it if it is a bind mount.
         function flush() {
             finish()
             if (type == "bind") emit()
             type = ""; src = ""; tgt = ""; srcbad = ""; tgtbad = ""
-            ro = 0; chp = 0; prop = "-"; inbind = 0
+            ro = 0; chp = ""; prop = ""; rec = ""; hasbind = 0; inbind = 0
         }
         # "key: value" at the indent of a mount: start reading its value.
         # source and target may also start on the next line.
@@ -365,13 +426,19 @@ selinux_bind_mounts() {
             if (c == 0) return
             pkey = substr(line, 1, c - 1)
             praw = ltrim(substr(line, c + 1))
+            if (pkey == "bind") {
+                hasbind = 1
+                inbind = (praw == "")
+                pkey = ""
+                return
+            }
             if (praw != "") return
-            if (pkey == "bind") inbind = 1
             if (pkey != "source" && pkey != "target") pkey = ""
         }
         function bind_line() {
-            if ($0 ~ /^          create_host_path: true$/) chp = 1
+            if ($0 ~ /^          create_host_path: (true|false)$/) chp = $2
             else if ($0 ~ /^          propagation: [a-z]+$/) prop = $2
+            else if ($0 ~ /^          recursive: [a-z]+$/) rec = $2
         }
         # A line of a volumes: list. After "key: value", any deeper line
         # continues that value.
@@ -383,7 +450,6 @@ selinux_bind_mounts() {
             else if (ind == 10 && inbind) bind_line()
         }
         BEGIN {
-            prop = "-"
             esc["a"] = sprintf("%c", 7); esc["b"] = sprintf("%c", 8); esc["e"] = sprintf("%c", 27)
             esc["t"] = sprintf("%c", 9); esc[sprintf("%c", 9)] = sprintf("%c", 9); esc["n"] = sprintf("%c", 10)
             esc["v"] = sprintf("%c", 11); esc["f"] = sprintf("%c", 12); esc["r"] = sprintf("%c", 13)
@@ -413,13 +479,29 @@ selinux_bind_mounts() {
 
 selinux_real_path() { readlink -f -- "$1" 2>/dev/null || printf '%s' "$1"; }
 
-# selinux_mount_action <inside ARM_DIR 0|1> <fs type> <label type>: what to do
-# with one existing, non-device bind mount. Prints one word:
-#   label  inside ARM_DIR on a filesystem that keeps labels: add `selinux: z`
+# selinux_mount_api_why <chp> <options>: why Compose would hand this mount to
+# Docker's Mount API, which ignores `selinux: z`; nothing when it hands it over
+# as a -v string, where the label holds. On Compose 2.40 a `bind:` block that
+# sets only propagation also has create_host_path off, so both are named.
+selinux_mount_api_why() {
+    local why="" opts
+    if [[ "$1" -eq 0 ]]; then why="its create_host_path is off"; fi
+    if [[ "$2" != - ]]; then
+        opts="${2//=/: }"
+        why="${why:+${why} and }it sets ${opts//,/ and }"
+    fi
+    if [[ -n "${why}" ]]; then printf '%s\n' "${why}"; fi
+}
+
+# selinux_mount_action <inside ARM_DIR 0|1> <fs type> <label type> [<Compose
+# can label it 1|0, default 1>]: what to do with one existing, non-device bind
+# mount. Prints one word:
+#   label  inside ARM_DIR, on a filesystem that keeps labels, and a mount
+#          Compose can label: add `selinux: z`
 #   skip   already usable (container_file_t), or a host without labels
 #   hint   anything else: leave it, tell the user how to fix it
 selinux_mount_action() {
-    if [[ "$1" -eq 1 ]] && ! selinux_unlabelled_fs "$2"; then
+    if [[ "$1" -eq 1 && "${4:-1}" -eq 1 ]] && ! selinux_unlabelled_fs "$2"; then
         echo label
     elif [[ -z "$3" || "$3" == container_file_t ]]; then
         echo skip
@@ -428,10 +510,11 @@ selinux_mount_action() {
     fi
 }
 
-# selinux_plan_mount <ARM_DIR real path> <svc> <target> <ro> <chp>
-# <propagation> <source>: the plan line for one bind mount, if it needs one.
+# selinux_plan_mount <ARM_DIR real path> <svc> <target> <ro> <chp> <options>
+# <source>: the plan line for one bind mount, if it needs one.
 selinux_plan_mount() {
-    local root="$1" svc="$2" target="$3" ro="$4" chp="$5" prop="$6" src="$7" real fs label inside=0
+    local root="$1" svc="$2" target="$3" ro="$4" chp="$5" opts="$6" src="$7"
+    local real fs label inside=0 why labelable=1 reason=outside
     if selinux_is_socket "${src}"; then
         printf 'socket\t%s\n' "${svc}"
         return 0
@@ -442,26 +525,32 @@ selinux_plan_mount() {
     selinux_never_label "${real}" "${fs}" && return 0
     label="$(selinux_label_type "${real}")"
     [[ "${real}" == "${root}/"* ]] && inside=1
-    case "$(selinux_mount_action "${inside}" "${fs}" "${label}")" in
-        label) printf 'label\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${target}" "${ro}" "${chp}" "${prop}" "${src}" "${real}" ;;
-        hint)  printf 'hint\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${src}" "${fs:--}" "${label}" "${real}" ;;
+    why="$(selinux_mount_api_why "${chp}" "${opts}")"
+    if [[ -n "${why}" ]]; then
+        labelable=0
+        if [[ "${inside}" -eq 1 ]]; then reason="${why}"; fi
+    fi
+    case "$(selinux_mount_action "${inside}" "${fs}" "${label}" "${labelable}")" in
+        label) printf 'label\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${target}" "${ro}" "${chp}" "${opts}" "${src}" "${real}" ;;
+        hint)  printf 'hint\t%s\t%s\t%s\t%s\t%s\t%s\n' "${svc}" "${src}" "${fs:--}" "${label}" "${real}" "${reason}" ;;
     esac
 }
 
 # selinux_plan: read a `docker compose config` document on stdin, print one
 # line per mount that matters, tab-separated:
 #   socket <svc>
-#   label  <svc> <target> <ro> <chp> <propagation> <source> <real path>
-#   hint   <svc> <source> <fs type> <label type> <real path>
+#   label  <svc> <target> <ro> <chp> <options> <source> <real path>
+#   hint   <svc> <source> <fs type> <label type> <real path> <outside, or why
+#          Compose cannot label it>
 #   unread <svc> <what> <why>   (selinux_bind_mounts could not read it)
 selinux_plan() {
-    local root svc target ro chp prop src
+    local root svc target ro chp opts src
     root="$(selinux_real_path "${ARM_DIR}")"
-    while IFS=$'\t' read -r svc target ro chp prop src; do
+    while IFS=$'\t' read -r svc target ro chp opts src; do
         case "${svc}" in
             "")  ;;
             "!") printf 'unread\t%s\t%s\t%s\n' "${target}" "${ro}" "${chp}" ;;
-            *)   selinux_plan_mount "${root}" "${svc}" "${target}" "${ro}" "${chp}" "${prop}" "${src}" ;;
+            *)   selinux_plan_mount "${root}" "${svc}" "${target}" "${ro}" "${chp}" "${opts}" "${src}" ;;
         esac
     done < <(selinux_bind_mounts)
 }
@@ -473,16 +562,24 @@ selinux_yaml_quote() {
     printf '"%s"' "${s}"
 }
 
-# selinux_mount_yaml <target> <ro> <chp> <propagation> <source>: one overlay
-# mount. Compose replaces the template's whole `bind:` block with this one, so
-# create_host_path and propagation are carried over.
+# selinux_mount_yaml <target> <ro> <chp> <options> <source>: one overlay mount.
+# Compose replaces the template's whole `bind:` block with this one, so it
+# carries create_host_path, always spelled out (a block without it means false
+# to Compose 2.40 and true to Compose 5), and any other options.
 selinux_mount_yaml() {
+    local opt
+    local -a opts=()
     printf '      - type: bind\n        source: %s\n        target: %s\n' \
         "$(selinux_yaml_quote "$5")" "$(selinux_yaml_quote "$1")"
     if [[ "$2" -eq 1 ]]; then printf '        read_only: true\n'; fi
     printf '        bind:\n'
-    if [[ "$3" -eq 1 ]]; then printf '          create_host_path: true\n'; fi
-    if [[ "$4" != - ]]; then printf '          propagation: %s\n' "$4"; fi
+    if [[ "$3" -eq 1 ]]; then
+        printf '          create_host_path: true\n'
+    else
+        printf '          create_host_path: false\n'
+    fi
+    if [[ "$4" != - ]]; then IFS=, read -r -a opts <<<"$4"; fi
+    for opt in "${opts[@]+"${opts[@]}"}"; do printf '          %s: %s\n' "${opt%%=*}" "${opt#*=}"; done
     printf '          selinux: z\n'
 }
 
@@ -531,12 +628,19 @@ selinux_fs_hint() {
     arm_sub  "       Allow containers on $2 once with: sudo setsebool -P ${bool} 1"
 }
 
-# selinux_hint <path> <fs type> <label type>: warn about a mount whose label
-# would block the containers, with the command that fixes it. A path inside
-# ARM_DIR only gets here on a filesystem without labels (selinux_mount_action).
+# selinux_hint <path> <fs type> <label type> [<why>]: warn about a mount whose
+# label would block the containers, with the command that fixes it. <why> is
+# `outside` (the default) for a path outside ARM_DIR, or why Compose cannot
+# label one inside it (selinux_mount_api_why). On a filesystem without labels,
+# the filesystem's own hint.
 selinux_hint() {
     if selinux_unlabelled_fs "$2"; then
         selinux_fs_hint "$1" "$2"
+        return 0
+    fi
+    if [[ "${4:-outside}" != outside ]]; then
+        arm_warn "SELinux: $1 is labelled $3, which containers cannot use, and Compose cannot relabel it: $4, so Docker mounts it through its Mount API, which ignores selinux: z."
+        arm_sub  "       Give it the container label once: sudo chcon -R -t container_file_t '$1'"
         return 0
     fi
     arm_warn "SELinux: $1 is labelled $3, which containers cannot use. It is outside ${ARM_DIR}, so ARM leaves its label alone."
@@ -564,7 +668,7 @@ selinux_report() {
             socket)
                 if [[ -z "${listed[${f[1]}]+x}" ]]; then listed["${f[1]}"]=1; sockets+=("${f[1]}"); fi ;;
             hint)
-                if [[ -z "${seen[${f[5]}]+x}" ]]; then seen["${f[5]}"]=1; selinux_hint "${f[2]}" "${f[3]}" "${f[4]}"; fi ;;
+                if [[ -z "${seen[${f[5]}]+x}" ]]; then seen["${f[5]}"]=1; selinux_hint "${f[2]}" "${f[3]}" "${f[4]}" "${f[6]:-outside}"; fi ;;
             unread) selinux_unread_hint "${f[1]}" "${f[2]}" "${f[3]}" ;;
         esac
     done
@@ -593,6 +697,7 @@ selinux_overlay_from_config() {
 # leaves the stack as it would be without SELinux handling.
 write_selinux_overlay() {
     local overlay="$1" writer="$2" cfg tmp
+    selinux_compose_style
     selinux_empty_overlay "${overlay}"
     if ! cfg="$(compose config)"; then
         arm_err "could not read the compose config to write ${overlay}"
@@ -617,5 +722,144 @@ selinux_apply() {
         write_selinux_overlay "${overlay}" "${writer}"
     else
         selinux_clear_overlay "${overlay}"
+    fi
+}
+
+# --- an overlay the settings have moved past -------------------------------
+# Compose takes no bind mount without a source, and replaces a mount by its
+# target, so the overlay restates each source and option it labels. Written by
+# one run, it then holds them as they were: after a change to .env, an override
+# or the compose files, layering it on would mount the old folder, bring back a
+# mount the files have dropped, or, for a service they no longer define, make
+# every compose command fail. setup-dev.sh up and armctl up rewrite it; these
+# are for the commands in between.
+
+# selinux_services: the service names of a compose document on stdin.
+selinux_services() {
+    awk '/^[^ ]/ { insvc = ($0 == "services:"); next }
+         insvc && /^  [^ ]/ { s = substr($0, 3); sub(/:$/, "", s); print s }'
+}
+
+# selinux_unconfined_services: the services an overlay on stdin runs with
+# label=disable.
+selinux_unconfined_services() {
+    awk '/^[^ ]/     { svc = ""; so = 0; next }
+         /^  [^ ]/   { svc = substr($0, 3); sub(/:$/, "", svc); so = 0; next }
+         /^    [^ ]/ { so = ($0 == "    security_opt:"); next }
+         so && svc != "" && $0 == "      - label=disable" { print svc }'
+}
+
+# selinux_overlay_has_entries <path>: true when the file is an overlay that
+# changes something (not missing, not `services: {}`).
+selinux_overlay_has_entries() {
+    [[ -f "$1" ]] && grep -qx 'services:' "$1"
+}
+
+# selinux_overlay_drift <overlay>: compare the overlay with the config of the
+# stack without it (`docker compose config` on stdin). Prints one line per
+# overlay entry that no longer matches, tab-separated:
+#   <svc> <target, or - for the whole service> <why>
+selinux_overlay_drift() {
+    local overlay="$1" cfg svc target ro chp prop src now
+    local -A base=() defined=()
+    cfg="$(cat)"
+    while IFS= read -r svc; do
+        [[ -n "${svc}" ]] || continue
+        defined["${svc}"]=1
+    done < <(selinux_services <<<"${cfg}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        [[ -n "${svc}" && "${svc}" != "!" ]] || continue
+        base["${svc}"$'\t'"${target}"]="${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}"
+    done < <(selinux_bind_mounts <<<"${cfg}")
+    while IFS= read -r svc; do
+        [[ -n "${svc}" && -z "${defined[${svc}]+x}" ]] || continue
+        printf '%s\t-\tno longer defined\n' "${svc}"
+    done < <(selinux_services < "${overlay}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        # The mounts of a service that is gone were reported with it.
+        [[ -n "${svc}" && -n "${defined[${svc}]+x}" ]] || continue
+        now="${base[${svc}$'\t'${target}]-}"
+        if [[ -z "${now}" ]]; then
+            printf '%s\t%s\tno longer a bind mount\n' "${svc}" "${target}"
+        elif [[ "${now##*$'\t'}" != "${src}" ]]; then
+            printf '%s\t%s\tsource is now %s (the overlay has %s)\n' "${svc}" "${target}" "${now##*$'\t'}" "${src}"
+        elif [[ "${now}" != "${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}" ]]; then
+            printf '%s\t%s\tits read_only, create_host_path, propagation or recursive changed\n' "${svc}" "${target}"
+        fi
+    done < <(selinux_bind_mounts < "${overlay}")
+}
+
+# selinux_overlay_without <overlay> <drift> <writer>: print the overlay without
+# the entries <drift> (selinux_overlay_drift's lines) names. What still matches
+# keeps its label; the rest falls back to the compose files' own mounts.
+selinux_overlay_without() {
+    local overlay="$1" drift="$2" writer="$3" svc target ro chp prop src
+    local -A gone=() unconfined=() mounts=()
+    while IFS=$'\t' read -r svc target _; do
+        [[ -n "${svc}" ]] || continue
+        gone["${svc}"$'\t'"${target}"]=1
+    done <<<"${drift}"
+    while IFS= read -r svc; do
+        [[ -n "${svc}" ]] || continue
+        unconfined["${svc}"]=1
+    done < <(selinux_unconfined_services < "${overlay}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        [[ -n "${svc}" && "${svc}" != "!" && -z "${gone[${svc}$'\t'${target}]+x}" ]] || continue
+        mounts["${svc}"]+="label"$'\t'"${svc}"$'\t'"${target}"$'\t'"${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}"$'\n'
+    done < <(selinux_bind_mounts < "${overlay}")
+    while IFS= read -r svc; do
+        [[ -n "${svc}" && -z "${gone[${svc}$'\t'-]+x}" ]] || continue
+        if [[ -n "${unconfined[${svc}]+x}" ]]; then printf 'socket\t%s\n' "${svc}"; fi
+        printf '%s' "${mounts[${svc}]-}"
+    done < <(selinux_services < "${overlay}") | selinux_emit_overlay "${writer}"
+}
+
+# selinux_drift_warning <overlay> <drift> <what happens> <command that rewrites
+# it>: all on stderr, so `armctl compose config` output stays clean.
+selinux_drift_warning() {
+    local svc target why
+    {
+        arm_warn "SELinux: $1 no longer matches the compose files or .env; $3:"
+        while IFS=$'\t' read -r svc target why; do
+            [[ -n "${svc}" ]] || continue
+            if [[ "${target}" == - ]]; then
+                arm_sub "         ${svc}: ${why}"
+            else
+                arm_sub "         ${svc} ${target}: ${why}"
+            fi
+        done <<<"$2"
+        arm_sub "       '$4' writes it again for the current settings."
+    } >&2
+}
+
+# selinux_dev_drop_drift <root dir> <overlay name>: setup-dev.sh down, before
+# its first compose command. When .env's COMPOSE_FILE (or one exported in the
+# shell) loads the overlay, compare it with the config of the other files and
+# drop the entries that no longer match, so compose accepts the project and a
+# manual `docker compose up` does not reach for an old folder. What still
+# matches stays, label=disable included.
+selinux_dev_drop_drift() {
+    local root="$1" name="$2" overlay="$1/$2" sep files f rest="" cfg drift
+    local -a list=()
+    sep="$(selinux_compose_separator)"
+    files="${COMPOSE_FILE-$(env_file_value COMPOSE_FILE)}"
+    selinux_list_names "${files}" "${sep}" "${name}" || return 0
+    selinux_overlay_has_entries "${overlay}" || return 0
+    IFS="${sep}" read -r -a list <<<"${files}"
+    for f in "${list[@]}"; do
+        [[ -n "${f}" && "${f}" != "${name}" ]] || continue
+        rest+="${rest:+${sep}}${f}"
+    done
+    selinux_compose_style
+    # Compose reports a broken file list itself, on the command that follows.
+    cfg="$(COMPOSE_FILE="${rest:-docker-compose.yml}" compose config 2>/dev/null)" || return 0
+    drift="$(selinux_overlay_drift "${overlay}" <<<"${cfg}")"
+    [[ -n "${drift}" ]] || return 0
+    selinux_drift_warning "${overlay}" "${drift}" "dropping these entries from it" "bash devtools/setup-dev.sh up"
+    if selinux_overlay_without "${overlay}" "${drift}" devtools/setup-dev.sh > "${overlay}.tmp"; then
+        mv "${overlay}.tmp" "${overlay}"
+    else
+        rm -f "${overlay}.tmp"
+        selinux_empty_overlay "${overlay}"
     fi
 }
