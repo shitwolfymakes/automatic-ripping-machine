@@ -215,6 +215,9 @@ RUN printf '%s\n' \
     && apt-get update \
     && apt-get install -y --no-install-recommends -t trixie-backports mesa-va-drivers \
     && rm -rf /var/lib/apt/lists/*
+# A spawned container keeps nothing, and Mesa complains in every encode's output
+# when the PUID user cannot create the cache folder.
+ENV MESA_SHADER_CACHE_DISABLE=true
 
 # ---- default target -------------------------------------------------------
 # Last stage, so a plain `docker build` (no --target) produces the base image.
