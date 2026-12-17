@@ -1791,70 +1791,109 @@ async def test_stale_sweep_no_op_when_heartbeat_recent() -> None:
 # ---- .arm-inprogress sweep ---------------------------------------------------
 
 
+def _media_task(output_path: str | None, status: TranscodeTaskStatus, task_id: str = "txt_x") -> TranscodeTask:
+    return TranscodeTask(
+        id=task_id,
+        session_application_id="sap_x",
+        source_track_id="trk_x",
+        status=status,
+        output_path=output_path,
+        attempts=1,
+        progress_pct=50,
+    )
+
+
+async def _sweep(media: Path, *tasks: TranscodeTask) -> int:
+    db = FakeSession()
+    db.rows["transcode_tasks"] = list(tasks)
+    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+    return await disp.sweeps.sweep_arm_inprogress(media)
+
+
 async def test_arm_inprogress_sweep_deletes_orphans(tmp_path: Path) -> None:
     media = tmp_path / "media"
-    (media / "Iron Man (2008)").mkdir(parents=True)
     orphan = media / "Iron Man (2008)" / "Iron Man.mkv.arm-inprogress"
-    orphan.write_text("orphan")
-    live_dir = media / "Live Movie (2024)"
-    live_dir.mkdir()
-    live_marker = live_dir / "Live Movie.mkv.arm-inprogress"
-    live_marker.write_text("live")
+    live_marker = media / "Live Movie (2024)" / "Live Movie.mkv.arm-inprogress"
+    for marker in (orphan, live_marker):
+        marker.parent.mkdir(parents=True)
+        marker.write_text("partial")
 
-    db = FakeSession()
-    db.rows["transcode_tasks"] = [
-        TranscodeTask(
-            id="txt_live",
-            session_application_id="sap_x",
-            source_track_id="trk_x",
-            status=TranscodeTaskStatus.IN_PROGRESS,
-            output_path="Live Movie (2024)/Live Movie.mkv",
-            attempts=1,
-            progress_pct=50,
-        )
-    ]
-    db.rows["session_applications"] = []
+    deleted = await _sweep(
+        media,
+        _media_task("Iron Man (2008)/Iron Man.mkv", TranscodeTaskStatus.FAILED, "txt_orphan"),
+        _media_task("Live Movie (2024)/Live Movie.mkv", TranscodeTaskStatus.IN_PROGRESS, "txt_live"),
+        _media_task(None, TranscodeTaskStatus.QUEUED, "txt_unplaced"),
+    )
 
-    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
-    deleted = await disp.sweeps.sweep_arm_inprogress(media)
     assert deleted == 1
     assert not orphan.exists()
     assert live_marker.exists()
 
 
-async def test_arm_inprogress_sweep_skips_when_media_root_missing(tmp_path: Path) -> None:
-    db = FakeSession()
-    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
-    deleted = await disp.sweeps.sweep_arm_inprogress(tmp_path / "does-not-exist")
+async def test_arm_inprogress_sweep_keeps_what_another_arm_is_writing(tmp_path: Path) -> None:
+    """Two ARMs can share one media folder; a file this ARM has no task for is not its to delete."""
+    foreign = tmp_path / "Movies" / "Other (2021).mkv.arm-inprogress"
+    foreign.parent.mkdir()
+    foreign.write_text("the other ARM's encode")
+
+    assert await _sweep(tmp_path, _media_task("Movies/Mine (2020).mkv", TranscodeTaskStatus.FAILED)) == 0
+    assert foreign.exists()
+
+
+async def test_arm_inprogress_sweep_keeps_a_new_encode_of_a_finished_title(tmp_path: Path) -> None:
+    """A done task renamed its partial file away, so one beside its output came from elsewhere."""
+    foreign = tmp_path / "Done (2020).mkv.arm-inprogress"
+    foreign.write_text("the other ARM's encode")
+
+    assert await _sweep(tmp_path, _media_task("Done (2020).mkv", TranscodeTaskStatus.DONE)) == 0
+    assert foreign.exists()
+
+
+async def test_arm_inprogress_sweep_keeps_a_path_another_task_is_writing(tmp_path: Path) -> None:
+    marker = tmp_path / "Again (2020).mkv.arm-inprogress"
+    marker.write_text("live")
+
+    deleted = await _sweep(
+        tmp_path,
+        _media_task("Again (2020).mkv", TranscodeTaskStatus.FAILED, "txt_old"),
+        _media_task("Again (2020).mkv", TranscodeTaskStatus.IN_PROGRESS, "txt_new"),
+    )
+
     assert deleted == 0
+    assert marker.exists()
+
+
+async def test_arm_inprogress_sweep_never_leaves_the_media_folder(tmp_path: Path) -> None:
+    media = tmp_path / "media"
+    media.mkdir()
+    outside = tmp_path / "x.mkv.arm-inprogress"
+    outside.write_text("not media")
+
+    assert await _sweep(media, _media_task("../x.mkv", TranscodeTaskStatus.FAILED)) == 0
+    assert outside.exists()
+
+
+async def test_arm_inprogress_sweep_skips_when_media_root_missing(tmp_path: Path) -> None:
+    assert await _sweep(tmp_path / "does-not-exist", _media_task("x.mkv", TranscodeTaskStatus.FAILED)) == 0
 
 
 async def test_arm_inprogress_sweep_removes_an_orphaned_backup_staging_folder(tmp_path: Path) -> None:
     """A disc backup copied across filesystems is staged as a folder,
     `<Title>.arm-inprogress`; one left by a crash is half a disc, and a live
     backup task's staging folder is kept."""
-    media = tmp_path / "media"
-    orphan = media / "Iron Man (2008).arm-inprogress"
-    (orphan / "BDMV").mkdir(parents=True)
+    orphan = tmp_path / "Iron Man (2008).arm-inprogress"
+    live = tmp_path / "Live Movie (2024).arm-inprogress"
+    for folder in (orphan, live):
+        (folder / "BDMV").mkdir(parents=True)
     (orphan / "BDMV" / "index.bdmv").write_bytes(b"half")
-    live = media / "Live Movie (2024).arm-inprogress"
-    (live / "BDMV").mkdir(parents=True)
 
-    db = FakeSession()
-    db.rows["transcode_tasks"] = [
-        TranscodeTask(
-            id="txt_live",
-            session_application_id="sap_x",
-            source_track_id="trk_x",
-            status=TranscodeTaskStatus.IN_PROGRESS,
-            output_path="Live Movie (2024)",
-            attempts=1,
-            progress_pct=50,
-        )
-    ]
-    disp = TranscodeDispatcher(_settings(), _db_factory(db), MagicMock(), WSHub())
+    deleted = await _sweep(
+        tmp_path,
+        _media_task("Iron Man (2008)", TranscodeTaskStatus.QUEUED, "txt_orphan"),
+        _media_task("Live Movie (2024)", TranscodeTaskStatus.IN_PROGRESS, "txt_live"),
+    )
 
-    assert await disp.sweeps.sweep_arm_inprogress(media) == 1
+    assert deleted == 1
     assert not orphan.exists()
     assert live.exists()
 
