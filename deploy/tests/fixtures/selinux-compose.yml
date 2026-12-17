@@ -1,0 +1,30 @@
+# Input for selinux-compose-config.yml, the real `docker compose config` output
+# that deploy/tests/test-armctl.sh feeds to the SELinux overlay writer.
+# /ARMROOT stands for the test's folder. The paths are long enough that compose
+# folds them onto continuation lines, in each style compose writes:
+# plain, single-quoted (": " inside) and double-quoted (an escape inside).
+name: armv3
+services:
+  arm-backend:
+    image: busybox
+    volumes:
+      - /ARMROOT/arm/logs:/logs
+      - /ARMROOT/arm/raw/A folder name long enough that compose folds it/onto another line:/raw
+      - type: bind
+        source: "/ARMROOT/arm/media/Films: a name with a colon and a space, so it is quoted"
+        target: /media/a target folder with a name long enough that compose folds it
+        read_only: true
+        bind:
+          propagation: rslave
+      - type: bind
+        source: "/ARMROOT/arm/media/Movies \U0001F3AC with a long name and a backslash at the end\\"
+        target: /movies
+      - type: bind
+        source: "/ARMROOT/arm/raw/a folder with a tab\there"
+        target: /tab
+      - /var/run/docker.sock:/var/run/docker.sock
+  arm-db:
+    image: busybox
+    command: ["sh", "-c", "echo source: /ARMROOT/arm/not-a-mount long enough to fold onto a second line"]
+    volumes:
+      - /ARMROOT/arm/db:/var/lib/postgresql
