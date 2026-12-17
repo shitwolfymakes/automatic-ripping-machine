@@ -155,4 +155,79 @@ else
     echo "skip - python3 not available; overlay sources not compared"
 fi
 
+# --- the overlay after the settings move on (armctl compose) ----------------------
+# The raw folder moves after the overlay was written (a re-run of `armctl
+# install` rewrites the host overlay), and `armctl up` has not run since.
+# Layered as it is, the overlay still mounts the old folder. `armctl compose`
+# leaves that entry out and keeps the rest.
+if ! command -v python3 >/dev/null 2>&1; then
+    echo "skip - python3 not available; armctl compose with a moved folder not checked"
+    exit "$fail"
+fi
+OLD_RAW="${RAW_PATH}"
+RAW_PATH="${ARM_DIR}/raw/moved"
+mkdir -p "${RAW_PATH}"
+write_host_overlay
+use_env_file "${ENV_FILE}"
+compose config --format json > "${TMP}/stale.json"
+compose_without_selinux config --format json > "${TMP}/base.json"
+rc=0; (cmd_compose config --format json) > "${TMP}/moved.json" 2>"${TMP}/moved.err" || rc=$?
+check "armctl compose runs with an overlay the settings have moved past" "0" "$rc"
+if [[ "$rc" -ne 0 ]]; then cat "${TMP}/moved.err" >&2; fi
+result="$(python3 - "${TMP}/base.json" "${TMP}/stale.json" "${TMP}/moved.json" <<'PY'
+import json, sys
+
+def load(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)["services"]
+
+def binds(services):
+    return {(name, v["target"]): v for name, svc in services.items()
+            for v in svc.get("volumes", []) if v["type"] == "bind"}
+
+base, stale, moved = (load(p) for p in sys.argv[1:4])
+b, s, m = binds(base), binds(stale), binds(moved)
+print("stale raw: " + s[("arm-backend", "/raw")]["source"])
+print("moved raw: " + m[("arm-backend", "/raw")]["source"]
+      + " selinux=" + m[("arm-backend", "/raw")].get("bind", {}).get("selinux", ""))
+diff = sorted(k for k in b.keys() | m.keys() if b.get(k, {}).get("source") != m.get(k, {}).get("source"))
+print("moved: " + (repr(diff) if diff else "none"))
+kept = sorted(k for k, v in s.items() if v.get("bind", {}).get("selinux") == "z" and k != ("arm-backend", "/raw")
+              and m.get(k, {}).get("bind", {}).get("selinux") != "z")
+print("lost labels: " + (repr(kept) if kept else "none"))
+# label=disable is there only where /var/run/docker.sock exists; either way
+# armctl compose must keep whatever the overlay gave the backend.
+opts = [",".join(svc["arm-backend"].get("security_opt", [])) for svc in (stale, moved)]
+print("backend security_opt kept: " + ("yes" if opts[0] == opts[1] else repr(opts)))
+PY
+)"
+check "layered as it is, the overlay still mounts the old folder (the case under test)" "stale raw: ${OLD_RAW}" "$(sed -n 1p <<<"${result}")"
+check "armctl compose mounts the folder the settings name now, unlabelled" "moved raw: ${RAW_PATH} selinux=" "$(sed -n 2p <<<"${result}")"
+check "armctl compose: every bind mount has the source the compose files give it" "moved: none" "$(sed -n 3p <<<"${result}")"
+check "armctl compose: the entries that still match keep their labels" "lost labels: none" "$(sed -n 4p <<<"${result}")"
+check "armctl compose: the backend keeps its security_opt (label=disable)" "backend security_opt kept: yes" "$(sed -n 5p <<<"${result}")"
+check "armctl compose: the warning names the moved mount" "yes" \
+    "$(grep -qF "arm-backend /raw: source is now ${RAW_PATH} (the overlay has ${OLD_RAW})" "${TMP}/moved.err" && echo yes || echo no)"
+
+# A release that dropped a service the overlay still labels: compose refuses
+# the whole project with the overlay as it is; armctl compose runs without it.
+cat >> "${SELINUX_OVERLAY}" <<EOF
+  arm-ripper-sr0:
+    volumes:
+      - type: bind
+        source: "${ARM_DIR}/certs/arm-ca.crt"
+        target: "/etc/ssl/arm/arm-ca.crt"
+        read_only: true
+        bind:
+          selinux: z
+EOF
+rc=0; compose config -q 2>/dev/null || rc=$?
+check "with an overlay naming a dropped service, compose refuses the project (the case under test)" "1" "$rc"
+rc=0; (cmd_compose config -q) 2>"${TMP}/retired.err" || rc=$?
+check "armctl compose runs with an overlay naming a dropped service" "0" "$rc"
+check "armctl compose: the warning names the dropped service" "yes" \
+    "$(grep -qF "arm-ripper-sr0: no longer defined" "${TMP}/retired.err" && echo yes || echo no)"
+check "armctl compose leaves no copy of the overlay behind" "" \
+    "$(find "${ARM_DIR}/.armctl" -name 'selinux-overlay.*' ! -name selinux-overlay.yml)"
+
 exit "$fail"

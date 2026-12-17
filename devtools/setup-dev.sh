@@ -145,6 +145,10 @@ selinux_dev_prepare "${ROOT_DIR}" "${SELINUX_OVERLAY_NAME}"
 if [[ "${ACTION}" == "down" ]]; then
     require docker "Install docker first."
     require_compose
+    # `down` does not rewrite the overlay. One from an earlier `up` may name a
+    # service or folder the compose files or .env have since dropped or moved;
+    # compose would refuse the project, so those entries go first.
+    selinux_dev_drop_drift "${ROOT_DIR}" "${SELINUX_OVERLAY_NAME}"
     remove_spawned_containers
     remove_retired_services
     echo "==> stopping the compose stack"

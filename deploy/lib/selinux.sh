@@ -45,6 +45,12 @@
 # mount) -> selinux_report (hints and summary, stderr) and selinux_emit_overlay
 # (YAML, stdout). selinux_apply is the entry point both callers share.
 #
+# Because the overlay restates each source, it holds them as they were when it
+# was written. Between runs, a change to .env, an override or the compose files
+# leaves it behind (selinux_overlay_drift). setup-dev.sh down and armctl compose
+# leave out the entries that no longer match; a plain `docker compose` in dev
+# cannot, which .env.example states.
+#
 # ARM_SELINUX_LABELS in .env: auto (default; follow `docker info`), on, off.
 
 SELINUX_OVERLAY_EMPTY='services: {}'
@@ -617,5 +623,143 @@ selinux_apply() {
         write_selinux_overlay "${overlay}" "${writer}"
     else
         selinux_clear_overlay "${overlay}"
+    fi
+}
+
+# --- an overlay the settings have moved past -------------------------------
+# Compose takes no bind mount without a source, and replaces a mount by its
+# target, so the overlay restates each source and option it labels. Written by
+# one run, it then holds them as they were: after a change to .env, an override
+# or the compose files, layering it on would mount the old folder, bring back a
+# mount the files have dropped, or, for a service they no longer define, make
+# every compose command fail. setup-dev.sh up and armctl up rewrite it; these
+# are for the commands in between.
+
+# selinux_services: the service names of a compose document on stdin.
+selinux_services() {
+    awk '/^[^ ]/ { insvc = ($0 == "services:"); next }
+         insvc && /^  [^ ]/ { s = substr($0, 3); sub(/:$/, "", s); print s }'
+}
+
+# selinux_unconfined_services: the services an overlay on stdin runs with
+# label=disable.
+selinux_unconfined_services() {
+    awk '/^[^ ]/     { svc = ""; so = 0; next }
+         /^  [^ ]/   { svc = substr($0, 3); sub(/:$/, "", svc); so = 0; next }
+         /^    [^ ]/ { so = ($0 == "    security_opt:"); next }
+         so && svc != "" && $0 == "      - label=disable" { print svc }'
+}
+
+# selinux_overlay_has_entries <path>: true when the file is an overlay that
+# changes something (not missing, not `services: {}`).
+selinux_overlay_has_entries() {
+    [[ -f "$1" ]] && grep -qx 'services:' "$1"
+}
+
+# selinux_overlay_drift <overlay>: compare the overlay with the config of the
+# stack without it (`docker compose config` on stdin). Prints one line per
+# overlay entry that no longer matches, tab-separated:
+#   <svc> <target, or - for the whole service> <why>
+selinux_overlay_drift() {
+    local overlay="$1" cfg svc target ro chp prop src now
+    local -A base=() defined=()
+    cfg="$(cat)"
+    while IFS= read -r svc; do
+        [[ -n "${svc}" ]] || continue
+        defined["${svc}"]=1
+    done < <(selinux_services <<<"${cfg}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        [[ -n "${svc}" && "${svc}" != "!" ]] || continue
+        base["${svc}"$'\t'"${target}"]="${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}"
+    done < <(selinux_bind_mounts <<<"${cfg}")
+    while IFS= read -r svc; do
+        [[ -n "${svc}" && -z "${defined[${svc}]+x}" ]] || continue
+        printf '%s\t-\tno longer defined\n' "${svc}"
+    done < <(selinux_services < "${overlay}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        # The mounts of a service that is gone were reported with it.
+        [[ -n "${svc}" && -n "${defined[${svc}]+x}" ]] || continue
+        now="${base[${svc}$'\t'${target}]-}"
+        if [[ -z "${now}" ]]; then
+            printf '%s\t%s\tno longer a bind mount\n' "${svc}" "${target}"
+        elif [[ "${now##*$'\t'}" != "${src}" ]]; then
+            printf '%s\t%s\tsource is now %s (the overlay has %s)\n' "${svc}" "${target}" "${now##*$'\t'}" "${src}"
+        elif [[ "${now}" != "${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}" ]]; then
+            printf '%s\t%s\tits read_only, create_host_path or propagation changed\n' "${svc}" "${target}"
+        fi
+    done < <(selinux_bind_mounts < "${overlay}")
+}
+
+# selinux_overlay_without <overlay> <drift> <writer>: print the overlay without
+# the entries <drift> (selinux_overlay_drift's lines) names. What still matches
+# keeps its label; the rest falls back to the compose files' own mounts.
+selinux_overlay_without() {
+    local overlay="$1" drift="$2" writer="$3" svc target ro chp prop src
+    local -A gone=() unconfined=() mounts=()
+    while IFS=$'\t' read -r svc target _; do
+        [[ -n "${svc}" ]] || continue
+        gone["${svc}"$'\t'"${target}"]=1
+    done <<<"${drift}"
+    while IFS= read -r svc; do
+        [[ -n "${svc}" ]] || continue
+        unconfined["${svc}"]=1
+    done < <(selinux_unconfined_services < "${overlay}")
+    while IFS=$'\t' read -r svc target ro chp prop src; do
+        [[ -n "${svc}" && "${svc}" != "!" && -z "${gone[${svc}$'\t'${target}]+x}" ]] || continue
+        mounts["${svc}"]+="label"$'\t'"${svc}"$'\t'"${target}"$'\t'"${ro}"$'\t'"${chp}"$'\t'"${prop}"$'\t'"${src}"$'\n'
+    done < <(selinux_bind_mounts < "${overlay}")
+    while IFS= read -r svc; do
+        [[ -n "${svc}" && -z "${gone[${svc}$'\t'-]+x}" ]] || continue
+        if [[ -n "${unconfined[${svc}]+x}" ]]; then printf 'socket\t%s\n' "${svc}"; fi
+        printf '%s' "${mounts[${svc}]-}"
+    done < <(selinux_services < "${overlay}") | selinux_emit_overlay "${writer}"
+}
+
+# selinux_drift_warning <overlay> <drift> <what happens> <command that rewrites
+# it>: all on stderr, so `armctl compose config` output stays clean.
+selinux_drift_warning() {
+    local svc target why
+    {
+        arm_warn "SELinux: $1 no longer matches the compose files or .env; $3:"
+        while IFS=$'\t' read -r svc target why; do
+            [[ -n "${svc}" ]] || continue
+            if [[ "${target}" == - ]]; then
+                arm_sub "         ${svc}: ${why}"
+            else
+                arm_sub "         ${svc} ${target}: ${why}"
+            fi
+        done <<<"$2"
+        arm_sub "       '$4' writes it again for the current settings."
+    } >&2
+}
+
+# selinux_dev_drop_drift <root dir> <overlay name>: setup-dev.sh down, before
+# its first compose command. When .env's COMPOSE_FILE (or one exported in the
+# shell) loads the overlay, compare it with the config of the other files and
+# drop the entries that no longer match, so compose accepts the project and a
+# manual `docker compose up` does not reach for an old folder. What still
+# matches stays, label=disable included.
+selinux_dev_drop_drift() {
+    local root="$1" name="$2" overlay="$1/$2" sep files f rest="" cfg drift
+    local -a list=()
+    sep="$(selinux_compose_separator)"
+    files="${COMPOSE_FILE-$(env_file_value COMPOSE_FILE)}"
+    selinux_list_names "${files}" "${sep}" "${name}" || return 0
+    selinux_overlay_has_entries "${overlay}" || return 0
+    IFS="${sep}" read -r -a list <<<"${files}"
+    for f in "${list[@]}"; do
+        [[ -n "${f}" && "${f}" != "${name}" ]] || continue
+        rest+="${rest:+${sep}}${f}"
+    done
+    # Compose reports a broken file list itself, on the command that follows.
+    cfg="$(COMPOSE_FILE="${rest:-docker-compose.yml}" compose config 2>/dev/null)" || return 0
+    drift="$(selinux_overlay_drift "${overlay}" <<<"${cfg}")"
+    [[ -n "${drift}" ]] || return 0
+    selinux_drift_warning "${overlay}" "${drift}" "dropping these entries from it" "bash devtools/setup-dev.sh up"
+    if selinux_overlay_without "${overlay}" "${drift}" devtools/setup-dev.sh > "${overlay}.tmp"; then
+        mv "${overlay}.tmp" "${overlay}"
+    else
+        rm -f "${overlay}.tmp"
+        selinux_empty_overlay "${overlay}"
     fi
 }

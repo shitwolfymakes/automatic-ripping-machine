@@ -314,6 +314,108 @@ out="$(se_dev 'COMPOSE_FILE=docker-compose.yml:docker-compose.selinux.yml\n' no 
 se_has "selinux apply: no longer needed: the overlay is emptied, not removed" "FILE=services: {}|" "$out"
 se_has "selinux apply: no longer needed: COMPOSE_FILE still names it" "ENV=docker-compose.yml:docker-compose.selinux.yml" "$out"
 present "the generated SELinux overlay is gitignored" '^/docker-compose\.selinux\.yml$' "${ROOT}/.gitignore"
+
+# --- setup-dev.sh down with an overlay an earlier `up` wrote ------------------
+# The real script, in a scratch checkout whose docker-compose.yml is the
+# template. `docker` is a stub: `compose config` and `compose version` go to the
+# real docker compose, and every other compose command loads the project for
+# real (`compose config -q`) before it is recorded, as compose would. No daemon
+# is touched.
+if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+    DOWN="$(mktemp -d)"
+    REAL_DOCKER="$(command -v docker)"
+    mkdir -p "${DOWN}/bin" "${DOWN}/root/devtools" "${DOWN}/root/deploy"
+    cat > "${DOWN}/bin/docker" <<'STUB'
+#!/usr/bin/env bash
+echo "docker $*" >> "${DOWN_LOG}"
+[[ "$1" == compose ]] || exit 0
+case "$2" in
+    version|config) exec "${REAL_DOCKER}" "$@" ;;
+    *) exec "${REAL_DOCKER}" compose config -q ;;
+esac
+STUB
+    chmod +x "${DOWN}/bin/docker"
+    cp "${SETUP}" "${DOWN}/root/devtools/"
+    cp -R "${LIB}" "${DOWN}/root/deploy/lib"
+    cp "${TEMPLATE}" "${DOWN}/root/docker-compose.yml"
+    # down_prepare <.env COMPOSE_FILE> <overlay plan, or - for no overlay file>
+    # [override text]: a fresh scratch .env, overlay and override.
+    down_prepare() {
+        local root="${DOWN}/root"
+        rm -f "${root}/.env" "${root}/docker-compose.selinux.yml" "${root}/docker-compose.override.yml"
+        cp "${ROOT}/.env.example" "${root}/.env"
+        printf 'COMPOSE_FILE=%s\n' "$1" >> "${root}/.env"
+        if [[ "$2" != - ]]; then
+            dev_out 'selinux_emit_overlay devtools/setup-dev.sh' <<<"$2" > "${root}/docker-compose.selinux.yml"
+        fi
+        if [[ -n "${3:-}" ]]; then printf '%s\n' "$3" > "${root}/docker-compose.override.yml"; fi
+    }
+    # down_run <down_prepare's arguments>: prepare, run `setup-dev.sh down`, and
+    # print its output, rc, whether it stopped the stack, and the overlay.
+    down_run() {
+        local root="${DOWN}/root" rc=0
+        down_prepare "$@"
+        : > "${DOWN}/log"
+        env -u COMPOSE_FILE PATH="${DOWN}/bin:${PATH}" DOWN_LOG="${DOWN}/log" REAL_DOCKER="${REAL_DOCKER}" \
+            bash "${root}/devtools/setup-dev.sh" down > "${DOWN}/out" 2>&1 || rc=$?
+        cat "${DOWN}/out"
+        echo "rc=${rc}"
+        echo "RAN=$(grep -c '^docker compose down$' "${DOWN}/log")"
+        if [[ -f "${root}/docker-compose.selinux.yml" ]]; then
+            printf 'OVERLAY:\n%s\n' "$(cat "${root}/docker-compose.selinux.yml")"
+        fi
+    }
+    # down_config: what a manual `docker compose config` in the scratch checkout
+    # gives (with .env's COMPOSE_FILE), or FAILED.
+    down_config() {
+        (cd "${DOWN}/root" && env -u COMPOSE_FILE "${REAL_DOCKER}" compose config 2>/dev/null) || echo FAILED
+    }
+    R="${DOWN}/root"
+    mkdir -p "${R}/arm/raw" "${R}/arm/raw-new" "${R}/arm/db" "${R}/arm/certs"
+    LISTED="docker-compose.yml:docker-compose.selinux.yml"
+    # What an `up` wrote while the stack still had arm-ripper-sr0 (retired since).
+    PLAN=$'socket\tarm-backend\nlabel\tarm-backend\t/raw\t0\t0\t-\t'"${R}"$'/arm/raw\nlabel\tarm-db\t/var/lib/postgresql\t0\t0\t-\t'"${R}"'/arm/db'
+    PLAN_SR0="${PLAN}"$'\nlabel\tarm-ripper-sr0\t/etc/ssl/arm/arm-ca.crt\t1\t0\t-\t'"${R}"'/arm/certs/arm-ca.crt'
+
+    # The case under test: compose refuses the project with that overlay.
+    down_prepare "${LISTED}" "${PLAN_SR0}"
+    check "selinux down: an overlay naming a service the template lacks breaks compose (the case under test)" \
+        FAILED "$(down_config | tail -n 1)"
+
+    out="$(down_run "${LISTED}" "${PLAN_SR0}")"
+    se_has "selinux down: with that overlay, down succeeds" "rc=0" "$out"
+    se_has "selinux down: and stops the stack" "RAN=1" "$out"
+    se_has "selinux down: says which entry it dropped" "arm-ripper-sr0: no longer defined" "$out"
+    se_has "selinux down: names the command that writes it in full" "'bash devtools/setup-dev.sh up' writes it again" "$out"
+    se_lacks "selinux down: the dropped service is gone from the overlay" "arm-ripper-sr0" "${out#*OVERLAY:}"
+    se_has "selinux down: the backend keeps label=disable" $'  arm-backend:\n    security_opt:\n      - label=disable' "${out#*OVERLAY:}"
+    se_has "selinux down: an entry that still matches keeps its label" "source: \"${R}/arm/db\"" "${out#*OVERLAY:}"
+    cfg="$(down_config)"
+    se_lacks "selinux down: a manual docker compose works again afterwards" "FAILED" "${cfg}"
+
+    # An override repoints /raw after the overlay was written.
+    override=$'services:\n  arm-backend:\n    volumes:\n      - ./arm/raw-new:/raw'
+    out="$(down_run "docker-compose.yml:docker-compose.override.yml:docker-compose.selinux.yml" "${PLAN}" "${override}")"
+    se_has "selinux down: a folder moved by an override: down succeeds" "rc=0" "$out"
+    se_has "selinux down: the moved mount is named" "arm-backend /raw: source is now ${R}/arm/raw-new (the overlay has ${R}/arm/raw)" "$out"
+    se_lacks "selinux down: the moved mount is gone from the overlay" "target: \"/raw\"" "${out#*OVERLAY:}"
+    cfg="$(down_config)"
+    se_has "selinux down: a manual docker compose then mounts the folder the override names" "source: ${R}/arm/raw-new" "${cfg}"
+    se_lacks "selinux down: and not the old one" "source: ${R}/arm/raw"$'\n' "${cfg}"
+
+    out="$(down_run "${LISTED}" "${PLAN}")"
+    before="$(dev_out 'selinux_emit_overlay devtools/setup-dev.sh' <<<"${PLAN}")"
+    se_has "selinux down: an overlay that still matches: down succeeds" "rc=0" "$out"
+    check "selinux down: an overlay that still matches is left as written" "${before}" "$(cat "${R}/docker-compose.selinux.yml")"
+    se_lacks "selinux down: an overlay that still matches: nothing is said" "SELinux" "$out"
+
+    out="$(down_run "${LISTED}" -)"
+    se_has "selinux down: a listed overlay that is missing: down succeeds" "rc=0" "$out"
+    se_has "selinux down: a listed overlay that is missing is created empty" $'OVERLAY:\nservices: {}' "$out"
+    rm -rf "${DOWN}"
+else
+    echo "skip - docker compose not available; setup-dev.sh down not run"
+fi
 absent  "setup-dev no longer shells out to install.sh" 'install\.sh" *\\$' "${SETUP}"
 
 # --- compose template -----------------------------------------------------------
