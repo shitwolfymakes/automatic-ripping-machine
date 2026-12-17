@@ -71,6 +71,19 @@ afterEach(() => {
 });
 
 describe('TranscodingSettings', () => {
+	it('opens with the language fields in the group', () => {
+		// The form fills its values just after the first render, so every field type first renders without one.
+		setTranscoderEnabled(true);
+		const group = {
+			...GROUP,
+			fields: [...GROUP.fields, field('audio_languages', 'Audio languages', 'languages')]
+		} as SettingsGroup;
+		renderComponent(TranscodingSettings, {
+			props: { group, config: { ...CONFIG, audio_languages: ['eng'] }, onsaved: vi.fn() }
+		});
+		expect(within(screen.getByTestId('setting-audio_languages')).getByText(/English/)).toBeInTheDocument();
+	});
+
 	it('opens with the supported pill, then the toggle, with the GPU card after the fields', async () => {
 		setTranscoderEnabled(true);
 		render(GROUP);
