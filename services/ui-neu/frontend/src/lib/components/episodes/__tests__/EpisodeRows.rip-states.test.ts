@@ -36,6 +36,7 @@ const row = (status: TrackStatus, excluded: boolean, seconds: number | null, o: 
 		skip: false,
 		duplicateOf: null,
 		season: 1,
+		episode: 1,
 		seconds,
 		excluded,
 		status,

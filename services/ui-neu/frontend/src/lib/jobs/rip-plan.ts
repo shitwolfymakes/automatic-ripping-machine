@@ -28,6 +28,17 @@ export function tickMeaning(track: Pick<TrackView, 'status'>, job: PlanJob): Tic
 	return 'transcode-only';
 }
 
+/** Whether the title's tick can change: MakeMKV lists it, and it was not left out of the rip. */
+export function canTick(track: Pick<TrackView, 'status' | 'unrippable'>, job: PlanJob): boolean {
+	return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
+}
+
+/** One title's new tick, as the job PATCH takes it. */
+export interface TickEdit {
+	track_id: string;
+	excluded: boolean;
+}
+
 const TICK_TITLES: Record<TickMeaning, string> = {
 	'rip-and-transcode': 'Rip and transcode this title',
 	'transcode-only': 'Include this title in the transcode',

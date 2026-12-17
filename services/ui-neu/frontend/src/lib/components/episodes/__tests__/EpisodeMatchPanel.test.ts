@@ -39,11 +39,12 @@ vi.mock('$lib/api/jobs', () => ({
 	fetchNamingPreview: vi.fn(() =>
 		Promise.resolve({ routed: true, job_output_dir: '', job_output_name: '', items: [] })
 	),
-	updateTrack: vi.fn()
+	updateTrack: vi.fn(),
+	patchJob: vi.fn(() => Promise.resolve({}))
 }));
 
 import EpisodeMatchPanel from '../EpisodeMatchPanel.svelte';
-import { fetchNamingPreview, updateTrack } from '$lib/api/jobs';
+import { fetchNamingPreview, patchJob, updateTrack } from '$lib/api/jobs';
 import { clearEpisodeMatch, fetchEpisodes, fetchSeasons, matchIdentity, unpinIdentity } from '$lib/api/identity';
 import type { IdentityView, JobView, MatchPreview, TrackView } from '$lib/types/api.gen';
 
@@ -101,6 +102,50 @@ beforeEach(() => {
 afterEach(async () => {
 	cleanup();
 	await setRole('admin');
+});
+
+describe('EpisodeMatchPanel order and include all', () => {
+	const refs = () =>
+		screen.getAllByRole('button', { name: /^Edit placement for/ }).map((b) => b.getAttribute('aria-label')?.slice(-3));
+
+	it('lists the tracks in episode order, with the unplaced last', async () => {
+		const episodes = [2, 3, null, 1, 4, 5];
+		fetchIdentity.mockResolvedValue({
+			...applied,
+			tracks: applied.tracks!.map((t, i) => ({
+				...t,
+				role: episodes[i] ? 'episode' : null,
+				episode_number: episodes[i]
+			}))
+		});
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		await screen.findByText('5 of 6 tracks placed');
+		expect(refs()).toEqual(['t03', 't00', 't01', 't04', 't05', 't02']);
+	});
+
+	it('saves every tick at once and reloads', async () => {
+		const onchanged = vi.fn();
+		const some = tracks.map((t, i) => ({ ...t, excluded: i > 3 }));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks: some, matching: false, onchanged } });
+		await fireEvent.click(await screen.findByRole('checkbox', { name: 'Include every track' }));
+		expect(patchJob).toHaveBeenCalledWith('job_1', {
+			tracks: [
+				{ track_id: 'trk_4', excluded: false },
+				{ track_id: 'trk_5', excluded: false }
+			]
+		});
+		await waitFor(() => expect(onchanged).toHaveBeenCalled());
+	});
+
+	it('offers to try again when saving them fails', async () => {
+		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
+		await fireEvent.click(await screen.findByRole('checkbox', { name: 'Include every track' }));
+		expect(await screen.findByText('Could not update the tracks (boom).')).toBeInTheDocument();
+		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledTimes(2));
+		await waitFor(() => expect(screen.queryByText(/Could not update the tracks/)).not.toBeInTheDocument());
+	});
 });
 
 describe('EpisodeMatchPanel', () => {

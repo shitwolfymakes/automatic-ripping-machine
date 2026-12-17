@@ -6,9 +6,10 @@
 	// previewed source's and shows the output names after the apply.
 	import { placementMark, proposalCell, type EpisodeRow } from '../../episodes/episode-model';
 	import type { OutputNames } from '../../episodes/output-names';
-	import { rowRipState, tickMeaning, tickTitle, type RipMark } from '$lib/jobs/rip-plan';
+	import { rowRipState, tickMeaning, tickTitle, type RipMark, type TickEdit } from '$lib/jobs/rip-plan';
 	import type { JobView } from '$lib/types/api.gen';
 	import InlineField from '../shared/InlineField.svelte';
+	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import SeasonSelect from './SeasonSelect.svelte';
 
 	interface Props {
@@ -40,6 +41,8 @@
 		onrevert?: (trackId: string) => void;
 		/** Include or leave out a track; absent shows the state as text. */
 		onexclude?: (trackId: string, excluded: boolean) => void;
+		/** Save many ticks at once, answering whether they were saved; absent hides the box that does it. */
+		onexcludeall?: (edits: TickEdit[]) => Promise<boolean>;
 		/** The live rip percent of a track being ripped; null before its first report. */
 		ripPct?: (trackId: string) => number | null;
 	}
@@ -62,6 +65,7 @@
 		onrename,
 		onrevert,
 		onexclude,
+		onexcludeall,
 		ripPct
 	}: Props = $props();
 
@@ -101,6 +105,9 @@
 	const RIP_CHIP: Record<RipMark['tone'], string | null> = { ripping: 'chip', failed: 'chip chip-danger', note: null };
 	const ripStateOf = (row: EpisodeRow) =>
 		rowRipState(row, job, row.status === 'in_progress' ? (ripPct?.(row.trackId) ?? null) : null);
+	const tickable = $derived(
+		rows.filter((r) => ripStateOf(r).locked === null).map((r) => ({ id: r.trackId, excluded: r.excluded }))
+	);
 	const conf = (c: number | null) => (c == null ? '' : c.toFixed(2));
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
@@ -257,6 +264,12 @@
 	</span>
 {/snippet}
 
+{#snippet includeAll(text: string)}
+	<span class="episode-rows-include">
+		{#if onexcludeall}<SelectAllBox tracks={tickable} label="Include every track" onset={onexcludeall} />{/if}{text}
+	</span>
+{/snippet}
+
 {#snippet actions(row: EpisodeRow)}
 	{#if rowErrors[row.trackId]}
 		<span class="field-error" role="alert">Not saved: {rowErrors[row.trackId]}</span>
@@ -269,6 +282,7 @@
 {/snippet}
 
 {#if phone}
+	{#if onexcludeall}<div class="episode-rows-muted episode-rows-all">{@render includeAll('Include all')}</div>{/if}
 	<ul class="episode-rows-cards">
 		{#each rows as row (row.trackId)}
 			<li class="episode-rows-card">
@@ -289,7 +303,7 @@
 		<table class="table table-compact episode-rows-table">
 			<thead>
 				<tr>
-					<th class="table-header">Include</th>
+					<th class="table-header">{@render includeAll('Include')}</th>
 					{#if proposedLabel}
 						<th class="table-header">Placement now</th>
 						<th class="table-header">{proposedLabel} proposes</th>
@@ -436,6 +450,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.5rem;
+	}
+	/* lines the box up with the ones in the cards below */
+	.episode-rows-all {
+		padding: 0 0.75rem;
 	}
 	.episode-rows-card {
 		display: flex;

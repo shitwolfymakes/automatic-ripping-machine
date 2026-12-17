@@ -10,7 +10,8 @@
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { categoryText } from '$lib/jobs/review-rows';
-	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
+	import { canTick, tickMeaning, tickTitle, type TickEdit } from '$lib/jobs/rip-plan';
+	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import {
 		NOT_LISTED_LABEL,
 		keptReasonText,
@@ -85,16 +86,8 @@
 	let notContentOpen = $state(false);
 	let showTable = $derived(!notContent || notContentOpen);
 
-	function canRip(track: TrackView): boolean {
-		return !track.unrippable && tickMeaning(track, job) !== 'not-ripped';
-	}
-
 	// The select-all covers the kept rows that can rip; family members have their own choices.
-	let tickable = $derived(group.kept.filter(canRip));
-	let tickedCount = $derived(tickable.filter((t) => !t.excluded).length);
-	let allTicked = $derived(tickable.length > 0 && tickedCount === tickable.length);
-	let someTicked = $derived(tickedCount > 0 && !allTicked);
-	let showSelectAll = $derived(canEdit && !notContent && tickable.length > 0);
+	let tickable = $derived(canEdit && !notContent ? group.kept.filter((t) => canTick(t, job)) : []);
 	let showReset = $derived(canReset ?? canEdit);
 	// The card's own seven-column grid; a caller's columns size themselves.
 	let cardGrid = $derived(!head && !row);
@@ -147,18 +140,16 @@
 		}
 	}
 
-	async function selectAll(input: HTMLInputElement) {
-		const excluded = allTicked;
-		const edits = tickable.filter((t) => (t.excluded ?? false) !== excluded).map((t) => ({ track_id: t.id, excluded }));
+	async function setTicks(edits: TickEdit[]): Promise<boolean> {
 		busy = true;
 		error = null;
 		try {
 			await patchJob(job.id, { tracks: edits });
 			onrefresh?.();
+			return true;
 		} catch (e) {
 			error = `Failed to update the titles: ${toErrorMessage(e, 'Unknown error')}`;
-			input.checked = allTicked;
-			input.indeterminate = someTicked;
+			return false;
 		} finally {
 			busy = false;
 		}
@@ -197,16 +188,7 @@
 </script>
 
 {#snippet selectAllBox()}
-	{#if showSelectAll}
-		<input
-			type="checkbox"
-			aria-label="Rip every title in {name}"
-			checked={allTicked}
-			indeterminate={someTicked}
-			disabled={busy}
-			onchange={(e) => selectAll(e.currentTarget)}
-		/>
-	{/if}
+	<SelectAllBox tracks={tickable} label="Rip every title in {name}" disabled={busy} onset={setTicks} />
 {/snippet}
 
 {#snippet familyHead()}
@@ -377,7 +359,7 @@
 							<th class="table-header">Length</th>
 							<th class="table-header">Size</th>
 							<th class="table-header">
-								{#if showSelectAll}
+								{#if tickable.length > 0}
 									<span class="flex items-center gap-1.5">
 										{@render selectAllBox()}
 										Rip
