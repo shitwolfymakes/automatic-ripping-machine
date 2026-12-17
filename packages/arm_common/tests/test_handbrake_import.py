@@ -7,7 +7,7 @@ from typing import Any
 
 import pytest
 
-from arm_common.enums import ContainerFormat
+from arm_common.enums import ContainerFormat, DeinterlaceBehaviour, HwDecodeBehaviour
 from arm_common.handbrake_schema.importer import (
     VCE_CONVERTED_WARNING,
     ExportNotRecognised,
@@ -65,6 +65,22 @@ def test_a_pinned_import_is_marked_imported(hb_schema, plex_export):
 
 def test_a_pinned_import_starts_with_arms_changes_off(hb_schema, plex_export):
     assert _only(hb_schema, plex_export).proposal.behaviours == IMPORT_START_BEHAVIOURS
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        (4, HwDecodeBehaviour.AUTO),
+        (2, HwDecodeBehaviour.AUTO),
+        (-2147483644, HwDecodeBehaviour.AUTO),  # NVDec with HandBrake's force bit, as HandBrakeCLI exports it
+        (0, HwDecodeBehaviour.OFF),
+        (1, HwDecodeBehaviour.OFF),  # software
+    ],
+)
+def test_a_pinned_import_keeps_hardware_decoding_as_exported(hb_schema, plex_export, value, expected):
+    behaviours = _only(hb_schema, _export(plex_export, VideoHWDecode=value)).proposal.behaviours
+    assert behaviours.hw_decode is expected
+    assert behaviours.deinterlace is DeinterlaceBehaviour.OFF
 
 
 def test_response_reports_versions(hb_schema, plex_export):

@@ -34,7 +34,7 @@ from arm_common.schemas import (
     TranscodePresetUpdateRequest,
     TranscodePresetView,
 )
-from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS, PresetBehaviours
+from arm_common.transcode_behaviours import PresetBehaviours, import_start_behaviours
 
 router = APIRouter(prefix="/api/transcode-presets", tags=["transcode-presets"])
 
@@ -256,7 +256,7 @@ async def create_transcode_preset(
     )
     behaviours = req.behaviours
     if behaviours is None and req.imported:
-        behaviours = IMPORT_START_BEHAVIOURS
+        behaviours = import_start_behaviours((settings or {}).get("common", {}).get("VideoHWDecode"))
     row = TranscodePreset(
         name=req.name,
         media_type=req.media_type,

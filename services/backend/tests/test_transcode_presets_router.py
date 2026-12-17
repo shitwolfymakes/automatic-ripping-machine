@@ -482,6 +482,17 @@ def test_import_create_starts_with_behaviours_off(signing_key: bytes) -> None:
     assert db.rows["transcode_presets"][0].imported is True
 
 
+def test_import_create_keeps_the_exports_hardware_decoding(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    _with_schema(app)
+    body = {**_CREATE_BODY, "imported": True, "handbrake_settings": {"common": {"VideoHWDecode": 4}}}
+    with TestClient(app) as client:
+        r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
+    assert r.status_code == 201
+    assert r.json()["behaviours"] == {"deinterlace": "off", "hw_decode": "auto"}
+
+
 def test_import_create_keeps_the_behaviours_it_is_given(signing_key: bytes) -> None:
     db = FakeSession()
     app, token = _make_app(signing_key, db)
