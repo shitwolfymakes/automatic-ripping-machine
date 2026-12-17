@@ -1265,8 +1265,9 @@ describe('tracks table', () => {
 		const rows = trackRows();
 		expect(text(cellOf(rows[0], 'Episode'))).toBe('Show - S01E01.mkv');
 		expect(text(cellOf(rows[1], 'Episode'))).toBe('2');
-		expect(text(cellOf(rows[3], 'Episode'))).toBe('4 Fourth');
-		expect(text(cellOf(rows[2], 'Episode'))).toBe('-');
+		// In episode order: the title with no episode is last.
+		expect(text(cellOf(rows[2], 'Episode'))).toBe('4 Fourth');
+		expect(text(cellOf(rows[3], 'Episode'))).toBe('-');
 	});
 
 	it('shows the preview name with a custom badge, else excluded, else a dash, in Filename', async () => {
@@ -1351,7 +1352,8 @@ describe('tracks table', () => {
 		it('lets an admin exclude a track and reloads the job', async () => {
 			loadJobPage(tvDetail({}, series()));
 			await screen.findByText('Tracks (3)');
-			const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
+			// The first box is the header's, for every title.
+			const boxes = (screen.getAllByRole('checkbox') as HTMLInputElement[]).slice(1);
 			expect(boxes.map((b) => b.checked)).toEqual([true, false, true]);
 			await fireEvent.click(boxes[0]);
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledWith(JOB, 'trk_1', { excluded: true }));
@@ -1361,7 +1363,7 @@ describe('tracks table', () => {
 		it('includes an excluded track again', async () => {
 			loadJobPage(tvDetail({}, series()));
 			await screen.findByText('Tracks (3)');
-			await fireEvent.click(screen.getAllByRole('checkbox')[1]);
+			await fireEvent.click(screen.getAllByRole('checkbox')[2]);
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledWith(JOB, 'trk_2', { excluded: false }));
 		});
 

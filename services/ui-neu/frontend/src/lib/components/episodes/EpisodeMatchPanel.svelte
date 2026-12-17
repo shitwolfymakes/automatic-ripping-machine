@@ -7,7 +7,7 @@
 	import type { ConfigView, JobView, TrackView } from '$lib/types/api.gen';
 	import { fetchConfigView } from '$lib/api/config';
 	import { clearEpisodeMatch, unpinIdentity } from '$lib/api/identity';
-	import { updateTrack } from '$lib/api/jobs';
+	import { patchJob, updateTrack } from '$lib/api/jobs';
 	import { isAdmin } from '$lib/stores/auth';
 	import { EpisodeIdentity } from '$lib/stores/episode-identity.svelte';
 	import { EpisodeLists } from '$lib/stores/episode-lists.svelte';
@@ -30,6 +30,7 @@
 	import { automaticPhrases } from '$lib/episodes/automatic';
 	import { activeSource, DISC_MAP_SOURCE, pickerSourceFor, sourceLabel as labelOf } from '$lib/episodes/sources';
 	import { switcherSources, type SwitcherSource } from '$lib/episodes/switcher';
+	import { inEpisodeOrder } from '$lib/episodes/episode-order';
 	import { namesOf } from '$lib/episodes/output-names';
 	import {
 		heldSeason,
@@ -39,6 +40,7 @@
 		type SeasonCandidate
 	} from '$lib/episodes/hold';
 	import { fillRestForm, previewForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
+	import type { TickEdit } from '$lib/jobs/rip-plan';
 	import { shownPct } from '$lib/jobs/high-water';
 	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
@@ -271,8 +273,14 @@
 	// The season a row's list comes from: its own, else the disc's; null when
 	// none is known (the disc's season is never assumed).
 	const seasonOf = (row: EpisodeRow): number | null => savedOrPicked(row) ?? discSeason;
-	// The rows as shown: each carries its own season (EpisodeRows falls back to the disc's).
-	const shownRows = $derived(rows.map((r) => ({ ...r, season: savedOrPicked(r) })));
+	// The rows as shown: in episode order by their saved placement, so a row stays put while its season is being
+	// picked. Each carries its own season (EpisodeRows falls back to the disc's).
+	const shownRows = $derived(
+		inEpisodeOrder(rows, (r) => ({ season: r.season ?? job.season ?? null, episode: r.episode })).map((r) => ({
+			...r,
+			season: savedOrPicked(r)
+		}))
+	);
 
 	// Every season a row shows gets its episode list, once per job and source.
 	// Tracked on identity (through rows) so a reload retries a list that failed.
@@ -385,6 +393,21 @@
 	// Include or leave a track out of the transcode output, from the same rows.
 	function setExcluded(trackId: string, excluded: boolean) {
 		return saveTrack(trackId, { excluded });
+	}
+	// The same for every track at once, in one save.
+	async function setAllExcluded(edits: TickEdit[]): Promise<boolean> {
+		runner.error = null;
+		const jobId = job.id;
+		try {
+			await patchJob(jobId, { tracks: edits });
+		} catch (e) {
+			if (job.id === jobId)
+				runner.fail(`Could not update the tracks (${errorMessage(e, 'error')}).`, () => setAllExcluded(edits));
+			return false;
+		}
+		await reload();
+		onchanged?.();
+		return true;
 	}
 </script>
 
@@ -514,6 +537,7 @@
 				onrename={rename}
 				onrevert={revert}
 				onexclude={canAct ? setExcluded : undefined}
+				onexcludeall={canAct ? setAllExcluded : undefined}
 				{ripPct}
 			/>
 		{/if}

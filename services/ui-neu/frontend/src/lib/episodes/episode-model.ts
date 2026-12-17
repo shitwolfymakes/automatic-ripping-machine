@@ -43,6 +43,8 @@ export interface EpisodeRow {
 	duplicateOf: string | null;
 	/** The track's saved season; null when none is set (never assumed). */
 	season: number | null;
+	/** The episode the track is placed on (the first of a span); null when it holds none. */
+	episode: number | null;
 	seconds: number | null;
 	/** Left out of the transcode output. */
 	excluded: boolean;
@@ -185,6 +187,7 @@ export function buildRows(
 			skip: !excluded && proposal?.selected === false,
 			duplicateOf: repeats.get(track.id)?.join(', ') ?? null,
 			season: t?.season ?? track.season ?? null,
+			episode: span(t)?.from ?? null,
 			seconds: track.duration_seconds ?? track.expected_duration_seconds ?? null,
 			excluded,
 			status: track.status,

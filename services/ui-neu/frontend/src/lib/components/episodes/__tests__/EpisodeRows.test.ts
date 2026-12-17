@@ -25,6 +25,7 @@ const row = (status: TrackStatus, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	skip: false,
 	duplicateOf: null,
 	season: 1,
+	episode: 1,
 	seconds: 600,
 	excluded: status === 'skipped',
 	status,
@@ -40,6 +41,30 @@ function box(status: TrackStatus, job: Parameters<typeof createJob>[0]): HTMLEle
 	});
 	return screen.getAllByRole('checkbox', { name: 'Include t00' })[0];
 }
+
+describe('EpisodeRows include all', () => {
+	const disc = [
+		row('queued', { trackId: 'a', ref: 't00', excluded: true }),
+		row('queued', { trackId: 'b', ref: 't01' }),
+		row('skipped', { trackId: 'c', ref: 't02' })
+	];
+	const all = () => screen.getByRole('checkbox', { name: 'Include every track' });
+
+	it.each([
+		['the table header', false],
+		['above the cards on a phone', true]
+	])('ticks every track that can be included, from %s', async (_name, phone) => {
+		const onexcludeall = vi.fn(() => Promise.resolve(true));
+		renderComponent(EpisodeRows, { job: createJob(), rows: disc, phone, onexclude: () => {}, onexcludeall });
+		await fireEvent.click(all());
+		expect(onexcludeall).toHaveBeenCalledWith([{ track_id: 'a', excluded: false }]);
+	});
+
+	it.each([false, true])('is absent for a reader (phone: %s)', (phone) => {
+		renderComponent(EpisodeRows, { job: createJob(), rows: disc, phone });
+		expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+	});
+});
 
 describe('EpisodeRows include box', () => {
 	it('rips and transcodes in per-title mode before the rip', () => {
