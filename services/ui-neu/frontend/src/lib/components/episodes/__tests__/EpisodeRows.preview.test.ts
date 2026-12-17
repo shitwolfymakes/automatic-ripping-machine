@@ -27,6 +27,7 @@ const row = (i: number, o: Partial<EpisodeRow> = {}): EpisodeRow => ({
 	duplicateOf: null,
 	season: 1,
 	episode: 1,
+	unrippable: false,
 	seconds: 3072,
 	excluded: false,
 	status: 'queued',

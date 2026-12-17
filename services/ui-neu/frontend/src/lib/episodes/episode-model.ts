@@ -48,6 +48,8 @@ export interface EpisodeRow {
 	seconds: number | null;
 	/** Left out of the transcode output. */
 	excluded: boolean;
+	/** MakeMKV does not list the title, so it can never be included. */
+	unrippable: boolean;
 	/** The track's rip status; a skipped one was never ripped. */
 	status: TrackStatus;
 	/** The picker option that is this row's current placement ('' when none): a
@@ -190,6 +192,7 @@ export function buildRows(
 			episode: span(t)?.from ?? null,
 			seconds: track.duration_seconds ?? track.expected_duration_seconds ?? null,
 			excluded,
+			unrippable: track.unrippable ?? false,
 			status: track.status,
 			pickValue
 		};
