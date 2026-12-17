@@ -25,5 +25,6 @@ def test_0094_downgrade_drops_them() -> None:
 
 def test_0094_matches_the_models() -> None:
     config = Config.__table__.columns["rip_auto_skip_percent"]  # type: ignore[attr-defined]
-    assert not config.nullable and config.server_default.arg == "25"
+    assert not config.nullable
+    assert config.server_default.arg == "25"
     assert Job.__table__.columns["rip_auto_skip_percent"].nullable  # type: ignore[attr-defined]
