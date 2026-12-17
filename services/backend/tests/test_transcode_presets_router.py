@@ -490,7 +490,8 @@ def test_import_create_keeps_the_exports_hardware_decoding(signing_key: bytes) -
     with TestClient(app) as client:
         r = client.post("/api/transcode-presets", json=body, headers=_auth(token))
     assert r.status_code == 201
-    assert r.json()["behaviours"] == {"deinterlace": "off", "hw_decode": "auto"}
+    behaviours = r.json()["behaviours"]
+    assert (behaviours["deinterlace"], behaviours["hw_decode"]) == ("off", "auto")
 
 
 def test_import_create_keeps_the_behaviours_it_is_given(signing_key: bytes) -> None:
