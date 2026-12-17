@@ -105,6 +105,32 @@ describe('GpusCard', () => {
 		await waitFor(() => expect(screen.getByText('vainfo exited 1')).toBeInTheDocument());
 	});
 
+	it('lists each failed encoder under the GPU with its label and reason', async () => {
+		mockFetchGpus.mockResolvedValue([{ ...qsv, probe_encoder_errors: { nvenc_av1: 'AV1 not supported' } }]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByText('AV1: AV1 not supported')).toBeInTheDocument());
+		expect(screen.getByTestId('gpu-probe-failure-gpu_1-nvenc_av1')).toBeInTheDocument();
+	});
+
+	it('renders a 10-bit failure as a muted note and an 8-bit failure as an error', async () => {
+		mockFetchGpus.mockResolvedValue([
+			{ ...qsv, probe_encoder_errors: { nvenc_h265_10bit: 'no 10-bit', nvenc_av1: 'AV1 not supported' } }
+		]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByTestId('gpu-probe-failure-gpu_1-nvenc_av1')).toBeInTheDocument());
+		const tenBit = screen.getByTestId('gpu-probe-failure-gpu_1-nvenc_h265_10bit');
+		expect(tenBit).toHaveClass('gpus-card-note');
+		expect(tenBit).not.toHaveClass('field-error');
+		expect(screen.getByTestId('gpu-probe-failure-gpu_1-nvenc_av1')).toHaveClass('field-error');
+	});
+
+	it('shows no failure line when no encoder failed', async () => {
+		mockFetchGpus.mockResolvedValue([{ ...qsv, probe_encoder_errors: {} }]);
+		render(GpusCard);
+		await waitFor(() => expect(screen.getByText('Quick Sync')).toBeInTheDocument());
+		expect(screen.queryByTestId(/gpu-probe-failure-/)).not.toBeInTheDocument();
+	});
+
 	it('toggling calls updateGpu and applies the response', async () => {
 		mockFetchGpus.mockResolvedValue([qsv]);
 		mockUpdateGpu.mockResolvedValue({ ...qsv, enabled: false });

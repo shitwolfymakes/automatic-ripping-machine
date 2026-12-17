@@ -9,6 +9,7 @@ from __future__ import annotations
 import secrets
 from datetime import UTC, datetime
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
@@ -83,6 +84,14 @@ def test_list_surfaces_probe_state() -> None:
     assert by_id["gpu_1"]["probe_error"] is None
     assert by_id["gpu_2"]["probed_at"] is None
     assert by_id["gpu_2"]["probe_error"] == "vaapi init failed"
+
+
+def test_gpu_view_carries_probe_encoder_errors() -> None:
+    app, token, _db = _app([_gpu(probe_encoder_errors={"nvenc_h265_10bit": "no 10-bit"})])
+    with TestClient(app) as c:
+        r = c.get("/api/gpus", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["probe_encoder_errors"] == {"nvenc_h265_10bit": "no 10-bit"}
 
 
 def test_patch_toggles_enabled() -> None:
@@ -351,3 +360,42 @@ def test_delete_unknown_gpu_404() -> None:
         r = c.delete("/api/gpus/gpu_missing", headers=_auth(token))
     assert r.status_code == 404
     assert r.json()["detail"] == "gpu not found"
+
+
+# --- redrain when a row is enabled (#673) ------------------------------------
+
+
+def _record_redrains(monkeypatch: pytest.MonkeyPatch, events: list[object]) -> None:
+    async def _redrain(_db: object, _hub: object, *, trigger: str) -> None:
+        events.append(("redrain", trigger))
+
+    monkeypatch.setattr(gpus_router, "redrain_parked_applications", _redrain)
+
+
+def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The redrain runs once the probe is reserved, so an application whose
+    only device is awaiting that probe queues rather than staying parked."""
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(enabled=False, probed_at=None)])
+
+    class _OrderedRunner(_Runner):
+        def start_probe(self, gpu_id: str) -> bool:
+            events.append(("probe", gpu_id))
+            return super().start_probe(gpu_id)
+
+    app.state.gpu_probe_runner = _OrderedRunner()
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert events == [("probe", "gpu_1"), ("redrain", "gpu enabled")]
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_patch_that_changes_nothing_redrains_nothing(monkeypatch: pytest.MonkeyPatch, enabled: bool) -> None:
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(enabled=enabled)])
+    with TestClient(app) as c:
+        assert c.patch("/api/gpus/gpu_1", json={"enabled": enabled}, headers=_auth(token)).status_code == 200
+    assert events == []

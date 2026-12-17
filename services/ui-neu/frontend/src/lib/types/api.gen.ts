@@ -690,6 +690,16 @@ export type ConfigUpdateRequest = {
     miss_titles_kept?: MissTitlesKept | null;
     transcode_deinterlace?: DeinterlaceBehaviour | null;
     transcode_hw_decode?: HwDecodeBehaviour | null;
+    transcode_ten_bit?: TenBitBehaviour | null;
+    transcode_language_lists?: LanguageListsBehaviour | null;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
     /**
      * Notifications Enabled
      */
@@ -847,6 +857,16 @@ export type ConfigView = {
     miss_titles_kept: MissTitlesKept;
     transcode_deinterlace: DeinterlaceBehaviour;
     transcode_hw_decode: HwDecodeBehaviour;
+    transcode_ten_bit: TenBitBehaviour;
+    transcode_language_lists: LanguageListsBehaviour;
+    /**
+     * Audio Languages
+     */
+    audio_languages: Array<string>;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages: Array<string>;
     default_retention_policy: RetentionPolicy;
     /**
      * Notification Apprise Urls
@@ -2003,6 +2023,12 @@ export type GpuView = {
      * Probe Error
      */
     probe_error?: string | null;
+    /**
+     * Probe Encoder Errors
+     */
+    probe_encoder_errors?: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -3180,6 +3206,11 @@ export type KeydbStatusReport = {
 };
 
 /**
+ * LanguageListsBehaviour
+ */
+export type LanguageListsBehaviour = 'fill' | 'leave';
+
+/**
  * LoginRequest
  */
 export type LoginRequest = {
@@ -4210,6 +4241,8 @@ export type PathStatus = {
 export type PresetBehaviours = {
     deinterlace?: DeinterlaceBehaviour | null;
     hw_decode?: HwDecodeBehaviour | null;
+    ten_bit?: TenBitBehaviour | null;
+    language_lists?: LanguageListsBehaviour | null;
 };
 
 /**
@@ -4329,9 +4362,9 @@ export type RegisterTranscoderRequest = {
  * (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
  * audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only. `behaviours` are the deinterlace and
- * hardware-decode choices resolved for this task's profile and disc; None
- * without a transcode preset.
+ * music job's track only. `behaviours` are the choices resolved
+ * for this task's profile, disc and claimed device, including `eight_bit_only`
+ * and the language lists; None without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;
@@ -4397,7 +4430,7 @@ export type ResolveFanOutOutcomeView = {
     /**
      * Skipped Reason
      */
-    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | null;
+    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | 'schema_pending' | 'ten_bit_unavailable' | null;
     /**
      * Error Detail
      */
@@ -4509,6 +4542,18 @@ export type ResolvedBehaviours = {
      * Hw Decode
      */
     hw_decode: boolean;
+    /**
+     * Eight Bit Only
+     */
+    eight_bit_only?: boolean;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
 };
 
 /**
@@ -5646,6 +5691,11 @@ export type TemplatePreviewResponse = {
      */
     expansion_without_optional?: string | null;
 };
+
+/**
+ * TenBitBehaviour
+ */
+export type TenBitBehaviour = 'allow_8bit' | 'require_10bit';
 
 /**
  * TrackClaim

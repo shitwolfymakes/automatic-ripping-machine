@@ -14,6 +14,8 @@ from pydantic import BaseModel, Field
 from arm_common.enums import (
     DeinterlaceBehaviour,
     HwDecodeBehaviour,
+    LanguageListsBehaviour,
+    TenBitBehaviour,
     MissMediaType,
     MissTitlesKept,
     PreviouslyRippedAction,
@@ -93,6 +95,10 @@ class ConfigView(BaseModel):
     miss_titles_kept: MissTitlesKept
     transcode_deinterlace: DeinterlaceBehaviour
     transcode_hw_decode: HwDecodeBehaviour
+    transcode_ten_bit: TenBitBehaviour
+    transcode_language_lists: LanguageListsBehaviour
+    audio_languages: list[str]
+    subtitle_languages: list[str]
     default_retention_policy: RetentionPolicy
     notification_apprise_urls: list[str]
     notifications_enabled: bool
@@ -144,6 +150,10 @@ class ConfigUpdateRequest(BaseModel):
     miss_titles_kept: MissTitlesKept | None = None
     transcode_deinterlace: DeinterlaceBehaviour | None = None
     transcode_hw_decode: HwDecodeBehaviour | None = None
+    transcode_ten_bit: TenBitBehaviour | None = None
+    transcode_language_lists: LanguageListsBehaviour | None = None
+    audio_languages: list[str] | None = None
+    subtitle_languages: list[str] | None = None
     notifications_enabled: bool | None = None
     movie_sources: list[str] | None = None
     music_sources: list[str] | None = None

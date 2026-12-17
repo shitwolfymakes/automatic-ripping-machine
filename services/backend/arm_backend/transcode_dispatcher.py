@@ -36,14 +36,16 @@ from arm_backend.gpu_claim import (
     assignment_before_device_lookup,
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
-    exclude_ffmpeg_engine,
-    exclude_invalid_families,
+    eligible_gpus,
+    exclude_without_ten_bit,
     invalid_families_or_failure,
     issue_messages,
     pick_free_gpu,
     release_gpu_for_task,
+    usable_gpus,
 )
 from arm_backend.log_safely import log_safely
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_rule, ten_bit_wait
 from arm_backend.transcode_container_spec import (
     backend_url_for_spawn,
     container_identity_env,
@@ -70,8 +72,6 @@ from arm_common import (
 )
 from arm_common.encoders import (
     gpu_encoder_for,
-    gpu_is_eligible,
-    vendor_supports_container,
 )
 
 if TYPE_CHECKING:
@@ -138,6 +138,12 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     """`TranscodeDispatcher.awaiting_probe` on the running dispatcher; False
     when none is running."""
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
+
+
+def active_handbrake_schema() -> HandbrakeSchema | None:
+    """The running dispatcher's loaded HandBrake schema; None when none is
+    loaded or no dispatcher is running."""
+    return _active_dispatcher._current_schema() if _active_dispatcher is not None else None
 
 
 class _SpawnPass:
@@ -770,13 +776,22 @@ class TranscodeDispatcher:
         - otherwise no eligible device: `any_<codec>` falls back to
           `cpu_<codec>`; a vendor-pinned encoder fails the task.
         - an encoder id missing from the catalog fails the task.
+        - a HandBrake preset with settings, whatever its encoder, queues
+          (`SCHEMA_WAIT_DETAIL`) until a schema is loaded to check them
+          against.
+        - under Require 10-bit (the profile's, else the global setting), a
+          device that has not verified 10-bit for the codec is not eligible
+          when the profile would encode its family at 10 bits. When that
+          leaves no eligible device the task queues (a device awaiting its
+          probe, else `TEN_BIT_REQUIRED_DETAIL`), never falling back to the
+          CPU; `any_<codec>` takes the CPU only when no device has the codec.
         - with a schema loaded, the families a HandBrake preset cannot run
           on (no base preset of that family's encoder, or settings invalid
           against that family's base) are skipped under `any_<codec>`
           (other devices, then CPU; the task fails only when none is valid)
           and fail a single-family encoder; an unknown base preset fails the
           task. A user preset carrying HandBrake settings never claims a
-          VAAPI device (ffmpeg engine), schema or not.
+          VAAPI device (ffmpeg engine).
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
         a device in `probing_gpu_ids` is never claimed.
@@ -785,7 +800,12 @@ class TranscodeDispatcher:
         if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
             return decided
         assert preset is not None  # a no-preset claim is always decided above
-        invalid = invalid_families_or_failure(self._current_schema(), preset)
+        schema = self._current_schema()
+        schema_wait = schema_wait_refusal(preset, schema)
+        if schema_wait is not None:
+            encoder = decided.encoder if isinstance(decided, GpuAssignment) else decided
+            return GpuAssignment(gpu=None, encoder=encoder, action="queue", reason=schema_wait)
+        invalid = invalid_families_or_failure(schema, preset)
         if isinstance(invalid, GpuAssignment):
             return invalid
         blocked = assignment_when_only_family_invalid(decided, invalid)
@@ -809,24 +829,27 @@ class TranscodeDispatcher:
         invalid: dict[str, list[SettingIssue]],
     ) -> GpuAssignment:
         """Claim the best free device that can run `spec` for this preset,
-        or decide what to do when none can (`assignment_with_no_candidate`)."""
+        or decide what to do when none can (`ten_bit_wait`,
+        `assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
         all_gpus = (await db.execute(select(Gpu))).scalars().all()
         self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
-        # An `any_*` WebM preset must not land on a VAAPI device, whose
-        # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
-        # refused at create time).
-        all_gpus = [g for g in all_gpus if vendor_supports_container(g.vendor, preset.container)]
-        all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
-        eligible = [
-            g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
-        ]
+        usable = usable_gpus(all_gpus, preset, codec, invalid)
+        eligible = eligible_gpus(usable, spec)
+        # Require 10-bit narrows the eligible devices only: `usable` keeps
+        # the never-probed ones the awaiting-probe wait looks at.
+        ten_bit_eligible = exclude_without_ten_bit(
+            eligible, rule=await ten_bit_rule(db, self._current_schema(), preset, codec)
+        )
+        if eligible and not ten_bit_eligible:
+            return ten_bit_wait(spec, usable, self.awaiting_probe)
+        eligible = ten_bit_eligible
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            return assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            return assignment_with_no_candidate(spec, codec, eligible, usable, self.awaiting_probe, invalid)
         gpu = pick_free_gpu(candidates)
         if gpu is None:
             return GpuAssignment(gpu=None, encoder=spec, action="queue")
@@ -835,15 +858,6 @@ class TranscodeDispatcher:
         self.claimed_gpu_ids.add(gpu.id)
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
-
-    def _exclude_for_settings(
-        self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
-    ) -> list[Gpu]:
-        """Drop the devices the preset rules out: the ffmpeg VAAPI engine
-        whenever a user preset has settings, schema or not, and the families
-        the claim-time check found invalid (`invalid` is empty without a
-        loaded schema)."""
-        return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
     def _log_skipped_families(
         self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
