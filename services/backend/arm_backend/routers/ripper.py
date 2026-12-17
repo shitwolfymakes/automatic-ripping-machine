@@ -35,7 +35,7 @@ from arm_backend.routers._deps import get_hub, get_identify
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import every_title_cancelled, kept_tracks, rip_outcome_counts
 from arm_backend.rip_settings import resolve_end_on_completion
-from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
+from arm_backend.rip_snapshot import freeze_rip_plan, skip_unlisted_titles, title_length_floor
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
@@ -570,9 +570,12 @@ async def _begin_rip(
     record_preset(job, new_tracks, now=datetime.now(timezone.utc))
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
-    await orchestrator.replace(
-        session, job, trigger="rip_start", before_commit=lambda: freeze_rip_plan(session, job, min_length_seconds)
-    )
+
+    async def settle_plan() -> None:
+        await freeze_rip_plan(session, job, min_length_seconds)
+        skip_unlisted_titles(job, new_tracks)
+
+    await orchestrator.replace(session, job, trigger="rip_start", before_commit=settle_plan)
 
 
 async def _emit_rip_started(session: AsyncSession, hub: WSHub, job: Job, preset_id: str, track_count: int) -> None:
@@ -611,6 +614,7 @@ async def rip_start(
             # once it is chosen, and _ensure_ripping commits it.
             begins_rip = job.status == JobStatus.IDENTIFIED
             await freeze_rip_plan(session, job, min_length_seconds)
+            skip_unlisted_titles(job, existing)
             await _ensure_ripping(session, job)
             if begins_rip:
                 await _emit_rip_started(session, hub, job, preset_id, len(kept_tracks(existing)))

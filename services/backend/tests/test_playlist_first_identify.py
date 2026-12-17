@@ -317,6 +317,34 @@ def test_rip_start_answers_the_title_numbers_of_the_map() -> None:
     assert {t["source_ref"] for t in r.json()["tracks"]} == {EXTRA, PICK, OTHER_ANGLE, SUBSET}
 
 
+def _status_by_ref(response: Any) -> dict[str, str]:
+    return {t["source_ref"]: t["status"] for t in response.json()["tracks"]}
+
+
+def test_rip_start_skips_an_unticked_title_makemkv_did_not_list() -> None:
+    """The rip cannot read it, so it is skipped rather than failed; the unticked titles MakeMKV did list are still
+    read by a whole-disc rip."""
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r) == {EXTRA: "skipped", PICK: "queued", OTHER_ANGLE: "queued", SUBSET: "queued"}
+
+
+def test_rip_start_leaves_a_ticked_unlisted_title_to_fail() -> None:
+    """The operator asked for it, so the ripper reports that MakeMKV has no number for it."""
+    db = FakeSession()
+    _structure_job(br3d_structure_scan(), db=db)
+    with TestClient(_make_app(db)) as client:
+        _post_titles(client, {"titles": _mkv_titles(drop=EXTRA)})
+        next(t for t in db.rows["tracks"] if t.source_ref == EXTRA).excluded = False
+        r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
+    assert r.status_code == 200, r.text
+    assert _status_by_ref(r)[EXTRA] == "queued"
+
+
 def test_resume_answers_the_same_title_numbers() -> None:
     db = FakeSession()
     _structure_job(br3d_structure_scan(), status=JobStatus.RIPPING, db=db)
@@ -346,6 +374,7 @@ def test_rip_start_without_review_tracks_selects_from_the_structure_and_skips_un
         r = client.post(f"/api/ripper/jobs/{JOB_ID}/rip-start", headers=_OWNER_HEADERS)
     assert r.status_code == 200, r.text
     assert {t["source_ref"] for t in r.json()["tracks"] if not t["excluded"]} == {PICK}
+    assert _status_by_ref(r)[EXTRA] == "skipped"
 
 
 def test_rip_start_of_a_dvd_answers_the_identity_map() -> None:
