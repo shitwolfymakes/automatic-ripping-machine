@@ -201,11 +201,23 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # ---- runtime image: amd ---------------------------------------------------
-# mesa-va-drivers: the AMD VAAPI driver (VCN encode) on top of `base`.
+# mesa-va-drivers: the AMD VAAPI driver (VCN encode) on top of `base`, from
+# trixie-backports. Trixie's own Mesa 25.0.7 crashes the video engine of an
+# RX 9070 (VCN 5) on every PAL-sized H.265 encode; backports' 26.1.6 does not.
 FROM base AS amd
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends mesa-va-drivers \
+RUN printf '%s\n' \
+        'Types: deb' \
+        'URIs: http://deb.debian.org/debian' \
+        'Suites: trixie-backports' \
+        'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+        > /etc/apt/sources.list.d/backports.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t trixie-backports mesa-va-drivers \
     && rm -rf /var/lib/apt/lists/*
+# A spawned container keeps nothing, and Mesa complains in every encode's output
+# when the PUID user cannot create the cache folder.
+ENV MESA_SHADER_CACHE_DISABLE=true
 
 # ---- default target -------------------------------------------------------
 # Last stage, so a plain `docker build` (no --target) produces the base image.

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -11,6 +10,7 @@ from arm_common import GpuVendor
 from arm_common.encoders import get_encoder
 from arm_transcode import device_probe
 from arm_transcode.device_probe import ProbeSetupError, probe_command, probe_device
+from arm_transcode.tool_run import ToolResult
 
 
 class FakeRunner:
@@ -85,66 +85,22 @@ def test_permission_denied_encoder_lands_in_errors(tmp_path):
     assert r["errors"]["qsv_h265"] == "permission denied: HandBrakeCLI"
 
 
-class _FakeCompletedProcess:
-    def __init__(self, returncode: int, stdout: str = "", stderr: str = ""):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
+def test_clip_is_large_enough_for_every_encoder(tmp_path):
+    """Some encoders refuse small pictures (an RX 9070 needs 384x128 for H.265),
+    which would read as the codec being unsupported."""
+    runner = FakeRunner()
+    probe_device(GpuVendor.VAAPI, "/dev/dri/renderD128", run=runner, workdir=tmp_path)
+    source = next(arg for arg in runner.calls[0] if arg.startswith("testsrc2"))
+    assert "size=640x480" in source
 
 
-def test_default_run_joins_stdout_and_stderr_tail(monkeypatch):
-    def fake_run(argv, **kwargs):
-        return _FakeCompletedProcess(0, stdout="stdout line 1\nstdout line 2", stderr="stderr line 1")
+def test_default_runner_reports_the_summarised_output(monkeypatch, tmp_path):
+    def fake_run_tool(argv, timeout):
+        if "lavfi" in argv:
+            Path(argv[-1]).write_bytes(b"clip")
+            return ToolResult(0, "", "")
+        return ToolResult(1, "", "\n".join(f"l{n}" for n in range(1, 13)))
 
-    monkeypatch.setattr(device_probe.subprocess, "run", fake_run)
-    rc, out = device_probe._default_run(["ffmpeg", "-i", "x"], 5.0)
-    assert rc == 0
-    assert "stdout line 2" in out
-    assert "stderr line 1" in out
-
-
-@pytest.mark.parametrize(
-    ("stdout", "stderr", "expected"),
-    [
-        ("", "encoder init failed\n", "encoder init failed"),
-        ("progress\n\n", "", "progress"),
-        ("a\n  \n\nb\n", "\n\nc\n", "a | b | c"),
-        ("", "", ""),
-    ],
-)
-def test_default_run_drops_empty_lines(monkeypatch, stdout, stderr, expected):
-    def fake_run(argv, **kwargs):
-        return _FakeCompletedProcess(1, stdout=stdout, stderr=stderr)
-
-    monkeypatch.setattr(device_probe.subprocess, "run", fake_run)
-    assert device_probe._default_run(["ffmpeg"], 5.0) == (1, expected)
-
-
-def test_default_run_timeout_returns_124(monkeypatch):
-    def fake_run(argv, **kwargs):
-        raise subprocess.TimeoutExpired(cmd=argv, timeout=kwargs.get("timeout", 5.0))
-
-    monkeypatch.setattr(device_probe.subprocess, "run", fake_run)
-    rc, out = device_probe._default_run(["ffmpeg", "-i", "x"], 5.0)
-    assert rc == 124
-    assert "timed out" in out
-
-
-def test_default_run_missing_binary_returns_127(monkeypatch):
-    def fake_run(argv, **kwargs):
-        raise FileNotFoundError("[Errno 2] No such file or directory: 'ffmpeg'")
-
-    monkeypatch.setattr(device_probe.subprocess, "run", fake_run)
-    rc, out = device_probe._default_run(["ffmpeg", "-i", "x"], 5.0)
-    assert rc == 127
-    assert "ffmpeg" in out
-
-
-def test_default_run_permission_denied_returns_126(monkeypatch):
-    def fake_run(argv, **kwargs):
-        raise PermissionError("[Errno 13] Permission denied: 'HandBrakeCLI'")
-
-    monkeypatch.setattr(device_probe.subprocess, "run", fake_run)
-    rc, out = device_probe._default_run(["HandBrakeCLI"], 5.0)
-    assert rc == 126
-    assert "Permission denied" in out
+    monkeypatch.setattr(device_probe, "run_tool", fake_run_tool)
+    r = probe_device(GpuVendor.VAAPI, "/dev/dri/renderD128", workdir=tmp_path)
+    assert r["errors"]["vaapi_h265"] == "l1 | l2 | l3 | l4 | l5 | … | l8 | l9 | l10 | l11 | l12"
