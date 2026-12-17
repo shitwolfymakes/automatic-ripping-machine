@@ -159,6 +159,7 @@ class IdentifyFlow:
             # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
             # by then.
             rip_method=resolve_rip_method(cfg, drive) if video else None,
+            rip_auto_skip_percent=cfg.rip_auto_skip_percent if video else None,
             tick_one_version=True if video else None,
         )
         self.session.add(job)

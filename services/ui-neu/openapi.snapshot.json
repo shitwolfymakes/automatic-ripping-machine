@@ -10091,6 +10091,17 @@
               }
             ]
           },
+          "rip_auto_skip_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip Auto Skip Percent"
+          },
           "rip_end_on_completion_message": {
             "anyOf": [
               {
@@ -10599,6 +10610,10 @@
           "rip_method": {
             "$ref": "#/components/schemas/RipMethod"
           },
+          "rip_auto_skip_percent": {
+            "type": "integer",
+            "title": "Rip Auto Skip Percent"
+          },
           "rip_end_on_completion_message": {
             "type": "boolean",
             "title": "Rip End On Completion Message"
@@ -10878,6 +10893,7 @@
           "auto_rip_on_insert",
           "block_on_miss",
           "rip_method",
+          "rip_auto_skip_percent",
           "rip_end_on_completion_message",
           "community_keydb_enabled",
           "drive_scan_interval_seconds",
@@ -14502,6 +14518,17 @@
               }
             ]
           },
+          "rip_auto_skip_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip Auto Skip Percent"
+          },
           "tick_one_version": {
             "anyOf": [
               {
@@ -15597,6 +15624,17 @@
                 "type": "null"
               }
             ]
+          },
+          "rip_auto_skip_percent": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rip Auto Skip Percent"
           },
           "actions": {
             "$ref": "#/components/schemas/JobActions",

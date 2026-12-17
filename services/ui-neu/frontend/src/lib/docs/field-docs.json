@@ -182,6 +182,9 @@
     "config.remove_raw_on_delete": {
       "none": "Explained by the help text under the field; no docs page covers raw file cleanup."
     },
+    "config.rip_auto_skip_percent": {
+      "none": "Explained by the help text under the field; no docs page covers how MakeMKV reads a DVD or Blu-ray."
+    },
     "config.rip_end_on_completion_message": {
       "none": "Explained by the help text under the field; no docs page covers ending a rip on MakeMKV's completion message."
     },

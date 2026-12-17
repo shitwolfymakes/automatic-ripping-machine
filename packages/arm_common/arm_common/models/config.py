@@ -119,6 +119,9 @@ class Config(SQLModel, table=True):
         default=RipMethod.MKV_ALL,
         sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.MKV_ALL.value),
     )
+    # The least share of the disc (percent) the unticked titles must make up for the Auto method to skip them by
+    # reading per title. A new job snapshots it.
+    rip_auto_skip_percent: int = Field(default=25, sa_column=Column(Integer, nullable=False, server_default="25"))
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.
     miss_media_type: MissMediaType = Field(

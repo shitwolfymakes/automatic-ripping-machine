@@ -96,6 +96,14 @@ def _validate_min_title_length(fields: dict[str, Any]) -> None:
         )
 
 
+def _validate_rip_auto_skip_percent(fields: dict[str, Any]) -> None:
+    value = fields.get("rip_auto_skip_percent", 0)
+    if value is None or not 0 <= value <= 100:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="rip_auto_skip_percent must be 0 to 100 percent"
+        )
+
+
 def _validate_event_retention(fields: dict[str, Any]) -> None:
     if "event_retention_days" not in fields:
         return
@@ -210,6 +218,7 @@ def validate_config_update(fields: dict[str, Any], raw: dict[str, Any], cfg: Con
     _validate_positive_ints(fields)
     _validate_manual_wait(fields)
     _validate_min_title_length(fields)
+    _validate_rip_auto_skip_percent(fields)
     _validate_event_retention(fields)
     _validate_on_previously_ripped(fields)
     _validate_parallel_caps(fields)
