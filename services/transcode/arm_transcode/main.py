@@ -78,6 +78,7 @@ from arm_transcode.handbrake_preset_file import (
 )
 from arm_transcode.heartbeat import HeartbeatPump, ProgressState
 from arm_transcode.log_shipper import LogShipper
+from arm_transcode.picture_limit import picture_limit
 from arm_transcode.schema_file import dump_schema
 from arm_transcode.stop import EncodeStopped, StopRequest
 from arm_transcode.ws_client import EnvelopeHandler, WSClient
@@ -170,6 +171,7 @@ async def _encode_ffmpeg_vaapi(
             device=device,
             container=preset.container,
             extra_args=preset.extra_args,
+            limit=picture_limit(preset),
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
             stop=stop,
