@@ -99,7 +99,7 @@
 		<FieldLabel for={controlId} label={field.label} {docsId} />
 		<ChipPicker
 			id={controlId}
-			values={value as string[]}
+			values={(value ?? []) as string[]}
 			options={null}
 			choices={languageListChoices()}
 			{disabled}
