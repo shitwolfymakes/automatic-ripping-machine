@@ -27,6 +27,7 @@ def _identify(disc_type: str, *, global_method: RipMethod, drive_method: RipMeth
     db.rows["drives"] = [drive]
     cfg = _config()
     cfg.rip_method = global_method
+    cfg.rip_auto_skip_percent = 40
     db.rows["config"] = [cfg]
     with TestClient(_make_app(db, work=FakeWork())) as client:
         r = client.post(
@@ -52,3 +53,10 @@ def test_a_new_video_job_takes_its_drives_override() -> None:
 def test_a_cd_job_records_no_rip_method() -> None:
     db = _identify("cd", global_method=RipMethod.PER_TITLE, drive_method=RipMethod.MKV_ALL)
     assert db.rows["jobs"][0].rip_method is None
+
+
+def test_a_new_video_job_records_the_auto_threshold_and_a_cd_none() -> None:
+    dvd = _identify("dvd", global_method=RipMethod.AUTO, drive_method=None)
+    assert dvd.rows["jobs"][0].rip_auto_skip_percent == 40
+    cd = _identify("cd", global_method=RipMethod.AUTO, drive_method=None)
+    assert cd.rows["jobs"][0].rip_auto_skip_percent is None

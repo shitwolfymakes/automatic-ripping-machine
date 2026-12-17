@@ -2,14 +2,16 @@
 unticked titles, which are never read, so their tracks are SKIPPED."""
 
 from collections.abc import Sequence
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.title_map_service import title_map_of
 from arm_common import Config, Job, RipInvocation, RipMethod, Track, TrackKind, TrackStatus
-from arm_common.schemas import ScanResult
+from arm_common.schemas import ScanResult, ScanTitle
 
 
 def tracks_to_skip(tracks: Sequence[Track], invocation: RipInvocation) -> list[Track]:
@@ -20,29 +22,88 @@ def tracks_to_skip(tracks: Sequence[Track], invocation: RipInvocation) -> list[T
     return [t for t in tracks if t.excluded and t.status == TrackStatus.QUEUED and t.kind == TrackKind.VIDEO_TITLE]
 
 
-def eligible_titles(scan: ScanResult, min_length_seconds: int) -> frozenset[int]:
-    """The MakeMKV title numbers an `mkv all` rip writes: the scan's titles at least `min_length_seconds` long."""
-    return frozenset(t.index for t in scan.titles if t.duration_seconds >= min_length_seconds)
-
-
 def stored_scan(job: Job) -> ScanResult | None:
     """The scan stored on the job, or None when it has none."""
     scan_dict = (job.metadata_json or {}).get("scan_result")
     return ScanResult.model_validate(scan_dict) if scan_dict else None
 
 
-def ticked_titles(tracks: Sequence[Track]) -> frozenset[int]:
-    """The MakeMKV title numbers of the ticked video titles: a video title track's index is the title number the scan
-    gave it."""
-    return frozenset(t.index for t in tracks if not t.excluded and t.kind == TrackKind.VIDEO_TITLE)
+@dataclass(frozen=True)
+class RipTitle:
+    """A title the rip can write, as the Auto method weighs it; a size or length of None is not known."""
+
+    ticked: bool
+    size_bytes: int | None
+    seconds: int | None
 
 
-def choose_invocation(method: RipMethod, eligible: frozenset[int], ticked: frozenset[int]) -> RipInvocation:
-    """The invocation a rip method runs. Auto reads per title when an eligible title is not ticked (an eligible title
-    with no track counts as unticked), else the whole disc in one pass, which writes the same set."""
-    if method is RipMethod.MKV_ALL:
-        return RipInvocation.MKV_ALL
-    if method is RipMethod.PER_TITLE or eligible - ticked:
+def _track_size(track: Track) -> int | None:
+    return track.expected_size_bytes if track.size_bytes is None else track.size_bytes
+
+
+def _track_seconds(track: Track) -> int | None:
+    return track.expected_duration_seconds if track.duration_seconds is None else track.duration_seconds
+
+
+def _rip_title(track: Track | None, title: ScanTitle) -> RipTitle:
+    """The scan's title with its track's tick and figures. A title no track has counts as unticked."""
+    if track is None:
+        return RipTitle(ticked=False, size_bytes=title.size_bytes, seconds=title.duration_seconds)
+    size, seconds = _track_size(track), _track_seconds(track)
+    return RipTitle(
+        ticked=not track.excluded,
+        size_bytes=title.size_bytes if size is None else size,
+        seconds=title.duration_seconds if seconds is None else seconds,
+    )
+
+
+def _tracks_by_number(scan: ScanResult, tracks: Sequence[Track]) -> dict[int, Track]:
+    """The tracks by MakeMKV title number. A structure scan's tracks are numbered by their place on the disc, so
+    their playlist finds the number; any other scan's tracks carry it."""
+    title_map = title_map_of(scan)
+    if title_map is None:
+        return {t.index: t for t in tracks}
+    return {title_map.numbers[t.source_ref]: t for t in tracks if t.source_ref in title_map.numbers}
+
+
+def rip_titles(scan: ScanResult, tracks: Sequence[Track], min_length_seconds: int) -> list[RipTitle]:
+    """The titles at least `min_length_seconds` long that an `mkv all` rip writes: MakeMKV's, or the tracks while
+    MakeMKV has not listed any (Start may come first)."""
+    if not scan.titles:
+        lengths = [(t, _track_seconds(t)) for t in tracks]
+        return [
+            RipTitle(ticked=not t.excluded, size_bytes=_track_size(t), seconds=seconds)
+            for t, seconds in lengths
+            if seconds is None or seconds >= min_length_seconds
+        ]
+    by_number = _tracks_by_number(scan, tracks)
+    return [_rip_title(by_number.get(t.index), t) for t in scan.titles if t.duration_seconds >= min_length_seconds]
+
+
+def _weights(titles: Sequence[RipTitle]) -> list[int]:
+    """What each title counts for: its size, its length when a size is missing, else one each."""
+    for figures in ([t.size_bytes for t in titles], [t.seconds for t in titles]):
+        known = [f for f in figures if f is not None]
+        if len(known) == len(titles) and sum(known) > 0:
+            return known
+    return [1] * len(titles)
+
+
+def _skips_enough(titles: Sequence[RipTitle], skip_percent: int) -> bool:
+    """Whether leaving out the unticked titles skips at least `skip_percent` of the disc (and skips any)."""
+    weights = _weights(titles)
+    skipped = sum(w for w, t in zip(weights, titles, strict=True) if not t.ticked)
+    return skipped > 0 and skipped * 100 >= skip_percent * sum(weights)
+
+
+def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], skip_percent: int | None) -> RipInvocation:
+    """The invocation a rip method runs. Auto reads per title when that skips at least `skip_percent` of the disc,
+    else the whole disc in one pass, which also writes the unticked titles. None (a job from before the setting)
+    reads per title as soon as a title is unticked, as 0 does. The job page predicts this with the same rule
+    (`ripPlanSummary` in rip-plan.ts)."""
+    if method is RipMethod.PER_TITLE:
+        return RipInvocation.PER_TITLE
+    if method is RipMethod.AUTO and _skips_enough(titles, skip_percent or 0):
         return RipInvocation.PER_TITLE
     return RipInvocation.MKV_ALL
 
@@ -76,8 +137,8 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
     if scan is None:
         return
     min_length = effective_min_length(min_length_override, await title_length_floor(session, job))
-    eligible = eligible_titles(scan, min_length)
-    job.rip_invocation = choose_invocation(job.rip_method, eligible, ticked_titles(tracks))
+    titles = rip_titles(scan, tracks, min_length)
+    job.rip_invocation = choose_invocation(job.rip_method, titles, job.rip_auto_skip_percent)
     job.metadata_json = {**(job.metadata_json or {}), "rip_min_length_seconds": min_length}
     session.add(job)
     for track in tracks_to_skip(tracks, job.rip_invocation):

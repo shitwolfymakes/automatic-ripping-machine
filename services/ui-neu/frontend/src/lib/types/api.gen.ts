@@ -817,6 +817,10 @@ export type ConfigUpdateRequest = {
     block_on_miss?: boolean | null;
     rip_method?: RipMethod | null;
     /**
+     * Rip Auto Skip Percent
+     */
+    rip_auto_skip_percent?: number | null;
+    /**
      * Rip End On Completion Message
      */
     rip_end_on_completion_message?: boolean | null;
@@ -987,6 +991,10 @@ export type ConfigView = {
      */
     block_on_miss: boolean;
     rip_method: RipMethod;
+    /**
+     * Rip Auto Skip Percent
+     */
+    rip_auto_skip_percent: number;
     /**
      * Rip End On Completion Message
      */
@@ -3112,6 +3120,10 @@ export type Job = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
+     * Rip Auto Skip Percent
+     */
+    rip_auto_skip_percent?: number | null;
+    /**
      * Tick One Version
      */
     tick_one_version?: boolean | null;
@@ -3593,6 +3605,10 @@ export type JobView = {
     transcode_progress?: TranscodeProgressSummary | null;
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
+    /**
+     * Rip Auto Skip Percent
+     */
+    rip_auto_skip_percent?: number | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -8169,6 +8185,10 @@ export type JobViewWritable = {
     transcode_progress?: TranscodeProgressSummary | null;
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
+    /**
+     * Rip Auto Skip Percent
+     */
+    rip_auto_skip_percent?: number | null;
 };
 
 /**
