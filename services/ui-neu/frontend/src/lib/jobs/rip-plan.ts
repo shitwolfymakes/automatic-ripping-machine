@@ -1,5 +1,6 @@
 // What a rip writes versus what is ticked: the checkbox meaning, the totals line and the
 // warning. Components render these; no decision lives in a template.
+import { NOT_LISTED_LABEL } from './title-class';
 import type { JobMetadata, JobStatus, JobView, RipInvocation, RipMethod, TrackView } from '$lib/types/api.gen';
 import { formatBytes, formatTrackLength } from '$lib/utils/format';
 
@@ -67,7 +68,7 @@ export interface RowRipState {
 }
 
 type RowJob = PlanJob & { metadata_json: Pick<JobMetadata, 'rip_min_length_seconds'> };
-type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null };
+type RowTrack = { status: TrackView['status']; excluded: boolean; seconds: number | null; unrippable?: boolean };
 
 const NO_FILE = 'No file';
 const NOT_TRANSCODED = 'Not transcoded';
@@ -104,6 +105,7 @@ function failedState(track: RowTrack, job: RowJob): RowRipState {
 /** The row's Include lock, Match-column mark and Output name cell for the title's rip state; `ripPct` is the
  *  live percent of a title being ripped, null before its first report. */
 export function rowRipState(track: RowTrack, job: RowJob, ripPct: number | null): RowRipState {
+	if (track.unrippable) return { locked: NOT_LISTED_LABEL, mark: note("can't rip", NOT_LISTED_LABEL), noName: NO_FILE };
 	switch (track.status) {
 		case 'in_progress': {
 			const text = ripPct == null ? 'ripping' : `ripping ${Math.round(ripPct)}%`;

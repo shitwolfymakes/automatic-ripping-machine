@@ -137,6 +137,16 @@ describe('EpisodeMatchPanel order and include all', () => {
 		await waitFor(() => expect(onchanged).toHaveBeenCalled());
 	});
 
+	it('leaves out a track MakeMKV cannot rip, and locks its own box', async () => {
+		const some = tracks.map((t, i) => ({ ...t, excluded: i > 3, unrippable: i === 4 }));
+		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks: some, matching: false } });
+		const all = (await screen.findByRole('checkbox', { name: 'Include every track' })) as HTMLInputElement;
+		expect(screen.getByRole('checkbox', { name: 'Include t04' })).toBeDisabled();
+		expect(screen.getByRole('checkbox', { name: 'Include t05' })).toBeEnabled();
+		await fireEvent.click(all);
+		expect(patchJob).toHaveBeenCalledWith('job_1', { tracks: [{ track_id: 'trk_5', excluded: false }] });
+	});
+
 	it('offers to try again when saving them fails', async () => {
 		vi.mocked(patchJob).mockRejectedValueOnce(new Error('boom'));
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
