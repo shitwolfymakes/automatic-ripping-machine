@@ -52,6 +52,21 @@ def effective_ten_bit(global_ten_bit: TenBitBehaviour, profile: PresetBehaviours
     return global_ten_bit
 
 
+# The GPU decoder bits of libhb's VideoHWDecode: QSV, NVDec, VideoToolbox, Media Foundation. Bit 0 is software.
+_GPU_DECODER_BITS = 0x02 | 0x04 | 0x08 | 0x10
+
+
+def import_start_behaviours(hw_decode: object) -> PresetBehaviours:
+    """The overrides an import starts with: ARM's changes off, but hardware decoding as exported.
+
+    `hw_decode` is the export's VideoHWDecode. HandBrakeCLI overwrites that key unless `--enable-hw-decoding`
+    is given, so a preset that decodes on the GPU needs ARM's own setting on.
+    """
+    if isinstance(hw_decode, int) and hw_decode & _GPU_DECODER_BITS:
+        return IMPORT_START_BEHAVIOURS.model_copy(update={"hw_decode": HwDecodeBehaviour.AUTO})
+    return IMPORT_START_BEHAVIOURS
+
+
 class ResolvedBehaviours(BaseModel):
     # True forces deinterlacing on, False forces it off, None leaves the
     # profile's own filters alone.
