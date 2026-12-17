@@ -276,7 +276,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
         "the ticked ones are transcoded. Auto reads only the ticked titles when enough of the disc is "
         "unticked, by you or the preset, and the whole disc in one pass otherwise. Always per title reads each "
-        "ticked title in its own pass.",
+        "ticked title in its own pass. Disc images and folders use Auto in place of Always full disc, unless their "
+        "drive has its own method.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],

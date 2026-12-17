@@ -14,6 +14,7 @@
 		parseRipSpeed,
 		PRESCAN_FIELDS,
 		prescanInputTexts,
+		defaultRipMethod,
 		RIP_METHOD_LABELS,
 		RIP_METHODS,
 		ripMethodChoice,
@@ -196,14 +197,14 @@
 				onchange={(e) => saveRipMethod((e.currentTarget as HTMLSelectElement).value)}
 				disabled={saving.ripMethod}
 			>
-				<option value="">Default ({RIP_METHOD_LABELS[globalRip.rip_method]})</option>
+				<option value="">Default ({RIP_METHOD_LABELS[defaultRipMethod(drive.kind, globalRip.rip_method)]})</option>
 				{#each RIP_METHODS as method (method)}
 					<option value={method}>{RIP_METHOD_LABELS[method]}</option>
 				{/each}
 			</select>
 			<p class="field-help">
 				How MakeMKV reads a DVD or Blu-ray on this drive. Applies to the next disc inserted. Default follows the Ripping
-				setting.
+				setting; disc images and folders use Auto in place of Always full disc.
 			</p>
 			{#if saveErrors.ripMethod}
 				<p class="field-error" data-testid="drive-rip-method-error">{saveErrors.ripMethod}</p>
