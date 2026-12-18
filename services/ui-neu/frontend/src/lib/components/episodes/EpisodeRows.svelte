@@ -82,57 +82,63 @@
 		if (editing) pickSelect?.focus();
 	});
 
+	// The next free episode an unplaced row's list jumps to when it opens, set on the select at that moment (a
+	// dropdown can only open on its selected option). It is saved by Enter, a click on it, or leaving the editor;
+	// Escape drops it. Null while the open list jumped nowhere.
+	let jumped = $state<{ trackId: string; value: string } | null>(null);
+	// Set by the click that opens the list: a browser that reports a pick as a click on the select itself rather than
+	// the option sends a second.
+	let listOpen = false;
+
+	function close() {
+		editing = null;
+		jumped = null;
+		listOpen = false;
+	}
 	// Picking saves at once and closes the editor; the save reloads the rows,
 	// which confirms it (or the row shows the failure and its old value).
 	function pick(trackId: string, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
-		editing = null;
+		close();
 		if (value) onpick?.(trackId, value);
 	}
-	// An unplaced row's picker opens on its suggestion, which is not a change: picking that option sends no change
-	// event. Enter, or a click on the option, saves it. A browser that reports the click on the select itself
-	// rather than the option sends two: the one that opens the list and the one that picks.
-	let listOpen = false;
 	function suggestionOf(row: EpisodeRow, options: { value: string }[] | null): string | null {
 		if (row.pickValue) return null;
 		const suggested = suggestFor?.(row) ?? null;
 		return options?.some((o) => o.value === suggested) ? suggested : null;
 	}
-	function acceptSuggestion(trackId: string, select: HTMLSelectElement, suggested: string | null) {
-		listOpen = false;
-		if (!suggested || select.value !== suggested) return;
-		editing = null;
-		onpick?.(trackId, suggested);
+	// The list is opening: an unplaced row still on Not placed jumps to its suggestion.
+	function jump(trackId: string, select: HTMLSelectElement, suggested: string | null) {
+		if (!suggested || jumped || select.value !== '') return;
+		select.value = suggested;
+		jumped = { trackId, value: suggested };
 	}
-	function suggestionKey(
-		trackId: string,
-		e: KeyboardEvent & { currentTarget: HTMLSelectElement },
-		suggested: string | null
-	) {
+	/** Save the episode the list jumped to, while the select still holds it. */
+	function saveJumped(select: HTMLSelectElement | undefined) {
+		const held = jumped;
+		close();
+		if (held && select?.value === held.value) onpick?.(held.trackId, held.value);
+	}
+	function jumpedKey(e: KeyboardEvent & { currentTarget: HTMLSelectElement }) {
 		listOpen = false;
-		if (e.key !== 'Enter') return;
+		if (e.key !== 'Enter' || !jumped) return;
 		e.preventDefault();
-		acceptSuggestion(trackId, e.currentTarget, suggested);
+		saveJumped(e.currentTarget);
 	}
-	function suggestionClick(
-		trackId: string,
-		e: MouseEvent & { currentTarget: HTMLSelectElement },
-		suggested: string | null
-	) {
-		const onOption = e.target instanceof HTMLOptionElement;
-		if (onOption || listOpen) acceptSuggestion(trackId, e.currentTarget, suggested);
+	function jumpedClick(e: MouseEvent & { currentTarget: HTMLSelectElement }) {
+		if (!jumped) return;
+		if (e.target instanceof HTMLOptionElement || listOpen) saveJumped(e.currentTarget);
 		else listOpen = true;
 	}
-	// Leaving the editor (Escape, or focus moving out of it) closes it unsaved.
+	// Focus moving out of the editor closes it, saving the episode the list jumped to.
 	function closeOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
 		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-		editing = null;
-		listOpen = false;
+		saveJumped(pickSelect);
 	}
 	function closeOnEscape(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
 			e.preventDefault();
-			editing = null;
+			close();
 		}
 	}
 	// A placement the current list does not offer (another season's episode)
@@ -184,10 +190,11 @@
 			bind:this={pickSelect}
 			class="field-control episode-rows-select"
 			aria-label="Set placement for {row.ref}"
-			value={row.pickValue || suggested || ''}
+			value={row.pickValue}
 			onchange={(e) => pick(row.trackId, e)}
-			onkeydown={(e) => suggestionKey(row.trackId, e, suggested)}
-			onclick={(e) => suggestionClick(row.trackId, e, suggested)}
+			onmousedown={(e) => jump(row.trackId, e.currentTarget, suggested)}
+			onkeydown={jumpedKey}
+			onclick={jumpedClick}
 		>
 			<option value="">Not placed</option>
 			{#if extra}<option value={extra.value}>{extra.label}</option>{/if}
