@@ -659,11 +659,14 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
-	it('opens an unplaced row on the next free episode and saves nothing until it is picked', async () => {
+	it('jumps an unplaced row to the next free episode when its list opens, saving it once picked', async () => {
 		fetchIdentity.mockResolvedValue(unplaced);
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		const select = await editPlacement('t00');
-		await waitFor(() => expect(select.value).toBe('s1e4'));
+		await waitFor(() => expect(select.options.length).toBeGreaterThan(2));
+		expect(select.value).toBe('');
+		await fireEvent.mouseDown(select);
+		expect(select.value).toBe('s1e4');
 		expect(updateTrack).not.toHaveBeenCalled();
 		await fireEvent.keyDown(select, { key: 'Enter' });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
