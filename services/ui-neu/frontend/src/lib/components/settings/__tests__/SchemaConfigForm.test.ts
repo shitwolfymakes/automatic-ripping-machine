@@ -665,7 +665,7 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 					enum_labels: { auto: 'Auto', mkv_all: 'Always full disc', per_title: 'Always per title' }
 				},
 				{
-					key: 'rip_auto_skip_percent',
+					key: 'rip_auto_full_disc_percent',
 					group: 'Ripping',
 					tier: 'operator',
 					label: 'Auto threshold',
@@ -679,7 +679,7 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 
 		it('shows the Auto threshold only while Auto is chosen, and keeps it in the save', async () => {
 			renderComponent(SchemaConfigForm, {
-				props: { group: ripping, config: { rip_method: 'mkv_all', rip_auto_skip_percent: 25 } }
+				props: { group: ripping, config: { rip_method: 'mkv_all', rip_auto_full_disc_percent: 25 } }
 			});
 			expect(screen.queryByLabelText('Auto threshold')).toBeNull();
 			await fireEvent.change(screen.getByLabelText('Rip method'), { target: { value: 'auto' } });

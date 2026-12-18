@@ -58,9 +58,9 @@ class Job(SQLModel, table=True):
     rip_invocation: RipInvocation | None = Field(
         default=None, sa_column=enum_column(RipInvocation, "rip_invocation", nullable=True)
     )
-    # Config.rip_auto_skip_percent when the job was created; NULL where rip_method is, and on a job from before the
-    # setting, which Auto reads per title as soon as a title is unticked.
-    rip_auto_skip_percent: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # Config.rip_auto_full_disc_percent when the job was created; NULL where rip_method is, and on a job from
+    # before the setting, which Auto rips title by title as soon as a title is unticked (as 100).
+    rip_auto_full_disc_percent: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
     # One version of the film per set (True) or every version (False): taken from
     # the job's session (`Session.tick_one_version`) at identify and whenever that
     # session changes before Start, edited on the review card until the rip starts

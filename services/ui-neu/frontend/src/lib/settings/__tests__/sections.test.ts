@@ -200,18 +200,18 @@ describe('setup step field selection', () => {
 			f('auto_rip_on_insert'),
 			f('hold_for_review'),
 			f('rip_method'),
-			f('rip_auto_skip_percent'),
+			f('rip_auto_full_disc_percent'),
 			f('rip_end_on_completion_message')
 		]);
 		const titles = out.map((s) => s.title);
 		const reading = out.find((s) => s.title === 'Disc reading');
 		expect(reading?.fields.map((x) => x.key)).toEqual([
 			'rip_method',
-			'rip_auto_skip_percent',
+			'rip_auto_full_disc_percent',
 			'rip_end_on_completion_message'
 		]);
 		expect(reading?.blurb).toBe('How MakeMKV rips a DVD or Blu-ray.');
-		expect(reading?.showWhen).toEqual({ rip_auto_skip_percent: { key: 'rip_method', is: 'auto' } });
+		expect(reading?.showWhen).toEqual({ rip_auto_full_disc_percent: { key: 'rip_method', is: 'auto' } });
 		expect(titles.indexOf('Disc reading')).toBe(titles.indexOf('Review gate') + 1);
 	});
 });
@@ -392,12 +392,12 @@ describe('the Defaults group', () => {
 });
 
 describe('fieldShown', () => {
-	const section = { showWhen: { rip_auto_skip_percent: { key: 'rip_method', is: 'auto' } } };
+	const section = { showWhen: { rip_auto_full_disc_percent: { key: 'rip_method', is: 'auto' } } };
 
 	it('shows a conditional field only while its condition holds in the form', () => {
-		expect(fieldShown(section, 'rip_auto_skip_percent', { rip_method: 'auto' })).toBe(true);
-		expect(fieldShown(section, 'rip_auto_skip_percent', { rip_method: 'mkv_all' })).toBe(false);
-		expect(fieldShown(section, 'rip_auto_skip_percent', {})).toBe(false);
+		expect(fieldShown(section, 'rip_auto_full_disc_percent', { rip_method: 'auto' })).toBe(true);
+		expect(fieldShown(section, 'rip_auto_full_disc_percent', { rip_method: 'mkv_all' })).toBe(false);
+		expect(fieldShown(section, 'rip_auto_full_disc_percent', {})).toBe(false);
 	});
 
 	it('always shows a field with no condition', () => {

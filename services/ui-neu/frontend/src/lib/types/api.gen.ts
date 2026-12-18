@@ -817,9 +817,9 @@ export type ConfigUpdateRequest = {
     block_on_miss?: boolean | null;
     rip_method?: RipMethod | null;
     /**
-     * Rip Auto Skip Percent
+     * Rip Auto Full Disc Percent
      */
-    rip_auto_skip_percent?: number | null;
+    rip_auto_full_disc_percent?: number | null;
     /**
      * Rip End On Completion Message
      */
@@ -992,9 +992,9 @@ export type ConfigView = {
     block_on_miss: boolean;
     rip_method: RipMethod;
     /**
-     * Rip Auto Skip Percent
+     * Rip Auto Full Disc Percent
      */
-    rip_auto_skip_percent: number;
+    rip_auto_full_disc_percent: number;
     /**
      * Rip End On Completion Message
      */
@@ -3120,9 +3120,9 @@ export type Job = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
-     * Rip Auto Skip Percent
+     * Rip Auto Full Disc Percent
      */
-    rip_auto_skip_percent?: number | null;
+    rip_auto_full_disc_percent?: number | null;
     /**
      * Tick One Version
      */
@@ -3606,9 +3606,9 @@ export type JobView = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
-     * Rip Auto Skip Percent
+     * Rip Auto Full Disc Percent
      */
-    rip_auto_skip_percent?: number | null;
+    rip_auto_full_disc_percent?: number | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -8186,9 +8186,9 @@ export type JobViewWritable = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
-     * Rip Auto Skip Percent
+     * Rip Auto Full Disc Percent
      */
-    rip_auto_skip_percent?: number | null;
+    rip_auto_full_disc_percent?: number | null;
 };
 
 /**

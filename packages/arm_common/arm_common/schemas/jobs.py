@@ -322,8 +322,8 @@ class JobView(BaseModel):
     # DVD/BD, and for the invocation before Start.
     rip_method: RipMethod | None = None
     rip_invocation: RipInvocation | None = None
-    # The share of the disc (percent) the unticked titles must reach for Auto to skip them; None reads as 0.
-    rip_auto_skip_percent: int | None = None
+    # The share of the disc (percent) the ticked titles must reach for Auto to rip the whole disc; None reads as 100.
+    rip_auto_full_disc_percent: int | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property

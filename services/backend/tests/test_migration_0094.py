@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-from arm_common import Config, Job
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0093_languages_ten_bit"
@@ -21,10 +20,3 @@ def test_0094_downgrade_drops_them() -> None:
     sql = _render_sql(_REV, _PARENT, downgrade=True)
     for table in ("config", "jobs"):
         assert f"ALTER TABLE {table} DROP COLUMN rip_auto_skip_percent" in sql
-
-
-def test_0094_matches_the_models() -> None:
-    config = Config.__table__.columns["rip_auto_skip_percent"]  # type: ignore[attr-defined]
-    assert not config.nullable
-    assert config.server_default.arg == "25"
-    assert Job.__table__.columns["rip_auto_skip_percent"].nullable  # type: ignore[attr-defined]

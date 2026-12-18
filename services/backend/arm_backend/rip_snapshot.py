@@ -104,21 +104,24 @@ def _weights(titles: Sequence[RipTitle]) -> list[int]:
     return [1] * len(titles)
 
 
-def _skips_enough(titles: Sequence[RipTitle], skip_percent: int) -> bool:
-    """Whether leaving out the unticked titles skips at least `skip_percent` of the disc (and skips any)."""
+def _rips_whole_disc(titles: Sequence[RipTitle], full_disc_percent: int) -> bool:
+    """Whether the ticked titles make up at least `full_disc_percent` of the disc: a disc with nothing to weigh or
+    nothing unticked always does."""
     weights = _weights(titles)
-    skipped = sum(w for w, t in zip(weights, titles, strict=True) if not t.ticked)
-    return skipped > 0 and skipped * 100 >= skip_percent * sum(weights)
+    ticked = sum(w for w, t in zip(weights, titles, strict=True) if t.ticked)
+    return ticked * 100 >= full_disc_percent * sum(weights)
 
 
-def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], skip_percent: int | None) -> RipInvocation:
-    """The invocation a rip method runs. Auto reads per title when that skips at least `skip_percent` of the disc,
-    else the whole disc in one pass, which also writes the unticked titles. None (a job from before the setting)
-    reads per title as soon as a title is unticked, as 0 does. The job page predicts this with the same rule
-    (`ripPlanSummary` in rip-plan.ts)."""
+def choose_invocation(method: RipMethod, titles: Sequence[RipTitle], full_disc_percent: int | None) -> RipInvocation:
+    """The invocation a rip method runs. Auto rips the whole disc in one pass when the ticked titles make up at
+    least `full_disc_percent` of it, which also writes the unticked titles, and only the ticked titles, one at a
+    time, below it. None (a job from before the setting) is 100: per title as soon as a title is unticked. The job
+    page predicts this with the same rule (`ripPlanSummary` in rip-plan.ts)."""
     if method is RipMethod.PER_TITLE:
         return RipInvocation.PER_TITLE
-    if method is RipMethod.AUTO and _skips_enough(titles, skip_percent or 0):
+    if method is RipMethod.AUTO and not _rips_whole_disc(
+        titles, 100 if full_disc_percent is None else full_disc_percent
+    ):
         return RipInvocation.PER_TITLE
     return RipInvocation.MKV_ALL
 
@@ -153,7 +156,7 @@ async def freeze_rip_plan(session: AsyncSession, job: Job, min_length_override: 
         return
     min_length = effective_min_length(min_length_override, await title_length_floor(session, job))
     titles = rip_titles(scan, tracks, min_length)
-    job.rip_invocation = choose_invocation(job.rip_method, titles, job.rip_auto_skip_percent)
+    job.rip_invocation = choose_invocation(job.rip_method, titles, job.rip_auto_full_disc_percent)
     job.metadata_json = {**(job.metadata_json or {}), "rip_min_length_seconds": min_length}
     session.add(job)
     for track in tracks_to_skip(tracks, job.rip_invocation):

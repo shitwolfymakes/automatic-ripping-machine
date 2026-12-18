@@ -151,7 +151,7 @@ class ConfigView(BaseModel):
     auto_rip_on_insert: bool
     block_on_miss: bool
     rip_method: RipMethod
-    rip_auto_skip_percent: int
+    rip_auto_full_disc_percent: int
     rip_end_on_completion_message: bool
     community_keydb_enabled: bool
     # Drive scanner tunables — operator-editable, read every tick.
@@ -233,7 +233,7 @@ class ConfigUpdateRequest(BaseModel):
     auto_rip_on_insert: bool | None = None
     block_on_miss: bool | None = None
     rip_method: RipMethod | None = None
-    rip_auto_skip_percent: int | None = None
+    rip_auto_full_disc_percent: int | None = None
     rip_end_on_completion_message: bool | None = None
     community_keydb_enabled: bool | None = None
     drive_scan_interval_seconds: int | None = None
