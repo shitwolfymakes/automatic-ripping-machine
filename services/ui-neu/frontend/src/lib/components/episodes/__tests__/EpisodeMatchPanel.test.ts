@@ -635,13 +635,13 @@ describe('EpisodeMatchPanel set by hand', () => {
 		const select = (await editPlacement('t00')) as HTMLSelectElement;
 		await waitFor(() => expect(select.options.length).toBe(11));
 		// The picker shows t00's own placement first (the list does not offer it
-		// here); t03 holds S01E04, so it is marked used and sorts after the special.
+		// here); t03 holds S01E04, so it is marked used, in its place before the special.
 		expect(select.value).toBe('s1e1');
 		expect([...select.options].map((o) => [o.value, o.text])).toEqual([
 			['', 'Not placed'],
 			['s1e1', 'S01E01 Ep 1'],
-			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['s1e4', 'E04 The Vampire, 51m (used)'],
+			['s0e1', 'S00E01 The Night Stalker, 74m, special'],
 			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
@@ -657,6 +657,28 @@ describe('EpisodeMatchPanel set by hand', () => {
 			episode_number: 1,
 			episode_name: 'The Night Stalker'
 		});
+	});
+
+	it('opens an unplaced row on the next free episode and saves nothing until it is picked', async () => {
+		fetchIdentity.mockResolvedValue(unplaced);
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t00');
+		await waitFor(() => expect(select.value).toBe('s1e4'));
+		expect(updateTrack).not.toHaveBeenCalled();
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
+			role: 'episode',
+			season: 1,
+			episode_number: 4,
+			episode_name: 'The Vampire'
+		});
+	});
+
+	it('opens a placed row on its own episode', async () => {
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t03');
+		await waitFor(() => expect(select.options.length).toBeGreaterThan(2));
+		expect(select.value).toBe('s1e4');
 	});
 
 	it('loads the episode list once per source and season', async () => {

@@ -29,6 +29,8 @@
 		headerLabel?: string | null;
 		/** A row's set-by-hand choices; absent leaves every cell read-only (guest, matching, preview). */
 		optionsFor?: ((row: EpisodeRow) => { value: string; label: string }[] | null) | null;
+		/** The option an unplaced row's picker opens on, unsaved until picked; null opens on Not placed. */
+		suggestFor?: ((row: EpisodeRow) => string | null) | null;
 		/** The source's regular seasons for the per-row season select; null when they could not load. */
 		seasons?: number[] | null;
 		/** The job's season, shown for a row with none of its own; null when unknown. */
@@ -57,6 +59,7 @@
 		headerSource = null,
 		headerLabel = null,
 		optionsFor = null,
+		suggestFor = null,
 		seasons = null,
 		panelSeason = null,
 		rowErrors = {},
@@ -83,9 +86,45 @@
 		editing = null;
 		if (value) onpick?.(trackId, value);
 	}
+	// An unplaced row's picker opens on its suggestion, which is not a change: picking that option sends no change
+	// event. Enter, or a click on the option, saves it. A browser that reports the click on the select itself
+	// rather than the option sends two: the one that opens the list and the one that picks.
+	let listOpen = false;
+	function suggestionOf(row: EpisodeRow, options: { value: string }[] | null): string | null {
+		if (row.pickValue) return null;
+		const suggested = suggestFor?.(row) ?? null;
+		return options?.some((o) => o.value === suggested) ? suggested : null;
+	}
+	function acceptSuggestion(trackId: string, select: HTMLSelectElement, suggested: string | null) {
+		listOpen = false;
+		if (!suggested || select.value !== suggested) return;
+		editing = null;
+		onpick?.(trackId, suggested);
+	}
+	function suggestionKey(
+		trackId: string,
+		e: KeyboardEvent & { currentTarget: HTMLSelectElement },
+		suggested: string | null
+	) {
+		listOpen = false;
+		if (e.key !== 'Enter') return;
+		e.preventDefault();
+		acceptSuggestion(trackId, e.currentTarget, suggested);
+	}
+	function suggestionClick(
+		trackId: string,
+		e: MouseEvent & { currentTarget: HTMLSelectElement },
+		suggested: string | null
+	) {
+		const onOption = e.target instanceof HTMLOptionElement;
+		if (onOption || listOpen) acceptSuggestion(trackId, e.currentTarget, suggested);
+		else listOpen = true;
+	}
 	// Leaving the editor (Escape, or focus moving out of it) closes it unsaved.
 	function closeOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
-		if (!e.currentTarget.contains(e.relatedTarget as Node | null)) editing = null;
+		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+		editing = null;
+		listOpen = false;
 	}
 	function closeOnEscape(e: KeyboardEvent) {
 		if (e.key === 'Escape') {
@@ -129,6 +168,7 @@
 {#snippet editor(row: EpisodeRow)}
 	{@const options = optionsFor?.(row) ?? null}
 	{@const extra = current(row, options)}
+	{@const suggested = suggestionOf(row, options)}
 	<div class="episode-rows-hand" onfocusout={closeOnLeave}>
 		<SeasonSelect
 			class="episode-rows-season"
@@ -141,8 +181,10 @@
 			bind:this={pickSelect}
 			class="field-control episode-rows-select"
 			aria-label="Set placement for {row.ref}"
-			value={row.pickValue}
+			value={row.pickValue || suggested || ''}
 			onchange={(e) => pick(row.trackId, e)}
+			onkeydown={(e) => suggestionKey(row.trackId, e, suggested)}
+			onclick={(e) => suggestionClick(row.trackId, e, suggested)}
 		>
 			<option value="">Not placed</option>
 			{#if extra}<option value={extra.value}>{extra.label}</option>{/if}
