@@ -10091,7 +10091,7 @@
               }
             ]
           },
-          "rip_auto_skip_percent": {
+          "rip_auto_full_disc_percent": {
             "anyOf": [
               {
                 "type": "integer"
@@ -10100,7 +10100,7 @@
                 "type": "null"
               }
             ],
-            "title": "Rip Auto Skip Percent"
+            "title": "Rip Auto Full Disc Percent"
           },
           "rip_end_on_completion_message": {
             "anyOf": [
@@ -10610,9 +10610,9 @@
           "rip_method": {
             "$ref": "#/components/schemas/RipMethod"
           },
-          "rip_auto_skip_percent": {
+          "rip_auto_full_disc_percent": {
             "type": "integer",
-            "title": "Rip Auto Skip Percent"
+            "title": "Rip Auto Full Disc Percent"
           },
           "rip_end_on_completion_message": {
             "type": "boolean",
@@ -10893,7 +10893,7 @@
           "auto_rip_on_insert",
           "block_on_miss",
           "rip_method",
-          "rip_auto_skip_percent",
+          "rip_auto_full_disc_percent",
           "rip_end_on_completion_message",
           "community_keydb_enabled",
           "drive_scan_interval_seconds",
@@ -14518,7 +14518,7 @@
               }
             ]
           },
-          "rip_auto_skip_percent": {
+          "rip_auto_full_disc_percent": {
             "anyOf": [
               {
                 "type": "integer"
@@ -14527,7 +14527,7 @@
                 "type": "null"
               }
             ],
-            "title": "Rip Auto Skip Percent"
+            "title": "Rip Auto Full Disc Percent"
           },
           "tick_one_version": {
             "anyOf": [
@@ -15625,7 +15625,7 @@
               }
             ]
           },
-          "rip_auto_skip_percent": {
+          "rip_auto_full_disc_percent": {
             "anyOf": [
               {
                 "type": "integer"
@@ -15634,7 +15634,7 @@
                 "type": "null"
               }
             ],
-            "title": "Rip Auto Skip Percent"
+            "title": "Rip Auto Full Disc Percent"
           },
           "actions": {
             "$ref": "#/components/schemas/JobActions",

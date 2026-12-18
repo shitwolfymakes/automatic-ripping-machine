@@ -138,9 +138,9 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{
 			title: 'Disc reading',
 			blurb: 'How MakeMKV rips a DVD or Blu-ray.',
-			keys: ['rip_method', 'rip_auto_skip_percent', 'rip_end_on_completion_message'],
+			keys: ['rip_method', 'rip_auto_full_disc_percent', 'rip_end_on_completion_message'],
 			// The threshold only matters to the Auto method.
-			showWhen: { rip_auto_skip_percent: { key: 'rip_method', is: 'auto' } }
+			showWhen: { rip_auto_full_disc_percent: { key: 'rip_method', is: 'auto' } }
 		},
 		{
 			title: 'Decryption data',

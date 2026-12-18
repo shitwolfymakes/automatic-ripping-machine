@@ -284,13 +284,14 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
     ),
     ConfigFieldMeta(
-        key="rip_auto_skip_percent",
+        key="rip_auto_full_disc_percent",
         group="Ripping",
         tier="operator",
-        label="Skip unticked titles from (% of the disc)",
-        help="Auto rips only the ticked titles when the unticked ones make up at least this much of the disc. Below "
-        "it, Auto rips the whole disc in one pass and leaves the unticked titles out of the transcode. 0 always "
-        "skips them. 0 to 100, default 25.",
+        label="Single vs Rip All Threshold",
+        help="When the ticked titles make up at least this share of the disc, by size, Auto rips the whole disc in "
+        "one pass and leaves the unticked titles out of the transcode. Below it, Auto rips only the ticked titles, "
+        "one at a time. 0 always rips the whole disc; 100 rips the whole disc only when every title is ticked. "
+        "Default 50%.",
         type="int",
         editable=True,
     ),

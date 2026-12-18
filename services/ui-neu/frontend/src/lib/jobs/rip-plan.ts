@@ -9,7 +9,7 @@ export type TickMeaning = 'rip-and-transcode' | 'transcode-only' | 'not-ripped';
 /** The job states before the rip starts: ticks still decide what rips, unless the method is `mkv all`. */
 const PRE_RIP = new Set<JobStatus>(['created', 'awaiting_user_id', 'identified', 'awaiting_review']);
 
-type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'rip_auto_skip_percent' | 'status'>;
+type PlanJob = Pick<JobView, 'rip_method' | 'rip_invocation' | 'rip_auto_full_disc_percent' | 'status'>;
 
 /** Start froze the ticks: the job recorded its invocation, or has left the pre-rip states. */
 function isStarted(job: PlanJob): boolean {
@@ -17,7 +17,7 @@ function isStarted(job: PlanJob): boolean {
 }
 
 /** Before Start a tick decides whether the title rips, unless the method always rips the whole disc:
- *  per title rips only the ticked titles, and auto skips the unticked ones once they are enough of the disc. */
+ *  per title rips only the ticked titles, and auto does while they are under its share of the disc. */
 function ticksPickRips(job: PlanJob): boolean {
 	return job.rip_method === 'auto' || job.rip_method === 'per_title';
 }
@@ -150,17 +150,18 @@ export interface RipPlanSummary {
 	mode: RipInvocation;
 	/** The rip has started: ticks then only decide the transcode. */
 	started: boolean;
-	/** The unticked titles' share of the disc (percent) when auto reads the whole disc because it is under the
-	 *  job's threshold; else null. */
-	belowThreshold: number | null;
+	/** The ticked titles' share of the disc (percent) when auto rips the whole disc with a title unticked, because
+	 *  they reach the job's threshold; else null. */
+	tickedShare: number | null;
 }
 
 /** The invocation the rip runs. After Start, the one the job recorded; before it, the one Start picks (the
- *  backend's `choose_invocation`): auto reads per title once the unticked share reaches the job's threshold. */
-function invocationOf(job: PlanJob, started: boolean, untickedShare: number): RipInvocation {
+ *  backend's `choose_invocation`): auto rips the whole disc once the ticked share reaches the job's threshold (100
+ *  for a job from before the setting), and only the ticked titles below it. */
+function invocationOf(job: PlanJob, started: boolean, tickedShare: number): RipInvocation {
 	if (started) return job.rip_invocation ?? 'mkv_all';
-	const skips = untickedShare > 0 && untickedShare >= (job.rip_auto_skip_percent ?? 0);
-	if (job.rip_method === 'per_title' || (job.rip_method === 'auto' && skips)) return 'per_title';
+	const ripsAll = tickedShare >= (job.rip_auto_full_disc_percent ?? 100);
+	if (job.rip_method === 'per_title' || (job.rip_method === 'auto' && !ripsAll)) return 'per_title';
 	return 'mkv_all';
 }
 
@@ -183,14 +184,14 @@ function totalOf(tracks: readonly TrackView[], figure: (track: TrackView) => num
 	return sum;
 }
 
-/** The percent of the disc the unticked titles make up, weighed as the backend does: by size, by running time
- *  when a size is missing, else by title count. */
-function untickedPercent(tracks: readonly TrackView[], unticked: readonly TrackView[]): number {
+/** The percent of the disc the ticked titles make up, weighed as the backend does: by size, by running time when
+ *  a size is missing, else by title count. */
+function tickedPercent(tracks: readonly TrackView[], ticked: readonly TrackView[]): number {
 	for (const figure of [sizeOf, secondsOf]) {
 		const total = totalOf(tracks, figure);
-		if (total) return ((totalOf(unticked, figure) ?? 0) * 100) / total;
+		if (total) return ((totalOf(ticked, figure) ?? 0) * 100) / total;
 	}
-	return (unticked.length * 100) / tracks.length;
+	return (ticked.length * 100) / tracks.length;
 }
 
 /** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. A title MakeMKV cannot rip
@@ -201,16 +202,16 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 	const ticked = rippable.filter((t) => !t.excluded);
 	const unticked = rippable.filter((t) => t.excluded);
 	const started = isStarted(job);
-	const share = untickedPercent(rippable, unticked);
+	const share = tickedPercent(rippable, ticked);
 	const mode = invocationOf(job, started, share);
-	const autoReadsAll = !started && job.rip_method === 'auto' && mode === 'mkv_all';
+	const autoRipsAll = !started && job.rip_method === 'auto' && mode === 'mkv_all' && unticked.length > 0;
 	return {
 		titles: rippable.length,
 		bytes: totalOf(mode === 'per_title' ? ticked : rippable, sizeOf),
 		unticked: unticked.length,
 		mode,
 		started,
-		belowThreshold: autoReadsAll && share > 0 ? share : null
+		tickedShare: autoRipsAll ? share : null
 	};
 }
 
@@ -218,9 +219,9 @@ export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipP
 export function ripPlanWarning(s: RipPlanSummary): string | null {
 	if (s.started || s.mode !== 'mkv_all' || s.unticked === 0) return null;
 	const size = s.bytes == null ? '' : ` (about ${formatBytes(s.bytes)})`;
-	if (s.belowThreshold != null) {
-		const share = s.belowThreshold < 1 ? 'less than 1%' : `${Math.floor(s.belowThreshold)}%`;
-		return `Auto rips the whole disc${size}: the unticked titles are ${share} of it, too little to skip. They are only left out of the transcode.`;
+	if (s.tickedShare != null) {
+		const share = s.tickedShare < 1 ? 'less than 1%' : `${Math.floor(s.tickedShare)}%`;
+		return `Auto rips the whole disc${size}: the ticked titles are ${share} of it. The unticked titles are only left out of the transcode.`;
 	}
 	return `All ${s.titles} titles still rip${size}. Unticked titles are only left out of the transcode.`;
 }

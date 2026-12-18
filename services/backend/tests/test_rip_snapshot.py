@@ -180,25 +180,25 @@ _KOLCHAK = (9739, 9550, 9736, 8867, 8394, 969)
 @pytest.mark.parametrize(
     ("ticked", "percent", "expected"),
     [
-        ({5}, 25, RipInvocation.PER_TITLE),
-        ({0}, 25, RipInvocation.PER_TITLE),
-        ({0, 1, 2, 3, 4}, 25, RipInvocation.MKV_ALL),
-        ({0, 1, 2, 3, 4}, 0, RipInvocation.PER_TITLE),
+        ({5}, 50, RipInvocation.PER_TITLE),
+        ({0}, 50, RipInvocation.PER_TITLE),
+        ({0, 1, 2, 3, 4}, 50, RipInvocation.MKV_ALL),
+        ({0, 1, 2, 3, 4}, 100, RipInvocation.PER_TITLE),
         ({0, 1, 2, 3, 4}, None, RipInvocation.PER_TITLE),
-        ({0, 1, 2, 3, 4, 5}, 25, RipInvocation.MKV_ALL),
-        ({0, 1, 2, 3, 4, 5}, 0, RipInvocation.MKV_ALL),
-        ({5}, 100, RipInvocation.MKV_ALL),
+        ({0, 1, 2, 3, 4, 5}, 50, RipInvocation.MKV_ALL),
+        ({0, 1, 2, 3, 4, 5}, 100, RipInvocation.MKV_ALL),
+        ({5}, 0, RipInvocation.MKV_ALL),
     ],
 )
-def test_auto_reads_per_title_once_the_unticked_share_reaches_the_threshold(
+def test_auto_rips_the_whole_disc_once_the_ticked_share_reaches_the_threshold(
     ticked: set[int], percent: int | None, expected: RipInvocation
 ) -> None:
     titles = [_title(i in ticked, size) for i, size in enumerate(_KOLCHAK)]
     assert choose_invocation(RipMethod.AUTO, titles, percent) is expected
 
 
-@pytest.mark.parametrize(("percent", "expected"), [(25, RipInvocation.PER_TITLE), (26, RipInvocation.MKV_ALL)])
-def test_the_threshold_itself_is_enough(percent: int, expected: RipInvocation) -> None:
+@pytest.mark.parametrize(("percent", "expected"), [(75, RipInvocation.MKV_ALL), (76, RipInvocation.PER_TITLE)])
+def test_the_threshold_itself_rips_the_whole_disc(percent: int, expected: RipInvocation) -> None:
     assert choose_invocation(RipMethod.AUTO, [_title(True, 75), _title(False, 25)], percent) is expected
 
 
@@ -209,8 +209,8 @@ def test_the_share_is_by_running_time_when_a_size_is_missing() -> None:
 
 def test_the_share_is_by_title_count_when_neither_is_known() -> None:
     titles = [_title(True), _title(True), _title(True), _title(False)]
-    assert choose_invocation(RipMethod.AUTO, titles, 25) is RipInvocation.PER_TITLE
-    assert choose_invocation(RipMethod.AUTO, titles, 26) is RipInvocation.MKV_ALL
+    assert choose_invocation(RipMethod.AUTO, titles, 75) is RipInvocation.MKV_ALL
+    assert choose_invocation(RipMethod.AUTO, titles, 76) is RipInvocation.PER_TITLE
 
 
 def test_the_fixed_methods_ignore_the_ticks_and_the_threshold() -> None:
@@ -225,10 +225,10 @@ def test_auto_with_no_title_to_weigh_reads_the_whole_disc() -> None:
 
 @pytest.mark.asyncio
 async def test_start_uses_the_threshold_the_job_recorded() -> None:
-    for percent, expected in ((10, RipInvocation.PER_TITLE), (50, RipInvocation.MKV_ALL)):
+    for percent, expected in ((90, RipInvocation.PER_TITLE), (50, RipInvocation.MKV_ALL)):
         unticked, ticked = _track("t_unticked", index=1), _track("t_ticked", excluded=False, index=0)
         job = _job(RipMethod.AUTO, (0, 8000), (1, 2000))
-        job.rip_auto_skip_percent = percent
+        job.rip_auto_full_disc_percent = percent
         await freeze_rip_plan(_db(unticked, ticked), job, None)  # type: ignore[arg-type]
         assert job.rip_invocation is expected
         assert (unticked.status is TrackStatus.SKIPPED) is (expected is RipInvocation.PER_TITLE)

@@ -178,28 +178,28 @@ def test_rip_method_rejects_an_unknown_value_and_null(signing_key: bytes, value:
     assert db.rows["config"][0].rip_method == "mkv_all"
 
 
-def test_rip_auto_skip_percent_defaults_to_25_and_round_trips(signing_key: bytes) -> None:
+def test_rip_auto_full_disc_percent_defaults_to_50_and_round_trips(signing_key: bytes) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
         before = c.get("/api/config", headers=_auth(token))
         patched = [
-            c.patch("/api/config", json={"rip_auto_skip_percent": v}, headers=_auth(token)).status_code
+            c.patch("/api/config", json={"rip_auto_full_disc_percent": v}, headers=_auth(token)).status_code
             for v in (0, 100, 40)
         ]
         got = c.get("/api/config", headers=_auth(token))
-    assert before.json()["rip_auto_skip_percent"] == 25
+    assert before.json()["rip_auto_full_disc_percent"] == 50
     assert patched == [200, 200, 200]
-    assert got.json()["rip_auto_skip_percent"] == 40
+    assert got.json()["rip_auto_full_disc_percent"] == 40
 
 
 @pytest.mark.parametrize("value", [-1, 101, None])
-def test_rip_auto_skip_percent_rejects_what_is_no_percentage(signing_key: bytes, value: int | None) -> None:
+def test_rip_auto_full_disc_percent_rejects_what_is_no_percentage(signing_key: bytes, value: int | None) -> None:
     db = FakeSession()
     _seed(db)
     app, token = _make_app(signing_key, db)
     with TestClient(app) as c:
-        r = c.patch("/api/config", json={"rip_auto_skip_percent": value}, headers=_auth(token))
+        r = c.patch("/api/config", json={"rip_auto_full_disc_percent": value}, headers=_auth(token))
     assert r.status_code == 400
-    assert db.rows["config"][0].rip_auto_skip_percent == 25
+    assert db.rows["config"][0].rip_auto_full_disc_percent == 50
