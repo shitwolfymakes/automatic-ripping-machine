@@ -206,7 +206,7 @@ describe('EpisodeRows rip states', () => {
 		const cells = cellsOf();
 		expect(within(cells[2]).getByText('not ripped')).toBeInTheDocument();
 		expect(within(cells[3]).getByText('No file')).toBeInTheDocument();
-		expect(screen.getByRole('button', { name: 'Edit placement for t00' })).toBeInTheDocument();
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
 	});
 
 	it('keeps an unticked title of a full-disc rip includable and named', () => {
@@ -230,21 +230,18 @@ describe('EpisodeRows rip states', () => {
 });
 
 describe('EpisodeRows editing in place', () => {
-	it('opens the season and episode selects on a click and saves on pick', async () => {
-		const h = rows([row('queued', { origin: auto })]);
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+	it('shows the season and episode selects in place of the placement text, and saves on pick', async () => {
+		const h = rows([row('queued', { origin: auto, pickValue: 's1e1' })]);
+		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
 		expect(screen.getByLabelText('Season for t00')).toBeInTheDocument();
 		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: 's1e2' } });
 		expect(h.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
 	});
-	it('closes the placement editor unsaved on Escape', async () => {
-		const h = rows([row('queued', { origin: auto })]);
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
-		await fireEvent.keyDown(window, { key: 'Escape' });
+	it('shows the placement as text where it cannot be changed', () => {
+		rows([row('queued', { origin: auto })], { optionsFor: null });
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
-		expect(h.onpick).not.toHaveBeenCalled();
+		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
 	});
 	it('saves an output name on Enter', async () => {
 		const h = rows([row('queued', { origin: auto })]);
@@ -286,19 +283,18 @@ describe('EpisodeRows next episode', () => {
 				{ value: 'extra', label: 'Extra' }
 			]
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
 		return { handlers, select: screen.getByLabelText('Set placement for t00') as HTMLSelectElement };
 	};
 	/** Opening the list: the press that drops it down. */
 	const openList = (select: HTMLSelectElement) => fireEvent.mouseDown(select);
 	const leave = (select: HTMLSelectElement) => fireEvent.focusOut(select, { relatedTarget: document.body });
 
-	it('opens the editor on Not placed, filling nothing in', async () => {
+	it('shows Not placed, filling nothing in, and leaving saves nothing', async () => {
 		const { handlers, select } = await edit(() => 's1e2');
 		expect(select.value).toBe('');
+		await fireEvent.focusIn(select);
 		await leave(select);
 		expect(handlers.onpick).not.toHaveBeenCalled();
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 	});
 
 	it('jumps to the suggested episode when the list opens, without saving it', async () => {
@@ -318,7 +314,6 @@ describe('EpisodeRows next episode', () => {
 		await act(select);
 		expect(handlers.onpick).toHaveBeenCalledTimes(1);
 		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 	});
 
 	it('saves the suggestion on the click that closes the list, where the click lands on the select', async () => {
@@ -339,12 +334,12 @@ describe('EpisodeRows next episode', () => {
 		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 'extra');
 	});
 
-	it('cancels on Escape, saving nothing', async () => {
+	it('cancels on Escape: back to Not placed, saving nothing', async () => {
 		const { handlers, select } = await edit(() => 's1e2');
 		await openList(select);
-		await fireEvent.keyDown(window, { key: 'Escape' });
+		await fireEvent.keyDown(select, { key: 'Escape' });
+		expect(select.value).toBe('');
 		await leave(select);
-		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
 		expect(handlers.onpick).not.toHaveBeenCalled();
 	});
 

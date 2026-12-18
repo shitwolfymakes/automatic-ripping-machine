@@ -87,8 +87,7 @@ const unplaced: IdentityView = {
 
 /** Opens a row's placement editor and gives its episode select. */
 async function editPlacement(ref: string): Promise<HTMLSelectElement> {
-	await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
-	return screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
+	return (await screen.findByLabelText(`Set placement for ${ref}`)) as HTMLSelectElement;
 }
 
 async function setRole(r: string | null) {
@@ -105,8 +104,7 @@ afterEach(async () => {
 });
 
 describe('EpisodeMatchPanel order and include all', () => {
-	const refs = () =>
-		screen.getAllByRole('button', { name: /^Edit placement for/ }).map((b) => b.getAttribute('aria-label')?.slice(-3));
+	const refs = () => screen.getAllByLabelText(/^Set placement for/).map((s) => s.getAttribute('aria-label')?.slice(-3));
 
 	it('lists the tracks in episode order, with the unplaced last', async () => {
 		const episodes = [2, 3, null, 1, 4, 5];
@@ -163,7 +161,7 @@ describe('EpisodeMatchPanel', () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 		expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 		expect(screen.queryByText('Guess')).toBeNull();
-		expect(screen.getAllByText('S01E04')[0]).toBeInTheDocument();
+		expect(placements()).toContain('s1e4');
 		expect(screen.queryByText('0.90')).toBeNull();
 		expect(screen.queryByRole('columnheader', { name: 'Origin' })).toBeNull();
 		expect(screen.queryByRole('columnheader', { name: 'Conf.' })).toBeNull();
@@ -299,7 +297,7 @@ describe('EpisodeMatchPanel', () => {
 		expect(await screen.findByText(/Matching episodes/)).toBeInTheDocument();
 		expect(screen.getAllByText('Waiting for matcher').length).toBe(tracks.length);
 		expect(screen.queryByRole('group', { name: 'Episode sources' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guest sees rows but no controls', async () => {
@@ -311,7 +309,7 @@ describe('EpisodeMatchPanel', () => {
 		for (const b of within(group).getAllByRole('button')) expect(b).toBeDisabled();
 		expect(screen.queryByText(/pick one to preview it/)).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Clear episodes' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guest never sees the series search button', async () => {
@@ -419,7 +417,7 @@ describe('EpisodeMatchPanel', () => {
 			renderComponent(EpisodeMatchPanel, { props: { job: job(), tracks, matching: false } });
 			expect(await screen.findByText('6 of 6 tracks placed')).toBeInTheDocument();
 			expect(screen.queryByRole('table')).toBeNull();
-			expect(screen.getAllByText('S01E04')[0].closest('li')).not.toBeNull();
+			expect(screen.getAllByLabelText(/^Set placement for/)[0].closest('li')).not.toBeNull();
 		} finally {
 			globalThis.matchMedia = real;
 		}
@@ -442,6 +440,9 @@ const tvmazePreview: MatchPreview = {
 		}
 	]
 };
+
+/** Each row's placement, as its episode select holds it. */
+const placements = () => screen.getAllByLabelText(/^Set placement for/).map((s) => (s as HTMLSelectElement).value);
 
 /** A source's button in the switcher, by its label. */
 async function sourceButton(label: string): Promise<HTMLElement> {
@@ -542,7 +543,7 @@ describe('EpisodeMatchPanel actions', () => {
 		const alert = await screen.findByRole('alert');
 		expect(alert).toHaveTextContent("TVmaze didn't answer (HTTP 502)");
 		expect(alert).toHaveTextContent("still TMDb's");
-		expect(screen.getAllByText('S01E01').length).toBeGreaterThan(0);
+		expect(placements()).toContain('s1e1');
 		await fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
 		expect(matchIdentity).toHaveBeenCalledTimes(2);
 		expect(vi.mocked(matchIdentity).mock.calls[1]).toEqual(vi.mocked(matchIdentity).mock.calls[0]);
@@ -760,7 +761,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		await editPlacement('t00');
 		await pickSource('TVmaze');
 		await screen.findByText(/1 track changes/);
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 	});
 
 	it('guests get no picker or revert', async () => {
@@ -771,7 +772,7 @@ describe('EpisodeMatchPanel set by hand', () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		expect((await screen.findAllByText('you')).length).toBeGreaterThan(0);
 		expect(screen.queryByRole('button', { name: 'Revert' })).toBeNull();
-		expect(screen.queryByRole('button', { name: /^Edit placement for/ })).toBeNull();
+		expect(screen.queryByLabelText(/^Set placement for/)).toBeNull();
 		expect(fetchEpisodes).not.toHaveBeenCalled();
 	});
 
@@ -1063,12 +1064,9 @@ describe('EpisodeMatchPanel per-row season', () => {
 			seasons: [1, 2, 3]
 		});
 	});
-	// A row's season select, opening its placement editor first when it is closed.
+	// A row's season select.
 	async function seasonOf(ref: string): Promise<HTMLSelectElement> {
-		const open = screen.queryByLabelText(`Season for ${ref}`);
-		if (open) return open as HTMLSelectElement;
-		await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
-		return screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
+		return (await screen.findByLabelText(`Season for ${ref}`)) as HTMLSelectElement;
 	}
 	// Wait for the per-row season list to load, so a season is selectable.
 	const seasonListed = async (ref: string, n: number) =>

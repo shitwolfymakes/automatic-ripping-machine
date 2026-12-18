@@ -199,7 +199,7 @@ function expectState(c: Case, scope: HTMLElement, marks: HTMLElement | null, nam
 		expect(within(nameScope).getByText(c.name)).toHaveClass('episode-rows-muted');
 	}
 	// Placement stays editable in every state, so a later rip is already named.
-	expect(within(scope).getByRole('button', { name: 'Edit placement for t00' })).toBeInTheDocument();
+	expect(within(scope).getByLabelText('Set placement for t00')).toBeInTheDocument();
 }
 
 describe('EpisodeRows rip states on the table', () => {
@@ -258,7 +258,6 @@ describe('EpisodeRows rip-state marks beside placement marks', () => {
 			onpick
 		});
 		expect(screen.getByRole('checkbox', { name: 'Include t00' })).toBeDisabled();
-		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
 		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: 's1e2' } });
 		expect(onpick).toHaveBeenCalledWith('trk_0', 's1e2');
 	});

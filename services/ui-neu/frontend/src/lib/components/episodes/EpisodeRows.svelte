@@ -75,13 +75,6 @@
 		ripPct
 	}: Props = $props();
 
-	// The row whose placement is open for editing; one at a time.
-	let editing = $state<string | null>(null);
-	let pickSelect = $state<HTMLSelectElement | undefined>(undefined);
-	$effect(() => {
-		if (editing) pickSelect?.focus();
-	});
-
 	// The next free episode an unplaced row's list jumps to when it opens, set on the select at that moment (a
 	// dropdown can only open on its selected option). It is saved by Enter, a click on it, or leaving the editor;
 	// Escape drops it. Null while the open list jumped nowhere.
@@ -91,12 +84,11 @@
 	let listOpen = false;
 
 	function close() {
-		editing = null;
 		jumped = null;
 		listOpen = false;
 	}
-	// Picking saves at once and closes the editor; the save reloads the rows,
-	// which confirms it (or the row shows the failure and its old value).
+	// Picking saves at once; the save reloads the rows, which confirms it (or the row shows the failure and its old
+	// value).
 	function pick(trackId: string, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
 		close();
@@ -121,25 +113,22 @@
 	}
 	function jumpedKey(e: KeyboardEvent & { currentTarget: HTMLSelectElement }) {
 		listOpen = false;
-		if (e.key !== 'Enter' || !jumped) return;
+		if (!jumped || (e.key !== 'Enter' && e.key !== 'Escape')) return;
 		e.preventDefault();
-		saveJumped(e.currentTarget);
+		if (e.key === 'Enter') return saveJumped(e.currentTarget);
+		// Escape: back to Not placed, nothing saved.
+		e.currentTarget.value = '';
+		close();
 	}
 	function jumpedClick(e: MouseEvent & { currentTarget: HTMLSelectElement }) {
 		if (!jumped) return;
 		if (e.target instanceof HTMLOptionElement || listOpen) saveJumped(e.currentTarget);
 		else listOpen = true;
 	}
-	// Focus moving out of the editor closes it, saving the episode the list jumped to.
-	function closeOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
+	// Focus moving out of a row's selects saves the episode its list jumped to.
+	function saveOnLeave(e: FocusEvent & { currentTarget: HTMLElement }) {
 		if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
-		saveJumped(pickSelect);
-	}
-	function closeOnEscape(e: KeyboardEvent) {
-		if (e.key === 'Escape') {
-			e.preventDefault();
-			close();
-		}
+		if (jumped) saveJumped(e.currentTarget.querySelector<HTMLSelectElement>('.episode-rows-select') ?? undefined);
 	}
 	// A placement the current list does not offer (another season's episode)
 	// still shows as the selected option instead of falling back to "Not placed".
@@ -160,8 +149,6 @@
 	const canRevert = (row: EpisodeRow) => !!optionsFor && (row.handSet || row.nameSet);
 </script>
 
-<svelte:window onkeydown={editing ? closeOnEscape : undefined} />
-
 {#snippet value(row: EpisodeRow)}
 	<span class="episode-rows-code">{row.code}</span>
 	{#if row.name}<span class="episode-rows-name">{row.name}</span>{/if}
@@ -178,7 +165,7 @@
 	{@const options = optionsFor?.(row) ?? null}
 	{@const extra = current(row, options)}
 	{@const suggested = suggestionOf(row, options)}
-	<div class="episode-rows-hand" onfocusout={closeOnLeave}>
+	<div class="episode-rows-hand" onfocusout={saveOnLeave}>
 		<SeasonSelect
 			class="episode-rows-season"
 			ariaLabel="Season for {row.ref}"
@@ -187,7 +174,6 @@
 			onchange={(v) => typeof v === 'number' && onseason?.(row.trackId, v)}
 		/>
 		<select
-			bind:this={pickSelect}
 			class="field-control episode-rows-select"
 			aria-label="Set placement for {row.ref}"
 			value={row.pickValue}
@@ -208,20 +194,13 @@
 {#snippet placement(row: EpisodeRow)}
 	{#if matching}
 		<span class="episode-rows-muted">Waiting for matcher</span>
-	{:else if optionsFor && editing === row.trackId}
-		{@render editor(row)}
 	{:else if phone && proposedLabel && row.changed && row.proposed}
 		<div class="episode-rows-placement">
 			<s class="episode-rows-old">{@render value(row)}</s>
 			{@render proposal(row.proposed)}
 		</div>
 	{:else if optionsFor}
-		<button
-			type="button"
-			class="inline-field-value episode-rows-placement"
-			aria-label="Edit placement for {row.ref}"
-			onclick={() => (editing = row.trackId)}>{@render value(row)}</button
-		>
+		{@render editor(row)}
 	{:else}
 		<div class="episode-rows-placement">{@render value(row)}</div>
 	{/if}
