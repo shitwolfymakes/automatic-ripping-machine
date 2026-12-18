@@ -24,6 +24,7 @@ from arm_common.title_classes import (
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "scan_titles" / "bd_decoy_playlists.json"
+AVATAR = Path(__file__).parent / "fixtures" / "scan_titles" / "bd_avatar_ce_disc1.json"
 FEATURE = 2 * 3600
 HOUR_41 = 6072
 
@@ -450,6 +451,54 @@ def test_listed_episode_inside_a_play_all_stays_kept():
     ]
     verdicts = classify_titles(titles, unlisted=frozenset())
     assert [verdicts[i].title_class for i in (1, 2, 3)] == [TitleClass.PRIMARY] * 3
+
+
+def test_unlisted_title_with_a_filler_clip_is_a_repeat():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})
+    assert verdicts[5] == TitleVerdict(5, TitleClass.REPEAT, 1)
+
+
+def test_unlisted_title_with_a_clip_of_real_length_of_its_own_stays_kept():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 640, [1, 2, 60])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587, 60: 25.0})
+    assert verdicts[5].title_class is TitleClass.PRIMARY
+
+
+def test_a_clip_of_unknown_length_is_not_filler():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587})
+    assert verdicts[5].title_class is TitleClass.PRIMARY
+
+
+def test_an_unlisted_title_of_filler_alone_is_no_repeat():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 4, [56])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})
+    assert verdicts[5].title_class is not TitleClass.REPEAT
+
+
+def test_an_unlisted_title_two_cuts_cover_between_them_is_a_repeat():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(2, FEATURE + 300, [1, 4, 3]), title(5, 900, [2, 4, 56])]
+    verdicts = classify_titles(titles, unlisted={5}, clip_seconds={2: 400, 4: 450, 56: 1.0})
+    assert verdicts[5].title_class is TitleClass.REPEAT
+
+
+def test_a_listed_scene_with_a_filler_clip_stays_kept():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
+    verdicts = classify_titles(titles, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})
+    assert verdicts[5].title_class is TitleClass.PRIMARY
+
+
+def test_avatar_disc1_film_scenes_are_repeats():
+    disc = json.loads(AVATAR.read_text())
+    titles = [
+        title(t["index"], t["duration_seconds"], t["segment_map"], source=t["source_file"]) for t in disc["titles"]
+    ]
+    clip_seconds = {int(clip): seconds for clip, seconds in disc["clip_seconds"].items()}
+    verdicts = classify_titles(titles, unlisted=set(disc["scenes"]), clip_seconds=clip_seconds)
+    assert {i: verdicts[i].title_class for i in disc["scenes"]} == dict.fromkeys(disc["scenes"], TitleClass.REPEAT)
+    assert {verdicts[i].of_index for i in disc["scenes"]} <= set(disc["cuts"])
+    assert {verdicts[i].title_class for i in disc["cuts"]} == {TitleClass.EDITION}
 
 
 def test_not_content_classes_are_neither_kept_nor_alternates():
