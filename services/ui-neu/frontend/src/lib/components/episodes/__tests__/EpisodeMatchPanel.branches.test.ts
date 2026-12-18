@@ -474,11 +474,9 @@ describe('EpisodeMatchPanel run branches', () => {
 const placedTrack = (i: number, o: Record<string, unknown> = {}) => ({ ...applied.tracks![i], ...o });
 const seasonSelectOf = (ref: string) => screen.getByLabelText(`Season for ${ref}`) as HTMLSelectElement;
 const placementOf = (ref: string) => screen.getByLabelText(`Set placement for ${ref}`) as HTMLSelectElement;
-/** Opens a row's placement editor (closing any other) and gives its episode select. */
+/** A row's episode select, once the rows are in. */
 async function openPlacement(ref: string): Promise<HTMLSelectElement> {
-	if (!screen.queryByLabelText(`Set placement for ${ref}`))
-		await fireEvent.click(await screen.findByRole('button', { name: `Edit placement for ${ref}` }));
-	return placementOf(ref);
+	return (await screen.findByLabelText(`Set placement for ${ref}`)) as HTMLSelectElement;
 }
 const optionValues = (sel: HTMLSelectElement) => [...sel.options].map((o) => o.value);
 const reloadOf = (component: unknown) => (component as { reload: () => Promise<void> }).reload();
