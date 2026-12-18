@@ -631,6 +631,20 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
+	it("clears a placement picked back to Not placed, as the operator's", async () => {
+		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
+		const select = await editPlacement('t03');
+		await waitFor(() => expect(select.value).toBe('s1e4'));
+		await fireEvent.change(select, { target: { value: '' } });
+		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_3', {
+			role: null,
+			season: null,
+			episode_number: null,
+			episode_number_end: null,
+			episode_name: null
+		});
+	});
+
 	it('lists specials as season 0 and offers every extra role', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		const select = (await editPlacement('t00')) as HTMLSelectElement;

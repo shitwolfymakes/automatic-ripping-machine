@@ -84,12 +84,12 @@
 		jumped = null;
 		listOpen = false;
 	}
-	// Picking saves at once; the save reloads the rows, which confirms it (or the row shows the failure and its old
-	// value).
-	function pick(trackId: string, e: Event & { currentTarget: HTMLSelectElement }) {
+	// Picking saves at once, Not placed ('') included when the row had a placement; the save reloads the rows,
+	// which confirms it (or the row shows the failure and its old value).
+	function pick(row: EpisodeRow, e: Event & { currentTarget: HTMLSelectElement }) {
 		const value = e.currentTarget.value;
 		close();
-		if (value) onpick?.(trackId, value);
+		if (value || row.pickValue) onpick?.(row.trackId, value);
 	}
 	function suggestionOf(row: EpisodeRow, options: { value: string }[] | null): string | null {
 		if (row.pickValue) return null;
@@ -174,7 +174,7 @@
 			class="field-control episode-rows-select"
 			aria-label="Set placement for {row.ref}"
 			value={row.pickValue}
-			onchange={(e) => pick(row.trackId, e)}
+			onchange={(e) => pick(row, e)}
 			onmousedown={(e) => jump(row.trackId, e.currentTarget, suggested)}
 			onkeydown={jumpedKey}
 			onclick={jumpedClick}

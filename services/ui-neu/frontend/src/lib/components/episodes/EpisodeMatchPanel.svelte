@@ -351,7 +351,14 @@
 		if (await saveTrack(trackId, data)) clearRowSeason(trackId);
 	}
 
+	// Not placed: no placement, as the operator's, so no source places the track again until Revert.
+	const NOT_PLACED = { role: null, season: null, episode_number: null, episode_number_end: null, episode_name: null };
+
 	async function setByHand(trackId: string, value: string) {
+		if (value === '') {
+			if (await saveTrack(trackId, NOT_PLACED)) clearRowSeason(trackId);
+			return;
+		}
 		const pick = parseHandPick(value);
 		if (!pick) return keepSeasonlessPlacement(trackId, value);
 		if ('role' in pick) return saveTrack(trackId, { role: pick.role });
