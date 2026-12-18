@@ -19,7 +19,14 @@
 		playlistOf,
 		refIndexOf
 	} from '$lib/jobs/title-class';
-	import { familyAnchor, type GroupKey, type RowNote, type TitleFamily, type TitleGroup } from '$lib/jobs/title-groups';
+	import {
+		familyAnchor,
+		leftOutOf,
+		type GroupKey,
+		type RowNote,
+		type TitleFamily,
+		type TitleGroup
+	} from '$lib/jobs/title-groups';
 	import { plainRowNote } from '$lib/jobs/title-row-note';
 	import FamilyHead from './FamilyHead.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
@@ -120,11 +127,13 @@
 	}
 
 	function skippedOf(track: TrackView): TitleFamily | undefined {
-		return group.families.find((f) => f.kind === 'skipped' && f.parent.id === track.id);
+		return leftOutOf(group, track);
 	}
 
 	function keptReason(track: TrackView): string | null {
-		const decoys = skippedOf(track)?.members.filter((t) => t.title_class === 'decoy').length ?? 0;
+		const decoys =
+			skippedOf(track)?.members.filter((t) => t.title_class === 'decoy' && t.title_class_ref === track.source_ref)
+				.length ?? 0;
 		return keptReasonText(track, 1 + decoys);
 	}
 
@@ -324,103 +333,105 @@
 	{/if}
 {/snippet}
 
-<section data-testid="title-group-{group.key}">
-	<h4 class="mb-2 review-tracks-table-heading">
-		{#if notContent}
-			<button
-				type="button"
-				class="btn btn-ghost btn-sm"
-				aria-expanded={notContentOpen}
-				onclick={() => (notContentOpen = !notContentOpen)}
-			>
-				<Glyph name="chevron-right" class="chevron" />
+{#if group.total > 0}
+	<section data-testid="title-group-{group.key}">
+		<h4 class="mb-2 review-tracks-table-heading">
+			{#if notContent}
+				<button
+					type="button"
+					class="btn btn-ghost btn-sm"
+					aria-expanded={notContentOpen}
+					onclick={() => (notContentOpen = !notContentOpen)}
+				>
+					<Glyph name="chevron-right" class="chevron" />
+					{name}
+				</button>
+			{:else}
 				{name}
-			</button>
-		{:else}
-			{name}
+			{/if}
+			<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
+			{#if showReset && edited.length > 0}
+				<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
+					>Reset to the session's rule</button
+				>
+			{/if}
+		</h4>
+		{#if error}
+			<p class="field-error mb-2">{error}</p>
 		{/if}
-		<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
-		{#if showReset && edited.length > 0}
-			<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
-				>Reset to the session's rule</button
-			>
-		{/if}
-	</h4>
-	{#if error}
-		<p class="field-error mb-2">{error}</p>
-	{/if}
-	{#if showTable}
-		<div class="overflow-x-auto review-tracks-table-scroll">
-			<table
-				class="table review-tracks-table {cardGrid ? 'title-group-table' : ''} {responsive ? 'responsive-table' : ''}"
-			>
-				{#if cardGrid}
-					<colgroup>
-						<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
-						<col class="title-group-col-num" />
-						<col class="title-group-col-title" />
-						<col class="title-group-col-category" />
-						<col class="title-group-col-length" />
-						<col class="title-group-col-size" />
-						<col class="title-group-col-rip" />
-						<col class="title-group-col-source" />
-					</colgroup>
-				{/if}
-				<thead>
-					<tr>
-						{#if head}
-							{@render head(selectAllBox)}
-						{:else}
-							<th class="table-header">#</th>
-							<th class="table-header">Title</th>
-							<th class="table-header">Category</th>
-							<th class="table-header">Length</th>
-							<th class="table-header">Size</th>
-							<th class="table-header">
-								{#if showSelectAll}
-									<span class="flex items-center gap-1.5">
-										{@render selectAllBox()}
+		{#if showTable}
+			<div class="overflow-x-auto review-tracks-table-scroll">
+				<table
+					class="table review-tracks-table {cardGrid ? 'title-group-table' : ''} {responsive ? 'responsive-table' : ''}"
+				>
+					{#if cardGrid}
+						<colgroup>
+							<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
+							<col class="title-group-col-num" />
+							<col class="title-group-col-title" />
+							<col class="title-group-col-category" />
+							<col class="title-group-col-length" />
+							<col class="title-group-col-size" />
+							<col class="title-group-col-rip" />
+							<col class="title-group-col-source" />
+						</colgroup>
+					{/if}
+					<thead>
+						<tr>
+							{#if head}
+								{@render head(selectAllBox)}
+							{:else}
+								<th class="table-header">#</th>
+								<th class="table-header">Title</th>
+								<th class="table-header">Category</th>
+								<th class="table-header">Length</th>
+								<th class="table-header">Size</th>
+								<th class="table-header">
+									{#if showSelectAll}
+										<span class="flex items-center gap-1.5">
+											{@render selectAllBox()}
+											Rip
+										</span>
+									{:else}
 										Rip
-									</span>
-								{:else}
-									Rip
-								{/if}
-							</th>
-							<th class="table-header">Source</th>
-						{/if}
-					</tr>
-				</thead>
-				<tbody>
-					{#each group.kept as track (track.id)}
-						{#if row}
-							{@render row(track, noteOf(track))}
-						{:else}
-							{@render cardRow(track)}
-						{/if}
-					{/each}
-				</tbody>
-			</table>
-		</div>
-	{/if}
-	{#each group.families as family (familyAnchor(family))}
-		<div class="mt-2">
-			<TitleFamilyLine
-				{family}
-				{job}
-				{tracks}
-				{canEdit}
-				{onrefresh}
-				inExtras={group.key === 'extras'}
-				{canChoose}
-				head={head ? familyHead : undefined}
-				{member}
-				{versionRows}
-				{responsive}
-				bind:open={openFamilies[familyAnchor(family)]}
-			/>
-		</div>
-	{/each}
-</section>
+									{/if}
+								</th>
+								<th class="table-header">Source</th>
+							{/if}
+						</tr>
+					</thead>
+					<tbody>
+						{#each group.kept as track (track.id)}
+							{#if row}
+								{@render row(track, noteOf(track))}
+							{:else}
+								{@render cardRow(track)}
+							{/if}
+						{/each}
+					</tbody>
+				</table>
+			</div>
+		{/if}
+		{#each group.families as family (familyAnchor(family))}
+			<div class="mt-2">
+				<TitleFamilyLine
+					{family}
+					{job}
+					{tracks}
+					{canEdit}
+					{onrefresh}
+					inExtras={group.key === 'extras'}
+					{canChoose}
+					head={head ? familyHead : undefined}
+					{member}
+					{versionRows}
+					{responsive}
+					bind:open={openFamilies[familyAnchor(family)]}
+				/>
+			</div>
+		{/each}
+	</section>
+{/if}
 
 <style>
 	.title-group-table {

@@ -65,7 +65,8 @@
 	let groups = $derived(groupTitles(tracks));
 	let notContent = $derived(groups.find((g) => g.key === 'not-content' && g.kept.length > 0));
 	// A family under an episode or extra keeps one of its titles; only one under the film chooses the film.
-	let extras = $derived(new Set(groups.find((g) => g.key === 'extras')?.families ?? []));
+	// The kept rows of the extras group: their families keep a title rather than choosing the film.
+	let extras = $derived(new Set(groups.find((g) => g.key === 'extras')?.kept.map((t) => t.id) ?? []));
 	let kept = $derived(
 		groups
 			.filter((g) => g.key !== 'not-content')
@@ -256,7 +257,7 @@
 									{tracks}
 									{canEdit}
 									{onrefresh}
-									inExtras={extras.has(family)}
+									inExtras={extras.has(track.id)}
 									{canChoose}
 									head={head ? familyHead : undefined}
 									{member}

@@ -491,15 +491,16 @@ describe('ReviewTracksTable title classes', () => {
 			expect(screen.getAllByRole('checkbox', { name: /Include track/ })).toHaveLength(1);
 			expect(screen.queryByTestId('track-class-label')).toBeNull();
 			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
-			// An episode sits in the extras group, where a copy is a family of its own.
-			expect(lines).toEqual([expect.stringContaining('3 decoy playlists'), expect.stringContaining('1 copy of #0')]);
+			// Its decoys and its copy are one left-out list under it.
+			expect(lines).toEqual([expect.stringContaining('3 decoy playlists and 1 copy of #0')]);
 		});
 
 		it('offers Keep this one in the family of an episode, which is not the film', async () => {
 			renderTable({ tracks });
-			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'skipped')!;
+			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'left-out')!;
 			await fireEvent.click(within(family).getAllByRole('button')[0]);
-			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(3);
+			// The three decoys and the copy: any of them can be kept in its place.
+			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(4);
 			expect(within(family).queryByRole('button', { name: 'Use as the film' })).toBeNull();
 		});
 

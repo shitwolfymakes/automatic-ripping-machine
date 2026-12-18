@@ -9,6 +9,7 @@ import { groupTitles, type GroupKey } from '$lib/jobs/title-groups';
 import type { TrackView } from '$lib/types/api.gen';
 import { createJob, createTrack } from '../../../__fixtures__/job';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
+import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -209,33 +210,33 @@ describe('TitleGroupTable', () => {
 
 	it('families start closed and open on click', async () => {
 		show('feature');
-		for (const kind of ['versions', 'skipped']) {
+		for (const kind of ['versions', 'left-out']) {
 			expect(toggleOf(kind)).toHaveAttribute('aria-expanded', 'false');
 			expect(within(familyOf(kind)).queryByRole('table')).toBeNull();
 		}
-		await fireEvent.click(toggleOf('skipped'));
-		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
-		expect(within(familyOf('skipped')).getByRole('table')).toBeInTheDocument();
+		await fireEvent.click(toggleOf('left-out'));
+		expect(toggleOf('left-out')).toHaveAttribute('aria-expanded', 'true');
+		expect(within(familyOf('left-out')).getByRole('table')).toBeInTheDocument();
 		await fireEvent.click(toggleOf('versions'));
 		expect(within(familyOf('versions')).getAllByRole('radio').length).toBeGreaterThan(0);
-		await fireEvent.click(toggleOf('skipped'));
-		expect(within(familyOf('skipped')).queryByRole('table')).toBeNull();
+		await fireEvent.click(toggleOf('left-out'));
+		expect(within(familyOf('left-out')).queryByRole('table')).toBeNull();
 	});
 
-	it('Choose another opens the skipped family', async () => {
+	it('Choose another opens the left-out list', async () => {
 		Element.prototype.scrollIntoView = vi.fn();
 		show('feature');
 		await fireEvent.click(screen.getByRole('link', { name: 'Choose another' }));
-		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		expect(toggleOf('left-out')).toHaveAttribute('aria-expanded', 'true');
 		await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalledTimes(1));
 	});
 
 	it('the decoy list shows 5 then all', async () => {
 		show('feature');
-		await fireEvent.click(toggleOf('skipped'));
-		const list = within(familyOf('skipped'));
+		await fireEvent.click(toggleOf('left-out'));
+		const list = within(familyOf('left-out'));
 		const headers = list.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers).toEqual(['#', 'Playlist', 'Length', '']);
+		expect(headers).toEqual(['#', 'Playlist', 'Length', 'Left out as', '']);
 		expect(list.getAllByRole('row').slice(1)).toHaveLength(5);
 		expect(list.getByText('Showing 5 of 300')).toBeInTheDocument();
 		await fireEvent.click(list.getByRole('button', { name: 'Show all 300' }));
@@ -246,8 +247,8 @@ describe('TitleGroupTable', () => {
 	it('Use as the film sends make_kept for that track and refreshes', async () => {
 		const tracks = johnWickTracks();
 		const onrefresh = show('feature', tracks);
-		await fireEvent.click(toggleOf('skipped'));
-		const row = within(familyOf('skipped'))
+		await fireEvent.click(toggleOf('left-out'));
+		const row = within(familyOf('left-out'))
 			.getAllByRole('row')
 			.slice(1)
 			.find((r) => within(r).queryByRole('button'))!;
@@ -263,23 +264,39 @@ describe('TitleGroupTable', () => {
 	it("Use as the film shows the server's refusal and does not refresh", async () => {
 		vi.mocked(patchJob).mockRejectedValueOnce(new Error('Pick one kept title per group.'));
 		const onrefresh = show('feature');
-		await fireEvent.click(toggleOf('skipped'));
-		await fireEvent.click(within(familyOf('skipped')).getAllByRole('button', { name: 'Use as the film' })[0]);
-		expect(await within(familyOf('skipped')).findByText('Pick one kept title per group.')).toHaveClass('field-error');
+		await fireEvent.click(toggleOf('left-out'));
+		await fireEvent.click(within(familyOf('left-out')).getAllByRole('button', { name: 'Use as the film' })[0]);
+		expect(await within(familyOf('left-out')).findByText('Pick one kept title per group.')).toHaveClass('field-error');
 		expect(onrefresh).not.toHaveBeenCalled();
 	});
 
 	it('a guest sees the decoy list without Use as the film', async () => {
 		show('feature', johnWickTracks(), false);
-		await fireEvent.click(toggleOf('skipped'));
-		expect(within(familyOf('skipped')).queryByRole('button', { name: 'Use as the film' })).toBeNull();
+		await fireEvent.click(toggleOf('left-out'));
+		expect(within(familyOf('left-out')).queryByRole('button', { name: 'Use as the film' })).toBeNull();
 	});
 
-	it('a copies family opens to one sentence', async () => {
+	it("the extras' left-out list names whose copy each title is", async () => {
 		show('extras');
-		await fireEvent.click(toggleOf('copies'));
-		expect(familyOf('copies')).toHaveTextContent('#214 plays the same clips in the same order as #132.');
-		expect(within(familyOf('copies')).queryByRole('table')).toBeNull();
+		expect(toggleOf('left-out')).toHaveTextContent('1 copy');
+		await fireEvent.click(toggleOf('left-out'));
+		const row = within(familyOf('left-out')).getAllByRole('row')[1];
+		expect(row).toHaveTextContent('214');
+		expect(row).toHaveTextContent('Copy of #132');
+		expect(screen.queryByText(/plays the same clips in the same order/)).toBeNull();
+	});
+
+	it('one closed left-out list per section, however many kept titles it covers', () => {
+		show('feature', avatarDisc1Tracks());
+		const families = screen.getAllByTestId('title-family');
+		expect(families.map((f) => f.dataset.kind)).toEqual(['left-out']);
+		expect(toggleOf('left-out')).toHaveAttribute('aria-expanded', 'false');
+		expect(families[0]).toHaveTextContent('6 copies');
+	});
+
+	it('draws nothing for a section left with no titles', () => {
+		show('extras', avatarDisc1Tracks());
+		expect(screen.queryByTestId('title-group-extras')).toBeNull();
 	});
 
 	it('not content opens from its heading', async () => {
@@ -353,7 +370,7 @@ describe('TitleGroupTable', () => {
 			const badge = within(familyOf('versions')).getByTestId('family-changed');
 			expect(badge).toHaveTextContent('Changed by you');
 			expect(badge).toHaveClass('badge', 'badge-sm', 'badge-warning');
-			expect(within(familyOf('skipped')).queryByText('Changed by you')).toBeNull();
+			expect(within(familyOf('left-out')).queryByText('Changed by you')).toBeNull();
 			expect(screen.queryByTestId('track-changed')).toBeNull();
 		});
 
@@ -379,8 +396,8 @@ describe('TitleGroupTable', () => {
 			})
 		];
 		show('extras', tracks);
-		await fireEvent.click(toggleOf('skipped'));
-		const family = within(familyOf('skipped'));
+		await fireEvent.click(toggleOf('left-out'));
+		const family = within(familyOf('left-out'));
 		await fireEvent.click(family.getByRole('button', { name: 'Keep this one' }));
 		expect(family.queryByRole('button', { name: 'Use as the film' })).toBeNull();
 		await waitFor(() =>
@@ -421,8 +438,8 @@ describe('TitleGroupTable with caller rows', () => {
 		expect(screen.queryByRole('checkbox', { name: /Include track/ })).toBeNull();
 		expect(screen.queryByTitle('Search title')).toBeNull();
 		// The family fold-outs keep their lines; an open one lists the caller's rows.
-		await fireEvent.click(toggleOf('skipped'));
-		expect(within(familyOf('skipped')).getAllByTestId('caller-member').length).toBeGreaterThan(0);
+		await fireEvent.click(toggleOf('left-out'));
+		expect(within(familyOf('left-out')).getAllByTestId('caller-member').length).toBeGreaterThan(0);
 	});
 
 	it("hands each row its reason and a Choose another that opens the row's family", async () => {
@@ -430,9 +447,9 @@ describe('TitleGroupTable with caller rows', () => {
 		showRows('feature');
 		const film = screen.getAllByTestId('caller-row')[0];
 		expect(film).toHaveTextContent('Kept out of 299 playlists with the same clips, because MakeMKV lists it first.');
-		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'false');
+		expect(toggleOf('left-out')).toHaveAttribute('aria-expanded', 'false');
 		await fireEvent.click(within(film).getByRole('button', { name: 'Pick another' }));
-		expect(toggleOf('skipped')).toHaveAttribute('aria-expanded', 'true');
+		expect(toggleOf('left-out')).toHaveAttribute('aria-expanded', 'true');
 		await waitFor(() => expect(Element.prototype.scrollIntoView).toHaveBeenCalled());
 	});
 
@@ -446,7 +463,7 @@ describe('TitleFamilyLine', () => {
 	const skippedFamily = () => {
 		const tracks = johnWickTracks();
 		const feature = groupTitles(tracks).find((g) => g.key === 'feature')!;
-		return { tracks, family: feature.families.find((f) => f.kind === 'skipped')! };
+		return { tracks, family: feature.families.find((f) => f.kind === 'left-out')! };
 	};
 
 	it('renders caller member rows when open', async () => {
