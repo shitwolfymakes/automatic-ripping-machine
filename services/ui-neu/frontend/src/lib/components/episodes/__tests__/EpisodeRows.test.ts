@@ -245,6 +245,16 @@ describe('EpisodeRows editing in place', () => {
 		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
 		expect(screen.getByRole('button', { name: 'Revert' })).toBeInTheDocument();
 	});
+	it('saves Not placed picked on a placed row, and nothing for an unplaced one', async () => {
+		const h = rows([
+			row('queued', { origin: auto, pickValue: 's1e1' }),
+			row('queued', { trackId: 'trk_1', ref: 't01', code: 'Not placed', name: '', episode: null, pickValue: '' })
+		]);
+		await fireEvent.change(screen.getByLabelText('Set placement for t00'), { target: { value: '' } });
+		expect(h.onpick).toHaveBeenCalledWith('trk_0', '');
+		await fireEvent.change(screen.getByLabelText('Set placement for t01'), { target: { value: '' } });
+		expect(h.onpick).toHaveBeenCalledTimes(1);
+	});
 	it('shows the placement as text where it cannot be changed', () => {
 		rows([row('queued', { origin: auto })], { optionsFor: null });
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
