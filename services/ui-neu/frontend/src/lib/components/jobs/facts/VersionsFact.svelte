@@ -1,0 +1,43 @@
+<script lang="ts">
+	import type { JobView } from '$lib/types/api.gen';
+	import type { JobMetadata } from '$lib/jobs/metadata';
+	import SegmentedSwitch from '$lib/components/shared/SegmentedSwitch.svelte';
+
+	interface Props {
+		job: JobView;
+		jobMeta: JobMetadata;
+		/** Shows the policy as a switch; otherwise as text. */
+		canEdit: boolean;
+		/** Called with the new policy: true for one version per film, false for every version. */
+		onsetversions?: (one: boolean) => void;
+	}
+
+	let { job, jobMeta, canEdit, onsetversions }: Props = $props();
+
+	// A job with no policy of its own ticks one version, as the backend reads it.
+	let oneVersion = $derived(job.tick_one_version !== false);
+	const VERSION_OPTIONS = [
+		{ value: 'one', text: 'One per film' },
+		{ value: 'all', text: 'Every version' }
+	];
+</script>
+
+<div class="disc-review-widget-row" data-testid="versions-row">
+	<dt>Versions</dt>
+	<dd>
+		{#if canEdit}
+			<SegmentedSwitch
+				label="Versions to rip"
+				options={VERSION_OPTIONS}
+				value={oneVersion ? 'one' : 'all'}
+				onchange={(v) => onsetversions?.(v === 'one')}
+			/>
+		{:else}
+			<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
+		{/if}
+		<!-- Until the operator changes it here, the value is the session's default. -->
+		<span class="disc-review-widget-muted" data-testid="versions-hint"
+			>{jobMeta.versions_overridden ? 'changed for this job' : 'from the session'}</span
+		>
+	</dd>
+</div>

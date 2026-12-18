@@ -113,7 +113,7 @@ export class DiscReviewJobActions {
 	#identifyThenStart = async (job: JobView, j: JobView, isReviewGate: () => boolean): Promise<void> => {
 		const startTitle = (j.title ?? '').trim();
 		if (!startTitle) {
-			this.errorMessage = 'A title is required to start. Open Info or Search to set one.';
+			this.errorMessage = 'Set a title before starting.';
 			return;
 		}
 		await this.#launch(async () => {
@@ -145,9 +145,10 @@ export class DiscReviewJobActions {
 		}
 	};
 
-	// Read the titles again. The card stays, its title read pending. A 409
-	// whose reload finds the read pending means a read is already running, so
-	// the card shows it pending instead of an error.
+	// Read the titles again. The card stays, its title read pending; reload is
+	// the one refresh, so it covers everything that shows the job. A 409 whose
+	// reload finds the read pending means a read is already running, so the card
+	// shows it pending instead of an error.
 	retryTitles = async (
 		job: JobView | undefined,
 		reload: () => Promise<TitlesReadView['state'] | undefined>
@@ -159,7 +160,6 @@ export class DiscReviewJobActions {
 			await retryTitlesRead(job.id);
 			this.titlesRetryPending = true;
 			await reload();
-			this.#done.refresh();
 		} catch (e) {
 			await this.#retryRefused(e, reload);
 		} finally {

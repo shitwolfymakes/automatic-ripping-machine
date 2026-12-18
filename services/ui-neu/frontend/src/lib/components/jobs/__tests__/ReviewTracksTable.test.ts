@@ -10,6 +10,7 @@ import { createJob } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
+import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
 import { summaryLine } from '$lib/jobs/title-class';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -32,6 +33,20 @@ const track = (o: Partial<TrackView>): TrackView =>
 afterEach(cleanup);
 
 describe('ReviewTracksTable', () => {
+	it("keeps the card's tables unstacked and framed", () => {
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'movie' }),
+				tracks: [track({ id: 'trk_3', index: 3, category: 'extra' })],
+				isVideo: true,
+				isTv: false,
+				isMusic: false
+			}
+		});
+		expect(document.querySelector('.review-tracks-table-wrap')).not.toBeNull();
+		expect(document.querySelector('table.responsive-table')).toBeNull();
+	});
+
 	it('keeps a click on the category select from opening the title search', async () => {
 		renderComponent(ReviewTracksTable, {
 			props: {
@@ -141,6 +156,25 @@ describe('ReviewTracksTable', () => {
 		expect(updateTrack).toHaveBeenCalledWith(expect.anything(), 'trk_0', { excluded: true });
 	});
 
+	it("puts a series' save error above the titles-pending line", async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('denied'));
+		renderComponent(ReviewTracksTable, {
+			props: {
+				job: createJob({ media_type: 'tv' }),
+				tracks: [track({ id: 'trk_0', role: 'episode', episode_number: 1 })],
+				isVideo: true,
+				isTv: true,
+				isMusic: false,
+				titlesPending: true
+			}
+		});
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Include track 0' }));
+		const error = await screen.findByText('Failed to update track: denied');
+		const pending = screen.getByTestId('titles-pending');
+		expect(error.compareDocumentPosition(pending) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+		expect(screen.getAllByTestId('titles-pending')).toHaveLength(1);
+	});
+
 	// The search box is also labelled Title; the edit field has no aria-label.
 	const editTitle = () => screen.getAllByLabelText('Title').find((el) => !el.hasAttribute('aria-label')) as HTMLElement;
 
@@ -199,10 +233,11 @@ describe('ReviewTracksTable', () => {
 			expect(box).toHaveAttribute('title', 'Not ripped: it was unticked or cancelled before it was read');
 		});
 
-		it('shows the size column in every group', async () => {
+		it('shows the size column in every group it draws, and no group left empty', async () => {
 			render({ status: 'awaiting_review', rip_method: 'per_title' }, four());
-			await fireEvent.click(screen.getByRole('button', { name: /Not content/ }));
-			expect(screen.getAllByRole('columnheader', { name: 'Size' })).toHaveLength(3);
+			const drawn = groupTitles(four()).filter((g) => g.total > 0).length;
+			expect(screen.queryByRole('button', { name: /Not content/ })).toBeNull();
+			expect(screen.getAllByRole('columnheader', { name: 'Size' })).toHaveLength(drawn);
 			expect(screen.getAllByText('~10 GB')).toHaveLength(4);
 		});
 
@@ -258,7 +293,7 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(families).toEqual([
 			expect.stringContaining('5 other versions of the film'),
 			expect.stringContaining('1 decoy playlist'),
-			expect.stringContaining('1 copy of #2')
+			expect.stringContaining('1 copy')
 		]);
 		expect(screen.queryByText('00342.mpls')).toBeNull();
 		expect(screen.queryByText('00500.mpls')).toBeNull();
@@ -308,6 +343,19 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 		const expected = summaryLine(titleSummary(groupTitles(johnWickTracks()))).join(' | ');
 		expect(screen.getByTestId('title-summary')).toHaveTextContent(expected);
 		expect(screen.getByTestId('title-summary')).toHaveTextContent('314 titles on the disc | 10 to rip, about 44.1 GB');
+	});
+
+	it('on the dashboard, a disc whose extras are all film scenes shows one closed copies list and no Extras', () => {
+		renderComponent(ReviewTracksTable, {
+			props: { job, tracks: avatarDisc1Tracks(), isVideo: true, isTv: false, isMusic: false }
+		});
+		const families = screen.getAllByTestId('title-family');
+		expect(families.map((f) => f.dataset.kind)).toEqual(['left-out']);
+		expect(families[0]).toHaveTextContent('6 copies');
+		expect(within(families[0]).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent?.replace(/\s+/g, ' ').trim())).toEqual(
+			['Feature 3 of 9 titles rip', 'Not content 0 of 11 titles rip']
+		);
 	});
 
 	it('draws the Feature, Extras and Not content groups in that order, with no totals footer', () => {

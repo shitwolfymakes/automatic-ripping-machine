@@ -32,7 +32,7 @@ export class DriveCardActions {
 		try {
 			await triggerManual({ drive_id: driveId, session_id: this.selectedSessionId || null });
 			this.selectedSessionId = '';
-			this.#refresh();
+			void this.#refresh();
 		} catch (e) {
 			this.manualError = errorMessage(e, 'Manual rip failed');
 		} finally {
@@ -46,7 +46,7 @@ export class DriveCardActions {
 		this.cancelScanError = null;
 		try {
 			await cancelDriveScan(driveId);
-			this.#refresh();
+			void this.#refresh();
 		} catch (e) {
 			this.cancelScanError = errorMessage(e, 'Cancel scan failed');
 		} finally {
@@ -80,7 +80,7 @@ export class DriveCardActions {
 		this.togglingUhd = true;
 		try {
 			await updateDrive(drive.id, { uhd_capable: !drive.uhd_capable });
-			this.#refresh();
+			void this.#refresh();
 		} catch {
 			// ignore
 		} finally {
@@ -93,7 +93,7 @@ export class DriveCardActions {
 		this.togglingMode = true;
 		try {
 			await updateDrive(driveId, { drive_mode: next === '' ? null : (next as 'auto' | 'manual') });
-			this.#refresh();
+			void this.#refresh();
 		} catch {
 			// ignore
 		} finally {

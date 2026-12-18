@@ -535,7 +535,7 @@ describe('DiscReviewWidget sections', () => {
 		it('asks for a title and sends nothing when an identify-only job has none', async () => {
 			renderCard({ title: null, status: 'awaiting_user_id' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
-			expect(screen.getByText('A title is required to start. Open Info or Search to set one.')).toBeInTheDocument();
+			expect(screen.getByText('Set a title before starting.')).toBeInTheDocument();
 			expect(resolveJob).not.toHaveBeenCalled();
 		});
 

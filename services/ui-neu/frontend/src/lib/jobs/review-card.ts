@@ -1,11 +1,13 @@
 // The review card's text, built from the job's state.
+import type { ReviewGate } from '$lib/jobs/review-gate';
+import { heldReportOf } from '$lib/jobs/review';
 import type { JobView, ScanFailureReason, TitlesReadView } from '$lib/types/api.gen';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import { videoTypeLabel } from '$lib/jobs/fields';
 import { providerLabel } from '$lib/settings/provider-labels';
 import type { DriveSummary } from '$lib/api/dashboard';
 import { liveSource } from '$lib/drives/summary';
-import { discTypeLabel } from '$lib/jobs/type';
+import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { sessionDisplayName } from '$lib/sessions/parked-session';
 
 /** The job states that decide the review card's status label. */
@@ -34,6 +36,45 @@ export function reviewStatusLabel(flags: StatusLabelFlags): string {
 	if (flags.postRip) return 'Ripped: Apply Session';
 	if (flags.rippedNeedsIdentity) return 'Ripped: Needs Identity';
 	return 'Awaiting Review';
+}
+
+/** The status bar's label for a job at the gate `gate` describes; `previouslyRipped` is whether it matched an earlier rip. */
+export function reviewStatusLabelOf(
+	job: JobView,
+	gate: Pick<ReviewGate, 'isReviewGate' | 'isPostRip' | 'rippedNeedsIdentity'>,
+	previouslyRipped: boolean,
+	titles: TitlesReadView['state'] | undefined
+): string {
+	return reviewStatusLabel({
+		previouslyRipped,
+		suggestion: !!heldReportOf(job),
+		reviewGate: gate.isReviewGate,
+		postRip: gate.isPostRip,
+		rippedNeedsIdentity: gate.rippedNeedsIdentity,
+		titles
+	});
+}
+
+/** The review countdown's state: why the ripper holds it, and whether it is frozen. */
+export interface ReviewCountdown {
+	/** The hold's reason, or null when the ripper is not holding it. */
+	held: string | null;
+	/** Frozen by a pause or a hold. */
+	paused: boolean;
+}
+
+/**
+ * The review countdown for a job; `paused` is the global pause or the
+ * disc's own. The ripper holds it while a TV video disc's episode
+ * placement is a guess; the page only says so.
+ */
+export function reviewCountdown(
+	job: Pick<JobView, 'disc_type' | 'media_type' | 'episodes_unsure'>,
+	paused: boolean
+): ReviewCountdown {
+	const held =
+		videoKindOf(job.disc_type, job.media_type).isTv && job.episodes_unsure ? 'Held: episodes are a guess' : null;
+	return { held, paused: paused || !!held };
 }
 
 /** Why Start is off while MakeMKV's title read is not done; null when the titles are in. */

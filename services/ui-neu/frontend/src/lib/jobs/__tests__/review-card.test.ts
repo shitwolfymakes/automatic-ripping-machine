@@ -7,13 +7,16 @@ import {
 	episodeMatchingDetail,
 	matchDetailLine,
 	matchProviderLabel,
+	reviewCountdown,
 	reviewSourceRow,
 	reviewStatusLabel,
+	reviewStatusLabelOf,
 	startBlockedReason,
 	titlesFailedNote,
 	type StatusLabelFlags
 } from '../review-card';
 import { createDriveSummary, createIsoDrive } from '$lib/__fixtures__/drive';
+import { createJob } from '$lib/__fixtures__/job';
 
 const none: StatusLabelFlags = {
 	previouslyRipped: false,
@@ -22,6 +25,19 @@ const none: StatusLabelFlags = {
 	postRip: false,
 	rippedNeedsIdentity: false
 };
+
+describe('reviewStatusLabelOf', () => {
+	const gate = { isReviewGate: true, isPostRip: false, rippedNeedsIdentity: false };
+
+	it('reads the gate and the held report from the job', () => {
+		const plain = createJob();
+		expect(reviewStatusLabelOf(plain, gate, false, undefined)).toBe('Ready: Review & Start');
+		expect(reviewStatusLabelOf(plain, gate, true, undefined)).toBe('Already ripped: Rip again or Discard');
+		expect(reviewStatusLabelOf(plain, gate, false, 'pending')).toBe('Reading titles with MakeMKV...');
+		const held = createJob({ metadata_json: { identify_report: { held: true } } } as unknown as Partial<JobView>);
+		expect(reviewStatusLabelOf(held, gate, false, undefined)).toBe('Confirm the title: use it or search');
+	});
+});
 
 describe('reviewStatusLabel', () => {
 	it('says Awaiting Review when no flag is set', () => {
@@ -294,5 +310,30 @@ describe('cancelWording', () => {
 			question: 'Cancel this rip and remove the virtual drive?',
 			confirmLabel: 'Discard'
 		});
+	});
+});
+
+describe('reviewCountdown', () => {
+	it('runs while nothing pauses or holds it', () => {
+		expect(reviewCountdown(createJob({ status: 'awaiting_review' }), false)).toEqual({ held: null, paused: false });
+	});
+
+	it('freezes under a pause', () => {
+		expect(reviewCountdown(createJob(), true)).toEqual({ held: null, paused: true });
+	});
+
+	it('is held, and frozen, while a TV video disc has its episodes guessed', () => {
+		expect(reviewCountdown(createJob({ media_type: 'tv', episodes_unsure: true }), false)).toEqual({
+			held: 'Held: episodes are a guess',
+			paused: true
+		});
+	});
+
+	it.each(['cd', 'data'] as const)('is not held on a %s disc', (disc_type) => {
+		expect(reviewCountdown(createJob({ disc_type, media_type: 'tv', episodes_unsure: true }), false).held).toBeNull();
+	});
+
+	it('is not held on a movie', () => {
+		expect(reviewCountdown(createJob({ media_type: 'movie', episodes_unsure: true }), false).held).toBeNull();
 	});
 });

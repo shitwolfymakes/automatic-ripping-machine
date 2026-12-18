@@ -76,6 +76,20 @@ describe('ReviewTracksTable header', () => {
 		expect(screen.getByRole('heading', { name: 'Scanned titles (1)' })).toBeInTheDocument();
 	});
 
+	it("gives a series' scanned titles no Episode column and no empty trailing column", () => {
+		renderTable({ tracks: [], scanTitles: [scan({ index: 1 })] });
+		expect(screen.queryByRole('columnheader', { name: 'Episode' })).toBeNull();
+		expect(screen.getAllByRole('columnheader').map((h) => h.textContent?.trim())).toEqual([
+			'#',
+			'Title',
+			'Length',
+			'Size',
+			'Include',
+			'Source'
+		]);
+		expect(screen.getAllByRole('cell')).toHaveLength(6);
+	});
+
 	it('calls the first column Name for music and drops the video columns', () => {
 		renderTable({ tracks: [track({ id: 'a' })], isVideo: false, isTv: false, isMusic: true });
 		expect(screen.getByRole('columnheader', { name: 'Name' })).toBeInTheDocument();
@@ -125,9 +139,9 @@ describe('ReviewTracksTable title cell', () => {
 		expect(screen.getByText(/Untitled/)).toHaveTextContent(/^Untitled\s*\(2001\)$/);
 	});
 
-	it('shows "-" for a scanned title, in the title, episode and include cells', () => {
+	it('shows "-" for a scanned title, in the title and include cells', () => {
 		renderTable({ scanTitles: [scan({ index: 3 })] });
-		expect(screen.getAllByText('-')).toHaveLength(4);
+		expect(screen.getAllByText('-')).toHaveLength(3);
 		expect(screen.queryByTitle('Search title')).toBeNull();
 		expect(screen.queryByRole('checkbox')).toBeNull();
 	});
@@ -477,15 +491,16 @@ describe('ReviewTracksTable title classes', () => {
 			expect(screen.getAllByRole('checkbox', { name: /Include track/ })).toHaveLength(1);
 			expect(screen.queryByTestId('track-class-label')).toBeNull();
 			const lines = screen.getAllByTestId('title-family').map((f) => f.textContent?.replace(/\s+/g, ' ').trim());
-			// An episode sits in the extras group, where a copy is a family of its own.
-			expect(lines).toEqual([expect.stringContaining('3 decoy playlists'), expect.stringContaining('1 copy of #0')]);
+			// Its decoys and its copy are one left-out list under it.
+			expect(lines).toEqual([expect.stringContaining('3 decoy playlists and 1 copy of #0')]);
 		});
 
 		it('offers Keep this one in the family of an episode, which is not the film', async () => {
 			renderTable({ tracks });
-			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'skipped')!;
+			const family = screen.getAllByTestId('title-family').find((f) => f.dataset.kind === 'left-out')!;
 			await fireEvent.click(within(family).getAllByRole('button')[0]);
-			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(3);
+			// The three decoys and the copy: any of them can be kept in its place.
+			expect(within(family).getAllByRole('button', { name: 'Keep this one' })).toHaveLength(4);
 			expect(within(family).queryByRole('button', { name: 'Use as the film' })).toBeNull();
 		});
 
