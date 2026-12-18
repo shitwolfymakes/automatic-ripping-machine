@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { foldSavedConfig, groupBlurb, legacyTab, sectionFields, settingsFieldHref, settingsTabFor } from '../sections';
+import {
+	fieldShown,
+	foldSavedConfig,
+	groupBlurb,
+	legacyTab,
+	sectionFields,
+	settingsFieldHref,
+	settingsTabFor
+} from '../sections';
 import type { SettingsData } from '$lib/api/settings';
 import type { ConfigFieldMeta, SettingsGroup } from '$lib/types/api.gen';
 
@@ -202,7 +210,8 @@ describe('setup step field selection', () => {
 			'rip_auto_skip_percent',
 			'rip_end_on_completion_message'
 		]);
-		expect(reading?.blurb).toBe('How MakeMKV reads a DVD or Blu-ray.');
+		expect(reading?.blurb).toBe('How MakeMKV rips a DVD or Blu-ray.');
+		expect(reading?.showWhen).toEqual({ rip_auto_skip_percent: { key: 'rip_method', is: 'auto' } });
 		expect(titles.indexOf('Disc reading')).toBe(titles.indexOf('Review gate') + 1);
 	});
 });
@@ -379,5 +388,20 @@ describe('the Defaults group', () => {
 		const groups = [{ name: 'Defaults', fields: [{ key: 'auto_transcode_on_idle' }] }] as SettingsGroup[];
 		expect(settingsTabFor('Defaults')).toBe('sessions');
 		expect(settingsFieldHref('auto_transcode_on_idle', groups)).toBe('#sessions/auto_transcode_on_idle');
+	});
+});
+
+describe('fieldShown', () => {
+	const section = { showWhen: { rip_auto_skip_percent: { key: 'rip_method', is: 'auto' } } };
+
+	it('shows a conditional field only while its condition holds in the form', () => {
+		expect(fieldShown(section, 'rip_auto_skip_percent', { rip_method: 'auto' })).toBe(true);
+		expect(fieldShown(section, 'rip_auto_skip_percent', { rip_method: 'mkv_all' })).toBe(false);
+		expect(fieldShown(section, 'rip_auto_skip_percent', {})).toBe(false);
+	});
+
+	it('always shows a field with no condition', () => {
+		expect(fieldShown(section, 'rip_method', {})).toBe(true);
+		expect(fieldShown({}, 'rip_method', {})).toBe(true);
 	});
 });

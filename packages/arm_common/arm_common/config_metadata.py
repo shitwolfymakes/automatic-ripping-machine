@@ -273,11 +273,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Rip method",
-        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
-        "the ticked ones are transcoded. Auto reads only the ticked titles when enough of the disc is "
-        "unticked, by you or the preset, and the whole disc in one pass otherwise. Always per title reads each "
-        "ticked title in its own pass. Disc images and folders use Auto in place of Always full disc, unless their "
-        "drive has its own method.",
+        help="Always full disc, the default, rips every title in one pass: unticked titles are ripped too, and only "
+        "the ticked ones are transcoded. Auto rips only the ticked titles when enough of the disc is unticked, by "
+        "you or the preset, and the whole disc in one pass otherwise. Always per title rips each ticked title in "
+        "its own pass. Disc images and folders use Auto in place of Always full disc, unless their drive has its "
+        "own method.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],
@@ -287,10 +287,10 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         key="rip_auto_skip_percent",
         group="Ripping",
         tier="operator",
-        label="Auto: skip unticked titles from (% of the disc)",
-        help="Auto reads only the ticked titles when the unticked ones make up at least this much of the disc. Below "
-        "it, the whole disc is read in one pass and the unticked titles are left out of the transcode. 0 skips any "
-        "unticked title. 0 to 100, default 25.",
+        label="Skip unticked titles from (% of the disc)",
+        help="Auto rips only the ticked titles when the unticked ones make up at least this much of the disc. Below "
+        "it, Auto rips the whole disc in one pass and leaves the unticked titles out of the transcode. 0 always "
+        "skips them. 0 to 100, default 25.",
         type="int",
         editable=True,
     ),

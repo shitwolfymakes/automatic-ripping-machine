@@ -17,8 +17,10 @@
 		custom?: Snippet;
 		/** The section's `onlyWhen` flag is false: its fields are disabled. */
 		off?: boolean;
+		/** Whether a field is shown now (its section's `showWhen`); every field when absent. */
+		shows?: (key: string) => boolean;
 	}
-	let { section, fieldRow, custom, off = false }: Props = $props();
+	let { section, fieldRow, custom, off = false, shows = () => true }: Props = $props();
 
 	/** Id of the section's note; set only when the section hides its fields' own help. */
 	const noteId = $derived(
@@ -40,7 +42,7 @@
 		<div class="schema-form-section-columns" data-testid="settings-section-columns">
 			{#each section.columns as columnFields, i (i)}
 				<div class="stack">
-					{#each columnFields as field (field.key)}
+					{#each columnFields.filter((f) => shows(f.key)) as field (field.key)}
 						{@render fieldRow(field, noteId, undefined, off)}
 					{/each}
 				</div>
@@ -48,7 +50,7 @@
 		</div>
 	{/if}
 	<div class="stack">
-		{#each section.fields as field (field.key)}
+		{#each section.fields.filter((f) => shows(f.key)) as field (field.key)}
 			{@render fieldRow(field, noteId, undefined, off)}
 		{/each}
 	</div>
@@ -62,7 +64,7 @@
 		<hr class="schema-form-section-advanced-divider" />
 		<span class="label-caps schema-form-section-advanced-label">Advanced</span>
 		<div class="stack">
-			{#each section.advanced as field (field.key)}
+			{#each section.advanced.filter((f) => shows(f.key)) as field (field.key)}
 				{@render fieldRow(field, noteId, undefined, off)}
 			{/each}
 		</div>

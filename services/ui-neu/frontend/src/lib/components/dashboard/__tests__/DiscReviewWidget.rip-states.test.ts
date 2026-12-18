@@ -126,7 +126,7 @@ describe('DiscReviewWidget episode rows by rip state', () => {
 	it('says an unticked row still rips when it is too little of the disc for auto to skip', async () => {
 		const { panel } = await openRows(TV({ rip_auto_skip_percent: 60 }), ['queued', 'queued'], [false, true]);
 		expect(within(rowOf(panel, 't01')).getByText('rips, not transcoded')).toBeInTheDocument();
-		expect(screen.getByTestId('rip-warning')).toHaveTextContent('Auto reads the whole disc');
+		expect(screen.getByTestId('rip-warning')).toHaveTextContent('Auto rips the whole disc');
 	});
 
 	it('does not follow the rip feed of a disc waiting for review', async () => {

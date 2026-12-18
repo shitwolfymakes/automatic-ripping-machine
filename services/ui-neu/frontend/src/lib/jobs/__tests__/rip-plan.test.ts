@@ -214,7 +214,7 @@ describe('ripPlanWarning', () => {
 		[0.4, 'less than 1%']
 	])('gives the reason when auto reads the whole disc for %s%% unticked', (belowThreshold, share) => {
 		expect(ripPlanWarning(summary({ mode: 'mkv_all', bytes: 47 * GB, belowThreshold }))).toBe(
-			`Auto reads the whole disc (about 47 GB): the unticked titles are ${share} of it, too little to skip. They are only left out of the transcode.`
+			`Auto rips the whole disc (about 47 GB): the unticked titles are ${share} of it, too little to skip. They are only left out of the transcode.`
 		);
 	});
 

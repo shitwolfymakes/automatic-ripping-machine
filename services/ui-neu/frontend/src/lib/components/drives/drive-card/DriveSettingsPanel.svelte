@@ -203,7 +203,7 @@
 				{/each}
 			</select>
 			<p class="field-help">
-				How MakeMKV reads a DVD or Blu-ray on this drive. Applies to the next disc inserted. Default follows the Ripping
+				How MakeMKV rips a DVD or Blu-ray on this drive. Applies to the next disc inserted. Default follows the Ripping
 				setting; disc images and folders use Auto in place of Always full disc.
 			</p>
 			{#if saveErrors.ripMethod}

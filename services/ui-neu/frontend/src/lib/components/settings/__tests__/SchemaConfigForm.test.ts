@@ -648,4 +648,44 @@ describe('SchemaConfigForm setup walkthrough modes', () => {
 			expect(screen.getByTestId('key-check-makemkv_key')).toHaveTextContent("Couldn't reach MakeMKV")
 		);
 	});
+
+	describe('a field shown only for one choice', () => {
+		const ripping: SettingsGroup = {
+			name: 'Ripping',
+			fields: [
+				{
+					key: 'rip_method',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Rip method',
+					help: '',
+					type: 'enum',
+					editable: true,
+					enum_values: ['auto', 'mkv_all', 'per_title'],
+					enum_labels: { auto: 'Auto', mkv_all: 'Always full disc', per_title: 'Always per title' }
+				},
+				{
+					key: 'rip_auto_skip_percent',
+					group: 'Ripping',
+					tier: 'operator',
+					label: 'Auto threshold',
+					help: '',
+					type: 'int',
+					editable: true,
+					enum_values: null
+				}
+			]
+		};
+
+		it('shows the Auto threshold only while Auto is chosen, and keeps it in the save', async () => {
+			renderComponent(SchemaConfigForm, {
+				props: { group: ripping, config: { rip_method: 'mkv_all', rip_auto_skip_percent: 25 } }
+			});
+			expect(screen.queryByLabelText('Auto threshold')).toBeNull();
+			await fireEvent.change(screen.getByLabelText('Rip method'), { target: { value: 'auto' } });
+			expect(await screen.findByLabelText('Auto threshold')).toHaveValue(25);
+			await fireEvent.change(screen.getByLabelText('Rip method'), { target: { value: 'per_title' } });
+			await waitFor(() => expect(screen.queryByLabelText('Auto threshold')).toBeNull());
+		});
+	});
 });
