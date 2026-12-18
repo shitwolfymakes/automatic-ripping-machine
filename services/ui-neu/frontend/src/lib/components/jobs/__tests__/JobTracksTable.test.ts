@@ -11,6 +11,7 @@ import type { MusicTrackRow } from '$lib/music/tracks';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
 import { NOT_LISTED_LABEL } from '$lib/jobs/title-class';
+import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -369,6 +370,19 @@ const headersIn = (el: HTMLElement) =>
 const openFamily = () => fireEvent.click(within(screen.getByTestId('title-family')).getAllByRole('button')[0]);
 
 describe('JobTracksTable grouped like the review card', () => {
+	it('on the job page, the copies of every cut sit in one closed list whose rows say whose copy they are', async () => {
+		renderTable(avatarDisc1Tracks(), { job: { ...REVIEW, media_type: 'movie' } });
+		const family = screen.getByTestId('title-family');
+		expect(family.dataset.kind).toBe('left-out');
+		expect(family).toHaveTextContent('6 copies');
+		expect(within(family).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'false');
+		expect(screen.queryByTestId('title-group-extras')).toBeNull();
+		await openFamily();
+		const rows = jobRowsIn(screen.getByTestId('title-family'));
+		expect(rows).toHaveLength(5);
+		expect(rows[0]).toHaveTextContent('Copy of #0');
+	});
+
 	it('film tracks render Feature, Extras and Not content groups', () => {
 		renderTable(film(), { job: REVIEW });
 		for (const key of ['feature', 'extras', 'not-content']) {

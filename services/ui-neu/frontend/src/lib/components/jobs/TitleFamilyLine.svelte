@@ -1,14 +1,14 @@
 <script lang="ts">
-	// One family of titles hanging off a kept row: a toggle naming the titles and why they are left out,
-	// and when open, the version chooser, the decoy list or the copies sentence. `open` may be bound so a
-	// kept row's "Choose another" can open its family. A caller passing `member` lists the decoys and
-	// copies in its own rows instead, under its `head` cells.
+	// One family of titles: a toggle naming the titles and why they are left out, and when open, the version
+	// chooser or the left-out list (decoys and copies, each saying whose it is). `open` may be bound so a kept
+	// row's "Choose another" can open its family. A caller passing `member` lists the decoys and copies in its
+	// own rows instead, under its `head` cells.
 	import type { Snippet } from 'svelte';
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob } from '$lib/api/jobs';
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
-	import { copiesText, familyHeading, manualEdits, playlistOf } from '$lib/jobs/title-class';
+	import { familyHeading, manualEdits, playlistOf, refIndexOf, titleClassLabel } from '$lib/jobs/title-class';
 	import { familyAnchor, type TitleFamily } from '$lib/jobs/title-groups';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
 	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
@@ -53,6 +53,7 @@
 	const PAGE = 5;
 
 	let heading = $derived(familyHeading(family));
+	let refIndex = $derived(refIndexOf(tracks));
 	// A hand-set tick or category on any title of the family: the group's reset undoes it, so the line says so.
 	let changed = $derived(family.members.some((t) => manualEdits(t).length > 0));
 	let showAll = $state(false);
@@ -90,7 +91,7 @@
 			<tbody>
 				{#each rows as track (track.id)}
 					{@render member?.(track)}
-					{#if family.kind === 'skipped' && choose && !track.unrippable}
+					{#if family.kind === 'left-out' && choose && !track.unrippable}
 						<tr>
 							<td colspan="99" class="table-cell" data-label="">
 								<button type="button" class="btn btn-sm" disabled={busy} onclick={() => keepTitle(track)}
@@ -136,12 +137,9 @@
 					<div class="mt-2">{@render callerTable(tickedVersions)}</div>
 				{/if}
 			{:else if member}
-				{#if family.kind === 'copies'}
-					<p class="mb-2 review-tracks-table-secondary">{copiesText(family)}</p>
-				{/if}
 				{@render callerTable(shown)}
 				{@render showMore()}
-			{:else if family.kind === 'skipped'}
+			{:else if family.kind === 'left-out'}
 				<div class="overflow-x-auto review-tracks-table-scroll">
 					<table class="table review-tracks-table">
 						<thead>
@@ -149,6 +147,7 @@
 								<th class="table-header">#</th>
 								<th class="table-header">Playlist</th>
 								<th class="table-header">Length</th>
+								<th class="table-header">Left out as</th>
 								<th class="table-header"></th>
 							</tr>
 						</thead>
@@ -159,6 +158,9 @@
 									<td class="table-cell mono review-tracks-table-secondary">{playlistOf(track)}</td>
 									<td class="table-cell review-tracks-table-secondary">
 										{formatTrackDuration(track.duration_seconds ?? track.expected_duration_seconds)}
+									</td>
+									<td class="table-cell review-tracks-table-secondary">
+										{titleClassLabel(track, refIndex)?.text ?? ''}
 									</td>
 									<td class="table-cell">
 										{#if track.unrippable}
@@ -175,8 +177,6 @@
 					</table>
 				</div>
 				{@render showMore()}
-			{:else if family.kind === 'copies'}
-				<p class="review-tracks-table-secondary">{copiesText(family)}</p>
 			{/if}
 		</div>
 	{:else if member && failedVersions.length > 0}

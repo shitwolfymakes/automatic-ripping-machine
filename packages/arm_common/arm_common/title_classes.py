@@ -37,6 +37,8 @@ MAIN_FEATURE_MIN_SECONDS = 45 * 60
 # A title of at most this many distinct clips, one of them played this many times, is a menu or screensaver loop.
 LOOP_MAX_DISTINCT_CLIPS = 2
 LOOP_MIN_REPEATS = 3
+# A clip shorter than this that a title plays on top of another's clips is filler (a spacer or a menu cut), not content.
+FILLER_MAX_SECONDS = 10
 
 
 @dataclass(frozen=True)
@@ -310,20 +312,35 @@ def _containment(
     return result
 
 
-def _repeats(titles: Sequence[ScanTitle], classed: _Classed, unlisted: Collection[int]) -> _Classed:
-    """A title MakeMKV leaves out, whose clips a kept title that MakeMKV lists
-    already plays, is a REPEAT of the kept title with the most clips (lowest
-    index on a tie)."""
+def _is_filler(clip: int, clip_seconds: Mapping[int, float] | None) -> bool:
+    """A clip of known length shorter than FILLER_MAX_SECONDS."""
+    seconds = (clip_seconds or {}).get(clip)
+    return seconds is not None and seconds < FILLER_MAX_SECONDS
+
+
+def _repeats(
+    titles: Sequence[ScanTitle],
+    classed: _Classed,
+    unlisted: Collection[int],
+    clip_seconds: Mapping[int, float] | None,
+) -> _Classed:
+    """A title MakeMKV leaves out, whose clips the kept titles that MakeMKV lists
+    already play between them (filler aside, `_is_filler`), is a REPEAT of the
+    kept title that plays most of its clips (then the one with the most clips,
+    then the lowest index). A title that a listed title is a version, decoy or
+    copy of stays as it is: demoting it would take that listed title with it."""
     result = dict(classed)
     bases = [t for t in titles if t.index not in result and t.index not in unlisted]
+    played = frozenset().union(*(_clips(t) for t in bases))
+    held = {v.of_index for index, v in result.items() if index not in unlisted}
     for candidate in titles:
-        if candidate.index not in unlisted or candidate.index in result:
+        if candidate.index not in unlisted or candidate.index in result or candidate.index in held:
             continue
         clips = _clips(candidate)
-        holders = [t for t in bases if clips <= _clips(t)]
-        if holders:
-            base = min(holders, key=lambda t: (-len(_clips(t)), t.index))
-            result[candidate.index] = TitleVerdict(candidate.index, TitleClass.REPEAT, base.index)
+        if not clips & played or any(not _is_filler(c, clip_seconds) for c in clips - played):
+            continue
+        base = min(bases, key=lambda t: (-len(clips & _clips(t)), -len(_clips(t)), t.index))
+        result[candidate.index] = TitleVerdict(candidate.index, TitleClass.REPEAT, base.index)
     return result
 
 
@@ -385,7 +402,7 @@ def classify_titles(
     classed = _angles(structured, classed, preferred)
     classed = _views(structured, classed, preferred, prefer_stereo_3d)
     classed = _containment(structured, classed, clip_seconds)
-    classed = _repeats(structured, classed, unlisted)
+    classed = _repeats(structured, classed, unlisted, clip_seconds)
     editions = _edition_members([t for t in ordered if t.index not in classed])
     return {t.index: classed.get(t.index) or _kept_verdict(t, editions) for t in ordered}
 
