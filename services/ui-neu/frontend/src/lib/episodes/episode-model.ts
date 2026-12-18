@@ -258,18 +258,13 @@ export function usedEpisodeNumbers(tracks: Iterable<TrackIdentityView>, season: 
 	return used;
 }
 
-/** The by-hand choices for one track in one season: its episodes, closest
- * runtime to the track's length first (unknown runtimes last, ties by number),
- * the episodes other tracks already hold after the rest and marked used, then
- * the roles. A special (or any episode of season 0) is valued as season 0. */
+/** The by-hand choices for one track in one season: its episodes by number, the specials (valued as season 0)
+ * after them, an episode another track already holds marked used where it falls, then the roles. */
 export function pickerOptions(
 	episodes: EpisodeSummary[],
 	season: number,
-	seconds: number | null,
 	used: Set<number>
 ): { value: string; label: string }[] {
-	const fit = (e: EpisodeSummary) =>
-		seconds == null || e.runtime_s == null ? Infinity : Math.abs(e.runtime_s - seconds);
 	const items = episodes.map((e) => {
 		const special = !!e.special || season === 0;
 		// A special in a regular season's list is numbered in season 0, so the
@@ -280,10 +275,38 @@ export function pickerOptions(
 		if (e.runtime_s != null) parts.push(`${Math.round(e.runtime_s / 60)}m`);
 		if (special) parts.push('special');
 		const label = parts.join(', ') + (isUsed ? ' (used)' : '');
-		return { e, isUsed, value: `s${special ? 0 : season}e${e.number}`, label };
+		return { e, special, value: `s${special ? 0 : season}e${e.number}`, label };
 	});
-	items.sort((a, b) => +a.isUsed - +b.isUsed || fit(a.e) - fit(b.e) || a.e.number - b.e.number);
+	items.sort((a, b) => +a.special - +b.special || a.e.number - b.e.number);
 	return [...items.map(({ value, label }) => ({ value, label })), ...ROLE_OPTIONS];
+}
+
+/** The episode an unplaced row most likely holds: the first of the season's episodes no other track holds after
+ *  the closest row above placed in the same season, else the season's first free one; null when all are held.
+ *  `rows` are in the order shown; specials are never suggested. */
+export function nextInLine(
+	rows: readonly Pick<EpisodeRow, 'trackId' | 'pickValue'>[],
+	trackId: string,
+	season: number,
+	episodes: readonly EpisodeSummary[],
+	used: ReadonlySet<number>
+): number | null {
+	const free = episodes
+		.filter((e) => (season === 0 || !e.special) && !used.has(e.number))
+		.map((e) => e.number)
+		.sort((a, b) => a - b);
+	const above = rows
+		.slice(
+			0,
+			Math.max(
+				0,
+				rows.findIndex((r) => r.trackId === trackId)
+			)
+		)
+		.reverse();
+	const after = above.map((r) => parseHandPick(r.pickValue)).find((p) => p && 'season' in p && p.season === season);
+	const from = after && 'episode' in after ? after.episode : 0;
+	return free.find((n) => n > from) ?? free[0] ?? null;
 }
 
 /** A picker value read back: a role, or an episode by its season and

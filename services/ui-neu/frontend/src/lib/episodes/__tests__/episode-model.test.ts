@@ -6,6 +6,7 @@ import {
 	buildRows,
 	placedCount,
 	formatLength,
+	nextInLine,
 	pickerOptions,
 	parseHandPick,
 	pickedEpisodeName,
@@ -340,26 +341,32 @@ describe('failed sources and hand-set provenance', () => {
 });
 
 describe('pickerOptions', () => {
-	it('sorts picker options by runtime fit and pushes used episodes last', () => {
+	it('lists the episodes by number and leaves a used one in place, marked used', () => {
 		const eps = [
+			{ number: 3, name: 'C', runtime_s: 1520 },
 			{ number: 1, name: 'A', runtime_s: 2700 },
-			{ number: 2, name: 'B', runtime_s: 1500 },
-			{ number: 3, name: 'C', runtime_s: 1520 }
-		] as any;
-		const labels = pickerOptions(eps, 2, 1510, new Set([3])).map((o) => o.label);
-		expect(labels.slice(0, 3)).toEqual(['E02 B, 25m', 'E01 A, 45m', 'E03 C, 25m (used)']);
-		expect(pickerOptions(eps, 2, 1510, new Set())[0].value).toBe('s2e2');
+			{ number: 2, name: 'B', runtime_s: 1500 }
+		];
+		expect(
+			pickerOptions(eps, 2, new Set([2]))
+				.slice(0, 3)
+				.map((o) => [o.value, o.label])
+		).toEqual([
+			['s2e1', 'E01 A, 45m'],
+			['s2e2', 'E02 B, 25m (used)'],
+			['s2e3', 'E03 C, 25m']
+		]);
 	});
-	it('labels specials as season 0, puts unknown runtimes last, then the roles', () => {
+	it('labels specials as season 0 after the season, then the roles', () => {
 		const eps = [
 			{ number: 2, name: 'No runtime' },
 			{ number: 1, name: 'Pilot', runtime_s: 4440, special: true },
 			{ number: 1, name: 'First', runtime_s: 3000 }
 		];
-		expect(pickerOptions(eps, 1, 3000, new Set()).map((o) => [o.value, o.label])).toEqual([
+		expect(pickerOptions(eps, 1, new Set()).map((o) => [o.value, o.label])).toEqual([
 			['s1e1', 'E01 First, 50m'],
-			['s0e1', 'S00E01 Pilot, 74m, special'],
 			['s1e2', 'E02 No runtime'],
+			['s0e1', 'S00E01 Pilot, 74m, special'],
 			['extra', 'Extra'],
 			['trailer', 'Trailer'],
 			['featurette', 'Featurette'],
@@ -369,22 +376,33 @@ describe('pickerOptions', () => {
 			['short', 'Short']
 		]);
 	});
-	it('orders by number when the track length is unknown', () => {
-		const eps = [
-			{ number: 3, name: 'C', runtime_s: 100 },
-			{ number: 1, name: 'A', runtime_s: 900 }
-		];
-		expect(pickerOptions(eps, 1, null, new Set()).map((o) => o.value)).toEqual([
-			's1e1',
-			's1e3',
-			'extra',
-			'trailer',
-			'featurette',
-			'deleted_scene',
-			'behind_the_scenes',
-			'interview',
-			'short'
-		]);
+});
+
+describe('nextInLine', () => {
+	const at = (trackId: string, pickValue = '') => ({ trackId, pickValue });
+	const eps = [1, 2, 3, 4, 5].map((number) => ({ number, name: `E${number}` }));
+
+	it('is the first free episode after the closest placed row above', () => {
+		const rows = [at('a', 's1e1'), at('b', 's1e2'), at('c')];
+		expect(nextInLine(rows, 'c', 1, eps, new Set([1, 2]))).toBe(3);
+	});
+	it('skips an episode another row holds', () => {
+		const rows = [at('a', 's1e2'), at('b'), at('c', 's1e3')];
+		expect(nextInLine(rows, 'b', 1, eps, new Set([2, 3]))).toBe(4);
+	});
+	it('starts from the season when no row above is placed in it', () => {
+		const rows = [at('a', 's2e4'), at('b', 'extra'), at('c')];
+		expect(nextInLine(rows, 'c', 1, eps, new Set([3]))).toBe(1);
+	});
+	it('goes back to the first free episode when none is free after the row above', () => {
+		const rows = [at('a', 's1e5'), at('b')];
+		expect(nextInLine(rows, 'b', 1, eps, new Set([1, 5]))).toBe(2);
+	});
+	it('is null when every episode is held, and passes over specials', () => {
+		const rows = [at('a')];
+		expect(nextInLine(rows, 'a', 1, eps, new Set([1, 2, 3, 4, 5]))).toBeNull();
+		const withSpecial = [{ number: 1, name: 'Pilot', special: true }, ...eps.slice(1)];
+		expect(nextInLine(rows, 'a', 1, withSpecial, new Set())).toBe(2);
 	});
 });
 
@@ -459,11 +477,11 @@ describe('parseHandPick', () => {
 			{ number: 4, name: 'Fourth' },
 			{ number: 2, name: 'Pilot', special: true }
 		] as EpisodeSummary[];
-		const picks = pickerOptions(eps, 3, 3000, new Set([4])).map((o) => [o.value, parseHandPick(o.value)]);
+		const picks = pickerOptions(eps, 3, new Set([4])).map((o) => [o.value, parseHandPick(o.value)]);
 		expect(picks).toEqual([
 			['s3e1', { season: 3, episode: 1 }],
-			['s0e2', { season: 0, episode: 2 }],
 			['s3e4', { season: 3, episode: 4 }],
+			['s0e2', { season: 0, episode: 2 }],
 			['extra', { role: 'extra' }],
 			['trailer', { role: 'trailer' }],
 			['featurette', { role: 'featurette' }],

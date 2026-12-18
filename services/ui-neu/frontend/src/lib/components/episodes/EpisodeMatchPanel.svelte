@@ -18,6 +18,7 @@
 		buildRows,
 		placedCount,
 		failedSources,
+		nextInLine,
 		pickerOptions,
 		parseHandPick,
 		placementValue,
@@ -298,12 +299,16 @@
 	function optionsFor(row: EpisodeRow) {
 		const season = row.season ?? discSeason;
 		if (season == null) return ROLE_OPTIONS;
-		return pickerOptions(
-			episodeLists.get(season),
-			season,
-			row.seconds,
-			usedEpisodeNumbers(placed.values(), season, row.trackId)
-		);
+		return pickerOptions(episodeLists.get(season), season, usedEpisodeNumbers(placed.values(), season, row.trackId));
+	}
+
+	// The episode an unplaced row's picker opens on: the next free one after the rows above it.
+	function suggestFor(row: EpisodeRow): string | null {
+		const season = row.season ?? discSeason;
+		if (season == null) return null;
+		const used = usedEpisodeNumbers(placed.values(), season, row.trackId);
+		const next = nextInLine(shownRows, row.trackId, season, episodeLists.get(season), used);
+		return next == null ? null : placementValue(season, next);
 	}
 
 	// Picking a season saves nothing: it switches the row's episode list, and
@@ -531,6 +536,7 @@
 				headerSource={source}
 				headerLabel={sourceLabel}
 				optionsFor={canAct && !runner.preview ? optionsFor : null}
+				{suggestFor}
 				seasons={seasonList.seasons}
 				panelSeason={discSeason}
 				{rowErrors}

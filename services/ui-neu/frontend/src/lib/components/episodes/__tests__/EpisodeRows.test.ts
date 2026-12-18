@@ -275,3 +275,64 @@ describe('EpisodeRows editing in place', () => {
 		expect(within(screen.getByRole('table')).getByText('Show - s01e01 - Pilot')).toBeInTheDocument();
 	});
 });
+
+describe('EpisodeRows next episode', () => {
+	const unplaced = () => row('queued', { code: 'Not placed', name: '', episode: null, pickValue: '' });
+	const open = async (suggestFor: (r: EpisodeRow) => string | null, r = unplaced()) => {
+		const handlers = rows([r], { suggestFor });
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		return { handlers, select: screen.getByLabelText('Set placement for t00') as HTMLSelectElement };
+	};
+
+	it('opens an unplaced row on the suggested episode without saving it', async () => {
+		const { handlers, select } = await open(() => 's1e2');
+		expect(select.value).toBe('s1e2');
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('saves the suggestion on Enter', async () => {
+		const { handlers, select } = await open(() => 's1e2');
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+	});
+
+	it('saves the suggestion when its option is clicked', async () => {
+		const { handlers, select } = await open(() => 's1e2');
+		await fireEvent.click(select.querySelector('option[value="s1e2"]')!);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('saves the suggestion on the click that closes the list, where the click lands on the select', async () => {
+		const { handlers, select } = await open(() => 's1e2');
+		await fireEvent.click(select);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+		await fireEvent.click(select);
+		expect(handlers.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
+	});
+
+	it('cancels on Escape and on leaving the editor, saving nothing', async () => {
+		const { handlers, select } = await open(() => 's1e2');
+		await fireEvent.keyDown(window, { key: 'Escape' });
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit placement for t00' }));
+		await fireEvent.focusOut(screen.getByLabelText('Set placement for t00'), { relatedTarget: document.body });
+		expect(select.isConnected).toBe(false);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('does not save a placed row on Enter or a click on its own episode', async () => {
+		const { handlers, select } = await open(() => 's1e5', row('queued', { pickValue: 's1e2' }));
+		expect(select.value).toBe('s1e2');
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		await fireEvent.click(select.querySelector('option[value="s1e2"]')!);
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+
+	it('opens on Not placed when there is no suggestion', async () => {
+		const { handlers, select } = await open(() => null);
+		expect(select.value).toBe('');
+		await fireEvent.keyDown(select, { key: 'Enter' });
+		expect(handlers.onpick).not.toHaveBeenCalled();
+	});
+});
