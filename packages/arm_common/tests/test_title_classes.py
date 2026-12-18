@@ -483,6 +483,21 @@ def test_an_unlisted_title_two_cuts_cover_between_them_is_a_repeat():
     assert verdicts[5].title_class is TitleClass.REPEAT
 
 
+def test_an_unlisted_title_a_listed_title_is_a_version_of_is_no_repeat():
+    # MakeMKV lists V (B plus a 60 s clip) and skips B; B's clips are all in the film, but V is B's variant.
+    titles = [title(1, FEATURE, [1, 2, 3]), title(4, 900, [1, 2]), title(5, 960, [1, 2, 9])]
+    verdicts = classify_titles(titles, unlisted={4}, clip_seconds={1: 400, 2: 500, 3: 6300, 9: 60})
+    assert verdicts[5] == TitleVerdict(5, TitleClass.VARIANT, 4)
+    assert verdicts[4].title_class is TitleClass.PRIMARY
+
+
+def test_an_unlisted_title_with_unlisted_copies_is_still_a_repeat():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(4, 616, [1, 2, 56]), title(6, 616, [1, 2, 56])]
+    verdicts = classify_titles(titles, unlisted={4, 6}, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})
+    assert verdicts[4] == TitleVerdict(4, TitleClass.REPEAT, 1)
+    assert verdicts[6] == TitleVerdict(6, TitleClass.DUPLICATE, 4)
+
+
 def test_a_listed_scene_with_a_filler_clip_stays_kept():
     titles = [title(1, FEATURE, [1, 2, 3]), title(5, 616, [1, 2, 56])]
     verdicts = classify_titles(titles, clip_seconds={1: 600, 2: 13, 3: 6587, 56: 1.0})

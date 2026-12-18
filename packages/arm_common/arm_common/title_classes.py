@@ -327,12 +327,14 @@ def _repeats(
     """A title MakeMKV leaves out, whose clips the kept titles that MakeMKV lists
     already play between them (filler aside, `_is_filler`), is a REPEAT of the
     kept title that plays most of its clips (then the one with the most clips,
-    then the lowest index)."""
+    then the lowest index). A title that a listed title is a version, decoy or
+    copy of stays as it is: demoting it would take that listed title with it."""
     result = dict(classed)
     bases = [t for t in titles if t.index not in result and t.index not in unlisted]
     played = frozenset().union(*(_clips(t) for t in bases))
+    held = {v.of_index for index, v in result.items() if index not in unlisted}
     for candidate in titles:
-        if candidate.index not in unlisted or candidate.index in result:
+        if candidate.index not in unlisted or candidate.index in result or candidate.index in held:
             continue
         clips = _clips(candidate)
         if not clips & played or any(not _is_filler(c, clip_seconds) for c in clips - played):

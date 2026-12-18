@@ -112,12 +112,23 @@ describe('groupTitles', () => {
 	it('a copy of a repeat goes to not content with it, and an emptied extras section counts nothing', () => {
 		const tracks = [
 			plain(1, 'main', { title_class: 'edition' }),
-			plain(5, 'extra', { title_class: 'repeat', title_class_ref: '00001.mpls', excluded: true }),
-			plain(6, 'extra', { title_class: 'duplicate', title_class_ref: '00005.mpls', excluded: true })
+			plain(5, 'extra', { title_class: 'repeat', title_class_ref: '00001.mpls', excluded: true, unrippable: true }),
+			plain(6, 'extra', { title_class: 'duplicate', title_class_ref: '00005.mpls', excluded: true, unrippable: true })
 		];
 		const [, extras, notContent] = groupTitles(tracks);
 		expect(notContent.kept.map((t) => t.index)).toEqual([5, 6]);
 		expect([extras.total, extras.kept, extras.families]).toEqual([0, [], []]);
+	});
+
+	it('a title MakeMKV lists never follows a repeat into not content', () => {
+		const tracks = [
+			plain(1, 'main', { title_class: 'edition' }),
+			plain(4, 'extra', { title_class: 'repeat', title_class_ref: '00001.mpls', excluded: true, unrippable: true }),
+			plain(5, 'extra', { title_class: 'variant', title_class_ref: '00004.mpls', excluded: true })
+		];
+		const [, extras, notContent] = groupTitles(tracks);
+		expect(notContent.kept.map((t) => t.index)).toEqual([4]);
+		expect(extras.kept.map((t) => t.index)).toEqual([5]);
 	});
 
 	it("familiesOf cuts a kept title's own members out of its section's list", () => {

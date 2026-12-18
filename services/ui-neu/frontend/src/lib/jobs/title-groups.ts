@@ -88,9 +88,11 @@ function isLeftOut(t: TrackView): boolean {
 /** Sorts a job's titles into the feature, the extras and not content; always the three groups, in that order. */
 export function groupTitles(tracks: readonly TrackView[]): TitleGroup[] {
 	const refIndex = refIndexOf(tracks);
-	// A title that copies a not-content title (a copy of a repeat) is not content with it.
+	// A title MakeMKV cannot rip that hangs off a not-content title (a copy of a repeat) is not content with it.
+	// One MakeMKV can rip never is: not content has no tick box.
 	const notContentRefs = new Set(tracks.filter(isNotContentClass).map((t) => t.source_ref));
-	const isNotContent = (t: TrackView) => isNotContentClass(t) || notContentRefs.has(t.title_class_ref ?? '');
+	const isNotContent = (t: TrackView) =>
+		isNotContentClass(t) || (!!t.unrippable && notContentRefs.has(t.title_class_ref ?? ''));
 	const groupOf = (t: TrackView): GroupKey => {
 		if (isNotContent(t)) return 'not-content';
 		return t.category === 'main' ? 'feature' : 'extras';
