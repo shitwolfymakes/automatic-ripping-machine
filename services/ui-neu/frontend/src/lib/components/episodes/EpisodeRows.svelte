@@ -199,7 +199,7 @@
 			<s class="episode-rows-old">{@render value(row)}</s>
 			{@render proposal(row.proposed)}
 		</div>
-	{:else if optionsFor}
+	{:else if optionsFor && !row.unrippable}
 		{@render editor(row)}
 	{:else}
 		<div class="episode-rows-placement">{@render value(row)}</div>

@@ -238,6 +238,13 @@ describe('EpisodeRows editing in place', () => {
 		expect(h.onpick).toHaveBeenCalledWith('trk_0', 's1e2');
 		expect(screen.getByLabelText('Set placement for t00')).toBeInTheDocument();
 	});
+	it('shows a title MakeMKV cannot rip as text, with no dropdowns, keeping Revert for a hand-set one', () => {
+		rows([row('queued', { unrippable: true, handSet: true, pickValue: 's1e1' })]);
+		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
+		expect(screen.queryByLabelText('Season for t00')).toBeNull();
+		expect(within(screen.getAllByRole('row')[1]).getByText('S01E01')).toBeInTheDocument();
+		expect(screen.getByRole('button', { name: 'Revert' })).toBeInTheDocument();
+	});
 	it('shows the placement as text where it cannot be changed', () => {
 		rows([row('queued', { origin: auto })], { optionsFor: null });
 		expect(screen.queryByLabelText('Set placement for t00')).toBeNull();
