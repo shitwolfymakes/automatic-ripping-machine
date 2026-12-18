@@ -16,8 +16,8 @@ function isStarted(job: PlanJob): boolean {
 	return job.rip_invocation != null || !PRE_RIP.has(job.status);
 }
 
-/** Before Start a tick decides whether the title rips, unless the method always reads the whole disc:
- *  per title reads only the ticked titles, and auto skips the unticked ones once they are enough of the disc. */
+/** Before Start a tick decides whether the title rips, unless the method always rips the whole disc:
+ *  per title rips only the ticked titles, and auto skips the unticked ones once they are enough of the disc. */
 function ticksPickRips(job: PlanJob): boolean {
 	return job.rip_method === 'auto' || job.rip_method === 'per_title';
 }
@@ -220,7 +220,7 @@ export function ripPlanWarning(s: RipPlanSummary): string | null {
 	const size = s.bytes == null ? '' : ` (about ${formatBytes(s.bytes)})`;
 	if (s.belowThreshold != null) {
 		const share = s.belowThreshold < 1 ? 'less than 1%' : `${Math.floor(s.belowThreshold)}%`;
-		return `Auto reads the whole disc${size}: the unticked titles are ${share} of it, too little to skip. They are only left out of the transcode.`;
+		return `Auto rips the whole disc${size}: the unticked titles are ${share} of it, too little to skip. They are only left out of the transcode.`;
 	}
 	return `All ${s.titles} titles still rip${size}. Unticked titles are only left out of the transcode.`;
 }
