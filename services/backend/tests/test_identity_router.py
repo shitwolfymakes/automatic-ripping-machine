@@ -21,7 +21,20 @@ from arm_backend.jwt_utils import issue_access_token
 from arm_backend.metadata.base import ProviderRecord
 from arm_backend.routers import identity as identity_router
 from arm_backend.seeders import RIP_PRESETS
-from arm_common import Config, DiscType, Job, JobStatus, RipPreset, Session, Track, TrackKind, TrackRole, User
+from arm_common import (
+    Config,
+    DiscType,
+    Job,
+    JobStatus,
+    RipPreset,
+    Session,
+    SessionApplication,
+    SessionApplicationStatus,
+    Track,
+    TrackKind,
+    TrackRole,
+    User,
+)
 from arm_common.enums import MediaType
 from arm_common.models.user import GUEST_ROLE
 from arm_common.schemas import ExternalIds
@@ -886,6 +899,32 @@ def test_disc_map_match_reader_403_and_unknown_job_404(signing_key: bytes) -> No
         )
     assert (forbidden.status_code, missing.status_code) == (403, 404)
     assert claims_of(job).pin == {}
+
+
+def test_match_preview_names_the_tracks_with_a_session_applied_before_identify(signing_key: bytes) -> None:
+    """A session applied to the job by hand, parked until the disc is identified, names the tracks too: it is the
+    one that will process them, though nothing routes it."""
+    job = _mjob()
+    db = _db(job, tracks=_disc_tracks(job))
+    db.rows["sessions"] = [_tv_session()]
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1", session_id=SESSION_ID, job_id=job.id, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    app, admin_token, _ = _make_app(
+        signing_key, db, placement=_FakePlacement([FakeProvider(seasons={1: _season(1, DISTINCT)})])
+    )
+
+    with TestClient(app) as client:
+        r = client.post(
+            f"/api/jobs/{JOB_ID}/identity/match", json={"apply": False, "source": "tmdb"}, headers=_auth(admin_token)
+        )
+
+    assert r.status_code == 200, r.text
+    names = r.json()["names"]
+    assert {t.id for t in db.rows["tracks"]} == set(names)
+    assert all("E0" in n for n in names.values()), names
 
 
 def test_match_preview_names_each_track_with_the_proposal_applied(signing_key: bytes) -> None:
