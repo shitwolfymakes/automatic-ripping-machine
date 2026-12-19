@@ -1,28 +1,38 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
-	// The HandBrake GUI export import flow in the preset sidebar: step 1 reads a
-	// file or pasted JSON through the parse endpoint, step 2 reviews what came
+	// The import flow in the preset sidebar, for a HandBrake GUI export or a
+	// preset exported from ARM: step 1 reads a file or pasted JSON through the parse endpoint, step 2 reviews what came
 	// back. Accepting hands the preset to the sidebar; nothing is saved here.
 	import { parseHandbrakeImport } from '$lib/api/transcode-presets';
 	import { TABS } from '$lib/handbrake/fields';
 	import { defaultPick, reviewRows } from '$lib/handbrake/import-review';
 	import { importPanelView } from '$lib/handbrake/import-panel-view';
-	import type { EncoderAvailabilityView, HandbrakeSchemaSlimView, ImportedPresetView } from '$lib/types/api.gen';
+	import SharedProfileReview from './SharedProfileReview.svelte';
+	import type {
+		EncoderAvailabilityView,
+		HandbrakeSchemaSlimView,
+		ImportedPresetView,
+		SharedProfileView
+	} from '$lib/types/api.gen';
 
 	interface Props {
 		schema: HandbrakeSchemaSlimView | null;
 		availability: EncoderAvailabilityView[];
+		/** A new preset is being made; only then can a whole shared preset be used. */
+		creating: boolean;
 		oncancel: () => void;
 		onuse: (preset: ImportedPresetView) => void;
+		onuseshared: (shared: SharedProfileView) => void;
 	}
 
-	let { schema, availability, oncancel, onuse }: Props = $props();
+	let { schema, availability, creating, oncancel, onuse, onuseshared }: Props = $props();
 
 	let text = $state('');
 	let loading = $state(false);
 	let error = $state<string | null>(null);
 	let presets = $state<ImportedPresetView[] | null>(null);
 	let pick = $state<number | null>(null);
+	let shared = $state<SharedProfileView | null>(null);
 
 	const picked = $derived(presets !== null && pick !== null ? presets[pick] : null);
 	const view = $derived(importPanelView({ presets, schema, text, loading }));
@@ -33,6 +43,10 @@
 		if (file) text = await file.text();
 	}
 
+	function useShared() {
+		if (shared) onuseshared(shared);
+	}
+
 	async function readFile() {
 		loading = true;
 		error = null;
@@ -40,6 +54,7 @@
 			const response = await parseHandbrakeImport(text);
 			presets = response.presets;
 			pick = defaultPick(response.presets);
+			shared = response.shared ?? null;
 		} catch (e) {
 			error = errorMessage(e, 'Could not read the file');
 		} finally {
@@ -50,12 +65,12 @@
 
 <div class="import-panel">
 	{#if view.step === 1}
-		<h3 class="import-title">Import a HandBrake preset</h3>
+		<h3 class="import-title">Import a preset</h3>
 		<p class="import-steps">1. Import &gt; 2. Review</p>
 		{#if view.showVersionLine}
 			<p class="field-help">The file is checked against HandBrake {view.versionTag}, then discarded.</p>
 		{/if}
-		<p>Choose a preset file exported from the HandBrake app (Presets, Export), or paste its JSON.</p>
+		<p>Choose a preset exported from ARM or from the HandBrake app (Presets, Export), or paste its JSON.</p>
 		<div class="import-field">
 			<input
 				id="import-file"
@@ -67,7 +82,7 @@
 			<label class="btn btn-sm import-file-button" for="import-file">Choose file</label>
 		</div>
 		<div class="import-field">
-			<label class="field-label" for="import-json">HandBrake preset JSON</label>
+			<label class="field-label" for="import-json">Preset JSON</label>
 			<textarea id="import-json" class="field-control import-json" rows="8" bind:value={text}></textarea>
 		</div>
 		{#if error}<p class="field-error" role="alert">{error}</p>{/if}
@@ -76,6 +91,16 @@
 			<button type="button" class="btn btn-ghost" onclick={oncancel}>Cancel</button>
 			<button type="button" class="btn btn-primary" disabled={!view.canRead} onclick={readFile}>{view.readLabel}</button
 			>
+		</div>
+	{:else if shared}
+		<h3 class="import-title">Review the import</h3>
+		<SharedProfileReview {shared} {availability} />
+		{#if !creating}
+			<p class="field-error">This file holds a whole preset. Start a new preset to import it.</p>
+		{/if}
+		<div class="import-actions">
+			<button type="button" class="btn btn-ghost" onclick={() => (presets = null)}>Back</button>
+			<button type="button" class="btn btn-primary" disabled={!creating} onclick={useShared}>Use this preset</button>
 		</div>
 	{:else}
 		<h3 class="import-title">Review the import</h3>

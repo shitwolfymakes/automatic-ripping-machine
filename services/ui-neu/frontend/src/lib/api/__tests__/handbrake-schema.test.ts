@@ -10,7 +10,7 @@ vi.mock('$lib/api/client', () => ({
 
 import { apiFetch, get, post } from '$lib/api/client';
 import { fetchBuiltinPreset, fetchHandbrakeSchema, refreshHandbrakeSchema } from '../handbrake-schema';
-import { parseHandbrakeImport } from '../transcode-presets';
+import { exportTranscodePreset, parseHandbrakeImport } from '../transcode-presets';
 
 beforeEach(() => vi.clearAllMocks());
 
@@ -33,6 +33,12 @@ describe('handbrake schema api', () => {
 		vi.mocked(post).mockResolvedValueOnce({ ok: true });
 		expect(await refreshHandbrakeSchema()).toEqual({ ok: true, error: null });
 		expect(post).toHaveBeenCalledWith('/api/handbrake-schema/refresh');
+	});
+
+	it('fetches a saved preset as a file', async () => {
+		vi.mocked(get).mockResolvedValue({ version: 1 });
+		expect(await exportTranscodePreset('t1')).toEqual({ version: 1 });
+		expect(get).toHaveBeenCalledWith('/api/transcode-presets/t1/export');
 	});
 
 	it('posts the raw export text as the body, not JSON-encoded twice', async () => {

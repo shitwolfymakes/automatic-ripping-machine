@@ -2,6 +2,7 @@
 // choices as Settings > Transcoding, each with Inherit first. Pure functions.
 
 import type { SettingsGroup } from '$lib/types/api.gen';
+import type { DraftBehaviours } from './draft';
 
 export type BehaviourKey = 'deinterlace' | 'hw_decode' | 'ten_bit' | 'language_lists';
 
@@ -31,6 +32,11 @@ const SELECTS: { key: BehaviourKey; configKey: string; label: string; values: st
 	},
 	{ key: 'language_lists', configKey: 'transcode_language_lists', label: 'Language lists', values: ['fill', 'leave'] }
 ];
+
+/** The labels of the behaviours left on Inherit. */
+export function inheritedLabels(behaviours: DraftBehaviours): string[] {
+	return SELECTS.filter(({ key }) => behaviours[key] === null).map(({ label }) => label);
+}
 
 /** One select per behaviour. Labels come from the config metadata; the first option is
  *  Inherit, named after the current global value. */
