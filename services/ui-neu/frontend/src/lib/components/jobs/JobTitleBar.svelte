@@ -21,10 +21,8 @@
 	let unmatched = $derived(isUnmatched(job, jobDetail.jobMeta, videoKindOf(job.disc_type, job.media_type).isTv));
 </script>
 
-<div class="job-title-head">
-	<StatusBadge status={effectiveJobStatus(job)} size="hero" />
-</div>
 <div class="job-title-row">
+	<div class="job-title-badge"><StatusBadge status={effectiveJobStatus(job)} size="hero" /></div>
 	<h1 class="job-detail-title">
 		<InlineField
 			label="Title"
@@ -40,19 +38,31 @@
 </div>
 
 <style>
-	.job-title-head {
-		display: flex;
-		justify-content: center;
-		padding: 1rem 1.25rem 0;
-	}
 	.job-title-row {
+		position: relative;
 		display: flex;
 		flex-wrap: wrap;
 		align-items: center;
 		justify-content: space-between;
 		gap: 0.75rem;
+		min-height: 4rem;
 		padding: 0.875rem 1.25rem;
 		border-bottom: 1px solid var(--color-border);
+	}
+	/* Phones and tablets: the badge takes its own line above the title. */
+	.job-title-badge {
+		display: flex;
+		flex-basis: 100%;
+		justify-content: center;
+	}
+	/* Wide screens: the badge sits centred over the row, as the job editor design draws it. */
+	@media (min-width: 1024px) {
+		.job-title-badge {
+			position: absolute;
+			top: 0.6875rem;
+			left: 50%;
+			transform: translateX(-50%);
+		}
 	}
 	.job-detail-title {
 		display: flex;

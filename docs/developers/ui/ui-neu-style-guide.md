@@ -99,7 +99,8 @@ The twelve literal names: `--color-danger`, `--color-danger-soft`,
 
 ### Status scale (the job/drive state machine)
 
-`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`.
+`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
+`--color-status-deep-{identifying,waiting,active,processing,success,error}`.
 These colour **state indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text — that is what cost the

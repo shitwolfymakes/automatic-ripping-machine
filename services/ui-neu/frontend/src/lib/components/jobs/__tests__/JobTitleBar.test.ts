@@ -123,4 +123,9 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByRole('textbox')).toBeNull();
 		expect(screen.queryByRole('button')).toBeNull();
 	});
+
+	it('sits the badge in the title row, as the design overlays it', () => {
+		render(createJob({ title: 'Alien', status: 'ripping' }));
+		expect(document.querySelector('.badge-hero')!.closest('.job-title-row')).not.toBeNull();
+	});
 });

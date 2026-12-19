@@ -63,6 +63,13 @@
 	--color-status-scanning: rgb(6, 182, 212);
 	--color-status-success: rgb(34, 197, 94);
 	--color-status-error: rgb(239, 68, 68);
+	/* deep status shades (job editor design): solid fills under white text, 4.5:1 or more */
+	--color-status-deep-identifying: rgb(14, 116, 144);
+	--color-status-deep-waiting: rgb(161, 98, 7);
+	--color-status-deep-active: rgb(37, 99, 235);
+	--color-status-deep-processing: rgb(124, 58, 237);
+	--color-status-deep-success: rgb(21, 128, 61);
+	--color-status-deep-error: rgb(220, 38, 38);
 
 	/* fixed accents used by disc-type icons and glyph tiles */
 	--color-accent-1: rgb(245, 158, 11);
