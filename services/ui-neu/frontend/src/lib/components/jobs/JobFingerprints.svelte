@@ -22,9 +22,7 @@
 				{#each fingerprints as fp (`${fp.algo}:${fp.value}`)}
 					<tr class="table-row">
 						<td class="table-cell job-detail-uppercase" data-label="Algorithm">{fp.algo}</td>
-						<td class="truncate table-cell mono job-detail-fingerprint-value" data-label="Value" title={fp.value}
-							>{fp.value}</td
-						>
+						<td class="table-cell table-cell-wrap mono job-detail-fingerprint-value" data-label="Value">{fp.value}</td>
 					</tr>
 				{/each}
 			</tbody>
@@ -47,7 +45,6 @@
 		text-transform: uppercase;
 	}
 	.job-detail-fingerprint-value {
-		max-width: 420px;
 		color: var(--color-text-secondary);
 	}
 </style>

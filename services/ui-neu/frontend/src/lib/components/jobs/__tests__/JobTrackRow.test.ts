@@ -14,6 +14,7 @@ import { NOT_LISTED_LABEL, type TitleClassLabel } from '$lib/jobs/title-class';
 import type { RowChip } from '$lib/jobs/review-rows';
 import * as authStore from '$lib/stores/auth';
 import { jobLive } from '$lib/stores/job-live.svelte';
+import { measureAsCutOff } from '$lib/testing/cut-off';
 import type { LiveSample } from '$lib/live/feeds';
 import { createRawSnippet, type Snippet } from 'svelte';
 
@@ -64,6 +65,7 @@ interface Overrides {
 	ontrackedited?: () => void;
 	phase?: 'review' | 'live';
 	note?: Snippet;
+	editionColumn?: boolean;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
@@ -75,6 +77,7 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		nameable: overrides.nameable,
 		phase: overrides.phase ?? 'live',
 		note: overrides.note,
+		editionColumn: overrides.editionColumn,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
@@ -193,21 +196,20 @@ describe('JobTrackRow', () => {
 				'href',
 				'https://www.imdb.com/title/tt0959621/'
 			);
-			expect(within(title).getByText('Extended')).toBeInTheDocument();
+			expect(within(title).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Extended');
 		});
 
 		it('lets an admin name a version of the film, and hides the edit from a title that is not one', async () => {
 			renderRow({ ...pilot(), edition: null }, { nameable: true });
-			expect(within(cell('Title')).getByRole('button', { name: 'Edit Edition name' })).toBeInTheDocument();
+			expect(within(cell('Title')).getByRole('textbox', { name: 'Edition name' })).toBeInTheDocument();
 			cleanup();
 			renderRow({ ...pilot(), edition: null });
-			expect(within(cell('Title')).queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+			expect(within(cell('Title')).queryByRole('textbox', { name: 'Edition name' })).toBeNull();
 		});
 
 		it('saves an edition name on an untitled track and tells the page', async () => {
 			vi.mocked(updateTrack).mockResolvedValue({} as never);
 			renderRow(createTrack({ id: 'trk_4', index: 4, title: null, edition: null }), { nameable: true });
-			await fireEvent.click(within(cell('Title')).getByRole('button', { name: 'Edit Edition name' }));
 			const input = within(cell('Title')).getByRole('textbox', { name: 'Edition name' });
 			await fireEvent.input(input, { target: { value: 'Theatrical' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
@@ -217,25 +219,37 @@ describe('JobTrackRow', () => {
 			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
 		});
 
-		it('tags an edition the operator changed and offers its revert', () => {
+		it('offers the revert of an edition the operator changed', () => {
 			renderRow({ ...pilot(), identity_provenance: { edition: 'manual' } });
-			expect(within(cell('Title')).getByText('Edited')).toBeInTheDocument();
 			expect(
 				within(cell('Title')).getByRole('button', { name: "Revert to the disc's edition name" })
 			).toBeInTheDocument();
 			cleanup();
 			renderRow(pilot());
-			expect(within(cell('Title')).queryByText('Edited')).toBeNull();
+			expect(within(cell('Title')).queryByRole('button', { name: "Revert to the disc's edition name" })).toBeNull();
 		});
 
 		it('shows an edition name read-only to a non-admin, and no empty field', () => {
 			setRole('guest');
 			renderRow(pilot(), { nameable: true });
 			expect(within(cell('Title')).getByTestId('track-edition')).toHaveTextContent('Extended');
-			expect(within(cell('Title')).queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+			expect(within(cell('Title')).queryByRole('textbox', { name: 'Edition name' })).toBeNull();
 			cleanup();
 			renderRow({ ...pilot(), edition: null }, { nameable: true });
 			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
+		});
+
+		it('a cut-off title gets a hidden tooltip with the full title', () => {
+			const restore = measureAsCutOff();
+			try {
+				renderRow(pilot());
+				const tip = cell('Title').querySelector<HTMLElement>(':scope > .tooltip')!;
+				expect(tip).toHaveAttribute('aria-hidden', 'true');
+				expect(text(tip)).toBe('Pilot (2008)');
+				expect(cell('Title')).toHaveClass('has-tooltip');
+			} finally {
+				restore();
+			}
 		});
 
 		it('renders the note under the name', () => {
@@ -893,5 +907,33 @@ describe('JobTrackRow CD song titles', () => {
 		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: false });
 		expect(within(cell('Name')).queryByRole('button')).not.toBeInTheDocument();
 		expect(within(cell('Name')).getByText('Birds')).toBeInTheDocument();
+	});
+});
+
+describe('JobTrackRow, the Edition column of a film', () => {
+	beforeEach(() => setRole('admin'));
+	afterEach(() => cleanup());
+
+	it('puts the edition in its own cell after Title', () => {
+		renderRow(pilot(), { editionColumn: true });
+		const labels = [...row().querySelectorAll('td')].map((td) => td.dataset.label);
+		expect(labels.slice(0, 3)).toEqual(['#', 'Title', 'Edition']);
+		expect(within(cell('Edition')).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Extended');
+		expect(within(cell('Title')).queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+	});
+
+	it('leaves the cell empty for a title that is not a version', () => {
+		renderRow({ ...pilot(), edition: null }, { editionColumn: true });
+		expect(cell('Edition')).toBeInTheDocument();
+		expect(text(cell('Edition'))).toBe('');
+	});
+
+	it('shows the edition as text once the transcode has started', () => {
+		renderRow(pilot(), {
+			editionColumn: true,
+			job: { status: 'ripped', transcode_progress: { state: 'transcoding' } as JobView['transcode_progress'] }
+		});
+		expect(within(cell('Edition')).queryByRole('textbox')).toBeNull();
+		expect(text(cell('Edition'))).toBe('Extended');
 	});
 });

@@ -283,8 +283,9 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		const extra = withText('00102.mpls')!;
 		expect(within(extra).getByRole('combobox', { name: 'Category for track 2' })).toBeInTheDocument();
 		expect(extra.querySelector('input[type="checkbox"]')).not.toBeDisabled();
-		// the longer cut is an edition
-		expect(withText('00400.mpls')).toHaveTextContent('Edition');
+		// the longer cut is an edition: it can be named in the Edition column, with no class chip
+		expect(within(withText('00400.mpls')!).getByRole('textbox', { name: 'Edition name' })).toBeInTheDocument();
+		expect(within(withText('00400.mpls')!).queryByTestId('track-class-label')).toBeNull();
 	});
 
 	it('lists the versions, the decoy and the copy as family lines, not rows', () => {
@@ -309,10 +310,16 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(screen.getByTestId('track-3d')).toBeInTheDocument();
 	});
 
-	it('names an edition row by the name the job gives that version of the film', () => {
-		movie(bladeRunnerTracks().map((t) => (t.source_ref === '00400.mpls' ? { ...t, version_name: 'Extended' } : t)));
+	it('a version row shows its edition and no version or runtime chip', () => {
+		movie(
+			bladeRunnerTracks().map((t) =>
+				t.source_ref === '00400.mpls' ? { ...t, edition: 'Theatrical cut', version_name: 'Edition (2h 41m 42s)' } : t
+			)
+		);
 		const row = screen.getAllByRole('row').find((r) => r.textContent?.includes('00400.mpls'))!;
-		expect(within(row).getByTestId('track-feature-label')).toHaveTextContent('Extended');
+		expect(within(row).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Theatrical cut');
+		expect(within(row).queryByTestId('track-feature-label')).toBeNull();
+		expect(row.textContent).not.toMatch(/Edition \(/);
 	});
 
 	it('labels a TV disc by its episodes, not as a feature', () => {

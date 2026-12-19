@@ -55,7 +55,9 @@
 		{#if name !== undefined}
 			<span class="json-tree-key">{name}</span><span class="json-tree-preview">:</span>
 		{/if}
-		<span class={scalarClass[node.kind] ?? 'json-tree-string'}>{node.preview}</span>
+		<span class={scalarClass[node.kind] ?? 'json-tree-string'}
+			>{node.kind === 'string' ? `"${node.preview}"` : node.preview}</span
+		>
 	</div>
 {/if}
 
@@ -92,20 +94,22 @@
 	.json-tree-scalar {
 		padding: 0.125rem 0;
 	}
+	/* Colours come from the --code-* properties a code block sets (code-block-terminal), else the
+	   page's own text tokens. */
 	.json-tree-key {
-		color: var(--color-text-muted);
+		color: var(--code-key, var(--color-text-muted));
 	}
 	.json-tree-preview {
-		color: var(--color-text-faint);
+		color: var(--code-punct, var(--color-text-faint));
 	}
 	.json-tree-string {
-		color: var(--color-text);
+		color: var(--code-string, var(--color-text));
 	}
 	.json-tree-number {
-		color: var(--color-on-warning-soft);
+		color: var(--code-number, var(--color-on-warning-soft));
 	}
 	.json-tree-const {
-		color: var(--color-text-faint);
+		color: var(--code-punct, var(--color-text-faint));
 		font-style: italic;
 	}
 </style>

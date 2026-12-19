@@ -1,5 +1,8 @@
 /* code-block: preformatted text (script viewer, logs, JSON).
-   Modifiers: code-block-scroll (capped height with scrolling). */
+   Modifiers: code-block-scroll (capped height with scrolling); code-block-terminal (the
+   log terminal's dark well, the same in both modes, with wrapping turned off for block
+   content such as the JSON tree; it sets --code-key, --code-string, --code-number and
+   --code-punct for syntax colours, mixed from the theme's primary, success and warning). */
 @layer components {
 	.code-block {
 		margin: 0;
@@ -13,6 +16,16 @@
 		color: var(--color-text);
 		white-space: pre;
 		overflow-x: auto;
+	}
+	.code-block-terminal {
+		--code-key: color-mix(in srgb, var(--color-primary) 55%, var(--color-terminal-ink));
+		--code-string: color-mix(in srgb, var(--color-success) 70%, var(--color-terminal-ink));
+		--code-number: color-mix(in srgb, var(--color-warning) 70%, var(--color-terminal-ink));
+		--code-punct: color-mix(in srgb, var(--color-terminal-ink) 55%, transparent);
+		border-color: transparent;
+		background: var(--color-terminal-bg);
+		color: var(--color-terminal-ink);
+		white-space: normal;
 	}
 	.code-block-scroll {
 		max-height: 24rem;
