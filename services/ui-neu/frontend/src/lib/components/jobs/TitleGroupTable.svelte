@@ -356,7 +356,7 @@
 							<col class="title-group-col-length" />
 							<col class="title-group-col-size" />
 							<col class="title-group-col-rip" />
-							<col class="title-group-col-source" />
+							<col />
 						</colgroup>
 					{/if}
 					<thead>
@@ -437,9 +437,7 @@
 		width: 10%;
 	}
 	.title-group-col-rip {
-		width: 7%;
-	}
-	.title-group-col-source {
-		width: 22%;
+		/* Fits the select-all box and "Transcode" at any table width; Source takes what is left. */
+		width: 8.5rem;
 	}
 </style>
