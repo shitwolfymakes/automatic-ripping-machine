@@ -19,6 +19,7 @@ function anchorWith(scroll: number, client: number) {
 	const anchor = document.createElement('span');
 	const text = document.createElement('span');
 	text.className = 'truncate';
+	text.textContent = '  The Lord of the Rings:\n The Return of the King ';
 	anchor.append(text);
 	document.body.append(anchor);
 	const widths = (s: number, c: number) => {
@@ -40,29 +41,45 @@ afterEach(() => {
 });
 
 describe('whenCutOff', () => {
-	it('marks the anchor when the text is wider than its box', () => {
+	const tipOf = (anchor: HTMLElement) => anchor.querySelector<HTMLElement>('.tooltip');
+
+	it('gives the anchor a hidden tooltip copy of the text when it is cut off', () => {
 		const { anchor } = anchorWith(300, 100);
 		whenCutOff(anchor);
 		expect(anchor.dataset.cutOff).toBe('true');
+		expect(tipOf(anchor)).toHaveAttribute('aria-hidden', 'true');
+		expect(tipOf(anchor)?.textContent).toBe('The Lord of the Rings: The Return of the King');
 	});
 
-	it('leaves the anchor unmarked when the text fits', () => {
+	it('adds no tooltip when the text fits', () => {
 		const { anchor } = anchorWith(100, 100);
 		whenCutOff(anchor);
 		expect(anchor.dataset.cutOff).toBeUndefined();
+		expect(tipOf(anchor)).toBeNull();
 	});
 
-	it('drops the mark when the text fits after a resize', () => {
+	it('drops the tooltip when the text fits after a resize', () => {
 		const { anchor, widths } = anchorWith(300, 100);
 		whenCutOff(anchor);
 		widths(100, 100);
 		observed?.();
 		expect(anchor.dataset.cutOff).toBeUndefined();
+		expect(tipOf(anchor)).toBeNull();
+	});
+
+	it('keeps one tooltip, with the new text, across resizes while cut off', () => {
+		const { anchor, text } = anchorWith(300, 100);
+		whenCutOff(anchor);
+		text.textContent = 'Shorter';
+		observed?.();
+		expect(anchor.querySelectorAll('.tooltip')).toHaveLength(1);
+		expect(tipOf(anchor)?.textContent).toBe('Shorter');
 	});
 
 	it('checks the element the caller names', () => {
 		const { anchor } = anchorWith(100, 100);
 		const other = document.createElement('span');
+		other.textContent = 'Other';
 		Object.defineProperty(other, 'scrollWidth', { value: 500 });
 		Object.defineProperty(other, 'clientWidth', { value: 50 });
 		whenCutOff(anchor, () => other);
@@ -102,11 +119,20 @@ describe('whenCutOff', () => {
 		expect(anchor.hasAttribute('data-tooltip-off')).toBe(false);
 	});
 
-	it('destroy disconnects the observer and stops listening', () => {
+	it('still marks the anchor where the browser has no ResizeObserver', () => {
+		vi.stubGlobal('ResizeObserver', undefined);
+		const { anchor } = anchorWith(300, 100);
+		const action = whenCutOff(anchor);
+		expect(anchor.dataset.cutOff).toBe('true');
+		action.destroy();
+	});
+
+	it('destroy disconnects the observer, removes the tooltip and stops listening', () => {
 		const { anchor } = anchorWith(300, 100);
 		const action = whenCutOff(anchor);
 		action.destroy();
 		expect(disconnect).toHaveBeenCalledTimes(1);
+		expect(tipOf(anchor)).toBeNull();
 		anchor.dispatchEvent(new MouseEvent('mouseenter'));
 		document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
 		expect(anchor.hasAttribute('data-tooltip-off')).toBe(false);

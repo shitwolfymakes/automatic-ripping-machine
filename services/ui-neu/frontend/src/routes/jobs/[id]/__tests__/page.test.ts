@@ -740,7 +740,7 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
 	});
 
-	it('renders an edition badge when set', async () => {
+	it('shows a set edition in the Edition column', async () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', title: 'Feature', edition: "Director's Cut" })],
@@ -750,7 +750,11 @@ describe('Job detail page (v3)', () => {
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
-		expect(screen.getByText("Director's Cut")).toBeInTheDocument();
+		expect(screen.getByRole('textbox', { name: 'Edition name' })).toHaveValue("Director's Cut");
+		expect(screen.getByRole('textbox', { name: 'Edition name' }).closest('td')).toHaveAttribute(
+			'data-label',
+			'Edition'
+		);
 	});
 
 	it('renders the IMDb badge in the title bar and no Multi-Title or Source badge', async () => {

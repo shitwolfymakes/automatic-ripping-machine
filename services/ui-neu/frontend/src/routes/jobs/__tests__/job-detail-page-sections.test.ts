@@ -1213,7 +1213,7 @@ describe('tracks table', () => {
 			'href',
 			'https://www.imdb.com/title/tt0959621/'
 		);
-		expect(within(cell).getByText('Extended')).toBeInTheDocument();
+		expect(within(cell).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Extended');
 	});
 
 	it('swaps a broken track poster for the poster fallback', async () => {

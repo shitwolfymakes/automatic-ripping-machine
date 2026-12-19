@@ -1,7 +1,8 @@
 /* tooltip: a small raised note shown over an anchor on hover or keyboard focus.
    Elements: tooltip (the note; give it aria-hidden="true" when it repeats text the anchor already holds).
-   Anchor: has-tooltip; has-tooltip-when-cut shows the note only while the anchor carries data-cut-off
-   (set by the whenCutOff action in lib/ui/when-cut-off.ts).
+   Anchor: has-tooltip. For text that may be cut off, put the whenCutOff action
+   (lib/ui/when-cut-off.ts) on the anchor instead of writing a tooltip: it adds the note only while
+   the anchor's .truncate text is cut off.
    Modifiers: tooltip-above (centred above the anchor, one line).
    State: data-tooltip-off on the anchor hides the note (Escape) until the pointer or focus leaves.
    The note sits flush against the anchor and takes the pointer, so it can be hovered without closing. */
@@ -39,9 +40,6 @@
 	.has-tooltip:is(:hover, :focus-within):not([data-tooltip-off]) > .tooltip {
 		opacity: 1;
 		visibility: visible;
-	}
-	.has-tooltip-when-cut:not([data-cut-off]) > .tooltip {
-		display: none;
 	}
 	@media (prefers-reduced-motion: reduce) {
 		.tooltip {

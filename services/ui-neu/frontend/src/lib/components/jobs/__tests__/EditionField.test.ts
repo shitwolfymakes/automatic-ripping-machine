@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
 import { updateTrack } from '$lib/api/jobs';
 import EditionField from '../EditionField.svelte';
-import { editionEdited } from '$lib/jobs/edition';
+import { editionClear, editionEdited, editionLocked } from '$lib/jobs/edition';
 
 vi.mock('$lib/api/jobs', () => ({ updateTrack: vi.fn() }));
 
@@ -14,22 +14,43 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-function show(edition: string | null, canEdit = true, withCallback = true, edited = false) {
+function show(edition: string | null, canEdit = true, withCallback = true, edited = false, locked = false) {
 	const onsaved = vi.fn();
 	renderComponent(EditionField, {
-		props: { jobId: 'job_1', trackId: 'trk_1', edition, edited, canEdit, onsaved: withCallback ? onsaved : undefined }
+		props: {
+			jobId: 'job_1',
+			trackId: 'trk_1',
+			edition,
+			edited,
+			canEdit,
+			locked,
+			onsaved: withCallback ? onsaved : undefined
+		}
 	});
 	return onsaved;
 }
 
+const box = () => screen.getByRole('textbox', { name: 'Edition name' });
+
 async function type(value: string) {
-	await fireEvent.click(screen.getByRole('button', { name: 'Edit Edition name' }));
-	const input = screen.getByRole('textbox', { name: 'Edition name' });
-	await fireEvent.input(input, { target: { value } });
-	await fireEvent.keyDown(input, { key: 'Enter' });
+	await fireEvent.input(box(), { target: { value } });
+	await fireEvent.keyDown(box(), { key: 'Enter' });
 }
 
 describe('EditionField', () => {
+	it('shows the edition in a text box', () => {
+		show('Theatrical cut');
+		expect(box()).toHaveValue('Theatrical cut');
+		expect(screen.queryByText('Edited')).toBeNull();
+		expect(screen.queryByText('Edition')).toBeNull();
+	});
+
+	it('shows an empty box with a placeholder when there is no edition', () => {
+		show(null);
+		expect(box()).toHaveValue('');
+		expect(box()).toHaveAttribute('placeholder', 'No edition');
+	});
+
 	it('saves the typed name and tells the owner', async () => {
 		const onsaved = show(null);
 		await type(" Director's Cut ");
@@ -37,7 +58,18 @@ describe('EditionField', () => {
 		await waitFor(() => expect(onsaved).toHaveBeenCalled());
 	});
 
-	it('clears the name when the field is emptied', async () => {
+	it('saves on leaving the box, only when changed', async () => {
+		show('Theatrical');
+		await fireEvent.blur(box());
+		expect(updateTrack).not.toHaveBeenCalled();
+		await fireEvent.input(box(), { target: { value: 'Extended' } });
+		await fireEvent.blur(box());
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { edition: 'Extended' }));
+		await fireEvent.blur(box());
+		expect(updateTrack).toHaveBeenCalledTimes(1);
+	});
+
+	it('clears the name when the box is emptied', async () => {
 		show('Theatrical');
 		await type('');
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { revert_fields: ['edition'] }));
@@ -49,25 +81,32 @@ describe('EditionField', () => {
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { edition: 'Theatrical' }));
 	});
 
-	it('is read-only without edit rights', () => {
-		show('Theatrical', false);
-		expect(screen.queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
-		expect(screen.getByText('Theatrical')).toBeInTheDocument();
+	it('Escape puts back the saved name', async () => {
+		show('Theatrical');
+		await fireEvent.input(box(), { target: { value: 'Typed' } });
+		await fireEvent.keyDown(box(), { key: 'Escape' });
+		expect(box()).toHaveValue('Theatrical');
+		await fireEvent.blur(box());
+		expect(updateTrack).not.toHaveBeenCalled();
+	});
+
+	it('ignores other keys', async () => {
+		show('Theatrical');
+		await fireEvent.input(box(), { target: { value: 'Typed' } });
+		await fireEvent.keyDown(box(), { key: 'a' });
+		expect(updateTrack).not.toHaveBeenCalled();
 	});
 });
 
-describe('EditionField, the edition row', () => {
-	it('labels the row and offers only Clear for a name the disc gave', () => {
+describe('EditionField, revert and clear', () => {
+	it('offers only Clear for a name the disc gave', () => {
 		show('Theatrical');
-		expect(screen.getByText('Edition')).toBeInTheDocument();
-		expect(screen.queryByText('Edited')).toBeNull();
 		expect(screen.queryByRole('button', { name: "Revert to the disc's edition name" })).toBeNull();
 		expect(screen.getByRole('button', { name: 'Clear edition name' })).toBeInTheDocument();
 	});
 
-	it('tags an operator edit and reverts it to the disc name', async () => {
+	it('reverts an operator edit to the disc name', async () => {
 		const onsaved = show("Director's Cut", true, true, true);
-		expect(screen.getByText('Edited')).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('button', { name: "Revert to the disc's edition name" }));
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { revert_fields: ['edition'] }));
 		await waitFor(() => expect(onsaved).toHaveBeenCalled());
@@ -78,6 +117,7 @@ describe('EditionField, the edition row', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear edition name' }));
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_1', { edition: '' }));
 		await waitFor(() => expect(onsaved).toHaveBeenCalled());
+		expect(box()).toHaveValue('');
 	});
 
 	it('clears without an owner callback', async () => {
@@ -86,20 +126,65 @@ describe('EditionField, the edition row', () => {
 		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(1));
 	});
 
+	it('pressing a button does not take focus from the box', () => {
+		show('Theatrical', true, true, true);
+		for (const name of ['Clear edition name', "Revert to the disc's edition name"]) {
+			const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true });
+			screen.getByRole('button', { name }).dispatchEvent(press);
+			expect(press.defaultPrevented).toBe(true);
+		}
+	});
+
+	it('clear wins over a pending typed edition', async () => {
+		let release!: () => void;
+		vi.mocked(updateTrack).mockImplementationOnce(() => new Promise((r) => (release = () => r({} as never))));
+		show('Theatrical');
+		await fireEvent.input(box(), { target: { value: 'Typed' } });
+		await fireEvent.blur(box());
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear edition name' }));
+		expect(updateTrack).toHaveBeenCalledTimes(1);
+		release();
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(2));
+		expect(vi.mocked(updateTrack).mock.calls[1][2]).toEqual(editionClear());
+	});
+
 	it('shows a failed save and keeps the row', async () => {
 		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
 		show('Theatrical');
 		await fireEvent.click(screen.getByRole('button', { name: 'Clear edition name' }));
 		expect(await screen.findByText('boom')).toBeInTheDocument();
+		expect(box()).toBeInTheDocument();
 	});
 
-	it('has no buttons without edit rights, and no Clear for an unnamed track', () => {
-		show('Theatrical', false, true, true);
-		expect(screen.getByText('Edited')).toBeInTheDocument();
+	it('a failed save does not stop the next one', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		show('Theatrical');
+		await type('One');
+		expect(await screen.findByText('boom')).toBeInTheDocument();
+		await type('Two');
+		await waitFor(() => expect(updateTrack).toHaveBeenLastCalledWith('job_1', 'trk_1', { edition: 'Two' }));
+	});
+});
+
+describe('EditionField, locked', () => {
+	it('shows the edition as text when locked', () => {
+		show('Theatrical cut', true, true, true, true);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.getByText('Theatrical cut')).toBeInTheDocument();
 		expect(screen.queryByRole('button')).toBeNull();
-		cleanup();
-		show(null);
-		expect(screen.queryByRole('button', { name: 'Clear edition name' })).toBeNull();
+	});
+
+	it('shows the edition as text without edit rights', () => {
+		show('Theatrical cut', false, true, true);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.getByText('Theatrical cut')).toBeInTheDocument();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('shows nothing for no edition when it cannot be edited', () => {
+		show(null, false);
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(document.body.textContent?.trim()).toBe('');
 	});
 });
 
@@ -110,5 +195,21 @@ describe('editionEdited', () => {
 		expect(editionEdited({ identity_provenance: null })).toBe(false);
 		expect(editionEdited({})).toBe(false);
 		expect(editionEdited(undefined)).toBe(false);
+	});
+});
+
+describe('editionLocked', () => {
+	const at = (status: string, state?: string) =>
+		({ status, transcode_progress: state ? { state } : null }) as Parameters<typeof editionLocked>[0];
+
+	it.each(['transcoding', 'done', 'done_partial', 'failed', 'cancelled'])(
+		'is locked once the transcode is %s',
+		(state) => {
+			expect(editionLocked(at('ripped', state))).toBe(true);
+		}
+	);
+
+	it.each(['awaiting_review', 'ripping', 'ripped'])('is open while %s with no transcode', (status) => {
+		expect(editionLocked(at(status))).toBe(false);
 	});
 });

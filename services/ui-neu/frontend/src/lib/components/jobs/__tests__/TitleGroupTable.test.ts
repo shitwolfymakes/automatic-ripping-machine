@@ -10,6 +10,7 @@ import type { TrackView } from '$lib/types/api.gen';
 import { createJob, createTrack } from '../../../__fixtures__/job';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import { avatarDisc1Tracks } from '$lib/jobs/__tests__/fixtures/avatar-ce-disc1';
+import { measureAsCutOff } from '$lib/testing/cut-off';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -79,10 +80,43 @@ describe('TitleGroupTable', () => {
 		expect(screen.getByText('1 of 302 titles rip')).toBeInTheDocument();
 	});
 
-	it('draws the seven columns with the Rip header', () => {
+	it('the movie table has an Edition column after Title', () => {
 		show('feature');
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers).toEqual(['#', 'Title', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+		expect(headers).toEqual(['#', 'Title', 'Edition', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+	});
+
+	it('a cut-off title gets a hidden tooltip with the full title', () => {
+		const restore = measureAsCutOff();
+		try {
+			show('feature');
+			const tip = bodyRows()[0].querySelector<HTMLElement>('.tooltip')!;
+			expect(tip).toHaveTextContent('John Wick (2014)');
+			expect(tip).toHaveAttribute('aria-hidden', 'true');
+			expect(tip.parentElement).toHaveClass('has-tooltip');
+		} finally {
+			restore();
+		}
+	});
+
+	it('a title that fits has no tooltip', () => {
+		show('feature');
+		expect(bodyRows()[0].querySelector('.tooltip')).toBeNull();
+	});
+
+	it('names a version in its Edition cell', () => {
+		const tracks = johnWickTracks().map((t) => (t.index === 1 ? { ...t, edition: 'Theatrical cut' } : t));
+		show('feature', tracks);
+		expect(within(rowOf(1)).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Theatrical cut');
+		expect(within(rowOf(1)).getByRole('textbox', { name: 'Edition name' }).closest('td')).toBe(
+			rowOf(1).querySelectorAll('td')[2]
+		);
+	});
+
+	it('leaves the Edition cell empty for a title that is not a version', () => {
+		show('extras');
+		expect(within(rowOf(132)).queryByRole('textbox', { name: 'Edition name' })).toBeNull();
+		expect(rowOf(132).querySelectorAll('td')).toHaveLength(8);
 	});
 
 	it('year has a space', () => {
@@ -308,7 +342,7 @@ describe('TitleGroupTable', () => {
 		await fireEvent.click(toggle);
 		expect(toggle).toHaveAttribute('aria-expanded', 'true');
 		const headers = screen.getAllByRole('columnheader').map((h) => h.textContent?.trim());
-		expect(headers).toEqual(['#', 'Title', 'Category', 'Length', 'Size', 'Rip', 'Source']);
+		expect(headers).toEqual(['#', 'Title', 'Edition', 'Category', 'Length', 'Size', 'Rip', 'Source']);
 		expect(bodyRows()).toHaveLength(2);
 	});
 

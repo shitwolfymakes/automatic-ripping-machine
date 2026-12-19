@@ -20,7 +20,8 @@
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
-	import { editionEdited } from '$lib/jobs/edition';
+	import { editionEdited, editionLocked } from '$lib/jobs/edition';
+	import { whenCutOff } from '$lib/ui/when-cut-off';
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
@@ -65,6 +66,8 @@
 		note?: Snippet;
 		/** A CD's or data disc's flat table has no Category column. */
 		categoryColumn?: boolean;
+		/** A film's table names each version in an Edition column after Title. */
+		editionColumn?: boolean;
 	}
 
 	let {
@@ -90,7 +93,8 @@
 		ontrackedited,
 		phase,
 		note,
-		categoryColumn = true
+		categoryColumn = true,
+		editionColumn = false
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -147,9 +151,25 @@
 {/snippet}
 
 {#snippet titleText()}
-	<span class="job-detail-track-title job-detail-track-title-strong">{track.title}</span>
-	{#if track.year}
-		<span class="job-detail-track-year"> ({track.year})</span>
+	<span class="truncate job-detail-track-title-line">
+		<span class="job-detail-track-title job-detail-track-title-strong">{track.title}</span>
+		{#if track.year}<span class="job-detail-track-year">({track.year})</span>{/if}
+	</span>
+{/snippet}
+
+{#snippet edition()}
+	{#if track.edition || (nameable && $isAdmin)}
+		<div class="job-detail-track-category" data-testid="track-edition">
+			<EditionField
+				jobId={job.id}
+				trackId={track.id}
+				edition={track.edition}
+				edited={editionEdited(track)}
+				canEdit={$isAdmin}
+				locked={editionLocked(job)}
+				onsaved={ontrackedited}
+			/>
+		</div>
 	{/if}
 {/snippet}
 
@@ -189,7 +209,11 @@
 			{@render note?.()}
 		</td>
 	{:else}
-		<td class="table-cell {$isAdmin ? 'job-detail-track-title-cell' : ''}" data-label="Title">
+		<td
+			class="table-cell has-tooltip {$isAdmin ? 'job-detail-track-title-cell' : ''}"
+			data-label="Title"
+			use:whenCutOff
+		>
 			{#if track.title}
 				<div class="flex items-center gap-1.5">
 					{#if track.poster_url}
@@ -208,19 +232,11 @@
 				<!-- Above the title-search overlay, so the note's own buttons take the click. -->
 				<div class="job-detail-track-note">{@render note()}</div>
 			{/if}
-			{#if track.edition || (nameable && $isAdmin)}
-				<div class="job-detail-track-category" data-testid="track-edition">
-					<EditionField
-						jobId={job.id}
-						trackId={track.id}
-						edition={track.edition}
-						edited={editionEdited(track)}
-						canEdit={$isAdmin}
-						onsaved={ontrackedited}
-					/>
-				</div>
-			{/if}
+			{#if !editionColumn}{@render edition()}{/if}
 		</td>
+	{/if}
+	{#if editionColumn}
+		<td class="table-cell" data-label="Edition">{@render edition()}</td>
 	{/if}
 	{#if tracksAreSeries}
 		<td class="table-cell" data-label="Episode">
@@ -400,6 +416,11 @@
 	}
 	.job-detail-track-title {
 		color: var(--color-text);
+	}
+	/* One line, cut off with the shared tooltip past this width (phones wrap it instead). */
+	.job-detail-track-title-line {
+		display: block;
+		max-width: 24rem;
 	}
 	.job-detail-track-title-strong {
 		font-weight: 500;
