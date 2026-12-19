@@ -28,7 +28,8 @@
 	let sent = $state<string | null>(null);
 	let busy = $state(false);
 	let error = $state<string | null>(null);
-	// Saves run one after another, so a Clear pressed while a typed name is saving lands last.
+	// Saves run one after another, so a Clear pressed while a typed name is saving lands last; the
+	// buttons stay pressable during a save for that reason (a disabled button would drop a keyboard press).
 	let queue: Promise<void> = Promise.resolve();
 
 	$effect(() => {
@@ -45,6 +46,8 @@
 				onsaved?.();
 			} catch (e) {
 				error = errorMessage(e, 'Save failed');
+				// Nothing was saved: the same name can be sent again, and Escape goes back to the saved one.
+				sent = null;
 			} finally {
 				busy = false;
 			}
@@ -67,12 +70,14 @@
 	function press(body: Omit<TrackEditRequest, 'track_id'>, shown: string) {
 		draft = shown;
 		sent = shown;
-		void send(body);
+		void send(body).then(() => {
+			if (error) draft = saved;
+		});
 	}
 </script>
 
 {#if canEdit && !locked}
-	<div class="edition-field">
+	<div class="edition-field" aria-busy={busy}>
 		<input
 			class="field-control"
 			type="text"
@@ -88,7 +93,6 @@
 				class="btn btn-icon"
 				aria-label="Revert to the disc's edition name"
 				title="Revert to the disc's edition name"
-				disabled={busy}
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => press(editionEdit(''), saved)}
 			>
@@ -101,7 +105,6 @@
 				class="btn btn-icon"
 				aria-label="Clear edition name"
 				title="Clear edition name"
-				disabled={busy}
 				onmousedown={(e) => e.preventDefault()}
 				onclick={() => press(editionClear(), '')}
 			>

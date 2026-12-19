@@ -214,11 +214,9 @@
 	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
-		<td class="table-cell">
+		<td class="table-cell has-tooltip" use:whenCutOff={nameOf(track)}>
 			<div class="flex items-center gap-1.5">
-				<span class="has-tooltip title-group-title" use:whenCutOff>
-					<span class="truncate review-tracks-table-title">{nameOf(track)}</span>
-				</span>
+				<span class="truncate title-group-title review-tracks-table-title">{nameOf(track)}</span>
 				{#if !notContent}
 					<button
 						type="button"
@@ -461,7 +459,8 @@
 	.title-group-col-source {
 		width: 14%;
 	}
-	/* The title shrinks to its cell and is cut off there, the look-up button kept beside it. */
+	/* The title shrinks to its cell and is cut off there (a block box, so it can be), the look-up
+	   button kept beside it. */
 	.title-group-title {
 		display: block;
 		min-width: 0;

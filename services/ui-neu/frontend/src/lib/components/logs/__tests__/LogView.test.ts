@@ -171,8 +171,17 @@ describe('LogView', () => {
 		const pill = screen.getByTestId('job-log-follow');
 		expect(pill).toHaveClass('log-view-pill');
 		expect(pill).toHaveTextContent(/^Following$/);
-		expect(pill).toHaveAttribute('aria-live', 'polite');
+		expect(pill).not.toHaveAttribute('aria-live');
 		expect(screen.getByTestId('job-log-view').parentElement).toContainElement(pill);
+	});
+
+	it('announces only following or paused, never the count of new lines', async () => {
+		renderComponent(LogView, { props: { entries: ENTRIES } });
+		const live = screen.getByTestId('job-log-follow-live');
+		expect(live).toHaveAttribute('aria-live', 'polite');
+		expect(live).toHaveTextContent(/^Following$/);
+		await scrollUp(screen.getByTestId('job-log-view'));
+		expect(live).toHaveTextContent(/^Paused$/);
 	});
 
 	it('shows the line count in the toolbar', () => {

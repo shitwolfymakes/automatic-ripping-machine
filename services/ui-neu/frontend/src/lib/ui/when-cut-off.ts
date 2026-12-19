@@ -3,12 +3,17 @@
 // takes it away once the text fits. Escape puts the tooltip away until the pointer or focus leaves
 // (WCAG 1.4.13: dismissible).
 
-/** The element whose text may be cut off: the caller's, else the anchor's first `.truncate` child. */
-function textOf(node: HTMLElement, target?: () => HTMLElement | null): HTMLElement | null {
-	return target ? target() : node.querySelector<HTMLElement>('.truncate');
+/** The element whose text may be cut off: the anchor's first `.truncate` child. */
+function textOf(node: HTMLElement): HTMLElement | null {
+	return node.querySelector<HTMLElement>('.truncate');
 }
 
-export function whenCutOff(node: HTMLElement, target?: () => HTMLElement | null): { destroy(): void } {
+/**
+ * Pass the text as the action's parameter (`use:whenCutOff={title}`): when it changes the action
+ * finds the `.truncate` element again and re-measures, as a new title may not resize the box.
+ */
+export function whenCutOff(node: HTMLElement, key?: unknown): { update(key?: unknown): void; destroy(): void } {
+	void key;
 	let hovered = false;
 	let tip: HTMLElement | null = null;
 
@@ -26,7 +31,7 @@ export function whenCutOff(node: HTMLElement, target?: () => HTMLElement | null)
 		tip = null;
 	};
 	const check = () => {
-		const text = textOf(node, target);
+		const text = textOf(node);
 		if (text && text.scrollWidth > text.clientWidth) {
 			node.dataset.cutOff = 'true';
 			showTip(String(text.textContent).replace(/\s+/g, ' ').trim());
@@ -49,11 +54,20 @@ export function whenCutOff(node: HTMLElement, target?: () => HTMLElement | null)
 		show();
 	};
 
-	const text = textOf(node, target);
-	// Older browsers (and the test DOM) have no ResizeObserver: the text is then measured once, on mount.
+	// Older browsers (and the test DOM) have no ResizeObserver: the text is then measured on mount and
+	// on each update only.
 	const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(check);
-	if (text) observer?.observe(text);
-	check();
+	let watched: HTMLElement | null = null;
+	const watch = () => {
+		const text = textOf(node);
+		if (text !== watched) {
+			if (watched) observer?.unobserve(watched);
+			if (text) observer?.observe(text);
+			watched = text;
+		}
+		check();
+	};
+	watch();
 	node.addEventListener('keydown', onKey);
 	node.addEventListener('mouseenter', onEnter);
 	node.addEventListener('mouseleave', onLeave);
@@ -61,6 +75,7 @@ export function whenCutOff(node: HTMLElement, target?: () => HTMLElement | null)
 	document.addEventListener('keydown', onPageKey);
 
 	return {
+		update: watch,
 		destroy() {
 			observer?.disconnect();
 			dropTip();

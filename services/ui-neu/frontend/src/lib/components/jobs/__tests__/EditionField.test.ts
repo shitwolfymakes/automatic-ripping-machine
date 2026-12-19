@@ -156,6 +156,37 @@ describe('EditionField, revert and clear', () => {
 		expect(box()).toBeInTheDocument();
 	});
 
+	it('after a failed save, the same name can be sent again and Escape puts back the saved one', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		show('Theatrical');
+		await type("Director's Cut");
+		expect(await screen.findByText('boom')).toBeInTheDocument();
+		await fireEvent.keyDown(box(), { key: 'Enter' });
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(2));
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		await type('Other');
+		await waitFor(() => expect(updateTrack).toHaveBeenCalledTimes(3));
+		await screen.findByText('boom');
+		await fireEvent.keyDown(box(), { key: 'Escape' });
+		expect(box()).toHaveValue('Theatrical');
+	});
+
+	it('a failed Clear puts the saved name back in the box', async () => {
+		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
+		show('Theatrical');
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear edition name' }));
+		await screen.findByText('boom');
+		expect(box()).toHaveValue('Theatrical');
+	});
+
+	it('keeps the buttons pressable while a save runs, so a keyboard Clear is not lost', async () => {
+		vi.mocked(updateTrack).mockImplementationOnce(() => new Promise(() => {}));
+		show('Theatrical', true, true, true);
+		await type('Typed');
+		expect(screen.getByRole('button', { name: 'Clear edition name' })).not.toBeDisabled();
+		expect(screen.getByRole('button', { name: "Revert to the disc's edition name" })).not.toBeDisabled();
+	});
+
 	it('a failed save does not stop the next one', async () => {
 		vi.mocked(updateTrack).mockRejectedValueOnce(new Error('boom'));
 		show('Theatrical');

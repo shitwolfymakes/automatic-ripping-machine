@@ -93,7 +93,13 @@ describe('TitleGroupTable', () => {
 			const tip = bodyRows()[0].querySelector<HTMLElement>('.tooltip')!;
 			expect(tip).toHaveTextContent('John Wick (2014)');
 			expect(tip).toHaveAttribute('aria-hidden', 'true');
-			expect(tip.parentElement).toHaveClass('has-tooltip');
+			// The cell is the anchor, so focusing its look-up button shows the tooltip too.
+			const cell = tip.parentElement!;
+			expect(cell.tagName).toBe('TD');
+			expect(cell).toHaveClass('has-tooltip');
+			expect(cell).toContainElement(within(cell).getByRole('button', { name: 'Search title' }));
+			// The cut-off text is a block box (title-group-title), so it can be cut off at all.
+			expect(cell.querySelector('.truncate')).toHaveClass('title-group-title');
 		} finally {
 			restore();
 		}

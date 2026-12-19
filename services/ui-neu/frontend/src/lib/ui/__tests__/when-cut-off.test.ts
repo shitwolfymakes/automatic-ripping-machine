@@ -2,13 +2,20 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { whenCutOff } from '../when-cut-off';
 
 let observed: (() => void) | null = null;
+let observedCount = 0;
+const unobserved: Element[] = [];
 const disconnect = vi.fn();
 
 class FakeObserver {
 	constructor(cb: () => void) {
 		observed = cb;
 	}
-	observe() {}
+	observe() {
+		observedCount++;
+	}
+	unobserve(el: Element) {
+		unobserved.push(el);
+	}
 	disconnect() {
 		disconnect();
 	}
@@ -32,6 +39,8 @@ function anchorWith(scroll: number, client: number) {
 
 beforeEach(() => {
 	observed = null;
+	observedCount = 0;
+	unobserved.length = 0;
 	disconnect.mockClear();
 	vi.stubGlobal('ResizeObserver', FakeObserver);
 });
@@ -76,14 +85,43 @@ describe('whenCutOff', () => {
 		expect(tipOf(anchor)?.textContent).toBe('Shorter');
 	});
 
-	it('checks the element the caller names', () => {
-		const { anchor } = anchorWith(100, 100);
-		const other = document.createElement('span');
-		other.textContent = 'Other';
-		Object.defineProperty(other, 'scrollWidth', { value: 500 });
-		Object.defineProperty(other, 'clientWidth', { value: 50 });
-		whenCutOff(anchor, () => other);
-		expect(anchor.dataset.cutOff).toBe('true');
+	it('re-reads the text when its key changes, with no resize', () => {
+		const { anchor, text } = anchorWith(300, 100);
+		const action = whenCutOff(anchor, 'old');
+		text.textContent = 'A new long title';
+		action.update('new');
+		expect(tipOf(anchor)?.textContent).toBe('A new long title');
+	});
+
+	it('stops watching a title element that was swapped or removed', () => {
+		const { anchor, text } = anchorWith(300, 100);
+		const action = whenCutOff(anchor, 'a');
+		const next = document.createElement('span');
+		next.className = 'truncate';
+		next.textContent = 'Next';
+		text.replaceWith(next);
+		action.update('b');
+		expect(unobserved).toEqual([text]);
+		expect(tipOf(anchor)).toBeNull();
+		next.remove();
+		action.update(null);
+		expect(unobserved).toEqual([text, next]);
+		expect(tipOf(anchor)).toBeNull();
+	});
+
+	it('finds a title that appears after mount', () => {
+		const anchor = document.createElement('span');
+		const action = whenCutOff(anchor, null);
+		expect(tipOf(anchor)).toBeNull();
+		const text = document.createElement('span');
+		text.className = 'truncate';
+		text.textContent = 'Applied';
+		Object.defineProperty(text, 'scrollWidth', { value: 300 });
+		Object.defineProperty(text, 'clientWidth', { value: 100 });
+		anchor.append(text);
+		action.update('Applied');
+		expect(tipOf(anchor)?.textContent).toBe('Applied');
+		expect(observedCount).toBe(1);
 	});
 
 	it('marks nothing when there is no text to check', () => {

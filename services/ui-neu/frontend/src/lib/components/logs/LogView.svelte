@@ -194,8 +194,12 @@
 			</div>
 			<!-- The corner of the well: whether the log follows new lines, and the way back to them. -->
 			<div class="log-view-corner">
-				<span class="log-view-pill" data-testid="job-log-follow" aria-live="polite"
+				<span class="log-view-pill" data-testid="job-log-follow"
 					>{followLabel(follow.following, follow.newWhilePaused)}</span
+				>
+				<!-- Announced: only the switch between following and paused, not each new line's count. -->
+				<span class="sr-only" aria-live="polite" data-testid="job-log-follow-live"
+					>{follow.following ? 'Following' : 'Paused'}</span
 				>
 				{#if !follow.following}
 					<button

@@ -210,9 +210,10 @@ Notes with teeth:
 - `tooltip` repeats text the anchor already holds, so it carries
   `aria-hidden="true"` and no `aria-describedby`. It sits flush against the
   anchor and takes the pointer (hoverable), Escape hides it (`whenCutOff` in
-  `lib/ui/when-cut-off.ts`), and it has no fade under reduced motion.
-  `whenCutOff` adds the tooltip only while the anchor's `.truncate` text is
-  cut off, so the copy is not in the page the rest of the time.
+  `lib/ui/when-cut-off.ts`). Hidden, it is `display: none`, so it never
+  gives a scrolling table something to scroll to. `whenCutOff` adds the
+  tooltip only while the anchor's `.truncate` text (a block box) is cut off;
+  pass the text as its parameter so a new title is measured again.
 
 - `.mono` is **size-neutral** (family + tabular-nums only); size comes from
   context.

@@ -25,9 +25,9 @@
 		font-weight: 400;
 		color: var(--color-text);
 		box-shadow: var(--shadow-1);
-		opacity: 0;
-		visibility: hidden;
-		transition: opacity var(--motion-fast) var(--ease);
+		/* display: none, not visibility: a hidden note must take no box, or a scrolling table around
+		   it would scroll to it. It appears without a fade. */
+		display: none;
 	}
 	.tooltip-above {
 		top: auto;
@@ -38,12 +38,6 @@
 		font-size: 0.625rem;
 	}
 	.has-tooltip:is(:hover, :focus-within):not([data-tooltip-off]) > .tooltip {
-		opacity: 1;
-		visibility: visible;
-	}
-	@media (prefers-reduced-motion: reduce) {
-		.tooltip {
-			transition: none;
-		}
+		display: block;
 	}
 }

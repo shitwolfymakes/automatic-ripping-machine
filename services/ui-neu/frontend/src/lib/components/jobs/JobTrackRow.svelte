@@ -212,7 +212,7 @@
 		<td
 			class="table-cell has-tooltip {$isAdmin ? 'job-detail-track-title-cell' : ''}"
 			data-label="Title"
-			use:whenCutOff
+			use:whenCutOff={track.title}
 		>
 			{#if track.title}
 				<div class="flex items-center gap-1.5">
