@@ -1465,7 +1465,7 @@ describe('disc and metadata sections', () => {
 		await fireEvent.click(await tab('Metadata'));
 		expect(screen.getByText('Disc fingerprints')).toBeInTheDocument();
 		expect(screen.getByText('crc64')).toBeInTheDocument();
-		expect(screen.getByText('ABCDEF0123456789')).toHaveAttribute('title', 'ABCDEF0123456789');
+		expect(screen.getByText('ABCDEF0123456789')).toHaveClass('table-cell-wrap');
 	});
 
 	it('omits the fingerprints section when there are none', async () => {

@@ -182,7 +182,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
-| `code-block` | | -scroll | |
+| `code-block` | | -scroll, -terminal (dark well; sets `--code-key/-string/-number/-punct` for syntax colours) | |
 | `docs-prose` | docs-alert, docs-table-scroll | | |
 | `field` | -label, -help, -error, -control | -row | [aria-invalid], :disabled, :focus-visible |
 | `flyout` | -item, -divider | | [data-placement] |
@@ -198,7 +198,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `slide-over` | -panel, -header | | |
 | `stat` | -label, -value | -danger, -warning, -success, -info, -muted | |
 | `status-dot` | | | [data-status] |
-| `table` | -header, -row, -cell, -sort | -compact, -right, responsive-table | |
+| `table` | -header, -row, -cell, -sort | -compact, -right, -cell-wrap, responsive-table | |
 | `tabs` | -tab, -tab-icon; tab-panel (the joined container under a folder strip) | -pills, -folder | [aria-selected] |
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |

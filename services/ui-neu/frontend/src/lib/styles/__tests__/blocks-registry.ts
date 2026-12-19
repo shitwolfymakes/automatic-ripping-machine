@@ -27,7 +27,7 @@ export const BLOCKS: Record<string, string[]> = {
 		'.stat-info',
 		'.stat-muted'
 	],
-	table: ['.table', '.table-header', '.table-row', '.table-cell', '.table-sort', '.table-compact'],
+	table: ['.table', '.table-header', '.table-row', '.table-cell', '.table-sort', '.table-compact', '.table-cell-wrap'],
 	'list-panel': ['.list-panel', '.list-panel-header', '.list-panel-title', '.list-panel-count', '.list-panel-body'],
 	'list-row': [
 		'.list-row',
@@ -60,7 +60,7 @@ export const BLOCKS: Record<string, string[]> = {
 	toast: ['.toast', '.toast-title', '.toast-body', '.toast-danger', '.toast-warning', '.toast-success', '.toast-info'],
 	'status-dot': ['.status-dot'],
 	'section-frame': ['.section-frame', '.section-frame-bar-top', '.section-frame-bar-bottom', '.section-frame-body'],
-	'code-block': ['.code-block', '.code-block-scroll'],
+	'code-block': ['.code-block', '.code-block-scroll', '.code-block-terminal'],
 	'docs-prose': ['.docs-prose'],
 	text: ['.eyebrow', '.mono', '.kbd']
 };

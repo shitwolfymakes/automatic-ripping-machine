@@ -6,11 +6,15 @@ describe('classifyJsonValue', () => {
 		const c = classifyJsonValue({ a: 1, b: 'x' });
 		expect(c.kind).toBe('object');
 		expect(c.isContainer).toBe(true);
-		expect(c.preview).toBe('{...}');
+		expect(c.preview).toBe(`{${c.entries.length}}`);
 		expect(c.entries).toEqual([
 			{ key: 'a', value: 1 },
 			{ key: 'b', value: 'x' }
 		]);
+	});
+
+	it('a non-empty object previews its key count', () => {
+		expect(classifyJsonValue({ a: 1, b: 2, c: 3 }).preview).toBe('{3}');
 	});
 
 	it('classifies an empty object as a non-container', () => {
