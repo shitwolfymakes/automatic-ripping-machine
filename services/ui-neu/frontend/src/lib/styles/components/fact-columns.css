@@ -1,0 +1,87 @@
+/* fact-columns: the job page's facts panel (job editor design): a poster slot, then the facts in
+   columns of term / value rows, a hairline between the columns and under each row.
+   Elements: fact-columns-poster (the poster slot, 2:3; square when the block has data-disc-type='cd'),
+   fact-columns-poster-empty (the slot's "No poster yet"), fact-columns-groups (the columns),
+   fact-columns-group (one dl), fact-columns-row (a dt / dd pair), fact-columns-empty (a "-" value).
+   Below 1024px the columns stack. */
+@layer components {
+	.fact-columns {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 1rem;
+		padding: 1rem 1rem 0;
+	}
+	.fact-columns-poster {
+		flex: 0 0 auto;
+		width: 7.5rem;
+		aspect-ratio: 2 / 3;
+		border-radius: var(--radius-sm);
+		object-fit: cover;
+		box-shadow: var(--shadow-1);
+	}
+	.fact-columns[data-disc-type='cd'] .fact-columns-poster {
+		aspect-ratio: 1 / 1;
+	}
+	.fact-columns-poster-empty {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		padding: 0.5rem;
+		background: var(--color-primary-tint-1);
+		box-shadow: none;
+		color: var(--color-primary-text);
+		font-size: 0.75rem;
+		text-align: center;
+	}
+	.fact-columns-groups {
+		display: grid;
+		flex: 999 1 35rem;
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		min-width: 0;
+	}
+	.fact-columns-group {
+		min-width: 0;
+		margin: 0;
+		padding: 0 1.25rem;
+	}
+	.fact-columns-group:first-child {
+		padding-left: 0.5rem;
+	}
+	.fact-columns-group + .fact-columns-group {
+		border-left: 1px solid var(--color-border);
+	}
+	.fact-columns-row {
+		display: flex;
+		align-items: baseline;
+		gap: 1rem;
+		min-width: 0;
+		padding: 0.4375rem 0.125rem;
+		border-bottom: 1px solid var(--color-border);
+	}
+	.fact-columns-row > dt {
+		flex: 0 0 6.25rem;
+		font-weight: 700;
+		color: var(--color-text);
+	}
+	.fact-columns-row > dd {
+		min-width: 0;
+		margin: 0;
+		overflow-wrap: anywhere;
+		color: var(--color-text-secondary);
+	}
+	.fact-columns-empty {
+		color: var(--color-text-faint);
+	}
+	@media (max-width: 1023.98px) {
+		.fact-columns-groups {
+			grid-template-columns: minmax(0, 1fr);
+		}
+		.fact-columns-group,
+		.fact-columns-group:first-child {
+			padding: 0;
+		}
+		.fact-columns-group + .fact-columns-group {
+			border-left: 0;
+		}
+	}
+}

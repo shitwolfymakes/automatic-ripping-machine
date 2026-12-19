@@ -191,7 +191,10 @@ describe('Job detail page (v3)', () => {
 	it('renders the year from the job', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('(2024)')).toBeInTheDocument();
+			const year = Array.from(document.querySelectorAll('.fact-columns-row > dt')).find(
+				(dt) => dt.textContent === 'Year'
+			);
+			expect(year?.nextElementSibling).toHaveTextContent('2024');
 		});
 	});
 
@@ -1223,8 +1226,10 @@ describe('Job detail page (v3)', () => {
 			await openEpisodes();
 			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 			expect(screen.queryByRole('radiogroup', { name: 'Media type' })).not.toBeInTheDocument();
-			expect(screen.getByTestId('media-type-text')).toHaveTextContent('TV');
-			expect(screen.getByTestId('media-type-text')).toHaveClass('badge');
+			const type = Array.from(document.querySelectorAll('.fact-columns-row > dt')).find(
+				(dt) => dt.textContent === 'Type'
+			);
+			expect(type?.nextElementSibling).toHaveTextContent('Series');
 		});
 	});
 });

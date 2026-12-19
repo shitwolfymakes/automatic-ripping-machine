@@ -1,6 +1,4 @@
 <script lang="ts">
-	import { idLabel, idLink } from '$lib/settings/provider-labels';
-	import { CROSS_REFERENCE_ID } from '$lib/jobs/metadata';
 	import type { Snippet } from 'svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
@@ -36,20 +34,6 @@
 		/>
 		{#if unmatched}<span class="job-title-unmatched">not matched yet</span>{/if}
 	</h1>
-	{#if job.year}
-		<span class="job-detail-year">({job.year})</span>
-	{/if}
-	{#if jobDetail.isVideoDisc && !$isAdmin}
-		<span class="badge" data-testid="media-type-text">{job.media_type === 'tv' ? 'TV' : 'Movie'}</span>
-	{/if}
-	{#if jobDetail.jobMeta.imdb_id && !jobDetail.isCdDisc}
-		<a
-			href={idLink(CROSS_REFERENCE_ID, jobDetail.jobMeta.imdb_id)}
-			target="_blank"
-			rel="noopener noreferrer"
-			class="badge badge-imdb job-detail-imdb-badge">{idLabel(CROSS_REFERENCE_ID)}</a
-		>
-	{/if}
 
 	<!-- Action buttons pushed right -->
 	{@render children()}
@@ -84,15 +68,5 @@
 	.job-title-unmatched {
 		font-weight: 400;
 		color: var(--color-text-faint);
-	}
-	.job-detail-year {
-		font-size: 1rem;
-		line-height: 1.5rem;
-		color: var(--color-text-faint);
-	}
-	.job-detail-imdb-badge {
-		border-radius: 9999px;
-		padding: 0.125rem 0.625rem;
-		font-size: 10px;
 	}
 </style>

@@ -37,7 +37,7 @@
 	import { isLive } from '$lib/jobs/status-groups';
 	import { applyNote, identifyNote } from '$lib/jobs/action-notes';
 	import { fetchSessions } from '$lib/api/sessions';
-	import { buildMetadataFields } from '$lib/jobs/fields';
+	import { buildFactGroups } from '$lib/jobs/fields';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import SkeletonCard from '$lib/components/shared/SkeletonCard.svelte';
 	import JobRawMetadata from '$lib/components/jobs/JobRawMetadata.svelte';
@@ -86,7 +86,7 @@
 	}
 
 	let sessionNames = $state(new Map<string, string>());
-	let metadataFields = $derived(detail ? buildMetadataFields(detail.job, $dashboard.drives, sessionNames) : []);
+	let factGroups = $derived(detail ? buildFactGroups(detail.job, $dashboard.drives, sessionNames) : []);
 
 	function handleTitleApply() {
 		panels.show('disc');
@@ -304,16 +304,15 @@
 					</div>
 				{/if}
 
-				<!-- Poster + Metadata grid -->
-				<div class="flex flex-col sm:flex-row items-start">
-					<!-- Poster -->
-					<div class="shrink-0 job-detail-poster-cell" data-disc-type={job.disc_type}>
-						<PosterImage url={jobPoster(job)} alt={job.title ?? 'Poster'} class="job-detail-poster" />
-					</div>
-
-					<!-- Metadata grid -->
+				<!-- Poster + the facts in three columns -->
+				<div class="fact-columns" data-disc-type={job.disc_type}>
+					{#if jobPoster(job)}
+						<PosterImage url={jobPoster(job)} alt={job.title ?? 'Poster'} class="fact-columns-poster" />
+					{:else}
+						<div class="fact-columns-poster fact-columns-poster-empty">No poster yet</div>
+					{/if}
 					<JobFactsGrid
-						fields={metadataFields}
+						groups={factGroups}
 						canEdit={$isAdmin && jobDetail.canResolve}
 						onsave={saveFact}
 						ontextsave={(field, raw) => jobDetail.saveCdField({ field }, raw)}
@@ -472,28 +471,6 @@
 	.job-detail-suggestion {
 		border-bottom: 1px solid var(--color-border);
 		padding: 0.75rem 1.25rem;
-	}
-	.job-detail-poster-cell {
-		border-bottom: 1px solid var(--color-border);
-		padding: 1rem;
-	}
-	@media (min-width: 640px) {
-		.job-detail-poster-cell {
-			border-bottom: 0;
-			border-right: 1px solid var(--color-border);
-		}
-	}
-	/* :global: forwarded through PosterImage's class prop */
-	:global(.job-detail-poster) {
-		width: 120px;
-		aspect-ratio: 2 / 3;
-		border-radius: var(--radius-md);
-		object-fit: cover;
-		box-shadow: var(--shadow-1);
-	}
-	/* An audio CD's cover is square. :global: the poster is rendered by PosterImage. */
-	.job-detail-poster-cell[data-disc-type='cd'] :global(.job-detail-poster) {
-		aspect-ratio: 1 / 1;
 	}
 	.job-detail-panel-content {
 		padding: 1.25rem;
