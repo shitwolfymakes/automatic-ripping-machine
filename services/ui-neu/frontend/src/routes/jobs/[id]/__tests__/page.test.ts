@@ -210,6 +210,14 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByRole('tabpanel')).toHaveClass('tab-panel');
 	});
 
+	it('the tab strip and its panel sit in one tab-frame card, as in the design', async () => {
+		renderComponent(Page);
+		const strip = await screen.findByRole('tablist');
+		const frame = strip.parentElement!;
+		expect(frame).toHaveClass('tab-frame');
+		expect(screen.getByRole('tabpanel').parentElement).toBe(frame);
+	});
+
 	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));
