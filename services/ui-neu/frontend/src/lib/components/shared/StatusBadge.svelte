@@ -22,7 +22,7 @@
 
 {#if hero}
 	<span class="badge badge-status badge-hero" data-status={dataStatus}>
-		{#if spinning}<Glyph name="disc-3" class="badge-hero-spin h-[1.125rem] w-[1.125rem]" />{/if}{statusHeadline(status)}
+		{#if spinning}<Glyph name="disc-3" class="badge-hero-spin h-4.5 w-4.5" />{/if}{statusHeadline(status)}
 	</span>
 {:else}
 	<span class="badge badge-status status-badge" data-status={dataStatus}>

@@ -213,7 +213,7 @@ describe('JobActions', () => {
 			props: {
 				job: createJob({
 					status: 'awaiting_review',
-					actions: { ...createJob().actions, can_abandon: true, can_reidentify: true }
+					actions: { ...createJob().actions, can_abandon: true }
 				})
 			}
 		});
