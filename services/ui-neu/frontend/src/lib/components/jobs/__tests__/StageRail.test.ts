@@ -178,4 +178,27 @@ describe('StageRail', () => {
 		const { container } = render(StageRail, { job: countdownJob() });
 		expect(container.querySelector('p[data-tone]')?.textContent).toContain('Paused');
 	});
+
+	it("the md rail shows each step's detail", () => {
+		render(StageRail, { job: job(), size: 'md' });
+		const items = [...screen.getByRole('list', { name: 'Job stages' }).querySelectorAll('li')];
+		expect(items.map((li) => li.querySelector('.stage-rail-detail')?.textContent)).toEqual([
+			'Done',
+			'Done',
+			'Ripping',
+			'Not started',
+			'Not started'
+		]);
+	});
+
+	it('the md rail can leave its readout to the now panel', () => {
+		const { container } = render(StageRail, { job: job(), size: 'md', readout: false });
+		expect(container.querySelector('.stage-rail-readout')).toBeNull();
+	});
+
+	it('the sm rail keeps its readout', () => {
+		const { container } = render(StageRail, { job: job() });
+		expect(container.querySelector('.stage-rail-readout')).not.toBeNull();
+		expect(container.querySelector('.stage-rail-detail')).toBeNull();
+	});
 });

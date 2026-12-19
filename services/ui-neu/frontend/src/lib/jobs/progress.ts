@@ -17,6 +17,8 @@ export interface RailSegment {
 	state: SegmentState;
 	/** Fill percent for an active segment; null when unknown (it pulses). */
 	pct: number | null;
+	/** What the step says under its label on the job page's rail. */
+	detail: string;
 }
 
 export interface Readout {
@@ -271,9 +273,23 @@ function withIdentityOwed(job: ProgressJob, status: string, pos: Position): Posi
 	};
 }
 
+const STATE_DETAIL: Record<SegmentState, string | null> = {
+	done: 'Done',
+	pending: 'Not started',
+	failed: 'Failed',
+	partial: 'With failures',
+	active: null,
+	attention: null
+};
+
 function segmentsFor(pos: Position): RailSegment[] {
 	const activeAt = pos.states.indexOf('active');
-	return STAGES.map((s, i) => ({ ...s, state: pos.states[i], pct: i === activeAt ? pos.pct : null }));
+	return STAGES.map((s, i) => {
+		const state = pos.states[i];
+		// The step at work (or waiting on the operator) says what the readout says.
+		const detail = STATE_DETAIL[state] ?? pos.readout.label;
+		return { ...s, state, pct: i === activeAt ? pos.pct : null, detail };
+	});
 }
 
 export function jobProgress(job: ProgressJob, live: JobLive, ctx: ProgressContext): JobProgressView {
