@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen } from '@testing-library/svelte';
 import type { writable } from 'svelte/store';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
-import type { ProgressJob } from '$lib/jobs/progress';
+import type { JobProgressView, ProgressJob } from '$lib/jobs/progress';
+import { createRawSnippet } from 'svelte';
 
 const h = vi.hoisted(() => ({ unwatch: vi.fn(), watch: vi.fn(), live: undefined as unknown }));
 
@@ -200,5 +201,13 @@ describe('StageRail', () => {
 		const { container } = render(StageRail, { job: job() });
 		expect(container.querySelector('.stage-rail-readout')).not.toBeNull();
 		expect(container.querySelector('.stage-rail-detail')).toBeNull();
+	});
+
+	it('hands its view to the content below it', () => {
+		const below = createRawSnippet((view: () => JobProgressView) => ({
+			render: () => `<p data-testid="below">${view().readout.label}</p>`
+		}));
+		render(StageRail, { job: job(), size: 'md', readout: false, children: below });
+		expect(screen.getByTestId('below')).toHaveTextContent('Ripping');
 	});
 });

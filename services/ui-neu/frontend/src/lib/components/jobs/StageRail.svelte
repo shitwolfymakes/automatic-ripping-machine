@@ -1,12 +1,14 @@
 <script lang="ts">
 	// The five-stage rail and its readout, drawn from jobProgress. Watching the
 	// job here means any surface that mounts a StageRail gets live numbers.
+	import type { Snippet } from 'svelte';
 	import type { JobView } from '$lib/types/api.gen';
 	import { dashboard } from '$lib/stores/dashboard';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import {
 		isCountingDown,
 		jobProgress,
+		type JobProgressView,
 		type ProgressContext,
 		type ProgressJob,
 		type RailStage
@@ -17,9 +19,11 @@
 		size?: 'sm' | 'md';
 		/** Show the readout line under the rail; the job page's now panel says it instead. */
 		readout?: boolean;
+		/** Content below the rail, handed the rail's view (the job page's now panel). */
+		children?: Snippet<[JobProgressView]>;
 	}
 
-	let { job, size = 'sm', readout = true }: Props = $props();
+	let { job, size = 'sm', readout = true, children }: Props = $props();
 
 	let now = $state(Date.now());
 
@@ -88,6 +92,7 @@
 			{#if view.readout.figure}<span class="stage-rail-figure">{view.readout.figure}</span>{/if}
 		</p>
 	{/if}
+	{@render children?.(view)}
 </div>
 
 <style>

@@ -856,6 +856,16 @@ describe('tabs', () => {
 		expect(screen.getByRole('tab', { name: 'Log' })).toHaveAttribute('aria-controls', panel.id);
 	});
 
+	it("puts the now panel under the stage rail, in place of the rail's readout line", async () => {
+		loadJobPage();
+		await heading('Test Movie');
+		const card = document.querySelector('.job-detail-lifecycle-card')!;
+		expect(card.querySelector('.stage-rail-readout')).toBeNull();
+		const panel = within(card as HTMLElement).getByRole('status');
+		expect(panel).toHaveClass('now-panel');
+		expect(within(panel).getByText('Current step')).toBeInTheDocument();
+	});
+
 	it('Metadata tab shows fingerprints above the raw metadata', async () => {
 		loadJobPage(
 			detailOf({ metadata_json: { custom_key: 'custom value' } as never }, undefined, {
@@ -1148,8 +1158,11 @@ describe('stage rail', () => {
 		]);
 		const card = jobProgress(detail.job, EMPTY_LIVE, { now: 0, reviewWaitSeconds: 60, rippingPaused: false });
 		const { container } = loadJobPage(detail);
-		await waitFor(() => expect(container.querySelector('.stage-rail-readout-label')).not.toBeNull());
-		expect(container.querySelector('.stage-rail-readout-label')).toHaveTextContent(card.readout.label);
+		await waitFor(() => expect(container.querySelector('.now-panel')).not.toBeNull());
+		const now = [...container.querySelectorAll('.now-panel-item')].find(
+			(i) => i.querySelector('.now-panel-label')?.textContent === 'Now'
+		)!;
+		expect(now.querySelector('.now-panel-value')).toHaveTextContent(card.readout.label);
 		expect(card.readout.label).toBe('Failed');
 		expect(screen.queryByText('Failed during rip')).not.toBeInTheDocument();
 	});

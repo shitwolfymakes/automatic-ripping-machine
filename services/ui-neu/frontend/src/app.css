@@ -31,6 +31,7 @@
 @import './lib/styles/components/toggle.css';
 @import './lib/styles/components/tooltip.css';
 @import './lib/styles/components/fact-columns.css';
+@import './lib/styles/components/now-panel.css';
 
 /* FOUC prevention: overrides the inline visibility:hidden in app.html.
    Must be unlayered so it beats the unlayered inline <style>. */

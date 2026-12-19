@@ -7,6 +7,7 @@
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import type { ResolveResponse, ApplySessionResponse, JobView, ScanResult } from '$lib/types/api.gen';
 	import JobFactsGrid from '$lib/components/jobs/JobFactsGrid.svelte';
+	import JobNowPanel from '$lib/components/jobs/JobNowPanel.svelte';
 	import JobReviewFacts from '$lib/components/jobs/JobReviewFacts.svelte';
 	import type { EditableJobField } from '$lib/jobs/fields';
 	import JobHeaderActions from '$lib/components/jobs/JobHeaderActions.svelte';
@@ -342,7 +343,11 @@
 
 			<!-- Lifecycle widget: visual stage progression below the header, above the tabs -->
 			<div class="job-detail-lifecycle-card">
-				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" />
+				<StageRail job={{ ...job, rip_progress: railRipProgress(job, tracks) }} size="md" readout={false}>
+					{#snippet children(view)}
+						<JobNowPanel {job} {tracks} {view} />
+					{/snippet}
+				</StageRail>
 			</div>
 
 			<!-- One tab bar and the panel it controls -->
@@ -479,7 +484,7 @@
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);
 		background: var(--color-surface);
-		padding: 0.75rem 1rem;
+		padding: 0.875rem 1rem;
 		box-shadow: var(--shadow-1);
 	}
 </style>

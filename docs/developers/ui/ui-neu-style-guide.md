@@ -204,6 +204,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
 | `fact-columns` | -poster, -poster-empty, -groups, -group, -row, -empty | | [data-disc-type] |
+| `now-panel` | -item, -label, -value, -note | | [data-tone] |
 | `tooltip` | anchor: has-tooltip (with the `whenCutOff` action for text that may be cut off) | -above | :hover, :focus-within, [data-tooltip-off] |
 
 Notes with teeth:
