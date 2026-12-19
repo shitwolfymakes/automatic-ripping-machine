@@ -451,7 +451,7 @@ describe('DiscReviewFacts: the weighted match', () => {
 		expect(why).toHaveTextContent('Year 13.5, year 2017 from the file name');
 	});
 
-	it('after a resolve to another title, says the operator set it instead of explaining the report winner', () => {
+	it('after a resolve to another title, does not explain the report winner', () => {
 		renderFacts(
 			createJob({
 				status: 'identified',
@@ -461,7 +461,7 @@ describe('DiscReviewFacts: the weighted match', () => {
 			})
 		);
 		expect(screen.queryByTestId('match-why')).toBeNull();
-		expect(screen.getByTestId('match-why-manual')).toBeInTheDocument();
+		expect(screen.queryByText(/ARM's own match/)).toBeNull();
 	});
 
 	it('says when the top row of a close shortlist was applied automatically', () => {

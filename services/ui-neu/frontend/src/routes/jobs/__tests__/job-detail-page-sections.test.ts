@@ -960,7 +960,7 @@ describe('action note', () => {
 
 	it('reloads the job once a parked session is withdrawn', async () => {
 		vi.mocked(withdrawParkedSession).mockResolvedValue(undefined as never);
-		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: null }] as never;
+		const parked = [{ id: 'sap_1', session_id: 'ses_tv', reason: 'transcode_disabled' }] as never;
 		loadJobPage(detailOf({ parked_applications: parked }));
 		const withdraw = await screen.findByRole('button', { name: 'Withdraw' });
 		mockFetchJob.mockClear();
@@ -1213,7 +1213,7 @@ describe('tracks table', () => {
 			'href',
 			'https://www.imdb.com/title/tt0959621/'
 		);
-		expect(within(cell).getByText('Extended')).toBeInTheDocument();
+		expect(within(cell).getByRole('textbox', { name: 'Edition name' })).toHaveValue('Extended');
 	});
 
 	it('swaps a broken track poster for the poster fallback', async () => {
@@ -1465,7 +1465,7 @@ describe('disc and metadata sections', () => {
 		await fireEvent.click(await tab('Metadata'));
 		expect(screen.getByText('Disc fingerprints')).toBeInTheDocument();
 		expect(screen.getByText('crc64')).toBeInTheDocument();
-		expect(screen.getByText('ABCDEF0123456789')).toHaveAttribute('title', 'ABCDEF0123456789');
+		expect(screen.getByText('ABCDEF0123456789')).toHaveClass('table-cell-wrap');
 	});
 
 	it('omits the fingerprints section when there are none', async () => {

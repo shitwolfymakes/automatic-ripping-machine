@@ -1,6 +1,6 @@
 import type { RipPlanView, TrackView } from '$lib/types/api.gen';
 import { ripsWholeDisc, type ModeJob } from './rip-mode';
-import { formatBytes, formatMinSec, formatTrackDuration } from '$lib/utils/format';
+import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { RipCounts, TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
 
@@ -45,17 +45,11 @@ export function isRawStream(track: Pick<TrackView, 'source_file' | 'playlist_nam
 	return !track.playlist_name && !!track.source_file?.toLowerCase().endsWith('.m2ts');
 }
 
-function editionText(track: LabelTrack): string {
-	const secs = track.duration_seconds ?? track.expected_duration_seconds;
-	return secs ? `Edition (${formatTrackDuration(secs)})` : 'Edition';
-}
-
-/** The chip a row carries for what the classifier made of it; null for a plain title. */
+/** The chip a row carries for what the classifier made of it; null for a plain title or an edition (its name
+ * shows in the Edition column). */
 export function titleClassLabel(track: LabelTrack, refIndex: RefIndex): TitleClassLabel | null {
 	const of = refText(track.title_class_ref, refIndex);
 	switch (track.title_class) {
-		case 'edition':
-			return { text: editionText(track), tone: 'info' };
 		case 'duplicate':
 			return { text: isRawStream(track) ? `Copy of ${of} (stream file)` : `Copy of ${of}`, tone: 'muted' };
 		case 'decoy':

@@ -1,5 +1,6 @@
 // Naming a version of the film: which tracks take an edition name, and the edit body the name saves as.
-import type { TitleClass, TrackEditRequest, TrackView } from '$lib/types/api.gen';
+import type { JobView, TitleClass, TrackEditRequest, TrackView } from '$lib/types/api.gen';
+import { effectiveJobStatus } from '$lib/jobs/status';
 
 const VERSION_CLASSES = new Set<TitleClass | null | undefined>(['edition', 'angle', 'subset', 'variant', 'view']);
 
@@ -26,4 +27,12 @@ export function editionClear(): Omit<TrackEditRequest, 'track_id'> {
 /** The operator typed (or cleared) this track's edition, rather than it coming from the disc. */
 export function editionEdited(track: Pick<TrackView, 'identity_provenance'> | undefined): boolean {
 	return track?.identity_provenance?.edition === 'manual';
+}
+
+// Once the transcode has started, the name is in the output path already: the edition no longer changes.
+const TRANSCODE_STARTED = new Set(['transcoding', 'complete', 'transcode_failed', 'transcode_cancelled']);
+
+/** The job's transcode has started (or ended), so an edition can no longer be edited. */
+export function editionLocked(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
+	return TRANSCODE_STARTED.has(effectiveJobStatus(job));
 }

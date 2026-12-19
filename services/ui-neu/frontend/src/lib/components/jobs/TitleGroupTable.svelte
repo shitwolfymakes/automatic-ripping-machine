@@ -35,6 +35,9 @@
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import EditionField from './EditionField.svelte';
+	import { canNameVersion, editionEdited, editionLocked } from '$lib/jobs/edition';
+	import { whenCutOff } from '$lib/ui/when-cut-off';
 
 	interface Props {
 		group: TitleGroup;
@@ -212,9 +215,9 @@
 	{@const category = categoryText({ category: track.category ?? null, versionName: null }, false)}
 	<tr class="table-row">
 		<td class="table-cell mono">{track.index}</td>
-		<td class="table-cell">
+		<td class="table-cell has-tooltip" use:whenCutOff={nameOf(track)}>
 			<div class="flex items-center gap-1.5">
-				<span class="review-tracks-table-title">{nameOf(track)}</span>
+				<span class="truncate title-group-title review-tracks-table-title">{nameOf(track)}</span>
 				{#if !notContent}
 					<button
 						type="button"
@@ -244,11 +247,8 @@
 					{/if}
 				</div>
 			{/if}
-			{#if label || facts.length > 0 || track.version_name || edits.length > 0}
+			{#if label || facts.length > 0 || edits.length > 0}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
-					{#if track.version_name}
-						<span class="badge badge-sm" data-testid="track-feature-label">{track.version_name}</span>
-					{/if}
 					{#if edits.length > 0}
 						<span class="badge badge-sm badge-warning" data-testid="track-changed">Changed by you</span>
 					{/if}
@@ -261,6 +261,19 @@
 						<span class="badge badge-sm badge-info" data-testid={chip.testid}>{chip.text}</span>
 					{/each}
 				</div>
+			{/if}
+		</td>
+		<td class="table-cell">
+			{#if track.edition || canNameVersion(track, tracks)}
+				<EditionField
+					jobId={job.id}
+					trackId={track.id}
+					edition={track.edition}
+					edited={editionEdited(track)}
+					{canEdit}
+					locked={editionLocked(job)}
+					onsaved={onrefresh}
+				/>
 			{/if}
 		</td>
 		<td class="table-cell">
@@ -302,7 +315,7 @@
 	</tr>
 	{#if openSearchIds.has(track.id)}
 		<tr>
-			<td colspan="7" class="px-3 py-2">
+			<td colspan="8" class="px-3 py-2">
 				<TrackTitleSearch
 					jobId={job.id}
 					{track}
@@ -349,14 +362,15 @@
 				>
 					{#if cardGrid}
 						<colgroup>
-							<!-- #, Title, Category, Length, Size, Rip, Source: one grid for every group. -->
+							<!-- #, Title, Edition, Category, Length, Size, Rip, Source: one grid for every group. -->
 							<col class="title-group-col-num" />
-							<col class="title-group-col-title" />
+							<col />
+							<col class="title-group-col-edition" />
 							<col class="title-group-col-category" />
 							<col class="title-group-col-length" />
 							<col class="title-group-col-size" />
 							<col class="title-group-col-rip" />
-							<col />
+							<col class="title-group-col-source" />
 						</colgroup>
 					{/if}
 					<thead>
@@ -366,6 +380,7 @@
 							{:else}
 								<th class="table-header">#</th>
 								<th class="table-header">Title</th>
+								<th class="table-header">Edition</th>
 								<th class="table-header">Category</th>
 								<th class="table-header">Length</th>
 								<th class="table-header">Size</th>
@@ -422,22 +437,31 @@
 		width: 100%;
 	}
 	.title-group-col-num {
-		width: 6%;
+		width: 5%;
 	}
-	.title-group-col-title {
-		width: 30%;
+	.title-group-col-edition {
+		width: 18%;
 	}
 	.title-group-col-category {
-		width: 14%;
+		width: 13%;
 	}
 	.title-group-col-length {
-		width: 11%;
+		width: 9%;
 	}
 	.title-group-col-size {
-		width: 10%;
+		width: 9%;
 	}
 	.title-group-col-rip {
-		/* Fits the select-all box and "Transcode" at any table width; Source takes what is left. */
+		/* Fits the select-all box and "Transcode" at any table width; Title takes what is left. */
 		width: 8.5rem;
+	}
+	.title-group-col-source {
+		width: 14%;
+	}
+	/* The title shrinks to its cell and is cut off there (a block box, so it can be), the look-up
+	   button kept beside it. */
+	.title-group-title {
+		display: block;
+		min-width: 0;
 	}
 </style>
