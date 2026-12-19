@@ -178,7 +178,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | block | elements | modifiers | state |
 |---|---|---|---|
 | `alert` | alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb | [data-status] |
+| `badge` | -hero-spin (the hero badge's spinning disc) | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |

@@ -89,7 +89,7 @@ describe('JobTitleBar', () => {
 
 	it('shows the status badge', () => {
 		render(createJob({ status: 'ripping' }));
-		expect(document.querySelector('.status-badge')).toBeInTheDocument();
+		expect(document.querySelector('.badge-hero')).toHaveTextContent('Ripping');
 	});
 
 	it('shows a guest Movie text on a video disc', () => {
@@ -139,5 +139,31 @@ describe('JobTitleBar', () => {
 		expect(document.querySelector('.job-detail-multi-title-badge, .job-detail-source-badge')).toBeNull();
 		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
 		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
+	});
+
+	it('shows the hero status badge before the title', () => {
+		render(createJob({ title: 'Alien', status: 'awaiting_review' }));
+		const badge = screen.getByText('Waiting for review').closest('.badge')!;
+		expect(badge).toHaveClass('badge-hero');
+		const h1 = screen.getByRole('heading', { level: 1 });
+		expect(badge.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('says not matched yet after the title when the job has no match', () => {
+		render(createJob({ title: null, status: 'created' }));
+		expect(screen.getByText('not matched yet')).toBeInTheDocument();
+	});
+
+	it('says nothing more after the title once the job has a match', () => {
+		render(createJob({ title: 'Alien' }));
+		expect(screen.queryByText('not matched yet')).toBeNull();
+	});
+
+	it('a guest sees the title as text', () => {
+		setRole('guest');
+		render(createJob({ title: 'Alien' }));
+		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alien');
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.queryByRole('button')).toBeNull();
 	});
 });

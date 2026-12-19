@@ -1239,7 +1239,7 @@ describe('Job detail page: no show id note', () => {
 			job: createJob({ id: 'job_42', status: 'ripped', title: 'Test Show', ...job })
 		});
 		renderComponent(Page);
-		await screen.findByRole('heading', { name: 'Test Show' });
+		await screen.findByRole('heading', { name: /^Test Show/ });
 	}
 
 	afterEach(() => {

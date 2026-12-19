@@ -1,6 +1,7 @@
 /* badge: a static label (status, count, BUILT-IN, RECOMMENDED).
    Modifiers: badge-status (colour from data-status), badge-danger,
-   badge-warning, badge-success, badge-info, badge-sm, badge-imdb (the IMDb
+   badge-warning, badge-success, badge-info, badge-sm, badge-hero (the job
+   page's large status badge; its spinning disc is badge-hero-spin), badge-imdb (the IMDb
    external-link mark: a brand yellow/black pair,
    same in both modes; no yellow-gold token exists and the strict token
    set forbids a literal brand colour, so this uses the nearest existing tone - warning (amber-500, close in hue to IMDb's saturated
@@ -78,9 +79,35 @@
 	.badge-status[data-status='failed'] {
 		background: var(--color-status-error);
 	}
+	/* The job page's status badge (job editor design): large and solid, coloured by data-status. */
+	.badge-hero {
+		gap: 0.625rem;
+		min-height: 2.625rem;
+		padding: 0.25rem 1.625rem;
+		border-radius: 0.625rem;
+		font-size: 1rem;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+	.badge-hero-spin {
+		width: 1.125rem;
+		height: 1.125rem;
+		animation: badge-hero-spin 1.6s linear infinite;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.badge-hero-spin {
+			animation: none;
+		}
+	}
 	.badge-imdb {
 		background: var(--color-warning);
 		color: var(--color-on-frame-accent);
 		font-weight: 700;
+	}
+}
+
+@keyframes badge-hero-spin {
+	to {
+		transform: rotate(360deg);
 	}
 }

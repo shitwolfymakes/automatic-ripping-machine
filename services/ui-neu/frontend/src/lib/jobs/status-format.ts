@@ -116,3 +116,21 @@ export function statusLabel(status: string | null | undefined): string {
 			.join(' ')
 	);
 }
+
+// The job page's status badge reads in full (the job editor design's States board); every other
+// surface keeps the short statusLabel.
+const STATUS_HEADLINES: Record<string, string> = {
+	created: 'Identifying',
+	preparing: 'Identifying',
+	awaiting_user_id: 'Waiting for an ID',
+	awaiting_review: 'Waiting for review',
+	identified: 'Queued to rip',
+	ripped: 'Ripped, waiting for a session',
+	ripped_partial: 'Ripped with failures',
+	ripped_awaiting_identify: 'Ripped, waiting for an ID'
+};
+
+/** The job page badge's wording for a job status; statuses it does not name read as statusLabel. */
+export function statusHeadline(status: string | null | undefined): string {
+	return STATUS_HEADLINES[status?.toLowerCase() ?? ''] ?? statusLabel(status);
+}

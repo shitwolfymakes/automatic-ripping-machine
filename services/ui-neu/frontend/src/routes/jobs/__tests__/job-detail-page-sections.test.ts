@@ -167,7 +167,8 @@ function loadJobPage(detail: JobDetailView = detailOf()) {
 	return renderComponent(Page);
 }
 
-const heading = (name: string) => screen.findByRole('heading', { name });
+// The title, followed by "not matched yet" on a job with no match.
+const heading = (name: string) => screen.findByRole('heading', { name: new RegExp(`^${name}( not matched yet)?$`) });
 const tab = (name: string) => screen.findByRole('tab', { name });
 
 async function openTab(name: string) {
@@ -347,7 +348,7 @@ describe('header', () => {
 	it('shows the year and the status badge', async () => {
 		loadJobPage();
 		expect(await screen.findByText('(2024)')).toBeInTheDocument();
-		expect(document.querySelector('.job-detail-title-bar .status-badge')).toHaveTextContent('Ripped');
+		expect(document.querySelector('.job-title-head .badge-hero')).toHaveTextContent('Ripped, waiting for a session');
 	});
 
 	it('omits the year when the job has none', async () => {
@@ -434,7 +435,7 @@ describe('header', () => {
 
 	it('shows Untitled for a job with no title', async () => {
 		loadJobPage(detailOf({ title: null }));
-		expect(await screen.findByRole('heading', { name: 'Untitled' })).toBeInTheDocument();
+		expect(await screen.findByRole('heading', { name: /^Untitled/ })).toBeInTheDocument();
 		expect(document.querySelector('.job-detail-breadcrumb-current')).toHaveTextContent('Untitled');
 	});
 

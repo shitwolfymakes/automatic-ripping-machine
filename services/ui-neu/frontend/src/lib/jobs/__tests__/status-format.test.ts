@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { statusColor, statusLabel, statusAccentVar } from '../status-format';
+import { statusColor, statusHeadline, statusLabel, statusAccentVar } from '../status-format';
 
 describe('statusColor', () => {
 	it.each<[string | null, string]>([
@@ -87,5 +87,33 @@ describe('statusAccentVar', () => {
 		['something-new', 'var(--color-primary)']
 	])('statusAccentVar(%s) = %s', (input, expected) => {
 		expect(statusAccentVar(input)).toBe(expected);
+	});
+});
+
+describe('statusHeadline', () => {
+	it.each([
+		['created', 'Identifying'],
+		['preparing', 'Identifying'],
+		['awaiting_user_id', 'Waiting for an ID'],
+		['awaiting_review', 'Waiting for review'],
+		['identified', 'Queued to rip'],
+		['ripping', 'Ripping'],
+		['ripped', 'Ripped, waiting for a session'],
+		['ripped_partial', 'Ripped with failures'],
+		['ripped_awaiting_identify', 'Ripped, waiting for an ID'],
+		['transcoding', 'Transcoding'],
+		['complete', 'Complete'],
+		['transcode_failed', 'Transcode failed'],
+		['transcode_cancelled', 'Transcode cancelled'],
+		['failed', 'Failed'],
+		['abandoned', 'Abandoned'],
+		['AWAITING_REVIEW', 'Waiting for review']
+	])('reads %s as "%s"', (status, text) => {
+		expect(statusHeadline(status)).toBe(text);
+	});
+
+	it('falls back to the short label for any other status', () => {
+		expect(statusHeadline('new_thing')).toBe(statusLabel('new_thing'));
+		expect(statusHeadline(null)).toBe('Unknown');
 	});
 });

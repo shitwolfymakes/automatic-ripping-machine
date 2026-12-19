@@ -6,7 +6,17 @@ export const BLOCKS: Record<string, string[]> = {
 	field: ['.field', '.field-label', '.field-help', '.field-error', '.field-row', '.field-control'],
 	button: ['.btn', '.btn-primary', '.btn-danger', '.btn-warning', '.btn-ghost', '.btn-link', '.btn-icon', '.btn-sm'],
 	chip: ['.chip', '.chip-danger', '.chip-warning', '.chip-success', '.chip-info', '.chip-sm'],
-	badge: ['.badge', '.badge-status', '.badge-danger', '.badge-warning', '.badge-success', '.badge-info', '.badge-sm'],
+	badge: [
+		'.badge',
+		'.badge-status',
+		'.badge-danger',
+		'.badge-warning',
+		'.badge-success',
+		'.badge-info',
+		'.badge-sm',
+		'.badge-hero',
+		'.badge-hero-spin'
+	],
 	alert: [
 		'.alert',
 		'.alert-title',

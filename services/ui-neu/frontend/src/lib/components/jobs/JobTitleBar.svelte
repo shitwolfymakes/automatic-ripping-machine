@@ -8,6 +8,8 @@
 	import type { JobDetail } from '$lib/stores/job-detail.svelte';
 	import type { JobView } from '$lib/types/api.gen';
 	import { effectiveJobStatus } from '$lib/jobs/status';
+	import { isUnmatched } from '$lib/jobs/match';
+	import { videoKindOf } from '$lib/jobs/type';
 
 	interface Props {
 		job: JobView;
@@ -17,9 +19,14 @@
 	}
 
 	let { job, jobDetail, onsavetitle, children }: Props = $props();
+
+	let unmatched = $derived(isUnmatched(job, jobDetail.jobMeta, videoKindOf(job.disc_type, job.media_type).isTv));
 </script>
 
-<div class="flex flex-wrap items-center gap-2 job-detail-title-bar">
+<div class="job-title-head">
+	<StatusBadge status={effectiveJobStatus(job)} size="hero" />
+</div>
+<div class="job-title-row">
 	<h1 class="job-detail-title">
 		<InlineField
 			label="Title"
@@ -27,11 +34,11 @@
 			canEdit={$isAdmin && jobDetail.canResolve}
 			onsave={(raw) => onsavetitle(raw)}
 		/>
+		{#if unmatched}<span class="job-title-unmatched">not matched yet</span>{/if}
 	</h1>
 	{#if job.year}
 		<span class="job-detail-year">({job.year})</span>
 	{/if}
-	<StatusBadge status={effectiveJobStatus(job)} />
 	{#if jobDetail.isVideoDisc && !$isAdmin}
 		<span class="badge" data-testid="media-type-text">{job.media_type === 'tv' ? 'TV' : 'Movie'}</span>
 	{/if}
@@ -49,15 +56,34 @@
 </div>
 
 <style>
-	.job-detail-title-bar {
+	.job-title-head {
+		display: flex;
+		justify-content: center;
+		padding: 1rem 1.25rem 0;
+	}
+	.job-title-row {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		padding: 0.875rem 1.25rem;
 		border-bottom: 1px solid var(--color-border);
-		padding: 0.75rem 1.25rem;
 	}
 	.job-detail-title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
 		font-size: 1.25rem;
 		line-height: 1.75rem;
-		font-weight: 700;
+		font-weight: 600;
 		color: var(--color-text);
+	}
+	.job-title-unmatched {
+		font-weight: 400;
+		color: var(--color-text-faint);
 	}
 	.job-detail-year {
 		font-size: 1rem;
