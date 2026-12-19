@@ -228,3 +228,11 @@ describe('Layout', () => {
 		expect(rippingBadge?.textContent).toBe('1 ripping');
 	});
 });
+
+describe('the scrolling main area', () => {
+	it('anchors the hidden labels of its pages, so one low on a page cannot stretch the document', async () => {
+		const { readFileSync } = await import('node:fs');
+		const source = readFileSync('src/routes/+layout.svelte', 'utf8');
+		expect(source).toMatch(/<main[^>]*class="[^"]*\brelative\b[^"]*\boverflow-y-auto\b/);
+	});
+});
