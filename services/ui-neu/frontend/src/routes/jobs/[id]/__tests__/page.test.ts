@@ -204,6 +204,12 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
 	});
 
+	it('the tab panel is the shared tab-panel container', async () => {
+		renderComponent(Page);
+		await screen.findByRole('tablist');
+		expect(screen.getByRole('tabpanel')).toHaveClass('tab-panel');
+	});
+
 	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {
 		renderComponent(Page);
 		await fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));

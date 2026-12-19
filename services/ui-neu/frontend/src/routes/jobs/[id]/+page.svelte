@@ -347,11 +347,11 @@
 			</div>
 
 			<!-- One tab bar and the panel it controls -->
-			<section class="stack">
+			<section>
 				<JobTabs {job} {panels} />
-				<div class="stack" role="tabpanel" id={JOB_TABPANEL_ID} aria-labelledby={jobTabId(tab)}>
+				<div class="tab-panel stack" role="tabpanel" id={JOB_TABPANEL_ID} aria-labelledby={jobTabId(tab)}>
 					{#if tab === 'title'}
-						<div class="job-detail-header-card job-detail-panel-content">
+						<div>
 							{#if jobDetail.isCdDisc}
 								<MusicSearch {job} discTracks={tracks} onapply={handleMusicApply} />
 							{:else}
@@ -359,7 +359,7 @@
 							{/if}
 						</div>
 					{:else if tab === 'episodes'}
-						<div class="job-detail-header-card job-detail-panel-content">
+						<div>
 							<EpisodeMatchPanel
 								bind:this={episodePanel}
 								{job}

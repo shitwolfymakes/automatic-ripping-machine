@@ -38,7 +38,7 @@ export const BLOCKS: Record<string, string[]> = {
 		'.list-row-compact'
 	],
 	card: ['.card', '.card-header', '.card-title', '.card-body', '.card-footer', '.card-accent', '.card-status'],
-	tabs: ['.tabs', '.tabs-tab', '.tabs-pills'],
+	tabs: ['.tabs', '.tabs-tab', '.tabs-pills', '.tabs-folder', '.tabs-tab-icon', '.tab-panel'],
 	nav: ['.nav', '.nav-item', '.nav-badge', '.nav-logo'],
 	toggle: ['.toggle', '.toggle-thumb', '.toggle-sm', '.toggle-lg'],
 	tooltip: ['.tooltip', '.tooltip-above', '.has-tooltip', '.has-tooltip-when-cut'],

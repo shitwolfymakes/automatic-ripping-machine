@@ -68,6 +68,26 @@ describe('JobTabs', () => {
 		expect(panels.tab).toBe('metadata');
 	});
 
+	it('draws folder tabs with a hidden icon per tab', () => {
+		render({ status: 'awaiting_review', media_type: 'tv' });
+		const list = screen.getByRole('tablist');
+		expect(list).toHaveClass('tabs', 'tabs-folder');
+		for (const tab of screen.getAllByRole('tab')) {
+			expect(tab).toHaveClass('tabs-tab');
+			expect(tab.querySelectorAll('svg[aria-hidden="true"]')).toHaveLength(1);
+		}
+		for (const name of ['Disc', 'Title', 'Episodes', 'Metadata', 'Log'])
+			expect(screen.getByRole('tab', { name })).toBeInTheDocument();
+	});
+
+	it('ArrowRight still moves focus with icons in the tabs', async () => {
+		const { panels } = render({ status: 'awaiting_review' });
+		await fireEvent.keyDown(screen.getByRole('tab', { name: 'Disc' }), { key: 'ArrowRight' });
+		expect(panels.tab).toBe('title');
+		expect(document.activeElement).toBe(screen.getByRole('tab', { name: 'Title' }));
+		expect(selected()).toBe('Title');
+	});
+
 	it('falls back to Disc when the active Title tab is hidden', () => {
 		const panels = new JobPanels();
 		panels.openSearch('title');
