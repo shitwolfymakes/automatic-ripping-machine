@@ -12,6 +12,7 @@ from arm_backend.auth import require_jwt, require_writer
 from arm_backend.db import get_session
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import normalise_settings, preset_view
+from arm_backend.shared_profile import free_name, unknown_base_issues, version_warnings
 from arm_backend.session_drain import redrain_parked_applications
 from arm_common import ContainerFormat, Gpu, MediaType, Session, TranscodePreset, TranscodeTool, User
 from arm_common.enums import transcode_preset_media_types
@@ -27,7 +28,8 @@ from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.importer import ExportNotRecognised, import_export
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
-from arm_common.schemas.handbrake import ImportParseResponse
+from arm_common.profile_file import ProfileFileNotReadable, export_profile, is_profile_file, read_profile_file
+from arm_common.schemas.profile_file import SharedProfileView, TranscodeImportResponse, TranscodeProfileFile
 from arm_common.schemas import (
     HandbrakeSettings,
     SettingIssue,
@@ -72,7 +74,7 @@ def _validate_encoder(encoder: str, tool: TranscodeTool, container: ContainerFor
         )
 
 
-def _check_settings(
+def _settings_issues(
     store: SchemaStore,
     *,
     tool: TranscodeTool,
@@ -80,8 +82,8 @@ def _check_settings(
     preset_ref: str | None,
     family_bases: dict[str, str] | None,
     settings: dict[str, Any] | None,
-) -> None:
-    """422 with the issue list unless a HandBrake row has a base preset or settings, and the family bases, the encoder's pairing with the base preset and the
+) -> list[SettingIssue]:
+    """The issues of a row's settings; none when a HandBrake row has a base preset or settings, and the family bases, the encoder's pairing with the base preset and the
     settings a row will hold are valid; 503 when there is any of them and no schema to check them against.
     A row with none needs no schema, and the stock GPU bases of a stock preset need no check. Only a HandBrake
     profile may carry family bases."""
@@ -89,12 +91,13 @@ def _check_settings(
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "family_bases apply to HandBrake profiles only")
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
     has_settings = parsed is not None and not parsed.is_empty()
-    if tool == TranscodeTool.HANDBRAKE:
-        _refuse_missing_base(encoder, preset_ref, has_settings=has_settings)
+    missing = _missing_base_issues(tool, encoder, preset_ref, has_settings=has_settings)
+    if missing:
+        return missing
     to_check = family_bases if family_bases and family_bases != _stock_bases(tool, preset_ref) else None
     pairs_encoder = _pairs_encoder_with_base(tool, encoder, preset_ref)
     if not to_check and not has_settings and not pairs_encoder:
-        return
+        return []
     schema = _loaded(store)
     issues = family_bases_issues(schema, to_check) if to_check else []
     if not issues and pairs_encoder:
@@ -103,14 +106,19 @@ def _check_settings(
         issues = validate_settings(
             schema, tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=family_bases, settings=parsed
         )
-    _raise_issues(issues)
+    return issues
 
 
-def _refuse_missing_base(encoder: str, preset_ref: str | None, *, has_settings: bool) -> None:
+def _missing_base_issues(
+    tool: TranscodeTool, encoder: str, preset_ref: str | None, *, has_settings: bool
+) -> list[SettingIssue]:
+    """The issue of a HandBrake row with neither a base preset nor settings."""
+    if tool != TranscodeTool.HANDBRAKE:
+        return []
     issue = missing_base_issue(encoder, preset_ref, has_settings=has_settings)
-    if issue is not None:
-        message = f"{issue.message}; choose a base preset or change a setting"
-        _raise_issues([issue.model_copy(update={"message": message})])
+    if issue is None:
+        return []
+    return [issue.model_copy(update={"message": f"{issue.message}; choose a base preset or change a setting"})]
 
 
 def _pairs_encoder_with_base(tool: TranscodeTool, encoder: str, preset_ref: str | None) -> bool:
@@ -173,6 +181,13 @@ async def _load_gpus(db: AsyncSession) -> list[Gpu]:
     return list((await db.execute(select(Gpu))).scalars().all())
 
 
+async def _require_preset(db: AsyncSession, preset_id: str) -> TranscodePreset:
+    row = (await db.execute(select(TranscodePreset).where(col(TranscodePreset.id) == preset_id))).scalar_one_or_none()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
+    return row
+
+
 def _decode_export(raw: bytes) -> Any:
     """The export's JSON, or 413 when the file is over 1 MB and 422 when it is not JSON."""
     if len(raw) > _MAX_IMPORT_BYTES:
@@ -183,21 +198,59 @@ def _decode_export(raw: bytes) -> Any:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "The file is not valid JSON") from exc
 
 
+def _shared_issues(store: SchemaStore, profile: TranscodePresetCreateRequest) -> list[SettingIssue]:
+    """The issues saving the profile here would raise, and a base preset this HandBrake does not have."""
+    if profile.tool == TranscodeTool.HANDBRAKE:
+        _loaded(store)
+    issues = _settings_issues(
+        store,
+        tool=profile.tool,
+        encoder=profile.encoder,
+        preset_ref=profile.preset_ref,
+        family_bases=profile.family_bases,
+        settings=normalise_settings(profile.handbrake_settings),
+    )
+    return issues or unknown_base_issues(profile, store.current())
+
+
+async def _parse_shared_profile(body: dict[str, Any], store: SchemaStore, db: AsyncSession) -> TranscodeImportResponse:
+    """The review of an ARM profile file; 422 when it cannot be read or no encoder can write its container."""
+    try:
+        file, warnings = read_profile_file(body)
+    except ProfileFileNotReadable as exc:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
+    profile = file.profile
+    _validate_encoder(profile.encoder, profile.tool, profile.container)
+    issues = _shared_issues(store, profile)
+    taken = {row.name for row in (await db.execute(select(TranscodePreset))).scalars().all()}
+    schema = store.current()
+    shared = SharedProfileView(
+        profile=profile.model_copy(update={"name": free_name(profile.name, taken)}),
+        warnings=[*version_warnings(file.handbrake_version, schema), *warnings],
+        issues=issues,
+    )
+    versions = {"export": file.handbrake_version or "unknown", "schema": schema.handbrake_tag if schema else "unknown"}
+    return TranscodeImportResponse(handbrake_version=versions, presets=[], shared=shared)
+
+
 @router.post(
     "/import/parse",
-    response_model=ImportParseResponse,
+    response_model=TranscodeImportResponse,
     openapi_extra={"requestBody": {"required": True, "content": {"application/json": {"schema": {}}}}},
 )
-async def parse_handbrake_export(
+async def parse_import_file(
     request: Request,
     _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
     store: SchemaStore = Depends(get_schema_store),
-) -> ImportParseResponse:
-    """Turn a HandBrake GUI export into preset proposals. Stores nothing."""
+) -> TranscodeImportResponse:
+    """Turn a HandBrake GUI export into preset proposals, or an ARM profile file into its review. Stores nothing."""
     body = _decode_export(await request.body())
+    if is_profile_file(body):
+        return await _parse_shared_profile(body, store, db)
     schema = _loaded(store)
     try:
-        return import_export(schema, body)
+        return TranscodeImportResponse(**import_export(schema, body).model_dump())
     except ExportNotRecognised as exc:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(exc)) from exc
 
@@ -232,10 +285,20 @@ async def get_transcode_preset(
     db: AsyncSession = Depends(get_session),
     store: SchemaStore = Depends(get_schema_store),
 ) -> TranscodePresetView:
-    row = (await db.execute(select(TranscodePreset).where(col(TranscodePreset.id) == preset_id))).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
+    row = await _require_preset(db, preset_id)
     return preset_view(row, store.current(), await _load_gpus(db))
+
+
+@router.get("/{preset_id}/export", response_model=TranscodeProfileFile)
+async def export_transcode_preset(
+    preset_id: str,
+    _: User = Depends(require_jwt),
+    db: AsyncSession = Depends(get_session),
+    store: SchemaStore = Depends(get_schema_store),
+) -> TranscodeProfileFile:
+    """The saved profile as a file another ARM can import."""
+    schema = store.current()
+    return export_profile(await _require_preset(db, preset_id), schema.handbrake_tag if schema else None)
 
 
 @router.post("", response_model=TranscodePresetView, status_code=status.HTTP_201_CREATED)
@@ -249,13 +312,15 @@ async def create_transcode_preset(
     settings = normalise_settings(req.handbrake_settings)
     # Null or omitted lets ARM fill the stock GPU bases; an explicit {} means none.
     family_bases = req.family_bases if req.family_bases is not None else _stock_bases(req.tool, req.preset_ref)
-    _check_settings(
-        store,
-        tool=req.tool,
-        encoder=req.encoder,
-        preset_ref=req.preset_ref,
-        family_bases=family_bases,
-        settings=settings,
+    _raise_issues(
+        _settings_issues(
+            store,
+            tool=req.tool,
+            encoder=req.encoder,
+            preset_ref=req.preset_ref,
+            family_bases=family_bases,
+            settings=settings,
+        )
     )
     behaviours = req.behaviours
     if behaviours is None and req.imported:
@@ -315,13 +380,15 @@ def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePr
             _patched(fields, row, "encoder"), _patched(fields, row, "tool"), _patched(fields, row, "container")
         )
     if fields.keys() & _SETTINGS_INPUTS:
-        _check_settings(
-            store,
-            tool=_patched(fields, row, "tool"),
-            encoder=_patched(fields, row, "encoder"),
-            preset_ref=_patched(fields, row, "preset_ref"),
-            family_bases=_patched(fields, row, "family_bases"),
-            settings=_patched(fields, row, "handbrake_settings"),
+        _raise_issues(
+            _settings_issues(
+                store,
+                tool=_patched(fields, row, "tool"),
+                encoder=_patched(fields, row, "encoder"),
+                preset_ref=_patched(fields, row, "preset_ref"),
+                family_bases=_patched(fields, row, "family_bases"),
+                settings=_patched(fields, row, "handbrake_settings"),
+            )
         )
 
 
@@ -334,9 +401,7 @@ async def update_transcode_preset(
     db: AsyncSession = Depends(get_session),
     store: SchemaStore = Depends(get_schema_store),
 ) -> TranscodePresetView:
-    row = (await db.execute(select(TranscodePreset).where(col(TranscodePreset.id) == preset_id))).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
+    row = await _require_preset(db, preset_id)
 
     fields = _patch_fields(req)
     _fill_stock_bases(fields, row)
@@ -363,9 +428,7 @@ async def delete_transcode_preset(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> None:
-    row = (await db.execute(select(TranscodePreset).where(col(TranscodePreset.id) == preset_id))).scalar_one_or_none()
-    if row is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
+    row = await _require_preset(db, preset_id)
     if row.is_builtin:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

@@ -143,6 +143,25 @@ transcoded as reusable objects you manage in the UI:
 ARM seeds sensible built-in presets on first boot, so you don't have to create
 any to get started. See [Web UI](Web-UI) for the pages that manage them.
 
+### Share a transcode preset
+
+Open a transcode preset, built-in or your own, and choose **Export**. ARM
+downloads it as `<name>.arm-profile.json`: the saved preset with its HandBrake
+settings, and nothing about your install or account.
+
+To use one from someone else, start a new transcode preset and choose **Import
+preset**. The review shows what the file holds and what differs on your ARM:
+
+- **Encoder** - an encoder your hardware does not have is named, and you can pick
+  another one before saving.
+- **Your own settings** - anything the preset leaves on Inherit, such as
+  deinterlacing, follows your ARM, so the result can differ from theirs.
+- **Extra args** - arguments that could read or write other files are left out
+  and shown, so you can add them by hand if you trust them.
+
+Nothing is saved until you choose **Save**. The same button also reads presets
+exported from the HandBrake app.
+
 ---
 
 ## Ripper-only installs

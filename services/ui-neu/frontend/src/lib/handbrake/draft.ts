@@ -27,6 +27,9 @@ export interface DraftBehaviours {
 	language_lists: LanguageListsBehaviour | null;
 }
 
+/** What a draft starts from: a saved preset, or one read from a shared file. */
+export type DraftSource = TranscodePresetView | TranscodePresetCreateRequest;
+
 export interface Draft {
 	name: string;
 	media_type: MediaType;
@@ -53,7 +56,7 @@ export function settingsCount(s: HandbrakeSettings | null): number {
 	return Object.keys(n.common).length + Object.values(n.encoders).reduce((sum, b) => sum + Object.keys(b).length, 0);
 }
 
-export function initialDraft(preset: TranscodePresetView | null): Draft {
+export function initialDraft(preset: DraftSource | null): Draft {
 	return {
 		name: preset?.name ?? '',
 		media_type: preset?.media_type ?? 'movie',
@@ -76,7 +79,7 @@ export function initialDraft(preset: TranscodePresetView | null): Draft {
 
 // The source's family bases belong to its base preset: they stay while the draft is on that preset and
 // drop to null on any other, so the save leaves ARM to fill the stock bases of the new one.
-export function sourceBases(d: Draft, source: TranscodePresetView | null): Draft {
+export function sourceBases(d: Draft, source: DraftSource | null): Draft {
 	const onSource = source !== null && d.preset_ref === (source.preset_ref ?? null);
 	return { ...d, family_bases: onSource ? (source.family_bases ?? null) : null };
 }
