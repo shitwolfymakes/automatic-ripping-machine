@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { nowItems, nowTone, type NowInput } from '../now-panel';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
-import type { JobProgressView, RailStage, SegmentState, Readout } from '../progress';
+import { jobProgress, type JobProgressView, type RailStage, type SegmentState, type Readout } from '../progress';
+import { EMPTY_LIVE } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 
 const STAGES: RailStage[] = ['identifying', 'waiting', 'ripping', 'transcoding', 'complete'];
@@ -94,7 +95,7 @@ describe('nowItems before the rip', () => {
 });
 
 describe('nowItems during the rip', () => {
-	const ripping = (rip: LiveSample | null) =>
+	const ripping = (rip: LiveSample | null, track: LiveSample | null = rip) =>
 		input({
 			job: createJob({
 				status: 'ripping',
@@ -102,7 +103,8 @@ describe('nowItems during the rip', () => {
 			}),
 			tracks: [createTrack({ id: 't4', index: 4, title: 'The Vampire' })],
 			view: view(['done', 'done', 'active', 'pending', 'pending'], { label: 'Ripping', detail: 'title 3 of 6' }),
-			rip
+			rip,
+			track
 		});
 
 	it('reads as the design for a rip with a live sample', () => {
@@ -136,7 +138,7 @@ describe('nowItems during the rip', () => {
 	});
 
 	it('leaves out the columns a sample does not know', () => {
-		const items = nowItems(ripping(sample({ pct: 5, trackId: 'gone' })));
+		const items = nowItems(ripping(sample({ trackId: 'gone' }), sample({ pct: 5 })));
 		expect(items.map((i) => i.label)).toEqual(['Current step', 'Now', 'Titles', 'Track progress']);
 		expect(items[3]).toEqual({ label: 'Track progress', value: '5%' });
 	});
@@ -146,7 +148,7 @@ describe('nowItems after the rip', () => {
 	it('shows the encode progress while transcoding', () => {
 		const items = nowItems(
 			input({
-				job: createJob({ status: 'ripped' }),
+				job: createJob({ status: 'transcoding' } as never),
 				view: view(['done', 'done', 'done', 'active', 'pending'], {
 					label: 'Transcoding',
 					detail: 'task 1 of 2',
@@ -163,27 +165,41 @@ describe('nowItems after the rip', () => {
 
 	it('says Complete for a finished job, also one done with gaps', () => {
 		const done = nowItems(
-			input({ view: view(['done', 'done', 'done', 'done', 'done'], { label: 'Complete', detail: '4 tracks' }) })
+			input({
+				job: createJob({ status: 'complete' } as never),
+				view: view(['done', 'done', 'done', 'done', 'done'], { label: 'Complete', detail: '4 tracks' })
+			})
 		);
 		expect(done).toEqual([
 			{ label: 'Current step', value: 'Complete' },
 			{ label: 'Now', value: 'Complete', note: '4 tracks' }
 		]);
 		const gaps = nowItems(
-			input({ view: view(['done', 'done', 'done', 'done', 'partial'], { label: 'Done with gaps' }) })
+			input({
+				job: createJob({ status: 'transcode_failed' } as never),
+				view: view(['done', 'done', 'done', 'done', 'partial'], { label: 'Done with gaps' })
+			})
 		);
 		expect(gaps[0]).toEqual({ label: 'Current step', value: 'Complete' });
 	});
 
 	it('says Failed for a failed job', () => {
 		const items = nowItems(
-			input({ view: view(['done', 'done', 'failed', 'pending', 'pending'], { label: 'Failed during rip' }) })
+			input({
+				job: createJob({ status: 'failed' }),
+				view: view(['done', 'done', 'failed', 'pending', 'pending'], { label: 'Failed during rip' })
+			})
 		);
 		expect(items[0]).toEqual({ label: 'Current step', value: 'Failed' });
 	});
 
 	it('names the step waiting on the operator', () => {
-		const items = nowItems(input({ view: view(['attention', 'done', 'active', 'pending', 'pending']) }));
+		const items = nowItems(
+			input({
+				job: createJob({ status: 'ripping' }),
+				view: view(['attention', 'done', 'active', 'pending', 'pending'])
+			})
+		);
 		expect(items[0]).toEqual({ label: 'Current step', value: 'Ripping' });
 	});
 });
@@ -211,7 +227,10 @@ describe('nowItems edge cases', () => {
 
 	it('shows only the readout while transcoding with no figure', () => {
 		const items = nowItems(
-			input({ view: view(['done', 'done', 'done', 'active', 'pending'], { label: 'Transcoding' }) })
+			input({
+				job: createJob({ status: 'transcoding' } as never),
+				view: view(['done', 'done', 'done', 'active', 'pending'], { label: 'Transcoding' })
+			})
 		);
 		expect(items).toEqual([
 			{ label: 'Current step', value: 'Transcoding' },
@@ -223,5 +242,85 @@ describe('nowItems edge cases', () => {
 describe('nowTone', () => {
 	it('is the readout tone', () => {
 		expect(nowTone(view(['done', 'done', 'done', 'done', 'partial'], { tone: 'warning' }))).toBe('warning');
+	});
+});
+
+// The rail's own view for a status, as the page builds it.
+const realView = (status: string) =>
+	jobProgress(createJob({ status } as never), EMPTY_LIVE, { now: 0, reviewWaitSeconds: 60, rippingPaused: false });
+const forStatus = (status: string, over: Partial<NowInput> = {}) =>
+	nowItems(input({ job: createJob({ status } as never), view: realView(status), ...over }));
+
+describe("nowItems from the rail's real view", () => {
+	it('a queued job is waiting, and the rip starts next', () => {
+		const items = forStatus('identified');
+		expect(items[0]).toEqual({ label: 'Current step', value: 'Waiting' });
+		expect(items.at(-1)).toEqual({ label: 'Next', value: 'Rip starts' });
+	});
+
+	it.each(['ripped', 'ripped_partial', 'ripped_awaiting_identify'])(
+		'a %s job is Ripped, with no before-rip columns',
+		(status) => {
+			const items = forStatus(status, { job: createJob({ status, rip_plan: plan(9) } as never) });
+			expect(items[0]).toEqual({ label: 'Current step', value: 'Ripped' });
+			expect(items.map((i) => i.label)).toEqual(['Current step', 'Now']);
+		}
+	);
+
+	it.each([
+		['transcode_cancelled', 'Cancelled'],
+		['abandoned', 'Abandoned'],
+		['failed', 'Failed'],
+		['transcode_failed', 'Failed'],
+		['complete', 'Complete']
+	])('a %s job reads %s', (status, step) => {
+		expect(forStatus(status)[0]).toEqual({ label: 'Current step', value: step });
+	});
+
+	it('an awaiting-review job is Waiting with Review and start next', () => {
+		const items = forStatus('awaiting_review');
+		expect(items[0]).toEqual({ label: 'Current step', value: 'Waiting' });
+		expect(items.at(-1)).toEqual({ label: 'Next', value: 'Review and start' });
+	});
+
+	it('an unknown status reads in its own words', () => {
+		expect(forStatus('some_new_state')[0]).toEqual({ label: 'Current step', value: 'Some New State' });
+	});
+});
+
+describe('nowItems fixes', () => {
+	it('leaves out Titles while the disc is still being scanned', () => {
+		const items = forStatus('created', { tracks: [] });
+		expect(items.map((i) => i.label)).not.toContain('Titles');
+	});
+
+	it("takes Track progress from the ripping title's own sample, not the whole rip", () => {
+		const items = nowItems(
+			input({
+				job: createJob({ status: 'ripping', rip_progress: null }),
+				tracks: [createTrack({ id: 't4', index: 4, title: 'Four' })],
+				view: realView('ripping'),
+				rip: sample({ pct: 60, trackId: 't4', rateBps: 1024 ** 2 }),
+				track: sample({ pct: 19, bytesDone: 1024 ** 3, bytesTotal: 2 * 1024 ** 3 })
+			})
+		);
+		expect(items.find((i) => i.label === 'Track progress')).toEqual({
+			label: 'Track progress',
+			value: '19%',
+			note: '1 GB of 2 GB'
+		});
+		expect(items.find((i) => i.label === 'Speed')).toEqual({ label: 'Speed', value: '1 MB/s' });
+	});
+
+	it('leaves out Track progress when the title has no sample of its own', () => {
+		const items = nowItems(
+			input({
+				job: createJob({ status: 'ripping', rip_progress: null }),
+				view: realView('ripping'),
+				rip: sample({ pct: 60, trackId: 't4' }),
+				track: null
+			})
+		);
+		expect(items.map((i) => i.label)).not.toContain('Track progress');
 	});
 });

@@ -14,7 +14,9 @@
 	let { job, tracks, view }: Props = $props();
 
 	// StageRail watches the job's live feed; this reads the same sample.
-	let items = $derived(nowItems({ job, tracks, view, rip: jobLive.get(job.id)?.rip ?? null }));
+	let rip = $derived(jobLive.get(job.id)?.rip ?? null);
+	let track = $derived(rip?.trackId ? jobLive.ripTrack(rip.trackId) : null);
+	let items = $derived(nowItems({ job, tracks, view, rip, track }));
 </script>
 
 <!-- Where the job stands: the job editor design's strip under the stage rail. -->

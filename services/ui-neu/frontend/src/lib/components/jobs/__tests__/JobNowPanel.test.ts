@@ -3,11 +3,11 @@ import { cleanup, render, screen } from '@testing-library/svelte';
 import { createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobProgressView, RailStage, Readout, SegmentState } from '$lib/jobs/progress';
 
-const h = vi.hoisted(() => ({ live: { rip: null, transcode: null } as unknown }));
+const h = vi.hoisted(() => ({ live: { rip: null, transcode: null } as unknown, track: null as unknown }));
 
 vi.mock('$lib/stores/job-live.svelte', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/stores/job-live.svelte')>()),
-	jobLive: { watch: vi.fn(() => () => {}), get: () => h.live }
+	jobLive: { watch: vi.fn(() => () => {}), get: () => h.live, ripTrack: (id: string) => (id === 't2' ? h.track : null) }
 }));
 
 import JobNowPanel from '../JobNowPanel.svelte';
@@ -51,7 +51,8 @@ describe('JobNowPanel', () => {
 		expect(screen.getByRole('status')).toHaveAttribute('data-tone', tone);
 	});
 
-	it('reads the live rip sample for the job', () => {
+	it("names the ripping title from the rip sample and takes its progress from the title's own sample", () => {
+		h.track = { pct: 25, bytesDone: null, bytesTotal: null };
 		h.live = {
 			rip: { pct: 50, trackId: 't2', bytesDone: null, bytesTotal: null, rateBps: null, etaSeconds: null },
 			transcode: null
@@ -62,6 +63,7 @@ describe('JobNowPanel', () => {
 			view: view(['done', 'done', 'active', 'pending', 'pending'], { label: 'Ripping' })
 		});
 		expect(screen.getByText('2, Two')).toBeInTheDocument();
-		expect(screen.getByText('50%')).toBeInTheDocument();
+		expect(screen.getByText('25%')).toBeInTheDocument();
+		expect(screen.queryByText('50%')).toBeNull();
 	});
 });

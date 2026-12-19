@@ -276,6 +276,13 @@
 	[data-size='md'] .stage-rail-step[data-state='active'] :is(.stage-rail-label, .stage-rail-detail) {
 		color: var(--color-text);
 	}
+	/* A tile waiting on the operator is an amber tint, not the solid bar, so its text keeps full contrast. */
+	[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {
+		background: color-mix(in srgb, var(--color-status-waiting) 35%, transparent);
+	}
+	[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {
+		color: var(--color-text);
+	}
 	[data-size='md']
 		.stage-rail-step:is([data-state='done'], [data-state='failed'])
 		:is(.stage-rail-label, .stage-rail-detail) {

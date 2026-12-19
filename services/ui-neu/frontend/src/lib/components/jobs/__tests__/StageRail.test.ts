@@ -7,6 +7,8 @@ import type { writable } from 'svelte/store';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { JobProgressView, ProgressJob } from '$lib/jobs/progress';
 import { createRawSnippet } from 'svelte';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 const h = vi.hoisted(() => ({ unwatch: vi.fn(), watch: vi.fn(), live: undefined as unknown }));
 
@@ -209,5 +211,19 @@ describe('StageRail', () => {
 		}));
 		render(StageRail, { job: job(), size: 'md', readout: false, children: below });
 		expect(screen.getByTestId('below')).toHaveTextContent('Ripping');
+	});
+
+	it('an md tile waiting on the operator is a tint with full-contrast text, not solid amber', () => {
+		const css = readFileSync(resolve(__dirname, '../StageRail.svelte'), 'utf8').split('<style>')[1];
+		const at = css.indexOf("[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {");
+		expect(at).toBeGreaterThan(-1);
+		expect(css.slice(at).split('}')[0]).toMatch(
+			/background: color-mix\(in srgb, var\(--color-status-waiting\) 35%, transparent\);/
+		);
+		const text = css.indexOf(
+			"[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {"
+		);
+		expect(text).toBeGreaterThan(-1);
+		expect(css.slice(text).split('}')[0]).toMatch(/color: var\(--color-text\);/);
 	});
 });
