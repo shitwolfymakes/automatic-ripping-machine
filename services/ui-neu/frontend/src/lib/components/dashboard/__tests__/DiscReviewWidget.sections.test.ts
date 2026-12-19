@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
-import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
+import { plan, createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
 import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -210,23 +210,11 @@ describe('DiscReviewWidget sections', () => {
 		});
 	});
 
-	describe('whole-disc rip warning', () => {
-		const someUnticked = () => tvTracks(3, 3).map((t, i) => ({ ...t, excluded: i === 2 }));
-		const titlesPanel = () => document.querySelector('.review-tracks-table-wrap');
-
+	describe('rip mode', () => {
 		it('shows on a TV card with the Titles section closed', async () => {
-			renderCard({ ...TV_SOURCE_OK, rip_method: 'mkv_all' }, { tracks: someUnticked() });
-			const warning = await screen.findByTestId('rip-warning');
-			expect(warning).toHaveClass('alert', 'alert-warning');
-			expect(warning).toHaveTextContent('All 3 titles still rip');
-			expect(titlesPanel()).toBeNull();
-		});
-
-		it('shows once on a movie card, whose Titles section opens', async () => {
-			renderCard({ media_type: 'movie', rip_method: 'mkv_all' }, { tracks: someUnticked() });
-			await screen.findByTestId('rip-warning');
-			await waitFor(() => expect(titlesPanel()).not.toBeNull());
-			expect(screen.getAllByTestId('rip-warning')).toHaveLength(1);
+			renderCard({ ...TV_SOURCE_OK, rip_plan: plan('mkv_all') }, { tracks: tvTracks(3, 3) });
+			expect(await screen.findByTestId('rip-mode')).toHaveTextContent('Full disc');
+			expect(document.querySelector('.review-tracks-table-wrap')).toBeNull();
 		});
 	});
 

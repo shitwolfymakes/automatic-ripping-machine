@@ -17,7 +17,7 @@ import type { JobView, TrackView } from '$lib/types/api.gen';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
-import { createJob, createTrack } from '../../../../__fixtures__/job';
+import { plan, createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH, report } from '../../../../__fixtures__/identify-report';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
@@ -406,35 +406,16 @@ describe('DiscReviewFacts', () => {
 		const four = [0, 1, 2, 3].map((i) =>
 			createTrack({ id: `t${i}`, index: i, expected_size_bytes: 10 * GB, excluded: i > 1 })
 		);
-		const gate = (rip_method: JobView['rip_method']) => createJob({ status: 'awaiting_review', rip_method });
+		const gate = (mode: 'mkv_all' | 'per_title') => createJob({ status: 'awaiting_review', rip_plan: plan(mode) });
 
-		it('says what a per-title rip writes, without a warning', () => {
+		it('counts the ticked titles of a per-title rip', () => {
 			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 2 of 4, about 20 GB');
 		});
 
-		it('warns that mkv all still rips the unticked titles', () => {
+		it('counts every title of a whole-disc rip', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			const warning = screen.getByTestId('rip-warning');
-			expect(warning).toHaveClass('alert', 'alert-warning');
-			expect(warning).toHaveTextContent(
-				'All 4 titles still rip (about 40 GB). Unticked titles are only left out of the transcode.'
-			);
-		});
-
-		it('says auto reads per title while a title is unticked', () => {
-			renderFacts(gate('auto'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('2 of 4, about 20 GB');
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
-		});
-
-		it('has no warning when mkv all has every title ticked', () => {
-			const ticked = four.map((t) => ({ ...t, excluded: false }));
-			renderFacts(gate('mkv_all'), { tracks: ticked, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toBeInTheDocument();
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc 4 titles, about 40 GB');
 		});
 
 		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
@@ -445,11 +426,10 @@ describe('DiscReviewFacts', () => {
 		it('is hidden off the review gate', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: false });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
 		});
 
-		it('is hidden for a disc without video titles', () => {
-			renderFacts(gate('mkv_all'), { tracks: [createTrack({ kind: 'audio_track' })], isReviewGate: true });
+		it('is hidden for a disc the backend has no plan for', () => {
+			renderFacts(createJob({ status: 'awaiting_review' }), { tracks: four, isReviewGate: true });
 			expect(screen.queryByTestId('rip-row')).toBeNull();
 		});
 	});

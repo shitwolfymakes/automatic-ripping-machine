@@ -293,7 +293,7 @@ describe('DiscReviewWidget', () => {
 
 		it('persists an episode-number edit via updateTrack bulk-PATCH', async () => {
 			mockFetchJob.mockResolvedValue(
-				detail({ disc_type: 'bluray', media_type: 'tv' }, [
+				detail({ id: 'job_3', disc_type: 'bluray', media_type: 'tv' }, [
 					createTrack({ id: 'trk_1', index: 0, source_ref: 't00.mkv', title: 'Ep' })
 				])
 			);

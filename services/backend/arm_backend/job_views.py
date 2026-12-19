@@ -20,9 +20,11 @@ from arm_backend.output_category import output_category
 from arm_backend.rip_preset_resolution import (
     RipPresetUnavailable,
     min_length_override_from_session,
+    resolve_min_length_override,
     rip_preset_id_from_session,
     rip_preset_reason_from_session,
 )
+from arm_backend.rip_snapshot import plan_rip, rip_plan_view
 from arm_backend.session_routing import SessionDecision, auto_apply_held_back, decide_session, routing_media_type
 from arm_backend.track_selection import backup_needs_bluray
 from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
@@ -40,7 +42,7 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, KeptBy, MediaType, TitleClass, TranscodeTool
+from arm_common.enums import PRE_RIP_JOB_STATUSES, TERMINAL_JOB_STATUSES, KeptBy, MediaType, TitleClass, TranscodeTool
 from arm_common.models import TranscodePreset, TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
@@ -54,6 +56,7 @@ from arm_common.schemas import (
     ParkedApplicationView,
     ParkedDetail,
     PreviousRipView,
+    RipPlanView,
     RipPresetDecisionView,
     RipProgressSummary,
     SessionDecisionView,
@@ -371,6 +374,14 @@ def _titles_read(job: Job, tracks: Sequence[Track]) -> TitlesReadView:
     return read
 
 
+async def _rip_plan(session: AsyncSession, job: Job, tracks: Sequence[Track]) -> RipPlanView | None:
+    """What Start would do with the job's ticks; None once it can no longer start, and for a disc with no rip method."""
+    if job.rip_method is None or job.status not in PRE_RIP_JOB_STATUSES:
+        return None
+    plan = await plan_rip(session, job, tracks, await resolve_min_length_override(session, job))
+    return None if plan is None else rip_plan_view(plan)
+
+
 async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     """The job with its tracks, fingerprints, transcode progress and earlier rip."""
     tracks = (
@@ -397,6 +408,7 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
         parked_settled=_parked_apps_are_settled(job),
     )
     detail_job.parked_applications = _parked_applications(sas)
+    detail_job.rip_plan = await _rip_plan(session, job, tracks)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
     scan = stored_scan(job)

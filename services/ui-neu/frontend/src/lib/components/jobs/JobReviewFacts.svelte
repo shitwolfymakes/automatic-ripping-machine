@@ -4,14 +4,12 @@
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import type { SearchTab } from '$lib/stores/job-panels.svelte';
 	import { episodeStatus } from '$lib/episodes/status';
-	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { hasVersionSets } from '$lib/jobs/version-sets';
 	import { videoKindOf } from '$lib/jobs/type';
 	import MatchFact from '$lib/components/jobs/facts/MatchFact.svelte';
 	import EpisodesFact from '$lib/components/jobs/facts/EpisodesFact.svelte';
 	import VersionsFact from '$lib/components/jobs/facts/VersionsFact.svelte';
 	import RipPlanFact from '$lib/components/jobs/facts/RipPlanFact.svelte';
-	import RipWarning from '$lib/components/jobs/facts/RipWarning.svelte';
 	import FactRows from '$lib/components/jobs/facts/FactRows.svelte';
 
 	interface Props {
@@ -51,7 +49,6 @@
 	let { isVideo, isTv } = $derived(videoKindOf(job.disc_type, job.media_type));
 	let episodeRow = $derived(isTv ? episodeStatus(job, tracks, matching) : null);
 	let showVersions = $derived(isVideo && hasVersionSets(tracks));
-	let plan = $derived(gate.ripStarted ? null : ripPlanSummary(tracks, job));
 	// None set while the job can still take a session: before the rip, or ripped and waiting for one.
 	// Otherwise an unknown name means one was applied after the rip or routed by default: no row.
 	let waitingForSession = $derived(!gate.ripStarted || gate.isPostRip || gate.rippedNeedsIdentity);
@@ -87,8 +84,7 @@
 	{#if showVersions}
 		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
 	{/if}
-	{#if plan}
-		<RipPlanFact {tracks} />
+	{#if job.rip_plan && !gate.ripStarted}
+		<RipPlanFact {job} {tracks} />
 	{/if}
 </FactRows>
-<RipWarning {plan} />

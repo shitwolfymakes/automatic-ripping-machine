@@ -1,4 +1,5 @@
-import type { TrackView } from '$lib/types/api.gen';
+import type { RipPlanView, TrackView } from '$lib/types/api.gen';
+import { ripsWholeDisc, type ModeJob } from './rip-mode';
 import { formatBytes, formatMinSec } from '$lib/utils/format';
 import type { RipCounts, TitleFamily, TitleSummary } from './title-groups';
 import { parseTitleRef } from './version-sets';
@@ -122,10 +123,20 @@ export function manualEdits(track: Pick<TrackView, 'identity_provenance'>): Rese
 	return RESETTABLE.filter((field) => provenance[field] === 'manual');
 }
 
-/** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted. */
-export function summaryLine(s: TitleSummary): string[] {
+/** What rips, and of a whole-disc rip what is transcoded. */
+function ripParts(s: TitleSummary, job: ModeJob): string[] {
+	if (!ripsWholeDisc(job)) return s.toRip > 0 ? [`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`] : [];
+	return [
+		job.rip_plan ? wholeDiscText(job.rip_plan, ' to rip') : '',
+		s.toRip > 0 ? `${s.toRip} to transcode` : ''
+	].filter(Boolean);
+}
+
+/** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted.
+ *  When the whole disc is ripped, the ticked titles are the ones to transcode. */
+export function summaryLine(s: TitleSummary, job: ModeJob): string[] {
 	const parts = [plural(s.total, 'title', 'titles') + ' on the disc'];
-	if (s.toRip > 0) parts.push(`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`);
+	parts.push(...ripParts(s, job));
 	if (s.otherVersions > 0) parts.push(`${plural(s.otherVersions, 'other version', 'other versions')} of the film`);
 	if (s.skipped > 0) {
 		const left = [
@@ -133,7 +144,8 @@ export function summaryLine(s: TitleSummary): string[] {
 			s.copies > 0 ? plural(s.copies, 'copy', 'copies') : '',
 			s.notContent > 0 ? `${s.notContent} not content` : ''
 		].filter(Boolean);
-		parts.push(`${s.skipped} skipped: ${left.join(', ')}`);
+		// A whole-disc rip may still write these: they are only left out of the transcode.
+		parts.push(`${s.skipped} ${ripsWholeDisc(job) ? 'left out' : 'skipped'}: ${left.join(', ')}`);
 	}
 	return parts;
 }
@@ -152,8 +164,18 @@ export function ripCountsLine(c: RipCounts): string {
 		.join(', ');
 }
 
-/** The card's facts Rip line: "10 of 314, about 44.1 GB"; the size is left off when none is known. */
-export function ripCountText(s: TitleSummary): string {
+/** "14 to rip, about 43 GB": what a whole-disc rip writes; the size is left off when it is not known. */
+function wholeDiscText(plan: RipPlanView, after: string): string {
+	const size = plan.size_bytes ? `, about ${formatBytes(plan.size_bytes)}` : '';
+	return `${plan.titles}${after}${size}`;
+}
+
+/** The card's facts Rip line: "10 of 314, about 44.1 GB", or every title when the whole disc is ripped; the size is
+ *  left off when none is known. */
+export function ripCountText(s: TitleSummary, job: ModeJob): string {
+	if (job.rip_plan?.invocation === 'mkv_all') {
+		return wholeDiscText(job.rip_plan, job.rip_plan.titles === 1 ? ' title' : ' titles');
+	}
 	const size = s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
 	return `${s.toRip} of ${s.total}${size}`;
 }
