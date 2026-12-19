@@ -194,17 +194,33 @@ describe('JobActions', () => {
 	});
 
 	describe('button tones', () => {
-		it('renders each action as a small standard button coloured by what it does', () => {
+		it('renders each action as a standard button coloured by what it does', () => {
 			const base = createJob({ status: 'ripped' });
 			renderComponent(JobActions, {
 				props: { job: { ...base, actions: { ...base.actions, can_abandon: true, can_delete: true } } }
 			});
 			const ripAgain = screen.getByRole('button', { name: 'Rip again' });
-			expect(ripAgain).toHaveClass('btn', 'btn-sm');
+			expect(ripAgain).toHaveClass('btn');
 			expect(ripAgain).not.toHaveClass('btn-warning');
 			expect(ripAgain).not.toHaveClass('btn-danger');
-			expect(screen.getByRole('button', { name: 'Abandon' })).toHaveClass('btn', 'btn-sm', 'btn-warning');
-			expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('btn', 'btn-sm', 'btn-danger');
+			expect(screen.getByRole('button', { name: 'Abandon' })).toHaveClass('btn', 'btn-warning');
+			expect(screen.getByRole('button', { name: 'Delete' })).toHaveClass('btn', 'btn-danger');
 		});
+	});
+
+	it('draws full-size buttons with their icons, as the job editor design does', () => {
+		renderComponent(JobActions, {
+			props: {
+				job: createJob({
+					status: 'awaiting_review',
+					actions: { ...createJob().actions, can_abandon: true }
+				})
+			}
+		});
+		for (const name of ['Re-identify', 'Abandon']) {
+			const button = screen.getByRole('button', { name });
+			expect(button).not.toHaveClass('btn-sm');
+			expect(button.querySelector('svg')).not.toBeNull();
+		}
 	});
 });

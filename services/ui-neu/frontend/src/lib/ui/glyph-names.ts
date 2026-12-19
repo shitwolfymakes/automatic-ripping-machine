@@ -34,6 +34,7 @@ export type GlyphName =
 	| 'moon'
 	| 'star'
 	| 'trash'
+	| 'ban'
 	| 'folder-plus'
 	| 'arrow-left-short'
 	| 'undo'
@@ -99,6 +100,8 @@ export const GLYPH_PATHS: Record<GlyphName, string> = {
 	// Files page and orphan-folder cleanup: delete actions.
 	trash:
 		'M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16',
+	// Job page: Abandon (a circle with a slash).
+	ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
 	// Files page: new folder.
 	'folder-plus': 'M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
 	// Files page and its move dialog: back to the parent folder.

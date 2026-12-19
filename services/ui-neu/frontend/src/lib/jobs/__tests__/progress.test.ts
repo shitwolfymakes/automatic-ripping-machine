@@ -438,3 +438,34 @@ describe('progressSample', () => {
 		expect(progressSample(job({ status: 'complete', transcode_progress: tp({ percent: 30 }) }), EMPTY_LIVE)).toBeNull();
 	});
 });
+
+describe('step details', () => {
+	const details = (j: ProgressJob, live: JobLive = EMPTY_LIVE) =>
+		jobProgress(j, live, CTX).segments.map((s) => s.detail);
+
+	it('an identifying job: the active step says what the readout says, the rest Not started', () => {
+		const j = job({ status: 'created' });
+		const label = jobProgress(j, EMPTY_LIVE, CTX).readout.label;
+		expect(details(j)).toEqual([label, 'Not started', 'Not started', 'Not started', 'Not started']);
+	});
+
+	it('a complete job: every step Done', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'done' }) });
+		expect(details(j)).toEqual(['Done', 'Done', 'Done', 'Done', 'Done']);
+	});
+
+	it('a job done with gaps: the last step With failures', () => {
+		const j = job({
+			status: 'ripped',
+			transcode_progress: tp({ state: 'done_partial', tasks_done: 2, tasks_failed: 1 })
+		});
+		expect(details(j).at(-1)).toBe('With failures');
+	});
+
+	it('a failed step says Failed', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'failed', tasks_done: 0, tasks_failed: 2 }) });
+		const segs = jobProgress(j, EMPTY_LIVE, CTX).segments;
+		const failed = segs.find((s) => s.state === 'failed');
+		expect(failed?.detail).toBe('Failed');
+	});
+});

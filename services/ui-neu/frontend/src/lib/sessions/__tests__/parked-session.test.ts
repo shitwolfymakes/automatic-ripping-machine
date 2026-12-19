@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parkedNotes, parkedSessionLine, sessionDisplayName } from '../parked-session';
+import { parkedNotes, parkedSessionLine, parkedSessionNames, sessionDisplayName } from '../parked-session';
 import type { CollisionInfo, JobView, ParkedApplicationView } from '$lib/types/api.gen';
 import { explainNamingProblem } from '$lib/jobs/naming-problem';
 import { formatShortDateTime } from '$lib/utils/format';
@@ -29,6 +29,22 @@ describe('sessionDisplayName', () => {
 	});
 	it('shortens an unknown id of 16 or more characters', () => {
 		expect(sessionDisplayName('ses_0123456789abcdef', names)).toBe('ses_0123456789a...');
+	});
+});
+
+describe('parkedSessionNames', () => {
+	const names = new Map([
+		['ses_a', 'Plex 1080p'],
+		['ses_b', 'Archive']
+	]);
+	it('names the parked sessions and nothing more', () => {
+		expect(parkedSessionNames({ parked_applications: [...parked('ses_a'), ...parked('ses_b')] }, names)).toBe(
+			'Plex 1080p, Archive'
+		);
+	});
+	it('null when nothing is parked', () => {
+		expect(parkedSessionNames({ parked_applications: [] }, names)).toBeNull();
+		expect(parkedSessionNames({}, names)).toBeNull();
 	});
 });
 
