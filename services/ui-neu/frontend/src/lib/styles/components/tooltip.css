@@ -1,0 +1,51 @@
+/* tooltip: a small raised note shown over an anchor on hover or keyboard focus.
+   Elements: tooltip (the note; give it aria-hidden="true" when it repeats text the anchor already holds).
+   Anchor: has-tooltip; has-tooltip-when-cut shows the note only while the anchor carries data-cut-off
+   (set by the whenCutOff action in lib/ui/when-cut-off.ts).
+   Modifiers: tooltip-above (centred above the anchor, one line).
+   State: data-tooltip-off on the anchor hides the note (Escape) until the pointer or focus leaves.
+   The note sits flush against the anchor and takes the pointer, so it can be hovered without closing. */
+@layer components {
+	.has-tooltip {
+		position: relative;
+	}
+	.tooltip {
+		position: absolute;
+		top: 100%;
+		left: 0;
+		z-index: 30;
+		max-width: 24rem;
+		white-space: normal;
+		border-radius: var(--radius-sm);
+		background: var(--color-surface-raised);
+		padding: 0.25rem 0.5rem;
+		font-size: 0.75rem;
+		line-height: 1rem;
+		font-weight: 400;
+		color: var(--color-text);
+		box-shadow: var(--shadow-1);
+		opacity: 0;
+		visibility: hidden;
+		transition: opacity var(--motion-fast) var(--ease);
+	}
+	.tooltip-above {
+		top: auto;
+		bottom: 100%;
+		left: 50%;
+		transform: translateX(-50%);
+		white-space: nowrap;
+		font-size: 0.625rem;
+	}
+	.has-tooltip:is(:hover, :focus-within):not([data-tooltip-off]) > .tooltip {
+		opacity: 1;
+		visibility: visible;
+	}
+	.has-tooltip-when-cut:not([data-cut-off]) > .tooltip {
+		display: none;
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.tooltip {
+			transition: none;
+		}
+	}
+}

@@ -41,6 +41,7 @@ export const BLOCKS: Record<string, string[]> = {
 	tabs: ['.tabs', '.tabs-tab', '.tabs-pills'],
 	nav: ['.nav', '.nav-item', '.nav-badge', '.nav-logo'],
 	toggle: ['.toggle', '.toggle-thumb', '.toggle-sm', '.toggle-lg'],
+	tooltip: ['.tooltip', '.tooltip-above', '.has-tooltip', '.has-tooltip-when-cut'],
 	progress: ['.progress', '.progress-track', '.progress-fill', '.progress-sm'],
 	modal: ['.modal', '.modal-backdrop', '.modal-panel', '.modal-title', '.modal-body', '.modal-actions', '.modal-wide'],
 	flyout: ['.flyout', '.flyout-item', '.flyout-divider'],

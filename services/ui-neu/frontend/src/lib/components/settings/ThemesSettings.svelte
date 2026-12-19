@@ -41,13 +41,13 @@
 					<button
 						type="button"
 						onclick={() => ($colorScheme = scheme.id)}
-						class="scheme-swatch-btn"
+						class="scheme-swatch-btn has-tooltip"
 						data-selected={$colorScheme === scheme.id}
 					>
 						<span class="scheme-swatch" style:--swatch={scheme.swatch}></span>
 						<span class="scheme-swatch-label">{scheme.label}</span>
 						{#if scheme.description}
-							<span class="scheme-swatch-tooltip">{scheme.description}</span>
+							<span class="tooltip tooltip-above" aria-hidden="true">{scheme.description}</span>
 						{/if}
 					</button>
 				{/each}
@@ -185,7 +185,7 @@
 	}
 
 	/* Color scheme swatch buttons (Themes tab): a bordered pill holding a
-	   round color sample, its label, and (built-in schemes) a hover tooltip
+	   round color sample, its label, and (built-in schemes) the shared tooltip
 	   or (user themes) a delete button. No block covers this shape. */
 	.scheme-swatch-btn {
 		position: relative;
@@ -225,25 +225,6 @@
 	.scheme-swatch-author {
 		font-size: 0.625rem;
 		color: var(--color-text-faint);
-	}
-	.scheme-swatch-tooltip {
-		position: absolute;
-		top: -2rem;
-		left: 50%;
-		transform: translateX(-50%);
-		white-space: nowrap;
-		border-radius: var(--radius-sm);
-		background: var(--color-surface-raised);
-		padding: 0.25rem 0.5rem;
-		font-size: 0.625rem;
-		color: var(--color-text);
-		opacity: 0;
-		pointer-events: none;
-		transition: opacity var(--motion-fast) var(--ease);
-		box-shadow: var(--shadow-1);
-	}
-	.scheme-swatch-btn:hover .scheme-swatch-tooltip {
-		opacity: 1;
 	}
 	.scheme-swatch-delete {
 		position: absolute;

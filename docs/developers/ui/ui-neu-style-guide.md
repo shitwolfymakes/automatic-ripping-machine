@@ -203,8 +203,14 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
+| `tooltip` | anchor: has-tooltip, has-tooltip-when-cut (with the `whenCutOff` action) | -above | :hover, :focus-within, [data-cut-off], [data-tooltip-off] |
 
 Notes with teeth:
+
+- `tooltip` repeats text the anchor already holds, so it carries
+  `aria-hidden="true"` and no `aria-describedby`. It sits flush against the
+  anchor and takes the pointer (hoverable), Escape hides it (`whenCutOff` in
+  `lib/ui/when-cut-off.ts`), and it has no fade under reduced motion.
 
 - `.mono` is **size-neutral** (family + tabular-nums only); size comes from
   context.
