@@ -5,7 +5,7 @@ import { describe, it, expect, vi, beforeEach, afterEach, onTestFinished } from 
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTracksTable from '../JobTracksTable.svelte';
 import { reviewGateOf } from '$lib/jobs/review-gate';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createJob, createTrack, plan } from '$lib/__fixtures__/job';
 import type { JobView, NamingPreviewItem, ScanTitle, TrackView } from '$lib/types/api.gen';
 import type { MusicTrackRow } from '$lib/music/tracks';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
@@ -619,5 +619,28 @@ describe('JobTracksTable grouped like the review card', () => {
 		expect(text(cellOf(feature, 'Rip'))).toBe('Included');
 		expect(within(cellOf(feature, 'Category')).queryByRole('combobox')).not.toBeInTheDocument();
 		expect(text(cellOf(feature, 'Category'))).toBe('Main feature');
+	});
+});
+
+describe('JobTracksTable, the rip mode', () => {
+	const tracks = [
+		createTrack({ id: 'f', index: 0, category: 'main' }),
+		createTrack({ id: 'x', index: 1, category: 'extra', excluded: true })
+	];
+	const film: Partial<JobView> = { disc_type: 'bluray', media_type: 'movie' };
+	const headers = () => screen.getAllByRole('columnheader').map(text);
+
+	it('before a whole-disc rip, says so and heads the ticks Transcode', () => {
+		renderTable(tracks, { job: { ...film, status: 'awaiting_review', rip_plan: plan('mkv_all') } });
+		expect(screen.getByTestId('title-summary')).toHaveTextContent('Full disc');
+		expect(screen.getByText('1 of 1 titles rip, 0 to transcode')).toBeInTheDocument();
+		expect(headers()).toContain('Transcode');
+		expect(headers()).not.toContain('Rip');
+	});
+
+	it('once the rip has started, keeps the mode and the Rip column beside the Transcode status', () => {
+		renderTable(tracks, { job: { ...film, status: 'ripping', rip_invocation: 'per_title' } });
+		expect(screen.getByTestId('rip-mode')).toHaveTextContent('Single titles');
+		expect(headers()).toEqual(expect.arrayContaining(['Rip', 'Transcode']));
 	});
 });

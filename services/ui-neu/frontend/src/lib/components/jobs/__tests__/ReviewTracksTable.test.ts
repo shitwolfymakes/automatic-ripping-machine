@@ -6,7 +6,7 @@ import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$l
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
-import { createJob } from '../../../__fixtures__/job';
+import { createJob, plan, createTrack } from '../../../__fixtures__/job';
 import { bladeRunnerTracks } from '../../../__fixtures__/version-sets';
 import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import { groupTitles, titleSummary } from '$lib/jobs/title-groups';
@@ -340,9 +340,49 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 
 	it('summary line matches titleSummary', () => {
 		show();
-		const expected = summaryLine(titleSummary(groupTitles(johnWickTracks()))).join(' | ');
+		const expected = summaryLine(titleSummary(groupTitles(johnWickTracks())), {}).join(' | ');
 		expect(screen.getByTestId('title-summary')).toHaveTextContent(expected);
 		expect(screen.getByTestId('title-summary')).toHaveTextContent('314 titles on the disc | 10 to rip, about 44.1 GB');
+	});
+
+	describe('the rip mode on a film that is most of its disc', () => {
+		const GB = 1024 ** 3;
+		const film = createTrack({ id: 'f', index: 16, category: 'main', expected_size_bytes: 33.3 * GB });
+		const extras = [3, 4].map((index) =>
+			createTrack({ id: `x${index}`, index, category: 'extra', excluded: true, expected_size_bytes: 5 * GB })
+		);
+		const showPlan = (rip_plan: JobView['rip_plan']) =>
+			renderComponent(ReviewTracksTable, {
+				props: { job: { ...job, rip_plan }, tracks: [film, ...extras], isVideo: true, isTv: false, isMusic: false }
+			});
+		const headings = () =>
+			screen.getAllByRole('heading', { level: 4 }).map((h) => h.textContent?.replace(/\s+/g, ' ').trim());
+
+		it('says every title rips and the ticks pick the transcode', () => {
+			showPlan(plan('mkv_all', { titles: 3, size_bytes: 43.3 * GB }));
+			expect(screen.getByTestId('title-summary')).toHaveTextContent(
+				'Full disc 3 titles on the disc | 3 to rip, about 43.3 GB | 1 to transcode'
+			);
+			expect(headings()).toEqual([
+				'Feature 1 of 1 titles rip, 1 to transcode',
+				'Extras 2 of 2 titles rip, 0 to transcode'
+			]);
+			expect(screen.getAllByRole('columnheader', { name: /Transcode/ })).toHaveLength(2);
+			expect(screen.queryByRole('columnheader', { name: /Rip/ })).toBeNull();
+			expect(screen.getByRole('checkbox', { name: 'Include track 3' })).toHaveAttribute(
+				'title',
+				'Include this title in the transcode'
+			);
+		});
+
+		it('says only the ticked title rips', () => {
+			showPlan(plan('per_title', { titles: 1, size_bytes: 33.3 * GB }));
+			expect(screen.getByTestId('title-summary')).toHaveTextContent(
+				'Single titles 3 titles on the disc | 1 to rip, about 33.3 GB'
+			);
+			expect(headings()).toEqual(['Feature 1 of 1 titles rip', 'Extras 0 of 2 titles rip']);
+			expect(screen.getAllByRole('columnheader', { name: /Rip/ })).toHaveLength(2);
+		});
 	});
 
 	it('on the dashboard, a disc whose extras are all film scenes shows one closed copies list and no Extras', () => {
@@ -381,11 +421,6 @@ describe('ReviewTracksTable, a movie in three groups', () => {
 				}
 			});
 		const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
-
-		it('leaves the whole-disc warning to the card facts, which show it with the panel closed', () => {
-			render('mkv_all');
-			expect(screen.queryByTestId('rip-warning')).toBeNull();
-		});
 
 		it('says MakeMKV is still reading while its title list is pending', () => {
 			render('per_title', true);

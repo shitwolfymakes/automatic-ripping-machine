@@ -4,7 +4,7 @@ import { patchJob } from '$lib/api/jobs';
 import type { TrackView } from '$lib/types/api.gen';
 import SeriesTitlesTable from '../SeriesTitlesTable.svelte';
 import SeriesTitlesTableHarness from './SeriesTitlesTableHarness.svelte';
-import { createJob } from '../../../__fixtures__/job';
+import { createJob, plan } from '../../../__fixtures__/job';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { readable } = await import('svelte/store');
@@ -146,5 +146,14 @@ describe('SeriesTitlesTable', () => {
 				.getAllByTestId('caller-row')
 				.map((r) => r.querySelector('td')?.textContent)
 		).toEqual(['9']);
+	});
+
+	it('shows the rip mode by its heading and over the tick column', () => {
+		renderComponent(SeriesTitlesTable, {
+			props: { job: { ...job, rip_plan: plan('mkv_all') }, tracks, canEdit: true }
+		});
+		expect(screen.getByTestId('rip-mode')).toHaveTextContent('Full disc');
+		expect(screen.getAllByRole('columnheader', { name: /Transcode/ }).length).toBeGreaterThan(0);
+		expect(screen.queryByRole('columnheader', { name: /Include/ })).toBeNull();
 	});
 });

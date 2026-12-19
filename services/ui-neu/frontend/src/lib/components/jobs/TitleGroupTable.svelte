@@ -11,6 +11,7 @@
 	import { trackSizeLabel } from '$lib/jobs/track-fields';
 	import { categoryText } from '$lib/jobs/review-rows';
 	import { canTick, tickMeaning, tickTitle, type TickEdit } from '$lib/jobs/rip-plan';
+	import { groupCountText, tickHeading } from '$lib/jobs/rip-mode';
 	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import {
 		NOT_LISTED_LABEL,
@@ -197,7 +198,7 @@
 </script>
 
 {#snippet selectAllBox()}
-	<SelectAllBox tracks={tickable} label="Rip every title in {name}" disabled={busy} onset={setTicks} />
+	<SelectAllBox tracks={tickable} label="{tickHeading(job)} every title in {name}" disabled={busy} onset={setTicks} />
 {/snippet}
 
 {#snippet familyHead()}
@@ -331,7 +332,7 @@
 			{:else}
 				{name}
 			{/if}
-			<span class="review-tracks-table-muted">{group.ripping} of {group.total} titles rip</span>
+			<span class="review-tracks-table-muted">{groupCountText(group, job)}</span>
 			{#if showReset && edited.length > 0}
 				<button type="button" class="btn btn-link" disabled={busy} onclick={resetToRule}
 					>Reset to the session's rule</button
@@ -372,10 +373,10 @@
 									{#if tickable.length > 0}
 										<span class="flex items-center gap-1.5">
 											{@render selectAllBox()}
-											Rip
+											{tickHeading(job)}
 										</span>
 									{:else}
-										Rip
+										{tickHeading(job)}
 									{/if}
 								</th>
 								<th class="table-header">Source</th>

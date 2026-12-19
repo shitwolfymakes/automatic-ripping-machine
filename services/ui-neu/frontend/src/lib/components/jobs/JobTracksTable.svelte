@@ -19,6 +19,8 @@
 	import { groupTitles, ripCounts, titleSummary, type RowNote } from '$lib/jobs/title-groups';
 	import { factChips, trackToRow } from '$lib/jobs/review-rows';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { tickHeading } from '$lib/jobs/rip-mode';
+	import RipModeBadge from './RipModeBadge.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import SeriesTitlesTable from './SeriesTitlesTable.svelte';
 	import ReviewTracksTable from './ReviewTracksTable.svelte';
@@ -98,7 +100,7 @@
 	let summary = $derived.by(() => {
 		if (layout !== 'film') return '';
 		const counts = gate.ripStarted ? ripCountsLine(ripCounts(tracks)) : '';
-		return [...summaryLine(titleSummary(groups)), ...(counts ? [counts] : [])].join(' | ');
+		return [...summaryLine(titleSummary(groups), job), ...(counts ? [counts] : [])].join(' | ');
 	});
 
 	// The naming preview's routing ignores session applications, so a job
@@ -145,7 +147,7 @@
 	<th class="table-header">Filename</th>
 	<th class="table-header">Length</th>
 	<th class="table-header">Size</th>
-	<th class="table-header"><span class="flex items-center gap-1.5">{@render selectAll()}Rip</span></th>
+	<th class="table-header"><span class="flex items-center gap-1.5">{@render selectAll()}{tickHeading(job)}</span></th>
 	{#if live}
 		<th class="table-header">Rip status</th>
 		<th class="table-header">Transcode</th>
@@ -230,7 +232,7 @@
 		<TitlesPendingNote />
 	{/if}
 	{#if layout === 'film'}
-		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary">{summary}</p>
+		<p class="mb-2 review-tracks-table-muted" data-testid="title-summary"><RipModeBadge {job} /> {summary}</p>
 		<div class="flex flex-col gap-4">
 			{#each groups as group (group.key)}
 				<TitleGroupTable

@@ -18,6 +18,8 @@
 	import SelectAllBox from '../shared/SelectAllBox.svelte';
 	import TrackTitleSearch from '../match/TrackTitleSearch.svelte';
 	import TrackCategorySelect from './TrackCategorySelect.svelte';
+	import { tickHeading } from '$lib/jobs/rip-mode';
+	import RipModeBadge from './RipModeBadge.svelte';
 	import TitleGroupTable from './TitleGroupTable.svelte';
 	import TitleFamilyLine from './TitleFamilyLine.svelte';
 	import EpisodeNumberField from './EpisodeNumberField.svelte';
@@ -239,7 +241,7 @@
 {/snippet}
 
 {#snippet selectAllBox()}
-	<SelectAllBox tracks={tickable} label="Include every title" onset={setTicks} />
+	<SelectAllBox tracks={tickable} label="{tickHeading(job, 'Include')} every title" onset={setTicks} />
 {/snippet}
 
 <div>
@@ -249,7 +251,7 @@
 	{#if titlesPending}
 		<TitlesPendingNote />
 	{/if}
-	<h4 class="mb-2 review-tracks-table-heading">Tracks ({kept.length})</h4>
+	<h4 class="mb-2 review-tracks-table-heading">Tracks ({kept.length}) <RipModeBadge {job} /></h4>
 	<div class="overflow-x-auto review-tracks-table-scroll">
 		<table class="table review-tracks-table {responsive ? 'responsive-table' : ''}">
 			<thead>
@@ -262,7 +264,9 @@
 						<th class="table-header">Episode</th>
 						<th class="table-header">Length</th>
 						<th class="table-header">Size</th>
-						<th class="table-header"><span class="flex items-center gap-1.5">{@render selectAllBox()}Include</span></th>
+						<th class="table-header"
+							><span class="flex items-center gap-1.5">{@render selectAllBox()}{tickHeading(job, 'Include')}</span></th
+						>
 						<th class="table-header">Source</th>
 						<th class="table-header w-8"></th>
 					{/if}

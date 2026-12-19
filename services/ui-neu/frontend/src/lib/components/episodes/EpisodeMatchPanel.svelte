@@ -43,7 +43,6 @@
 	import { fillRestForm, previewForm, rerunRequest, type RerunForm } from '$lib/jobs/rerun-form';
 	import type { TickEdit } from '$lib/jobs/rip-plan';
 	import { shownPct } from '$lib/jobs/high-water';
-	import { ripPlanSummary } from '$lib/jobs/rip-plan';
 	import { currentRipSample, jobRipFallback } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import EpisodeAutomatic from './EpisodeAutomatic.svelte';
@@ -534,7 +533,6 @@
 			<EpisodeRows
 				{job}
 				rows={shownRows}
-				autoReads={ripPlanSummary(tracks, job)?.mode}
 				output={episodeIdentity.output}
 				matching={view === 'matching'}
 				phone={phoneQuery.current}
