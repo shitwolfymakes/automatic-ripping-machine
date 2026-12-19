@@ -26,7 +26,7 @@
 	import { heldReportOf, isCdMusicBrainzMiss, previouslyRippedJobId } from '$lib/jobs/review';
 	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import { appliedSessionName, reviewCountdown, reviewStatusLabelOf } from '$lib/jobs/review-card';
-	import { parkedSessionLine } from '$lib/sessions/parked-session';
+	import { parkedSessionNames } from '$lib/sessions/parked-session';
 	import { readJobMetadata } from '$lib/jobs/metadata';
 	import DiscReviewStatusBar from '$lib/components/dashboard/disc-review/DiscReviewStatusBar.svelte';
 	import PreviouslyRippedNotice from '$lib/components/dashboard/disc-review/PreviouslyRippedNotice.svelte';
@@ -328,7 +328,7 @@
 						{tracks}
 						{gate}
 						sessionName={appliedSessionName(
-							parkedSessionLine(job, sessionNames),
+							parkedSessionNames(job, sessionNames),
 							jobMeta.pending_session_id,
 							sessionNames
 						)}
@@ -466,7 +466,12 @@
 		line-height: 1.25rem;
 		color: var(--color-primary-text);
 	}
+	/* One inset for every block in the card (title row, status bar, notice, facts), and even gaps around the
+	   previously-ripped notice. */
 	.job-detail-header-card {
+		--card-inset: 1.25rem;
+		--card-notice-top: 0.75rem;
+		--card-notice-bottom: 0;
 		overflow: hidden;
 		border: 1px solid var(--color-border);
 		border-radius: var(--radius-lg);

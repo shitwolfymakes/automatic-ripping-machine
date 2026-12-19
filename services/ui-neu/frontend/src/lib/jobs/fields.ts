@@ -5,7 +5,7 @@ import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata, type JobMetadata } from '$lib/jobs/metadata';
 import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { isAwaitingIdentity, isInProgress, isLive } from '$lib/jobs/status-groups';
-import { parkedSessionLine } from '$lib/sessions/parked-session';
+import { parkedSessionNames } from '$lib/sessions/parked-session';
 import { driveLabel } from '$lib/drives/name';
 import type { DriveSummary } from '$lib/api/dashboard';
 
@@ -85,7 +85,7 @@ function stateFields(job: JobView, sessionNames?: Map<string, string>): Metadata
 	// but nothing is running, so it is neither "In progress" nor "Finished". A
 	// job with a parked session is not waiting for one: the Session row below
 	// names the session that is waiting.
-	const parked = parkedSessionLine(job, sessionNames ?? new Map());
+	const parked = parkedSessionNames(job, sessionNames ?? new Map());
 	const fields: MetadataField[] = [{ label: 'State', value: stateLabel(job, parked) }];
 	if (parked) fields.push({ label: 'Session', value: parked });
 	return fields;

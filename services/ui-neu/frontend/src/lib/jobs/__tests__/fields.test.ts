@@ -120,7 +120,7 @@ describe('buildMetadataFields', () => {
 				new Map([['ses_movies', 'Movies']])
 			);
 			expect(findField(fields, 'State')?.value).toBe('Waiting');
-			expect(findField(fields, 'Session')?.value).toBe('Movies, waiting');
+			expect(findField(fields, 'Session')?.value).toBe('Movies');
 		});
 
 		it('shows Waiting for identity for a ripped placeholder disc', () => {
@@ -175,6 +175,6 @@ describe('buildMetadataFields session', () => {
 			null,
 			new Map([['ses_a', 'Plex 1080p']])
 		);
-		expect(findField(fields, 'Session')?.value).toBe('Plex 1080p, applies when the rip finishes');
+		expect(findField(fields, 'Session')?.value).toBe('Plex 1080p');
 	});
 });

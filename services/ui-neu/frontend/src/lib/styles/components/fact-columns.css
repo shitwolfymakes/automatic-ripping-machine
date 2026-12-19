@@ -1,7 +1,7 @@
 /* fact-columns: the job page's facts panel (job editor design): a poster slot, then the facts in
    columns of term / value rows, a hairline between the columns and under each row.
-   Elements: fact-columns-poster (the poster slot, 2:3; square when the block has data-disc-type='cd'),
-   fact-columns-poster-empty (the slot's "No poster yet"), fact-columns-groups (the columns),
+   Elements: fact-columns-poster (the poster at the slot width, never cropped),
+   fact-columns-poster-empty ("No poster yet" in a 2:3 slot, square when the block has data-disc-type='cd'), fact-columns-groups (the columns),
    fact-columns-group (one dl), fact-columns-row (a dt / dd pair), fact-columns-empty (a "-" value).
    Below 1024px the columns stack. */
 @layer components {
@@ -9,20 +9,20 @@
 		display: flex;
 		flex-wrap: wrap;
 		gap: 1rem;
-		padding: 1rem 1rem 0;
+		padding: 1rem var(--card-inset, 1rem) 0;
 	}
+	/* The whole image at the slot's width, whatever its shape: never cropped. */
 	.fact-columns-poster {
 		flex: 0 0 auto;
+		align-self: flex-start;
 		width: 7.5rem;
-		aspect-ratio: 2 / 3;
+		height: auto;
 		border-radius: var(--radius-sm);
-		object-fit: cover;
+		object-fit: contain;
 		box-shadow: var(--shadow-1);
 	}
-	.fact-columns[data-disc-type='cd'] .fact-columns-poster {
-		aspect-ratio: 1 / 1;
-	}
 	.fact-columns-poster-empty {
+		aspect-ratio: 2 / 3;
 		display: flex;
 		align-items: center;
 		justify-content: center;
@@ -68,6 +68,9 @@
 		margin: 0;
 		overflow-wrap: anywhere;
 		color: var(--color-text-secondary);
+	}
+	.fact-columns[data-disc-type='cd'] .fact-columns-poster-empty {
+		aspect-ratio: 1 / 1;
 	}
 	.fact-columns-empty {
 		color: var(--color-text-faint);

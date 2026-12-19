@@ -19,9 +19,17 @@ describe('fact-columns.css', () => {
 		expect(rule('.fact-columns-row')).toMatch(/border-bottom: 1px solid var\(--color-border\);/);
 	});
 
-	it('gives the poster a 2:3 slot, square on a CD', () => {
-		expect(rule('.fact-columns-poster')).toMatch(/width: 7.5rem;/);
-		expect(rule(".fact-columns[data-disc-type='cd'] .fact-columns-poster")).toMatch(/aspect-ratio: 1 \/ 1;/);
+	it('shows the whole poster at the slot width, never cropping it', () => {
+		const poster = rule('.fact-columns-poster');
+		expect(poster).toMatch(/width: 7.5rem;/);
+		expect(poster).toMatch(/height: auto;/);
+		expect(poster).toMatch(/object-fit: contain;/);
+		expect(poster).not.toMatch(/object-fit: cover|aspect-ratio/);
+	});
+
+	it('gives the empty slot a 2:3 shape, square on a CD', () => {
+		expect(rule('.fact-columns-poster-empty')).toMatch(/aspect-ratio: 2 \/ 3;/);
+		expect(rule(".fact-columns[data-disc-type='cd'] .fact-columns-poster-empty")).toMatch(/aspect-ratio: 1 \/ 1;/);
 	});
 
 	it('stacks the columns below 1024px', () => {
