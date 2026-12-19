@@ -47,8 +47,7 @@ export interface ParkedNote {
 	/** The parked session application. */
 	applicationId: string;
 	sessionId: string;
-	/** Null on a row stored before its reason was recorded: it reads waiting. */
-	reason: ParkedReason | null;
+	reason: ParkedReason;
 	title: string;
 	body: string;
 	/** Where the operator releases it (Settings), when that is somewhere else. */
@@ -120,20 +119,8 @@ const DELETED: Record<NonNullable<ParkedApplicationView['missing']>, string> = {
 type NoteCopy = Pick<ParkedNote, 'title' | 'body' | 'link'>;
 
 // The copy for a note its facts explain alone; null for collisions, which list paths and offer actions.
-// `suffix` is what the session line says of a session parked with no reason.
-function plainCopy(
-	parked: ParkedApplicationView,
-	reason: ParkedReason | null,
-	name: string,
-	suffix: string
-): NoteCopy | null {
+function plainCopy(parked: ParkedApplicationView, reason: ParkedReason, name: string): NoteCopy | null {
 	switch (reason) {
-		case null:
-			return {
-				title: suffix === 'waiting' ? `${name}, waiting` : `${name} is held until the rip finishes`,
-				body: '',
-				link: null
-			};
 		case 'transcode_disabled':
 			return {
 				title: `${name} is held: transcoding is off`,
@@ -187,13 +174,7 @@ function plainCopy(
 	}
 }
 
-function parkedNote(
-	parked: ParkedApplicationView,
-	reason: ParkedReason | null,
-	name: string,
-	jobId: string,
-	suffix: string
-): ParkedNote {
+function parkedNote(parked: ParkedApplicationView, reason: ParkedReason, name: string, jobId: string): ParkedNote {
 	const base = {
 		applicationId: parked.id,
 		sessionId: parked.session_id,
@@ -203,7 +184,7 @@ function parkedNote(
 		holders: [],
 		replaceJobIds: null
 	};
-	const plain = plainCopy(parked, reason, name, suffix);
+	const plain = plainCopy(parked, reason, name);
 	if (plain) return { ...base, ...plain };
 	const collisions = parked.collisions ?? [];
 	const holders = holdingJobs(collisions, jobId);
@@ -221,17 +202,17 @@ function parkedNote(
 }
 
 /**
- * A note for each parked session, oldest first, so each can be withdrawn: why it is held,
- * or, with no reason, that it applies when the rip finishes (or waits, on a row stored
- * before reasons were). A failed or abandoned job has none: its sessions are not applied.
+ * A note for each held parked session, oldest first, so each can be withdrawn: why it is held.
+ * A session parked with nothing wrong (no reason: it applies when the rip finishes) gets no
+ * note; the session line already says it is waiting. A failed or abandoned job has none: its
+ * sessions are not applied.
  */
 export function parkedNotes(
 	job: Pick<JobView, 'id' | 'parked_applications' | 'status'>,
 	names: Map<string, string>
 ): ParkedNote[] {
 	if (job.status === 'failed' || job.status === 'abandoned') return [];
-	const suffix = parkedSuffix(job.status);
-	return (job.parked_applications ?? []).map((parked) =>
-		parkedNote(parked, parked.reason ?? null, sessionDisplayName(parked.session_id, names), job.id, suffix)
+	return (job.parked_applications ?? []).flatMap((parked) =>
+		parked.reason ? [parkedNote(parked, parked.reason, sessionDisplayName(parked.session_id, names), job.id)] : []
 	);
 }

@@ -70,13 +70,10 @@ afterEach(() => {
 });
 
 describe('ParkedSessionNotes', () => {
-	it('a stored row without a reason reads waiting and offers Withdraw', () => {
+	it('shows nothing for a session parked with nothing wrong', () => {
 		renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]));
-		expect(screen.getByText('TV Plex 1080p, waiting')).toBeTruthy();
-		expect(screen.getByTestId('parked-note-withdraw')).toHaveTextContent('Withdraw');
-	});
-
-	it('a session parked until the rip finishes: says so, with Withdraw', () => {
+		expect(screen.queryByTestId('parked-note')).toBeNull();
+		cleanup();
 		renderNotes(
 			createJob({
 				id: 'job_me',
@@ -84,8 +81,8 @@ describe('ParkedSessionNotes', () => {
 				parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: null }]
 			})
 		);
-		expect(screen.getByTestId('parked-note')).toHaveTextContent('is held until the rip finishes');
-		expect(screen.getByRole('button', { name: 'Withdraw' })).toBeInTheDocument();
+		expect(screen.queryByTestId('parked-note')).toBeNull();
+		expect(screen.queryByText(/is held until the rip finishes/)).toBeNull();
 	});
 
 	it.each([
@@ -144,7 +141,7 @@ describe('ParkedSessionNotes', () => {
 	it('shows why a withdraw failed and lets it be tried again', async () => {
 		const detail = 'session application already has transcode tasks';
 		mockWithdraw.mockRejectedValueOnce(new ApiError(409, detail, { detail }));
-		const { onwithdrawn } = renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: null }]));
+		const { onwithdrawn } = renderNotes(ripped([{ id: 'sap_1', session_id: 'ses_tv', reason: 'transcode_disabled' }]));
 		await fireEvent.click(screen.getByTestId('parked-note-withdraw'));
 		await waitFor(() => expect(screen.getByTestId('parked-note-error')).toHaveTextContent(detail));
 		expect(onwithdrawn).not.toHaveBeenCalled();
