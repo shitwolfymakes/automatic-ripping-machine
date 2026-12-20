@@ -607,7 +607,7 @@ def _registered(preset: TranscodePresetView | None):
 
     return SimpleNamespace(
         task=SimpleNamespace(output_path="Movies/film.mkv", source_track_id="trk1", session_application_id="sa1"),
-        source_track=SimpleNamespace(job_id="job1", duration_seconds=10),
+        source_track=SimpleNamespace(job_id="job1", duration_seconds=10, index=1, kind="video_title"),
         transcode_preset=preset,
         source_path="/staging/in.mkv",
         media_root="/media",

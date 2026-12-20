@@ -71,7 +71,7 @@ class Harness:
             task=SimpleNamespace(
                 output_path="Movies/Film/film.mkv", source_track_id="trk1", session_application_id="sa1"
             ),
-            source_track=SimpleNamespace(job_id="job1", duration_seconds=123),
+            source_track=SimpleNamespace(job_id="job1", duration_seconds=123, index=3, kind="video_title"),
             transcode_preset=_handbrake_preset(preset_ref="x"),
             source_path="/staging/in.mkv",
             media_root="/media",
@@ -323,12 +323,15 @@ async def test_png_cover_keeps_its_extension(h: Harness) -> None:
     assert h.encoder_kwargs["cover_path"].suffix == ".png"
 
 
-async def test_track_without_cover_art_encodes_without_one(h: Harness) -> None:
+async def test_track_without_cover_art_encodes_without_one(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
     h.response.music_tags = MusicTags()  # type: ignore[assignment]
 
-    assert await m.run() == 0
+    with caplog.at_level(logging.DEBUG, logger="arm_transcode.main"):
+        assert await m.run() == 0
 
     assert h.encoder_kwargs["cover_path"] is None
+    [record] = [r for r in caplog.records if r.getMessage() == "no cover art for this track"]
+    assert record.levelno == logging.DEBUG
 
 
 async def test_cover_of_an_unembeddable_type_is_dropped(h: Harness) -> None:
@@ -510,18 +513,55 @@ async def test_report_complete_sends_path_relative_to_media_root() -> None:
     assert api.calls == [("t1", {"output_path": "Movies/a.mkv", "size_bytes": 5, "duration_seconds": 7})]
 
 
-async def test_report_complete_logs_the_completion_at_debug(caplog: pytest.LogCaptureFixture) -> None:
-    api = _CompleteRecorder()
-    with caplog.at_level(logging.DEBUG, logger="arm_transcode.main"):
-        await m._report_complete(
-            api=api,  # type: ignore[arg-type]
-            task_id="t1",
-            planned_output="Movies/a.mkv",
-            size=5,
-            duration=7,
-        )
-    [record] = [r for r in caplog.records if r.getMessage().startswith("task complete output=")]
-    assert record.levelno == logging.DEBUG
+def _events(caplog: pytest.LogCaptureFixture) -> dict[str, logging.LogRecord]:
+    return {r.event: r for r in caplog.records if hasattr(r, "event") and r.levelno >= logging.INFO}  # type: ignore[attr-defined]
+
+
+async def test_successful_task_logs_its_lifecycle_at_info(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 0
+    ev = _events(caplog)
+    assert list(ev) == ["transcode.claimed", "transcode.started", "transcode.completed"]
+    claimed = ev["transcode.claimed"]
+    assert "/staging/in.mkv" in claimed.getMessage()
+    assert claimed.fields["track_index"] == 3  # type: ignore[attr-defined]
+    assert claimed.fields["track_kind"] == "video_title"  # type: ignore[attr-defined]
+    started = ev["transcode.started"]
+    assert started.fields["tool"] == "handbrake"  # type: ignore[attr-defined]
+    assert "(x)" in started.getMessage()
+    done = ev["transcode.completed"]
+    assert "/media/Movies/Film/film.mkv" in done.getMessage()
+    assert done.fields["size_bytes"] == 4242  # type: ignore[attr-defined]
+    assert "elapsed_seconds" in done.fields  # type: ignore[attr-defined]
+
+
+async def test_started_line_omits_an_absent_preset_ref(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    h.response.transcode_preset = _handbrake_preset(preset_ref=None)
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 0
+    assert "(" not in _events(caplog)["transcode.started"].getMessage()
+
+
+async def test_cancelled_task_logs_the_cancel_at_info(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    h.cancel_during_encode = True
+    h.encoder_exc = EncodeStopped()
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 0
+    ev = _events(caplog)
+    assert list(ev) == ["transcode.claimed", "transcode.started", "transcode.cancelled"]
+    assert "elapsed_seconds" in ev["transcode.cancelled"].fields  # type: ignore[attr-defined]
+
+
+async def test_failed_task_logs_the_reason_at_error(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
+    h.encoder_exc = RuntimeError("encoder exploded")
+    with caplog.at_level(logging.INFO, logger="arm_transcode.main"):
+        assert await m.run() == 1
+    ev = _events(caplog)
+    assert list(ev) == ["transcode.claimed", "transcode.started", "transcode.failed"]
+    failed = ev["transcode.failed"]
+    assert failed.levelno == logging.ERROR
+    assert failed.exc_info is not None
+    assert failed.fields["reason"] == "encoder exploded"  # type: ignore[attr-defined]
 
 
 async def test_startup_line_logs_at_debug(h: Harness, caplog: pytest.LogCaptureFixture) -> None:
