@@ -624,3 +624,33 @@ describe('creating a preset from the session sidebar keeps the session form', ()
 		expect(screen.getByLabelText(/session name/i)).toHaveValue('Keep me');
 	});
 });
+
+describe('initialTarget', () => {
+	it('opens the session builder for a session link', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'session', id: 's1' } });
+		await screen.findByRole('dialog');
+		expect(screen.getByDisplayValue('ses Alpha')).toBeInTheDocument();
+	});
+
+	it('opens the rip preset sidebar on the Rip presets view', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'rip-preset', id: 'r1' } });
+		await screen.findByDisplayValue('rip r1');
+		expect(screen.getByRole('tab', { name: /rip presets/i })).toHaveAttribute('aria-selected', 'true');
+	});
+
+	it('opens the transcode preset sidebar on the Transcode presets view', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'transcode-preset', id: 't1' } });
+		await screen.findByDisplayValue('tc t1');
+		expect(screen.getByRole('tab', { name: /transcode presets/i })).toHaveAttribute('aria-selected', 'true');
+	});
+
+	it.each(['session', 'rip-preset', 'transcode-preset'] as const)(
+		'an unknown %s id falls back to the list',
+		async (kind) => {
+			renderComponent(SessionsArea, { initialTarget: { kind, id: 'nope' } });
+			await screen.findByText(/ses /i);
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(screen.getByRole('tab', { name: /^sessions/i })).toHaveAttribute('aria-selected', 'true');
+		}
+	);
+});
