@@ -72,7 +72,8 @@ describe('TrackStageRow', () => {
 			bytesTotal: 200,
 			rateBps: 10,
 			phase: null,
-			trackId: 'trk_1'
+			trackId: 'trk_1',
+			attempts: 1
 		});
 		renderRow(stageOf('copying'));
 		expect(screen.getByText('80%')).toBeTruthy();
@@ -89,7 +90,8 @@ describe('TrackStageRow', () => {
 			bytesTotal: 100,
 			rateBps: null,
 			phase: null,
-			trackId: 'trk_hw'
+			trackId: 'trk_hw',
+			attempts: 1
 		});
 		const props = (stage: TrackStageView) => ({ jobId: 'job_1', trackId: 'trk_hw', stage, onretried: vi.fn() });
 		stageRead.mockReturnValue(live(70));
@@ -101,6 +103,35 @@ describe('TrackStageRow', () => {
 		stageRead.mockReturnValue(live(72));
 		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 60 })));
 		await waitFor(() => expect(screen.getByText('72%')).toBeTruthy());
+	});
+
+	it("a retry draws its own lower percent, not the previous attempt's kept live sample", async () => {
+		const live = (pct: number, attempts: number) => ({
+			pct,
+			etaSeconds: null,
+			fps: null,
+			avgFps: null,
+			pass: null,
+			bytesDone: pct,
+			bytesTotal: 100,
+			rateBps: null,
+			phase: null,
+			trackId: 'trk_retry',
+			attempts
+		});
+		const props = (stage: TrackStageView) => ({ jobId: 'job_1', trackId: 'trk_retry', stage, onretried: vi.fn() });
+		stageRead.mockReturnValue(live(95, 1));
+		const { rerender } = renderComponent(
+			TrackStageRowHarness,
+			props(stageOf('copying', { source_size: 100, attempts: 1 }))
+		);
+		await waitFor(() => expect(screen.getByText('95%')).toBeTruthy());
+		await rerender(props(stageOf('failed', { source_size: 100, bytes_durable: 90, attempts: 1 })));
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 5, attempts: 2 })));
+		await waitFor(() => expect(screen.getByText('5%')).toBeTruthy());
+		stageRead.mockReturnValue(live(6, 2));
+		await rerender(props(stageOf('copying', { source_size: 100, bytes_durable: 5, attempts: 2 })));
+		await waitFor(() => expect(screen.getByText('6%')).toBeTruthy());
 	});
 
 	it('waits for the stager while queued, without following a feed', () => {
