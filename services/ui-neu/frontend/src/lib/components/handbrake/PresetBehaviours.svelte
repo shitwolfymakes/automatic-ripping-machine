@@ -23,10 +23,6 @@
 
 	const selects = $derived(behaviourSelects(group, config));
 	const bases = $derived(Object.entries(draft.family_bases ?? {}));
-	const CONFIG_KEYS: Record<BehaviourKey, string> = {
-		deinterlace: 'transcode_deinterlace',
-		hw_decode: 'transcode_hw_decode'
-	};
 	const current = (key: BehaviourKey): string => (draft.behaviours as DraftBehaviours)[key] ?? '';
 </script>
 
@@ -35,7 +31,7 @@
 	{#each selects as select (select.key)}
 		{@const id = `tp-${select.key}`}
 		<div class="field">
-			<FieldLabel for={id} label={select.label} docsId={`config.${CONFIG_KEYS[select.key]}`} />
+			<FieldLabel for={id} label={select.label} docsId={`config.${select.configKey}`} />
 			<select
 				{id}
 				data-testid={id}

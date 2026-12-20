@@ -84,13 +84,18 @@ async def reresolve_identity(session: AsyncSession, hub: WSHub | None, stage_run
         logger.info("identity source change: re-resolved %d live job(s)", len(job_ids))
 
 
-async def redrain_parked_applications(session: AsyncSession, hub: WSHub | None) -> None:
-    """Promote encode applications parked while transcoding was off.
+async def redrain_parked_applications(
+    session: AsyncSession, hub: WSHub | None, *, trigger: str = "transcode re-enable"
+) -> None:
+    """Promote encode applications parked because they could not encode.
 
-    Runs after the toggle commit, so `transcode_enabled_now` reads the new
-    value. Reuses the after-rip drain (which commits per job, logs per
+    Callers run it once encoding may have become possible: transcoding
+    switched back on, the HandBrake schema stored, a probe that verified a
+    codec, a GPU enabled, disabled or deleted, 8-bit allowed, or a transcode preset edited. `trigger` labels the
+    log lines. Runs after the caller's commit, so the encode gate reads the new
+    values; a job still blocked stays parked. Reuses the after-rip drain (which commits per job, logs per
     application, and never raises); any failure here is logged and swallowed
-    so the PATCH itself always succeeds once the toggle is saved.
+    so the change that triggered it always stands.
     """
     try:
         parked_job_ids = {
@@ -119,8 +124,8 @@ async def redrain_parked_applications(session: AsyncSession, hub: WSHub | None) 
             .scalars()
             .all()
         ]
-    except Exception:  # noqa: BLE001 - re-drain must never fail the config PATCH
-        logger.warning("transcode re-enable: listing parked session_applications failed", exc_info=True)
+    except Exception:  # noqa: BLE001 - re-drain must never fail its caller
+        logger.warning("%s: listing parked session_applications failed", trigger, exc_info=True)
         return
     for job_id in job_ids:
         # Load each job fresh: a failed drain rolls the session back, which
@@ -132,7 +137,7 @@ async def redrain_parked_applications(session: AsyncSession, hub: WSHub | None) 
                 )
             ).scalar_one_or_none()
             if job is not None:
-                await drain_parked_applications_after_rip(session, job, hub, trigger="transcode re-enable")
+                await drain_parked_applications_after_rip(session, job, hub, trigger=trigger)
         except Exception:  # noqa: BLE001 - one job must not stop the rest
             await session.rollback()
-            logger.warning("transcode re-enable: re-draining job_id=%s failed", job_id, exc_info=True)
+            logger.warning("%s: re-draining job_id=%s failed", trigger, job_id, exc_info=True)

@@ -210,6 +210,11 @@ const LANGUAGE_CHOICES: readonly Choice[] = LANGUAGES.map((l) => ({
 	alias: l.alias
 }));
 
+// The language choices without `any`, for a plain list of preferred languages.
+export function languageListChoices(): Choice[] {
+	return [...LANGUAGE_CHOICES];
+}
+
 // The picker's choices for a language list key; `any` is offered for audio only. Null for every other key.
 export function languageChoices(keyName: string): Choice[] | null {
 	if (keyName === 'AudioLanguageList') return [ANY_CHOICE, ...LANGUAGE_CHOICES];

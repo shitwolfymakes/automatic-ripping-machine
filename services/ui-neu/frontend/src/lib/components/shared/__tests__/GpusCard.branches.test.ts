@@ -9,12 +9,14 @@ import { ApiError } from '$lib/api/client';
 //   delete dialog's confirm button, and that dialog renders only while a
 //   delete target is set, so the target is always there when it runs.
 //
-// The coverage tool also reports eight open arms that are Svelte's: each
+// The coverage tool also reports thirteen open arms that are Svelte's: each
 // `{...}` in an attribute value compiles to `(...) ?? ''`, and none of these
 // values is ever null (GpuView types id, vendor and device_path as required).
 // They are g.id in the row's data-testid and in the probe error's data-testid,
 // and g.vendor and g.device_path in the Enable toggle's label and in the
-// Re-probe and Delete buttons' aria-labels.
+// Re-probe and Delete buttons' aria-labels. The other five are on each per-encoder
+// probe failure: its class, g.id and failure.id in its data-testid, and its
+// label and reason (ProbeFailure types these as strings).
 
 const mockFetchGpus = vi.fn();
 const mockUpdateGpu = vi.fn();
@@ -121,7 +123,7 @@ describe('GpusCard probes', () => {
 		expect(screen.getByText('Testing encoders...')).toBeInTheDocument();
 	});
 
-	it('shows "Couldn\'t test" when a probe has no result after two minutes', async () => {
+	it('shows "Couldn\'t test" when a probe has no result after four minutes', async () => {
 		vi.useFakeTimers();
 		mockFetchGpus.mockResolvedValue([qsv]);
 		mockProbeGpu.mockResolvedValue(undefined);
@@ -131,7 +133,7 @@ describe('GpusCard probes', () => {
 		await vi.advanceTimersByTimeAsync(0);
 		expect(screen.getByText('Testing encoders...')).toBeInTheDocument();
 
-		await vi.advanceTimersByTimeAsync(120_000);
+		await vi.advanceTimersByTimeAsync(240_000);
 		expect(screen.queryByText('Testing encoders...')).not.toBeInTheDocument();
 		expect(screen.getByText("Couldn't test")).toBeInTheDocument();
 	});
@@ -143,7 +145,7 @@ describe('GpusCard probes', () => {
 		renderComponent(GpusCard);
 		await vi.advanceTimersByTimeAsync(0);
 		await fireEvent.click(screen.getByLabelText(/Re-probe qsv/));
-		await vi.advanceTimersByTimeAsync(120_000);
+		await vi.advanceTimersByTimeAsync(240_000);
 		expect(screen.getByText("Couldn't test")).toBeInTheDocument();
 
 		wsHandler?.(probedEvent({ gpu_id: qsv.id }));

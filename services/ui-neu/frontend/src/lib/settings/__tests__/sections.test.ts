@@ -273,11 +273,24 @@ describe('the Transcoding behaviour settings', () => {
 			meta('transcode_enabled'),
 			meta('max_parallel_transcodes'),
 			meta('transcode_deinterlace'),
-			meta('transcode_hw_decode')
+			meta('transcode_hw_decode'),
+			meta('transcode_ten_bit'),
+			meta('transcode_language_lists')
 		]);
 		expect(sections.map((s) => s.title)).toEqual(['Transcoding', 'Concurrency', 'Automatic changes']);
-		expect(sections[2].fields.map((f) => f.key)).toEqual(['transcode_deinterlace', 'transcode_hw_decode']);
+		expect(sections[2].fields.map((f) => f.key)).toEqual([
+			'transcode_deinterlace',
+			'transcode_hw_decode',
+			'transcode_ten_bit',
+			'transcode_language_lists'
+		]);
 		expect(sections[2].blurb).toContain('HandBrake');
+	});
+
+	it('puts the two preferred language lists in a Languages section', () => {
+		const sections = sectionFields('Transcoding', [meta('audio_languages'), meta('subtitle_languages')]);
+		expect(sections.map((s) => s.title)).toEqual(['Languages']);
+		expect(sections[0].fields.map((f) => f.key)).toEqual(['audio_languages', 'subtitle_languages']);
 	});
 });
 

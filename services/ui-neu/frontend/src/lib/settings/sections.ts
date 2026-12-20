@@ -117,8 +117,13 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 		{ title: 'Concurrency', keys: ['max_parallel_transcodes'] },
 		{
 			title: 'Automatic changes',
-			blurb: 'What the transcoder changes on its own in HandBrake encodes. A transcode profile can override either.',
-			keys: ['transcode_deinterlace', 'transcode_hw_decode']
+			blurb: 'What the transcoder changes on its own in HandBrake encodes. A transcode profile can override each one.',
+			keys: ['transcode_deinterlace', 'transcode_hw_decode', 'transcode_ten_bit', 'transcode_language_lists']
+		},
+		{
+			title: 'Languages',
+			blurb: 'Preferred languages, in order, for profiles that set no language list of their own.',
+			keys: ['audio_languages', 'subtitle_languages']
 		}
 	]
 };

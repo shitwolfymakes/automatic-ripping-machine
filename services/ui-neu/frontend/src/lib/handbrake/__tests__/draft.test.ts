@@ -52,7 +52,7 @@ describe('initialDraft', () => {
 			extra_args: '',
 			settings: { common: {}, encoders: {} },
 			family_bases: null,
-			behaviours: { deinterlace: null, hw_decode: null },
+			behaviours: { deinterlace: null, hw_decode: null, ten_bit: null, language_lists: null },
 			imported: false
 		});
 	});
@@ -61,12 +61,17 @@ describe('initialDraft', () => {
 		const d = initialDraft(
 			preset({
 				family_bases: { nvenc_h264: 'H.264 NVENC 1080p' },
-				behaviours: { deinterlace: 'always', hw_decode: null },
+				behaviours: { deinterlace: 'always', hw_decode: null, ten_bit: 'require_10bit', language_lists: 'leave' },
 				imported: true
 			})
 		);
 		expect(d.family_bases).toEqual({ nvenc_h264: 'H.264 NVENC 1080p' });
-		expect(d.behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+		expect(d.behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null,
+			ten_bit: 'require_10bit',
+			language_lists: 'leave'
+		});
 		expect(d.imported).toBe(true);
 	});
 });
@@ -91,10 +96,17 @@ describe('sourceBases', () => {
 	});
 
 	it('reads a null behaviours view as Inherit on both', () => {
-		expect(initialDraft(preset({ behaviours: null })).behaviours).toEqual({ deinterlace: null, hw_decode: null });
+		expect(initialDraft(preset({ behaviours: null })).behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: null,
+			ten_bit: null,
+			language_lists: null
+		});
 		expect(initialDraft(preset({ behaviours: { deinterlace: 'off' } })).behaviours).toEqual({
 			deinterlace: 'off',
-			hw_decode: null
+			hw_decode: null,
+			ten_bit: null,
+			language_lists: null
 		});
 	});
 
@@ -127,15 +139,27 @@ describe('draftToCreate / draftToUpdate', () => {
 			extra_args: '--y',
 			handbrake_settings: { common: { A: 1 }, encoders: {} },
 			family_bases: null,
-			behaviours: { deinterlace: null, hw_decode: null },
+			behaviours: { deinterlace: null, hw_decode: null, ten_bit: null, language_lists: null },
 			imported: false
 		});
 	});
 
 	it('saves the behaviours with a null for Inherit', () => {
-		const d = draft({ behaviours: { deinterlace: 'always', hw_decode: null } });
-		expect(draftToUpdate(d).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
-		expect(draftToCreate(d).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+		const d = draft({
+			behaviours: { deinterlace: 'always', hw_decode: null, ten_bit: 'require_10bit', language_lists: 'leave' }
+		});
+		expect(draftToUpdate(d).behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null,
+			ten_bit: 'require_10bit',
+			language_lists: 'leave'
+		});
+		expect(draftToCreate(d).behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null,
+			ten_bit: 'require_10bit',
+			language_lists: 'leave'
+		});
 	});
 
 	it('creates an imported preset as imported, and updates without the flag', () => {

@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
+from arm_backend.config_effects import redrain_parked_applications
 from arm_backend.db import get_session
 from arm_backend.transcode_dispatcher import NO_DOCKER_CLIENT_DETAIL
 from arm_common import Gpu, User
@@ -61,24 +62,32 @@ async def update_gpu(
     # Enabling a never-probed row also schedules its probe. When a probe can't
     # start (the row is busy or already being probed, or this host can't run
     # probes) the update still succeeds and the row stays unprobed.
+    # Either way parked applications are redrained: an enabled device may be what
+    # one waits for (after the probe is reserved, so one awaiting it queues), and
+    # with the last 8-bit device disabled an `any_*` encode falls back to the CPU.
     gpu = (await db.execute(select(Gpu).where(col(Gpu.id) == gpu_id))).scalar_one_or_none()
     if gpu is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="gpu not found")
-    newly_enabled = body.enabled and not gpu.enabled
+    toggled = body.enabled != gpu.enabled
     gpu.enabled = body.enabled
     db.add(gpu)
     await db.commit()
     await db.refresh(gpu)
-    if newly_enabled and gpu.probed_at is None:
+    if toggled and gpu.enabled and gpu.probed_at is None:
         runner = getattr(request.app.state, "gpu_probe_runner", None)
         if runner is not None and runner.capable() and not runner.gpu_in_use(gpu):
             runner.start_probe(gpu_id)
-    return GpuView.model_validate(gpu, from_attributes=True)
+    view = GpuView.model_validate(gpu, from_attributes=True)
+    if toggled:
+        trigger = "gpu enabled" if gpu.enabled else "gpu disabled"
+        await redrain_parked_applications(db, getattr(request.app.state, "ws_hub", None), trigger=trigger)
+    return view
 
 
 @router.delete("/{gpu_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_gpu(
     gpu_id: str,
+    request: Request,
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> None:
@@ -94,6 +103,7 @@ async def delete_gpu(
         )
     await db.delete(gpu)
     await db.commit()
+    await redrain_parked_applications(db, getattr(request.app.state, "ws_hub", None), trigger="gpu deleted")
 
 
 @router.post("/probe", status_code=status.HTTP_202_ACCEPTED, response_model=GpuProbeAllScheduled)

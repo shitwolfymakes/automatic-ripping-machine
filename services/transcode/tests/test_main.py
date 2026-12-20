@@ -321,7 +321,7 @@ async def test_run_encoder_handbrake_gpu_spec_runs_the_family_base(monkeypatch, 
     assert called["preset_file"].name == "arm-preset.json"
     assert called["extra_args"] == "--foo"
     assert called["encoder_args"] == []
-    assert called["behaviours"] is behaviours
+    assert called["behaviours"] == behaviours
     assert called["family"] == "nvenc_h265"
     assert (tmp_path / "out.mkv").read_bytes() == b"h" * 7
     assert not (tmp_path / "out.mkv.arm-inprogress").exists()

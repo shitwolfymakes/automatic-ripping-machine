@@ -3,6 +3,7 @@ and the not-capable guard (ripper-only deployments can't turn it on)."""
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, get_args
 
@@ -16,8 +17,8 @@ from arm_backend.config import Settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import config as config_router
-from arm_common import Config, JobStatus, SessionApplication, SessionApplicationStatus, User
-from arm_common.enums import RetentionPolicy
+from arm_common import Config, JobStatus, SessionApplication, SessionApplicationStatus, TranscodePreset, User
+from arm_common.enums import RetentionPolicy, TenBitBehaviour
 from arm_common.schemas import ApplySkippedReason
 
 from tests._fakes import FakeSession
@@ -470,13 +471,13 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
 
 @pytest.mark.parametrize(
     "reason",
-    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled"}),
+    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled", "schema_pending", "ten_bit_unavailable"}),
 )
 async def test_an_application_held_for_another_reason_leaves_the_drive_default_to_apply(
     monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    """Only a promoted application, or one held while transcoding is off,
-    keeps the operator's choice; any other hold lets the drive default apply."""
+    """Only a promoted application, or one held until it can encode, keeps the
+    operator's choice; any other hold lets the drive default apply."""
     held = session_drain.ResolveFanOutOutcome(
         application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
         tasks=[],
@@ -496,3 +497,106 @@ async def test_an_application_held_for_another_reason_leaves_the_drive_default_t
     job = type("J", (), {"id": "job_1"})()
     assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
     assert auto_applied == ["job_1"]
+
+
+@pytest.mark.parametrize("reason", ["schema_pending", "ten_bit_unavailable"])
+async def test_an_application_held_until_it_can_encode_keeps_the_operators_choice(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    held = session_drain.ResolveFanOutOutcome(
+        application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
+        tasks=[],
+        skipped_reason=reason,  # type: ignore[arg-type]
+        error_detail="held",
+    )
+
+    async def _drain(*_a: Any, **_k: Any) -> list[session_drain.ResolveFanOutOutcome]:
+        return [held]
+
+    async def _auto(*_a: Any) -> None:
+        raise AssertionError("the drive default must not queue a second encode")
+
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    monkeypatch.setattr(session_drain, "maybe_auto_apply_session", _auto)
+    job = type("J", (), {"id": "job_1"})()
+    assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
+
+
+def _seed_held_for_ten_bit(db: FakeSession, config_row: Config) -> TranscodePreset:
+    from arm_common import Gpu, GpuStatus, GpuVendor
+
+    config_row.transcode_ten_bit = TenBitBehaviour.REQUIRE_10BIT
+    _seed_parked_encode(db, job_status=JobStatus.RIPPED)
+    db.rows["gpus"] = [
+        Gpu(
+            id="gpu_nv",
+            vendor=GpuVendor.NVENC,
+            device_path="nvidia://0",
+            encoder_kinds=["h265"],
+            status=GpuStatus.AVAILABLE,
+            probed_at=datetime.now(UTC),
+        )
+    ]
+    preset = db.rows["transcode_presets"][0]
+    preset.encoder, preset.preset_ref = "nvenc_h265", None
+    preset.handbrake_settings = {"common": {}, "encoders": {"nvenc_h265": {"bit_depth": 10}}}
+    preset.is_builtin = False
+    return preset
+
+
+def test_allowing_eight_bit_promotes_an_application_held_by_require(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path
+) -> None:
+    _seed_held_for_ten_bit(db, config_row)
+    c, _hub = _client_with_hub(signing_key, db)
+
+    r = c.patch("/api/config", json={"transcode_ten_bit": "allow_8bit"})
+
+    assert r.status_code == 200, r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+
+
+def test_a_profile_override_promotes_an_application_held_by_require(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path
+) -> None:
+    from arm_backend.handbrake_schema_store import SchemaStore
+    from arm_backend.routers import transcode_presets
+    from tests._hb_schema import fixture_schema
+
+    preset = _seed_held_for_ten_bit(db, config_row)
+    c, _hub = _client_with_hub(signing_key, db)
+    store = SchemaStore()
+    store.replace(fixture_schema())
+    c.app.state.handbrake_schema_store = store  # type: ignore[attr-defined]
+    c.app.include_router(transcode_presets.router)  # type: ignore[attr-defined]
+    url = f"/api/transcode-presets/{preset.id}"
+
+    renamed = c.patch(url, json={"name": "n"})
+    assert renamed.status_code == 200, renamed.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+
+    r = c.patch(url, json={"behaviours": {"ten_bit": "allow_8bit"}})
+
+    assert r.status_code == 200, r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+
+
+@pytest.mark.parametrize("remove", ["disable", "delete"])
+def test_removing_the_last_eight_bit_gpu_promotes_an_any_encode_held_by_require(
+    signing_key: bytes, db: FakeSession, config_row: Config, media_root: Path, remove: str
+) -> None:
+    """With no device left for the codec an `any_*` profile encodes on the CPU, which needs no 10-bit GPU."""
+    from arm_backend.routers import gpus
+
+    preset = _seed_held_for_ten_bit(db, config_row)
+    preset.encoder = "any_h265"
+    c, _hub = _client_with_hub(signing_key, db)
+    c.app.include_router(gpus.router)  # type: ignore[attr-defined]
+
+    if remove == "disable":
+        r = c.patch("/api/gpus/gpu_nv", json={"enabled": False})
+    else:
+        r = c.delete("/api/gpus/gpu_nv")
+
+    assert r.status_code in (200, 204), r.text
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED

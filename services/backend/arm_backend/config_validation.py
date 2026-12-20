@@ -1,5 +1,6 @@
 """Checks a config PATCH body, before anything is written."""
 
+import re
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -12,6 +13,8 @@ from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
 _NON_EDITABLE_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if not m.editable)
 
 _RANKED_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "ranked"}
+_LANGUAGE_KEYS = tuple(m.key for m in CONFIG_FIELD_META if m.type == "languages")
+_ISO_639_2 = re.compile(r"[a-z]{3}")
 _ENUM_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "enum" and m.key != "on_previously_ripped"}
 
 
@@ -118,6 +121,20 @@ def _validate_ranked_fields(fields: dict[str, Any]) -> None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: duplicate values")
 
 
+def _validate_language_lists(fields: dict[str, Any]) -> None:
+    for key in _LANGUAGE_KEYS:
+        if key not in fields:
+            continue
+        values = fields[key]
+        if values is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a list")
+        bad = [v for v in values if not _ISO_639_2.fullmatch(v)]
+        if bad:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: not ISO 639-2 code(s) {bad}")
+        if len(set(values)) != len(values):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: duplicate values")
+
+
 def _validate_episode_tolerance(fields: dict[str, Any], raw: dict[str, Any]) -> None:
     if "episode_match_tolerance_seconds" in fields:
         tol = fields["episode_match_tolerance_seconds"]
@@ -158,6 +175,7 @@ def validate_config_update(fields: dict[str, Any], raw: dict[str, Any], cfg: Con
     _validate_iso_rip_cap(fields)
     _validate_transcode_enabled_not_null(fields)
     _validate_ranked_fields(fields)
+    _validate_language_lists(fields)
     _validate_episode_tolerance(fields, raw)
     _validate_auto_apply_flags(fields)
     _validate_not_null_columns(fields)

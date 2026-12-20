@@ -9231,6 +9231,54 @@
               }
             ]
           },
+          "transcode_ten_bit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenBitBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "transcode_language_lists": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LanguageListsBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "audio_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Languages"
+          },
           "notifications_enabled": {
             "anyOf": [
               {
@@ -9506,6 +9554,26 @@
           "transcode_hw_decode": {
             "$ref": "#/components/schemas/HwDecodeBehaviour"
           },
+          "transcode_ten_bit": {
+            "$ref": "#/components/schemas/TenBitBehaviour"
+          },
+          "transcode_language_lists": {
+            "$ref": "#/components/schemas/LanguageListsBehaviour"
+          },
+          "audio_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Subtitle Languages"
+          },
           "default_retention_policy": {
             "$ref": "#/components/schemas/RetentionPolicy"
           },
@@ -9661,6 +9729,10 @@
           "miss_titles_kept",
           "transcode_deinterlace",
           "transcode_hw_decode",
+          "transcode_ten_bit",
+          "transcode_language_lists",
+          "audio_languages",
+          "subtitle_languages",
           "default_retention_policy",
           "notification_apprise_urls",
           "notifications_enabled",
@@ -11765,6 +11837,14 @@
               }
             ],
             "title": "Probe Error"
+          },
+          "probe_encoder_errors": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Probe Encoder Errors",
+            "default": {}
           }
         },
         "type": "object",
@@ -13895,6 +13975,14 @@
         "title": "KeydbStatusReport",
         "description": "Body of POST /api/ripper/keydb-status \u2014 the ripper's community-keydb\nfetch outcome. Global (not per-drive); the backend writes it to the Config\nsingleton. `vuk_count` / `age_days` are present on ok / fresh_kept.\nBoth fields are None on all other states."
       },
+      "LanguageListsBehaviour": {
+        "type": "string",
+        "enum": [
+          "fill",
+          "leave"
+        ],
+        "title": "LanguageListsBehaviour"
+      },
       "LoginRequest": {
         "properties": {
           "username": {
@@ -15807,6 +15895,26 @@
                 "type": "null"
               }
             ]
+          },
+          "ten_bit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TenBitBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "language_lists": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LanguageListsBehaviour"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -16043,7 +16151,7 @@
           "media_root"
         ],
         "title": "RegisterTranscoderResponse",
-        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the deinterlace and\nhardware-decode choices resolved for this task's profile and disc; None\nwithout a transcode preset."
+        "description": "Bootstrap bundle the transcoder needs before it can claim + run.\n\n`raw_input_path` is the absolute path the transcoder should read from\n(`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for\naudio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's\n`output_path` is where the final file lands. `music_tags` is set for a\nmusic job's track only. `behaviours` are the choices resolved\nfor this task's profile, disc and claimed device, including `eight_bit_only`\nand the language lists; None without a transcode preset."
       },
       "RenameRequest": {
         "properties": {
@@ -16097,7 +16205,9 @@
                   "no_outputs",
                   "media_mismatch",
                   "transcode_disabled",
-                  "encoder_unavailable"
+                  "encoder_unavailable",
+                  "schema_pending",
+                  "ten_bit_unavailable"
                 ]
               },
               {
@@ -16322,6 +16432,39 @@
           "hw_decode": {
             "type": "boolean",
             "title": "Hw Decode"
+          },
+          "eight_bit_only": {
+            "type": "boolean",
+            "title": "Eight Bit Only",
+            "default": false
+          },
+          "audio_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Audio Languages"
+          },
+          "subtitle_languages": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtitle Languages"
           }
         },
         "type": "object",
@@ -18323,6 +18466,14 @@
           "expansion"
         ],
         "title": "TemplatePreviewResponse"
+      },
+      "TenBitBehaviour": {
+        "type": "string",
+        "enum": [
+          "allow_8bit",
+          "require_10bit"
+        ],
+        "title": "TenBitBehaviour"
       },
       "TrackClaim": {
         "properties": {
