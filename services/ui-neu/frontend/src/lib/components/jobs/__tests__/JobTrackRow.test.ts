@@ -28,6 +28,7 @@ vi.mock('$lib/stores/auth', async () => {
 });
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	searchMetadata: vi.fn(),
 	fetchMediaDetail: vi.fn(),
 	clearTrackTitle: vi.fn(),
@@ -639,10 +640,9 @@ describe('JobTrackRow', () => {
 			vi.mocked(searchMetadata).mockResolvedValue({ candidates: [picked] });
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderRow(pilot(), { editing: true });
-			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByText('Picked'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(ontitleapplied).toHaveBeenCalledTimes(1));
 		});
 	});

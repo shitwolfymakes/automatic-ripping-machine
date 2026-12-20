@@ -38,6 +38,7 @@ vi.mock('$lib/stores/auth', async () => {
 });
 
 vi.mock('$lib/api/jobs', () => ({
+	fetchMatchDetails: vi.fn(() => Promise.resolve({ candidates: [] })),
 	fetchJob: vi.fn(),
 	fetchNamingPreview: vi.fn(),
 	updateTrack: vi.fn(),
@@ -1352,12 +1353,11 @@ describe('tracks table', () => {
 			loadJobPage();
 			await screen.findByText('Tracks (1)');
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
-			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByText('Picked'));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalled());
-			await waitFor(() => expect(screen.queryByRole('button', { name: 'Apply' })).not.toBeInTheDocument());
+			await waitFor(() => expect(screen.queryByRole('button', { name: 'Use this match' })).not.toBeInTheDocument());
 			await waitFor(() => expect(mockFetchJob).toHaveBeenCalledTimes(2));
 		});
 
