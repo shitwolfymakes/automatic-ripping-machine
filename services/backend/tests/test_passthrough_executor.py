@@ -14,6 +14,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+import pytest
 
 from arm_backend.config import Settings
 from arm_backend.passthrough_executor import IN_PROCESS_CLAIMANT, execute_passthrough_task
@@ -31,6 +32,7 @@ from arm_common import (
 from arm_common.enums import TrackKind
 from tests._fakes import FakeSession
 from tests._logs import LineCapture, log_commits
+from tests._settle_hooks import assert_both_hooks_ran, record_settle_hooks
 
 
 def _settings(**overrides: Any) -> Settings:
@@ -990,3 +992,18 @@ async def test_passthrough_session_completed_follows_the_commit_and_the_task_lin
 
     order = job_log.events("commit", "transcode.completed", "session.completed")
     assert order[-3:] == ["commit", "transcode.completed", "session.completed"]
+
+
+async def test_passthrough_settle_runs_both_settle_hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from arm_backend import passthrough_executor, transcode_apply
+
+    calls = record_settle_hooks(monkeypatch, transcode_apply, passthrough_executor)
+    raw = tmp_path / "raw" / "job1" / "t0.mkv"
+    raw.parent.mkdir(parents=True)
+    raw.write_bytes(b"data")
+    db = _with_job(_db(track_output_path=str(raw), task_output_path="Title (2020)/t0.mkv"))
+    hub, _sent = _hub_with_recorder()
+
+    assert await execute_passthrough_task(db, db.rows["transcode_tasks"][0], hub, _settings(MEDIA_ROOT=str(tmp_path)))
+
+    assert_both_hooks_ran(calls, "sap_x")
