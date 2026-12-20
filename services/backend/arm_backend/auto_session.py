@@ -44,7 +44,7 @@ from arm_backend.staging import ensure_stage_rows
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import ResolveOutcome, resolve_job
 from arm_backend.title_map_service import job_stereo_3d_refs, rippable_refs, stored_scan
-from arm_backend.version_policy import recompute_ticks
+from arm_backend.version_policy import adopt_session_versions, recompute_ticks
 from arm_backend.transcode_apply import (
     ResolvedTask,
     claim_default_album_dir,
@@ -377,6 +377,8 @@ async def _park_waiting_identify(
     if hold is not None:
         record_parked_reason(application, hold.skipped_reason, encoder=hold.encoder)
     db.add(application)
+    await db.flush()
+    await adopt_session_versions(db, job)
     await db.commit()
     await db.refresh(application)
     return ApplySessionOutcome(
@@ -425,7 +427,9 @@ def _log_apply_result(outcome: ApplySessionOutcome, sess: Session, job: Job, sou
 
 async def _refresh_version_ticks(db: AsyncSession, hub: WSHub | None, job: Job, tracks: list[Track]) -> None:
     """A session applied (parked) before the rip decides whether the disc transcodes (D60), which moves the
-    2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session."""
+    2D/3D pick: recompute the job's ticks, whose transcode signal reads that parked session. The parked
+    session is also the one whose versions default the job takes, unless the operator set it on the card."""
+    await adopt_session_versions(db, job)
     scan = stored_scan(job)
     if job.status not in PRE_RIP_JOB_STATUSES or scan is None or not tracks:
         return

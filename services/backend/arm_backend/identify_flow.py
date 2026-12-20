@@ -42,7 +42,7 @@ from arm_backend.identity.sources.thediscdb_snapshot import DiscMatch, SnapshotS
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.rip_settings import resolve_rip_method
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_tracks_for_review, select_tracks_on_miss
-from arm_backend.version_policy import SelectionPolicy, selection_policy
+from arm_backend.version_policy import SelectionPolicy, adopt_session_versions, selection_policy
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -325,7 +325,7 @@ class IdentifyFlow:
                 # The method is snapshotted here: what the review shows is what Start does, whatever the settings say
                 # by then.
                 rip_method=resolve_rip_method(self.cfg, drive) if scan.disc_type in VIDEO_DISC_TYPES else None,
-                tick_one_version=cfg.tick_one_version if scan.disc_type in VIDEO_DISC_TYPES else None,
+                tick_one_version=True if scan.disc_type in VIDEO_DISC_TYPES else None,
             )
             self.session.add(job)
             await self.session.flush()
@@ -825,6 +825,9 @@ class IdentifyFlow:
             self.thediscdb_match = await self._lookup_thediscdb(job, scan)
 
         await self._adopt_pending_session(job)
+        if not self.already_identified:
+            # The policy comes from the session this job will use; the rows persisted below tick by it.
+            await adopt_session_versions(self.session, job)
 
         if self.already_identified:
             # Guard 1: preserve existing identity — do not re-run the dispatcher or

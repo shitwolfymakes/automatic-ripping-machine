@@ -232,11 +232,6 @@
       "page": "guide/configuring-arm",
       "section": "Keys"
     },
-    "config.tick_one_version": {
-      "type": "internal",
-      "page": "guide/configuring-arm",
-      "section": "Rip / transcode behaviour"
-    },
     "config.tmdb_api_key": {
       "type": "external",
       "url": "https://developer.themoviedb.org/docs/getting-started"
@@ -414,6 +409,9 @@
       "type": "internal",
       "page": "guide/configuring-arm",
       "section": "Rip presets, transcode presets, and sessions"
+    },
+    "form.session.versions": {
+      "none": "Self-explanatory: whether a video disc that holds the same film more than once ticks one version or every version; each disc's review card can change it."
     },
     "form.transcode_preset.container": {
       "none": "Self-explanatory: the output file format, listed by its extension."

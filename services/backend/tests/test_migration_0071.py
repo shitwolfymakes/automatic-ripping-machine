@@ -4,7 +4,7 @@ Rendered offline like test_migration_chain."""
 
 from __future__ import annotations
 
-from arm_common import Config, Job
+from arm_common import Job
 from tests.test_migration_chain import _render_sql
 
 _PARENT = "0070_track_title_class"
@@ -32,9 +32,8 @@ def test_0071_backfills_video_jobs_before_start() -> None:
 
 
 def test_0071_matches_the_models() -> None:
-    config = Config.__table__.columns["tick_one_version"]  # type: ignore[attr-defined]
+    # The config column 0071 adds moves to the sessions in 0082 (test_migration_0082).
     job = Job.__table__.columns["tick_one_version"]  # type: ignore[attr-defined]
-    assert not config.nullable
     assert job.nullable
 
 

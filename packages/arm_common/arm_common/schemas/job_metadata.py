@@ -162,6 +162,9 @@ class JobFlags(BaseModel):
     # A missed video disc parked under block_on_miss: it has no review
     # countdown and only the operator's Start releases it.
     blocked_miss: bool = False
+    # The operator set this job's "one version / every version" choice on the card, so a change of
+    # session no longer re-derives it from the session's default.
+    versions_overridden: bool = False
 
 
 class PreviouslyRipped(BaseModel):

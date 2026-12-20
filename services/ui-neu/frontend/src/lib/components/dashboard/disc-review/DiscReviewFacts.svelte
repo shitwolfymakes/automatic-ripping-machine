@@ -219,6 +219,10 @@
 				{:else}
 					<span class="disc-review-widget-value">{oneVersion ? 'One per film' : 'Every version'}</span>
 				{/if}
+				<!-- Until the operator changes it here, the value is the session's default. -->
+				<span class="disc-review-widget-muted" data-testid="versions-hint"
+					>{jobMeta.versions_overridden ? 'changed for this job' : 'from the session'}</span
+				>
 			</dd>
 		</div>
 	{/if}
