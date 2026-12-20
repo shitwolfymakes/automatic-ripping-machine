@@ -22,6 +22,10 @@
 		/** Why this track's last include toggle failed, or null. */
 		excludeError?: string | null;
 		ontitleapplied: () => void;
+		/** Asks to cancel this title's rip (the table confirms it). */
+		oncancelrip?: () => void;
+		/** This title's rip cancel is in flight. */
+		cancellingRip?: boolean;
 	}
 
 	let {
@@ -34,7 +38,9 @@
 		oncloseedit,
 		onexcludedchange,
 		excludeError = null,
-		ontitleapplied
+		ontitleapplied,
+		oncancelrip,
+		cancellingRip = false
 	}: Props = $props();
 
 	// `checked={!track.excluded}` writes the input only when the value changes,
@@ -163,6 +169,11 @@
 			<StatusBadge status={track.status} />
 			{#if track.attempts > 1}
 				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+			{/if}
+			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+					{cancellingRip ? 'Cancelling...' : 'Cancel'}
+				</button>
 			{/if}
 		</span>
 	</td>

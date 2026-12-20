@@ -6,13 +6,13 @@ from typing import Any
 
 import httpx
 
-from arm_common import DiscType, Job, JobStatus, log_event, with_log_context
+from arm_common import DiscType, Job, JobStatus, TrackStatus, log_event, with_log_context
 from arm_common.schemas import JobView, RipStartResponse, ScanResult, WSEnvelope
 from arm_ripper import raw_dir
 from arm_ripper.backend_client import BackendClient
 from arm_ripper.background_tasks import spawn_tracked
 from arm_ripper.backend_retry import BackendRetry
-from arm_ripper.disc_rip import DiscRip
+from arm_ripper.disc_rip import DROP_OUTCOMES, DiscRip
 from arm_ripper.drive_handle import DriveHandle
 from arm_ripper.eject import Ejector
 from arm_ripper.makemkv_prep import MakeMKVPrep
@@ -123,6 +123,10 @@ class JobController:
         # sync); kept here so overlapping abandon signals don't stack
         # umount/eject subprocess retries. Set inside `_spawn_eject` only.
         self._eject_task: asyncio.Task[None] | None = None
+        # The disc rip under way, which a `track.cancel_rip` command drops a title from; and those drops, which run
+        # off the WS handler.
+        self._disc_rip: DiscRip | None = None
+        self._drop_tasks: set[asyncio.Task[None]] = set()
 
     @property
     def _device_path(self) -> str | None:
@@ -219,6 +223,7 @@ class JobController:
             "review.pause": self._on_wake_command,
             "manual.trigger": self._on_manual_trigger,
             "job.abandoned": self._on_job_abandoned,
+            "track.cancel_rip": self._on_track_cancel_rip,
         }
         handler = handlers.get(envelope.event_type)
         if handler is None:
@@ -248,6 +253,21 @@ class JobController:
             logger.warning("manual.trigger with non-string session_id: %r", session_id)
             session_id = None
         asyncio.create_task(self.handle_manual_trigger(session_id))
+
+    def _on_track_cancel_rip(self, envelope: WSEnvelope) -> None:
+        """Drop the payload's track from the rip under way, when that rip is of the payload's job: cancelled by the
+        operator, or skipped when it was unticked before a per-title rip reached it."""
+        payload = _command_payload(envelope)
+        job_id, track_id = payload.get("job_id"), payload.get("track_id")
+        outcome = payload.get("outcome")
+        if not isinstance(job_id, str) or not isinstance(track_id, str) or outcome not in DROP_OUTCOMES:
+            logger.warning("track.cancel_rip with a bad payload: %s", envelope.payload)
+            return
+        disc_rip = self._disc_rip
+        if disc_rip is None or self._active_job_id != job_id:
+            logger.info("track.cancel_rip for job_id=%s, which this drive is not ripping; ignored", job_id)
+            return
+        spawn_tracked(disc_rip.cancel_title(track_id, TrackStatus(outcome)), self._drop_tasks)
 
     def _on_job_abandoned(self, envelope: WSEnvelope) -> None:
         """Abandon the payload's job, then wake a pipeline parked on it so it sees the new status."""
@@ -538,7 +558,7 @@ class JobController:
     ) -> None:
         """Rip every title of the disc, report rip-complete and eject. `restart_resume` is a rip the boot probe
         resumed after a ripper restart."""
-        await DiscRip(
+        self._disc_rip = DiscRip(
             backend=self._backend,
             ws=self._ws,
             ejector=self._ejector,
@@ -550,4 +570,8 @@ class JobController:
             device_path=device_path,
             rip_start=rip_start,
             restart_resume=restart_resume,
-        ).run()
+        )
+        try:
+            await self._disc_rip.run()
+        finally:
+            self._disc_rip = None

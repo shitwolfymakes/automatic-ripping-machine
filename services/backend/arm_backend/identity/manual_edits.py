@@ -12,6 +12,7 @@ from arm_backend.identity.proposals import (
 )
 from arm_backend.identity.resolve_service import identity_snapshot
 from arm_backend.identity.stage_runner import EpisodeStageRunner
+from arm_backend.rip_item_cancel import skip_unticked_mid_rip
 from arm_backend.ws import WSHub
 from arm_common import Job, TrackStatus
 from arm_common.models import Track
@@ -38,10 +39,14 @@ def _apply_job_fields(job: Job, req: JobUpdateRequest) -> bool:
     return record_manual_job(job, job_identity) if job_identity else False
 
 
+# A track dropped from its rip, whose title has no file to transcode.
+_UNRIPPED = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
+
+
 def _refuse_unripped_tick(track: Track, edit: TrackEditRequest) -> None:
-    """422 when the edit ticks a SKIPPED track: it was not ripped, so there is no file to transcode. Unticking is
-    always allowed."""
-    if track.status == TrackStatus.SKIPPED and edit.excluded is False:
+    """422 when the edit ticks a SKIPPED or CANCELLED track: it was not ripped, so there is no file to transcode.
+    Unticking is always allowed."""
+    if track.status in _UNRIPPED and edit.excluded is False:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="this title was not ripped; rip the disc again to get it",
@@ -63,9 +68,13 @@ def _apply_track_edit(job: Job, track: Track, edit: TrackEditRequest) -> bool:
     return identity_touched
 
 
-async def _apply_track_edits(db: AsyncSession, job: Job, edits: list[TrackEditRequest]) -> tuple[list[str], bool]:
+async def _apply_track_edits(
+    db: AsyncSession, job: Job, edits: list[TrackEditRequest]
+) -> tuple[list[str], bool, list[Track]]:
+    """Apply the edits; returns the edited track ids, whether an identity field changed, and the tracks unticked."""
     identity_touched = False
     edited_track_ids: list[str] = []
+    unticked: list[Track] = []
     rows = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
     by_id = {t.id: t for t in rows}
     # Duplicate track_ids in req.tracks → last-wins (idempotent setattr);
@@ -83,7 +92,9 @@ async def _apply_track_edits(db: AsyncSession, job: Job, edits: list[TrackEditRe
             identity_touched = True
         db.add(track)
         edited_track_ids.append(track.id)
-    return edited_track_ids, identity_touched
+        if edit.excluded is True:
+            unticked.append(track)
+    return edited_track_ids, identity_touched, unticked
 
 
 async def _emit_track_updates(
@@ -119,8 +130,9 @@ async def apply_manual_edits(
 
     edited_track_ids: list[str] = []
     track_identity_touched = False
+    unticked: list[Track] = []
     if req.tracks is not None:
-        edited_track_ids, track_identity_touched = await _apply_track_edits(db, job, req.tracks)
+        edited_track_ids, track_identity_touched, unticked = await _apply_track_edits(db, job, req.tracks)
 
     resolver_track_ids: frozenset[str] = frozenset()
     if job_identity_touched or track_identity_touched:
@@ -128,6 +140,7 @@ async def apply_manual_edits(
         resolver_track_ids = outcome.track_ids
     await db.flush()
     await _emit_track_updates(db, hub, job.id, edited_track_ids, resolver_track_ids)
+    await skip_unticked_mid_rip(db, hub, job, unticked)
     await db.commit()
     await db.refresh(job)
     if stage_runner is not None and identity_snapshot(job) != before_identity:

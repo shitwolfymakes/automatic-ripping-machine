@@ -17,7 +17,9 @@ if TYPE_CHECKING:
     from arm_backend.ws import WSHub
 
 
-async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False) -> None:
+async def abandon_job_transition(
+    db: AsyncSession, hub: WSHub, job: Job, *, delete_raw: bool = False, command_ripper: bool = True
+) -> None:
     """Move a non-terminal job to `abandoned` and tell the ripper to clean up.
 
     Two cases the ripper handles via the `job.abandoned` WS command:
@@ -31,6 +33,9 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
     `/raw` mounted; doing the rmtree here would silently no-op. Even when
     there's no active task, the ripper still runs the rmtree against any
     orphaned partial-rip directory.
+
+    `command_ripper=False` skips the `job.abandoned` command when the ripper
+    itself asked for the abandon and has already stopped working on the job.
     """
     job.status = JobStatus.ABANDONED
     db.add(job)
@@ -49,13 +54,14 @@ async def abandon_job_transition(db: AsyncSession, hub: WSHub, job: Job, *, dele
     # job, optionally rmtree /raw/<id>/. Also wakes a parked
     # `_await_resolution` waiter (handler treats the message as a generic
     # "drive state changed; re-poll" signal).
-    await hub.emit(
-        topic=f"ripper.commands.{job.drive_id}",
-        event_type="job.abandoned",
-        payload=payload,
-        job_id=job.id,
-        session=db,
-    )
+    if command_ripper:
+        await hub.emit(
+            topic=f"ripper.commands.{job.drive_id}",
+            event_type="job.abandoned",
+            payload=payload,
+            job_id=job.id,
+            session=db,
+        )
     await hub.emit(
         topic="ripper.events",
         event_type="rip.abandoned",

@@ -62,7 +62,7 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> int:
     """Reset one job for crash recovery. Caller commits.
 
     - Set `job.resumed_from_crash = True` (no-op if already true).
-    - For every track on the job that is not QUEUED or SKIPPED (never read, so nothing to redo), set status to
+    - For every track on the job that is not QUEUED, SKIPPED or CANCELLED (never to be read, so nothing to redo), set status to
       QUEUED and increment `attempts`. Tracks already QUEUED are left alone (idempotent re-runs do not inflate
       counters). A DONE track whose file is intact is kept DONE when the job's rip skips finished titles
       (`keeps_settled_titles`); on a rip that reads the whole disc again it is queued, since the ripper would
@@ -75,7 +75,7 @@ async def reset_job_for_recovery(db: AsyncSession, job: Job) -> int:
     keeps = keeps_settled_titles(job.disc_type, [t.kind for t in all_tracks])
     touched = 0
     for track in all_tracks:
-        if track.status in (TrackStatus.QUEUED, TrackStatus.SKIPPED):
+        if track.status in (TrackStatus.QUEUED, TrackStatus.SKIPPED, TrackStatus.CANCELLED):
             continue
         if keeps and track.status == TrackStatus.DONE and await asyncio.to_thread(_finished_file_intact, track):
             continue
