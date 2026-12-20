@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
@@ -12,6 +13,7 @@ from arm_common import (
     Config,
     DiscType,
     Drive,
+    DriveKind,
     Job,
     MediaType,
     Session,
@@ -19,7 +21,7 @@ from arm_common import (
     SessionApplicationStatus,
     SessionRoute,
 )
-from arm_common.enums import VIDEO_MEDIA_TYPES
+from arm_common.enums import VIDEO_MEDIA_TYPES, SessionNote, SessionReason
 from arm_common.schemas.job_metadata import flag_is_set
 
 logger = logging.getLogger("arm_backend.session_routing")
@@ -61,74 +63,100 @@ def routing_media_type(job: Job) -> MediaType | None:
     return None
 
 
-async def resolve_routed_session_id(db: AsyncSession, job: Job) -> str | None:
-    """Which session is ROUTED to this job.
+@dataclass(frozen=True)
+class SessionDecision:
+    """Which session routing chose and why: the rung that produced it and the rungs it passed over."""
 
-    Resolution order (single source of truth - rip-start's preset choice and
-    the naming preview resolve through this same helper so neither can drift
-    from the apply path):
-      1. `job.pending_session_id` - explicit per-rip choice.
-      2. `drive.default_session_id` - the persistent per-drive default, but
-         ONLY when it's compatibility-gated: the drive default wins when
-         the routing media type (`routing_media_type`: the job's
-         media_type, or music for a CD) is None (nothing to disagree with
-         yet) OR the
-         drive-default session's media_type is `media_types_compatible`
-         with the job's. Otherwise (e.g. a movie drive default on a music CD
-         job) it's skipped in favor of steps 3-4 - a drive default must not
-         permanently swallow a media type it was never meant for. A
-         dangling `default_session_id` (the session row no longer exists)
-         also falls through to routes, logged at DEBUG.
+    session_id: str | None
+    reason: SessionReason
+    notes: tuple[SessionNote, ...] = ()
+
+
+async def _drive_default_rung(
+    db: AsyncSession, job: Job, media_type: MediaType | None
+) -> tuple[str | None, SessionNote | None]:
+    """The drive-default rung: the session id when it applies, else the note for why it was passed.
+
+    The default wins only when it is compatibility-gated: the routing media type is None (nothing to
+    disagree with yet) or the default session's media type is `media_types_compatible` with it, so a
+    movie default never swallows a music CD. A dangling default (the session row is gone) is passed
+    over, logged at DEBUG."""
+    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    if drive is None or drive.default_session_id is None:
+        virtual = drive is not None and drive.kind == DriveKind.VIRTUAL
+        return None, SessionNote.VIRTUAL_DRIVE if virtual else SessionNote.NO_DRIVE_DEFAULT
+    if media_type is None:
+        return drive.default_session_id, None
+    default_sess = (
+        await db.execute(select(Session).where(col(Session.id) == drive.default_session_id))
+    ).scalar_one_or_none()
+    if default_sess is None:
+        logger.debug(
+            "decide_session: drive default session_id=%s missing for drive_id=%s; falling through to routes",
+            drive.default_session_id,
+            drive.id,
+        )
+        return None, SessionNote.DRIVE_DEFAULT_MISSING
+    if default_sess.media_type is None or media_types_compatible(media_type, default_sess.media_type):
+        return drive.default_session_id, None
+    return None, SessionNote.DRIVE_DEFAULT_INCOMPATIBLE
+
+
+async def decide_session(db: AsyncSession, job: Job, *, ignore_pick: bool = False) -> SessionDecision:
+    """Which session is ROUTED to this job, and why (the one place routing is decided: rip-start's
+    preset choice and the naming preview resolve through it so neither can drift from the apply path).
+
+    Resolution order:
+      1. `job.pending_session_id` - explicit per-rip choice (skipped with `ignore_pick`).
+      2. `drive.default_session_id`, compatibility-gated (see `_drive_default_rung`).
       3. `session_routes` row matching `(job.media_type, job.disc_type)` exactly.
       4. `session_routes` wildcard row matching `(job.media_type, NULL)`.
-      5. None.
-    Steps 3-4 are skipped when the routing media type is None (a
-    never-identified non-CD disc) - a route is keyed on media_type, so there
-    is nothing to match. No
-    `auto_transcode_on_idle` gating: routing shapes the rip and the preview;
-    whether rip-complete may QUEUE the routed session unattended is
-    `auto_apply_allowed`'s question. Returns None when nothing routes.
+      5. Nothing.
+    Steps 3-4 are skipped when the routing media type is None (a never-identified non-CD disc): a
+    route is keyed on media_type, so there is nothing to match. No `auto_transcode_on_idle` gating:
+    routing shapes the rip and the preview; whether rip-complete may QUEUE the routed session
+    unattended is `auto_apply_allowed`'s question.
     """
-    pending = _pending_session_id(job)
+    pending = None if ignore_pick else _pending_session_id(job)
     if pending is not None:
-        return pending
+        return SessionDecision(pending, SessionReason.PICKED)
     media_type = routing_media_type(job)
-    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
-    if drive is not None and drive.default_session_id is not None:
-        if media_type is None:
-            return drive.default_session_id
-        default_sess = (
-            await db.execute(select(Session).where(col(Session.id) == drive.default_session_id))
-        ).scalar_one_or_none()
-        if default_sess is None:
-            logger.debug(
-                "resolve_routed_session_id: drive default session_id=%s missing for drive_id=%s; "
-                "falling through to routes",
-                drive.default_session_id,
-                drive.id,
-            )
-        elif default_sess.media_type is None or media_types_compatible(media_type, default_sess.media_type):
-            return drive.default_session_id
-        # else: incompatible drive default — fall through to session_routes.
-
+    default_id, note = await _drive_default_rung(db, job, media_type)
+    if default_id is not None:
+        return SessionDecision(default_id, SessionReason.DRIVE_DEFAULT)
+    notes: list[SessionNote] = [] if note is None else [note]
     if media_type is None:
-        return None
+        notes.append(SessionNote.MEDIA_TYPE_UNKNOWN)
+        return SessionDecision(None, SessionReason.NONE, tuple(notes))
+    route_id, route_reason = await _route_for(db, media_type, job.disc_type)
+    if route_id is None:
+        notes.append(SessionNote.NO_ROUTE)
+    return SessionDecision(route_id, route_reason, tuple(notes))
 
-    return await route_session_id_for(db, media_type, job.disc_type)
+
+async def resolve_routed_session_id(db: AsyncSession, job: Job) -> str | None:
+    """The id of the session routed to this job, None when nothing routes (see `decide_session`)."""
+    return (await decide_session(db, job)).session_id
 
 
-async def route_session_id_for(db: AsyncSession, media_type: MediaType, disc_type: DiscType | None) -> str | None:
-    """SessionRoute lookup: the exact (media_type, disc_type) route, then the
-    (media_type, NULL) wildcard. Shared by job routing and the setup
-    walkthrough's read-only disc-routes summary."""
+async def _route_for(
+    db: AsyncSession, media_type: MediaType, disc_type: DiscType | None
+) -> tuple[str | None, SessionReason]:
+    """SessionRoute lookup: the exact (media_type, disc_type) route, then the (media_type, NULL) wildcard."""
     routes = (await db.execute(select(SessionRoute).where(col(SessionRoute.media_type) == media_type))).scalars().all()
     exact = next((r for r in routes if r.disc_type == disc_type), None)
     if exact is not None:
-        return exact.session_id
+        return exact.session_id, SessionReason.ROUTE
     wildcard = next((r for r in routes if r.disc_type is None), None)
     if wildcard is not None:
-        return wildcard.session_id
-    return None
+        return wildcard.session_id, SessionReason.ROUTE_ANY_DISC
+    return None, SessionReason.NONE
+
+
+async def route_session_id_for(db: AsyncSession, media_type: MediaType, disc_type: DiscType | None) -> str | None:
+    """The session id `_route_for` finds. Shared by job routing and the setup walkthrough's read-only
+    disc-routes summary."""
+    return (await _route_for(db, media_type, disc_type))[0]
 
 
 # Every application status but CANCELLED: the job still carries that choice.
@@ -154,7 +182,7 @@ async def _has_live_application(db: AsyncSession, job: Job) -> bool:
 
 async def auto_apply_held_back(db: AsyncSession, job: Job) -> str | None:
     """Why rip-complete may not queue the ROUTED session
-    (`resolve_routed_session_id` — pending choice, else the
+    (`decide_session` — pending choice, else the
     compatibility-gated drive default, else `session_routes`) unattended,
     or None when it may.
 

@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../[id]/+page.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createTrack } from '$lib/__fixtures__/job';
 import type {
 	ApplySessionResponse,
 	JobDetailView,
@@ -135,6 +135,7 @@ function detailOf(job: Partial<JobView> = {}, tracks?: TrackView[], extra: Parti
 		tracks: tracks ?? [createTrack({ id: 'trk_1', status: 'done' })],
 		fingerprints: [],
 		titles_read: { state: 'ready' },
+		decision: createDecision(),
 		...extra
 	};
 }
