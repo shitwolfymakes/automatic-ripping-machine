@@ -26,6 +26,7 @@ import arm_ripper.iso_extract as iso_extract  # noqa: E402
 import arm_ripper.scan.dispatcher as scan_dispatcher  # noqa: E402
 from arm_common import DiscType, IsoPreparePhase  # noqa: E402
 from arm_common.schemas import ScanResult  # noqa: E402
+from arm_ripper.drive_poll import DiscContent  # noqa: E402
 from arm_ripper.scan.makemkv import ScanError  # noqa: E402
 from arm_ripper.source import makemkv_source_url  # noqa: E402
 
@@ -166,6 +167,8 @@ def _patch_scan(
         seen["discard_threads"].append(threading.current_thread().name)
         real_remove(roots)
 
+    # A device path would otherwise send a real ioctl to the drive.
+    monkeypatch.setattr(scan_dispatcher, "read_disc_content", lambda _p: DiscContent.NO_INFO)
     monkeypatch.setattr(scan_dispatcher, "scan_makemkv", _makemkv)
     monkeypatch.setattr(scan_dispatcher.iso_extract, "extract", _extract)
     monkeypatch.setattr(iso_extract, "_remove_extractions", _remove)
