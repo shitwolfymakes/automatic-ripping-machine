@@ -269,6 +269,100 @@ describe('JobLiveStore', () => {
 		expect(store.stage('t1')).toBeNull();
 	});
 
+	describe('per-track rip samples', () => {
+		const msg = (trackId: string, trackPct: number, over: Record<string, unknown> = {}) => ({
+			track_id: trackId,
+			progress_pct: 20,
+			track_pct: trackPct,
+			track_bytes_done: trackPct,
+			track_bytes_total: 100,
+			track_rate_bps: 4,
+			track_eta_seconds: 9,
+			...over
+		});
+
+		it('fills a track from the same message while the disc-wide sample is unchanged', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 40));
+			expect(subscribe).toHaveBeenCalledTimes(1);
+			expect(store.get('j1').rip).toMatchObject({ pct: 20, trackId: 't1' });
+			expect(store.ripTrack('t1')).toMatchObject({ pct: 40, rateBps: 4, etaSeconds: 9, bytesTotal: 100 });
+			expect(store.ripTrack('t9')).toBeNull();
+			off();
+		});
+
+		it('ignores track figures that name no track', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', { progress_pct: 20, track_pct: 40 });
+			expect(store.get('j1').rip?.pct).toBe(20);
+			expect(store.ripTrack('')).toBeNull();
+			off();
+		});
+
+		it('starts a new track id with its own sample and keeps the old one', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 90));
+			tick('ripper.progress.j1', msg('t2', 3));
+			expect(store.ripTrack('t2')).toMatchObject({ pct: 3, trackId: 't2' });
+			expect(store.ripTrack('t1')).toMatchObject({ pct: 90 });
+			off();
+		});
+
+		it('remembers per job, until its rip feed is released, that a frame carried track_pct', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', { track_id: 't1', progress_pct: 30 });
+			expect(store.ripSendsTrackFigures('j1')).toBe(false);
+			tick('ripper.progress.j1', msg('t1', 40));
+			tick('ripper.progress.j1', { track_id: 't2', progress_pct: 62 });
+			expect(store.ripSendsTrackFigures('j1')).toBe(true);
+			expect(store.ripTrack('t2')).toBeNull();
+			off();
+			expect(store.ripSendsTrackFigures('j1')).toBe(false);
+		});
+
+		it('keeps the previous per-track sample for a message without track_pct', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 40));
+			tick('ripper.progress.j1', { track_id: 't1', progress_pct: 21 });
+			expect(store.ripTrack('t1')).toMatchObject({ pct: 40, rateBps: 4 });
+			expect(store.get('j1').rip?.pct).toBe(21);
+			off();
+		});
+
+		it('holds a track high-water within an attempt and starts over on a new one', () => {
+			const store = new JobLiveStore();
+			const off = store.watch({ id: 'j1', status: 'ripping' });
+			store.noteRipPct('j1', 't1', 1, 70);
+			store.noteRipPct('j1', 't1', 1, 60);
+			expect(store.ripHighWater('t1')).toMatchObject({ attempts: 1, pct: 70 });
+			store.noteRipPct('j1', 't1', 2, 5);
+			expect(store.ripHighWater('t1')).toMatchObject({ attempts: 2, pct: 5 });
+			off();
+		});
+
+		it('drops samples and high-water with the last release, not before', () => {
+			const store = new JobLiveStore();
+			const offA = store.watch({ id: 'j1', status: 'ripping' });
+			const offB = store.watch({ id: 'j1', status: 'ripping' });
+			const other = store.watch({ id: 'j2', status: 'ripping' });
+			tick('ripper.progress.j1', msg('t1', 40));
+			tick('ripper.progress.j2', msg('t7', 10));
+			store.noteRipPct('j1', 't1', 1, 40);
+			offA();
+			expect(store.ripTrack('t1')).not.toBeNull();
+			offB();
+			expect(store.ripTrack('t1')).toBeNull();
+			expect(store.ripHighWater('t1')).toBeUndefined();
+			expect(store.ripTrack('t7')).not.toBeNull();
+			other();
+		});
+	});
+
 	it('task() reads a row alone when there is no live sample', () => {
 		const store = new JobLiveStore();
 		expect(store.task('k1', row({ current_pass: '1/2' }))).toMatchObject({ taskId: 'k1', pct: 10, pass: '1/2' });
