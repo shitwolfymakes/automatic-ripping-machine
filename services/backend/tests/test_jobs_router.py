@@ -338,6 +338,32 @@ def test_abandon_success_emits_with_delete_raw(signing_key: bytes) -> None:
     assert all(e["payload"]["delete_raw"] is True for e in hub.events)
 
 
+@pytest.mark.parametrize(
+    ("config_rows", "body", "expected"),
+    [
+        ([], None, True),
+        ([Config(id=1, remove_raw_on_abandon=True)], None, True),
+        ([Config(id=1, remove_raw_on_abandon=False)], None, False),
+        ([Config(id=1, remove_raw_on_abandon=True)], {"delete_raw": False}, False),
+        ([Config(id=1, remove_raw_on_abandon=False)], {"delete_raw": True}, True),
+    ],
+    ids=["no-config-row", "setting-on", "setting-off", "body-false-overrides", "body-true-overrides"],
+)
+def test_abandon_delete_raw_follows_setting_unless_sent(
+    signing_key: bytes, config_rows: list[Config], body: dict[str, bool] | None, expected: bool
+) -> None:
+    db = FakeSession()
+    hub = _Hub()
+    app, token = _make_app(signing_key, db, hub)
+    db.rows["config"] = config_rows
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json=body, headers=_auth(token))
+    assert r.status_code == 200
+    assert hub.events
+    assert all(e["payload"]["delete_raw"] is expected for e in hub.events)
+
+
 def test_abandon_cancels_parked_applications(signing_key: bytes) -> None:
     """An abandoned job never finishes its rip, so its parked
     applications are cancelled; other applications are untouched."""
@@ -550,7 +576,7 @@ def test_rip_start_review_404(signing_key: bytes) -> None:
 def test_rip_start_review_succeeds_while_globally_paused(signing_key: bytes) -> None:
     """Explicit Start must rip even when the machine is globally paused — Start =
     'I've reviewed it, go now', so the global pause does not block it."""
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     db = FakeSession()
     db.rows["config"] = [
@@ -558,7 +584,6 @@ def test_rip_start_review_succeeds_while_globally_paused(signing_key: bytes) -> 
             id=1,
             ripping_paused=True,
             hold_for_review=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
         )
     ]
     db.rows["jobs"] = [_job(status=JobStatus.AWAITING_REVIEW)]

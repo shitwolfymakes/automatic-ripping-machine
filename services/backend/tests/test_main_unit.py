@@ -273,7 +273,7 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
 
     from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -290,7 +290,6 @@ async def test_thediscdb_refresh_loop_persists_refreshed_at(monkeypatch: pytest.
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=None,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]
@@ -336,7 +335,7 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
 
     from arm_backend.identity.sources import thediscdb_refresh, thediscdb_snapshot as snap
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -353,7 +352,6 @@ async def test_thediscdb_refresh_loop_skips_when_disabled(monkeypatch: pytest.Mo
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=None,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]
@@ -400,7 +398,7 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
 
     from arm_backend.identity.sources import thediscdb_refresh
     from arm_backend.constants import CONFIG_SINGLETON_ID
-    from arm_common import Config, RetentionPolicy
+    from arm_common import Config
 
     from tests._fakes import FakeSession
 
@@ -418,7 +416,6 @@ async def test_thediscdb_refresh_loop_skips_a_fresh_index(monkeypatch: pytest.Mo
         thediscdb_refresh_days=7,
         thediscdb_refreshed_at=refreshed_at,
         manual_wait_seconds=60,
-        default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
     )
     db = FakeSession()
     db.rows["config"] = [cfg]

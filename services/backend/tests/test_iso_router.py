@@ -592,6 +592,23 @@ def test_cancel_abandons_and_retires(signing_key: bytes) -> None:
     assert manager.removed == [drive.id]
 
 
+@pytest.mark.parametrize("choice", [True, False])
+def test_cancel_follows_the_request_on_raw_files_over_the_setting(signing_key: bytes, choice: bool) -> None:
+    db = FakeSession()
+    drive = _virtual()
+    db.rows["drives"] = [drive]
+    db.rows["jobs"] = [Job(id="job_1", drive_id=drive.id, status=JobStatus.AWAITING_REVIEW)]
+    db.rows["config"] = [Config(id=CONFIG_SINGLETON_ID, remove_raw_on_abandon=not choice)]
+    token = _admin_token(db, signing_key)
+    hub = _Hub()
+    app = _build_app(db, signing_key, _StubManager(), hub)
+    with TestClient(app) as client:
+        r = client.delete(f"/api/iso/rips/{drive.id}", params={"delete_raw": choice}, headers=_auth(token))
+    assert r.status_code == 204, r.text
+    (command,) = [e for e in hub.events if e["event_type"] == "job.abandoned"]
+    assert command["payload"]["delete_raw"] is choice
+
+
 @pytest.mark.parametrize("make_drive", [lambda: _virtual(lifecycle=DriveLifecycle.RETIRED), lambda: _optical()])
 def test_cancel_refuses_retired_and_optical(signing_key: bytes, make_drive) -> None:
     db = FakeSession()

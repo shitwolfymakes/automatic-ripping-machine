@@ -22,12 +22,13 @@ from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_files import delete_job_files
+from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir
 from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
 from arm_backend.routers._deps import get_hub, get_stage_runner
 from arm_backend.routers._params import JobIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
@@ -210,9 +211,10 @@ async def abandon_job(
         WS handler cancels the asyncio task, which kills the makemkvcon
         subprocess so file handles release on `/raw/<id>/`.
 
-    `delete_raw` is plumbed in the WS payload because only the ripper has
-    `/raw` mounted; doing the rmtree here would silently no-op. Even when there's no active task, the ripper still runs the
-    rmtree against any orphaned partial-rip directory.
+    `delete_raw` in the body decides whether `/raw/<id>/` is wiped; left
+    out, the `remove_raw_on_abandon` setting decides. Even when there's no
+    active task, the ripper still runs the rmtree against any orphaned
+    partial-rip directory.
     """
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
@@ -223,8 +225,7 @@ async def abandon_job(
             detail=f"job already in terminal status {enum_value_str(job.status)}",
         )
 
-    delete_raw = bool(req and req.delete_raw)
-    await abandon_job_transition(db, hub, job, delete_raw=delete_raw)
+    delete_raw = await abandon_job_transition(db, hub, job, delete_raw=req.delete_raw if req else None)
     await db.commit()
     await db.refresh(job)
 
@@ -489,35 +490,47 @@ async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str])
     }
 
 
-async def _clean_up_job_files(db: AsyncSession, job_id: str, *, raw_root: Path, media_root: Path) -> dict[str, int]:
-    """Delete a job's raw dir and recorded media outputs. Returns the counters."""
-    media_outputs = await _resolve_media_outputs(db, job_id)
-    return delete_job_files(job_id, media_outputs, raw_root=raw_root, media_root=media_root)
+def _empty_delete_counters() -> dict[str, int]:
+    return {"raw_dir_removed": 0, "media_files_removed": 0, "media_dirs_pruned": 0}
 
 
-def _log_delete_summary(job_id: str, counters: dict[str, int] | None) -> None:
+async def _clean_up_job_files(
+    db: AsyncSession, job_id: str, *, delete_raw: bool, delete_media: bool, raw_root: Path, media_root: Path
+) -> dict[str, int]:
+    """Delete a job's raw dir and/or its recorded media outputs. Returns the counters."""
+    counters = _empty_delete_counters()
+    if delete_raw:
+        counters["raw_dir_removed"] = remove_job_raw_dir(job_id, raw_root)
+    if delete_media:
+        media_outputs = await _resolve_media_outputs(db, job_id)
+        counters.update(delete_media_outputs(media_outputs, media_root=media_root))
+    return counters
+
+
+def _log_delete_summary(job_id: str, delete_raw: bool, delete_media: bool, counters: dict[str, int]) -> None:
     """Log the one-line summary of a single job delete."""
-    if counters is None:
-        logger.info("delete job_id=%s delete_raw=False", job_id)
-        return
     logger.info(
-        "delete job_id=%s delete_raw=True raw_dir_removed=%d media_files_removed=%d media_dirs_pruned=%d",
+        "delete job_id=%s delete_raw=%s delete_media=%s raw_dir_removed=%d media_files_removed=%d media_dirs_pruned=%d",
         job_id,
+        delete_raw,
+        delete_media,
         counters["raw_dir_removed"],
         counters["media_files_removed"],
         counters["media_dirs_pruned"],
     )
 
 
-def _log_bulk_delete_summary(deleted: int, skipped: int, totals: dict[str, int] | None) -> None:
+def _log_bulk_delete_summary(
+    deleted: int, skipped: int, delete_raw: bool, delete_media: bool, totals: dict[str, int]
+) -> None:
     """Log the one-line summary of a bulk delete."""
-    if totals is None:
-        logger.info("delete-all jobs deleted=%d skipped=%d delete_raw=False", deleted, skipped)
-        return
     logger.info(
-        "delete-all jobs deleted=%d skipped=%d delete_raw=True raw_dirs=%d media_files=%d media_dirs_pruned=%d",
+        "delete-all jobs deleted=%d skipped=%d delete_raw=%s delete_media=%s raw_dirs=%d media_files=%d "
+        "media_dirs_pruned=%d",
         deleted,
         skipped,
+        delete_raw,
+        delete_media,
         totals["raw_dir_removed"],
         totals["media_files_removed"],
         totals["media_dirs_pruned"],
@@ -527,7 +540,8 @@ def _log_bulk_delete_summary(deleted: int, skipped: int, totals: dict[str, int] 
 @router.delete("/{job_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_job(
     job_id: JobIdParam,
-    delete_raw: bool = Query(default=False),
+    delete_raw: bool | None = Query(default=None),
+    delete_media: bool = Query(default=False),
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
 ) -> None:
@@ -542,12 +556,14 @@ async def delete_job(
     `/api/transcodes/{id}`, which stops the container. A queued task the
     dispatcher holds does not block the delete.
 
-    `delete_raw=true` also unlinks every transcode output recorded for the
-    job and rmtrees `/raw/{job_id}/`. Backend mounts both bind paths
-    directly, so the cleanup runs synchronously here — no WS roundtrip,
-    no dependency on the ripper container being up. Per-file unlink for
-    media (sibling re-rips share the `media/<Title>/` parent dir); empty
-    parents are pruned after the unlink phase.
+    `delete_raw` decides whether `/raw/{job_id}/` is rmtree'd; left out,
+    the `remove_raw_on_delete` setting decides. `delete_media=true` also
+    unlinks every transcode output recorded for the job; nothing else ever
+    removes library files. Backend mounts both bind paths directly, so the
+    cleanup runs synchronously here — no WS roundtrip, no dependency on the
+    ripper container being up. Per-file unlink for media (sibling re-rips
+    share the `media/<Title>/` parent dir); empty parents are pruned after
+    the unlink phase.
     """
     job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
     if job is None:
@@ -563,21 +579,26 @@ async def delete_job(
             detail="job is still transcoding; cancel its transcodes first",
         )
 
-    counters: dict[str, int] | None = None
-    if delete_raw:
-        counters = await _clean_up_job_files(
-            db, job.id, raw_root=Path(settings.RAW_ROOT), media_root=Path(settings.MEDIA_ROOT)
-        )
+    remove_raw = await resolve_delete_raw(db, delete_raw, "remove_raw_on_delete")
+    counters = await _clean_up_job_files(
+        db,
+        job.id,
+        delete_raw=remove_raw,
+        delete_media=delete_media,
+        raw_root=Path(settings.RAW_ROOT),
+        media_root=Path(settings.MEDIA_ROOT),
+    )
 
     await db.delete(job)
     await db.commit()
     _delete_per_job_log(job_id)
-    _log_delete_summary(job_id, counters)
+    _log_delete_summary(job_id, remove_raw, delete_media, counters)
 
 
 @router.delete("", response_model=BulkDeleteJobsResponse)
 async def delete_all_jobs(
-    delete_raw: bool = Query(default=False),
+    delete_raw: bool | None = Query(default=None),
+    delete_media: bool = Query(default=False),
     req: BulkDeleteJobsRequest | None = Body(default=None),
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
@@ -588,11 +609,13 @@ async def delete_all_jobs(
     jobs and jobs still transcoding are always skipped and reported in
     `skipped_non_terminal`.
 
-    `delete_raw=true` runs the filesystem cleanup (raw rmtree + media file
-    unlink + empty-parent prune) for each deleted job. Cleanups are
-    independent — a failure on one job is logged and the next continues.
+    `delete_raw` (left out: the `remove_raw_on_delete` setting) rmtrees
+    each deleted job's raw dir; `delete_media=true` unlinks its recorded
+    media outputs and prunes emptied parents. Cleanups are independent — a
+    failure on one job is logged and the next continues.
     """
     req = req or BulkDeleteJobsRequest()
+    remove_raw = await resolve_delete_raw(db, delete_raw, "remove_raw_on_delete")
 
     target_status = _bulk_delete_status(req)
 
@@ -604,22 +627,23 @@ async def delete_all_jobs(
     media_root = Path(settings.MEDIA_ROOT)
     deleted_ids: list[str] = []
     skipped: list[str] = []
-    totals = {"raw_dir_removed": 0, "media_files_removed": 0, "media_dirs_pruned": 0}
+    totals = _empty_delete_counters()
     for job in candidates:
         if job.status not in TERMINAL_JOB_STATUSES or job.id in transcoding:
             skipped.append(job.id)
             continue
-        if delete_raw:
-            counters = await _clean_up_job_files(db, job.id, raw_root=raw_root, media_root=media_root)
-            for k, v in counters.items():
-                totals[k] += v
+        counters = await _clean_up_job_files(
+            db, job.id, delete_raw=remove_raw, delete_media=delete_media, raw_root=raw_root, media_root=media_root
+        )
+        for k, v in counters.items():
+            totals[k] += v
         await db.delete(job)
         deleted_ids.append(job.id)
 
     await db.commit()
     for jid in deleted_ids:
         _delete_per_job_log(jid)
-    _log_bulk_delete_summary(len(deleted_ids), len(skipped), totals if delete_raw else None)
+    _log_bulk_delete_summary(len(deleted_ids), len(skipped), remove_raw, delete_media, totals)
     return BulkDeleteJobsResponse(deleted_ids=deleted_ids, skipped_non_terminal=skipped)
 
 

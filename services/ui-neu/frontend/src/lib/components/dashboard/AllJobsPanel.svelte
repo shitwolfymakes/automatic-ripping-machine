@@ -14,6 +14,8 @@
 	import CloseButton from '$lib/components/shared/CloseButton.svelte';
 	import LoadState from '$lib/components/shared/LoadState.svelte';
 	import ConfirmDialog from '$lib/components/shared/ConfirmDialog.svelte';
+	import { removeRawOnDelete } from '$lib/stores/config';
+	import { rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { uiPrefs } from '$lib/stores/ui-prefs';
 	import { isAdmin } from '$lib/stores/auth';
 
@@ -48,7 +50,7 @@
 		try {
 			// v3 only exposes bulk delete; purge has no endpoint and the menu
 			// routes both actions here.
-			const result = await bulkDeleteJobs(params);
+			const result = await bulkDeleteJobs(params, $removeRawOnDelete);
 			bulkFeedback = bulkDeleteFeedback(result);
 			jobsList.selected.clear();
 			await jobsList.load();
@@ -221,7 +223,7 @@
 	<ConfirmDialog
 		open
 		title="Delete jobs"
-		message={`Are you sure you want to ${pending.description}?`}
+		message={`Are you sure you want to ${pending.description}? ${rawFolderDeleteNote($removeRawOnDelete, "Each job's raw rip folder")}`}
 		confirmLabel="Delete"
 		variant="danger"
 		onconfirm={() => confirmBulkAction(pending.params)}

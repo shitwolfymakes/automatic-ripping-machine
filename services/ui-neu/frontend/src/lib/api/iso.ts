@@ -22,8 +22,9 @@ export function startIsoRip(path: string, sessionId?: string | null): Promise<Is
 	return post<IsoRipCreated>('/api/iso/rips', body);
 }
 
-export function cancelIsoRip(driveId: string): Promise<void> {
-	return del(`/api/iso/rips/${driveId}`);
+/** `deleteRaw`: what the confirmation said happens to the partial rip; null leaves it to the setting. */
+export function cancelIsoRip(driveId: string, deleteRaw: boolean | null): Promise<void> {
+	return del(`/api/iso/rips/${driveId}${buildQuery({ delete_raw: deleteRaw })}`);
 }
 
 /** ISO rips whose ripper is still scanning or unpacking the image (no job yet). */
