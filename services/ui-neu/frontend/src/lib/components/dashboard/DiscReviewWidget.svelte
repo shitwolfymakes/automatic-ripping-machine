@@ -280,9 +280,13 @@
 					{appliedSession}
 					onopenseason={sections.openSeason}
 					onopenepisodes={() => sections.open('episodes')}
-					canEditVersions={$isAdmin && canStart && !rippedNeedsIdentity}
+					canEditRip={$isAdmin && canStart && !rippedNeedsIdentity}
 					onsetversions={async (one) => {
 						await actions.setVersions(displayJob, one);
+						reviewData.loadDetail();
+					}}
+					onsetripmethod={async (method) => {
+						await actions.setRipMethod(displayJob, method);
 						reviewData.loadDetail();
 					}}
 				/>

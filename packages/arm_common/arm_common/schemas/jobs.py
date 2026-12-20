@@ -267,8 +267,16 @@ class RipPlanView(BaseModel):
     """What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and
     the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them."""
 
+    # The method in force: the one set for this disc, else its drive's or the global one as they are now.
+    method: RipMethod
+    # The share of the disc (percent) the ticked titles must reach for Auto to rip the whole disc; None reads as 100.
+    full_disc_percent: int | None
+    # The share they make up, rounded down.
+    ticked_percent: int
     invocation: RipInvocation
     titles: int
+    # Every title a whole-disc rip would write: what `titles` and `ticked_percent` are counted from.
+    disc_titles: int
     # None when the size of a title it would rip is not known.
     size_bytes: int | None
     # The shortest title the rip would write.
@@ -329,12 +337,12 @@ class JobView(BaseModel):
     # session_applications. None when no session is in the rollup (see
     # TranscodeProgressSummary).
     transcode_progress: TranscodeProgressSummary | None = None
-    # How the job reads a DVD/BD: the method it took when it was created, and the invocation Start chose from it and
-    # the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
+    # How the job reads a DVD/BD: the method Start used (before Start `rip_plan` has the one in force), and the
+    # invocation it chose from that and the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
     # DVD/BD, and for the invocation before Start.
     rip_method: RipMethod | None = None
     rip_invocation: RipInvocation | None = None
-    # The share of the disc (percent) the ticked titles must reach for Auto to rip the whole disc; None reads as 100.
+    # The Auto threshold Start used; None reads as 100.
     rip_auto_full_disc_percent: int | None = None
     # What Start would do with the ticks as they are. Filled by GET /api/jobs/{id} only, for a DVD/BD before Start.
     rip_plan: RipPlanView | None = None
@@ -435,6 +443,9 @@ class JobUpdateRequest(BaseModel):
     media_type: MediaType | None = None
     # The card's "one version / every version" switch; only a video job that has not started takes it.
     tick_one_version: bool | None = None
+    # How this disc rips, whatever the settings say; null follows the settings again. Only a DVD/BD that has not
+    # started takes it.
+    rip_method: RipMethod | None = None
     tracks: list[TrackEditRequest] | None = None
 
     @field_validator("tick_one_version")

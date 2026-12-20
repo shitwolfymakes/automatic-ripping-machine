@@ -277,7 +277,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         "the ticked ones are transcoded. Auto rips only the ticked titles when enough of the disc is unticked, by "
         "you or the preset, and the whole disc in one pass otherwise. Always per title rips each ticked title in "
         "its own pass. Disc images and folders use Auto in place of Always full disc, unless their drive has its "
-        "own method.",
+        "own method. A disc waiting for Start follows a change here, unless its method was set on its own page.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],
@@ -291,7 +291,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="When the ticked titles make up at least this share of the disc, by size, Auto rips the whole disc in "
         "one pass and leaves the unticked titles out of the transcode. Below it, Auto rips only the ticked titles, "
         "one at a time. 0 always rips the whole disc; 100 rips the whole disc only when every title is ticked. "
-        "Default 50%.",
+        "A disc waiting for Start follows a change here. Default 50%.",
         type="int",
         editable=True,
     ),

@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { JobView, TrackView } from '$lib/types/api.gen';
+	import type { JobView, RipMethod, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import { failedAttemptLines, missReason } from '$lib/jobs/review';
@@ -28,7 +28,7 @@
 		episodeRow: EpisodeStatus | null;
 		/** The Source row's label and value. */
 		sourceRow: SourceRow;
-		/** The job's tracks: they size the Rip row. */
+		/** The job's tracks: they decide whether the Versions row shows. */
 		tracks: TrackView[];
 		/** The job waits at the review gate: the Rip row shows only here. */
 		isReviewGate: boolean;
@@ -38,10 +38,12 @@
 		onopenseason: () => void;
 		/** Called by the Episodes row's links. */
 		onopenepisodes: () => void;
-		/** An admin may change which versions of the film rip. */
-		canEditVersions?: boolean;
+		/** An admin may change which versions of the film rip, and how the disc rips. */
+		canEditRip?: boolean;
 		/** Called with the new policy: true for one version per film, false for every version. */
 		onsetversions?: (one: boolean) => void;
+		/** Called with the rip method for this disc, or null to follow the settings again. */
+		onsetripmethod?: (method: RipMethod | null) => void;
 	}
 
 	let {
@@ -58,8 +60,9 @@
 		appliedSession,
 		onopenseason,
 		onopenepisodes,
-		canEditVersions = false,
-		onsetversions
+		canEditRip = false,
+		onsetversions,
+		onsetripmethod
 	}: Props = $props();
 
 	let missLine = $derived(missReason(job));
@@ -134,10 +137,10 @@
 		</dd>
 	</div>
 	{#if showVersions}
-		<VersionsFact {job} {jobMeta} canEdit={canEditVersions} {onsetversions} />
+		<VersionsFact {job} {jobMeta} canEdit={canEditRip} {onsetversions} />
 	{/if}
 	{#if isReviewGate && job.rip_plan}
-		<RipPlanFact {job} {tracks} />
+		<RipPlanFact {job} {jobMeta} plan={job.rip_plan} canEdit={canEditRip} {onsetripmethod} />
 	{/if}
 	{#if appliedSession}
 		<div class="disc-review-widget-row">
