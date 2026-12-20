@@ -53,6 +53,7 @@ from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
 from arm_transcode.handbrake_preset_file import materialise_for_encode, settings_of, write_preset_file
 from arm_transcode.heartbeat import HeartbeatPump, ProgressState
+from arm_transcode.picture_limit import picture_limit
 from arm_transcode.schema_file import dump_schema
 from arm_transcode.ws_client import EnvelopeHandler, WSClient
 
@@ -143,6 +144,7 @@ async def _encode_ffmpeg_vaapi(
             device=device,
             container=preset.container,
             extra_args=preset.extra_args,
+            limit=picture_limit(preset),
             duration_seconds=duration_seconds,
             progress_callback=progress_callback,
         )
