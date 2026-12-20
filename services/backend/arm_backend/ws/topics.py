@@ -1,12 +1,22 @@
-"""Topic naming rules shared by the WS router and hub: which topics are
-progress streams, and the ids a progress topic carries."""
+"""Topic names and naming rules shared by the WS router, the hub and the emitters: the transcode topics,
+which topics are progress streams, and the ids a progress topic carries."""
 
 from __future__ import annotations
 
 from typing import Any
 
 
-_PROGRESS_PREFIXES = ("ripper.progress.", "transcode.progress.", "staging.progress.")
+# The bare topic every transcode task and session lifecycle event goes out on.
+TRANSCODE_EVENTS_TOPIC = "transcode.events"
+# A task's live progress stream is this prefix plus the task id.
+TRANSCODE_PROGRESS_PREFIX = "transcode.progress."
+
+_PROGRESS_PREFIXES = ("ripper.progress.", TRANSCODE_PROGRESS_PREFIX, "staging.progress.")
+
+
+def transcode_progress_topic(task_id: str) -> str:
+    """`transcode.progress.{task_id}`: the task's live progress stream."""
+    return f"{TRANSCODE_PROGRESS_PREFIX}{task_id}"
 
 
 def is_progress_topic(topic: str) -> bool:
@@ -24,7 +34,7 @@ def progress_scope(topic: str, payload: dict[str, Any]) -> tuple[str | None, str
     if isinstance(payload, dict):  # pragma: no branch — WSPublishRequest.payload is schema-constrained to dict
         track_id = payload.get("track_id")
     if track_id is None:
-        track_id = _extract_id(topic, "transcode.progress.")
+        track_id = _extract_id(topic, TRANSCODE_PROGRESS_PREFIX)
     return job_id, track_id
 
 

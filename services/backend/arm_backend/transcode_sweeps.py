@@ -209,7 +209,8 @@ class TranscodeSweeps:
                     if outcome.event_type is None:  # pragma: no cover
                         # Reached only if a live task reappears mid-sweep (a
                         # concurrent auto-retry re-queues a task between our task
-                        # read and aggregate's re-read); declining to settle is
+                        # read and aggregate's re-read), or every task left is being
+                        # cancelled (its delete settles); declining to settle is
                         # then correct. Hard to hit deterministically in tests.
                         continue
                     event_type = outcome.event_type
