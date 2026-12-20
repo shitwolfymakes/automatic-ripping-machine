@@ -232,6 +232,7 @@ describe('JobTracksTable', () => {
 			vi.mocked(updateTrack).mockResolvedValue(undefined as never);
 			renderTable(two());
 			await fireEvent.click(titleButtonOf(trackRows()[0]));
+			await fireEvent.input(screen.getByRole('textbox', { name: 'Search title' }), { target: { value: 'query' } });
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
 			await fireEvent.click(await screen.findByText('Picked'));
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));

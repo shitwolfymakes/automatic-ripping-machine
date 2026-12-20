@@ -1,5 +1,5 @@
-// The track-edit bodies the track title override sends: the output options and
-// the title override; pure, so each rule is tested without the component.
+// The track-edit bodies the job page sends: the custom filename, the episode
+// and the title override; pure, so each rule is tested without the component.
 import type { TrackEditRequest } from '$lib/types/api.gen';
 
 type TrackEdit = Omit<TrackEditRequest, 'track_id'>;
@@ -14,22 +14,14 @@ export function parseEpisodeNumber(raw: string): number | null {
 	return Number.isFinite(n) ? n : null;
 }
 
-/**
- * The trimmed custom filename, null when blank; on a series track also the
- * episode number (null when blank or not a number) and the trimmed episode
- * name (null when blank); no episode keys otherwise.
- */
-export function trackOptionsBody(
-	f: { filename: string; episodeNumber: string; episodeName: string },
-	isSeries: boolean
-): TrackEdit {
-	return {
-		custom_filename: f.filename.trim() || null,
-		...(isSeries && {
-			episode_number: parseEpisodeNumber(f.episodeNumber),
-			episode_name: f.episodeName.trim() || null
-		})
-	};
+/** The trimmed custom filename; null when blank, which returns the track to the template's name. */
+export function trackFilenameBody(raw: string): TrackEdit {
+	return { custom_filename: raw.trim() || null };
+}
+
+/** The episode number (null when blank or not a number) and the trimmed episode name (null when blank). */
+export function trackEpisodeBody(f: { episodeNumber: string; episodeName: string }): TrackEdit {
+	return { episode_number: parseEpisodeNumber(f.episodeNumber), episode_name: f.episodeName.trim() || null };
 }
 
 /**

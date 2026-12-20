@@ -368,6 +368,7 @@ describe('ReviewTracksTable title search', () => {
 		expect(panel(1)).toBeInTheDocument();
 		expect(panel(2)).toBeInTheDocument();
 
+		await fireEvent.input(screen.getAllByRole('textbox', { name: 'Search title' })[0], { target: { value: 'query' } });
 		await fireEvent.click(screen.getAllByText('Search')[0]);
 		await fireEvent.click(await screen.findByText('Picked'));
 		await fireEvent.click(screen.getByText('Apply'));
@@ -378,10 +379,10 @@ describe('ReviewTracksTable title search', () => {
 		expect(onrefresh).toHaveBeenCalledTimes(1);
 	});
 
-	it('offers Set by hand in the open search panel', async () => {
+	it('offers the Manual title source in the open search panel', async () => {
 		renderTable({ tracks: two() });
 		await fireEvent.click(screen.getByText('Alpha').closest('td')!);
-		expect(screen.getByRole('button', { name: 'Set by hand' })).toBeInTheDocument();
+		expect(screen.getByRole('radio', { name: 'Manual' })).toBeInTheDocument();
 	});
 
 	it('refreshes when Clear Override is used and leaves the search open', async () => {

@@ -6,8 +6,10 @@ import { createTrack } from '../../../__fixtures__/job';
 
 // Branch pins for TrackTitleSearch, beside TrackTitleSearch.test.ts. Every
 // branch of the component's own code is covered. The coverage tool still
-// reports one open arm that is Svelte's: the heading's `{track.index}` compiles
-// to `(...) ?? ''`, and a track's index is a required number.
+// reports open arms that are Svelte's, each a `{...}` that compiles to
+// `(...) ?? ''`: the heading's `{track.index}` (a required number), the results
+// line's `{results.length}` and its provider text, and the edition help's
+// `edition-help-{track.id}` id and aria-describedby (a required string).
 
 vi.mock('$lib/api/jobs', () => ({
 	searchMetadata: vi.fn(),
@@ -70,7 +72,7 @@ function deferred<T = void>() {
 }
 
 const searchButton = () => screen.getByRole('button', { name: /^(Search|\.\.\.)$/ });
-const titleInput = () => screen.getByPlaceholderText('Title...') as HTMLInputElement;
+const titleInput = () => screen.getByRole('textbox', { name: 'Search title' }) as HTMLInputElement;
 const yearInput = () => screen.getByPlaceholderText('Year') as HTMLInputElement;
 const imdbInputEl = () => screen.getByPlaceholderText('tt...') as HTMLInputElement;
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
@@ -81,7 +83,7 @@ async function type(el: HTMLElement, value: string) {
 
 async function runTextSearch(candidates: MetadataCandidate[], query?: string) {
 	mockSearch.mockResolvedValue({ candidates } as never);
-	if (query !== undefined) await type(titleInput(), query);
+	await type(titleInput(), query ?? 'q');
 	await fireEvent.click(searchButton());
 	if (candidates.length > 0) await screen.findByText(candidates[0].title);
 }
@@ -108,57 +110,28 @@ async function openEditorViaImdb(c: MetadataCandidate = cand({ title: 'Imdb Pick
 }
 
 const applyButton = () => screen.getByRole('button', { name: /^(Apply|Applying\.\.\.)$/ }) as HTMLButtonElement;
-const saveButton = () => screen.getByRole('button', { name: /^(Save options|Saving\.\.\.)$/ }) as HTMLButtonElement;
 const clearButton = () =>
 	screen.getByRole('button', { name: /^(Clear Override|Clearing\.\.\.)$/ }) as HTMLButtonElement;
 
 // ---- seeding ----------------------------------------------------------
 
 describe('TrackTitleSearch seeding', () => {
-	it('seeds the query from the track title', () => {
-		show({ track: { title: 'My Title', source_ref: 'x.mkv' } });
-		expect(titleInput().value).toBe('My Title');
-	});
-
-	it('seeds the query from source_ref without its extension when there is no title', () => {
-		show({ track: { title: null, source_ref: 'title_02.mkv' } });
-		expect(titleInput().value).toBe('title_02');
-	});
-
-	it('seeds an empty query when there is neither a title nor a source_ref', () => {
-		show({ track: { title: null, source_ref: nullRef } });
-		expect(titleInput().value).toBe('');
-	});
-
-	it('seeds the year, custom filename, episode number and episode name', () => {
-		show({
-			track: { year: 1999, custom_filename: 'Cut.mkv', episode_number: 4, episode_name: 'Pilot', role: 'episode' }
-		});
-		expect(yearInput().value).toBe('1999');
-		expect(field('Custom filename').value).toBe('Cut.mkv');
-		expect(field('Episode').value).toBe('4');
-		expect(field('Episode name').value).toBe('Pilot');
-	});
-
-	it('seeds empty strings when year, filename, episode number and episode name are null', () => {
-		show({
-			track: { year: null, custom_filename: null, episode_number: null, episode_name: null, role: 'episode' }
-		});
-		expect(yearInput().value).toBe('');
-		expect(field('Custom filename').value).toBe('');
-		expect(field('Episode').value).toBe('');
-		expect(field('Episode name').value).toBe('');
-	});
-
 	it.each([
-		['shows', { role: 'episode' as const }, 'movie' as MediaType | null, true],
-		['shows', { role: null }, 'tv' as MediaType | null, true],
-		['hides', { role: 'main' as const }, 'tv' as MediaType | null, false],
-		['hides', { role: null }, null, false]
-	])('%s the episode inputs for role %j on media type %s', (_w, track, mediaType, visible) => {
-		show({ track, mediaType });
-		expect(screen.queryByLabelText('Episode') !== null).toBe(visible);
-		expect(screen.queryByLabelText('Episode name') !== null).toBe(visible);
+		['a titled track', { title: 'My Title', source_ref: 'x.mkv' }],
+		['an untitled track', { title: null, source_ref: 'title_02.mkv' }],
+		['a track with no source ref', { title: null, source_ref: nullRef }]
+	])('opens the search box blank for %s and searches nothing', (_n, track) => {
+		show({ track });
+		expect(titleInput().value).toBe('');
+		expect(mockSearch).not.toHaveBeenCalled();
+	});
+
+	it('seeds the year from the track, else leaves it blank', () => {
+		show({ track: { year: 1999 } });
+		expect(yearInput().value).toBe('1999');
+		cleanup();
+		show({ track: { year: null } });
+		expect(yearInput().value).toBe('');
 	});
 });
 
@@ -261,13 +234,13 @@ describe('TrackTitleSearch text search', () => {
 		await type(yearInput(), ' 2020 ');
 		await runTextSearch([cand()], '  Some Film  ');
 		expect(mockSearch).toHaveBeenCalledTimes(1);
-		expect(mockSearch.mock.calls[0]).toEqual(['Some Film', undefined, undefined, 2020]);
+		expect(mockSearch.mock.calls[0]).toEqual(['Some Film', 'movie', undefined, 2020]);
 	});
 
 	it('sends the year seeded from the track', async () => {
 		show({ track: { year: 1999 } });
 		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', undefined, undefined, 1999]);
+		expect(mockSearch.mock.calls[0]).toEqual(['q', 'movie', undefined, 1999]);
 	});
 
 	it.each([
@@ -278,7 +251,7 @@ describe('TrackTitleSearch text search', () => {
 		show();
 		await type(yearInput(), value);
 		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', undefined, undefined, null]);
+		expect(mockSearch.mock.calls[0]).toEqual(['q', 'movie', undefined, null]);
 	});
 
 	it('shows "No results found." for no candidates', async () => {
@@ -341,8 +314,9 @@ describe('TrackTitleSearch search triggers', () => {
 	])('Enter in the %s input searches', async (_n, get) => {
 		mockSearch.mockResolvedValue({ candidates: [] } as never);
 		show({ track: { title: 'Seeded' } });
+		await type(titleInput(), 'Seeded');
 		await fireEvent.keyDown(get(), { key: 'Enter' });
-		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded', undefined, undefined, null));
+		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded', 'movie', undefined, null));
 	});
 
 	it('another key does not search', async () => {
@@ -375,6 +349,7 @@ describe('TrackTitleSearch search triggers', () => {
 
 	it('shows "..." and disables Search while a text search is pending', async () => {
 		show();
+		await type(titleInput(), 'q');
 		const d = deferred<{ candidates: MetadataCandidate[] }>();
 		mockSearch.mockReturnValue(d.promise as never);
 		await fireEvent.click(searchButton());
@@ -389,6 +364,7 @@ describe('TrackTitleSearch search triggers', () => {
 		async (message) => {
 			show();
 			mockSearch.mockRejectedValue(new Error(message));
+			await type(titleInput(), 'q');
 			await fireEvent.click(searchButton());
 			const text = await screen.findByText(message);
 			expect(text.closest('.alert-warning')).not.toBeNull();
@@ -398,6 +374,7 @@ describe('TrackTitleSearch search triggers', () => {
 
 	it('shows the plain help line for any other error', async () => {
 		show();
+		await type(titleInput(), 'q');
 		mockSearch.mockRejectedValue(new Error('network down'));
 		await fireEvent.click(searchButton());
 		const text = await screen.findByText('network down');
@@ -589,101 +566,6 @@ describe('TrackTitleSearch apply', () => {
 });
 
 // ---- save options -----------------------------------------------------
-
-describe('TrackTitleSearch save options', () => {
-	it('sends the trimmed custom filename, or null when blank, and no episode keys on a non-series track', async () => {
-		show({ track: { id: 'trk_2', role: 'main' } });
-		await type(field('Custom filename'), '  Cut.mkv  ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual(['job_1', 'trk_2', { custom_filename: 'Cut.mkv' }]);
-		await type(field('Custom filename'), '   ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(2));
-		expect(mockUpdateTrack.mock.calls[1]).toStrictEqual(['job_1', 'trk_2', { custom_filename: null }]);
-	});
-
-	it('sends the episode number and trimmed episode name on a series track', async () => {
-		show({ track: { id: 'trk_2', role: 'episode' } });
-		await type(field('Custom filename'), 'F');
-		await type(field('Episode'), ' 4 ');
-		await type(field('Episode name'), '  The One  ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual([
-			'job_1',
-			'trk_2',
-			{ custom_filename: 'F', episode_number: 4, episode_name: 'The One' }
-		]);
-	});
-
-	it.each([
-		['blank', ''],
-		['not a number', 'abc']
-	])('sends a null episode number and episode name when they are %s', async (_n, value) => {
-		show({ track: { id: 'trk_2', role: 'episode' } });
-		await type(field('Episode'), value);
-		await type(field('Episode name'), '   ');
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(mockUpdateTrack).toHaveBeenCalledTimes(1));
-		expect(mockUpdateTrack.mock.calls[0]).toStrictEqual([
-			'job_1',
-			'trk_2',
-			{ custom_filename: null, episode_number: null, episode_name: null }
-		]);
-	});
-
-	it('shows "Saving..." and disables the button while pending', async () => {
-		show();
-		const d = deferred();
-		mockUpdateTrack.mockReturnValue(d.promise as never);
-		await fireEvent.click(saveButton());
-		await waitFor(() => expect(saveButton()).toHaveTextContent('Saving...'));
-		expect(saveButton()).toBeDisabled();
-		d.resolve();
-		await waitFor(() => expect(saveButton()).toHaveTextContent('Save options'));
-	});
-
-	it('calls onapply and shows "Track options saved" when the editor is open', async () => {
-		const onapply = vi.fn();
-		show({ onapply });
-		await openEditorViaImdb();
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('Track options saved')).toBeInTheDocument();
-		expect(onapply).toHaveBeenCalledTimes(1);
-	});
-
-	it('succeeds without error when onapply is not passed', async () => {
-		show();
-		await openEditorViaImdb();
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('Track options saved')).toBeInTheDocument();
-	});
-
-	it('shows the outcome line when no editor is open', async () => {
-		const onapply = vi.fn();
-		show({ onapply });
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('Track options saved')).toHaveAttribute('data-tone', 'success');
-		expect(onapply).toHaveBeenCalledTimes(1);
-		mockUpdateTrack.mockRejectedValue(new Error('save failure'));
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText('save failure')).toHaveAttribute('data-tone', 'error');
-	});
-
-	it.each([
-		['the Error message', new Error('save broke'), 'save broke'],
-		['"Save failed" for a non-Error', 'boom', 'Save failed']
-	])('shows %s on failure and does not call onapply', async (_n, err, shown) => {
-		const onapply = vi.fn();
-		show({ onapply });
-		await openEditorViaImdb();
-		mockUpdateTrack.mockRejectedValue(err);
-		await fireEvent.click(saveButton());
-		expect(await screen.findByText(shown)).toBeInTheDocument();
-		expect(onapply).not.toHaveBeenCalled();
-	});
-});
 
 // ---- clear override ---------------------------------------------------
 

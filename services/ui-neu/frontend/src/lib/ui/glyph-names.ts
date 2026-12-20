@@ -35,7 +35,8 @@ export type GlyphName =
 	| 'star'
 	| 'trash'
 	| 'folder-plus'
-	| 'arrow-left-short';
+	| 'arrow-left-short'
+	| 'undo';
 
 export const GLYPH_PATHS: Record<GlyphName, string> = {
 	check: 'M5 13l4 4L19 7',
@@ -97,5 +98,7 @@ export const GLYPH_PATHS: Record<GlyphName, string> = {
 	// Files page: new folder.
 	'folder-plus': 'M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
 	// Files page and its move dialog: back to the parent folder.
-	'arrow-left-short': 'M11 17l-5-5m0 0l5-5m-5 5h12'
+	'arrow-left-short': 'M11 17l-5-5m0 0l5-5m-5 5h12',
+	// The job page's edition row: revert to the disc's name.
+	undo: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6'
 };
