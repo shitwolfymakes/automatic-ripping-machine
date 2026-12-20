@@ -1,8 +1,9 @@
 <script lang="ts">
-	// A GPU's encoder chips in Settings > GPUs, saying whether it was tested and
+	// A GPU's encoder chips in Settings > GPUs, saying whether and when it was tested and
 	// which encoders its probe verified.
 	import type { GpuView } from '$lib/types/api.gen';
 	import Glyph from '$lib/components/shared/Glyph.svelte';
+	import TimeAgo from '$lib/components/shared/TimeAgo.svelte';
 
 	let { gpu }: { gpu: GpuView } = $props();
 </script>
@@ -18,6 +19,9 @@
 			>
 		{/each}
 	{/if}
+	{#if gpu.probed_at}
+		<span class="gpu-encoder-chips-tested" data-testid="gpu-tested">Tested <TimeAgo date={gpu.probed_at} /></span>
+	{/if}
 </span>
 
 <style>
@@ -26,5 +30,9 @@
 		flex-wrap: wrap;
 		gap: 0.25rem;
 		flex-shrink: 0;
+		align-items: center;
+	}
+	.gpu-encoder-chips-tested {
+		color: var(--color-text-muted);
 	}
 </style>
