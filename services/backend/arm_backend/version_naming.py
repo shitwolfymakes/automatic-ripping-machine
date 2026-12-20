@@ -1,0 +1,127 @@
+"""Names for the versions of one film that a job keeps: the `{edition?}` and `{plex_edition?}` tokens.
+
+A version set is a kept title and the alternates that point at it (angles, a 2D/3D twin, a shorter cut,
+every edition). A set with one kept member needs no name; with two or more, each kept member is named so
+the files differ and Plex can group them. The name is the track's edition when there is one, else one
+derived from the parts that tell the set's titles apart: its cut, its view and its angle ("Theatrical 3D",
+"Angle 2", "3D", "2D", "Shorter Cut").
+"""
+
+from __future__ import annotations
+
+from collections.abc import Collection, Sequence
+
+from arm_backend.path_sanitize import sanitize_path_component
+from arm_common.disc_titles import parse_title_ref
+from arm_common.enums import TitleClass
+from arm_common.models import Track
+from arm_common.title_classes import TitleVerdict, version_sets
+
+_BRACES = str.maketrans("", "", "{}")
+
+
+def track_version_sets(tracks: Sequence[Track]) -> list[tuple[Track, ...]]:
+    """The version sets of the job's tracks, derived from the classifier columns (a track without a
+    `title_class` is in none)."""
+    by_ref = {t.source_ref: t for t in tracks if t.title_class is not None}
+    verdicts = [
+        TitleVerdict(t.index, t.title_class, by_ref[t.title_class_ref].index if t.title_class_ref in by_ref else None)
+        for t in by_ref.values()
+        if t.title_class is not None
+    ]
+    by_index = {t.index: t for t in by_ref.values()}
+    return [tuple(by_index[i] for i in members) for members in version_sets(verdicts)]
+
+
+def _angle(track: Track) -> int:
+    """The angle a track plays: the number in its ref, 1 for the base angle."""
+    try:
+        return parse_title_ref(track.source_ref)[1] or 1
+    except ValueError:
+        return 1
+
+
+def _has_angles(members: Collection[Track]) -> bool:
+    return any(t.title_class is TitleClass.ANGLE for t in members)
+
+
+def _has_views(members: Collection[Track]) -> bool:
+    return any(t.title_class is TitleClass.VIEW for t in members)
+
+
+def _view_name(track: Track, stereo_3d: Collection[str]) -> str:
+    return "3D" if track.source_ref in stereo_3d else "2D"
+
+
+def _edition_label(track: Track, by_ref: dict[str, Track]) -> str | None:
+    """The cut a title is: its edition, else "Edition N" for an EDITION title; a view or angle of a title is
+    the same cut as that title. None for a title that is no named cut."""
+    if track.edition:
+        return track.edition
+    if track.title_class is TitleClass.EDITION:
+        return f"Edition {track.index}"
+    base = by_ref.get(track.title_class_ref or "")
+    if base is not None and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
+        return _edition_label(base, by_ref)
+    return None
+
+
+def _class_name(track: Track) -> str:
+    if track.title_class is TitleClass.SUBSET:
+        return "Shorter Cut"
+    if track.title_class is TitleClass.VARIANT:
+        return "With Intro"
+    return "Main"
+
+
+def _generated_name(
+    track: Track, members: Collection[Track], kept: Collection[Track], stereo_3d: Collection[str]
+) -> str:
+    """The name a title takes from its place in the set, built from the parts that tell the set's titles
+    apart: its cut (edition), its view (2D/3D) and its angle. A set that differs only by view or angle is
+    named by that part alone."""
+    if track.edition and track.title_class in (TitleClass.VIEW, TitleClass.ANGLE):
+        return track.edition  # the operator named this very version
+    by_ref = {t.source_ref: t for t in members}
+    labels = {_edition_label(t, by_ref) for t in kept}
+    parts: list[str] = []
+    if len(labels) > 1:
+        # The default 2D view is left off a named cut: `Director's Cut`, `Theatrical 3D`.
+        parts.append(_edition_label(track, by_ref) or _class_name(track))
+        if _has_views(members) and track.source_ref in stereo_3d:
+            parts.append("3D")
+    elif _has_views(members):
+        parts.append(_view_name(track, stereo_3d))
+    if _has_angles(members):
+        parts.append(f"Angle {_angle(track)}")
+    return " ".join(parts) or _edition_label(track, by_ref) or _class_name(track)
+
+
+def _unique(names: dict[str, str], kept: Sequence[Track]) -> None:
+    """Make the names of one set differ: a repeat takes the number the UI shows."""
+    seen: set[str] = set()
+    for t in kept:
+        name = names[t.id]
+        if name in seen:
+            name = sanitize_path_component(f"{name} {t.index}")
+            names[t.id] = name
+        seen.add(name)
+
+
+def version_names(tracks: Sequence[Track], stereo_3d: Collection[str] = ()) -> dict[str, str]:
+    """track id -> name, for every kept (not excluded) track of a version set with two or more kept members.
+    A track that is not named has no entry. `stereo_3d` holds the `source_ref`s that play a 3D view."""
+    names: dict[str, str] = {}
+    for members in track_version_sets(tracks):
+        kept = [t for t in members if not t.excluded]
+        if len(kept) < 2:
+            continue
+        for t in kept:
+            names[t.id] = sanitize_path_component(_generated_name(t, members, kept, stereo_3d).translate(_BRACES))
+        _unique(names, kept)
+    return names
+
+
+def plex_edition(name: str) -> str:
+    """Plex's edition tag for a name: `{edition-Director's Cut}`; empty for no name."""
+    return f"{{edition-{name}}}" if name else ""

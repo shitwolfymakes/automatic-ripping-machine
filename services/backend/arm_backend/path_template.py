@@ -129,6 +129,7 @@ _ALLOWED_TOKENS_BY_MEDIA: dict[MediaType, set[str]] = {
         "title",
         "year",
         "edition",
+        "plex_edition",
         "track",
         "track_label",
         "duration_human",
@@ -159,6 +160,7 @@ _SYNTHETIC_CONTEXTS: dict[MediaType, dict[str, str]] = {
         "title": "Iron Man",
         "year": "2008",
         "edition": "Director's Cut",
+        "plex_edition": "{edition-Director's Cut}",
         "track": "01",
         "track_label": "Track 01",
         "duration_human": "02h05m",
@@ -369,7 +371,14 @@ _TOKEN_DESCRIPTIONS: dict[str, str] = {
     "disc": "Disc number within the set",
     "track": "Track number, zero-padded (video tracks count from 1)",
     "track_label": "Track NN for a track with no title of its own, empty otherwise. Write ({track_label?}) to drop it",
-    "edition": "The track's edition, e.g. Director's Cut. Write [{edition?}] to drop it, with its brackets, when unset",
+    "edition": (
+        "Name of this version of the film: the track's edition (Director's Cut), or, when the job keeps more than one "
+        "version, a name that tells them apart (3D, Angle 2, Theatrical 3D). Write [{edition?}] to drop it, with its "
+        "brackets, when there is none"
+    ),
+    "plex_edition": (
+        "The same name in Plex's edition form, {edition-Director's Cut}. Write {plex_edition?} to drop it when there is none"
+    ),
     "track_title": "Per-track title (music)",
     "artist": "Album artist (music)",
     "album": "Album name (music)",
