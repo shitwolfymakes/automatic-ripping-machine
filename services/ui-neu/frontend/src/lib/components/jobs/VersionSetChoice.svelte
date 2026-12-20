@@ -7,8 +7,11 @@
 	import { tickMeaning } from '$lib/jobs/rip-plan';
 	import { UNRIPPABLE_LABEL } from '$lib/jobs/title-class';
 	import {
+		allVersionsLine,
+		allVersionsSize,
 		angleChoices,
 		choiceEdits,
+		foldedChoice,
 		otherMembers,
 		tickedMembers,
 		versionChips,
@@ -35,7 +38,9 @@
 	let multiOn = $state(false);
 
 	let ticked = $derived(tickedMembers(set));
-	let multi = $derived(multiOn || ticked.length > 1);
+	// Every member ticked is the "All versions" pick, which stands in single mode too.
+	let allTicked = $derived(ticked.length === set.members.length);
+	let multi = $derived(multiOn || (ticked.length > 1 && !allTicked));
 	let current = $derived<VersionMember | null>(ticked[0] ?? null);
 	let anchor = $derived(current ?? set.members[0]);
 	let views = $derived(viewChoices(set, anchor));
@@ -43,7 +48,8 @@
 	let others = $derived(otherMembers(set));
 	let hasAxes = $derived(views.length > 1 || angles.length > 1);
 	let has3d = $derived(set.members.some((m) => m.view === '3d'));
-	let onGrid = $derived(current !== null && !others.includes(current));
+	let onGrid = $derived(current !== null && !allTicked && !others.includes(current));
+	let soleKept = $derived(!multi && !allTicked ? current : null);
 
 	function idOf(member: VersionMember): string {
 		return member.row.trackId as string;
@@ -80,9 +86,18 @@
 		save(on ? [...ids, idOf(member)] : ids);
 	}
 
+	function chooseAll() {
+		save(set.members.map(idOf));
+	}
+
+	// Unticking "All versions" in checkbox mode keeps the main version.
+	function toggleAll(on: boolean) {
+		save(on ? set.members.map(idOf) : [idOf(set.members[0])]);
+	}
+
 	function toggleMulti(on: boolean) {
 		multiOn = on;
-		if (!on && ticked.length > 1) save([idOf(ticked[0])]);
+		if (!on && !allTicked && ticked.length > 1) save(foldedChoice(set));
 	}
 
 	function viewText(view: View): string {
@@ -94,6 +109,8 @@
 	}
 
 	const groupName = $derived(`set-${set.pickRef}`);
+	// D98: a typed edition always reaches the file names, with one version kept or several.
+	const EDITION_HELP = 'Names this version in the rows and in output file names.';
 </script>
 
 {#snippet facts(member: VersionMember)}
@@ -109,7 +126,10 @@
 		{:else}
 			<span class="version-set-line">{versionLine(set, member)}</span>
 		{/if}
-		<span class="version-set-source mono">{member.row.sourceName}</span>
+		<span class="version-set-source mono">{member.row.sourceRef}</span>
+		{#if member.row.classLabel}
+			<span class="chip chip-sm">{member.row.classLabel.text}</span>
+		{/if}
 	</span>
 {/snippet}
 
@@ -146,21 +166,51 @@
 	</label>
 {/snippet}
 
+{#snippet allRow(kind: 'radio' | 'checkbox')}
+	<fieldset class="version-set-group">
+		<legend class="version-set-legend">All versions</legend>
+		<label class="version-set-item" data-testid="version-all">
+			<input
+				type={kind}
+				name={kind === 'radio' ? `${groupName}-pick` : undefined}
+				aria-label="All versions"
+				checked={allTicked}
+				disabled={set.members.some(locked)}
+				onchange={(e) => (kind === 'radio' ? chooseAll() : toggleAll(e.currentTarget.checked))}
+			/>
+			<span class="chip chip-sm chip-info">{set.members.length} titles</span>
+			<span class="version-set-facts">{allVersionsSize(set, tracks)} in total</span>
+			<span class="version-set-line">{allVersionsLine(set)}</span>
+			<span class="mono">{set.members.map((m) => `#${m.row.index}`).join(', ')}</span>
+		</label>
+	</fieldset>
+{/snippet}
+
+{#snippet edition(member: VersionMember)}
+	<div class="version-set-item version-set-edition" data-testid="version-edition">
+		<span class="version-set-facts">Edition name</span>
+		<EditionField
+			jobId={job.id}
+			trackId={idOf(member)}
+			edition={trackOf(member)?.edition}
+			{canEdit}
+			onsaved={onrefresh}
+		/>
+	</div>
+{/snippet}
+
 <div class="version-set" data-testid="version-set-choice">
+	<div>
+		<h5 class="eyebrow">Which version of the film to keep</h5>
+		<p class="field-help">Keep all of them, or pick a view and an angle, or one of the other versions.</p>
+	</div>
+	{@render allRow(multi ? 'checkbox' : 'radio')}
 	{#if multi}
 		{#each set.members as member (idOf(member))}
 			{@render fullRow(member, 'checkbox')}
-			<div class="version-set-item version-set-edition" data-testid="version-edition">
-				<span class="version-set-facts">Edition name</span>
-				<EditionField
-					jobId={job.id}
-					trackId={idOf(member)}
-					edition={trackOf(member)?.edition}
-					{canEdit}
-					onsaved={onrefresh}
-				/>
-			</div>
+			{@render edition(member)}
 		{/each}
+		<p class="field-help">{EDITION_HELP}</p>
 	{:else if hasAxes}
 		{#if views.length > 1}
 			<fieldset class="version-set-group">
@@ -213,6 +263,10 @@
 			{@render fullRow(member, 'radio')}
 		{/each}
 	{/if}
+	{#if soleKept}
+		{@render edition(soleKept)}
+		<p class="field-help">{EDITION_HELP}</p>
+	{/if}
 
 	<label class="version-set-item">
 		<input
@@ -223,6 +277,7 @@
 			onchange={(e) => toggleMulti(e.currentTarget.checked)}
 		/>
 		<span>Keep more than one</span>
+		{#if multi}<span class="field-help">Tick every version to keep.</span>{/if}
 	</label>
 
 	{#if has3d}
