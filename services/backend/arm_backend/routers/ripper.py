@@ -41,13 +41,15 @@ from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
 from arm_backend.title_map_service import (
     NotAStructureScan,
     apply_titles_report,
+    keep_3d_refs,
     rippable_refs,
     start_blocker,
+    stereo_3d_refs,
     stored_scan,
     title_numbers,
 )
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
-from arm_backend.version_policy import selection_policy
+from arm_backend.version_policy import parked_session, prefers_stereo_3d, selection_policy
 from arm_backend.ws import WSHub
 from arm_common import (
     Config,
@@ -420,7 +422,7 @@ async def get_job(job_id: str, session: AsyncSession = Depends(get_session)) -> 
     return job
 
 
-async def _routed_rip_choice(session: AsyncSession, job: Job) -> tuple[str, int | None]:
+async def _routed_rip_choice(session: AsyncSession, job: Job) -> tuple[str, int | None, bool]:
     # Resolve the routed session ONCE for this request — the preset choice and
     # the min-length override both derive from the same `sess`, so there is one
     # Session SELECT and one warning on a missing routed row.
@@ -430,7 +432,8 @@ async def _routed_rip_choice(session: AsyncSession, job: Job) -> tuple[str, int 
     except RipPresetUnavailable as exc:
         raise _rip_preset_or_http(exc) from exc
     min_length_seconds = min_length_override_from_session(sess)
-    return preset_id, min_length_seconds
+    # The transcode signal is the session that will process the job: a parked one wins over the routed one.
+    return preset_id, min_length_seconds, await prefers_stereo_3d(session, await parked_session(session, job) or sess)
 
 
 async def _job_tracks(session: AsyncSession, job_id: str) -> Sequence[Track]:
@@ -450,17 +453,25 @@ async def _end_on_completion(session: AsyncSession, job: Job) -> bool:
 
 
 async def _rip_start_response(
-    session: AsyncSession, job: Job, preset_id: str, tracks: Sequence[Track], min_length_seconds: int | None
+    session: AsyncSession,
+    job: Job,
+    preset_id: str,
+    tracks: Sequence[Track],
+    min_length_seconds: int | None,
+    prefers_3d: bool,
 ) -> RipStartResponse:
+    scan = stored_scan(job)
+    stereo = frozenset() if scan is None else stereo_3d_refs(scan)
     return RipStartResponse(
         job_id=job.id,
         rip_preset_id=preset_id,
-        tracks=[TrackView.model_validate(t) for t in tracks],
+        tracks=[TrackView.model_validate(t).model_copy(update={"stereo_3d": t.source_ref in stereo}) for t in tracks],
         min_length_seconds=min_length_seconds,
         min_title_length_seconds=await title_length_floor(session, job),
         rip_invocation=job.rip_invocation,
         end_on_completion_message=await _end_on_completion(session, job),
-        title_numbers=title_numbers(stored_scan(job), tracks),
+        title_numbers=title_numbers(scan, tracks),
+        keep_3d_refs=keep_3d_refs(scan, tracks, prefers_3d),
     )
 
 
@@ -605,7 +616,7 @@ async def rip_start(
     with with_log_context(job_id=job.id):
         existing = await _job_tracks(session, job.id)
         _require_titles(job, existing)
-        preset_id, min_length_seconds = await _routed_rip_choice(session, job)
+        preset_id, min_length_seconds, prefers_3d = await _routed_rip_choice(session, job)
 
         if existing:
             # An IDENTIFIED job with tracks is a miss that rips straight away:
@@ -618,7 +629,7 @@ async def rip_start(
             await _ensure_ripping(session, job)
             if begins_rip:
                 await _announce_rip(session, hub, stage_runner, job, preset_id, kept_tracks(existing))
-            return await _rip_start_response(session, job, preset_id, existing, min_length_seconds)
+            return await _rip_start_response(session, job, preset_id, existing, min_length_seconds, prefers_3d)
 
         _require_startable(job)
         scan = _scan_of(job)
@@ -642,7 +653,7 @@ async def rip_start(
         # it scheduled saw nothing to match. The tracks appear here.
         await _announce_rip(session, hub, stage_runner, job, preset_id, kept)
 
-        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds)
+        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds, prefers_3d)
 
 
 @router.post("/jobs/{job_id}/titles", status_code=status.HTTP_204_NO_CONTENT)
@@ -685,7 +696,7 @@ async def resume(
         _require_titles(job, await _job_tracks(session, job.id))
 
         # One routed-session resolution for this request (see _routed_rip_choice).
-        preset_id, min_length_seconds = await _routed_rip_choice(session, job)
+        preset_id, min_length_seconds, prefers_3d = await _routed_rip_choice(session, job)
 
         reset = await reset_job_for_recovery(session, job)
         # The ripper starts a new rip attempt (see _ensure_ripping).
@@ -710,7 +721,7 @@ async def resume(
         )
         await session.commit()
 
-        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds)
+        return await _rip_start_response(session, job, preset_id, refreshed, min_length_seconds, prefers_3d)
 
 
 @router.get(

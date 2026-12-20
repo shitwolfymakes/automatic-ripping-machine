@@ -504,7 +504,8 @@ class TrackView(BaseModel):
     # {attribute: source_id} for resolver-managed fields (display-only).
     identity_provenance: dict[str, str] | None = None
     # Review facts of a Blu-ray structure scan, display-only, set by get_job_detail: the title plays a 3D (MVC)
-    # view, and MakeMKV's title list does not include it (it cannot be ripped).
+    # view, and MakeMKV's title list does not include it (it cannot be ripped). The rip-start answer sets
+    # stereo_3d too: the ripper reads it to know which titles' scan size counts the dependent view.
     stereo_3d: bool = False
     unrippable: bool = False
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
@@ -540,6 +541,10 @@ class RipStartResponse(BaseModel):
     # Structure-keyed tracks (`00334.mpls:2`) get theirs from the job's title map; every other track's ref is
     # its title number already.
     title_numbers: dict[str, int] = Field(default_factory=dict)
+    # The `source_ref`s of the ticked 3D titles whose MVC dependent view this rip must keep (D60: the job does not
+    # transcode). MakeMKV's default selection drops that view, so the ripper adds it for these titles; every other
+    # title rips under MakeMKV's own default.
+    keep_3d_refs: list[str] = Field(default_factory=list)
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine

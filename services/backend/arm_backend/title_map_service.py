@@ -109,6 +109,15 @@ def clear_makemkv_failure(job: Job) -> None:
     job.metadata_json = {k: v for k, v in (job.metadata_json or {}).items() if k != MAKEMKV_FAILURE_KEY}
 
 
+def keep_3d_refs(scan: ScanResult | None, tracks: Sequence[Track], prefers_3d: bool) -> list[str]:
+    """The `source_ref`s of the rip's ticked tracks whose MVC dependent view the ripper must keep: 3D titles of a job
+    that keeps 3D (D60: no transcode), in track order. MakeMKV leaves the dependent view out unless told otherwise."""
+    if scan is None or not prefers_3d:
+        return []
+    stereo = stereo_3d_refs(scan)
+    return [t.source_ref for t in tracks if t.source_ref in stereo and not t.excluded]
+
+
 def title_numbers(scan: ScanResult | None, tracks: Sequence[Track]) -> dict[str, int]:
     """`source_ref` -> MakeMKV title number for the rip-start response: the title map's for a structure scan, else
     each numeric ref as itself."""
