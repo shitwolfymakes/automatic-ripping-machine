@@ -1144,8 +1144,7 @@ describe('tracks table', () => {
 		loadJobPage(tvDetail({}, series()));
 		await screen.findByText('Tracks (3)');
 		const cell = cellOf(trackRows()[1], 'Title');
-		// The year follows the title with no space: pinned as rendered today.
-		expect(text(cell)).toBe('Test Movie(2024)');
+		expect(text(cell)).toBe('Test Movie (2024)');
 		expect(cell.querySelector('img')).toBeNull();
 	});
 

@@ -2,7 +2,7 @@
 	import { errorMessage as toErrorMessage } from '$lib/utils/errors';
 	import type { JobView, TrackView, ScanTitle } from '$lib/types/api.gen';
 	import { updateTrack } from '$lib/api/jobs';
-	import { trackToRow, scanTitleToRow, nonEpisode, categoryText, type ReviewRow } from '$lib/jobs/review-rows';
+	import { trackToRow, scanTitleToRow, nonEpisode, rowChips, type ReviewRow } from '$lib/jobs/review-rows';
 	import {
 		DECOY_GROUP_MIN,
 		decoyGroupText,
@@ -125,18 +125,11 @@
 			{/if}
 			{#if trackId}
 				<div class="flex flex-wrap items-center gap-1 mt-0.5">
-					{#if categoryText(row, isTv)}
-						<span class="chip chip-sm" data-testid="track-feature-label">{categoryText(row, isTv)}</span>
-					{/if}
-					{#if row.angle && !row.classLabel}
-						<span class="chip chip-sm chip-info" data-testid="track-angle">Angle {row.angle}</span>
-					{/if}
-					{#if row.stereo3d}
-						<span class="chip chip-sm chip-info" data-testid="track-3d">3D</span>
-					{/if}
-					{#if row.unrippable}
-						<span class="chip chip-sm chip-warning" data-testid="track-unrippable">{UNRIPPABLE_LABEL}</span>
-					{/if}
+					{#each rowChips(row, isTv) as chip (chip.testid)}
+						<span class="chip chip-sm {chip.tone === 'plain' ? '' : `chip-${chip.tone}`}" data-testid={chip.testid}
+							>{chip.text}</span
+						>
+					{/each}
 				</div>
 			{/if}
 			{#if track && $isAdmin && isVideo}
