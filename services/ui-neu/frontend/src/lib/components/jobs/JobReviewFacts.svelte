@@ -1,5 +1,5 @@
 <script lang="ts">
-	import type { JobView, TrackView } from '$lib/types/api.gen';
+	import type { JobView, RipMethod, TrackView } from '$lib/types/api.gen';
 	import type { JobMetadata } from '$lib/jobs/metadata';
 	import type { ReviewGate } from '$lib/jobs/review-gate';
 	import type { SearchTab } from '$lib/stores/job-panels.svelte';
@@ -21,7 +21,7 @@
 		gate: ReviewGate;
 		/** The session the job will transcode with, or null when none is set. */
 		sessionName: string | null;
-		/** An admin may change the session and the versions to rip. */
+		/** An admin may change the session and the versions and the method to rip with. */
 		canEdit: boolean;
 		/** Episodes are being re-matched right now. */
 		matching?: boolean;
@@ -31,6 +31,8 @@
 		onchangesession: () => void;
 		/** Called with the new policy: true for one version per film, false for every version. */
 		onsetversions: (one: boolean) => void;
+		/** Called with the rip method for this disc, or null to follow the settings again. */
+		onsetripmethod: (method: RipMethod | null) => void;
 	}
 
 	let {
@@ -43,7 +45,8 @@
 		matching = false,
 		onsearch,
 		onchangesession,
-		onsetversions
+		onsetversions,
+		onsetripmethod
 	}: Props = $props();
 
 	let isMusic = $derived(job.disc_type === 'cd');
@@ -87,6 +90,6 @@
 		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
 	{/if}
 	{#if job.rip_plan && !gate.ripStarted}
-		<RipPlanFact {job} {tracks} />
+		<RipPlanFact {job} {jobMeta} {tracks} {canEdit} {onsetripmethod} />
 	{/if}
 </FactRows>

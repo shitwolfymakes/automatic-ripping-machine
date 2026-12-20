@@ -79,7 +79,16 @@ const jobDefaults: JobView = {
 
 /** The backend's plan for a disc that has not started. */
 export function plan(invocation: RipPlanView['invocation'], overrides: Partial<RipPlanView> = {}): RipPlanView {
-	return { invocation, titles: 4, size_bytes: 40 * 1024 ** 3, min_length_seconds: 120, ...overrides };
+	return {
+		method: 'auto',
+		full_disc_percent: 50,
+		ticked_percent: invocation === 'mkv_all' ? 80 : 20,
+		invocation,
+		titles: 4,
+		size_bytes: 40 * 1024 ** 3,
+		min_length_seconds: 120,
+		...overrides
+	};
 }
 
 export function createJob(overrides: Partial<JobView> = {}): JobView {

@@ -238,7 +238,7 @@ class TrackKind(StrEnum):
 class RipMethod(StrEnum):
     """How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."""
 
-    # Per title when Start leaves an eligible title unticked, else one pass over the whole disc.
+    # One pass over the whole disc when the ticked titles make up enough of it, else per title.
     AUTO = "auto"
     # Always one `makemkvcon mkv … all`.
     MKV_ALL = "mkv_all"

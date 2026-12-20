@@ -13,7 +13,7 @@
 // type), so the row always shows.
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, within } from '$lib/testing/render';
-import type { JobView, TrackView } from '$lib/types/api.gen';
+import type { JobView, RipMethod, TrackView } from '$lib/types/api.gen';
 import { readJobMetadata } from '$lib/jobs/metadata';
 import type { EpisodeStatus } from '$lib/episodes/status';
 import type { SourceRow } from '$lib/jobs/review-card';
@@ -37,8 +37,9 @@ interface FactsOptions {
 	appliedSession?: string | null;
 	onopenseason?: () => void;
 	onopenepisodes?: () => void;
-	canEditVersions?: boolean;
+	canEditRip?: boolean;
 	onsetversions?: (one: boolean) => void;
+	onsetripmethod?: (method: RipMethod | null) => void;
 }
 
 function renderFacts(job: JobView, options: FactsOptions = {}) {
@@ -534,7 +535,7 @@ describe('DiscReviewFacts: Versions row', () => {
 	it('Versions is a two-way switch for an admin, checked on Every version when the job ticks them all', () => {
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
-			canEditVersions: true
+			canEditRip: true
 		});
 		const group = screen.getByRole('radiogroup', { name: 'Versions to rip' });
 		expect(within(group).getAllByRole('radio')).toHaveLength(2);
@@ -548,7 +549,7 @@ describe('DiscReviewFacts: Versions row', () => {
 		const onsetversions = vi.fn();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: true }), {
 			tracks: tracks(),
-			canEditVersions: true,
+			canEditRip: true,
 			onsetversions
 		});
 		expect(screen.getByRole('radio', { name: 'One per film' })).toBeChecked();
@@ -557,10 +558,30 @@ describe('DiscReviewFacts: Versions row', () => {
 		cleanup();
 		renderFacts(createJob({ status: 'awaiting_review', tick_one_version: false }), {
 			tracks: tracks(),
-			canEditVersions: true,
+			canEditRip: true,
 			onsetversions
 		});
 		await fireEvent.click(screen.getByRole('radio', { name: 'One per film' }));
 		expect(onsetversions).toHaveBeenLastCalledWith(true);
+	});
+});
+
+describe('DiscReviewFacts, changing how the disc rips', () => {
+	afterEach(cleanup);
+
+	const held = createJob({ status: 'awaiting_review', rip_plan: plan('mkv_all') });
+
+	it('an admin sets the method for the disc', async () => {
+		const onsetripmethod = vi.fn();
+		renderFacts(held, { isReviewGate: true, canEditRip: true, onsetripmethod });
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('radio', { name: 'Single titles' }));
+		expect(onsetripmethod).toHaveBeenCalledWith('per_title');
+	});
+
+	it('a guest sees the reason and no Change', () => {
+		renderFacts(held, { isReviewGate: true });
+		expect(screen.getByTestId('rip-reason')).toHaveTextContent('Auto: 80% ticked, full disc from 50%');
+		expect(screen.queryByRole('button', { name: 'Change how this disc rips' })).toBeNull();
 	});
 });

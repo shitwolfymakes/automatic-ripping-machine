@@ -428,6 +428,30 @@ describe('DiscReviewJobActions setVersions', () => {
 	});
 });
 
+describe('DiscReviewJobActions setRipMethod', () => {
+	it('does nothing without a job', async () => {
+		await make().setRipMethod(undefined, 'auto');
+		expect(patchJobMock).not.toHaveBeenCalled();
+	});
+
+	it.each(['per_title', null] as const)('patches %s and refreshes', async (method) => {
+		patchJobMock.mockResolvedValue(undefined);
+		const a = make();
+		await a.setRipMethod(createJob({ id: 'j1' }), method);
+		expect(patchJobMock).toHaveBeenCalledWith('j1', { rip_method: method });
+		expect(calls).toEqual(['refresh']);
+		expect(a.errorMessage).toBeNull();
+	});
+
+	it('shows a failed change in the error banner', async () => {
+		patchJobMock.mockRejectedValue(new Error('nope'));
+		const a = make();
+		await a.setRipMethod(createJob({ id: 'j1' }), 'auto');
+		expect(a.errorMessage).toContain('nope');
+		expect(refresh).not.toHaveBeenCalled();
+	});
+});
+
 describe('DiscReviewJobActions.retryTitles', () => {
 	const reload = vi.fn();
 

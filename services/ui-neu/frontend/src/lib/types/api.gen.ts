@@ -3319,6 +3319,10 @@ export type JobFlags = {
      * Versions Overridden
      */
     versions_overridden?: boolean;
+    /**
+     * Rip Method Overridden
+     */
+    rip_method_overridden?: boolean;
     [key: string]: unknown;
 };
 
@@ -3493,6 +3497,7 @@ export type JobUpdateRequest = {
      * Tick One Version
      */
     tick_one_version?: boolean | null;
+    rip_method?: RipMethod | null;
     /**
      * Tracks
      */
@@ -5587,6 +5592,15 @@ export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
  * the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them.
  */
 export type RipPlanView = {
+    method: RipMethod;
+    /**
+     * Full Disc Percent
+     */
+    full_disc_percent: number | null;
+    /**
+     * Ticked Percent
+     */
+    ticked_percent: number;
     invocation: RipInvocation;
     /**
      * Titles

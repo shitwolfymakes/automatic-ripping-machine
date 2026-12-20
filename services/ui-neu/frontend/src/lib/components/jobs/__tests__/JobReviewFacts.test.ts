@@ -15,7 +15,7 @@ interface Options {
 }
 
 function renderFacts(job: JobView, options: Options = {}) {
-	const handlers = { onsearch: vi.fn(), onchangesession: vi.fn(), onsetversions: vi.fn() };
+	const handlers = { onsearch: vi.fn(), onchangesession: vi.fn(), onsetversions: vi.fn(), onsetripmethod: vi.fn() };
 	renderComponent(JobReviewFacts, {
 		props: {
 			job,
@@ -188,5 +188,31 @@ describe('JobReviewFacts', () => {
 		cleanup();
 		renderFacts(createJob({ status: 'ripping', rip_invocation: 'mkv_all' }));
 		expect(screen.queryByTestId('rip-row')).toBeNull();
+	});
+
+	it('Change opens the method choice, with the method in force picked, and Done closes it', async () => {
+		const { onsetripmethod } = renderFacts(createJob({ status: 'awaiting_review', rip_plan: plan('per_title') }));
+		expect(screen.queryByRole('radiogroup', { name: 'How this disc rips' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		expect(screen.getByRole('radio', { name: 'Auto' })).toBeChecked();
+		expect(screen.queryByRole('button', { name: 'Use the settings' })).toBeNull();
+		await fireEvent.click(screen.getByRole('radio', { name: 'Full disc' }));
+		expect(onsetripmethod).toHaveBeenCalledWith('mkv_all');
+		await fireEvent.click(screen.getByRole('button', { name: 'Done changing how this disc rips' }));
+		expect(screen.queryByRole('radiogroup', { name: 'How this disc rips' })).toBeNull();
+	});
+
+	it('a disc with its own method says so and can follow the settings again', async () => {
+		const { onsetripmethod } = renderFacts(
+			createJob({
+				status: 'awaiting_review',
+				rip_plan: plan('mkv_all', { method: 'mkv_all' }),
+				metadata_json: { flags: { rip_method_overridden: true } } as never
+			})
+		);
+		expect(screen.getByTestId('rip-reason')).toHaveTextContent('set for this disc');
+		await fireEvent.click(screen.getByRole('button', { name: 'Change how this disc rips' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Use the settings' }));
+		expect(onsetripmethod).toHaveBeenCalledWith(null);
 	});
 });

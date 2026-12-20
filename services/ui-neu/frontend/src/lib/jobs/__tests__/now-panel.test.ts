@@ -40,6 +40,9 @@ function input(over: Partial<NowInput>): NowInput {
 }
 
 const plan = (titles: number, size_bytes: number | null = null) => ({
+	method: 'auto' as const,
+	full_disc_percent: 50,
+	ticked_percent: 20,
 	invocation: 'per_title' as const,
 	titles,
 	size_bytes,
