@@ -21,6 +21,8 @@
 		isPostRip: boolean;
 		/** Whether the rip can be started from the card; on a ripped disc this saves the identity. */
 		canStart: boolean;
+		/** Why Start is off for now (MakeMKV has not read the titles); null when it is on. */
+		startBlocked?: string | null;
 		/** The episode matching state, or null when the card has no episodes. */
 		episodeRow: EpisodeStatus | null;
 		/** Whether this disc matched an earlier rip. */
@@ -43,6 +45,7 @@
 		isMusic,
 		isPostRip,
 		canStart,
+		startBlocked = null,
 		episodeRow,
 		previouslyRipped,
 		fromIso,
@@ -60,6 +63,7 @@
 		return previouslyRipped ? 'Rip again' : 'Start rip';
 	});
 	let startTitle = $derived.by(() => {
+		if (startBlocked) return startBlocked;
 		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
 		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
 	});
@@ -132,7 +136,7 @@
 		<button
 			type="button"
 			onclick={onstartrip}
-			disabled={actions.starting}
+			disabled={actions.starting || !!startBlocked}
 			class="btn disc-review-widget-success-btn"
 			title={startTitle}
 		>

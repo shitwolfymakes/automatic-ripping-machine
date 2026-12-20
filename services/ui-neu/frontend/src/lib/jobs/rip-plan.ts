@@ -76,17 +76,19 @@ function totalBytes(tracks: readonly TrackView[]): number | null {
 	return sum;
 }
 
-/** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. */
+/** The plan of a DVD/Blu-ray rip; null for a CD, a data disc or a whole-disc track. A title MakeMKV cannot rip
+ *  is left out: no read writes it, and Start's choice of invocation does not count it as unticked. */
 export function ripPlanSummary(tracks: readonly TrackView[], job: PlanJob): RipPlanSummary | null {
-	if (tracks.length === 0 || tracks.some((t) => t.kind !== 'video_title')) return null;
-	const ticked = tracks.filter((t) => !t.excluded);
-	const unticked = tracks.length - ticked.length;
+	const rippable = tracks.filter((t) => !t.unrippable);
+	if (rippable.length === 0 || tracks.some((t) => t.kind !== 'video_title')) return null;
+	const ticked = rippable.filter((t) => !t.excluded);
+	const unticked = rippable.length - ticked.length;
 	const started = isStarted(job);
 	const mode = invocationOf(job, started, unticked);
 	return {
-		titles: tracks.length,
+		titles: rippable.length,
 		ticked: ticked.length,
-		bytes: totalBytes(mode === 'per_title' ? ticked : tracks),
+		bytes: totalBytes(mode === 'per_title' ? ticked : rippable),
 		unticked,
 		mode,
 		started
