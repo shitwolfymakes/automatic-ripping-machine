@@ -28,7 +28,7 @@
 		episodeRow: EpisodeStatus | null;
 		/** The Source row's label and value. */
 		sourceRow: SourceRow;
-		/** The job's tracks: they size the Rip row. */
+		/** The job's tracks: they decide whether the Versions row shows. */
 		tracks: TrackView[];
 		/** The job waits at the review gate: the Rip row shows only here. */
 		isReviewGate: boolean;
@@ -140,7 +140,7 @@
 		<VersionsFact {job} {jobMeta} canEdit={canEditRip} {onsetversions} />
 	{/if}
 	{#if isReviewGate && job.rip_plan}
-		<RipPlanFact {job} {jobMeta} {tracks} canEdit={canEditRip} {onsetripmethod} />
+		<RipPlanFact {job} {jobMeta} plan={job.rip_plan} canEdit={canEditRip} {onsetripmethod} />
 	{/if}
 	{#if appliedSession}
 		<div class="disc-review-widget-row">

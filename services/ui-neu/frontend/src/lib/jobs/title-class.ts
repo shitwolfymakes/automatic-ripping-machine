@@ -125,11 +125,13 @@ export function manualEdits(track: Pick<TrackView, 'identity_provenance'>): Rese
 
 /** What rips, and of a whole-disc rip what is transcoded. */
 function ripParts(s: TitleSummary, job: ModeJob): string[] {
-	if (!ripsWholeDisc(job)) return s.toRip > 0 ? [`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`] : [];
-	return [
-		job.rip_plan ? wholeDiscText(job.rip_plan, ' to rip') : '',
-		s.toRip > 0 ? `${s.toRip} to transcode` : ''
-	].filter(Boolean);
+	if (!ripsWholeDisc(job)) {
+		if (job.rip_plan) return job.rip_plan.titles > 0 ? [planText(job.rip_plan, ' to rip')] : [];
+		return s.toRip > 0 ? [`${s.toRip} to rip, about ${formatBytes(s.toRipBytes)}`] : [];
+	}
+	return [job.rip_plan ? planText(job.rip_plan, ' to rip') : '', s.toRip > 0 ? `${s.toRip} to transcode` : ''].filter(
+		Boolean
+	);
 }
 
 /** The summary line's parts: the titles on the disc, what is ripped, and what is left out. A zero count is omitted.
@@ -165,19 +167,16 @@ export function ripCountsLine(c: RipCounts): string {
 }
 
 /** "14 to rip, about 43 GB": what a whole-disc rip writes; the size is left off when it is not known. */
-function wholeDiscText(plan: RipPlanView, after: string): string {
+function planText(plan: RipPlanView, after: string): string {
 	const size = plan.size_bytes ? `, about ${formatBytes(plan.size_bytes)}` : '';
 	return `${plan.titles}${after}${size}`;
 }
 
-/** The card's facts Rip line: "10 of 314, about 44.1 GB", or every title when the whole disc is ripped; the size is
- *  left off when none is known. */
-export function ripCountText(s: TitleSummary, job: ModeJob): string {
-	if (job.rip_plan?.invocation === 'mkv_all') {
-		return wholeDiscText(job.rip_plan, job.rip_plan.titles === 1 ? ' title' : ' titles');
-	}
-	const size = s.toRipBytes > 0 ? `, about ${formatBytes(s.toRipBytes)}` : '';
-	return `${s.toRip} of ${s.total}${size}`;
+/** The facts' Rip line: "1 of 6, about 8.9 GB", or every title when the whole disc is ripped; the size is left off
+ *  when it is not known. */
+export function ripCountText(plan: RipPlanView): string {
+	if (plan.invocation === 'per_title') return planText(plan, ` of ${plan.disc_titles}`);
+	return planText(plan, plan.titles === 1 ? ' title' : ' titles');
 }
 
 function secondsOf(t: Pick<TrackView, 'duration_seconds' | 'expected_duration_seconds'>): number {

@@ -90,6 +90,6 @@
 		<VersionsFact {job} {jobMeta} canEdit={canEdit && !gate.ripStarted} {onsetversions} />
 	{/if}
 	{#if job.rip_plan && !gate.ripStarted}
-		<RipPlanFact {job} {jobMeta} {tracks} {canEdit} {onsetripmethod} />
+		<RipPlanFact {job} {jobMeta} plan={job.rip_plan} {canEdit} {onsetripmethod} />
 	{/if}
 </FactRows>

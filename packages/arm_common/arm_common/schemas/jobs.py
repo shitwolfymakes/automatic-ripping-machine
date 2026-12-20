@@ -275,6 +275,8 @@ class RipPlanView(BaseModel):
     ticked_percent: int
     invocation: RipInvocation
     titles: int
+    # Every title a whole-disc rip would write: what `titles` and `ticked_percent` are counted from.
+    disc_titles: int
     # None when the size of a title it would rip is not known.
     size_bytes: int | None
     # The shortest title the rip would write.

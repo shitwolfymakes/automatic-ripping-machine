@@ -19442,6 +19442,10 @@
             "type": "integer",
             "title": "Titles"
           },
+          "disc_titles": {
+            "type": "integer",
+            "title": "Disc Titles"
+          },
           "size_bytes": {
             "anyOf": [
               {
@@ -19465,6 +19469,7 @@
           "ticked_percent",
           "invocation",
           "titles",
+          "disc_titles",
           "size_bytes",
           "min_length_seconds"
         ],

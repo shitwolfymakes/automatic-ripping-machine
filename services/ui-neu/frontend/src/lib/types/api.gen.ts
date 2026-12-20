@@ -5607,6 +5607,10 @@ export type RipPlanView = {
      */
     titles: number;
     /**
+     * Disc Titles
+     */
+    disc_titles: number;
+    /**
      * Size Bytes
      */
     size_bytes: number | null;

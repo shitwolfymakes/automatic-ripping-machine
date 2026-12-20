@@ -146,3 +146,4 @@ def test_the_detail_says_which_method_and_threshold_the_plan_used(signing_key: b
     with TestClient(app) as client:
         plan = client.get(f"/api/jobs/{job.id}", headers=_auth(token)).json()["job"]["rip_plan"]
     assert (plan["method"], plan["full_disc_percent"], plan["ticked_percent"]) == ("auto", 50, 66)
+    assert plan["disc_titles"] == 2

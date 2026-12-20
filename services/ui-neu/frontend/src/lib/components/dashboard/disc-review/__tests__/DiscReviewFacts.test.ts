@@ -20,7 +20,6 @@ import type { SourceRow } from '$lib/jobs/review-card';
 import { plan, createJob, createTrack } from '../../../../__fixtures__/job';
 import { BLADE_RUNNER_ACCEPTED, BLADE_RUNNER_NO_MATCH, report } from '../../../../__fixtures__/identify-report';
 import { bladeRunnerTracks } from '../../../../__fixtures__/version-sets';
-import { johnWickTracks } from '$lib/jobs/__tests__/fixtures/john-wick';
 import DiscReviewFacts from '../DiscReviewFacts.svelte';
 
 const SOURCE: SourceRow = { label: 'Drive', value: 'Drive A' };
@@ -409,19 +408,15 @@ describe('DiscReviewFacts', () => {
 		);
 		const gate = (mode: 'mkv_all' | 'per_title') => createJob({ status: 'awaiting_review', rip_plan: plan(mode) });
 
-		it('counts the ticked titles of a per-title rip', () => {
-			renderFacts(gate('per_title'), { tracks: four, isReviewGate: true });
-			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 2 of 4, about 20 GB');
+		it('counts the titles a per-title rip takes out of those MakeMKV can rip, whatever the tracks are', () => {
+			const rip_plan = plan('per_title', { titles: 1, disc_titles: 3, size_bytes: 10 * GB });
+			renderFacts(createJob({ status: 'awaiting_review', rip_plan }), { tracks: four, isReviewGate: true });
+			expect(screen.getByTestId('rip-row')).toHaveTextContent('Single titles 1 of 3, about 10 GB');
 		});
 
 		it('counts every title of a whole-disc rip', () => {
 			renderFacts(gate('mkv_all'), { tracks: four, isReviewGate: true });
 			expect(screen.getByTestId('rip-row')).toHaveTextContent('Full disc 4 titles, about 40 GB');
-		});
-
-		it('facts Rip line reads 10 of 314, about 44.1 GB', () => {
-			renderFacts(gate('per_title'), { tracks: johnWickTracks(), isReviewGate: true });
-			expect(within(screen.getByTestId('rip-row')).getByText('10 of 314, about 44.1 GB')).toBeInTheDocument();
 		});
 
 		it('is hidden off the review gate', () => {

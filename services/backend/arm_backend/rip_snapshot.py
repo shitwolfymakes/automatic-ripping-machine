@@ -184,6 +184,7 @@ def rip_plan_view(plan: RipPlan) -> RipPlanView:
         ticked_percent=ticked_percent(plan.titles),
         invocation=plan.invocation,
         titles=len(sizes),
+        disc_titles=len(plan.titles),
         size_bytes=sum(known) if len(known) == len(sizes) else None,
         min_length_seconds=plan.min_length_seconds,
     )
