@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { trackToRow, scanTitleToRow, nonEpisode } from '../review-rows';
+import { trackToRow, scanTitleToRow, nonEpisode, categoryText } from '../review-rows';
 import { EXTRA_ROLES } from '../track-roles';
 
 const none = () => null;
@@ -16,7 +16,8 @@ describe('review-rows mappers', () => {
 				excluded: false,
 				duration_seconds: 60,
 				output_path: 'o.mkv',
-				source_ref: 's'
+				source_ref: 's',
+				category: 'extra'
 			} as any,
 			none
 		);
@@ -39,11 +40,12 @@ describe('review-rows mappers', () => {
 			angle: null,
 			stereo3d: false,
 			unrippable: false,
-			featureLabel: 'Extra'
+			category: 'extra',
+			versionName: null
 		});
 	});
 
-	it('trackToRow reads the angle from the ref and carries 3D, unrippable and the feature label', () => {
+	it('trackToRow reads the angle from the ref and carries 3D, unrippable, the category and the version name', () => {
 		const r = trackToRow(
 			{
 				id: 't',
@@ -53,6 +55,8 @@ describe('review-rows mappers', () => {
 				stereo_3d: true,
 				unrippable: true,
 				title_class: 'primary',
+				category: 'main',
+				version_name: "Director's Cut",
 				expected_duration_seconds: 9807
 			} as any,
 			none
@@ -61,7 +65,8 @@ describe('review-rows mappers', () => {
 			angle: 2,
 			stereo3d: true,
 			unrippable: true,
-			featureLabel: 'Main feature',
+			category: 'main',
+			versionName: "Director's Cut",
 			sourceName: '00334.mpls:2'
 		});
 	});
@@ -150,7 +155,8 @@ describe('review-rows mappers', () => {
 			angle: null,
 			stereo3d: false,
 			unrippable: false,
-			featureLabel: null
+			category: null,
+			versionName: null
 		});
 	});
 	it('a scanned title carries its angle and 3D flag', () => {
@@ -192,5 +198,32 @@ describe('nonEpisode', () => {
 	});
 	it.each(['main', 'episode'])('gives null for %s without an episode number', (role) => {
 		expect(nonEpisode({ role, episodeNumber: null })).toBeNull();
+	});
+});
+
+describe('categoryText', () => {
+	const base = { category: null, versionName: null };
+
+	it('is null for a title with no category, and on a series', () => {
+		expect(categoryText(base, false)).toBeNull();
+		expect(categoryText({ ...base, category: 'extra' as const }, true)).toBeNull();
+	});
+
+	it.each([
+		['main', 'Main feature'],
+		['extra', 'Extra'],
+		['trailer', 'Trailer'],
+		['featurette', 'Featurette'],
+		['deleted_scene', 'Deleted scene'],
+		['behind_the_scenes', 'Behind the scenes'],
+		['interview', 'Interview'],
+		['short', 'Short']
+	] as const)('labels the %s category', (category, text) => {
+		expect(categoryText({ ...base, category }, false)).toBe(text);
+	});
+
+	it('names a version of the film by its version name, and an episode on a film by nothing', () => {
+		expect(categoryText({ category: 'main', versionName: 'Theatrical 3D' }, false)).toBe('Theatrical 3D');
+		expect(categoryText({ ...base, category: 'episode' as const }, false)).toBeNull();
 	});
 });

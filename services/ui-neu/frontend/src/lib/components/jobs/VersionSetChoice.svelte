@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { JobView, TrackView } from '$lib/types/api.gen';
 	import { patchJob } from '$lib/api/jobs';
+	import EditionField from '$lib/components/jobs/EditionField.svelte';
 	import { errorMessage } from '$lib/utils/errors';
 	import { formatTrackDuration } from '$lib/utils/format';
 	import { tickMeaning } from '$lib/jobs/rip-plan';
@@ -48,8 +49,12 @@
 		return member.row.trackId as string;
 	}
 
+	function trackOf(member: VersionMember): TrackView | undefined {
+		return tracks.find((t) => t.id === member.row.trackId);
+	}
+
 	function locked(member: VersionMember): boolean {
-		const track = tracks.find((t) => t.id === member.row.trackId);
+		const track = trackOf(member);
 		return !canEdit || busy || member.row.unrippable || (!!track && tickMeaning(track, job) === 'not-ripped');
 	}
 
@@ -145,6 +150,16 @@
 	{#if multi}
 		{#each set.members as member (idOf(member))}
 			{@render fullRow(member, 'checkbox')}
+			<div class="version-set-item version-set-edition" data-testid="version-edition">
+				<span class="version-set-facts">Edition name</span>
+				<EditionField
+					jobId={job.id}
+					trackId={idOf(member)}
+					edition={trackOf(member)?.edition}
+					{canEdit}
+					onsaved={onrefresh}
+				/>
+			</div>
 		{/each}
 	{:else if hasAxes}
 		{#if views.length > 1}
@@ -244,6 +259,10 @@
 		align-items: baseline;
 		gap: 0.25rem 0.5rem;
 		min-width: 0;
+	}
+	.version-set-edition {
+		margin-left: 1.5rem;
+		font-size: 0.75rem;
 	}
 	.version-set-facts,
 	.version-set-line {

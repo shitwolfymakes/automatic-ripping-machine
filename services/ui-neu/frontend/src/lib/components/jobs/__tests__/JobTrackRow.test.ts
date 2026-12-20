@@ -56,6 +56,7 @@ interface Overrides {
 	canEditSongs?: boolean;
 	onsongsave?: (index: number, raw: string) => Promise<void>;
 	classLabel?: TitleClassLabel | null;
+	nameable?: boolean;
 	ontrackedited?: () => void;
 }
 
@@ -64,6 +65,7 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		job: createJob(overrides.job ?? {}),
 		track,
 		classLabel: overrides.classLabel ?? null,
+		nameable: overrides.nameable,
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
@@ -188,6 +190,37 @@ describe('JobTrackRow', () => {
 				'https://www.imdb.com/title/tt0959621'
 			);
 			expect(within(title).getByText('Extended')).toBeInTheDocument();
+		});
+
+		it('lets an admin name a version of the film, and hides the edit from a title that is not one', async () => {
+			renderRow({ ...pilot(), edition: null }, { nameable: true });
+			expect(within(cell('Title')).getByRole('button', { name: 'Edit Edition name' })).toBeInTheDocument();
+			cleanup();
+			renderRow({ ...pilot(), edition: null });
+			expect(within(cell('Title')).queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+		});
+
+		it('saves an edition name on an untitled track and tells the page', async () => {
+			vi.mocked(updateTrack).mockResolvedValue({} as never);
+			renderRow(createTrack({ id: 'trk_4', index: 4, title: null, edition: null }), { nameable: true });
+			await fireEvent.click(within(cell('Title')).getByRole('button', { name: 'Edit Edition name' }));
+			const input = within(cell('Title')).getByRole('textbox', { name: 'Edition name' });
+			await fireEvent.input(input, { target: { value: 'Theatrical' } });
+			await fireEvent.keyDown(input, { key: 'Enter' });
+			await waitFor(() =>
+				expect(updateTrack).toHaveBeenCalledWith(expect.any(String), 'trk_4', { edition: 'Theatrical' })
+			);
+			await waitFor(() => expect(ontrackedited).toHaveBeenCalled());
+		});
+
+		it('shows an edition name read-only to a non-admin, and no empty field', () => {
+			setRole('guest');
+			renderRow(pilot(), { nameable: true });
+			expect(within(cell('Title')).getByTestId('track-edition')).toHaveTextContent('Extended');
+			expect(within(cell('Title')).queryByRole('button', { name: 'Edit Edition name' })).toBeNull();
+			cleanup();
+			renderRow({ ...pilot(), edition: null }, { nameable: true });
+			expect(within(cell('Title')).queryByTestId('track-edition')).toBeNull();
 		});
 
 		it('shows a non-admin the category as a pill', () => {
@@ -635,7 +668,7 @@ describe('JobTrackRow CD song titles', () => {
 		await fireEvent.click(within(cell('Title')).getByRole('button'));
 		expect(ontoggleedit).toHaveBeenCalledTimes(1);
 		cleanup();
-		renderRow(pilot(), { musicTracks: [song], canEditSongs: true });
+		renderRow({ ...pilot(), edition: null }, { musicTracks: [song], canEditSongs: true });
 		await fireEvent.click(within(cell('Title')).getByRole('button'));
 		expect(ontoggleedit).toHaveBeenCalledTimes(2);
 	});

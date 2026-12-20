@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
 	DECOY_GROUP_MIN,
 	decoyGroupText,
-	featureLabel,
 	groupDecoys,
 	isDecoyGroup,
 	isRawStream,
@@ -101,22 +100,6 @@ describe('titleClassLabel for the version classes', () => {
 		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: true })?.text).toBe('3D version of #0');
 		expect(label({ title_class: 'view', title_class_ref: '0', stereo_3d: false })?.text).toBe('2D version of #0');
 		expect(label({ title_class: 'view', title_class_ref: '0' })?.text).toBe('2D version of #0');
-	});
-});
-
-describe('featureLabel', () => {
-	const f = (o: object) => featureLabel(o as never);
-	it('calls a long primary or edition title the main feature, a short one an extra', () => {
-		expect(f({ title_class: 'primary', expected_duration_seconds: 9807 })).toBe('Main feature');
-		expect(f({ title_class: 'edition', duration_seconds: 2700 })).toBe('Main feature');
-		expect(f({ title_class: 'primary', expected_duration_seconds: 287 })).toBe('Extra');
-		expect(f({ title_class: null, duration_seconds: 2699 })).toBe('Extra');
-	});
-	it('says nothing for a title with no class, no length, or a class of its own', () => {
-		expect(f({ title_class: 'primary' })).toBeNull();
-		expect(f({ title_class: 'angle', expected_duration_seconds: 9807 })).toBeNull();
-		expect(f({ title_class: 'duplicate', expected_duration_seconds: 9807 })).toBeNull();
-		expect(f({ title_class: 'decoy', expected_duration_seconds: 9807 })).toBeNull();
 	});
 });
 

@@ -2,7 +2,7 @@
 // compiles to `(...) ?? ''`, and none of these is null where it renders (among them a row's
 // `Angle {row.angle}` chip and a version set's `{summary}` row).
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, cleanup, fireEvent, waitFor } from '$lib/testing/render';
+import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 import { updateTrack, searchMetadata } from '$lib/api/jobs';
 import ReviewTracksTable from '../ReviewTracksTable.svelte';
 import type { TrackView } from '$lib/types/api.gen';
@@ -289,6 +289,12 @@ describe('ReviewTracksTable, a disc with versions of the film', () => {
 		expect(screen.getByTestId('track-angle')).toHaveTextContent('Angle 2');
 		expect(screen.getByText('00334.mpls:2')).toBeInTheDocument();
 		expect(screen.getByTestId('track-3d')).toBeInTheDocument();
+	});
+
+	it('names an edition row by the name the job gives that version of the film', () => {
+		movie(bladeRunnerTracks().map((t) => (t.source_ref === '00400.mpls' ? { ...t, version_name: 'Extended' } : t)));
+		const row = screen.getAllByRole('row').find((r) => r.textContent?.includes('00400.mpls'))!;
+		expect(within(row).getByTestId('track-feature-label')).toHaveTextContent('Extended');
 	});
 
 	it('labels a TV disc by its episodes, not as a feature', () => {

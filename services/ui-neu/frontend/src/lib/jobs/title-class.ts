@@ -25,21 +25,6 @@ type LabelTrack = Pick<
 /** The label of a title MakeMKV's list does not hold: it is on the disc but cannot be ripped. */
 export const UNRIPPABLE_LABEL = "MakeMKV can't rip this";
 
-/** A primary title at least this long is the main feature; a shorter one is an extra. */
-const MAIN_FEATURE_MIN_SECONDS = 45 * 60;
-
-// The classes a title of its own can have: its row says whether it is the feature or an extra.
-const OWN_CLASSES = new Set<TitleClass | null | undefined>([null, undefined, 'primary', 'edition']);
-
-/** "Main feature" or "Extra" for a title that stands on its own, by its length; null when unknown or classed. */
-export function featureLabel(
-	track: Pick<TrackView, 'title_class' | 'duration_seconds' | 'expected_duration_seconds'>
-): string | null {
-	const secs = track.duration_seconds ?? track.expected_duration_seconds;
-	if (!secs || !OWN_CLASSES.has(track.title_class)) return null;
-	return secs >= MAIN_FEATURE_MIN_SECONDS ? 'Main feature' : 'Extra';
-}
-
 /** Maps a `title_class_ref` (the kept title's source_ref) to the row number the table shows, or null. */
 export type RefIndex = (ref: string) => number | null;
 
