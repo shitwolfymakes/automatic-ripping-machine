@@ -113,7 +113,7 @@ describe('TitleSearch', () => {
 			renderComponent(TitleSearch, { props: { job: createJob({ title: 'Kolchak', media_type: 'tv' }) } });
 			await pick('tvmaze');
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze', 2024));
+			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze'));
 			expect(mockSearchMetadata.mock.calls.every((c) => c[2] !== 'tmdb')).toBe(true);
 		});
 
@@ -123,7 +123,7 @@ describe('TitleSearch', () => {
 			renderComponent(TitleSearch, { props: { job: createJob({ title: 'Kolchak', media_type: 'tv' }) } });
 			expect(checkedSource()).toBe('TVmaze');
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze', 2024));
+			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze'));
 		});
 
 		it('starts on TMDb when the movie default OMDb has no key', () => {
@@ -159,11 +159,11 @@ describe('TitleSearch', () => {
 			expect(screen.getByText('Search')).toBeInTheDocument();
 		});
 
-		it('renders year input pre-filled', () => {
+		it('has no year search box', () => {
 			renderComponent(TitleSearch, {
 				props: { job: createJob({ year: 2024 }) }
 			});
-			expect(screen.getByDisplayValue('2024')).toBeInTheDocument();
+			expect(screen.queryByDisplayValue('2024')).toBeNull();
 		});
 	});
 
@@ -175,7 +175,7 @@ describe('TitleSearch', () => {
 			});
 			await fireEvent.click(screen.getByText('Search'));
 			await waitFor(() => {
-				expect(mockSearchMetadata).toHaveBeenCalledWith('Test', 'movie', 'omdb', 2024);
+				expect(mockSearchMetadata).toHaveBeenCalledWith('Test', 'movie', 'omdb');
 				expect(screen.getByRole('heading', { name: 'Result 1' })).toBeInTheDocument();
 			});
 		});
@@ -422,7 +422,7 @@ describe('TitleSearch', () => {
 				props: { job: createJob({ title: 'kolchak', media_type: null, looks_episodic: true }) }
 			});
 			await fireEvent.click(screen.getByText('Search'));
-			expect(mockSearchMetadata).toHaveBeenCalledWith('kolchak', 'tv', 'tmdb', 2024);
+			expect(mockSearchMetadata).toHaveBeenCalledWith('kolchak', 'tv', 'tmdb');
 		});
 
 		it("changing the job's type clears results and searches the new type", async () => {
@@ -435,7 +435,7 @@ describe('TitleSearch', () => {
 			await rerender({ job: createJob({ title: 'x', media_type: 'tv' }) });
 			expect(screen.queryByText('Result 1')).not.toBeInTheDocument();
 			await fireEvent.click(screen.getByText('Search'));
-			expect(mockSearchMetadata).toHaveBeenLastCalledWith('x', 'tv', 'tmdb', 2024);
+			expect(mockSearchMetadata).toHaveBeenLastCalledWith('x', 'tv', 'tmdb');
 		});
 
 		it('applying a series sends its ids and opens episode matching', async () => {
@@ -573,13 +573,13 @@ describe('TitleSearch', () => {
 			facts: { genres: ['Horror'], cast: [], creators: [] }
 		});
 
-		it('sends the year and shows results in the picker with the first selected', async () => {
+		it('shows results in the picker with the first selected', async () => {
 			mockSearchMetadata.mockResolvedValue({ candidates: [tvmazeRow] });
 			renderComponent(TitleSearch, {
 				props: { job: createJob({ status: 'awaiting_user_id', title: 'Kolchak', year: 1974, media_type: 'tv' }) }
 			});
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb', 1974);
+			expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb');
 			expect(await screen.findByText(/^1 result for /)).toBeInTheDocument();
 			expect(screen.getByRole('heading', { name: 'Kolchak: The Night Stalker' })).toBeInTheDocument();
 		});

@@ -174,7 +174,7 @@ def test_details_missing_key_is_a_200_with_a_message() -> None:
     with client:
         r = client.get("/api/metadata/details", params={"provider": "tvdb", "type": "tv", "id": "9"}, headers=auth)
     assert r.status_code == 200
-    assert r.json() == {"candidates": [], "detail": "no tvdb key configured"}
+    assert r.json() == {"candidates": [], "detail": "no tvdb key configured", "has_more": False}
 
 
 @respx.mock

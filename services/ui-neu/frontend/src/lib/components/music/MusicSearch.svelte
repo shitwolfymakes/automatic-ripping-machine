@@ -6,12 +6,14 @@
 	import { musicReleaseBody } from '$lib/jobs/resolve';
 	import type { MusicSearchOpts } from '$lib/music/search';
 	import { visibleTracksFor, discTotalSeconds, releaseTotalMs, pairTracks, releasePatchBody } from '$lib/music/release';
+	import { appendCandidates } from '$lib/stores/metadata-search.svelte';
 	import { MusicFlipCards } from '$lib/stores/music-flip-cards.svelte';
 	import { MusicReleaseApply } from '$lib/stores/music-release-apply.svelte';
 	import { MusicReleaseFields } from '$lib/stores/music-release-fields.svelte';
 	import MusicReleaseDetail from './music-search/MusicReleaseDetail.svelte';
 	import MusicSearchForm from './music-search/MusicSearchForm.svelte';
 	import MusicResultCard from './music-search/MusicResultCard.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 
 	interface Props {
 		job: JobView;
@@ -23,6 +25,12 @@
 	let searching = $state(false);
 	let results = $state<MetadataCandidate[]>([]);
 	let searchError = $state<string | null>(null);
+	// The search the listed results came from, its last page and whether the
+	// provider has another, for "Load more".
+	let searched: { q: string; opts: MusicSearchOpts } = { q: '', opts: {} };
+	let page = 1;
+	let hasMore = $state(false);
+	let loadingMore = $state(false);
 
 	let detail = $state<MetadataReleaseDetail | null>(null);
 	let loadingDetail = $state(false);
@@ -51,6 +59,9 @@
 		if (release.applying) return;
 		searching = true;
 		results = [];
+		searched = { q, opts };
+		page = 1;
+		hasMore = false;
 		searchError = null;
 		loadError = null;
 		detail = null;
@@ -60,12 +71,28 @@
 		try {
 			const resp = await searchMusicMetadata(q, opts);
 			results = resp.candidates;
+			hasMore = resp.has_more === true;
 			if (resp.detail) searchError = resp.detail;
 			else if (results.length === 0) searchError = 'No results found.';
 		} catch (e) {
 			searchError = errorMessage(e, 'Search failed');
 		} finally {
 			searching = false;
+		}
+	}
+
+	async function handleLoadMore() {
+		loadingMore = true;
+		searchError = null;
+		try {
+			const resp = await searchMusicMetadata(searched.q, searched.opts, page + 1);
+			page += 1;
+			results = appendCandidates(results, resp.candidates);
+			hasMore = resp.has_more === true && resp.candidates.length > 0;
+		} catch (e) {
+			searchError = errorMessage(e, 'Search failed');
+		} finally {
+			loadingMore = false;
 		}
 	}
 
@@ -143,6 +170,9 @@
 				/>
 			{/each}
 		</div>
+		{#if hasMore}
+			<LoadMoreButton loading={loadingMore} onclick={handleLoadMore} />
+		{/if}
 	{/if}
 
 	<!-- Detail / apply -->

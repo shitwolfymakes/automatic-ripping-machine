@@ -73,7 +73,6 @@ function deferred<T = void>() {
 
 const searchButton = () => screen.getByRole('button', { name: /^(Search|\.\.\.)$/ });
 const titleInput = () => screen.getByRole('textbox', { name: 'Search title' }) as HTMLInputElement;
-const yearInput = () => screen.getByPlaceholderText('Year') as HTMLInputElement;
 const imdbInputEl = () => screen.getByPlaceholderText('tt...') as HTMLInputElement;
 const field = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
 
@@ -126,12 +125,9 @@ describe('TrackTitleSearch seeding', () => {
 		expect(mockSearch).not.toHaveBeenCalled();
 	});
 
-	it('seeds the year from the track, else leaves it blank', () => {
+	it('has no Year search box', () => {
 		show({ track: { year: 1999 } });
-		expect(yearInput().value).toBe('1999');
-		cleanup();
-		show({ track: { year: null } });
-		expect(yearInput().value).toBe('');
+		expect(screen.queryByPlaceholderText('Year')).toBeNull();
 	});
 });
 
@@ -229,29 +225,11 @@ describe('TrackTitleSearch IMDb search', () => {
 // ---- search: text path ------------------------------------------------
 
 describe('TrackTitleSearch text search', () => {
-	it('sends the trimmed query and the trimmed four-digit year to searchMetadata', async () => {
+	it('sends the trimmed query, the type and the source to searchMetadata', async () => {
 		show();
-		await type(yearInput(), ' 2020 ');
 		await runTextSearch([cand()], '  Some Film  ');
 		expect(mockSearch).toHaveBeenCalledTimes(1);
-		expect(mockSearch.mock.calls[0]).toEqual(['Some Film', 'movie', undefined, 2020]);
-	});
-
-	it('sends the year seeded from the track', async () => {
-		show({ track: { year: 1999 } });
-		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', 'movie', undefined, 1999]);
-	});
-
-	it.each([
-		['blank', ''],
-		['not four digits', '99'],
-		['not a number', 'abcd']
-	])('sends no year when the Year field is %s', async (_n, value) => {
-		show();
-		await type(yearInput(), value);
-		await runTextSearch([cand()], 'q');
-		expect(mockSearch.mock.calls[0]).toEqual(['q', 'movie', undefined, null]);
+		expect(mockSearch.mock.calls[0]).toEqual(['Some Film', 'movie', undefined]);
 	});
 
 	it('shows "No results found." for no candidates', async () => {
@@ -309,14 +287,13 @@ describe('TrackTitleSearch text search', () => {
 describe('TrackTitleSearch search triggers', () => {
 	it.each([
 		['title', titleInput],
-		['year', yearInput],
 		['IMDb', imdbInputEl]
 	])('Enter in the %s input searches', async (_n, get) => {
 		mockSearch.mockResolvedValue({ candidates: [] } as never);
 		show({ track: { title: 'Seeded' } });
 		await type(titleInput(), 'Seeded');
 		await fireEvent.keyDown(get(), { key: 'Enter' });
-		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded', 'movie', undefined, null));
+		await waitFor(() => expect(mockSearch).toHaveBeenCalledWith('Seeded', 'movie', undefined));
 	});
 
 	it('another key does not search', async () => {
@@ -387,13 +364,11 @@ describe('TrackTitleSearch search triggers', () => {
 // ---- result cards -----------------------------------------------------
 
 describe('TrackTitleSearch result cards', () => {
-	it('shows at most 8 cards', async () => {
+	it('shows every card', async () => {
 		show();
 		const many = Array.from({ length: 10 }, (_, i) => cand({ title: `R${i}`, year: null }));
 		await runTextSearch(many, 'q');
-		expect(screen.getByText('R7')).toBeInTheDocument();
-		expect(screen.queryByText('R8')).toBeNull();
-		expect(screen.queryByText('R9')).toBeNull();
+		expect(screen.getByText('R9')).toBeInTheDocument();
 	});
 
 	it('titles each card with the year when it has one and without it otherwise', async () => {
@@ -631,5 +606,70 @@ describe('TrackTitleSearch clear override', () => {
 		await fireEvent.click(clearButton());
 		expect(await screen.findByText('Reverted to job title')).toHaveAttribute('data-tone', 'success');
 		expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull();
+	});
+});
+
+// ---- load more --------------------------------------------------------
+
+describe('TrackTitleSearch load more', () => {
+	const loadMore = () => screen.queryByRole('button', { name: 'Load more' });
+	const page = (titles: string[], has_more: boolean) => ({
+		candidates: titles.map((t) => cand({ title: t, provider_id: t, year: null })),
+		has_more
+	});
+
+	it('appends the next page without repeats and hides after the last page', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce(page(['One', 'Two'], true) as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		mockSearch.mockResolvedValueOnce(page(['Two', 'Three'], false) as never);
+		await fireEvent.click(loadMore()!);
+		await screen.findByText('Three');
+		expect(mockSearch).toHaveBeenLastCalledWith('q', 'movie', undefined, 2);
+		expect(screen.getAllByText('Two')).toHaveLength(1);
+		expect(screen.getByText(/^3 results for q/)).toBeInTheDocument();
+		expect(loadMore()).toBeNull();
+	});
+
+	it('is hidden when the provider has no next page, and once the query is edited', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce(page(['One'], false) as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		expect(loadMore()).toBeNull();
+		mockSearch.mockResolvedValueOnce(page(['Two'], true) as never);
+		await fireEvent.click(searchButton());
+		await screen.findByText('Two');
+		expect(loadMore()).not.toBeNull();
+		await type(titleInput(), 'other');
+		expect(loadMore()).toBeNull();
+	});
+
+	it('an IMDb lookup offers no next page', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce(page(['One'], true) as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		mockImdb.mockResolvedValue({ candidates: [cand({ title: 'By id' })], has_more: true } as never);
+		await type(imdbInputEl(), 'tt1');
+		await fireEvent.click(searchButton());
+		await screen.findByRole('button', { name: 'Apply' });
+		expect(loadMore()).toBeNull();
+	});
+
+	it('shows the failure and keeps the button when a page fails', async () => {
+		show();
+		mockSearch.mockResolvedValueOnce(page(['One'], true) as never);
+		await type(titleInput(), 'q');
+		await fireEvent.click(searchButton());
+		await screen.findByText('One');
+		mockSearch.mockRejectedValueOnce(new Error('page broke'));
+		await fireEvent.click(loadMore()!);
+		expect(await screen.findByText('page broke')).toBeInTheDocument();
+		expect(loadMore()).not.toBeNull();
 	});
 });

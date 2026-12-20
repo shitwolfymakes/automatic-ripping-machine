@@ -69,7 +69,7 @@ describe('TrackTitleSearch', () => {
 			});
 			await search();
 			await waitFor(() => {
-				expect(mockSearchMetadata).toHaveBeenCalledWith('t00', 'movie', undefined, null);
+				expect(mockSearchMetadata).toHaveBeenCalledWith('t00', 'movie', undefined);
 				expect(screen.getByText('Found Title')).toBeInTheDocument();
 			});
 		});
@@ -140,11 +140,13 @@ describe('TrackTitleSearch', () => {
 			});
 		});
 
-		it('renders year input with pre-filled value', () => {
+		it("Manual starts on the track's year", async () => {
 			renderComponent(TrackTitleSearch, {
 				props: { jobId: 'job_1', track: createTrack({ year: 2023 }) }
 			});
-			expect(screen.getByDisplayValue('2023')).toBeInTheDocument();
+			expect(screen.queryByDisplayValue('2023')).toBeNull();
+			await fireEvent.click(screen.getByRole('radio', { name: 'Manual' }));
+			expect(screen.getByLabelText('Year')).toHaveValue('2023');
 		});
 
 		it('applies a track title edit via bulk-PATCH wrap', async () => {

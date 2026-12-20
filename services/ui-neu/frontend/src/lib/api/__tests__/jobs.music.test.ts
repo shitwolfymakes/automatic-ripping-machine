@@ -24,6 +24,12 @@ describe('searchMusicMetadata', () => {
 		const url = mockFetch.mock.calls[0][0] as string;
 		expect(url).toContain('artist=beatles');
 		expect(url).toContain('track_count=17');
+		expect(url).not.toContain('page=');
+	});
+	it('sends the page after the first', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ candidates: [] }));
+		await searchMusicMetadata('abbey road', {}, 2);
+		expect(mockFetch.mock.calls[0][0] as string).toContain('page=2');
 	});
 });
 

@@ -24,10 +24,9 @@ describe('TrackSearchResults', () => {
 		expect(screen.getAllByRole('button')).toHaveLength(2);
 	});
 
-	it('draws at most 8 cards', () => {
+	it('draws every card', () => {
 		renderResults(Array.from({ length: 10 }, (_, i) => candidate({ title: `Title ${i}` })));
-		expect(screen.getAllByRole('button')).toHaveLength(8);
-		expect(screen.queryByText('Title 8')).not.toBeInTheDocument();
+		expect(screen.getAllByRole('button')).toHaveLength(10);
 	});
 
 	it('titles a card with the year in brackets when it has one', () => {
