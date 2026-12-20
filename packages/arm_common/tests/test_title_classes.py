@@ -9,8 +9,10 @@ import pytest
 from arm_common import TitleClass
 from arm_common.schemas import ScanTitle
 from arm_common.title_classes import (
+    ALTERNATE_CLASSES,
     KEPT_CLASSES,
     MAIN_FEATURE_MIN_SECONDS,
+    NOT_CONTENT_CLASSES,
     TitleVerdict,
     _best_base,
     _extra_seconds,
@@ -18,6 +20,7 @@ from arm_common.title_classes import (
     _playlist_covers_raw,
     classify_titles,
     pick_representative,
+    promote,
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "scan_titles" / "bd_decoy_playlists.json"
@@ -253,6 +256,41 @@ def test_variant_chain_repoints_when_the_base_is_demoted_later():
     assert verdicts[2].title_class is TitleClass.PRIMARY
 
 
+def shuffled_clips(clips, seed):
+    shuffled = list(clips)
+    random.Random(seed).shuffle(shuffled)
+    return shuffled
+
+
+def test_copy_of_a_title_later_made_a_decoy_points_at_the_kept_title():
+    ordered = list(range(1, 21))
+    shuffled = shuffled_clips(ordered, 11)
+    verdicts = classify_titles([title(1, FEATURE, ordered), title(11, FEATURE, shuffled), title(72, FEATURE, shuffled)])
+    assert verdicts[72] == TitleVerdict(72, TitleClass.DUPLICATE, 1)
+    assert verdicts[11] == TitleVerdict(11, TitleClass.DECOY, 1)
+
+
+def test_no_verdict_points_at_a_demoted_title():
+    first = list(range(1, 21))
+    second = list(range(21, 41))
+    first_shuffled = shuffled_clips(first, 11)
+    second_shuffled = shuffled_clips(second, 16)
+    verdicts = classify_titles(
+        [
+            title(1, FEATURE, first),
+            title(11, FEATURE, first_shuffled),
+            title(16, HOUR_41, second_shuffled),
+            title(72, FEATURE, first_shuffled),
+            title(254, HOUR_41, second_shuffled),
+            title(5, HOUR_41, second),
+        ]
+    )
+    pointing = [v for v in verdicts.values() if v.of_index is not None]
+    assert {v.index for v in pointing} >= {11, 16, 72, 254}
+    for verdict in pointing:
+        assert verdicts[verdict.of_index].title_class in KEPT_CLASSES
+
+
 # Editions
 
 
@@ -352,3 +390,110 @@ def test_extra_seconds_and_best_base_without_candidates():
 
 def test_main_feature_threshold_is_forty_five_minutes():
     assert MAIN_FEATURE_MIN_SECONDS == 45 * 60
+
+
+def test_one_clip_repeated_is_a_loop():
+    verdicts = classify_titles([title(0, 3600, [7] + [8] * 500)])
+    assert verdicts[0] == TitleVerdict(0, TitleClass.LOOP, None)
+
+
+def test_a_film_that_plays_each_clip_once_is_not_a_loop():
+    verdicts = classify_titles([title(1, FEATURE, list(range(1, 21)))])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_clip_played_twice_is_not_a_loop():
+    verdicts = classify_titles([title(1, FEATURE, [1, 2, 1, 3])])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_loop_is_no_kept_title_for_the_other_steps():
+    loop = title(0, 3600, [7, 8, 8, 8])
+    other = title(1, 3600, [7, 8, 8, 8], source="00001.mpls")
+    verdicts = classify_titles([loop, other])
+    assert {v.title_class for v in verdicts.values()} == {TitleClass.LOOP}
+
+
+def test_unlisted_clip_inside_a_kept_title_is_a_repeat():
+    titles = [title(132, FEATURE, [40, 41, 42, 43, 44]), title(222, 1200, [43])]
+    verdicts = classify_titles(titles, unlisted={222})
+    assert verdicts[222] == TitleVerdict(222, TitleClass.REPEAT, 132)
+    assert verdicts[132].title_class is TitleClass.PRIMARY
+
+
+def test_a_listed_clip_inside_a_kept_title_stays_kept():
+    titles = [title(132, FEATURE, [40, 41, 42, 43, 44]), title(222, 1200, [43])]
+    assert classify_titles(titles)[222].title_class is TitleClass.PRIMARY
+
+
+def test_a_repeat_points_at_the_kept_title_with_most_clips():
+    titles = [
+        title(5, FEATURE, [40, 41, 42, 43, 44]),
+        title(3, FEATURE + 900, [43, 50, 51, 52, 53, 54, 55]),
+        title(9, 1200, [43]),
+    ]
+    verdicts = classify_titles(titles, unlisted={9})
+    assert verdicts[9] == TitleVerdict(9, TitleClass.REPEAT, 3)
+
+
+def test_an_unlisted_title_with_clips_of_its_own_stays_kept():
+    titles = [title(1, FEATURE, [1, 2, 3]), title(2, 1200, [3, 9])]
+    assert classify_titles(titles, unlisted={2})[2].title_class is TitleClass.PRIMARY
+
+
+def test_listed_episode_inside_a_play_all_stays_kept():
+    titles = [
+        title(0, 4500, [1, 2, 3]),
+        title(1, 1500, [1]),
+        title(2, 1500, [2]),
+        title(3, 1500, [3]),
+    ]
+    verdicts = classify_titles(titles, unlisted=frozenset())
+    assert [verdicts[i].title_class for i in (1, 2, 3)] == [TitleClass.PRIMARY] * 3
+
+
+def test_not_content_classes_are_neither_kept_nor_alternates():
+    assert NOT_CONTENT_CLASSES == {TitleClass.LOOP, TitleClass.REPEAT}
+    assert not NOT_CONTENT_CLASSES & (KEPT_CLASSES | ALTERNATE_CLASSES)
+
+
+def test_a_film_reusing_a_spacer_clip_is_not_a_loop():
+    clips = [c for n in range(1, 21) for c in (n, 99)]
+    verdicts = classify_titles([title(1, FEATURE, clips)])
+    assert verdicts[1].title_class is TitleClass.PRIMARY
+
+
+def test_a_play_all_reusing_an_opening_clip_is_not_a_loop():
+    verdicts = classify_titles([title(1, 4500, [9, 1, 9, 2, 9, 3])])
+    assert verdicts[1].title_class is not TitleClass.LOOP
+
+
+_JOHN_WICK = {
+    "00006.mpls": (TitleClass.PRIMARY, None),
+    "00014.mpls": (TitleClass.DECOY, "00006.mpls"),
+    "00456.mpls": (TitleClass.VARIANT, "00006.mpls"),
+    "00276.mpls": (TitleClass.DUPLICATE, "00006.mpls"),
+    "00812.mpls": (TitleClass.DUPLICATE, "00006.mpls"),
+    "00900.mpls": (TitleClass.LOOP, None),
+    "00901.mpls": (TitleClass.REPEAT, "00102.mpls"),
+}
+
+
+def test_promote_swaps_keeper_and_repoints():
+    after = promote(_JOHN_WICK, "00014.mpls")
+    assert after["00014.mpls"] == (TitleClass.PRIMARY, None)
+    assert after["00006.mpls"] == (TitleClass.DECOY, "00014.mpls")
+    assert after["00456.mpls"] == (TitleClass.VARIANT, "00014.mpls")
+    assert after["00276.mpls"] == (TitleClass.DUPLICATE, "00014.mpls")
+    assert after["00812.mpls"] == (TitleClass.DUPLICATE, "00014.mpls")
+    assert after["00900.mpls"] == _JOHN_WICK["00900.mpls"]
+    assert after["00901.mpls"] == _JOHN_WICK["00901.mpls"]
+    assert _JOHN_WICK["00014.mpls"] == (TitleClass.DECOY, "00006.mpls")
+
+
+def test_promote_leaves_a_kept_title_alone():
+    assert promote(_JOHN_WICK, "00006.mpls") == _JOHN_WICK
+
+
+def test_promote_ignores_an_unclassified_ref():
+    assert promote(_JOHN_WICK, "00999.mpls") == _JOHN_WICK

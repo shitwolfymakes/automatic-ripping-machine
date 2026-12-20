@@ -358,6 +358,9 @@ class TrackEditRequest(BaseModel):
     episode_name: str | None = None
     excluded: bool | None = None
     custom_filename: str | None = None
+    # True makes this decoy or copy the kept title of its group (the film becomes its decoy). Allowed only
+    # on a track whose class is decoy or duplicate; there is nothing to clear.
+    make_kept: bool | None = None
     revert_fields: list[TrackRevertField] = Field(default_factory=list)
 
 

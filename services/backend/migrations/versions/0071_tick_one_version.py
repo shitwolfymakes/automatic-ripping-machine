@@ -1,4 +1,4 @@
-"""The "one version of the film" policy: a global default and a per-job snapshot (#751, D58-D60).
+"""The "one version of the film" policy: a global default and a per-job snapshot (#751).
 
 `config.tick_one_version` is the default for new discs (NOT NULL, true). `jobs.tick_one_version`
 is the value a job snapshotted at creation and the card edits: NULL for a job that is not a
