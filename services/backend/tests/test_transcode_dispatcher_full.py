@@ -169,7 +169,18 @@ async def test_sweep_arm_inprogress_unlink_oserror(tmp_path: Path, monkeypatch: 
         real_unlink(self, *a, **k)
 
     monkeypatch.setattr(Path, "unlink", _bad_unlink)
-    deleted = await _disp(FakeSession()).sweeps.sweep_arm_inprogress(tmp_path)
+    db = FakeSession()
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="txt_x",
+            session_application_id="sap_x",
+            source_track_id="trk_x",
+            status=TranscodeTaskStatus.FAILED,
+            output_path="movie.mkv",
+        )
+    ]
+    deleted = await _disp(db).sweeps.sweep_arm_inprogress(tmp_path)
+    assert orphan.exists()
     assert deleted == 0  # unlink failed, swallowed
 
 
