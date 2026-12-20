@@ -9,7 +9,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from arm_backend.config import Settings
+from arm_backend.config import Settings, effective_staging_host_path
 from arm_backend.stack_identity import stack_identity_env
 from arm_common import Gpu, TranscodeTask
 from arm_common.encoders import EncoderSpec
@@ -129,7 +129,7 @@ def task_volume_pairs(settings: Settings) -> list[tuple[str, str, str]]:
     all "" and would collapse as dict keys."""
     certs_root = Path(settings.ARM_HOST_CERTS_PATH)
     return [
-        (settings.ARM_HOST_RAW_PATH, "/raw", "ro"),
+        (effective_staging_host_path(settings), "/staging", "ro"),
         (settings.ARM_HOST_MEDIA_PATH, "/media", "rw"),
         (settings.ARM_HOST_LOGS_PATH, "/logs", "rw"),
         (str(certs_root / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro"),
