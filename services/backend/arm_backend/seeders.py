@@ -35,6 +35,7 @@ from arm_common import (
     TranscodeTool,
 )
 
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_backend.constants import ADMIN_USERNAME, CONFIG_SINGLETON_ID, GUEST_USERNAME
 from arm_backend.min_title_length import env_min_title_length_seconds
 from arm_backend.notification_dispatcher import DEFAULT_INBOX_EVENT_TYPES
@@ -255,6 +256,14 @@ RIP_PRESETS: list[dict[str, Any]] = [
 
 # --- Built-in transcode presets -----------------------------------------------
 
+
+def _gpu_family_fields(preset_ref: str) -> dict[str, Any]:
+    return {
+        "family_bases": STOCK_GPU_BASES[preset_ref],
+        "handbrake_settings": {"common": BUILTIN_VIDEO_POLICY, "encoders": {}},
+    }
+
+
 TRANSCODE_PRESETS: list[dict[str, Any]] = [
     {
         "id": "tpr_builtin_plex_1080p_h265",
@@ -264,6 +273,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         # GPU-preferred sibling: same HandBrake preset and encoder. Kept as its
@@ -275,6 +285,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         "id": "tpr_builtin_plex_2160p_hevc",
@@ -284,6 +295,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 2160p60 4K",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 2160p60 4K"),
     },
     {
         # Pure copy of the MakeMKV-produced .mkv onto /media — `tool=none`
@@ -306,6 +318,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         "id": "tpr_builtin_music_flac",

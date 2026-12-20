@@ -1,7 +1,11 @@
+// This file also covers PresetBehaviours, which has no test file of its own. The coverage tool reports
+// open arms there that are Svelte's: `<select value={...}>` and `<option value={...}>` compile to
+// `(... ) ?? ''`, and neither value is ever null (`current` falls back to '', option values are strings).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import type { EncoderAvailabilityView, HandbrakeSchemaSlimView, TranscodePresetView } from '$lib/types/api.gen';
 import plexImport from '$lib/handbrake/__tests__/fixtures/plex-import-response.json';
+import { MISSING_BASE } from '$lib/handbrake/base-match';
 import fixture from '$lib/handbrake/__tests__/fixtures/slim-schema.json';
 import { ApiError } from '$lib/api/client';
 import { fetchBuiltinPreset, fetchHandbrakeSchema, refreshHandbrakeSchema } from '$lib/api/handbrake-schema';
@@ -55,8 +59,11 @@ function preset(over: Partial<TranscodePresetView> = {}): TranscodePresetView {
 		media_type: 'movie',
 		is_builtin: false,
 		tool: 'handbrake',
-		preset_ref: null,
+		preset_ref: 'H.264 MKV 1080p30',
 		handbrake_settings: null,
+		family_bases: null,
+		behaviours: null,
+		imported: false,
 		issues: [],
 		host_notes: [],
 		container: 'mkv',
@@ -148,7 +155,7 @@ describe('view mode', () => {
 
 describe('base preset', () => {
 	it('fetches a built-in once per name and shows its values as inherited', async () => {
-		mount({ mode: 'edit', preset: preset() });
+		mount({ mode: 'edit', preset: preset({ preset_ref: null }) });
 		await ready();
 		const base = screen.getByTestId('tp-preset-ref');
 		expect(within(base).getByRole('option', { name: 'None (HandBrake defaults)' })).toBeInTheDocument();
@@ -478,10 +485,20 @@ describe('editing and saving', () => {
 		]);
 	});
 
+	it('asks for a base preset or a setting instead of saving a profile with neither', async () => {
+		mount({ mode: 'edit', preset: preset({ preset_ref: null }) });
+		await ready();
+		expect(screen.queryByText(MISSING_BASE)).toBeNull();
+		await save();
+		expect(await screen.findByText(MISSING_BASE)).toBeInTheDocument();
+		expect(document.activeElement).toBe(screen.getByTestId('tp-preset-ref'));
+		expect(updateTranscodePreset).not.toHaveBeenCalled();
+	});
+
 	it('an encoder change drops blocks the new encoder cannot reach (Review Focus 4)', async () => {
 		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
 		const settings = { common: {}, encoders: { x264: { VideoTune: 'film' }, x265: { VideoTune: 'grain' } } };
-		mount({ mode: 'edit', preset: preset({ handbrake_settings: settings }) });
+		mount({ mode: 'edit', preset: preset({ preset_ref: null, handbrake_settings: settings }) });
 		await ready();
 		const encoder = screen.getByTestId('tp-encoder');
 		await waitFor(() => expect(encoder.querySelector('option[value="any_h265"]')).not.toBeNull());
@@ -811,7 +828,260 @@ describe('import', () => {
 		await save();
 		await waitFor(() => expect(onsaved).toHaveBeenCalled());
 		const body = vi.mocked(createTranscodePreset).mock.calls[0][0];
-		expect(body).toMatchObject({ name: 'Custom_Plex_720p', container: 'mkv', encoder: 'any_h264' });
+		expect(body).toMatchObject({ name: 'Custom_Plex_720p', container: 'mkv', encoder: 'any_h264', imported: true });
 		expect(body.handbrake_settings?.encoders?.nvenc_h264).toMatchObject({ VideoPreset: 'slower' });
+	});
+
+	it('saves a converted export (an AMD VCE one) as not imported', async () => {
+		const first = (plexImport as { presets: { proposal: object }[] }).presets[0];
+		const converted = {
+			...plexImport,
+			presets: [{ ...first, proposal: { ...first.proposal, imported: false } }]
+		};
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(converted as never);
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mount({});
+		await openImport();
+		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use these settings' }));
+		await screen.findByRole('tablist');
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].imported).toBe(false);
+	});
+});
+
+const BEHAVIOUR_FIELD = (key: string, label: string, values: string[], labels: Record<string, string>) => ({
+	key,
+	group: 'Transcoding',
+	tier: 'operator',
+	label,
+	help: '',
+	type: 'enum',
+	editable: true,
+	enum_values: values,
+	enum_labels: labels
+});
+const TRANSCODING_GROUP = {
+	name: 'Transcoding',
+	fields: [
+		BEHAVIOUR_FIELD('transcode_deinterlace', 'Deinterlacing', ['auto', 'always', 'off'], {
+			auto: 'Automatic',
+			always: 'Always',
+			off: 'Off'
+		}),
+		BEHAVIOUR_FIELD('transcode_hw_decode', 'Hardware decoding', ['auto', 'off'], { auto: 'Automatic', off: 'Off' })
+	]
+};
+const GLOBALS = { transcode_deinterlace: 'auto', transcode_hw_decode: 'off' };
+
+function mountWithGlobals(p: TranscodePresetView | null, mode: 'new' | 'edit' | 'view' = 'new') {
+	const onsaved = vi.fn();
+	renderComponent(PresetSidebar, {
+		props: {
+			preset: p,
+			mode,
+			usage: 0,
+			onclose: vi.fn(),
+			onsaved,
+			transcodingGroup: TRANSCODING_GROUP,
+			config: GLOBALS
+		}
+	});
+	return { onsaved };
+}
+
+describe('automatic changes', () => {
+	it('offers Inherit with the current global value first on each select', async () => {
+		mountWithGlobals(null);
+		await ready();
+		const deinterlace = screen.getByLabelText('Deinterlacing') as HTMLSelectElement;
+		const hwDecode = screen.getByLabelText('Hardware decoding') as HTMLSelectElement;
+		expect(within(deinterlace).getAllByRole('option')[0]).toHaveTextContent('Inherit (Automatic)');
+		expect(within(hwDecode).getAllByRole('option')[0]).toHaveTextContent('Inherit (Off)');
+		expect(deinterlace.value).toBe('');
+		expect(hwDecode.value).toBe('');
+	});
+
+	it('saves the chosen value and null for the select left on Inherit', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(null);
+		await ready();
+		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'N' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.264 MKV 1080p30' } });
+		await fireEvent.change(screen.getByLabelText('Deinterlacing'), { target: { value: 'always' } });
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].behaviours).toEqual({
+			deinterlace: 'always',
+			hw_decode: null
+		});
+	});
+
+	it('saves null when a stored choice goes back to Inherit', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(preset({ behaviours: { deinterlace: 'always', hw_decode: 'off' } }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByLabelText('Deinterlacing'), { target: { value: '' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1].behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: 'off'
+		});
+	});
+
+	it('shows the stored choice and is read-only on a built-in preset', async () => {
+		mountWithGlobals(preset({ is_builtin: true, behaviours: { deinterlace: 'off', hw_decode: 'auto' } }), 'view');
+		await ready();
+		expect(screen.getByLabelText('Deinterlacing')).toHaveValue('off');
+		expect(screen.getByLabelText('Deinterlacing')).toBeDisabled();
+		expect(screen.getByLabelText('Hardware decoding')).toHaveValue('auto');
+	});
+
+	it('is left out for a pinned VAAPI encoder, and kept for an any_* encoder', async () => {
+		mountWithGlobals(preset({ encoder: 'vaapi_h264' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.queryByLabelText('Deinterlacing')).not.toBeInTheDocument();
+		cleanup();
+		mountWithGlobals(preset({ encoder: 'any_h264' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.getByLabelText('Deinterlacing')).toBeInTheDocument();
+	});
+
+	it('is left out for a tool other than HandBrake', async () => {
+		mountWithGlobals(preset({ tool: 'abcde' }), 'edit');
+		await screen.findByTestId('tp-name');
+		expect(screen.queryByLabelText('Deinterlacing')).not.toBeInTheDocument();
+	});
+});
+
+describe('base preset per encoder', () => {
+	it('lists the CPU base from preset_ref and each stored family base, read-only', async () => {
+		mountWithGlobals(
+			preset({
+				preset_ref: 'Fast 1080p30',
+				family_bases: { nvenc_h264: 'H.264 NVENC 1080p', qsv_h264: 'H.264 QSV 1080p' }
+			}),
+			'edit'
+		);
+		await ready();
+		const list = screen.getByTestId('tp-family-bases');
+		expect(within(list).getByText('CPU').nextElementSibling).toHaveTextContent('Fast 1080p30');
+		expect(within(list).getByText('NVIDIA H.264').nextElementSibling).toHaveTextContent('H.264 NVENC 1080p');
+		expect(within(list).getByText('qsv_h264').nextElementSibling).toHaveTextContent('H.264 QSV 1080p');
+		expect(within(list).queryByRole('combobox')).not.toBeInTheDocument();
+	});
+
+	it('drops the stored bases once the base preset moves off the loaded one, and saves without them', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		const stored = { nvenc_h265: 'H.265 NVENC 1080p' };
+		mountWithGlobals(preset({ encoder: 'any_h265', preset_ref: 'H.265 MKV 1080p30', family_bases: stored }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 1080p30' } });
+		expect(screen.getByTestId('tp-family-bases')).toBeInTheDocument();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1]).not.toHaveProperty('family_bases');
+	});
+
+	it('creates with null bases once the base preset moves off the source one', async () => {
+		vi.mocked(createTranscodePreset).mockResolvedValue(preset());
+		const source = preset({
+			encoder: 'any_h265',
+			preset_ref: 'H.265 MKV 1080p30',
+			family_bases: { nvenc_h265: 'H.265 NVENC 1080p' }
+		});
+		mountWithGlobals(source, 'new');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'H.265 MKV 2160p60 4K' } });
+		await save();
+		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(createTranscodePreset).mock.calls[0][0].family_bases).toBeNull();
+	});
+
+	it('is left out when the preset has no family bases', async () => {
+		mountWithGlobals(preset({ family_bases: null }), 'edit');
+		await ready();
+		expect(screen.queryByTestId('tp-family-bases')).not.toBeInTheDocument();
+	});
+});
+
+describe('a base preset the encoder cannot run on', () => {
+	const MISMATCH =
+		'This base preset does not encode with the chosen encoder. Choose another base preset or encoder, or None.';
+	const refSelect = () => screen.getByTestId('tp-preset-ref');
+	const option = (name: string) => within(refSelect()).getByRole('option', { name });
+
+	it('cannot be chosen', async () => {
+		mount({ preset: preset({ encoder: 'any_h264' }), mode: 'edit' });
+		await ready();
+		expect(option('H.265 MKV 1080p30')).toBeDisabled();
+		expect(option('H.264 MKV 1080p30')).toBeEnabled();
+		expect(option('None (HandBrake defaults)')).toBeEnabled();
+	});
+
+	it('is marked as soon as the encoder changes, and Save focuses it instead of sending', async () => {
+		mount({ preset: preset({ encoder: 'any_h264', preset_ref: 'H.264 MKV 1080p30' }), mode: 'edit' });
+		await ready();
+		expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+		await waitFor(() => expect(screen.getByRole('option', { name: 'any_h265' })).toBeInTheDocument());
+		await fireEvent.change(screen.getByTestId('tp-encoder'), { target: { value: 'any_h265' } });
+		expect(screen.getByText(MISMATCH)).toBeInTheDocument();
+		expect(refSelect()).toHaveValue('H.264 MKV 1080p30');
+		await save();
+		await waitFor(() => expect(refSelect()).toHaveFocus());
+		expect(updateTranscodePreset).not.toHaveBeenCalled();
+	});
+
+	it('shows what the backend says about a stored one', async () => {
+		const message = 'it cannot run. Delete it, then import it or create it again.';
+		const stored = preset({
+			encoder: 'any_h265',
+			preset_ref: 'H.264 MKV 1080p30',
+			issues: [{ key: 'preset_ref', encoder: null, code: 'no_base_for_family', message }]
+		});
+		mount({ preset: stored, mode: 'edit' });
+		await ready();
+		expect(screen.getByText(message)).toBeInTheDocument();
+		expect(screen.queryByText(MISMATCH)).not.toBeInTheDocument();
+	});
+});
+
+describe('imported profile', () => {
+	it('does not mark an existing profile imported when a converted export is applied to it', async () => {
+		vi.mocked(parseHandbrakeImport).mockResolvedValue(plexImport as never);
+		mountWithGlobals(preset({ imported: false }), 'edit');
+		await ready();
+		await fireEvent.click(screen.getByRole('button', { name: 'Import HandBrake preset' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Import' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Use these settings' }));
+		await screen.findByRole('tablist');
+		expect(screen.queryByTestId('tp-imported')).not.toBeInTheDocument();
+	});
+
+	it('shows an Imported badge only for an imported preset', async () => {
+		mountWithGlobals(preset({ imported: true }), 'edit');
+		await ready();
+		expect(screen.getByTestId('tp-imported')).toHaveTextContent('Imported');
+		cleanup();
+		mountWithGlobals(preset({ imported: false }), 'edit');
+		await ready();
+		expect(screen.queryByTestId('tp-imported')).not.toBeInTheDocument();
+	});
+});
+
+describe('leaving HandBrake', () => {
+	it('sends family_bases null in the same save', async () => {
+		vi.mocked(updateTranscodePreset).mockResolvedValue(preset());
+		mountWithGlobals(preset({ family_bases: { nvenc_h264: 'H.264 NVENC 1080p' } }), 'edit');
+		await ready();
+		await fireEvent.change(screen.getByTestId('tp-tool'), { target: { value: 'abcde' } });
+		await save();
+		await waitFor(() => expect(updateTranscodePreset).toHaveBeenCalled());
+		expect(vi.mocked(updateTranscodePreset).mock.calls[0][1].family_bases).toBeNull();
 	});
 });

@@ -770,12 +770,13 @@ class TranscodeDispatcher:
         - otherwise no eligible device: `any_<codec>` falls back to
           `cpu_<codec>`; a vendor-pinned encoder fails the task.
         - an encoder id missing from the catalog fails the task.
-        - with a schema loaded and a preset carrying HandBrake settings, the
-          families those settings make invalid are skipped under `any_<codec>`
+        - with a schema loaded, the families a HandBrake preset cannot run
+          on (no base preset of that family's encoder, or settings invalid
+          against that family's base) are skipped under `any_<codec>`
           (other devices, then CPU; the task fails only when none is valid)
           and fail a single-family encoder; an unknown base preset fails the
-          task. A preset carrying HandBrake settings never claims a VAAPI
-          device (ffmpeg engine), schema or not.
+          task. A user preset carrying HandBrake settings never claims a
+          VAAPI device (ffmpeg engine), schema or not.
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
         a device in `probing_gpu_ids` is never claimed.
@@ -838,16 +839,16 @@ class TranscodeDispatcher:
     def _exclude_for_settings(
         self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
     ) -> list[Gpu]:
-        """Drop the devices the preset's HandBrake settings rule out: the
-        ffmpeg VAAPI engine whenever it has settings, schema or not, and
-        the families the claim-time check found invalid (`invalid` is
-        empty without a loaded schema)."""
+        """Drop the devices the preset rules out: the ffmpeg VAAPI engine
+        whenever a user preset has settings, schema or not, and the families
+        the claim-time check found invalid (`invalid` is empty without a
+        loaded schema)."""
         return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
     def _log_skipped_families(
         self, task: TranscodeTask, invalid: dict[str, list[SettingIssue]], assignment: GpuAssignment
     ) -> None:
-        """Log each family the preset's settings ruled out, once for the
+        """Log each family the preset ruled out, once for the
         claim that spawns the task (a queued claim repeats every tick; a
         failed one carries every family in its reason)."""
         if assignment.action != "spawn":

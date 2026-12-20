@@ -8,8 +8,10 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
-from arm_common import Gpu, GpuVendor, TranscodePreset
+from arm_common import Gpu, GpuVendor, TranscodePreset, TranscodeTool
 from arm_common.encoders import get_encoder, gpu_is_eligible
+from arm_common.handbrake_schema.effective import UnknownBasePreset
+from arm_common.handbrake_schema.family_bases import base_mismatch_issue, missing_base_issue
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
 from arm_common.schemas import HandbrakeSettings, SettingIssue, TranscodePresetView
@@ -39,14 +41,42 @@ def host_notes(preset: TranscodePreset, gpus: Sequence[Gpu]) -> list[str]:
     return ["encodes_on_cpu_here"]
 
 
+def saved_mismatch(issue: SettingIssue) -> SettingIssue:
+    """A base preset issue for a profile saved before ARM refused it: ARM does not convert it."""
+    guidance = "so this profile cannot run. Delete it, then import it or create it again."
+    return issue.model_copy(update={"message": f"{issue.message}, {guidance}"})
+
+
+def _base_issue(preset: TranscodePreset, schema: HandbrakeSchema) -> SettingIssue | None:
+    """Why a HandBrake profile's base preset cannot run at all: unknown, or made for other encoders."""
+    if preset.tool != TranscodeTool.HANDBRAKE:
+        return None
+    try:
+        mismatch = base_mismatch_issue(schema, preset.encoder, preset.preset_ref, preset.family_bases)
+    except UnknownBasePreset as error:
+        return SettingIssue(key="preset_ref", code="not_in_list", message=str(error))
+    return saved_mismatch(mismatch) if mismatch is not None else None
+
+
 def _issues(preset: TranscodePreset, schema: HandbrakeSchema | None) -> list[SettingIssue]:
-    if schema is None or not preset.handbrake_settings:
+    if preset.tool == TranscodeTool.HANDBRAKE:
+        settings = HandbrakeSettings.model_validate(preset.handbrake_settings or {})
+        missing = missing_base_issue(preset.encoder, preset.preset_ref, has_settings=not settings.is_empty())
+        if missing is not None:
+            return [saved_mismatch(missing)]
+    if schema is None:
+        return []
+    base_issue = _base_issue(preset, schema)
+    if base_issue is not None:
+        return [base_issue]
+    if not preset.handbrake_settings:
         return []
     return validate_settings(
         schema,
         tool=preset.tool,
         encoder_id=preset.encoder,
         preset_ref=preset.preset_ref,
+        family_bases=preset.family_bases,
         settings=HandbrakeSettings.model_validate(preset.handbrake_settings),
     )
 

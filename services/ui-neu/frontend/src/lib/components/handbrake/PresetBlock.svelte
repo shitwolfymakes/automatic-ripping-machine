@@ -9,7 +9,7 @@
 	import { encoderGroups } from '$lib/transcode/encoder-groups';
 	import { transcodeMediaGroup } from '$lib/sessions/sessions';
 	import { VIDEO_GROUP_LABEL } from '$lib/sessions/preset-labels';
-	import { FIELD_IDS, PRESET_NAME_ID, presetBlockView } from '$lib/handbrake/panel-view';
+	import { FIELD_IDS, PRESET_NAME_ID, PRESET_REF_ID, presetBlockView } from '$lib/handbrake/panel-view';
 	import { CLEARED_NOTE } from '$lib/handbrake/display';
 	import { isVaapiEncoder, type Draft, type PresetField } from '$lib/handbrake/draft';
 	import { presetBlockMessages } from '$lib/handbrake/issue-placement';
@@ -23,13 +23,27 @@
 		editing: boolean;
 		/** HandBrake's built-in preset names, or null while no schema is loaded. */
 		builtinNames: string[] | null;
+		/** The built-in presets the draft's encoder cannot run on; they stay listed, disabled. */
+		unfitBases?: string[];
 		issues: SettingIssue[];
-		/** The sidebar's own checks on Save (a blank name), by input id; they win over a save issue on the same field. */
+		/** Shown as the user edits, by input id; a save issue or a check on Save on the same field wins. */
+		hints?: FieldErrors;
+		/** The sidebar's own checks on Save, by input id; they win over a save issue on the same field. */
 		errors?: FieldErrors;
 		onfield: (field: PresetField, value: string) => void;
 	}
 
-	let { draft, readonly, editing, builtinNames, issues, errors = {}, onfield }: Props = $props();
+	let {
+		draft,
+		readonly,
+		editing,
+		builtinNames,
+		unfitBases = [],
+		issues,
+		hints = {},
+		errors = {},
+		onfield
+	}: Props = $props();
 
 	// Availability-aware encoder catalog (GET /api/encoders, cached by the
 	// shared store), in catalog order. Refreshed on open: availability moves
@@ -52,9 +66,9 @@
 			presetEncoderId: PRESET_ENCODER_ID
 		})
 	);
-	const REF_ID = 'tp-preset-ref';
-	// What each field shows under it: the sidebar's own check, else a save issue on that field.
-	const messages = $derived({ ...presetBlockMessages(issues), ...errors });
+	const REF_ID = PRESET_REF_ID;
+	// What each field shows under it: the sidebar's check on Save, else a save issue on that field, else a hint.
+	const messages = $derived({ ...hints, ...presetBlockMessages(issues), ...errors });
 	const aria = (id: string) => invalidAttrs(id, messages[id]);
 
 	// A stored name this HandBrake build does not have stays listed, so it is not lost on save.
@@ -200,7 +214,7 @@
 			>
 				<option value="">None (HandBrake defaults)</option>
 				{#each withStoredName(view.baseNames, draft.preset_ref) as name (name)}
-					<option value={name}>{name}</option>
+					<option value={name} disabled={unfitBases.includes(name)}>{name}</option>
 				{/each}
 			</select>
 			{@render refNotes()}

@@ -10,7 +10,12 @@ import {
 	type PresetBlockInput,
 	type PresetSidebarInput
 } from '../panel-view';
+import type { HandbrakeSchemaSlimView } from '$lib/types/api.gen';
+import { BASE_MISMATCH, MISSING_BASE } from '../base-match';
 import { initialDraft, type Draft } from '../draft';
+import fixture from './fixtures/slim-schema.json';
+
+const schema = fixture as unknown as HandbrakeSchemaSlimView;
 
 const draft = (over: Partial<Draft> = {}): Draft => ({ ...initialDraft(null), name: 'Movies', ...over });
 const avail = (over: Partial<EncoderAvailabilityView>): EncoderAvailabilityView =>
@@ -176,11 +181,22 @@ describe('presetSidebarView', () => {
 
 describe('presetErrors', () => {
 	it('requires a name on the name input', () => {
-		expect(presetErrors(draft({ name: '  ' }))).toEqual({ [PRESET_NAME_ID]: 'Name is required' });
+		expect(presetErrors(draft({ name: '  ', preset_ref: 'Fast 1080p30' }), null)).toEqual({
+			[PRESET_NAME_ID]: 'Name is required'
+		});
 		expect(PRESET_NAME_ID).toBe('tp-name');
 	});
 
 	it('has no errors for a named draft', () => {
-		expect(presetErrors(draft())).toEqual({});
+		expect(presetErrors(draft({ preset_ref: 'Fast 1080p30' }), null)).toEqual({});
+	});
+
+	it('asks for a base preset or a setting when the draft has neither', () => {
+		expect(presetErrors(draft({ preset_ref: null }), null)).toEqual({ 'tp-preset-ref': MISSING_BASE });
+	});
+
+	it('marks a base preset the encoder cannot run on', () => {
+		const mismatched = draft({ encoder: 'cpu_h265', preset_ref: 'H.264 MKV 1080p30' });
+		expect(presetErrors(mismatched, schema)).toEqual({ 'tp-preset-ref': BASE_MISMATCH });
 	});
 });

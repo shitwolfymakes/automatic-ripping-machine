@@ -3,6 +3,8 @@
 
 import type {
 	ContainerFormat,
+	DeinterlaceBehaviour,
+	HwDecodeBehaviour,
 	HandbrakeSettings,
 	MediaType,
 	TranscodePresetCreateRequest,
@@ -15,6 +17,12 @@ import { toPayload } from './settings-edit';
 
 export type PresetField = 'name' | 'media_type' | 'tool' | 'preset_ref' | 'container' | 'encoder' | 'extra_args';
 
+/** A null choice is Inherit: the global setting applies. */
+export interface DraftBehaviours {
+	deinterlace: DeinterlaceBehaviour | null;
+	hw_decode: HwDecodeBehaviour | null;
+}
+
 export interface Draft {
 	name: string;
 	media_type: MediaType;
@@ -24,6 +32,12 @@ export interface Draft {
 	encoder: string;
 	extra_args: string;
 	settings: HandbrakeSettings;
+	/** Encoder family -> HandBrake preset name, as stored; the editor shows it and does not change it.
+	 * Null once the base preset moves: ARM then fills the stock bases of the new one. */
+	family_bases: Record<string, string> | null;
+	behaviours: DraftBehaviours;
+	/** Pinned to the encoder of a HandBrake export; set at creation only. */
+	imported: boolean;
 }
 
 export function settingsOf(s: HandbrakeSettings | null): Required<HandbrakeSettings> {
@@ -44,8 +58,21 @@ export function initialDraft(preset: TranscodePresetView | null): Draft {
 		container: preset?.container ?? 'mkv',
 		encoder: preset?.encoder ?? PRESET_ENCODER_ID,
 		extra_args: preset?.extra_args ?? '',
-		settings: settingsOf(preset?.handbrake_settings ?? null)
+		settings: settingsOf(preset?.handbrake_settings ?? null),
+		family_bases: preset?.family_bases ?? null,
+		behaviours: {
+			deinterlace: preset?.behaviours?.deinterlace ?? null,
+			hw_decode: preset?.behaviours?.hw_decode ?? null
+		},
+		imported: preset?.imported ?? false
 	};
+}
+
+// The source's family bases belong to its base preset: they stay while the draft is on that preset and
+// drop to null on any other, so the save leaves ARM to fill the stock bases of the new one.
+export function sourceBases(d: Draft, source: TranscodePresetView | null): Draft {
+	const onSource = source !== null && d.preset_ref === (source.preset_ref ?? null);
+	return { ...d, family_bases: onSource ? (source.family_bases ?? null) : null };
 }
 
 // vaapi_* catalog ids are the ffmpeg_vaapi engine: HandBrake settings do not apply to them.
@@ -67,6 +94,11 @@ function settingsPayload(d: Draft): HandbrakeSettings | null {
 	return showTabs(d) ? toPayload(d.settings) : null;
 }
 
+// Bases belong to HandBrake only; another tool clears them in the same save.
+function otherToolClearsBases(d: Draft): { family_bases: null } | Record<string, never> {
+	return d.tool === 'handbrake' ? {} : { family_bases: null };
+}
+
 function presetFields(d: Draft) {
 	return {
 		name: d.name,
@@ -75,14 +107,20 @@ function presetFields(d: Draft) {
 		container: d.container,
 		encoder: d.encoder,
 		extra_args: d.extra_args || null,
-		handbrake_settings: settingsPayload(d)
+		handbrake_settings: settingsPayload(d),
+		behaviours: { ...d.behaviours }
 	};
 }
 
 export function draftToUpdate(d: Draft): TranscodePresetUpdateRequest {
-	return presetFields(d);
+	return { ...presetFields(d), ...otherToolClearsBases(d) };
 }
 
 export function draftToCreate(d: Draft): TranscodePresetCreateRequest {
-	return { ...presetFields(d), media_type: d.media_type };
+	return {
+		...presetFields(d),
+		media_type: d.media_type,
+		family_bases: d.tool === 'handbrake' ? d.family_bases : null,
+		imported: d.imported
+	};
 }

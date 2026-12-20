@@ -15,23 +15,33 @@ from arm_backend.preset_views import normalise_settings, preset_view
 from arm_common import ContainerFormat, Gpu, MediaType, Session, TranscodePreset, TranscodeTool, User
 from arm_common.enums import transcode_preset_media_types
 from arm_common.encoders import encoder_allowed_for_tool, encoder_supports_container, get_encoder
+from arm_common.handbrake_schema.family_bases import (
+    STOCK_GPU_BASES,
+    base_for_encoder,
+    base_mismatch_issue,
+    family_bases_issues,
+    missing_base_issue,
+)
+from arm_common.handbrake_schema.effective import UnknownBasePreset
 from arm_common.handbrake_schema.importer import ExportNotRecognised, import_export
 from arm_common.handbrake_schema.types import HandbrakeSchema
 from arm_common.handbrake_schema.validate import validate_settings
 from arm_common.schemas.handbrake import ImportParseResponse
 from arm_common.schemas import (
     HandbrakeSettings,
+    SettingIssue,
     TranscodePresetCreateRequest,
     TranscodePresetUpdateRequest,
     TranscodePresetView,
 )
+from arm_common.transcode_behaviours import IMPORT_START_BEHAVIOURS, PresetBehaviours
 
 router = APIRouter(prefix="/api/transcode-presets", tags=["transcode-presets"])
 
 _NO_SCHEMA = "No HandBrake schema loaded yet"
 _MAX_IMPORT_BYTES = 1_048_576
 # A patch touching one of these can change what the settings mean, so it re-validates them.
-_SETTINGS_INPUTS = frozenset({"handbrake_settings", "tool", "encoder", "preset_ref"})
+_SETTINGS_INPUTS = frozenset({"handbrake_settings", "tool", "encoder", "preset_ref", "family_bases"})
 # Fields whose post-patch combination `_validate_encoder` checks.
 _ENCODER_INPUTS = frozenset({"encoder", "tool", "container"})
 
@@ -65,19 +75,88 @@ def _check_settings(
     tool: TranscodeTool,
     encoder: str,
     preset_ref: str | None,
+    family_bases: dict[str, str] | None,
     settings: dict[str, Any] | None,
 ) -> None:
-    """422 with the issue list unless the settings a row will hold are valid; 503 when there are settings and
-    no schema to check them against. A row without settings needs neither."""
+    """422 with the issue list unless a HandBrake row has a base preset or settings, and the family bases, the encoder's pairing with the base preset and the
+    settings a row will hold are valid; 503 when there is any of them and no schema to check them against.
+    A row with none needs no schema, and the stock GPU bases of a stock preset need no check. Only a HandBrake
+    profile may carry family bases."""
+    if family_bases and tool != TranscodeTool.HANDBRAKE:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "family_bases apply to HandBrake profiles only")
     parsed = HandbrakeSettings.model_validate(settings) if settings else None
-    if parsed is None or parsed.is_empty():
+    has_settings = parsed is not None and not parsed.is_empty()
+    if tool == TranscodeTool.HANDBRAKE:
+        _refuse_missing_base(encoder, preset_ref, has_settings=has_settings)
+    to_check = family_bases if family_bases and family_bases != _stock_bases(tool, preset_ref) else None
+    pairs_encoder = _pairs_encoder_with_base(tool, encoder, preset_ref)
+    if not to_check and not has_settings and not pairs_encoder:
         return
-    issues = validate_settings(_loaded(store), tool=tool, encoder_id=encoder, preset_ref=preset_ref, settings=parsed)
+    schema = _loaded(store)
+    issues = family_bases_issues(schema, to_check) if to_check else []
+    if not issues and pairs_encoder:
+        issues = _mismatch_issues(schema, encoder, preset_ref, family_bases)
+    if not issues and has_settings:
+        issues = validate_settings(
+            schema, tool=tool, encoder_id=encoder, preset_ref=preset_ref, family_bases=family_bases, settings=parsed
+        )
+    _raise_issues(issues)
+
+
+def _refuse_missing_base(encoder: str, preset_ref: str | None, *, has_settings: bool) -> None:
+    issue = missing_base_issue(encoder, preset_ref, has_settings=has_settings)
+    if issue is not None:
+        message = f"{issue.message}; choose a base preset or change a setting"
+        _raise_issues([issue.model_copy(update={"message": message})])
+
+
+def _pairs_encoder_with_base(tool: TranscodeTool, encoder: str, preset_ref: str | None) -> bool:
+    """Whether the row names both a base preset and a HandBrake encoder of its own, which then have to match."""
+    spec = get_encoder(encoder)
+    return (
+        tool == TranscodeTool.HANDBRAKE
+        and preset_ref is not None
+        and spec.engine == "handbrake"
+        and spec.codec is not None
+    )
+
+
+def _mismatch_issues(
+    schema: HandbrakeSchema, encoder: str, preset_ref: str | None, family_bases: dict[str, str] | None
+) -> list[SettingIssue]:
+    """The issue of a base preset that cannot encode with the encoder, naming one that can; or of an unknown base."""
+    try:
+        issue = base_mismatch_issue(schema, encoder, preset_ref, family_bases)
+    except UnknownBasePreset as error:
+        return [SettingIssue(key="preset_ref", code="not_in_list", message=str(error))]
+    if issue is None:
+        return []
+    example = base_for_encoder(schema, encoder)
+    advice = (
+        f"choose a base preset that does, such as {example!r}, and set the resolution you want"
+        if example
+        else "HandBrake has no preset that does, so leave the base preset empty and choose the encoder's settings"
+    )
+    return [issue.model_copy(update={"message": f"{issue.message}; {advice}"})]
+
+
+def _stock_bases(tool: TranscodeTool, preset_ref: str | None) -> dict[str, str] | None:
+    """The stock GPU bases of a stock CPU preset, for a HandBrake profile; None otherwise."""
+    if tool != TranscodeTool.HANDBRAKE or preset_ref not in STOCK_GPU_BASES:
+        return None
+    return dict(STOCK_GPU_BASES[preset_ref])
+
+
+def _raise_issues(issues: list[SettingIssue]) -> None:
     if issues:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             {"issues": [issue.model_dump(mode="json") for issue in issues]},
         )
+
+
+def _stored_behaviours(behaviours: PresetBehaviours | None) -> dict[str, Any] | None:
+    return behaviours.model_dump(mode="json") if behaviours is not None else None
 
 
 def _loaded(store: SchemaStore) -> HandbrakeSchema:
@@ -165,7 +244,19 @@ async def create_transcode_preset(
 ) -> TranscodePresetView:
     _validate_encoder(req.encoder, req.tool, req.container)
     settings = normalise_settings(req.handbrake_settings)
-    _check_settings(store, tool=req.tool, encoder=req.encoder, preset_ref=req.preset_ref, settings=settings)
+    # Null or omitted lets ARM fill the stock GPU bases; an explicit {} means none.
+    family_bases = req.family_bases if req.family_bases is not None else _stock_bases(req.tool, req.preset_ref)
+    _check_settings(
+        store,
+        tool=req.tool,
+        encoder=req.encoder,
+        preset_ref=req.preset_ref,
+        family_bases=family_bases,
+        settings=settings,
+    )
+    behaviours = req.behaviours
+    if behaviours is None and req.imported:
+        behaviours = IMPORT_START_BEHAVIOURS
     row = TranscodePreset(
         name=req.name,
         media_type=req.media_type,
@@ -173,6 +264,9 @@ async def create_transcode_preset(
         tool=req.tool,
         preset_ref=req.preset_ref,
         handbrake_settings=settings,
+        family_bases=family_bases,
+        behaviours=_stored_behaviours(behaviours),
+        imported=req.imported,
         container=req.container,
         encoder=req.encoder,
         extra_args=req.extra_args,
@@ -189,6 +283,8 @@ def _patch_fields(req: TranscodePresetUpdateRequest) -> dict[str, Any]:
     fields = {k: v for k, v in req.model_dump(exclude_unset=True).items() if not (k in _NOT_NULL_FIELDS and v is None)}
     if "handbrake_settings" in fields:
         fields["handbrake_settings"] = normalise_settings(req.handbrake_settings)
+    if "behaviours" in fields:
+        fields["behaviours"] = _stored_behaviours(req.behaviours)
     return fields
 
 
@@ -197,10 +293,20 @@ def _patched(fields: dict[str, Any], row: TranscodePreset, key: str) -> Any:
     return fields.get(key, getattr(row, key))
 
 
+def _fill_stock_bases(fields: dict[str, Any], row: TranscodePreset) -> None:
+    """A patch that changes the base preset and leaves the family bases alone moves bases ARM filled in
+    (none, or the old preset's stock GPU bases) to the new preset's stock GPU bases; customised bases stay."""
+    if "preset_ref" not in fields or "family_bases" in fields:
+        return
+    if row.family_bases is not None and row.family_bases != STOCK_GPU_BASES.get(row.preset_ref or ""):
+        return
+    fields["family_bases"] = _stock_bases(_patched(fields, row, "tool"), fields["preset_ref"])
+
+
 def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePreset) -> None:
     """Validate what the row will hold after the patch, so switching the tool away from HandBrake cannot
     strand a codec encoder on it, a container change cannot pair a VAAPI encoder with WebM, and the
-    settings are checked against the post-patch tool, encoder and base preset."""
+    family bases and settings are checked against the post-patch tool, encoder and base presets."""
     if fields.keys() & _ENCODER_INPUTS:
         _validate_encoder(
             _patched(fields, row, "encoder"), _patched(fields, row, "tool"), _patched(fields, row, "container")
@@ -211,6 +317,7 @@ def _validate_patch(store: SchemaStore, fields: dict[str, Any], row: TranscodePr
             tool=_patched(fields, row, "tool"),
             encoder=_patched(fields, row, "encoder"),
             preset_ref=_patched(fields, row, "preset_ref"),
+            family_bases=_patched(fields, row, "family_bases"),
             settings=_patched(fields, row, "handbrake_settings"),
         )
 
@@ -228,6 +335,7 @@ async def update_transcode_preset(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_preset_id: {preset_id}")
 
     fields = _patch_fields(req)
+    _fill_stock_bases(fields, row)
     if row.is_builtin and fields:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,

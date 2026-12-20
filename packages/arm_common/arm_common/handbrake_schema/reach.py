@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from arm_common.encoders import ENCODERS, VENDOR_RANK, EncoderSpec, cpu_encoder_for, get_encoder
 from arm_common.handbrake_schema.effective import base_preset
@@ -16,11 +16,15 @@ def _handbrake_family(spec: EncoderSpec) -> list[str]:
     return [spec.engine_encoder]
 
 
-def _pinned(schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None) -> list[str]:
+def _pinned(
+    schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None, family_bases: Mapping[str, str] | None
+) -> list[str]:
     return _handbrake_family(spec)
 
 
-def _any_codec(schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None) -> list[str]:
+def _any_codec(
+    schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None, family_bases: Mapping[str, str] | None
+) -> list[str]:
     """Every HandBrake GPU family of the codec in vendor-rank order, then the CPU family."""
     gpus = [s for s in ENCODERS.values() if s.kind == "gpu" and s.codec == spec.codec and s.vendor is not None]
     gpus.sort(key=lambda s: VENDOR_RANK[s.vendor])  # type: ignore[index]
@@ -41,11 +45,22 @@ def base_families(schema: HandbrakeSchema, preset_ref: str | None) -> list[str]:
     return family_of_variant(schema, encoder)
 
 
-def _from_base(schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None) -> list[str]:
-    return base_families(schema, preset_ref)
+def _from_base(
+    schema: HandbrakeSchema, spec: EncoderSpec, preset_ref: str | None, family_bases: Mapping[str, str] | None
+) -> list[str]:
+    families = base_families(schema, preset_ref)
+    if family_bases is None:
+        return families
+    from arm_common.handbrake_schema.family_bases import base_for_family  # family_bases imports this module
+
+    return [
+        f
+        for family in families
+        for f in base_families(schema, base_for_family(schema, preset_ref, family_bases, family))
+    ]
 
 
-_REACHABLE: dict[str, Callable[[HandbrakeSchema, EncoderSpec, str | None], list[str]]] = {
+_REACHABLE: dict[str, Callable[[HandbrakeSchema, EncoderSpec, str | None, Mapping[str, str] | None], list[str]]] = {
     "preset": _from_base,
     "cpu": _pinned,
     "gpu": _pinned,
@@ -53,7 +68,26 @@ _REACHABLE: dict[str, Callable[[HandbrakeSchema, EncoderSpec, str | None], list[
 }
 
 
-def reachable_families(schema: HandbrakeSchema, encoder_id: str, preset_ref: str | None) -> list[str]:
+def reachable_families(
+    schema: HandbrakeSchema, encoder_id: str, preset_ref: str | None, family_bases: Mapping[str, str] | None
+) -> list[str]:
     """Families the catalog id can resolve to, in claim order. Raises UnknownBasePreset for a bad ``preset_ref``."""
     spec = get_encoder(encoder_id)
-    return _REACHABLE[spec.kind](schema, spec, preset_ref)
+    return _REACHABLE[spec.kind](schema, spec, preset_ref, family_bases)
+
+
+def unserved_families(
+    schema: HandbrakeSchema,
+    encoder_id: str,
+    preset_ref: str | None,
+    family_bases: Mapping[str, str] | None,
+) -> list[str]:
+    """Reachable families whose base does not encode with them; an empty base serves every family."""
+    from arm_common.handbrake_schema.family_bases import base_for_family, base_serves_family  # circular at import
+
+    unserved: list[str] = []
+    for family in reachable_families(schema, encoder_id, preset_ref, family_bases):
+        base = base_for_family(schema, preset_ref, family_bases, family)
+        if not base_serves_family(schema, base, family):
+            unserved.append(family)
+    return unserved

@@ -66,11 +66,6 @@ describe('reviewRows on the Plex export', () => {
 		]);
 	});
 
-	it('reports where the depth was copied', () => {
-		expect(review.copiedTo).toEqual(['Intel QSV H.264', 'CPU x264']);
-		expect(review.copiedLine).toBe('Bit depth 8 also set for Intel QSV H.264, CPU x264');
-	});
-
 	it('counts stored settings per tab and in total', () => {
 		expect(review.tabCounts.video).toBeGreaterThan(0);
 		expect(review.total).toBe(Object.values(review.tabCounts).reduce((a, b) => a + b, 0));
@@ -78,7 +73,6 @@ describe('reviewRows on the Plex export', () => {
 
 	it('writes the one-line notes', () => {
 		expect(review.notes).toEqual([
-			'Only bit depth is copied. Other encoders keep their defaults.',
 			'Not used by NVIDIA H.264, not imported: VideoMultiPass, VideoTurboMultiPass, x264UseAdvancedOptions',
 			'1 key dropped (not in HandBrake 1.11.1): VideoColorMatrixCode'
 		]);
@@ -96,8 +90,7 @@ describe('reviewRows on a 10-bit export', () => {
 		expect(review.values).toHaveLength(7);
 	});
 
-	it('copies the real depth and never shows the variant name', () => {
-		expect(review.copiedLine).toBe('Bit depth 10 also set for NVIDIA H.265, Intel QSV H.265');
+	it('never shows the variant name', () => {
 		expect(review.notes.join(' ')).not.toContain('x265_10bit');
 		expect(review.notes.join(' ')).not.toContain('undefined');
 	});
@@ -109,11 +102,6 @@ describe('reviewRows on a 10-bit export', () => {
 		);
 		expect(reviewRows(entry({ source_encoder: 'x265', proposal: bare }), schema).codecDepth).toBe('H.265, 8-bit');
 	});
-
-	it('lists eight-bit-only families', () => {
-		const r = reviewRows(entry({ ...TEN, eight_bit_only: ['x265'] }), schema, AVAILABILITY);
-		expect(r.eightBitOnly).toEqual(['CPU x265: 8-bit on this encoder']);
-	});
 });
 
 describe('reviewRows edge cases', () => {
@@ -122,14 +110,12 @@ describe('reviewRows edge cases', () => {
 			entry({
 				dropped_keys: ['A', 'B'],
 				not_imported: [],
-				copied_depth_to: [],
 				warnings: ['Exported from HandBrake 9.0.0'],
 				issues: [{ key: 'X', message: 'X is out of range' } as never]
 			}),
 			schema,
 			AVAILABILITY
 		);
-		expect(r.copiedLine).toBeNull();
 		expect(r.notes).toEqual([
 			'2 keys dropped (not in HandBrake 1.11.1): A, B',
 			'Exported from HandBrake 9.0.0',
@@ -137,9 +123,9 @@ describe('reviewRows edge cases', () => {
 		]);
 	});
 
-	it('lists eight-bit-only families', () => {
-		const r = reviewRows(entry({ eight_bit_only: ['x264'], dropped_keys: [] }), schema, AVAILABILITY);
-		expect(r.eightBitOnly).toEqual(['CPU x264: 8-bit on this encoder']);
+	it('has no notes when nothing was dropped or left out', () => {
+		const clean = entry({ dropped_keys: [], not_imported: [], warnings: [], issues: [] });
+		expect(reviewRows(clean, schema, AVAILABILITY).notes).toEqual([]);
 	});
 
 	it('leaves the codec out for an unknown family', () => {
@@ -174,24 +160,55 @@ describe('defaultPick', () => {
 
 describe('applyProposal', () => {
 	it('fills name, container, encoder and settings into an empty draft', () => {
-		const d = applyProposal(initialDraft(null), PLEX);
+		const d = applyProposal(initialDraft(null), PLEX, true);
 		expect(d.name).toBe('Custom_Plex_720p');
 		expect(d.encoder).toBe('any_h264');
 		expect(d.settings).toBe(PLEX.proposal!.handbrake_settings);
 	});
 
+	it('carries whether the export is pinned when creating a profile', () => {
+		expect(applyProposal(initialDraft(null), PLEX, true).imported).toBe(true);
+		const converted = entry({ proposal: { ...PLEX.proposal!, imported: false } });
+		expect(applyProposal(initialDraft(null), converted, true).imported).toBe(false);
+	});
+
+	it("starts a new profile with the proposal's overrides for ARM's changes", () => {
+		expect(applyProposal(initialDraft(null), PLEX, true).behaviours).toEqual({ deinterlace: 'off', hw_decode: 'off' });
+		const converted = entry({ proposal: { ...PLEX.proposal!, behaviours: { deinterlace: null, hw_decode: null } } });
+		expect(applyProposal(initialDraft(null), converted, true).behaviours).toEqual({
+			deinterlace: null,
+			hw_decode: null
+		});
+	});
+
+	it('leaves the overrides of an existing profile alone', () => {
+		const stored = { ...initialDraft(null), behaviours: { deinterlace: 'always' as const, hw_decode: null } };
+		expect(applyProposal(stored, PLEX, false).behaviours).toEqual({ deinterlace: 'always', hw_decode: null });
+	});
+
+	it('leaves the imported flag of an existing profile alone', () => {
+		expect(applyProposal(initialDraft(null), PLEX, false).imported).toBe(false);
+		const stored = { ...initialDraft(null), imported: true };
+		expect(applyProposal(stored, PLEX, false).imported).toBe(true);
+	});
+
 	it('clears the base preset', () => {
-		const d = applyProposal({ ...initialDraft(null), preset_ref: 'Fast 1080p30' }, PLEX);
+		const d = applyProposal({ ...initialDraft(null), preset_ref: 'Fast 1080p30' }, PLEX, true);
 		expect(d.preset_ref).toBeNull();
 	});
 
+	it('clears the family bases, so ARM fills them for the new base', () => {
+		const stored = { ...initialDraft(null), family_bases: { nvenc_h264: 'H.264 NVENC 1080p' } };
+		expect(applyProposal(stored, PLEX, false).family_bases).toBeNull();
+	});
+
 	it('keeps a name the draft already has', () => {
-		const d = applyProposal({ ...initialDraft(null), name: 'Mine' }, PLEX);
+		const d = applyProposal({ ...initialDraft(null), name: 'Mine' }, PLEX, true);
 		expect(d.name).toBe('Mine');
 	});
 
 	it('returns the draft unchanged for an unimportable entry', () => {
 		const d = initialDraft(null);
-		expect(applyProposal(d, entry({ proposal: null }))).toBe(d);
+		expect(applyProposal(d, entry({ proposal: null }), true)).toBe(d);
 	});
 });

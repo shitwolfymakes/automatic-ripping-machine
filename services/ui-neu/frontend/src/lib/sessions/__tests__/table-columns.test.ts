@@ -30,6 +30,9 @@ const transcode = (over = {}) => ({
 	tool: 'handbrake' as const,
 	preset_ref: null,
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -144,6 +147,22 @@ describe('transcodePresetColumns', () => {
 			transcode({ issues: [{ key: 'k', code: 'unknown_key' as const, message: 'm' }] })
 		);
 		expect(cell).toEqual({ text: 'H.265 MKV', badges: [{ text: 'Needs review', tone: 'warn' }] });
+	});
+
+	it('flags an imported preset with an Imported badge, after Needs review', () => {
+		expect(transcodePresetColumns({})[0].cell(transcode({ imported: true }))).toEqual({
+			text: 'H.265 MKV',
+			badges: [{ text: 'Imported', tone: 'info' }]
+		});
+		const both = transcodePresetColumns({})[0].cell(
+			transcode({ imported: true, issues: [{ key: 'k', code: 'unknown_key' as const, message: 'm' }] })
+		);
+		expect(both).toMatchObject({
+			badges: [
+				{ text: 'Needs review', tone: 'warn' },
+				{ text: 'Imported', tone: 'info' }
+			]
+		});
 	});
 
 	it('notes that an encoder lands on the CPU on this host', () => {
