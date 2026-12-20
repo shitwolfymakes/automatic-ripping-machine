@@ -17,9 +17,6 @@ function renderDetails(overrides: Partial<JobView> = {}, props: Record<string, u
 		props: {
 			job,
 			typeConfig: getVideoTypeConfig(null, job.disc_type ?? null),
-			active: false,
-			sample: null,
-			colorVar: null,
 			...props
 		}
 	} as Defaults);
@@ -30,17 +27,6 @@ function valueCell(label: string): HTMLElement {
 	const labelCell = screen.getByText(label, { selector: 'td' });
 	return labelCell.nextElementSibling as HTMLElement;
 }
-
-const SAMPLE = {
-	pct: 3,
-	etaSeconds: 3660,
-	fps: null,
-	avgFps: null,
-	pass: null,
-	bytesDone: null,
-	bytesTotal: null,
-	rateBps: null
-};
 
 describe('ActiveJobRowDetails', () => {
 	afterEach(cleanup);
@@ -127,19 +113,8 @@ describe('ActiveJobRowDetails', () => {
 		expect(container.querySelector('.job-active-row-poster-lg-square')).toBeNull();
 	});
 
-	it('shows the live progress line, as the row header does, while active', () => {
-		renderDetails({}, { active: true, sample: SAMPLE });
-		expect(valueCell('Progress')).toHaveTextContent('1h 1m left');
-		expect(valueCell('Progress')).not.toHaveTextContent('-');
-	});
-
-	it('shows a dash when active with no figure yet', () => {
-		renderDetails({}, { active: true, sample: { ...SAMPLE, pct: null } });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
-	it('shows no progress line when the job is not active', () => {
-		renderDetails({}, { active: false, sample: SAMPLE });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
+	it('has no Progress row: the row header carries the progress', () => {
+		renderDetails();
+		expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
 	});
 });
