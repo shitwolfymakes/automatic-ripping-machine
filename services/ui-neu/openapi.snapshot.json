@@ -1581,6 +1581,55 @@
         }
       }
     },
+    "/api/jobs/{job_id}/cancel-transcodes": {
+      "post": {
+        "tags": [
+          "jobs"
+        ],
+        "summary": "Cancel Job Transcodes",
+        "description": "Cancel every queued or running transcode task of the job, through the shared cancel path a disabled\ntrack's tasks take (`task_cancel`): a queued one (dispatcher-held included) is deleted at once, a running\none is handed to the dispatcher's `cancel_running` once this commits. Each delete settles its application,\nCANCELLED once no task is left. 409 when none is queued or running.",
+        "operationId": "cancel_job_transcodes_api_jobs__job_id__cancel_transcodes_post",
+        "security": [
+          {
+            "UserJWT": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^job_[0-9A-HJKMNP-TV-Z]{26}$",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobView"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/jobs/{job_id}/rip-start-review": {
       "post": {
         "tags": [
@@ -13115,6 +13164,10 @@
             "type": "boolean",
             "title": "Can Abandon"
           },
+          "can_cancel_transcode": {
+            "type": "boolean",
+            "title": "Can Cancel Transcode"
+          },
           "can_delete": {
             "type": "boolean",
             "title": "Can Delete"
@@ -13125,6 +13178,7 @@
           "can_resolve",
           "can_apply",
           "can_abandon",
+          "can_cancel_transcode",
           "can_delete"
         ],
         "title": "JobActions",
@@ -19485,9 +19539,9 @@
             "type": "number",
             "title": "Percent"
           },
-          "tasks_active": {
+          "tasks_cancellable": {
             "type": "integer",
-            "title": "Tasks Active",
+            "title": "Tasks Cancellable",
             "default": 0
           }
         },
@@ -19500,7 +19554,7 @@
           "percent"
         ],
         "title": "TranscodeProgressSummary",
-        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_active` counts the tasks\nthat `transcode_task_blocks_job_delete` (in progress, or queued with a GPU\nclaimed): while it is above 0 the job cannot be deleted."
+        "description": "Per-job transcode-phase summary surfaced on `JobView`, derived by\naggregating ALL of a job's `SessionApplication` rows. `state` is the\njob-level rollup (see `_summarize_transcode_progress`): `transcoding`\nwhile any session is in-flight, `done`/`done_partial`/`failed` once all\nare terminal. `None` on `JobView` means no session was applied (the job\nis `ripped`/awaiting action). Live per-task percent flows on the\n`transcode.progress.{task_id}` WS topic; `percent` here is a poll-time\nmean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks\nstill in progress or queued (dispatcher-held included): while it is above 0\nthe job offers cancel-transcodes and no delete."
       },
       "TranscodeStatsView": {
         "properties": {

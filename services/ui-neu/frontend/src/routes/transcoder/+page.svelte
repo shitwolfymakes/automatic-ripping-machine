@@ -35,8 +35,12 @@
 
 	const taskActions = new TranscodeTaskActions(() => transcodeJobs.load());
 
-	// The task whose delete waits on its confirm dialog, if any.
+	// The task whose delete (or cancel, for a queued or running one) waits on its confirm dialog, if any.
 	let pendingDeleteId = $state<string | null>(null);
+	const pendingCancel = $derived.by(() => {
+		const status = transcodeJobs.sorted.find((t) => t.id === pendingDeleteId)?.status;
+		return status === 'queued' || status === 'in_progress';
+	});
 
 	function confirmDelete(id: string) {
 		pendingDeleteId = null;
@@ -170,9 +174,9 @@
 	{@const id = pendingDeleteId}
 	<ConfirmDialog
 		open
-		title="Delete transcode task"
-		message="Delete this transcode task?"
-		confirmLabel="Delete"
+		title={pendingCancel ? 'Cancel transcode task' : 'Delete transcode task'}
+		message={pendingCancel ? 'Cancel this transcode task?' : 'Delete this transcode task?'}
+		confirmLabel={pendingCancel ? 'Cancel task' : 'Delete'}
 		variant="danger"
 		onconfirm={() => confirmDelete(id)}
 		oncancel={() => (pendingDeleteId = null)}
