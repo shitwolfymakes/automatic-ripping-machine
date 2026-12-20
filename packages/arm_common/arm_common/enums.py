@@ -196,9 +196,14 @@ class TrackRole(StrEnum):
 
     MAIN = "main"
     EPISODE = "episode"
-    EXTRA = "extra"
     TRAILER = "trailer"
-    OTHER = "other"
+    FEATURETTE = "featurette"
+    DELETED_SCENE = "deleted_scene"
+    BEHIND_THE_SCENES = "behind_the_scenes"
+    INTERVIEW = "interview"
+    SHORT = "short"
+    # The generic extra: TheDiscDB `Extra` and any type it adds later.
+    EXTRA = "extra"
 
 
 class TitleClass(StrEnum):

@@ -18959,9 +18959,13 @@
         "enum": [
           "main",
           "episode",
-          "extra",
           "trailer",
-          "other"
+          "featurette",
+          "deleted_scene",
+          "behind_the_scenes",
+          "interview",
+          "short",
+          "extra"
         ],
         "title": "TrackRole",
         "description": "What one title on a disc is. Set by identity sources via the resolver\n(arm_backend.identity) or by the operator."

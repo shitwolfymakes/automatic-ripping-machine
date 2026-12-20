@@ -1108,7 +1108,7 @@ describe('tracks table', () => {
 			'https://www.imdb.com/title/tt0959621'
 		);
 		expect(within(cell).getByText('Extended')).toBeInTheDocument();
-		expect(within(cell).getByText('episode')).toBeInTheDocument();
+		expect(within(cell).getByText('Episode')).toBeInTheDocument();
 	});
 
 	it('swaps a broken track poster for the poster fallback', async () => {

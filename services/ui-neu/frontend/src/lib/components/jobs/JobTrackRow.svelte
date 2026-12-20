@@ -2,6 +2,7 @@
 	import PosterImage from '$lib/components/shared/PosterImage.svelte';
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
 	import { formatTrackLength } from '$lib/utils/format';
@@ -104,7 +105,7 @@
 							<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 						{/if}
 						{#if track.role}
-							<span class="job-detail-track-meta-pill">{track.role}</span>
+							<span class="job-detail-track-meta-pill">{TRACK_ROLE_LABEL[track.role]}</span>
 						{/if}
 					</div>
 				</div>

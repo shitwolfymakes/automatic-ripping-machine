@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { trackToRow, scanTitleToRow, nonEpisode } from '../review-rows';
+import { EXTRA_ROLES } from '../track-roles';
 
 const none = () => null;
 
@@ -129,11 +130,15 @@ describe('nonEpisode', () => {
 	it.each([
 		['extra', 'Extra'],
 		['trailer', 'Trailer'],
-		['other', 'Other']
+		['featurette', 'Featurette'],
+		['deleted_scene', 'Deleted scene'],
+		['behind_the_scenes', 'Behind the scenes'],
+		['interview', 'Interview'],
+		['short', 'Short']
 	])('labels a %s without an episode number', (role, label) => {
 		expect(nonEpisode({ role, episodeNumber: null })).toBe(label);
 	});
-	it.each(['extra', 'trailer', 'other'])('gives null for %s with an episode number', (role) => {
+	it.each(EXTRA_ROLES)('gives null for %s with an episode number', (role) => {
 		expect(nonEpisode({ role, episodeNumber: 3 })).toBeNull();
 	});
 	it('gives null for a null role', () => {

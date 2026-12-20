@@ -139,7 +139,7 @@ def test_apply_leaves_unowned_nonempty_field_when_only_lower_tier_proposes() -> 
 
 
 def test_apply_role_and_excluded_are_not_guarded() -> None:
-    track = _track(role=TrackRole.OTHER, excluded=True)
+    track = _track(role=TrackRole.EXTRA, excluded=True)
     res = resolve(
         _claims(thediscdb=SourceClaims(tracks={"1": TrackClaim(role=TrackRole.MAIN, selected=True)})), tiers=TIERS
     )

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { EXTRA_ROLES } from '$lib/jobs/track-roles';
 import { renderComponent, screen, cleanup, fireEvent, waitFor, within } from '$lib/testing/render';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -415,10 +416,10 @@ describe('EpisodeMatchPanel set by hand', () => {
 		});
 	});
 
-	it('lists specials as season 0 and offers Extra / Trailer / Other', async () => {
+	it('lists specials as season 0 and offers every extra role', async () => {
 		renderComponent(EpisodeMatchPanel, { props: { job: job({ season: 1 }), tracks, matching: false } });
 		const select = (await screen.findByLabelText('Set placement for t00')) as HTMLSelectElement;
-		await waitFor(() => expect(select.options.length).toBe(7));
+		await waitFor(() => expect(select.options.length).toBe(11));
 		// The picker shows t00's own placement first (the list does not offer it
 		// here); t03 holds S01E04, so it is marked used and sorts after the special.
 		expect(select.value).toBe('s1e1');
@@ -429,7 +430,11 @@ describe('EpisodeMatchPanel set by hand', () => {
 			['s1e4', 'E04 The Vampire, 51m (used)'],
 			['extra', 'Extra'],
 			['trailer', 'Trailer'],
-			['other', 'Other']
+			['featurette', 'Featurette'],
+			['deleted_scene', 'Deleted scene'],
+			['behind_the_scenes', 'Behind the scenes'],
+			['interview', 'Interview'],
+			['short', 'Short']
 		]);
 		await fireEvent.change(select, { target: { value: 's0e1' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', {
@@ -809,7 +814,7 @@ describe('EpisodeMatchPanel per-row season', () => {
 		expect(seasonOf('t00').selectedOptions[0].text).toBe('-');
 		const select = screen.getByLabelText('Set placement for t00') as HTMLSelectElement;
 		expect(select).toBeEnabled();
-		expect([...select.options].map((o) => o.value)).toEqual(['', 'extra', 'trailer', 'other']);
+		expect([...select.options].map((o) => o.value)).toEqual(['', ...EXTRA_ROLES]);
 		await fireEvent.change(select, { target: { value: 'extra' } });
 		expect(updateTrack).toHaveBeenCalledWith('job_1', 'trk_0', { role: 'extra' });
 		expect(fetchEpisodes).not.toHaveBeenCalled();
