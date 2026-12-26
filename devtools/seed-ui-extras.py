@@ -559,7 +559,7 @@ async def main() -> None:
             sessions.setdefault(s.media_type, s)
 
         gpu = Gpu(
-            vendor=GpuVendor.QSV, device_path="/dev/dri/renderD-seed", encoder_kinds=["qsv_h264", "qsv_h265"], enabled=False,
+            vendor=GpuVendor.QSV, device_path="/dev/dri/renderD-seed", encoder_kinds=["h264", "h265"], enabled=False,
             last_seen_at=NOW, probed_at=NOW, probe_encoder_errors={"qsv_av1": "encoder not supported by this device"},
         )  # fmt: skip
         tv, tv_tracks = tv_jobs()
