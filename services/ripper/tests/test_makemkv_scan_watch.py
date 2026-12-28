@@ -39,6 +39,17 @@ from arm_ripper.scan.makemkv import (  # noqa: E402
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
+@pytest.fixture(autouse=True)
+def _no_video_layout(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A failed scan checks the disc's folder tree in a child process; these tests fake makemkvcon's spawn, so the
+    check reports no layout."""
+
+    async def _none(_path: str) -> None:
+        return None
+
+    monkeypatch.setattr(mk, "probe_layout", _none)
+
+
 class _FakeClock:
     """A monotonic clock the test moves by hand."""
 

@@ -1,9 +1,8 @@
-"""Per-drive scan idle limit (D73).
+"""Per-drive scan idle limit.
 
 `drives.scan_idle_timeout_seconds` is how long makemkvcon may print nothing
-before the scan (and the background title read) gives up. NULL follows the
-default of 180 s; the drive's existing `prescan_timeout` stays the hard ceiling
-on the whole scan.
+before the scan gives up. NULL follows the default of 180 s; the drive's
+existing `prescan_timeout` stays the hard ceiling on the whole scan.
 
 Revision ID: 0054_drive_scan_idle_timeout
 Revises: 0053_job_failure_reason

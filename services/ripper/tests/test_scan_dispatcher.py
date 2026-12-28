@@ -303,7 +303,7 @@ async def test_a_disc_neither_makemkv_nor_blkid_can_read_keeps_the_open_failure(
 async def test_an_image_makemkv_cannot_open_with_a_video_layout_keeps_the_open_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The sniff finds a BDMV tree: a Blu-ray image MakeMKV could not open is no data disc."""
+    """The layout check finds a BDMV tree: a Blu-ray image MakeMKV could not open is no data disc."""
     failure = MakemkvScanFailed(
         ScanFailureReason.DISC_OPEN_FAILED, "failed to open disc", ("MSG:5010,x",), DiscType.BLURAY
     )
