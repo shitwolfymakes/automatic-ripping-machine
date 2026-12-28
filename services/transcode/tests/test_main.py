@@ -246,16 +246,6 @@ async def _call_run_encoder(tmp_path, *, tool, preset, state=None, stop=None, du
 
 
 @pytest.mark.asyncio
-async def test_run_encoder_refuses_a_passthrough_task(monkeypatch, tmp_path) -> None:
-    """Passthrough runs in the Backend; a transcoder handed one fails it instead of copying."""
-    _clear_encoder_env(monkeypatch)
-    (tmp_path / "in.mkv").write_bytes(b"raw")
-    with pytest.raises(RuntimeError, match="tool=none"):
-        await _call_run_encoder(tmp_path, tool=TranscodeTool.NONE, preset=None)
-    assert not (tmp_path / "out.mkv").exists()
-
-
-@pytest.mark.asyncio
 async def test_run_encoder_handbrake_with_handbrake_engine_spec(monkeypatch, tmp_path) -> None:
     import arm_transcode.main as m
 

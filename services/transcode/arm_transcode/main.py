@@ -7,7 +7,8 @@ Run order:
 4. Pick the encoder by `transcode_preset.tool`:
    - HANDBRAKE → `handbrake.transcode_handbrake`
    - ABCDE → `ffmpeg_audio.transcode_audio`
-   Passthrough (NONE) never gets here: the Backend runs it in-process.
+   - NONE (or no preset) is passthrough, which the Backend runs in-process; a
+     task that reaches the container with one fails.
 5. Wrap the output write in `arm_common.fileops.atomic_output` so partial
    files land as `*.arm-inprogress` and only get renamed on success.
 6. PATCH /complete with size + duration metadata.
@@ -69,6 +70,7 @@ logger = logging.getLogger("arm_transcode.main")
 # shouldn't bloat the row / WS frame. Generous enough to hold handbrake.py's
 # 1000-line stderr tail (~80 KB) intact; see `_clip_error`.
 _MAX_ERROR_CHARS = 100_000
+_PASSTHROUGH_IN_BACKEND = "passthrough runs in the backend"
 
 
 def _clip_error(msg: str) -> str:
@@ -443,7 +445,10 @@ async def _encode_and_report(
     raw_input = Path(registered.raw_input_path)
     final_output = Path(registered.media_root) / (registered.task.output_path or "")
     preset = registered.transcode_preset
-    tool = preset.tool if preset is not None else TranscodeTool.NONE
+    if preset is None or preset.tool == TranscodeTool.NONE:
+        await api.fail(task_id, last_error=_PASSTHROUGH_IN_BACKEND)
+        return 1
+    tool = preset.tool
     duration = registered.source_track.duration_seconds
 
     state = ProgressState()
