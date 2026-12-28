@@ -657,6 +657,8 @@ async def test_partial_save_progress_is_not_a_completion():
     state = await _run([b'PRGT:5024,0,"Saving all titles to MKV files"', b"PRGV:99,99,100"])
     assert state.save_full_at is None
     assert not state.completed.is_set()
+
+
 async def test_title_progress_names_the_title_it_belongs_to_across_a_title_change() -> None:
     """PRGC position 0, PRGV, PRGC position 1, PRGV: each report carries the title saving at that moment."""
     title = _SyncRecorder()

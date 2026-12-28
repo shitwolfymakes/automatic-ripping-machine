@@ -1994,6 +1994,8 @@ async def test_a_finished_output_with_no_recorded_size_is_not_audited(monkeypatc
     )
     assert done == [True]
     assert _suspect(caplog) == []
+
+
 def _optical(tracks: list[TrackView], seen: list[Any], clock: Any, tmp_path: Path) -> optical_rip_module._OpticalRip:
     async def on_progress(track: TrackView, fraction: float, stats: Any = None, transfer: Any = None) -> None:
         seen.append((track.id, fraction, stats, transfer))
