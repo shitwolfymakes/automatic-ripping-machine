@@ -5,10 +5,12 @@ from __future__ import annotations
 from pathlib import Path
 
 from arm_ripper.rip.abcde_output import (
+    expected_track_wav_bytes,
     expected_wav_bytes,
     moved_tracks,
     read_workdir_file,
     track_errors,
+    wav_bytes_for_track,
     wav_bytes_written,
     wav_duration_seconds,
 )
@@ -92,3 +94,26 @@ def test_wav_duration_seconds_is_the_wav_size_over_the_cd_audio_rate() -> None:
 
 def test_wav_duration_seconds_rounds_to_the_nearest_second() -> None:
     assert wav_duration_seconds(int(10.6 * 176_400)) == 11
+
+
+def test_wav_bytes_for_track_finds_the_growing_file_in_the_work_dir(tmp_path: Path) -> None:
+    (tmp_path / "abcde.fc110d12").mkdir()
+    (tmp_path / "abcde.fc110d12" / "track02.wav").write_bytes(b"x" * 300)
+    (tmp_path / "abcde.fc110d12" / "track03.wav").write_bytes(b"x" * 9)
+
+    assert wav_bytes_for_track(tmp_path, "abcde.*", 2) == 300
+
+
+def test_wav_bytes_for_track_finds_the_moved_file(tmp_path: Path) -> None:
+    (tmp_path / "track01.wav").write_bytes(b"x" * 1000)
+
+    assert wav_bytes_for_track(tmp_path, "abcde.*", 1) == 1000
+
+
+def test_wav_bytes_for_track_is_zero_when_neither_file_exists(tmp_path: Path) -> None:
+    assert wav_bytes_for_track(tmp_path, "abcde.*", 1) == 0
+
+
+def test_expected_track_wav_bytes_is_the_duration_at_the_cd_rate_or_none() -> None:
+    assert expected_track_wav_bytes(10) == 1_764_000
+    assert expected_track_wav_bytes(None) is None

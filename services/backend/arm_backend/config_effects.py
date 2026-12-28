@@ -1,4 +1,4 @@
-"""What a config change sets off after it is committed: identity re-resolution and parked-encode re-drain."""
+"""What an identity-source config change sets off after it is committed: identity re-resolution."""
 
 import logging
 
@@ -8,10 +8,9 @@ from sqlmodel import col, select
 from arm_backend.identity.events import emit_identity_resolved
 from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.session_drain import drain_parked_applications_after_rip
 from arm_backend.ws import WSHub
-from arm_common import Job, JobStatus, SessionApplication, SessionApplicationStatus
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, REDRAIN_JOB_STATUSES
+from arm_common import Job, JobStatus, SessionApplication
+from arm_common.enums import NON_TERMINAL_JOB_STATUSES
 
 logger = logging.getLogger("arm_backend.config_effects")
 
@@ -82,57 +81,3 @@ async def reresolve_identity(session: AsyncSession, hub: WSHub | None, stage_run
             stage_runner.schedule(job_id)
     if job_ids:
         logger.info("identity source change: re-resolved %d live job(s)", len(job_ids))
-
-
-async def redrain_parked_applications(session: AsyncSession, hub: WSHub | None) -> None:
-    """Promote encode applications parked while transcoding was off.
-
-    Runs after the toggle commit, so `transcode_enabled_now` reads the new
-    value. Reuses the after-rip drain (which commits per job, logs per
-    application, and never raises); any failure here is logged and swallowed
-    so the PATCH itself always succeeds once the toggle is saved.
-    """
-    try:
-        parked_job_ids = {
-            app.job_id
-            for app in (
-                await session.execute(
-                    select(SessionApplication).where(
-                        col(SessionApplication.status) == SessionApplicationStatus.WAITING_IDENTIFY
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        }
-        if not parked_job_ids:
-            return
-        job_ids = [
-            job.id
-            for job in (
-                await session.execute(
-                    select(Job)
-                    .where(col(Job.id).in_(sorted(parked_job_ids)))
-                    .where(col(Job.status).in_(list(REDRAIN_JOB_STATUSES)))
-                )
-            )
-            .scalars()
-            .all()
-        ]
-    except Exception:  # noqa: BLE001 - re-drain must never fail the config PATCH
-        logger.warning("transcode re-enable: listing parked session_applications failed", exc_info=True)
-        return
-    for job_id in job_ids:
-        # Load each job fresh: a failed drain rolls the session back, which
-        # expires every job loaded before it.
-        try:
-            job = (
-                await session.execute(
-                    select(Job).where(col(Job.id) == job_id).execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
-            if job is not None:
-                await drain_parked_applications_after_rip(session, job, hub, trigger="transcode re-enable")
-        except Exception:  # noqa: BLE001 - one job must not stop the rest
-            await session.rollback()
-            logger.warning("transcode re-enable: re-draining job_id=%s failed", job_id, exc_info=True)

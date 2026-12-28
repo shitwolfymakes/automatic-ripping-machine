@@ -10,15 +10,17 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 
 from arm_ripper.rip.abcde_output import (
+    WORK_DIR_GLOB,
     moved_tracks,
     read_workdir_file,
     track_errors,
+    wav_bytes_for_track,
     wav_bytes_written,
     wav_duration_seconds,
 )
-from arm_ripper.rip.poller import Poller, start_byte_reporter, stop_all
+from arm_ripper.rip.poller import Poller, stop_all
 from arm_ripper.rip.result import RipResult
-from arm_ripper.rip.track_callbacks import OnByteProgress
+from arm_ripper.rip.track_callbacks import OnCdByteProgress, active_index
 
 logger = logging.getLogger("arm_ripper.rip.abcde")
 
@@ -122,7 +124,7 @@ class _CdTracks:
 
     def __init__(self, output_dir: Path, track_indexes: list[int], on_track_done: OnAbcdeTrackDone | None) -> None:
         self._output_dir = output_dir
-        self._track_indexes = track_indexes
+        self.track_indexes = track_indexes
         self._on_track_done = on_track_done
         self.results: dict[int, RipResult] = {}
 
@@ -147,7 +149,7 @@ class _CdTracks:
         """Build + fire RipResult(ok=False) for every track not yet finalized: with the reason abcde recorded for
         that track when there is one, otherwise `error`."""
         reasons = reasons_by_track or {}
-        for idx in self._track_indexes:
+        for idx in self.track_indexes:
             if idx in self.results:
                 continue
             reason = reasons.get(idx)
@@ -158,14 +160,24 @@ class _CdTracks:
 
     async def finalize_moved(self, moved: set[int]) -> None:
         """Finalize each requested track abcde has moved into place, in track order."""
-        for idx in sorted(moved.intersection(self._track_indexes)):
+        for idx in sorted(moved.intersection(self.track_indexes)):
             await self.finalize(idx)
 
     async def finalize_pending(self) -> None:
         """Give every requested track still without a result one more try at finalizing."""
-        for idx in self._track_indexes:
+        for idx in self.track_indexes:
             if idx not in self.results:
                 await self.finalize(idx)
+
+
+async def _report_wav_progress(
+    output_dir: Path, tracks: _CdTracks, expected_bytes: int | None, on_progress: OnCdByteProgress
+) -> None:
+    """Report the WAV bytes written so far and those of the track being read, the first that has no result yet."""
+    active = active_index(tracks.track_indexes, tracks.results)
+    await on_progress(
+        wav_bytes_written(output_dir), expected_bytes, active, wav_bytes_for_track(output_dir, WORK_DIR_GLOB, active)
+    )
 
 
 async def _finalize_moved_tracks(output_dir: Path, tracks: _CdTracks) -> None:
@@ -224,7 +236,7 @@ async def rip_cd(
     output_dir: Path,
     track_indexes: list[int],
     on_track_done: OnAbcdeTrackDone | None = None,
-    on_progress: OnByteProgress | None = None,
+    on_progress: OnCdByteProgress | None = None,
     expected_bytes: int | None = None,
 ) -> dict[int, RipResult]:
     """Rip a whole audio CD via abcde and map outputs back to track indexes.
@@ -237,7 +249,8 @@ async def rip_cd(
     tracks tick from IN_PROGRESS to DONE one at a time, rather than the
     whole disc flipping together at the end. On the same interval,
     `on_progress` gets the WAV bytes written so far against
-    `expected_bytes`.
+    `expected_bytes`, with the track being read (the first without a
+    result) and the bytes of its own WAV so far.
 
     Returns a dict mapping every track index in `track_indexes` to its
     final RipResult — every requested track always gets exactly one entry,
@@ -264,9 +277,12 @@ async def rip_cd(
 
     finalizer = Poller(STATUS_POLL_SECONDS, partial(_finalize_moved_tracks, output_dir, tracks))
     finalizer.start()
-    reporter = start_byte_reporter(
-        STATUS_POLL_SECONDS, partial(wav_bytes_written, output_dir), expected_bytes, on_progress
-    )
+    reporter = None
+    if on_progress is not None and track_indexes:
+        reporter = Poller(
+            STATUS_POLL_SECONDS, partial(_report_wav_progress, output_dir, tracks, expected_bytes, on_progress)
+        )
+        reporter.start()
 
     rc: int
     timed_out = False
