@@ -3,6 +3,7 @@ attributed back to the selected tracks."""
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable, Collection
 from pathlib import Path
 
@@ -10,13 +11,18 @@ from arm_common.schemas import TrackView
 
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.makemkv_rip import (
-    OUTPUT_FILE_RE,
     RipDiscResult,
-    output_files_in_rip_order,
+    output_files_by_number,
     rip_disc,
 )
 from arm_ripper.rip.result import RipResult
-from arm_ripper.rip.track_callbacks import OnTrackDone, OnTrackProgress, OnTrackStart, active_index
+from arm_ripper.rip.track_callbacks import (
+    OnTrackDone,
+    OnTrackProgress,
+    OnTrackStart,
+    TrackTransferMeter,
+    active_index,
+)
 
 # Log under the dispatcher's name: these lines have always come from that logger.
 logger = logging.getLogger("arm_ripper.rip.dispatcher")
@@ -58,11 +64,12 @@ def _eligible_source_indexes(track_by_index: dict[int, TrackView], min_length_se
     # Eligible source indexes — those whose scan duration meets `--minlength`,
     # sorted ascending. MakeMKV's `mkv all` output files carry an
     # output-position suffix (`_t00`, `_t01`, ...) rather than the
-    # source title index, so we pair this list positionally with the
-    # files post-rip to get attribution back. Tracks with no known
-    # duration (rare — scan didn't find one) are treated as
-    # eligible to avoid dropping them silently; if MakeMKV skips them,
-    # they fall through to "produced no .mkv" downstream.
+    # source title index, so the file numbered NN post-rip belongs to
+    # this list's entry NN. Tracks with no known duration (rare —
+    # scan didn't find one) are treated as eligible to avoid dropping
+    # them silently. MakeMKV numbers only the titles it rips, so if it
+    # skips one of them every later output number is one lower than its
+    # entry here and those files are credited to the entry before.
     return sorted(idx for idx, t in track_by_index.items() if _meets_min_length(_scan_duration(t), min_length_seconds))
 
 
@@ -85,10 +92,10 @@ def _no_output_error(title_idx: int, track: TrackView, min_length_seconds: int, 
 
 
 def _finished_file(output_dir: Path, title_idx: int, position: int) -> tuple[Path, int] | None:
-    """The file MakeMKV wrote at this output position and its size; None, after logging why, when it isn't on disk
-    yet or can't be stat'ed."""
-    files = output_files_in_rip_order(output_dir)
-    if position >= len(files):
+    """The file MakeMKV numbered with this output position (`_tNN`) and its size; None, after logging why, when it
+    isn't on disk yet or can't be stat'ed."""
+    file_path = output_files_by_number(output_dir).get(position)
+    if file_path is None:
         # File not on disk yet — defer to the post-rip loop. Should
         # be rare: MakeMKV finalises before emitting the next PRGC.
         logger.debug(
@@ -97,7 +104,6 @@ def _finished_file(output_dir: Path, title_idx: int, position: int) -> tuple[Pat
             position,
         )
         return None
-    file_path = files[position]
     try:
         size = file_path.stat().st_size
     except OSError as exc:
@@ -130,6 +136,7 @@ class _OpticalRip:
         stop: asyncio.Event | None,
         drive_lost: Callable[[], bool] | None,
         title: int | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._device_path = device_path
         self._title = title
@@ -148,6 +155,9 @@ class _OpticalRip:
         # streamer's mid-rip on_title_done callback. The post-rip
         # attribution loop skips these to avoid double-PATCHing.
         self._done_emitted: set[int] = set(skipped)
+        self._meter = TrackTransferMeter(clock)
+        # The saving title's source index and own fraction from the PRGV line whose disc-wide fraction arrives next.
+        self._title_progress: tuple[int | None, float] | None = None
 
     def _drive_dropped(self) -> bool:
         """The drive left the bus under this rip. The first time
@@ -170,18 +180,36 @@ class _OpticalRip:
         self._started.add(title_idx)
         await self._on_track_start(track)
 
+    def _on_title_progress(self, title_idx: int | None, fraction: float) -> None:
+        """Hold the saving title's own fraction, with which title it is, for the disc-wide report that follows on the
+        same PRGV line."""
+        self._title_progress = (title_idx, fraction)
+
     async def _on_disc_progress(self, fraction: float) -> None:
-        """Report MakeMKV's disc-overall PRGV fraction.
+        """Report MakeMKV's disc-overall PRGV fraction, with the saving title's own figures in the same report.
 
         The figure is the disc-wide fraction, so the bar fills smoothly
         0→100 % across the whole rip via the PRGV `total/max` channel.
         It is reported as the progress of the title being ripped (see
-        `_active_track`), so the UI can show which file is active.
+        `_active_track`), so the UI can show which file is active. The
+        title's own fraction, bytes (from its scan-time size estimate),
+        speed and time left ride in the same single report, only when the
+        saving title is the active track: MakeMKV re-saving an
+        already-settled title leaves the report disc-wide.
         """
+        held, self._title_progress = self._title_progress, None
         track = self._active_track()
         if self._on_track_progress is None or track is None:
             return
-        await self._on_track_progress(track, fraction)
+        if held is None or not self._is_active_title(held[0], track):
+            await self._on_track_progress(track, fraction)
+            return
+        transfer = self._meter.measure(track.id, held[1], track.expected_size_bytes)
+        await self._on_track_progress(track, fraction, None, transfer)
+
+    def _is_active_title(self, title_idx: int | None, active: TrackView) -> bool:
+        """The title MakeMKV is saving (None when not yet announced) is the active track's."""
+        return title_idx is None or self._track_by_index.get(title_idx) is active
 
     def _active_track(self) -> TrackView | None:
         """The track for the eligible title MakeMKV is ripping: the first whose file it has not finished, or the last
@@ -248,6 +276,7 @@ class _OpticalRip:
             minlength_seconds=self._min_length_seconds,
             eligible_source_indexes=self._eligible,
             on_title_start=self._on_title_start,
+            on_title_progress=self._on_title_progress,
             on_disc_progress=self._on_disc_progress,
             on_title_done=self._on_title_done,
             stop=self._stop,
@@ -470,7 +499,6 @@ def _delete_skipped_outputs(output_dir: Path, eligible_source_indexes: list[int]
     if not skipped:
         return
     positions = {pos for pos, idx in enumerate(eligible_source_indexes) if idx in skipped}
-    for f in output_dir.glob("*.mkv"):
-        m = OUTPUT_FILE_RE.search(f.name)
-        if m and int(m.group(1)) in positions:
+    for number, f in output_files_by_number(output_dir).items():
+        if number in positions:
             f.unlink(missing_ok=True)

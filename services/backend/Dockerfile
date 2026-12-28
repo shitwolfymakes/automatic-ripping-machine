@@ -64,6 +64,11 @@ COPY LICENSE /LICENSE
 ENV PATH="/opt/venv/bin:${PATH}" \
     PYTHONPATH="/app/services/backend"
 
+# The commit this image was built from, shown in Settings > System
+# (/api/system/environment). Late, so a new commit never busts the layers above.
+ARG ARM_COMMIT=
+ENV ARM_COMMIT=${ARM_COMMIT}
+
 WORKDIR /app/services/backend
 
 EXPOSE 8443

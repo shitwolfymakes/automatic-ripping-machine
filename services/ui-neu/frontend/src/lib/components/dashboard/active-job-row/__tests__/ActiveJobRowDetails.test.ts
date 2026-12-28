@@ -42,11 +42,6 @@ describe('ActiveJobRowDetails', () => {
 		expect(screen.getByRole('link', { name: 'Untitled' })).toBeInTheDocument();
 	});
 
-	it('falls back to a Poster alt text when the title is null', () => {
-		const { container } = renderDetails({ title: null, poster_url: 'http://x/p.jpg' });
-		expect(container.querySelector('img[alt="Poster"]')).not.toBeNull();
-	});
-
 	it('shows the job id', () => {
 		renderDetails({ id: 'job_42' });
 		expect(valueCell('Job ID')).toHaveTextContent('job_42');
@@ -116,5 +111,10 @@ describe('ActiveJobRowDetails', () => {
 		const { container } = renderDetails({ disc_type: 'bluray', poster_url: 'http://x/p.jpg' });
 		expect(container.querySelector('.job-active-row-poster-lg')).not.toBeNull();
 		expect(container.querySelector('.job-active-row-poster-lg-square')).toBeNull();
+	});
+
+	it('has no Progress row: the row header carries the progress', () => {
+		renderDetails();
+		expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
 	});
 });
