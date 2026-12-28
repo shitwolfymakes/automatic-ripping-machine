@@ -18,7 +18,12 @@ logger = logging.getLogger("arm_backend.notifications.catalog")
 
 # Args every apprise plugin inherits — never user-facing. `format` is
 # intentionally NOT blocked (text/html/markdown is a meaningful choice).
-_BLOCKED_ARGS = frozenset({"verify", "rto", "cto", "store", "tz", "overflow", "emojis"})
+# `optional` would report a failed delivery as SUCCESS; `retry`/`wait`
+# repeat a send inside the sequential dispatch loop; `redirect` is an HTTP
+# transport knob like `verify`/`rto`/`cto`.
+_BLOCKED_ARGS = frozenset(
+    {"verify", "redirect", "rto", "cto", "store", "tz", "overflow", "emojis", "retry", "wait", "optional"}
+)
 
 FEATURED_SERVICES = [
     "discord",

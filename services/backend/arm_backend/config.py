@@ -51,9 +51,9 @@ class Settings(BaseSettings):
 
     # Comma-separated list of `Origin` header values the WS endpoint accepts
     # from browser clients. Service-token connections (rippers, transcoders)
-    # mark themselves with the `arm-service-token` subprotocol and skip this
-    # check. `NoDecode` opts the field out of pydantic-settings' default
-    # JSON parsing so the validator below sees the raw string.
+    # send no Origin header, so this check never applies to them. `NoDecode`
+    # opts the field out of pydantic-settings' default JSON parsing so the
+    # validator below sees the raw string.
     ARM_ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = []
 
     @field_validator("ARM_ALLOWED_ORIGINS", mode="before")
@@ -68,7 +68,7 @@ class Settings(BaseSettings):
     # transcode pegs every CPU core, so the default is conservative; bump it
     # on a many-core host. Counted live against `transcode_tasks WHERE status
     # = 'in_progress'` so the value survives Backend restarts.
-    MAX_PARALLEL_TRANSCODES: int = 1
+    MAX_PARALLEL_TRANSCODES: int = 16
 
     # The image name the dispatcher passes to docker. Dev builds it locally as
     # arm-transcode:latest (the arm-transcode compose service, deploy.replicas:0,
@@ -186,6 +186,7 @@ class Settings(BaseSettings):
     ARM_RIPPER_MIN_LENGTH_SECONDS: str = ""
     ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS: str = ""
     ARM_RIPPER_NOT_READY_REARM_POLLS: str = ""
+    ARM_RIPPER_PROBE_TIMEOUT_SECONDS: str = ""
     ARM_RIPPER_OPTICAL_SR_MAX: str = ""
     ARM_RIPPER_OPTICAL_SG_MAX: str = ""
     # Host path of the certs dir the rippers' CA mount comes from. Rippers run

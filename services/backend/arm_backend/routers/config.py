@@ -25,7 +25,7 @@ from sqlmodel import col, select
 
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import effective_transcode_capable, settings
-from arm_backend.config_effects import reresolve_identity, redrain_parked_applications
+from arm_backend.config_effects import reresolve_identity
 from arm_backend.config_validation import reject_non_editable_keys, validate_config_update
 from arm_backend.db import get_session
 from arm_backend.identity.sources.registry import (
@@ -44,10 +44,11 @@ from arm_backend.key_checks import check_online_key, makemkv_key_status
 from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.notifications.url_composer import redact_apprise_url
+from arm_backend.session_drain import redrain_parked_applications
 from arm_common import Config, Job, JobStatus, User
 from arm_common.config_metadata import CONFIG_FIELD_META
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 from arm_common.schemas import (
     ConfigUpdateRequest,
     ConfigView,
@@ -78,6 +79,8 @@ def _to_view(cfg: Config) -> ConfigView:
         auto_transcode_on_idle=cfg.auto_transcode_on_idle,
         auto_rip_on_insert=cfg.auto_rip_on_insert,
         block_on_miss=cfg.block_on_miss,
+        rip_method=cfg.rip_method or RipMethod.MKV_ALL,
+        rip_end_on_completion_message=bool(cfg.rip_end_on_completion_message),
         # `bool(...)` coerces the None a bare in-memory Config carries (these
         # columns' server_default is DB-level only) to False, so _to_view works
         # for rows/fixtures predating them. The sibling bools above predate their
@@ -104,9 +107,12 @@ def _to_view(cfg: Config) -> ConfigView:
         max_parallel_transcodes=int(cfg.max_parallel_transcodes)
         if cfg.max_parallel_transcodes is not None
         else settings.MAX_PARALLEL_TRANSCODES,
+        max_parallel_cpu_transcodes=int(cfg.max_parallel_cpu_transcodes),
+        max_parallel_audio_transcodes=int(cfg.max_parallel_audio_transcodes),
         max_parallel_iso_rips=int(cfg.max_parallel_iso_rips or 1),
         min_title_length_seconds=min_title_length_seconds(cfg),
         default_scan_timeout_seconds=DEFAULT_SCAN_TIMEOUT_SECONDS,
+        default_scan_idle_timeout_seconds=DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS,
         # None-coerce covers rows/fixtures predating the column (NULL = enabled).
         # A deployment that cannot transcode reports disabled, as every
         # enforcement point already treats it.
@@ -253,7 +259,9 @@ async def update_config(
     await session.refresh(cfg)
     view = _to_view(cfg)
     if reenabling_transcode:
-        await redrain_parked_applications(session, getattr(request.app.state, "ws_hub", None))
+        await redrain_parked_applications(
+            session, getattr(request.app.state, "ws_hub", None), trigger="transcode re-enable"
+        )
     if identity_sources_changed:
         await reresolve_identity(
             session, getattr(request.app.state, "ws_hub", None), getattr(request.app.state, "episode_stage", None)
