@@ -13344,6 +13344,13 @@
             ],
             "title": "Identify Attempts"
           },
+          "default_album_indexes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Default Album Indexes"
+          },
           "provider_raw": {
             "additionalProperties": {
               "additionalProperties": true,

@@ -47,15 +47,15 @@ from arm_common import (
     RipPreset,
     TrackStatus,
 )
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, VIDEO_DISC_TYPES, DriveKind, DriveSourceKind
+from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
 from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
     IsoPrepareReport,
-    flag_is_set,
     no_countdown_reason,
     HeldJobView,
     IdentifyRequest,
@@ -1019,7 +1019,9 @@ async def rip_complete(
         )
         await session.commit()
 
-        if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not _waits_for_identity(job):
+        if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not waits_for_identity_after_rip(
+            job.disc_type, job.metadata_json
+        ):
             # Rip done: drain parked applications (an explicit operator choice
             # wins over the drive default), then auto-apply, which holds off on a
             # disc that is still unidentified (auto_apply_allowed). A placeholder
@@ -1027,13 +1029,6 @@ async def rip_complete(
             await after_rip(session, job, hub)
 
         return JobView.model_validate(job)
-
-
-def _waits_for_identity(job: Job) -> bool:
-    """Whether a finished rip holds its after-rip pass for resolve: an
-    unidentified non-video disc (a CD that missed with block_on_miss off).
-    An unidentified DVD or Blu-ray does not; its auto-apply waits instead."""
-    return job.disc_type not in VIDEO_DISC_TYPES and flag_is_set(job.metadata_json, "unidentified")
 
 
 def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStatus:
@@ -1045,6 +1040,6 @@ def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStat
         return JobStatus.FAILED
     if failed:
         return JobStatus.RIPPED_PARTIAL
-    if _waits_for_identity(job):
+    if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
         return JobStatus.RIPPED_AWAITING_IDENTIFY
     return JobStatus.RIPPED
