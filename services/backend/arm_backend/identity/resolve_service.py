@@ -20,7 +20,7 @@ from arm_backend.session_drain import (
 )
 from arm_backend.ws import WSHub
 from arm_common import Job, JobStatus, MediaType, with_log_context
-from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES
+from arm_common.enums import POST_RIP_JOB_STATUSES, RESOLVABLE_PROMOTE_JOB_STATUSES, DiscType
 from arm_common.schemas import JobView, ResolveFanOutOutcomeView, ResolveMatch, ResolveRequest, ResolveResponse
 from arm_common.schemas.job_metadata import ExternalIds, JobIdentity, JobMetadata, flag_is_set, without_flags
 
@@ -204,11 +204,17 @@ def _clear_spent_markers(new_metadata: dict[str, Any]) -> dict[str, Any]:
 
 def _rip_waited_for_identity(job: Job) -> bool:
     """Whether the job's rip finished before its identity landed: a ripped
-    placeholder, or a ripped (or partial) job still flagged `unidentified`.
-    Its auto-apply waited for a match, so this resolve runs the after-rip pass."""
+    placeholder, or a ripped (or partial) video job still flagged
+    `unidentified`. Its auto-apply waited for a match, so this resolve runs
+    the after-rip pass. An unidentified CD was applied at once, so it already
+    had that pass."""
     if job.status == JobStatus.RIPPED_AWAITING_IDENTIFY:
         return True
-    return job.status in POST_RIP_JOB_STATUSES and flag_is_set(job.metadata_json, "unidentified")
+    return (
+        job.status in POST_RIP_JOB_STATUSES
+        and job.disc_type != DiscType.CD
+        and flag_is_set(job.metadata_json, "unidentified")
+    )
 
 
 def _record_manual_disc_fields(job: Job, req: ResolveRequest) -> None:
@@ -272,6 +278,76 @@ def _resolve_response(job: Job, fan_out_outcomes: list[ResolveFanOutOutcome]) ->
     )
 
 
+def _apply_resolve(job: Job, req: ResolveRequest) -> bool:
+    """Write the resolve onto the job (not yet committed). Returns whether its
+    rip had waited for this identity."""
+    new_metadata, show_changed = _merge_identity_metadata(job, req)
+
+    job.title = req.title
+    job.year = req.year
+    if req.match is not None:
+        _apply_match_poster(job, req.match, show_changed)
+    # media_type is a classification, not part of the identity
+    # statement -- omitted keeps the stored value, but an EXPLICIT null
+    # clears it (the operator saying "clear the kind"). model_fields_set is
+    # the only way to tell "sent null" from "not sent" here, since both
+    # collapse to req.media_type is None.
+    if "media_type" in req.model_fields_set:
+        job.media_type = req.media_type
+    was_ripped_placeholder = job.status == JobStatus.RIPPED_AWAITING_IDENTIFY
+    # Read before the flag is cleared just below.
+    rip_waited_for_identity = _rip_waited_for_identity(job)
+    new_metadata = _clear_spent_markers(new_metadata)
+    if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
+        # A placeholder whose rip already finished becomes RIPPED, not
+        # IDENTIFIED — its rip is done.
+        job.status = JobStatus.RIPPED if was_ripped_placeholder else JobStatus.IDENTIFIED
+    job.metadata_json = new_metadata
+    if show_changed:
+        # The stored episode entries were matched against the previous
+        # show; forgetting their show id means no keep-path can hold them.
+        forget_episode_show_ids(job)
+    _record_manual_disc_fields(job, req)
+    return rip_waited_for_identity
+
+
+async def _run_identified_pass(
+    session: AsyncSession, job: Job, hub: WSHub, rip_waited_for_identity: bool
+) -> list[ResolveFanOutOutcome]:
+    """The pass a just-identified job gets: after-rip or the parked-application
+    fan-out, the identify.resolved events, and their commit."""
+    if rip_waited_for_identity:
+        # Rip done + identity just landed: run the after-rip pass — drain
+        # parked applications (fan-out uses the just-resolved title) and then
+        # the auto-apply hook, which waited on the flag. `after_rip` commits
+        # its own work and never raises. The drain inside after_rip logs
+        # session.applied after its own commit.
+        fan_out_outcomes = await after_rip(session, job, hub)
+        unlogged_outcomes: list[ResolveFanOutOutcome] = []
+    else:
+        fan_out_outcomes = await fan_out_waiting_identify_applications(session, job=job, hub=hub)
+        unlogged_outcomes = fan_out_outcomes
+
+    logger.info(
+        "resolve -> identified title=%s fan_out=%d",
+        job.title,
+        len(fan_out_outcomes),
+    )
+
+    await _emit_identify_resolved(session, hub, job)
+
+    # Second commit lands the fan-out's task rows (when after_rip/fan-out did
+    # not already commit or roll back on its own) plus the
+    # identify.resolved + rip.identify_resolved events. The resolve itself is
+    # already durable from the commit before this pass.
+    await session.commit()
+    await session.refresh(job)
+    for outcome in fan_out_outcomes:
+        await session.refresh(outcome.application)
+    log_safely_sync("session.applied", log_queued_applications, job, unlogged_outcomes)
+    return fan_out_outcomes
+
+
 async def resolve_identity(
     session: AsyncSession,
     job: Job,
@@ -305,33 +381,7 @@ async def _resolve_identity(
     if before_identity is None:
         before_identity = identity_snapshot(job)
 
-    new_metadata, show_changed = _merge_identity_metadata(job, req)
-
-    job.title = req.title
-    job.year = req.year
-    if req.match is not None:
-        _apply_match_poster(job, req.match, show_changed)
-    # media_type is a classification, not part of the identity
-    # statement -- omitted keeps the stored value, but an EXPLICIT null
-    # clears it (the operator saying "clear the kind"). model_fields_set is
-    # the only way to tell "sent null" from "not sent" here, since both
-    # collapse to req.media_type is None.
-    if "media_type" in req.model_fields_set:
-        job.media_type = req.media_type
-    was_ripped_placeholder = job.status == JobStatus.RIPPED_AWAITING_IDENTIFY
-    # Read before the flag is cleared just below.
-    rip_waited_for_identity = _rip_waited_for_identity(job)
-    new_metadata = _clear_spent_markers(new_metadata)
-    if job.status in RESOLVABLE_PROMOTE_JOB_STATUSES:
-        # A placeholder whose rip already finished becomes RIPPED, not
-        # IDENTIFIED — its rip is done.
-        job.status = JobStatus.RIPPED if was_ripped_placeholder else JobStatus.IDENTIFIED
-    job.metadata_json = new_metadata
-    if show_changed:
-        # The stored episode entries were matched against the previous
-        # show; forgetting their show id means no keep-path can hold them.
-        forget_episode_show_ids(job)
-    _record_manual_disc_fields(job, req)
+    rip_waited_for_identity = _apply_resolve(job, req)
     await resolve_job(session, job)
     session.add(job)
 
@@ -348,35 +398,7 @@ async def _resolve_identity(
     await session.commit()
     await session.refresh(job)
 
-    if rip_waited_for_identity:
-        # Rip done + identity just landed: run the after-rip pass — drain
-        # parked applications (fan-out uses the just-resolved title) and then
-        # the auto-apply hook, which waited on the flag. `after_rip` commits
-        # its own work and never raises. The drain inside after_rip logs
-        # session.applied after its own commit.
-        fan_out_outcomes = await after_rip(session, job, hub)
-        unlogged_outcomes: list[ResolveFanOutOutcome] = []
-    else:
-        fan_out_outcomes = await fan_out_waiting_identify_applications(session, job=job, hub=hub)
-        unlogged_outcomes = fan_out_outcomes
-
-    logger.info(
-        "resolve -> identified title=%s fan_out=%d",
-        job.title,
-        len(fan_out_outcomes),
-    )
-
-    await _emit_identify_resolved(session, hub, job)
-
-    # Second commit lands the fan-out's task rows (when after_rip/fan-out did
-    # not already commit or roll back on its own) plus the
-    # identify.resolved + rip.identify_resolved events. The resolve itself is
-    # already durable from the commit above.
-    await session.commit()
-    await session.refresh(job)
-    for outcome in fan_out_outcomes:
-        await session.refresh(outcome.application)
-    log_safely_sync("session.applied", log_queued_applications, job, unlogged_outcomes)
+    fan_out_outcomes = await _run_identified_pass(session, job, hub, rip_waited_for_identity)
 
     if stage_runner is not None and identity_snapshot(job) != before_identity:
         stage_runner.schedule(job.id)

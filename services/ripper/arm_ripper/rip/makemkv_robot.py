@@ -16,18 +16,40 @@ QUOTED_ARG_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 # signal there). The PRGT path is kept for defensive compatibility.
 _PRGT_SAVING_TITLE_RE = re.compile(r"\btitle\s+#?(\d+)\b", re.IGNORECASE)
 
-# MakeMKV codes worth surfacing in disc-level error text.
-#  1002 — LIBMKV_TRACE Exception (e.g. "Error while reading input")
-#  3032 — drive/disc region mismatch
-#  5003 — Failed to save title N to file ... (per-title)
-#  5037 — Copy complete. X titles saved, Y failed (final summary)
-# Reference: https://github.com/automatic-ripping-machine/automatic-ripping-machine/wiki/MakeMKV-Codes
-_DIAGNOSTIC_MSG_CODES = frozenset({1002, 3032, 5003, 5037})
+# MakeMKV codes that name why a title or the whole run failed. Each comes
+# just before the MSG:5003 of the title it stopped, or before a non-zero exit.
+#  2003 — error while reading the disc (e.g. "Scsi error - MEDIUM ERROR")
+#  2018 — error while writing an output file (e.g. disk full)
+#  2019 — error while creating an output file (e.g. its folder is gone)
+#  5010 — Failed to open disc (makemkvcon exits 11)
+FAILURE_CAUSE_CODES = frozenset({2003, 2018, 2019, 5010})
 
 # MSG codes we recognise for per-title outcomes. 5003 carries the
 # failure reason; we don't need a success code because file existence
 # in the output dir is the source of truth for "title saved ok".
 TITLE_FAIL_CODE = 5003
+
+# MakeMKV codes worth surfacing in disc-level error text.
+#  1002 — LIBMKV_TRACE Exception (e.g. "Error while reading input")
+#  3032 — drive/disc region mismatch
+#  5003 — Failed to save title N to file ... (per-title)
+#  5037 — Copy complete. X titles saved, Y failed (final summary)
+# plus every FAILURE_CAUSE_CODES entry.
+# Reference: https://github.com/automatic-ripping-machine/automatic-ripping-machine/wiki/MakeMKV-Codes
+_DIAGNOSTIC_MSG_CODES = frozenset({1002, 3032, TITLE_FAIL_CODE, 5037}) | FAILURE_CAUSE_CODES
+
+# Codes logged at WARNING. The read/write/create errors carry no error bit in
+# their flags field (MakeMKV sends them with 0 or 0x1000000, a bit it also sets
+# on "Title #N was added"), so they are listed by code.
+_ERROR_MSG_CODES = FAILURE_CAUSE_CODES | {3032, TITLE_FAIL_CODE}
+# The flags field's dialog kind (makemkv-oss apdefs.h AP_UIMSG_BOX_MASK) and
+# AP_UIMSG_BOXERROR: MakeMKV would show the message in an error box (e.g.
+# MSG:5037 "Copy complete. 1 titles saved, 4 failed.").
+_MSG_BOX_MASK = 3854
+_MSG_BOX_ERROR = 516
+
+# The longest MakeMKV cause appended to a title's failure reason.
+MAX_CAUSE_CHARS = 200
 
 
 def parse_progress_fractions(line: str) -> tuple[float, float] | None:
@@ -60,6 +82,17 @@ def parse_msg_args(line: str) -> tuple[int, list[str]] | None:
     return code, args
 
 
+def _parse_rendered_msg(line: str) -> tuple[int, int, str] | None:
+    """Return `(code, flags, rendered_text)` for a MSG: line that carries its rendered text, or None."""
+    header = _MSG_HEADER_RE.match(line.strip())
+    if not header:
+        return None
+    quoted = QUOTED_ARG_RE.search(line)
+    if quoted is None:
+        return None
+    return int(header.group(1)), int(header.group(2)), quoted.group(1).replace('\\"', '"')
+
+
 def parse_diagnostic_msg(line: str) -> tuple[int, str] | None:
     """If `line` is a MSG: line whose code is in _DIAGNOSTIC_MSG_CODES,
     return (code, rendered_text). Otherwise None.
@@ -67,17 +100,45 @@ def parse_diagnostic_msg(line: str) -> tuple[int, str] | None:
     Used by `compose_error` to surface MakeMKV-side reasons when the
     overall rip exits non-zero (or exits 0 but produces no files).
     """
-    header = _MSG_HEADER_RE.match(line.strip())
-    if not header:
+    msg = _parse_rendered_msg(line)
+    if msg is None or msg[0] not in _DIAGNOSTIC_MSG_CODES:
         return None
-    code = int(header.group(1))
-    if code not in _DIAGNOSTIC_MSG_CODES:
+    return msg[0], msg[2]
+
+
+def parse_failure_cause(line: str) -> str | None:
+    """The rendered text of a MSG: line whose code is in FAILURE_CAUSE_CODES, else None."""
+    msg = _parse_rendered_msg(line)
+    if msg is None or msg[0] not in FAILURE_CAUSE_CODES:
         return None
-    quoted = QUOTED_ARG_RE.search(line)
-    if quoted is None:
+    return msg[2]
+
+
+def parse_error_msg(line: str) -> tuple[int, str] | None:
+    """`(code, rendered_text)` of a MSG: line that reports an error, by its code or its error-box flags; else None."""
+    msg = _parse_rendered_msg(line)
+    if msg is None:
         return None
-    text = quoted.group(1).replace('\\"', '"')
-    return code, text
+    code, flags, text = msg
+    if code in _ERROR_MSG_CODES or flags & _MSG_BOX_MASK == _MSG_BOX_ERROR:
+        return code, text
+    return None
+
+
+def title_failure_reason(failure: str, failure_args: list[str], cause: str | None) -> str:
+    """A MSG:5003 failure text followed by the MakeMKV cause that preceded it, when there was one.
+
+    The output path the failure already names is written as "the file" in the cause, and the
+    cause is cut to MAX_CAUSE_CHARS.
+    """
+    if cause is None:
+        return failure
+    for arg in failure_args:
+        if "/" in arg:
+            cause = cause.replace(f"'{arg}'", "the file")
+    if len(cause) > MAX_CAUSE_CHARS:
+        cause = cause[: MAX_CAUSE_CHARS - 3] + "..."
+    return f"{failure}: {cause}"
 
 
 def parse_prgt_title(line: str) -> int | None:
@@ -117,10 +178,13 @@ def parse_prgc_save_position(line: str) -> int | None:
     return int(m.group(1))
 
 
-def extract_title_index_from_msg5003(args: list[str]) -> int | None:
-    """MSG:5003 args vary slightly across MakeMKV versions but always
-    include the title index as one of the integer-string arguments.
-    Heuristic: take the first arg that parses cleanly as an int."""
+def extract_output_number_from_msg5003(args: list[str]) -> int | None:
+    """The "title N" of a MSG:5003 ("Failed to save title %1 to file %2").
+
+    In `mkv ... all` mode N is the title's output number, the same as its
+    `_tNN.mkv` suffix and its PRGC:5017 position, not the source title index.
+    MSG:5003 args vary slightly across MakeMKV versions, so take the first
+    arg that parses cleanly as an int."""
     for a in args:
         try:
             return int(a)
