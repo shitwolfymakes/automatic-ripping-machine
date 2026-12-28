@@ -249,18 +249,52 @@ private_tls_key() {
     fi
 }
 
-# Ripper-only: give the arm user its home and the MakeMKV config dir. The
-# Dockerfile builds them as uid 1000, so after a PUID/PGID remap arm could not
-# write settings.conf (makemkv_key.py) or refresh sdf.bin and its
-# .sdf_refreshed sentinel (update_sdf.sh). The MakeMKV dir is chowned
-# recursively because the image bakes files into it; it lives in the container
-# layer, never a user-mounted volume. Defined above the SOURCE_ONLY seam so
-# test-entrypoint-makemkv-home.sh can exercise it unprivileged.
-own_makemkv_home() {  # <home>
-    local home="$1"
-    [[ -d "${home}/.MakeMKV" ]] || install -d -o arm -g arm "${home}/.MakeMKV"
-    chown arm:arm "${home}" 2>/dev/null || true
-    chown -R arm:arm "${home}/.MakeMKV" 2>/dev/null || true
+# Ripper-only: the persisted ~/.MakeMKV volume (armv3_arm-makemkv) outlives the
+# container, so after a PUID/PGID change its files still belong to the old UID.
+# Recursive chown (a few small files) at every start fixes that; the home dir
+# itself is chowned non-recursively. Defined above the SOURCE_ONLY seam so
+# test-entrypoint-makemkv.sh can exercise it unprivileged.
+prepare_makemkv_dir() {  # <makemkv_dir>
+    local dir="$1"
+    mkdir -p "${dir}"
+    if ! chown arm:arm "$(dirname "${dir}")" || ! chown -R arm:arm "${dir}"; then
+        echo "WARN: could not give the arm user ownership of ${dir}; MakeMKV key and SDF refreshes may fail" >&2
+    fi
+}
+
+# Ripper-only: copy the SDF baked into the image (the seed dir) into the
+# volume. Docker seeds a named volume from the image only when it is first
+# created, so a later image's newer baseline would never arrive on its own.
+# Seed when the volume has no sentinel, or the seed's sentinel is newer
+# (update_sdf.sh touches the volume's on every refresh, so a refreshed
+# volume wins). The sentinel's mtime is copied so the comparison stays stable.
+# Both files are written to a fresh temp file in the volume and renamed into
+# place (like update_sdf.sh): another ripper reading sdf.bin keeps the old
+# file, and a symlink the arm user planted in the volume is replaced, never
+# written through as root. This runs as root before prepare_makemkv_dir, so
+# on a volume root cannot write (NFS root_squash) it warns and leaves the
+# volume as it is instead of aborting the entrypoint; MakeMKV then fetches
+# the SDF itself.
+seed_makemkv_sdf() {  # <seed_dir> <makemkv_dir>
+    local seed="$1" dir="$2" tmp=""
+    [[ -s "${seed}/sdf.bin" && -e "${seed}/.sdf_refreshed" ]] || return 0
+    if [[ -e "${dir}/.sdf_refreshed" && ! "${seed}/.sdf_refreshed" -nt "${dir}/.sdf_refreshed" ]]; then
+        return 0
+    fi
+    if tmp="$(mktemp "${dir}/sdf.bin.XXXXXX")" \
+        && cp "${seed}/sdf.bin" "${tmp}" \
+        && chmod 0644 "${tmp}" \
+        && mv -fT "${tmp}" "${dir}/sdf.bin" \
+        && tmp="$(mktemp "${dir}/.sdf_refreshed.XXXXXX")" \
+        && chmod 0644 "${tmp}" \
+        && touch -h -r "${seed}/.sdf_refreshed" "${tmp}" \
+        && mv -fT "${tmp}" "${dir}/.sdf_refreshed"; then
+        return 0
+    fi
+    if [[ -n "${tmp}" ]]; then
+        rm -f "${tmp}" 2>/dev/null || true
+    fi
+    echo "WARN: could not seed the baked MakeMKV SDF into ${dir}; MakeMKV will download one when it first needs it" >&2
 }
 
 # Test seam: lets services/_common/test-entrypoint-render.sh source the
@@ -341,11 +375,16 @@ for d in /logs /raw /media /data; do
     require_writable "$d" || exit 1
 done
 
-# Ripper-only (see own_makemkv_home). The key itself is not scraped at
-# boot; the JobController runs update_key.sh before every rip. Gated on the
-# ripper image's update_key.sh + makemkvcon so backend / transcode no-op past it.
+# Ripper-only: seed the baked SDF into the persisted ~/.MakeMKV volume and
+# make the arm user own it, so the per-rip key refresh (arm_ripper/makemkv_key.py)
+# can write settings.conf after a PUID/PGID remap. The key itself is not
+# scraped at boot; the JobController runs update_key.sh before every rip.
+# Gated on the ripper image's update_key.sh + makemkvcon so backend /
+# transcode no-op past it. Seed first, chown last, so seeded files are arm's.
 if [[ -x /usr/local/bin/update_key.sh ]] && command -v makemkvcon >/dev/null 2>&1; then
-    own_makemkv_home /home/arm
+    mkdir -p /home/arm/.MakeMKV
+    seed_makemkv_sdf /usr/local/share/arm/makemkv-seed /home/arm/.MakeMKV
+    prepare_makemkv_dir /home/arm/.MakeMKV
 fi
 
 private_tls_key

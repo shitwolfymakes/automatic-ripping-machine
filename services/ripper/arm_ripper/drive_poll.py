@@ -1,4 +1,5 @@
 import errno
+import math
 import fcntl
 import os
 from enum import IntEnum, StrEnum
@@ -65,7 +66,8 @@ def read_drive_status(device_path: str) -> DriveState:
 # reliable "the tray was opened" signal is a sustained NOT_READY run. This
 # is the number of consecutive NOT_READY readings (≈ this × POLL_INTERVAL
 # seconds) past which we assume the disc was swapped and re-arm. A seated
-# disc's spin transition clears in one or two polls, well under this.
+# disc's spin-up can last longer than this and re-arms too; see
+# NOT_READY_REMOVAL_SECONDS.
 # default fallback; production passes settings.ARM_NOT_READY_REARM_POLLS
 DEFAULT_NOT_READY_REARM_POLLS = 3
 
@@ -96,8 +98,14 @@ class InsertDetector:
 
     def __init__(self, *, not_ready_rearm_polls: int = DEFAULT_NOT_READY_REARM_POLLS) -> None:
         self._handled = False
+        self._disc_left = False
         self._not_ready_streak = 0
         self._not_ready_rearm_polls = not_ready_rearm_polls
+
+    @property
+    def disc_left(self) -> bool:
+        """True when the last reading re-armed the detector: the disc a rip was started for has left the drive."""
+        return self._disc_left
 
     def reset(self) -> None:
         """Forget the current disc. Called when the drive reattaches after an
@@ -109,17 +117,61 @@ class InsertDetector:
     def update(self, state: DriveState) -> bool:
         """Feed one reading; return True exactly once per insertion, when a
         rip pipeline should start for the disc now in the drive."""
-        if state in (DriveState.NO_DISC, DriveState.TRAY_OPEN):
+        reads_out = self._reads_disc_out(state)
+        self._disc_left = self._handled and reads_out
+        if reads_out:
             self._handled = False
-
-        if state == DriveState.NOT_READY:
-            self._not_ready_streak += 1
-            if self._not_ready_streak >= self._not_ready_rearm_polls:
-                self._handled = False
-        else:
-            self._not_ready_streak = 0
 
         if state == DriveState.DISC_OK and not self._handled:
             self._handled = True
             return True
         return False
+
+    def _reads_disc_out(self, state: DriveState) -> bool:
+        """Count this reading into the NOT_READY streak and report whether it says the drive holds no disc: NO_DISC,
+        TRAY_OPEN, or a NOT_READY run past `not_ready_rearm_polls`."""
+        if state == DriveState.NOT_READY:
+            self._not_ready_streak += 1
+            return self._not_ready_streak >= self._not_ready_rearm_polls
+        self._not_ready_streak = 0
+        return state in (DriveState.NO_DISC, DriveState.TRAY_OPEN)
+
+
+# A tray left open reads NOT_READY for as long as it stays open (after the
+# ~2s TRAY_OPEN flash), so NOT_READY sustained this long also means the disc
+# is gone. A seated disc waking from spin-down reads NOT_READY ("becoming
+# ready") too, for the few seconds the spin-up takes (typically 2-10 s, a
+# slow Blu-ray drive up to ~15 s); 30 s is twice the slowest of those, so a
+# held disc's spin-up never counts as a removal, while an open tray is
+# noticed within half a minute. At the default 2 s poll that is 15 polls.
+# A spin-up that outlasts the insert re-arm (ARM_NOT_READY_REARM_POLLS polls,
+# 6 s at the defaults) does count as an insert: the disc is identified again,
+# and the backend hands back the job it already holds when the disc matches
+# it by fingerprint or, for a CD, by MusicBrainz disc id.
+NOT_READY_REMOVAL_SECONDS = 30.0
+
+
+def not_ready_removal_polls(poll_interval_seconds: float) -> int:
+    """The consecutive NOT_READY polls that span NOT_READY_REMOVAL_SECONDS at this poll interval (at least one)."""
+    return max(1, math.ceil(NOT_READY_REMOVAL_SECONDS / poll_interval_seconds))
+
+
+class RemovalDetector:
+    """Tells, from a stream of CDROM_DRIVE_STATUS readings, that the disc has left the drive: the drive read
+    NO_DISC or TRAY_OPEN for ``removed_polls`` consecutive polls, or stayed empty-or-NOT_READY (a tray left open)
+    for ``not_ready_polls``. Level-triggered: it keeps reporting on every further such poll, so a pipeline that
+    parks after the disc already left is still released. A seated disc's reading (DISC_OK), an unreadable NO_INFO
+    or an absent drive starts both counts over."""
+
+    def __init__(self, *, removed_polls: int = DEFAULT_NOT_READY_REARM_POLLS, not_ready_polls: int) -> None:
+        self._removed_polls = removed_polls
+        self._not_ready_polls = not_ready_polls
+        self._empty_streak = 0
+        self._open_streak = 0
+
+    def update(self, state: DriveState) -> bool:
+        """Feed one reading; True while the readings since the last seated disc say the disc is gone."""
+        empty = state in (DriveState.NO_DISC, DriveState.TRAY_OPEN)
+        self._empty_streak = self._empty_streak + 1 if empty else 0
+        self._open_streak = self._open_streak + 1 if empty or state == DriveState.NOT_READY else 0
+        return self._empty_streak >= self._removed_polls or self._open_streak >= self._not_ready_polls
