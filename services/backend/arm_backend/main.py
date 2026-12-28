@@ -69,6 +69,7 @@ from arm_backend.routers import (
 )
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.seeders import run_seeders
+from arm_backend.session_drain import redrain_parked_applications
 from arm_backend.thediscdb_schedule import thediscdb_refresh_loop
 from arm_backend.transcode_dispatcher import TranscodeDispatcher, set_active_dispatcher
 from arm_backend.utils import ensure_roots, default_roots
@@ -116,6 +117,14 @@ async def _sweep_orphaned_applications(dispatcher: TranscodeDispatcher) -> int:
         orphaned = await dispatcher.sweeps.sweep_orphaned_applications(db)
         await db.commit()
     return orphaned
+
+
+async def _redrain_parked_applications(hub: WSHub) -> int:
+    """Redrain applications parked before this boot (a GPU may have become
+    usable, or transcoding been switched on, while the backend was down), on
+    a session of their own; returns how many jobs were listed."""
+    async with SessionLocal() as db:
+        return await redrain_parked_applications(db, hub, trigger="backend startup")
 
 
 async def _load_signing_key() -> bytes:
@@ -214,6 +223,14 @@ class _BackendServices:
         )
         self._start_transcode_dispatcher()
         gpu_probe_runner = self._start_gpu_probe_runner()
+        # After the probe runner marked never-probed rows as awaiting their
+        # boot probe, so a pinned encoder one of them could serve queues; a
+        # probe that verifies a codec later redrains again.
+        await _startup_sweep(
+            lambda: _redrain_parked_applications(self._app.state.ws_hub),
+            "backend startup: re-drained parked session applications on %d job(s)",
+            "startup re-drain of parked session applications failed: %s",
+        )
         handbrake_schema_runner = self._start_handbrake_schema_runner()
 
         self._start_notifications()
@@ -480,6 +497,9 @@ class _BackendServices:
             await asyncio.wait_for(self._dispatcher_task, timeout=10.0)
         except asyncio.TimeoutError:  # pragma: no cover, only if the dispatcher hangs >10s on shutdown
             self._dispatcher_task.cancel()
+        # After the loop has stopped, so nothing submits a move any more.
+        await self._transcode_dispatcher.passthrough.stop()
+        await self._transcode_dispatcher.stop_background_cancels()
 
     async def stop(self) -> None:
         """Run every shutdown step; each runs whatever an earlier one raised."""

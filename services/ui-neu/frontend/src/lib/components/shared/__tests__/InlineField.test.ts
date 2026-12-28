@@ -76,6 +76,14 @@ describe('InlineField', () => {
 		expect(onsave).not.toHaveBeenCalled();
 	});
 
+	it('closes without saving when the field loses focus on the current value', async () => {
+		const { onsave } = render();
+		const input = await openEditor();
+		await fireEvent.blur(input);
+		expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+		expect(onsave).not.toHaveBeenCalled();
+	});
+
 	it('hands a cleared number field to the owner as blank text', async () => {
 		const { onsave } = render({ label: 'Year', value: '2017', type: 'number' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Year' }));

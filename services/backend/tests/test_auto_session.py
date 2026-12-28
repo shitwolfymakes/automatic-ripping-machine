@@ -22,7 +22,6 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
     IdentificationMode,
     Job,
@@ -147,7 +146,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": datetime(2026, 9, 26, 12, 0, tzinfo=UTC),
     }
@@ -927,10 +925,11 @@ async def test_fan_out_parks_encode_application_but_promotes_passthrough_when_di
 
 
 @pytest.mark.asyncio
-async def test_auto_apply_refused_when_encoder_unavailable(tmp_path: Path) -> None:
-    """`maybe_auto_apply_session` runs this exact engine with `source="auto"`;
-    a vendor-pinned preset (qsv_h265) with no enabled/probed QSV device must
-    skip with `skipped_reason="encoder_unavailable"` and persist nothing."""
+async def test_auto_apply_parks_when_encoder_unavailable(tmp_path: Path) -> None:
+    """#673: the unattended apply of a vendor-pinned preset (qsv_h265) with no
+    enabled, verified QSV device parks a WAITING_IDENTIFY application with no
+    tasks, so a GPU becoming usable redrains it instead of leaving the rip in
+    /raw."""
     _set_media_root(tmp_path)
     db = FakeSession()
     job = _seed(db)
@@ -947,8 +946,40 @@ async def test_auto_apply_refused_when_encoder_unavailable(tmp_path: Path) -> No
         hub=hub,  # type: ignore[arg-type]
     )
 
+    assert outcome.skipped_reason is None
+    assert outcome.application is not None
+    assert outcome.application.status == SessionApplicationStatus.WAITING_IDENTIFY
+    assert [a.session_id for a in db.rows["session_applications"]] == ["ses_vendor"]
+    assert outcome.tasks == []
+    assert db.rows["transcode_tasks"] == []
+    assert hub.events == []
+
+
+@pytest.mark.asyncio
+async def test_manual_apply_refused_when_encoder_unavailable(tmp_path: Path) -> None:
+    """A click on Apply with no device for the pinned encoder keeps its 422
+    (`skipped_reason="encoder_unavailable"`) and persists nothing."""
+    _set_media_root(tmp_path)
+    db = FakeSession()
+    job = _seed(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    hub = CapturingHub()
+
+    outcome = await apply_session_internal(
+        db,
+        job=job,
+        session_id="ses_vendor",
+        overwrite=False,
+        created_by_user_id=None,
+        source="manual",
+        hub=hub,  # type: ignore[arg-type]
+    )
+
     assert outcome.skipped_reason == "encoder_unavailable"
-    assert outcome.error_detail == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        outcome.error_detail
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert outcome.application is None
     assert outcome.tasks == []
     assert db.rows["session_applications"] == []
@@ -1041,7 +1072,7 @@ async def test_fan_out_parks_encoder_unavailable_application_but_promotes_passth
     assert by_id["sap_vendor"].tasks == []
     assert (
         by_id["sap_vendor"].error_detail
-        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
     )
 
     assert by_id["sap_pass"].skipped_reason is None

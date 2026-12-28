@@ -308,19 +308,21 @@ class TranscodeTaskStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    # Stopped by a user: terminal like FAILED, but intentional, so it never
+    # counts as a failure. `last_error` says who stopped it.
+    CANCELLED = "cancelled"
 
 
-def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, holds_gpu: bool) -> bool:
+def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, spawned: bool) -> bool:
     """Whether this task keeps its job from being deleted: in progress, or
-    queued with a GPU claimed for it (the dispatcher claims the GPU when it
-    spawns the transcoder, before the transcoder's /claim). The cascade would
-    pull such a task out from under its transcoder. A queued task without a GPU
-    has no transcoder working on it: the dispatcher holds it or has yet to
-    reach it, or a CPU transcoder just spawned for it has not claimed it, and
-    that /claim then 404s (as after `DELETE /api/transcodes/{id}`)."""
+    queued and `spawned` (its pool set: the dispatcher sets it when it spawns
+    the transcoder, before the transcoder's /claim). The cascade would pull
+    such a task out from under its transcoder. A queued task that is not
+    spawned has no transcoder working on it: the dispatcher holds it or has
+    yet to reach it."""
     if status == TranscodeTaskStatus.IN_PROGRESS:
         return True
-    return status == TranscodeTaskStatus.QUEUED and holds_gpu
+    return status == TranscodeTaskStatus.QUEUED and spawned
 
 
 class GpuVendor(StrEnum):
@@ -329,9 +331,13 @@ class GpuVendor(StrEnum):
     QSV = "qsv"
 
 
-class GpuStatus(StrEnum):
-    AVAILABLE = "available"
-    BUSY = "busy"
+class TranscodePool(StrEnum):
+    """The resource pool a spawned transcode task occupies: a GPU device, a
+    CPU (software) encode slot, or an audio (abcde) slot."""
+
+    GPU = "gpu"
+    CPU = "cpu"
+    AUDIO = "audio"
 
 
 class VideoCodec(StrEnum):

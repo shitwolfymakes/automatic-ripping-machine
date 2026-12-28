@@ -20,7 +20,7 @@ const FINAL: Record<JobStatus, boolean> = {
 };
 
 // Effective (display) statuses that end a post-rip job's transcode phase.
-const TRANSCODE_FINISHED = new Set(['complete', 'transcode_failed']);
+const TRANSCODE_FINISHED = new Set(['complete', 'transcode_failed', 'transcode_cancelled']);
 
 /** Whether a job can still change on its own: keep polling / streaming logs. */
 export function isLive(job: Pick<JobView, 'status' | 'transcode_progress'>): boolean {
