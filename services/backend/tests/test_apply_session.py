@@ -20,7 +20,6 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
     IdentificationMode,
     Job,
@@ -1050,7 +1049,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": datetime(2026, 9, 26, 12, 0, tzinfo=UTC),
     }
@@ -1098,7 +1096,10 @@ def test_encode_apply_refused_when_encoder_unavailable(signing_key: bytes, tmp_p
             headers=_auth(token),
         )
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        r.json()["detail"]
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert db.rows["session_applications"] == []
 
 

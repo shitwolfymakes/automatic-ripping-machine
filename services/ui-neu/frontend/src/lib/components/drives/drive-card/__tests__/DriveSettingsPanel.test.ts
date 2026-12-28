@@ -1,6 +1,15 @@
 // The drive card's settings slide-over, rendered directly. The drives API is
 // mocked the same way as in DriveCard.branches.test.ts; the slide-over renders
 // for real.
+//
+// Open arms the coverage tool reports for the Rip method and End each title
+// fields that are Svelte's, not the panel's, and cannot run: the `?? ''` on
+// `{drive.id}` in each field's id and label `for` (a drive id is a string), the
+// `?? ''` on each select's value (ripMethodChoice and overrideChoice always
+// return a string), the `?? ''` on the default option's label (the global
+// method is always a key of RIP_METHOD_LABELS), and in each method option the
+// value effect's unchanged arm and its `?? ''` (the effect runs once: the
+// methods are a constant list of strings).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import DriveSettingsPanel from '../DriveSettingsPanel.svelte';
@@ -439,5 +448,121 @@ describe('DriveSettingsPanel docs links', () => {
 		expect(screen.queryByRole('link', { name: 'Docs for Rip Speed (opens in a new tab)' })).toBeNull();
 		for (const f of FIELDS)
 			expect(screen.queryByRole('link', { name: `Docs for ${f.label} (opens in a new tab)` })).toBeNull();
+	});
+});
+
+describe('DriveSettingsPanel end on completion message', () => {
+	function endSelect(): HTMLSelectElement {
+		return screen.getByTestId('drive-end-on-completion') as HTMLSelectElement;
+	}
+
+	it('labels the field and offers the default, named after the global value, then On and Off', () => {
+		renderPanel({}, { globalRip: { rip_method: 'auto', rip_end_on_completion_message: true } });
+		expect(screen.getByLabelText("End each title on MakeMKV's completion message")).toBe(endSelect());
+		expect(Array.from(endSelect().options).map((o) => o.textContent)).toEqual(['Default (On)', 'On', 'Off']);
+		expect(endSelect().value).toBe('');
+	});
+
+	it('names an Off global as Default (Off) when the panel is given no global of its own', () => {
+		renderPanel();
+		expect(endSelect().options[0].textContent).toBe('Default (Off)');
+	});
+
+	it('shows the drive override', () => {
+		renderPanel({ rip_end_on_completion_message: false });
+		expect(endSelect().value).toBe('off');
+	});
+
+	it.each([
+		['on', true],
+		['off', false],
+		['', null]
+	])('saves %j as %j', async (choice, expected) => {
+		const onupdate = vi.fn();
+		renderPanel({ rip_end_on_completion_message: choice === '' ? true : null }, { onupdate });
+		await fireEvent.change(endSelect(), { target: { value: choice } });
+		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
+		expect(updateDriveMock).toHaveBeenCalledWith('drv_1', { rip_end_on_completion_message: expected });
+	});
+
+	it('shows the error and does not refresh when the save fails, then clears it on the next save', async () => {
+		const onupdate = vi.fn();
+		updateDriveMock.mockRejectedValueOnce(new Error('nope'));
+		renderPanel({}, { onupdate });
+		await fireEvent.change(endSelect(), { target: { value: 'on' } });
+		expect((await screen.findByTestId('drive-end-on-completion-error')).textContent).toBe('nope');
+		expect(onupdate).not.toHaveBeenCalled();
+		await fireEvent.change(endSelect(), { target: { value: 'off' } });
+		await waitFor(() => expect(screen.queryByTestId('drive-end-on-completion-error')).toBeNull());
+	});
+
+	it('disables the select while the save is in flight', async () => {
+		const finish = deferredUpdate();
+		renderPanel();
+		await fireEvent.change(endSelect(), { target: { value: 'on' } });
+		await waitFor(() => expect(endSelect().disabled).toBe(true));
+		finish();
+		await waitFor(() => expect(endSelect().disabled).toBe(false));
+	});
+});
+
+describe('DriveSettingsPanel rip method', () => {
+	function methodSelect(): HTMLSelectElement {
+		return screen.getByTestId('drive-rip-method') as HTMLSelectElement;
+	}
+
+	it('labels the field and offers the default, named after the global method, then the three methods', () => {
+		renderPanel({}, { globalRip: { rip_method: 'per_title', rip_end_on_completion_message: false } });
+		expect(screen.getByLabelText('Rip method')).toBe(methodSelect());
+		expect(Array.from(methodSelect().options).map((o) => o.textContent)).toEqual([
+			'Default (Always per title)',
+			'Auto',
+			'Always full disc',
+			'Always per title'
+		]);
+		expect(methodSelect().value).toBe('');
+	});
+
+	it('names Always full disc as the default when the panel is given no global of its own', () => {
+		renderPanel();
+		expect(methodSelect().options[0].textContent).toBe('Default (Always full disc)');
+	});
+
+	it('shows the drive override', () => {
+		renderPanel({ rip_method: 'mkv_all' });
+		expect(methodSelect().value).toBe('mkv_all');
+	});
+
+	it.each([
+		['auto', 'auto'],
+		['mkv_all', 'mkv_all'],
+		['per_title', 'per_title'],
+		['', null]
+	])('saves %j as %j', async (choice, expected) => {
+		const onupdate = vi.fn();
+		renderPanel({ rip_method: choice === '' ? 'auto' : null }, { onupdate });
+		await fireEvent.change(methodSelect(), { target: { value: choice } });
+		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
+		expect(updateDriveMock).toHaveBeenCalledWith('drv_1', { rip_method: expected });
+	});
+
+	it('shows the error and does not refresh when the save fails, then clears it on the next save', async () => {
+		const onupdate = vi.fn();
+		updateDriveMock.mockRejectedValueOnce(new Error('nope'));
+		renderPanel({}, { onupdate });
+		await fireEvent.change(methodSelect(), { target: { value: 'auto' } });
+		expect((await screen.findByTestId('drive-rip-method-error')).textContent).toBe('nope');
+		expect(onupdate).not.toHaveBeenCalled();
+		await fireEvent.change(methodSelect(), { target: { value: 'mkv_all' } });
+		await waitFor(() => expect(screen.queryByTestId('drive-rip-method-error')).toBeNull());
+	});
+
+	it('disables the select while the save is in flight', async () => {
+		const finish = deferredUpdate();
+		renderPanel();
+		await fireEvent.change(methodSelect(), { target: { value: 'auto' } });
+		await waitFor(() => expect(methodSelect().disabled).toBe(true));
+		finish();
+		await waitFor(() => expect(methodSelect().disabled).toBe(false));
 	});
 });
