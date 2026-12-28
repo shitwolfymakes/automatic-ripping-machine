@@ -19,7 +19,7 @@ import pytest
 import arm_ripper.eject as eject_module
 import arm_ripper.disc_rip as disc_rip_module
 import arm_ripper.raw_dir as raw_dir_module
-from arm_common import DiscType, JobStatus
+from arm_common import DiscType, JobStatus, RipInvocation
 from arm_common.enums import TrackKind, TrackStatus
 from arm_common.schemas import JobView, RipStartResponse, TrackView
 from arm_ripper.drive_handle import DriveHandle
@@ -346,7 +346,7 @@ async def test_a_finished_title_reports_every_result_field(
         path = Path(kw["output_dir"]) / "Disc_t00.mkv"
         path.write_bytes(b"x")
         await kw["on_track_start"](track)
-        result = RipResult(ok=True, output_path=path, size_bytes=5, sha256="abc", duration_seconds=7)
+        result = RipResult(ok=True, output_path=path, size_bytes=5, duration_seconds=7)
         await kw["on_track_done"](track, result)
 
     await _run_one_pass(env, monkeypatch, [track], one)
@@ -356,7 +356,6 @@ async def test_a_finished_title_reports_every_result_field(
             "status": TrackStatus.DONE,
             "output_path": str(env["raw"] / "Disc_t00.mkv"),
             "size_bytes": 5,
-            "sha256": "abc",
             "duration_seconds": 7,
         }
     ]
@@ -403,7 +402,7 @@ class _Ws:
 async def test_progress_publishes_the_percentage_and_transfer_stats(
     monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
 ) -> None:
-    """Progress goes to the job's topic as a percentage, plus byte detail, a rounded rate and phase when given."""
+    """Progress goes to the job's topic as a percentage, plus byte detail, and a rounded rate when given."""
     track = _track(0)
     ws = _Ws()
     env["controller"]._ws = ws
@@ -411,7 +410,7 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
     async def one(**kw: Any) -> None:
         await kw["on_track_start"](track)
         await kw["on_track_progress"](track, 0.25)
-        copying = TransferStats(bytes_done=1, bytes_total=4, rate_bps=2.4, phase="copy")
+        copying = TransferStats(bytes_done=1, bytes_total=4, rate_bps=2.4)
         await kw["on_track_progress"](track, 0.5, copying)
         await kw["on_track_progress"](track, 0.75, TransferStats(bytes_done=2, bytes_total=4, rate_bps=None))
         await kw["on_track_progress"](track, 0.8, None, {"track_fraction": 0.4})
@@ -428,7 +427,6 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
             "bytes_done": 1,
             "bytes_total": 4,
             "rate_bps": 2,
-            "phase": "copy",
         },
         {"track_id": "trk_0", "progress_pct": 75.0, "bytes_done": 2, "bytes_total": 4, "rate_bps": None},
         {"track_id": "trk_0", "progress_pct": 80.0, "track_pct": 40.0, "track_attempts": 1},
@@ -518,14 +516,13 @@ def test_resumable_is_false_for_an_iso_source(tmp_path: Path) -> None:
 
 def test_done_fields_carries_every_reported_field_in_order() -> None:
     """A result with every field becomes a DONE patch holding all of them, in a fixed key order."""
-    result = RipResult(ok=True, output_path=Path("/x/a.mkv"), size_bytes=5, sha256="abc", duration_seconds=7)
+    result = RipResult(ok=True, output_path=Path("/x/a.mkv"), size_bytes=5, duration_seconds=7)
     fields = disc_rip_module._done_fields(result)
-    assert list(fields) == ["status", "output_path", "size_bytes", "sha256", "duration_seconds"]
+    assert list(fields) == ["status", "output_path", "size_bytes", "duration_seconds"]
     assert fields == {
         "status": TrackStatus.DONE,
         "output_path": "/x/a.mkv",
         "size_bytes": 5,
-        "sha256": "abc",
         "duration_seconds": 7,
     }
 
@@ -586,17 +583,16 @@ def test_progress_payload_with_an_unsized_track_transfer_is_the_track_percent_on
     assert payload == {"track_id": "trk_0", "progress_pct": 50.0, "track_pct": 25.0, "track_attempts": 2}
 
 
-def test_progress_payload_with_stats_adds_bytes_rounded_rate_and_phase() -> None:
-    """A copy's stats add its byte counts, the rate rounded to whole bytes, and the phase, in a fixed order."""
-    stats = {"bytes_done": 1, "bytes_total": 4, "rate_bps": 2.6, "phase": "copy"}
+def test_progress_payload_with_stats_adds_bytes_and_rounded_rate() -> None:
+    """A copy's stats add its byte counts, and the rate rounded to whole bytes, in a fixed order."""
+    stats = {"bytes_done": 1, "bytes_total": 4, "rate_bps": 2.6}
     payload = disc_rip_module._progress_payload("trk_0", 0.5, stats, attempts=1)  # type: ignore[arg-type]
-    assert list(payload) == ["track_id", "progress_pct", "bytes_done", "bytes_total", "rate_bps", "phase"]
+    assert list(payload) == ["track_id", "progress_pct", "bytes_done", "bytes_total", "rate_bps"]
     assert payload["rate_bps"] == 3
-    assert payload["phase"] == "copy"
 
 
-def test_progress_payload_with_no_rate_or_phase_leaves_the_rate_none_and_omits_phase() -> None:
-    """Stats with an unknown rate and no phase give a None rate and no phase key."""
+def test_progress_payload_with_no_rate_leaves_the_rate_none() -> None:
+    """Stats with an unknown rate give a None rate."""
     stats = {"bytes_done": 2, "bytes_total": 4, "rate_bps": None}
     payload = disc_rip_module._progress_payload("trk_0", 0.75, stats, attempts=1)  # type: ignore[arg-type]
     assert payload == {
@@ -772,11 +768,12 @@ async def test_a_restart_resume_keeps_the_settled_title_and_rips_the_rest_per_ti
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            job_id=_JOB, rip_preset_id="rpr", tracks=tracks, rip_invocation=RipInvocation.PER_TITLE
+        ),
     )
 
     client: _Client = env["client"]
-    # 20 of the 120 bytes `mkv all` would read are left: 16.7% <= 50%.
     assert len(calls) == 1
     assert calls[0]["skip_track_ids"] == {"trk_0"}
     assert calls[0]["per_title"] is True
@@ -789,7 +786,7 @@ async def test_a_restart_resume_keeps_the_settled_title_and_rips_the_rest_per_ti
     assert client.completed == [_JOB]
 
 
-async def test_a_restart_resume_with_most_of_the_disc_left_uses_mkv_all(monkeypatch, env) -> None:
+async def test_a_restart_resume_in_mkv_all_mode_reads_the_whole_disc_again(monkeypatch, env) -> None:
     raw: Path = env["raw"]
     tracks = [_settled(0, raw, expected=10), _sized(1, 100)]
 
@@ -798,7 +795,9 @@ async def test_a_restart_resume_with_most_of_the_disc_left_uses_mkv_all(monkeypa
         job_id=_JOB,
         disc_type=DiscType.BLURAY,
         device_path="/dev/sr0",
-        rip_start=RipStartResponse(job_id=_JOB, rip_preset_id="rpr", tracks=tracks),
+        rip_start=RipStartResponse(
+            job_id=_JOB, rip_preset_id="rpr", tracks=tracks, rip_invocation=RipInvocation.MKV_ALL
+        ),
     )
 
     assert calls[0]["skip_track_ids"] == {"trk_0"}
@@ -835,3 +834,42 @@ async def test_a_fresh_rip_reads_the_whole_disc_into_the_job_folder(monkeypatch,
     assert calls[0]["skip_track_ids"] == set()
     assert calls[0]["per_title"] is False
     assert calls[0]["output_dir"] == env["raw"]
+
+
+async def test_a_fresh_rip_in_per_title_mode_goes_per_title_into_the_job_folder(monkeypatch, env) -> None:
+    tracks = [_sized(0, 100), _sized(1, 10)]
+
+    calls = _script(monkeypatch, [_rip_unsettled])
+    await env["controller"]._execute_rip(
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            job_id=_JOB, rip_preset_id="rpr", tracks=tracks, rip_invocation=RipInvocation.PER_TITLE
+        ),
+    )
+
+    assert calls[0]["skip_track_ids"] == set()
+    assert calls[0]["per_title"] is True
+    assert calls[0]["output_dir"] == env["raw"]
+
+
+async def test_a_drive_drop_resume_stays_per_title_in_per_title_mode(monkeypatch, env) -> None:
+    tracks = [_track(0), _track(1), _track(2)]
+
+    async def first(**kw: Any) -> None:
+        await _ok(kw, tracks[0], "Disc_t00.mkv")
+        await _drive_drops(env, kw, back_on="/dev/sr1")
+
+    calls = _script(monkeypatch, [first, _rip_unsettled])
+    await env["controller"]._execute_rip(
+        job_id=_JOB,
+        disc_type=DiscType.BLURAY,
+        device_path="/dev/sr0",
+        rip_start=RipStartResponse(
+            job_id=_JOB, rip_preset_id="rpr", tracks=tracks, rip_invocation=RipInvocation.PER_TITLE
+        ),
+    )
+
+    assert [c["per_title"] for c in calls] == [True, True]
+    assert calls[1]["skip_track_ids"] == {"trk_0"}

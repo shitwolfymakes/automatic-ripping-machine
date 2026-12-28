@@ -18,7 +18,6 @@ function renderDetails(overrides: Partial<JobView> = {}, props: Record<string, u
 			job,
 			typeConfig: getVideoTypeConfig(null, job.disc_type ?? null),
 			active: false,
-			stageWords: null,
 			sample: null,
 			colorVar: null,
 			...props
@@ -40,8 +39,7 @@ const SAMPLE = {
 	pass: null,
 	bytesDone: null,
 	bytesTotal: null,
-	rateBps: null,
-	phase: null
+	rateBps: null
 };
 
 describe('ActiveJobRowDetails', () => {
@@ -118,21 +116,6 @@ describe('ActiveJobRowDetails', () => {
 		expect(valueCell('Tracks').textContent?.trim()).toBe('-');
 	});
 
-	it('shows the rip stage words', () => {
-		renderDetails({}, { active: true, stageWords: 'Copying to shared storage' });
-		expect(valueCell('Progress')).toHaveTextContent('Copying to shared storage');
-	});
-
-	it('shows a dash for progress when the job is not active', () => {
-		renderDetails({}, { active: false, stageWords: 'ripping' });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
-	it('shows a dash for progress when there is no stage', () => {
-		renderDetails({}, { active: true, stageWords: null });
-		expect(valueCell('Progress').textContent?.trim()).toBe('-');
-	});
-
 	it('gives a CD the square large poster class', () => {
 		const { container } = renderDetails({ disc_type: 'cd', poster_url: 'http://x/p.jpg' });
 		expect(container.querySelector('.job-active-row-poster-lg-square')).not.toBeNull();
@@ -150,13 +133,7 @@ describe('ActiveJobRowDetails', () => {
 		expect(valueCell('Progress')).not.toHaveTextContent('-');
 	});
 
-	it('shows the live progress line with the stage words when both are known', () => {
-		renderDetails({}, { active: true, sample: SAMPLE, stageWords: 'Copying to shared storage' });
-		expect(valueCell('Progress')).toHaveTextContent('1h 1m left');
-		expect(valueCell('Progress')).toHaveTextContent('Copying to shared storage');
-	});
-
-	it('shows a dash when active with no figure and no stage yet', () => {
+	it('shows a dash when active with no figure yet', () => {
 		renderDetails({}, { active: true, sample: { ...SAMPLE, pct: null } });
 		expect(valueCell('Progress').textContent?.trim()).toBe('-');
 	});

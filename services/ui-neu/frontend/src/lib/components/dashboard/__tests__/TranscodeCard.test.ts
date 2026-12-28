@@ -30,7 +30,6 @@ function taskLive(over: Partial<TaskLive> = {}): TaskLive {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId: null,
 		...over
 	};

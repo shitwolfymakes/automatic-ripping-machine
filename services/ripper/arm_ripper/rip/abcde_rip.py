@@ -18,7 +18,6 @@ from arm_ripper.rip.abcde_output import (
     wav_bytes_written,
     wav_duration_seconds,
 )
-from arm_ripper.rip.hashing import sha256_file
 from arm_ripper.rip.poller import Poller, stop_all
 from arm_ripper.rip.result import RipResult
 from arm_ripper.rip.track_callbacks import OnCdByteProgress, active_index
@@ -130,7 +129,7 @@ class _CdTracks:
         self.results: dict[int, RipResult] = {}
 
     async def finalize(self, idx: int) -> None:
-        """Stat + hash the produced WAV; fire callback once."""
+        """Stat the produced WAV; fire callback once."""
         if idx in self.results:
             return
         wav_path = self._output_dir / f"track{idx:02d}.wav"
@@ -141,10 +140,7 @@ class _CdTracks:
         except OSError as exc:  # pragma: no cover — race window after exists() returned True
             logger.warning("stat failed track=%d path=%s err=%s", idx, wav_path, exc)
             return
-        digest = await sha256_file(wav_path)
-        result = RipResult(
-            ok=True, output_path=wav_path, size_bytes=size, duration_seconds=wav_duration_seconds(size), sha256=digest
-        )
+        result = RipResult(ok=True, output_path=wav_path, size_bytes=size, duration_seconds=wav_duration_seconds(size))
         self.results[idx] = result
         if self._on_track_done is not None:
             await self._on_track_done(idx, result)
@@ -248,7 +244,7 @@ async def rip_cd(
     abcde rips the entire disc in one pass. While it runs, its status file
     is read every STATUS_POLL_SECONDS; as soon as it records a track's
     `trackNN.wav` as moved into `output_dir`, that track gets its
-    `RipResult` (size + sha256) and `on_track_done` fires. The dispatcher
+    `RipResult` (size) and `on_track_done` fires. The dispatcher
     plumbs that callback into the per-track WS lifecycle so the UI sees
     tracks tick from IN_PROGRESS to DONE one at a time, rather than the
     whole disc flipping together at the end. On the same interval,

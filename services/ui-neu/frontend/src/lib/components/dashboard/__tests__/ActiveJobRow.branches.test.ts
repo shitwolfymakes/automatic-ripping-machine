@@ -100,33 +100,6 @@ describe('ActiveJobRow branches', () => {
 		});
 	});
 
-	describe('stage text in the expanded Progress cell', () => {
-		it.each([
-			['scratch-to-media', 'Copying to shared storage'],
-			['work-to-completed', 'Moving to completed'],
-			['some-other-stage', 'some-other-stage']
-		])('shows %s as "%s"', async (stage, text) => {
-			live.value = { rip: { phase: stage }, transcode: null };
-			renderComponent(ActiveJobRow, { props: { job: createJob() } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent(text);
-		});
-
-		it('shows a dash when there is no stage', async () => {
-			renderComponent(ActiveJobRow, { props: { job: createJob() } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent('-');
-		});
-
-		it('shows a dash for a stage while the job is not in progress', async () => {
-			live.value = { rip: { phase: 'scratch-to-media' }, transcode: null };
-			renderComponent(ActiveJobRow, { props: { job: createJob({ status: 'failed' }) } });
-			await expand();
-			expect(detailValue('Progress')).toHaveTextContent('-');
-			expect(screen.queryByText('Copying to shared storage')).not.toBeInTheDocument();
-		});
-	});
-
 	describe('track counts', () => {
 		it('counts from rip_progress in the row and the details', async () => {
 			renderComponent(ActiveJobRow, { props: { job: createJob({ rip_progress: ripProgress(2, 5) }) } });
@@ -211,7 +184,7 @@ describe('ActiveJobRow branches', () => {
 	});
 
 	describe('expanded table', () => {
-		it('shows dashes for no disc type, no year, no tracks and no stage', async () => {
+		it('shows dashes for no disc type, no year, no tracks', async () => {
 			renderComponent(ActiveJobRow, {
 				props: { job: createJob({ disc_type: undefined, year: null, title: null }) }
 			});
@@ -220,7 +193,6 @@ describe('ActiveJobRow branches', () => {
 			expect(detailValue('Disc')).toHaveTextContent('-');
 			expect(detailValue('Year')).toHaveTextContent('-');
 			expect(detailValue('Tracks')).toHaveTextContent('-');
-			expect(detailValue('Progress')).toHaveTextContent('-');
 		});
 
 		it('shows the disc label, year and counts when set', async () => {

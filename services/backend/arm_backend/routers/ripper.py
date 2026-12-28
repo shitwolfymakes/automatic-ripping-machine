@@ -68,7 +68,6 @@ from arm_common.schemas import (
     RegisterRequest,
     RipperConfigView,
     RipperHeartbeatRequest,
-    ResumePolicy,
     RipStartResponse,
     ScanResult,
     SdfStatusReport,
@@ -469,10 +468,7 @@ async def _rip_start_response(
         tracks=[TrackView.model_validate(t) for t in tracks],
         min_length_seconds=min_length_seconds,
         min_title_length_seconds=await _title_length_floor(session, job),
-        resume_policy=ResumePolicy(
-            mode=settings.ARM_RESUME_MODE,
-            per_title_max_remaining_pct=settings.ARM_RESUME_PER_TITLE_MAX_REMAINING_PCT,
-        ),
+        rip_invocation=settings.ARM_RIP_INVOCATION,
     )
 
 
@@ -866,8 +862,6 @@ def _finish_track(track: Track, req: TrackUpdateRequest) -> None:
         track.output_path = req.output_path
     if req.size_bytes is not None:
         track.size_bytes = req.size_bytes
-    if req.sha256 is not None:
-        track.sha256 = req.sha256
     if req.duration_seconds is not None:
         track.duration_seconds = req.duration_seconds
 

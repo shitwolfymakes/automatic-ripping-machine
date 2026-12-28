@@ -15,8 +15,7 @@ const live = vi.hoisted(() => ({
 			pass: null,
 			bytesDone: null,
 			bytesTotal: null,
-			rateBps: null,
-			phase: null
+			rateBps: null
 		},
 		transcode: null
 	} as Record<string, unknown>
