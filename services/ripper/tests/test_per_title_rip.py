@@ -14,6 +14,7 @@ from arm_ripper.drive_ready import Probe, ReadyOutcome
 from arm_ripper.rip import optical_rip as optical_rip_module
 from arm_ripper.rip.makemkv_process import STOPPED_ERROR
 from arm_ripper.rip.makemkv_rip import RipDiscResult
+from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
 
 _JOB = "job_01M4R7157QDCVQ3MX6M2VK0XX0"
@@ -93,7 +94,13 @@ class _Rig:
         return RipDiscResult(overall_error=None, titles={title: RipResult(ok=True, output_path=path, size_bytes=4)})
 
     async def rip(
-        self, tmp_path: Path, tracks: list[TrackView], skip: set[str] = frozenset(), *, with_progress: bool = True
+        self,
+        tmp_path: Path,
+        tracks: list[TrackView],
+        skip: set[str] = frozenset(),
+        *,
+        with_progress: bool = True,
+        options: RipOptions = RipOptions(per_title=True),
     ) -> None:
         async def on_start(track: TrackView) -> None:
             self.started.append(track.id)
@@ -114,7 +121,7 @@ class _Rig:
             min_length_seconds=60,
             stop=self.stop,
             skip_track_ids=skip,
-            per_title=True,
+            options=options,
         )
 
 
@@ -129,6 +136,14 @@ async def test_each_selected_title_is_ripped_alone_with_the_minlength_after_its_
     assert [c["output_dir"] for c in rig.calls] == [tmp_path / "title-01", tmp_path / "title-03"]
     assert rig.events == ["gate", "rip-1", "gate", "rip-3"]
     assert sorted(rig.done) == [("trk_1", True, None), ("trk_3", True, None)]
+
+
+async def test_each_title_run_passes_the_scans_minimum_not_the_sessions(monkeypatch, tmp_path) -> None:
+    """Listed at a 45 s scan minimum and ripped at a 60 s session minimum, each `mkv … <title>` passes
+    `--minlength=45`, so MakeMKV numbers the titles as the scan did; the 60 s minimum still picks the titles."""
+    rig = _Rig(monkeypatch)
+    await rig.rip(tmp_path, [_track(1), _track(3)], options=RipOptions(per_title=True, scan_min_length_seconds=45))
+    assert [(c["title"], c["minlength_seconds"]) for c in rig.calls] == [(1, 45), (3, 45)]
 
 
 async def test_a_title_that_was_not_selected_is_never_read(monkeypatch, tmp_path) -> None:
@@ -152,6 +167,33 @@ async def test_a_selected_title_below_the_minimum_length_fails_without_being_rea
     failed = {tid: err for tid, ok, err in rig.done if not ok}
     assert "below minlength=60s" in (failed["trk_2"] or "")
     assert "trk_2" in rig.started
+
+
+async def test_a_title_below_the_minimum_is_failed_when_the_drive_drops_before_the_loop_ends(
+    monkeypatch, tmp_path
+) -> None:
+    """A resume rips only the titles still queued, so a ticked title too short to rip must be reported failed
+    however the loop ends, not left queued for the next resume to skip."""
+    rig = _Rig(monkeypatch)
+    rig.stop = asyncio.Event()
+    rig.stop_after = 1
+    await rig.rip(tmp_path, [_track(1), _track(2), _track(3, duration=30)])
+
+    failed = {tid: err for tid, ok, err in rig.done if not ok}
+    assert failed["trk_2"] == STOPPED_ERROR
+    assert "below minlength=60s" in (failed["trk_3"] or "")
+
+
+@pytest.mark.parametrize("gate", [ReadyOutcome.ABSENT, ReadyOutcome.TIMED_OUT])
+async def test_a_title_below_the_minimum_is_failed_when_the_drive_gate_gives_up(
+    monkeypatch, tmp_path, gate: ReadyOutcome
+) -> None:
+    rig = _Rig(monkeypatch, gates=[gate])
+    await rig.rip(tmp_path, [_track(1), _track(2, duration=30)])
+
+    assert rig.calls == []
+    failed = {tid: err for tid, ok, err in rig.done if not ok}
+    assert "below minlength=60s" in (failed["trk_2"] or "")
 
 
 async def test_a_drive_transient_failure_is_retried_once_and_the_title_is_done(monkeypatch, tmp_path) -> None:
@@ -276,3 +318,26 @@ async def test_a_rip_with_no_progress_listener_still_rips(monkeypatch, tmp_path)
     rig = _Rig(monkeypatch)
     await rig.rip(tmp_path, [_track(1)], with_progress=False)
     assert rig.done == [("trk_1", True, None)]
+
+
+async def test_each_title_run_is_told_to_end_on_completion_and_the_next_starts_after_it(monkeypatch, tmp_path) -> None:
+    rig = _Rig(monkeypatch)
+    await rig.rip(tmp_path, [_track(1), _track(3)], options=RipOptions(per_title=True, end_on_completion=True))
+
+    assert [c["end_on_completion"] for c in rig.calls] == [True, True]
+    assert rig.events == ["gate", "rip-1", "gate", "rip-3"]
+    assert sorted(rig.done) == [("trk_1", True, None), ("trk_3", True, None)]
+
+
+async def test_a_full_pass_is_told_to_end_on_completion_too(monkeypatch, tmp_path) -> None:
+    rig = _Rig(monkeypatch)
+    await rig.rip(tmp_path, [_track(1)], options=RipOptions(end_on_completion=True))
+
+    assert [(c["title"], c["end_on_completion"]) for c in rig.calls] == [(None, True)]
+
+
+async def test_the_toggle_defaults_off_for_every_pass(monkeypatch, tmp_path) -> None:
+    rig = _Rig(monkeypatch)
+    await rig.rip(tmp_path, [_track(1)])
+
+    assert [c["end_on_completion"] for c in rig.calls] == [False]
