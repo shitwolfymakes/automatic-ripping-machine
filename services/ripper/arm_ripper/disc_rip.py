@@ -55,15 +55,13 @@ def _resumable(disc_type: DiscType, device_path: str, tracks: list[TrackView]) -
 
 
 def _done_fields(result: RipResult) -> dict[str, object]:
-    """The track patch for a finished title: DONE, plus each of its output path, size, checksum and duration that the
+    """The track patch for a finished title: DONE, plus each of its output path, size and duration that the
     rip reported."""
     fields: dict[str, object] = {"status": TrackStatus.DONE}
     if result.output_path is not None:
         fields["output_path"] = str(result.output_path)
     if result.size_bytes is not None:
         fields["size_bytes"] = result.size_bytes
-    if result.sha256 is not None:
-        fields["sha256"] = result.sha256
     if result.duration_seconds is not None:
         fields["duration_seconds"] = result.duration_seconds
     return fields
@@ -77,8 +75,8 @@ def _progress_payload(
     *,
     attempts: int,
 ) -> dict[str, object]:
-    """The WS progress payload for a track: its (disc-wide) percentage, plus the byte detail, rounded rate and phase
-    of a copy when the rip reports them.
+    """The WS progress payload for a track: its (disc-wide) percentage, plus the byte detail and rounded rate of a
+    copy when the rip reports them.
 
     `track_transfer` adds the active track's own figures: `track_pct` (0-100, 1 dp), `track_attempts` (the track's
     `attempts`, so the UI can drop a figure from an earlier attempt) and, when its size is known, `track_bytes_done`,
@@ -93,8 +91,6 @@ def _progress_payload(
         payload["bytes_done"] = stats["bytes_done"]
         payload["bytes_total"] = stats["bytes_total"]
         payload["rate_bps"] = round(stats["rate_bps"]) if stats["rate_bps"] is not None else None
-        if "phase" in stats:
-            payload["phase"] = stats["phase"]
     if track_transfer is not None:
         payload.update(_track_fields(track_transfer, attempts))
     return payload
