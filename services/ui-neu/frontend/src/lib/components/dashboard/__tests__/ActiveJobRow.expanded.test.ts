@@ -15,8 +15,7 @@ const live = vi.hoisted(() => ({
 			pass: null,
 			bytesDone: null,
 			bytesTotal: null,
-			rateBps: null,
-			phase: null
+			rateBps: null
 		},
 		transcode: null
 	} as Record<string, unknown>
@@ -59,9 +58,9 @@ describe('ActiveJobRow expanded panel', () => {
 		expect(within(panel).queryByRole('img', { name: /Last Crusade/ })).toBeNull();
 	});
 
-	it('has no Progress row: the header bar is the one progress display', async () => {
+	it('shows the header progress in the Progress cell', async () => {
 		await renderExpanded();
-		expect(screen.queryByText('Progress', { selector: 'td' })).not.toBeInTheDocument();
-		expect(screen.getAllByText('1h 1m left')).toHaveLength(1);
+		const cell = screen.getByText('Progress', { selector: 'td' }).nextElementSibling as HTMLElement;
+		expect(cell).toHaveTextContent('1h 1m left');
 	});
 });
