@@ -6,10 +6,13 @@ Nothing in this module commits: each caller owns its commit point.
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from sqlmodel import col, select
 
+from arm_backend.config import settings, staging_root
+from arm_backend.job_files import remove_staging_dir
 from arm_backend.session_drain import cancel_parked_applications
 from arm_common import Job, JobStatus
 from arm_common.enums import PRE_RIP_JOB_STATUSES
@@ -75,7 +78,8 @@ async def abandon_job_transition(
     `delete_raw` is plumbed in the WS payload because only the ripper has
     `/raw` mounted; doing the rmtree here would silently no-op. Even when
     there's no active task, the ripper still runs the rmtree against any
-    orphaned partial-rip directory.
+    orphaned partial-rip directory. The staged copies live under the
+    backend's own mount, so the backend removes `<staging>/<id>/` itself.
 
     `eject` is true only when this job is the drive's current job: an idle
     ripper gives back a seated disc only on the backend's word that it
@@ -90,6 +94,8 @@ async def abandon_job_transition(
     # finishes" for a rip that never will.
     await cancel_parked_applications(db, job)
     await db.flush()
+    if delete_raw:
+        await asyncio.to_thread(remove_staging_dir, job.id, staging_root(settings))
 
     payload: dict[str, Any] = {
         "job_id": job.id,

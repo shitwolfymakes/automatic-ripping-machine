@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import secrets
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
 
 
@@ -2741,3 +2742,42 @@ def test_job_detail_of_a_job_that_never_chose_reports_none(signing_key: bytes) -
         r = client.get("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001", headers=_auth(token))
     assert r.json()["job"]["rip_method"] is None
     assert r.json()["job"]["rip_invocation"] is None
+
+
+def test_abandon_with_delete_raw_removes_the_jobs_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The ripper wipes /raw/<id>; the staged copies live under the backend's mount, so the backend removes them."""
+    from arm_backend import job_abandon
+
+    monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
+    staged = tmp_path / ".staging" / "job_01JZXR7K3M5Q8N4VWA00000001" / "t.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"staged")
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, _Hub())
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", json={"delete_raw": True}, headers=_auth(token)
+        )
+    assert r.status_code == 200
+    assert not staged.parent.exists()
+
+
+def test_abandon_without_delete_raw_keeps_the_staging_dir(
+    signing_key: bytes, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from arm_backend import job_abandon
+
+    monkeypatch.setattr(job_abandon.settings, "RAW_ROOT", str(tmp_path))
+    staged = tmp_path / ".staging" / "job_01JZXR7K3M5Q8N4VWA00000001" / "t.mkv"
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(b"staged")
+    db = FakeSession()
+    app, token = _make_app(signing_key, db, _Hub())
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING)]
+    with TestClient(app) as client:
+        r = client.post("/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/abandon", headers=_auth(token))
+    assert r.status_code == 200
+    assert staged.exists()
