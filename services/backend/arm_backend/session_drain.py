@@ -1,6 +1,7 @@
 """Post-rip lifecycle of parked session applications.
 
-Promotes them once the rip lands, or cancels them when it never will.
+Promotes them once the rip lands, redrains them once they can encode, or
+cancels them when the rip never lands.
 """
 
 from __future__ import annotations
@@ -29,6 +30,7 @@ from arm_backend.log_safely import log_safely_sync
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
+from arm_common.enums import REDRAIN_JOB_STATUSES
 
 logger = logging.getLogger(__name__)
 
@@ -40,8 +42,11 @@ _NO_OUTPUTS_DETAIL = (
 )
 
 # Drain outcomes that keep the operator's pre-rip application as this disc's
-# choice: promoted now, or held until transcoding is switched back on.
-_OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset({None, "transcode_disabled"})
+# choice: promoted now, or held until it can encode (transcoding switched back
+# on, or a GPU usable for its pinned encoder) and redrained then.
+_OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset(
+    {None, "transcode_disabled", "encoder_unavailable"}
+)
 
 
 class ResolveFanOutOutcome(NamedTuple):
@@ -256,9 +261,10 @@ async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOu
 
     An application the operator applied before the rip wins over the drive
     default, so the auto-apply is skipped when the drain promoted one to
-    QUEUED-with-tasks, or held one only because transcoding is switched off:
-    switching it back on promotes that application
-    (`redrain_parked_applications`), and an auto-apply parked beside it
+    QUEUED-with-tasks, or held one only because it cannot encode yet
+    (transcoding off, or no GPU for its pinned encoder): the redrain promotes
+    that application once it can (`redrain_parked_applications`), and an
+    auto-apply parked beside it
     would queue a second encode of the same disc. Without this, a disc with
     both a parked session (explicit, pre-rip apply) and a drive default
     (auto_transcode_on_idle) would fan out tasks for both.
@@ -285,9 +291,10 @@ async def drain_parked_applications_after_rip(
     landed, promote every parked application on the job. Per-application problems stay parked and
     log at WARN; nothing here may break the caller.
 
-    Also reused when transcoding is switched back on (`trigger` labels the
-    log lines): encode applications that hit this drain while the toggle was
-    off stayed parked with reason `transcode_disabled`.
+    Also reused by `redrain_parked_applications` (`trigger` labels the log
+    lines): encode applications that hit this drain while they could not
+    encode stayed parked with reason `transcode_disabled` or
+    `encoder_unavailable`.
     """
     # Read before the try: a rollback expires every loaded instance, and an
     # expired attribute cannot lazy-load on an AsyncSession (MissingGreenlet).
@@ -319,3 +326,59 @@ async def drain_parked_applications_after_rip(
                 outcome.error_detail,
             )
     return outcomes
+
+
+async def redrain_parked_applications(db: AsyncSession, hub: WSHub | None, *, trigger: str) -> int:
+    """Promote encode applications parked because they could not encode.
+
+    Callers run it once encoding may have become possible: transcoding
+    switched back on, a GPU enabled or verified by a probe, and once at boot.
+    Reuses the after-rip drain, which re-checks the encode gate (a job still
+    blocked stays parked), commits per job and never raises; a listing
+    failure here is logged and swallowed, so the caller's own commit always
+    stands. `trigger` labels the log lines. Returns how many jobs were
+    listed for the drain.
+    """
+    try:
+        parked_job_ids = {
+            app.job_id
+            for app in (
+                await db.execute(
+                    select(SessionApplication).where(
+                        col(SessionApplication.status) == SessionApplicationStatus.WAITING_IDENTIFY
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        }
+        if not parked_job_ids:
+            return 0
+        job_ids = [
+            job.id
+            for job in (
+                await db.execute(
+                    select(Job)
+                    .where(col(Job.id).in_(sorted(parked_job_ids)))
+                    .where(col(Job.status).in_(list(REDRAIN_JOB_STATUSES)))
+                )
+            )
+            .scalars()
+            .all()
+        ]
+    except Exception:  # noqa: BLE001 - the redrain must never fail its caller
+        logger.warning("%s: listing parked session_applications failed", trigger, exc_info=True)
+        return 0
+    for job_id in job_ids:
+        # Load each job fresh: a failed drain rolls the session back, which
+        # expires every job loaded before it.
+        try:
+            job = (
+                await db.execute(select(Job).where(col(Job.id) == job_id).execution_options(populate_existing=True))
+            ).scalar_one_or_none()
+            if job is not None:
+                await drain_parked_applications_after_rip(db, job, hub, trigger=trigger)
+        except Exception:  # noqa: BLE001 - one job must not stop the rest
+            await db.rollback()
+            logger.warning("%s: re-draining job_id=%s failed", trigger, job_id, exc_info=True)
+    return len(job_ids)

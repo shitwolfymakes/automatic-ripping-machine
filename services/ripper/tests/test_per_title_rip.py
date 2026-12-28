@@ -101,7 +101,7 @@ class _Rig:
         async def on_done(track: TrackView, result: RipResult) -> None:
             self.done.append((track.id, result.ok, result.error))
 
-        async def on_progress(track: TrackView, fraction: float, _stats: Any = None, /) -> None:
+        async def on_progress(track: TrackView, fraction: float, _stats: Any = None, _transfer: Any = None, /) -> None:
             self.progress.append((track.id, fraction))
 
         await optical_rip_module.rip_optical(
