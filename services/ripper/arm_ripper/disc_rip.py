@@ -13,7 +13,7 @@ from arm_ripper.makemkv_minlength import rip_min_length_seconds
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
 from arm_ripper.eject import Ejector
 from arm_ripper.rip import RipResult, rip_all
-from arm_ripper.rip.track_callbacks import TransferStats
+from arm_ripper.rip.track_callbacks import TrackTransfer, TransferStats
 from arm_ripper.source import is_file_source
 from arm_ripper.ws_client import WSClient
 
@@ -68,9 +68,20 @@ def _done_fields(result: RipResult) -> dict[str, object]:
     return fields
 
 
-def _progress_payload(track_id: str, fraction: float, stats: TransferStats | None) -> dict[str, object]:
-    """The WS progress payload for a track: its percentage, plus the byte detail, rounded rate and phase of a copy
-    when the rip reports them."""
+def _progress_payload(
+    track_id: str,
+    fraction: float,
+    stats: TransferStats | None,
+    track_transfer: TrackTransfer | None = None,
+    *,
+    attempts: int,
+) -> dict[str, object]:
+    """The WS progress payload for a track: its (disc-wide) percentage, plus the byte detail, rounded rate and phase
+    of a copy when the rip reports them.
+
+    `track_transfer` adds the active track's own figures: `track_pct` (0-100, 1 dp), `track_attempts` (the track's
+    `attempts`, so the UI can drop a figure from an earlier attempt) and, when its size is known, `track_bytes_done`,
+    `track_bytes_total`, `track_rate_bps` (rounded) and `track_eta_seconds` (None when nothing is moving)."""
     payload: dict[str, object] = {
         "track_id": track_id,
         "progress_pct": round(fraction * 100, 1),
@@ -83,7 +94,24 @@ def _progress_payload(track_id: str, fraction: float, stats: TransferStats | Non
         payload["rate_bps"] = round(stats["rate_bps"]) if stats["rate_bps"] is not None else None
         if "phase" in stats:
             payload["phase"] = stats["phase"]
+    if track_transfer is not None:
+        payload.update(_track_fields(track_transfer, attempts))
     return payload
+
+
+def _track_fields(transfer: TrackTransfer, attempts: int) -> dict[str, object]:
+    """The `track_*` payload keys for the active track's figures; the byte, rate and ETA keys only when its size is
+    known."""
+    fields: dict[str, object] = {
+        "track_pct": round(transfer["track_fraction"] * 100, 1),
+        "track_attempts": attempts,
+    }
+    if "track_bytes_total" in transfer:
+        fields["track_bytes_done"] = transfer["track_bytes_done"]
+        fields["track_bytes_total"] = transfer["track_bytes_total"]
+        fields["track_rate_bps"] = round(transfer["track_rate_bps"])
+        fields["track_eta_seconds"] = transfer["track_eta_seconds"]
+    return fields
 
 
 class DiscRip:
@@ -122,6 +150,9 @@ class DiscRip:
         self._kept: set[Path] = set()
         # IN_PROGRESS is sent once per track across every pass.
         self._started: set[str] = set()
+        # Each track's current `attempts`: the rip-start's figure, replaced
+        # when a track starts by the backend's bumped one.
+        self._attempts = {t.id: t.attempts for t in self._tracks}
         # The scan's minimum comes back on rip-start; an older backend sends
         # none, and the host minimum stands in for it.
         floor = (
@@ -136,12 +167,13 @@ class DiscRip:
         self._resumes = 0
 
     async def _on_track_start(self, track: TrackView) -> None:
-        """Mark a queued track IN_PROGRESS, once across every pass."""
+        """Mark a queued track IN_PROGRESS, once across every pass, and keep the attempt number the backend gave it."""
         if track.status != TrackStatus.QUEUED or track.id in self._started:
             return
         self._started.add(track.id)
         with with_log_context(track_id=track.id):
-            await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
+            started = await self._backend.patch_track(track.id, status=TrackStatus.IN_PROGRESS)
+        self._attempts[track.id] = started.attempts
 
     async def _on_track_done(self, track: TrackView, result: RipResult) -> None:
         """Record a finished title as done, left for a resume, or failed."""
@@ -188,7 +220,12 @@ class DiscRip:
         logger.warning("track %s failed err=%s", track.id, result.error)
 
     async def _on_track_progress(
-        self, track: TrackView, fraction: float, stats: TransferStats | None = None, /
+        self,
+        track: TrackView,
+        fraction: float,
+        stats: TransferStats | None = None,
+        track_transfer: TrackTransfer | None = None,
+        /,
     ) -> None:
         """Publish a track's progress to the websocket hub, when one is connected."""
         with with_log_context(track_id=track.id):
@@ -197,7 +234,9 @@ class DiscRip:
                 await self._ws.publish(
                     topic=f"ripper.progress.{self._job_id}",
                     event_type="ripper.progress",
-                    payload=_progress_payload(track.id, fraction, stats),
+                    payload=_progress_payload(
+                        track.id, fraction, stats, track_transfer, attempts=self._attempts[track.id]
+                    ),
                 )
 
     def _drive_gone(self, path: str) -> bool:

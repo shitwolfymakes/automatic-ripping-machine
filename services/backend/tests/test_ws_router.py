@@ -45,6 +45,7 @@ class _Hub:
     def __init__(self) -> None:
         self.subscribed: list[str] = []
         self.unsubscribed: list[str] = []
+        self.replayed: list[str] = []
         self.emitted: list[dict[str, Any]] = []
         self.disconnected = 0
 
@@ -53,6 +54,9 @@ class _Hub:
 
     async def unsubscribe(self, _ws: Any, topic: str) -> None:
         self.unsubscribed.append(topic)
+
+    async def replay_progress(self, _ws: Any, topic: str) -> None:
+        self.replayed.append(topic)
 
     async def emit(
         self,
@@ -335,6 +339,34 @@ def test_ripper_subscribe_publish_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     assert emitted[0]["job_id"] == "job_01JZXR7K3M5Q8N4VWA00000001"
     assert emitted[0]["has_session"] is False
     assert hub.disconnected == 1
+
+
+@pytest.mark.parametrize(
+    ("topic", "replays"),
+    [("ripper.progress.job_1", True), ("transcode.progress.txt_1", True), ("ripper.events", False)],
+)
+async def test_subscribe_replays_progress_after_ack(topic: str, replays: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    order: list[str] = []
+    hub = _Hub()
+
+    async def _replay(_ws: Any, t: str) -> None:
+        order.append("replay")
+        hub.replayed.append(t)
+
+    class _Sock:
+        async def send_json(self, frame: dict[str, Any]) -> None:
+            order.append(frame["op"])
+
+    async def _allow(*_a: Any, **_k: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(hub, "replay_progress", _replay)
+    monkeypatch.setattr(ws_router, "can_subscribe", _allow)
+    msg = ws_router.WSSubscribeRequest(op="subscribe", topic=topic)
+    await ws_router._handle_subscribe(_Sock(), hub, None, msg, None)  # type: ignore[arg-type]
+
+    assert order == (["ack", "replay"] if replays else ["ack"])
+    assert hub.replayed == ([topic] if replays else [])
 
 
 # --- transcoder principal: progress publish w/ track_id from payload ---------
