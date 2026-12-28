@@ -11,7 +11,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from arm_backend import config_effects, session_drain
+from arm_backend import session_drain
 from arm_backend.config import Settings
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
@@ -429,8 +429,8 @@ async def test_redrain_one_failing_job_does_not_stop_the_rest(monkeypatch: pytes
         if job.id == "job_a":
             raise RuntimeError("drain blew up")
 
-    monkeypatch.setattr(config_effects, "drain_parked_applications_after_rip", _drain)
-    await config_effects.redrain_parked_applications(db, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    await session_drain.redrain_parked_applications(db, None, trigger="transcode re-enable")  # type: ignore[arg-type]
 
     assert drained == ["job_a", "job_b"]
     assert db.call_log.count("rollback") == 1
@@ -461,8 +461,8 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
         drained.append(job.id)
 
     monkeypatch.setattr(db, "execute", _execute_then_delete_job)
-    monkeypatch.setattr(config_effects, "drain_parked_applications_after_rip", _drain)
-    await config_effects.redrain_parked_applications(db, None)  # type: ignore[arg-type]
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    await session_drain.redrain_parked_applications(db, None, trigger="transcode re-enable")  # type: ignore[arg-type]
 
     assert drained == []
     assert "rollback" not in db.call_log
@@ -470,13 +470,14 @@ async def test_redrain_skips_a_job_deleted_after_the_listing(monkeypatch: pytest
 
 @pytest.mark.parametrize(
     "reason",
-    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled"}),
+    sorted(set(get_args(ApplySkippedReason)) - {"transcode_disabled", "encoder_unavailable"}),
 )
 async def test_an_application_held_for_another_reason_leaves_the_drive_default_to_apply(
     monkeypatch: pytest.MonkeyPatch, reason: str
 ) -> None:
-    """Only a promoted application, or one held while transcoding is off,
-    keeps the operator's choice; any other hold lets the drive default apply."""
+    """Only a promoted application, or one held until it can encode
+    (transcoding off, or no GPU for its pinned encoder), keeps the operator's
+    choice; any other hold lets the drive default apply."""
     held = session_drain.ResolveFanOutOutcome(
         application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
         tasks=[],
@@ -496,3 +497,31 @@ async def test_an_application_held_for_another_reason_leaves_the_drive_default_t
     job = type("J", (), {"id": "job_1"})()
     assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
     assert auto_applied == ["job_1"]
+
+
+@pytest.mark.parametrize("reason", ["transcode_disabled", "encoder_unavailable"])
+async def test_an_application_held_until_it_can_encode_keeps_the_operators_choice(
+    monkeypatch: pytest.MonkeyPatch, reason: str
+) -> None:
+    """A pre-rip application held because it cannot encode yet is redrained
+    later (`redrain_parked_applications`); the drive default must not queue
+    a second encode of the same disc beside it."""
+    held = session_drain.ResolveFanOutOutcome(
+        application=SessionApplication(id="sap_held", job_id="job_1", session_id="ses_x"),
+        tasks=[],
+        skipped_reason=reason,  # type: ignore[arg-type]
+        error_detail="held",
+    )
+    auto_applied: list[str] = []
+
+    async def _drain(*_a: Any, **_k: Any) -> list[session_drain.ResolveFanOutOutcome]:
+        return [held]
+
+    async def _auto(_db: Any, job: Any, _hub: Any) -> None:
+        auto_applied.append(job.id)
+
+    monkeypatch.setattr(session_drain, "drain_parked_applications_after_rip", _drain)
+    monkeypatch.setattr(session_drain, "maybe_auto_apply_session", _auto)
+    job = type("J", (), {"id": "job_1"})()
+    assert await session_drain.after_rip(FakeSession(), job, None) == [held]  # type: ignore[arg-type]
+    assert auto_applied == []

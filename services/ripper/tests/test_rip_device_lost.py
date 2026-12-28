@@ -57,7 +57,10 @@ class _Client:
 
     async def update_track(self, track_id: str, **fields: object) -> TrackView:
         self.patches.append((track_id, fields))
-        return _track(0)
+        # As the backend does on the IN_PROGRESS transition: the requested track, one attempt further on. Each
+        # track starts from its own index, so attempts stored under the wrong id show up as the wrong number.
+        idx = int(track_id.removeprefix("trk_"))
+        return _track(idx).model_copy(update={"attempts": idx + 1})
 
     async def rip_complete(self, job_id: str) -> JobView:
         self.completed.append(job_id)
@@ -424,6 +427,7 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
         copying = TransferStats(bytes_done=1, bytes_total=4, rate_bps=2.4)
         await kw["on_track_progress"](track, 0.5, copying)
         await kw["on_track_progress"](track, 0.75, TransferStats(bytes_done=2, bytes_total=4, rate_bps=None))
+        await kw["on_track_progress"](track, 0.8, None, {"track_fraction": 0.4})
         await kw["on_track_done"](track, RipResult(ok=True))
 
     await _run_one_pass(env, monkeypatch, [track], one)
@@ -439,7 +443,66 @@ async def test_progress_publishes_the_percentage_and_transfer_stats(
             "rate_bps": 2,
         },
         {"track_id": "trk_0", "progress_pct": 75.0, "bytes_done": 2, "bytes_total": 4, "rate_bps": None},
+        {"track_id": "trk_0", "progress_pct": 80.0, "track_pct": 40.0, "track_attempts": 1},
     ]
+
+
+async def test_a_started_tracks_progress_carries_the_attempt_its_start_was_given(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
+) -> None:
+    """Marking a queued track IN_PROGRESS bumps its attempts on the backend; its own figures carry the bumped
+    number from the PATCH response, not the rip-start snapshot."""
+    track = _track(0).model_copy(update={"attempts": 2})
+    ws = _Ws()
+    env["controller"]._ws = ws
+
+    async def started(track_id: str, **fields: object) -> TrackView:
+        env["client"].patches.append((track_id, fields))
+        return track.model_copy(update={"status": TrackStatus.IN_PROGRESS, "attempts": 3})
+
+    env["client"].update_track = started
+
+    async def one(**kw: Any) -> None:
+        await kw["on_track_start"](track)
+        await kw["on_track_progress"](track, 0.1, None, {"track_fraction": 0.05})
+        await kw["on_track_done"](track, RipResult(ok=True))
+
+    await _run_one_pass(env, monkeypatch, [track], one)
+    assert ws.published[0]["payload"]["track_attempts"] == 3
+
+
+async def test_each_started_track_reports_its_own_attempt(monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]) -> None:
+    """Attempts from the PATCH response are kept per track id: a second title reports its own number."""
+    tracks = [_track(0), _track(1)]
+    ws = _Ws()
+    env["controller"]._ws = ws
+
+    async def one(**kw: Any) -> None:
+        for track in tracks:
+            await kw["on_track_start"](track)
+        for track in tracks:
+            await kw["on_track_progress"](track, 0.1, None, {"track_fraction": 0.05})
+
+    await _run_one_pass(env, monkeypatch, tracks, one)
+    assert [p["payload"]["track_attempts"] for p in ws.published] == [1, 2]
+
+
+async def test_a_track_already_in_progress_reports_the_rip_start_attempt(
+    monkeypatch: pytest.MonkeyPatch, env: dict[str, Any]
+) -> None:
+    """A track the rip-start hands over already IN_PROGRESS (its attempt already counted) is not started again,
+    and its own figures carry the attempts the rip-start gave."""
+    track = _track(0).model_copy(update={"status": TrackStatus.IN_PROGRESS, "attempts": 4})
+    ws = _Ws()
+    env["controller"]._ws = ws
+
+    async def one(**kw: Any) -> None:
+        await kw["on_track_start"](track)
+        await kw["on_track_progress"](track, 0.1, None, {"track_fraction": 0.05})
+
+    await _run_one_pass(env, monkeypatch, [track], one)
+    assert env["client"].statuses("trk_0") == []
+    assert ws.published[0]["payload"]["track_attempts"] == 4
 
 
 @pytest.mark.parametrize(
@@ -484,14 +547,60 @@ def test_done_fields_without_reported_fields_is_only_done() -> None:
 
 
 def test_progress_payload_without_stats_is_the_percentage_only() -> None:
-    """A rip with no transfer stats reports just the track id and the rounded percentage."""
-    assert disc_rip_module._progress_payload("trk_0", 0.256, None) == {"track_id": "trk_0", "progress_pct": 25.6}
+    """A rip with no transfer stats reports just the track id and the rounded percentage: the attempt rides only
+    with a track transfer."""
+    payload = disc_rip_module._progress_payload("trk_0", 0.256, None, attempts=1)
+    assert payload == {"track_id": "trk_0", "progress_pct": 25.6}
+
+
+def test_progress_payload_with_a_sized_track_transfer_appends_the_track_keys() -> None:
+    """A track transfer adds track_pct, the track's attempt, and the byte, rounded rate and ETA keys after the
+    disc-wide ones."""
+    transfer = {
+        "track_fraction": 0.256,
+        "track_bytes_done": 10,
+        "track_bytes_total": 40,
+        "track_rate_bps": 2.6,
+        "track_eta_seconds": 12,
+    }
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, transfer, attempts=2)  # type: ignore[arg-type]
+    assert list(payload) == [
+        "track_id",
+        "progress_pct",
+        "track_pct",
+        "track_attempts",
+        "track_bytes_done",
+        "track_bytes_total",
+        "track_rate_bps",
+        "track_eta_seconds",
+    ]
+    assert payload["track_pct"] == 25.6
+    assert payload["track_attempts"] == 2
+    assert payload["track_rate_bps"] == 3
+
+
+def test_progress_payload_with_a_stalled_track_sends_a_null_eta() -> None:
+    transfer = {
+        "track_fraction": 0.5,
+        "track_bytes_done": 20,
+        "track_bytes_total": 40,
+        "track_rate_bps": 0.0,
+        "track_eta_seconds": None,
+    }
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, transfer, attempts=2)  # type: ignore[arg-type]
+    assert payload["track_rate_bps"] == 0
+    assert payload["track_eta_seconds"] is None
+
+
+def test_progress_payload_with_an_unsized_track_transfer_is_the_track_percent_only() -> None:
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, None, {"track_fraction": 0.25}, attempts=2)
+    assert payload == {"track_id": "trk_0", "progress_pct": 50.0, "track_pct": 25.0, "track_attempts": 2}
 
 
 def test_progress_payload_with_stats_adds_bytes_and_rounded_rate() -> None:
     """A copy's stats add its byte counts, and the rate rounded to whole bytes, in a fixed order."""
     stats = {"bytes_done": 1, "bytes_total": 4, "rate_bps": 2.6}
-    payload = disc_rip_module._progress_payload("trk_0", 0.5, stats)  # type: ignore[arg-type]
+    payload = disc_rip_module._progress_payload("trk_0", 0.5, stats, attempts=1)  # type: ignore[arg-type]
     assert list(payload) == ["track_id", "progress_pct", "bytes_done", "bytes_total", "rate_bps"]
     assert payload["rate_bps"] == 3
 
@@ -499,7 +608,7 @@ def test_progress_payload_with_stats_adds_bytes_and_rounded_rate() -> None:
 def test_progress_payload_with_no_rate_leaves_the_rate_none() -> None:
     """Stats with an unknown rate give a None rate."""
     stats = {"bytes_done": 2, "bytes_total": 4, "rate_bps": None}
-    payload = disc_rip_module._progress_payload("trk_0", 0.75, stats)  # type: ignore[arg-type]
+    payload = disc_rip_module._progress_payload("trk_0", 0.75, stats, attempts=1)  # type: ignore[arg-type]
     assert payload == {
         "track_id": "trk_0",
         "progress_pct": 75.0,

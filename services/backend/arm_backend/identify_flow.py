@@ -11,6 +11,7 @@ from sqlmodel import col, select
 
 from arm_backend import iso_prepare, job_events
 from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_disc
+from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
 from arm_backend.metadata.identity_payload import first_str
@@ -53,7 +54,7 @@ from arm_common import (
     Session,
 )
 from arm_common.logging import with_log_context
-from arm_common.enums import VIDEO_DISC_TYPES, DriveKind, MissTitlesKept, PreviouslyRippedAction
+from arm_common.enums import VIDEO_DISC_TYPES, DiscType, DriveKind, MissTitlesKept, PreviouslyRippedAction
 from arm_common.models import Track
 from arm_common.schemas import (
     flag_is_set,
@@ -142,6 +143,14 @@ class UnknownDriveError(Exception):
         self.drive_id = drive_id
 
 
+def pause_refuses_new_jobs(cfg: Config | None) -> bool:
+    """Whether the global pause turns a new job away. With the timed review gate on, a
+    paused machine still scans + identifies + PARKS the disc for review (pause only
+    suppresses auto-start at expiry); with it off, pause means reject outright.
+    Shared by disc insertion, Start rip and ISO rips so the three never disagree."""
+    return cfg is not None and bool(cfg.ripping_paused) and not cfg.hold_for_review
+
+
 class RippingPausedError(Exception):
     """Ripping is paused and the review gate is off, so no new job is accepted."""
 
@@ -206,6 +215,8 @@ class IdentifyFlow:
         self.reuse_job: Job | None = None
         self.previous: Job | None = None
         self.job: Job | None = None
+        # Waiting jobs this identify abandoned because their disc was replaced; logged once committed.
+        self.replaced: list[Job] = []
         self.already_identified = False
         self.prior_status: JobStatus | None = None
         self.hints: tuple[Source, ...] = ()
@@ -233,11 +244,7 @@ class IdentifyFlow:
         return (await self.session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one()
 
     def _reject_if_paused(self, cfg: Config) -> None:
-        # When the timed review gate is on, a paused machine still scans + identifies
-        # + PARKS the disc for review (pause only suppresses auto-start at expiry, see
-        # below); it does not reject the job. With the gate off, pause keeps its
-        # plain meaning: reject new jobs outright.
-        if cfg.ripping_paused and not cfg.hold_for_review:
+        if pause_refuses_new_jobs(cfg):
             raise RippingPausedError()
 
     async def _apply_previously_ripped_policy(self, drive: Drive, cfg: Config, scan: ScanResult) -> Job | None:
@@ -273,6 +280,8 @@ class IdentifyFlow:
             self.already_identified = True
             self.prior_status = job.status
         else:
+            # Not a disc any waiting job on this drive knows: those jobs' disc is gone.
+            self.replaced = await abandon_jobs_whose_disc_was_replaced(self.session, self.hub, drive.id)
             job = Job(
                 drive_id=self.req.drive_id,
                 drive_serial=drive.serial,
@@ -452,6 +461,11 @@ class IdentifyFlow:
         await self.session.commit()
         await self.session.refresh(job)
 
+    def _log_replaced_jobs(self) -> None:
+        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
+        for replaced in self.replaced:
+            job_events.log_disc_replaced(replaced)
+
     def _held_event_type(self, job: Job) -> str:
         # A disc that waits for the operator to identify it (awaiting_user_id, or
         # a blocked video miss parked in review with no countdown) needs their
@@ -563,8 +577,9 @@ class IdentifyFlow:
             self._apply_plain_miss(job, cfg)
 
     def _apply_plain_miss(self, job: Job, cfg: Config) -> None:
-        # A CD (or any non-video disc): blocking waits for the operator to
-        # identify it; otherwise it rips as an unidentified placeholder.
+        # A non-video disc other than an audio CD (see _apply_cd_miss):
+        # blocking waits for the operator to identify it; otherwise it rips
+        # as an unidentified placeholder.
         diagnostic = self._miss_diagnostic()
         if cfg.block_on_miss:
             job.status = JobStatus.AWAITING_USER_ID
@@ -604,6 +619,16 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
 
+    def _apply_cd_miss(self, job: Job, miss_title: str | None) -> None:
+        # A CD MusicBrainz doesn't know never parks for identity, whatever
+        # block_on_miss says (that setting covers every disc but an audio
+        # CD): it rips flagged unidentified, and its files are named at
+        # apply time with what is known (defaults for anything blank).
+        job.status = JobStatus.IDENTIFIED
+        job.title = miss_title
+        job.metadata_json = with_flags(job.metadata_json, unidentified=True, **self._miss_diagnostic())
+        self._log_miss(job, job_events.MISS_RIPS_UNIDENTIFIED)
+
     async def _hold_previously_ripped(self, job: Job, scan: ScanResult, previous: Job) -> None:
         # on_previously_ripped=hold: whatever identify concluded, the disc
         # waits for Rip again or Discard. No countdown (wait_start_time
@@ -630,6 +655,8 @@ class IdentifyFlow:
             await self._apply_hit(job, cfg, scan, result)
         elif result is not None:
             await self._hold_hit(job, scan, result, miss_title, ambiguous_toc)
+        elif job.disc_type == DiscType.CD:
+            self._apply_cd_miss(job, miss_title)
         else:
             await self._apply_miss(job, cfg, scan, miss_title)
 
@@ -654,6 +681,7 @@ class IdentifyFlow:
         decision = await find_reusable_job_for_disc(
             self.session,
             drive_id=self.req.drive_id,
+            scan=scan,
             fingerprints=self.fps,
             same_source=drive.kind == DriveKind.VIRTUAL,
         )
@@ -694,6 +722,7 @@ class IdentifyFlow:
             await self._identify_new_disc(job, cfg, scan)
 
         await self._save(job, scan)
+        self._log_replaced_jobs()
         await self._emit_held_event(job, scan)
         await self._schedule_episode_stage(job)
         return job

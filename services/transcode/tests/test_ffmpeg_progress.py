@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 
 import pytest
 
@@ -69,17 +68,14 @@ async def test_repeated_percent_is_emitted_once_and_percent_clamps_at_100() -> N
 
 
 @pytest.mark.asyncio
-async def test_raising_callback_is_swallowed_and_later_ticks_still_arrive(caplog: pytest.LogCaptureFixture) -> None:
-    # Pins current behaviour tracked in #412: a callback error is swallowed (DEBUG only).
+async def test_a_raising_callback_propagates_and_stops_reading() -> None:
     calls: list[int] = []
 
     async def cb(pct: int, eta: int | None, note: str | None, fps: float | None, avg_fps: float | None) -> None:
         calls.append(pct)
-        if pct == 25:
-            raise RuntimeError("boom")
+        raise RuntimeError("boom")
 
     stream = _FakeStream(["out_time_us=25000000", "out_time_us=50000000"])
-    with caplog.at_level(logging.DEBUG, logger="arm_transcode.ffmpeg_progress"):
+    with pytest.raises(RuntimeError, match="boom"):
         await consume_progress(stream, 100, cb)  # type: ignore[arg-type]
-    assert calls == [25, 50]
-    assert "progress_callback raised: boom" in [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG]
+    assert calls == [25]
