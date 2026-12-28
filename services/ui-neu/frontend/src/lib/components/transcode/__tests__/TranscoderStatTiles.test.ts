@@ -10,6 +10,12 @@ function makeStats(overrides: Partial<TranscodeStatsView> = {}): TranscodeStatsV
 		gpus_total: 1,
 		gpus_available: 1,
 		max_parallel: 2,
+		gpu_slots_in_use: 0,
+		gpu_slots_total: 1,
+		cpu_in_use: 0,
+		max_parallel_cpu: 1,
+		audio_in_use: 0,
+		max_parallel_audio: 8,
 		...overrides
 	} as TranscodeStatsView;
 }
