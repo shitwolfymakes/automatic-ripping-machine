@@ -158,3 +158,38 @@ def test_not_ready_window_polls_cover_the_window_at_the_poll_interval():
     assert not_ready_removal_polls(2.0) == 15
     assert not_ready_removal_polls(7.0) == 5
     assert not_ready_removal_polls(60.0) == 1
+
+
+def _left(detector: InsertDetector, states: list[DriveState]) -> list[bool]:
+    out = []
+    for s in states:
+        detector.update(s)
+        out.append(detector.disc_left)
+    return out
+
+
+def test_disc_left_marks_the_reading_that_re_arms_once():
+    det = InsertDetector(not_ready_rearm_polls=3)
+    ns = DriveState.NOT_READY
+    out = _left(det, [DriveState.DISC_OK, ns, ns, ns, ns, DriveState.TRAY_OPEN])
+    assert out == [False, False, False, True, False, False]
+
+
+def test_disc_left_on_tray_open_or_no_disc_after_a_flap_or_no_info():
+    for between, gone in [
+        (DriveState.NOT_READY, DriveState.TRAY_OPEN),
+        (DriveState.NOT_READY, DriveState.NO_DISC),
+        (DriveState.NO_INFO, DriveState.TRAY_OPEN),
+    ]:
+        assert _left(InsertDetector(), [DriveState.DISC_OK, between, gone]) == [False, False, True]
+
+
+def test_disc_left_needs_a_disc_to_have_been_seen():
+    """No rip was started for any disc, so a no-media reading is not a disc leaving."""
+    assert _left(InsertDetector(), [DriveState.NO_DISC, DriveState.TRAY_OPEN]) == [False, False]
+
+
+def test_a_single_not_ready_flap_is_not_a_disc_leaving():
+    det = InsertDetector()
+    out = _left(det, [DriveState.DISC_OK, DriveState.NOT_READY, DriveState.DISC_OK])
+    assert out == [False, False, False]
