@@ -2927,6 +2927,12 @@ export type JobMetadata = {
         [key: string]: unknown;
     }> | null;
     /**
+     * Default Album Indexes
+     */
+    default_album_indexes?: {
+        [key: string]: number;
+    };
+    /**
      * Provider Raw
      */
     provider_raw?: {
@@ -5541,6 +5547,10 @@ export type SystemEnvironmentResponse = {
      * Version
      */
     version: string;
+    /**
+     * Commit
+     */
+    commit?: string | null;
     summary: EnvironmentSummary;
     /**
      * Groups
@@ -7102,6 +7112,36 @@ export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses = {
 };
 
 export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponse = RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses[keyof RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses];
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/ripper/jobs/{job_id}/disc-removed';
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostError = DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors];
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponse = DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses];
 
 export type UpdateTrackApiRipperTracksTrackIdPatchData = {
     body: TrackUpdateRequest;
