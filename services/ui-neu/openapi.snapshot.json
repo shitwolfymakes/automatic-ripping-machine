@@ -18103,6 +18103,17 @@
             "type": "string",
             "title": "Version"
           },
+          "commit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Commit"
+          },
           "summary": {
             "$ref": "#/components/schemas/EnvironmentSummary"
           },
