@@ -118,27 +118,39 @@ async def resources(
         free_gb=round(mem.available / _GiB, 1),
         percent=mem.percent,
     )
-    storage: list[StorageRoot] = []
-    for name, path in system_roots(request).items():
+    return SystemResourcesResponse(
+        cpu_percent=cpu_percent,
+        cpu_temp=_cpu_temp(),
+        memory=memory,
+        storage=_storage_rows(system_roots(request.app)),
+    )
+
+
+def _storage_rows(roots: dict[str, str]) -> list[StorageRoot]:
+    """One row per filesystem, named for every root on it, from the cached readings only.
+
+    A root with no reading yet is left out: its filesystem is unknown until
+    the refresher has probed it.
+    """
+    rows: dict[float, StorageRoot] = {}
+    for name, path in roots.items():
         usage = get_disk_usage(path)
         if usage is None:
             continue
-        storage.append(
-            StorageRoot(
-                name=name,
-                path=path,
+        row = rows.get(usage["dev"])
+        if row is None:
+            rows[usage["dev"]] = StorageRoot(
+                names=[name],
+                paths=[path],
                 total_gb=round(usage["total"] / _GiB, 1),
                 used_gb=round(usage["used"] / _GiB, 1),
                 free_gb=round(usage["free"] / _GiB, 1),
                 percent=usage["percent"],
             )
-        )
-    return SystemResourcesResponse(
-        cpu_percent=cpu_percent,
-        cpu_temp=_cpu_temp(),
-        memory=memory,
-        storage=storage,
-    )
+        else:
+            row.names.append(name)
+            row.paths.append(path)
+    return list(rows.values())
 
 
 # The canonical release version lives in the repo-root VERSION file, baked
