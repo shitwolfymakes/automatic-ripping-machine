@@ -22,7 +22,8 @@
 			</span>
 		</div>
 		<span class="transcoder-page-worker-summary">
-			GPUs: {stats.gpus_available}/{stats.gpus_total} available | Queue: {taskCount(stats, 'queued')} queued
+			GPU slots: {stats.gpu_slots_in_use}/{stats.gpu_slots_total} | CPU: {stats.cpu_in_use}/{stats.max_parallel_cpu} | Audio:
+			{stats.audio_in_use}/{stats.max_parallel_audio} | Queue: {taskCount(stats, 'queued')} queued
 		</span>
 	</div>
 	{#if gpus.length > 0}

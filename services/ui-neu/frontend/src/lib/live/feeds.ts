@@ -12,7 +12,6 @@ export interface LiveSample {
 	bytesDone: number | null;
 	bytesTotal: number | null;
 	rateBps: number | null;
-	phase: string | null;
 	trackId: string | null;
 }
 
@@ -50,7 +49,6 @@ const EMPTY_SAMPLE: LiveSample = {
 	bytesDone: null,
 	bytesTotal: null,
 	rateBps: null,
-	phase: null,
 	trackId: null
 };
 
@@ -84,7 +82,6 @@ function readRip(payload: Payload): LiveSample {
 		bytesDone: num(payload.bytes_done),
 		bytesTotal: num(payload.bytes_total),
 		rateBps: num(payload.rate_bps),
-		phase: str(payload.phase),
 		trackId: str(payload.track_id)
 	};
 }

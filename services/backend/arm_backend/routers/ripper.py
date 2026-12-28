@@ -15,6 +15,7 @@ from arm_backend.auth import (
 from arm_backend.session_drain import after_rip, cancel_parked_applications
 from arm_backend.crash_recovery import reset_job_for_recovery
 from arm_backend.db import get_session
+from arm_backend.job_abandon import abandon_job_transition, abandons_on_disc_removal
 from arm_backend.log_safely import log_safely, log_safely_sync
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.identify_flow import DiscAlreadyRippedError, IdentifyFlow, RippingPausedError, UnknownDriveError
@@ -30,8 +31,10 @@ from arm_backend.identity.pipeline import resolve_job
 from arm_backend.identity.proposals import record_preset
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.min_title_length import env_min_title_length_seconds, min_title_length_seconds
+from arm_backend.min_title_length import min_title_length_seconds
 from arm_backend.rip_outcome import kept_tracks, rip_outcome_counts
+from arm_backend.rip_settings import resolve_end_on_completion
+from arm_backend.rip_snapshot import freeze_rip_plan, title_length_floor
 from arm_backend.track_selection import DiscBackupNeedsBluray, select_rip_tracks
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -47,15 +50,15 @@ from arm_common import (
     RipPreset,
     TrackStatus,
 )
-from arm_common.enums import NON_TERMINAL_JOB_STATUSES, VIDEO_DISC_TYPES, DriveKind, DriveSourceKind
+from arm_common.enums import NON_TERMINAL_JOB_STATUSES, DriveKind, DriveSourceKind
 from arm_common.logging import with_log_context
 from arm_common.models import Track
 from arm_common.models._columns import enum_value_str
 from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.schemas.jobs import waits_for_identity_after_rip
 from arm_common.schemas import (
     DriveDevicePathUpdateRequest,
     IsoPrepareReport,
-    flag_is_set,
     no_countdown_reason,
     HeldJobView,
     IdentifyRequest,
@@ -447,14 +450,12 @@ async def _job_tracks(session: AsyncSession, job_id: str) -> Sequence[Track]:
     )
 
 
-async def _title_length_floor(session: AsyncSession, job: Job) -> int:
-    """The minimum title length the job's scan listed titles with, or the configured one for a scan that did not
-    record it."""
-    recorded = ((job.metadata_json or {}).get("scan_result") or {}).get("min_title_length_seconds")
-    if recorded is not None:
-        return int(recorded)
+async def _end_on_completion(session: AsyncSession, job: Job) -> bool:
+    """The job's end-on-completion setting: its drive's override, else the global. Resolved on every rip-start and
+    resume, so turning it off reaches the next resume of a job that misbehaves."""
     cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    return env_min_title_length_seconds() if cfg is None else min_title_length_seconds(cfg)
+    drive = (await session.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    return resolve_end_on_completion(cfg, drive)
 
 
 async def _rip_start_response(
@@ -465,7 +466,9 @@ async def _rip_start_response(
         rip_preset_id=preset_id,
         tracks=[TrackView.model_validate(t) for t in tracks],
         min_length_seconds=min_length_seconds,
-        min_title_length_seconds=await _title_length_floor(session, job),
+        min_title_length_seconds=await title_length_floor(session, job),
+        rip_invocation=job.rip_invocation,
+        end_on_completion_message=await _end_on_completion(session, job),
     )
 
 
@@ -601,7 +604,10 @@ async def rip_start(
             # An IDENTIFIED job with tracks is a miss that rips straight away:
             # this request begins its rip. The operator's Start (already RIPPING)
             # announced its own; a countdown release keeps the review hold's.
+            # The countdown's auto-start reaches here without the operator's Start; freezing the plan is a no-op
+            # once it is chosen, and _ensure_ripping commits it.
             begins_rip = job.status == JobStatus.IDENTIFIED
+            await freeze_rip_plan(session, job, min_length_seconds)
             await _ensure_ripping(session, job)
             if begins_rip:
                 await _announce_rip(session, hub, stage_runner, job, preset_id, kept_tracks(existing))
@@ -612,6 +618,10 @@ async def rip_start(
         preset = await _load_rip_preset(session, preset_id)
         new_tracks = await _select_or_fail(session, hub, job, scan, preset)
         await _begin_rip(session, job, new_tracks)
+        # Every DVD/Blu-ray title is stored, the preset's rejects excluded: in a per-title rip they are SKIPPED now,
+        # as Start skips the unticked titles of a held disc.
+        await freeze_rip_plan(session, job, min_length_seconds)
+        await session.commit()
 
         refreshed = await _job_tracks(session, job.id)
         kept = kept_tracks(refreshed)
@@ -817,18 +827,36 @@ async def recovery_abandon(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=f"recovery-abandon only valid for awaiting_review, got {enum_value_str(job.status)}",
             )
-        job.status = JobStatus.ABANDONED
-        session.add(job)
-        await cancel_parked_applications(session, job)
-        await session.flush()
-        await hub.emit(
-            topic="ripper.events",
-            event_type="rip.abandoned",
-            payload={"job_id": job.id, "drive_id": job.drive_id, "status": job.status.value},
-            job_id=job.id,
-            session=session,
-        )
+        await abandon_job_transition(session, hub, job, command_ripper=False)
         await session.commit()
+        return job
+
+
+@router.post(
+    "/jobs/{job_id}/disc-removed",
+    response_model=JobView,
+    dependencies=[Depends(require_service_token)],
+)
+async def disc_removed(
+    job_id: str,
+    session: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> Job:
+    """The ripper saw the disc leave the drive while it waited on this job before its rip.
+
+    A job still waiting to rip is abandoned, with no `job.abandoned` command (the
+    ripper is the caller and has already stopped waiting; the disc is already
+    out). Any other status is returned unchanged, so a repeat call is a no-op.
+    """
+    job = (await session.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    with with_log_context(job_id=job.id):
+        if not abandons_on_disc_removal(job.status):
+            return job
+        await abandon_job_transition(session, hub, job, command_ripper=False)
+        await session.commit()
+        job_events.log_disc_removed(job)
         return job
 
 
@@ -841,8 +869,6 @@ def _finish_track(track: Track, req: TrackUpdateRequest) -> None:
         track.output_path = req.output_path
     if req.size_bytes is not None:
         track.size_bytes = req.size_bytes
-    if req.sha256 is not None:
-        track.sha256 = req.sha256
     if req.duration_seconds is not None:
         track.duration_seconds = req.duration_seconds
 
@@ -1019,7 +1045,9 @@ async def rip_complete(
         )
         await session.commit()
 
-        if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not _waits_for_identity(job):
+        if job.status in (JobStatus.RIPPED, JobStatus.RIPPED_PARTIAL) and not waits_for_identity_after_rip(
+            job.disc_type, job.metadata_json
+        ):
             # Rip done: drain parked applications (an explicit operator choice
             # wins over the drive default), then auto-apply, which holds off on a
             # disc that is still unidentified (auto_apply_allowed). A placeholder
@@ -1027,13 +1055,6 @@ async def rip_complete(
             await after_rip(session, job, hub)
 
         return JobView.model_validate(job)
-
-
-def _waits_for_identity(job: Job) -> bool:
-    """Whether a finished rip holds its after-rip pass for resolve: an
-    unidentified non-video disc (a CD that missed with block_on_miss off).
-    An unidentified DVD or Blu-ray does not; its auto-apply waits instead."""
-    return job.disc_type not in VIDEO_DISC_TYPES and flag_is_set(job.metadata_json, "unidentified")
 
 
 def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStatus:
@@ -1045,6 +1066,6 @@ def _finished_status(job: Job, *, done: int, failed: int, total: int) -> JobStat
         return JobStatus.FAILED
     if failed:
         return JobStatus.RIPPED_PARTIAL
-    if _waits_for_identity(job):
+    if waits_for_identity_after_rip(job.disc_type, job.metadata_json):
         return JobStatus.RIPPED_AWAITING_IDENTIFY
     return JobStatus.RIPPED

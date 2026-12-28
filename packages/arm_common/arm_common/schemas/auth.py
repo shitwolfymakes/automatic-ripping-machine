@@ -11,7 +11,14 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy, UserRole
+from arm_common.enums import (
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    RetentionPolicy,
+    RipMethod,
+    UserRole,
+)
 from arm_common.schemas.jobs import DiscFingerprintView, JobView, PreviousRipView, TrackView
 
 
@@ -52,6 +59,8 @@ class ConfigView(BaseModel):
     auto_transcode_on_idle: bool
     auto_rip_on_insert: bool
     block_on_miss: bool
+    rip_method: RipMethod
+    rip_end_on_completion_message: bool
     community_keydb_enabled: bool
     # Drive scanner tunables — operator-editable, read every tick.
     drive_scan_interval_seconds: int
@@ -59,6 +68,8 @@ class ConfigView(BaseModel):
     # Transcode dispatcher parallelism cap — operator-editable, read every
     # tick (the MAX_PARALLEL_TRANSCODES env var only seeds it on first boot).
     max_parallel_transcodes: int
+    max_parallel_cpu_transcodes: int
+    max_parallel_audio_transcodes: int
     # ISO-source ripping: concurrent ISO rips, 1 to 8 (default 1).
     max_parallel_iso_rips: int
     # Shortest title the scan lists and the rip writes, in seconds.
@@ -112,10 +123,14 @@ class ConfigUpdateRequest(BaseModel):
     auto_transcode_on_idle: bool | None = None
     auto_rip_on_insert: bool | None = None
     block_on_miss: bool | None = None
+    rip_method: RipMethod | None = None
+    rip_end_on_completion_message: bool | None = None
     community_keydb_enabled: bool | None = None
     drive_scan_interval_seconds: int | None = None
     drive_detected_prune_days: int | None = None
     max_parallel_transcodes: int | None = None
+    max_parallel_cpu_transcodes: int | None = None
+    max_parallel_audio_transcodes: int | None = None
     max_parallel_iso_rips: int | None = None
     min_title_length_seconds: int | None = None
     transcode_enabled: bool | None = None

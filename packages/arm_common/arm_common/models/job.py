@@ -6,7 +6,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
-from arm_common.enums import DiscType, JobStatus, MediaType
+from arm_common.enums import DiscType, JobStatus, MediaType, RipInvocation, RipMethod
 from arm_common.ulid import new_id
 
 
@@ -50,6 +50,13 @@ class Job(SQLModel, table=True):
     pending_session_id: str | None = Field(
         default=None,
         sa_column=Column(String, ForeignKey("sessions.id", ondelete="SET NULL"), nullable=True),
+    )
+    # The rip method resolved for the job's drive when the job was created (the review screen shows it and Start
+    # uses it, whatever the settings say later), and the invocation Start chose from it and the ticks: written once.
+    # NULL for a disc that is not a DVD/Blu-ray, and for `rip_invocation` before Start.
+    rip_method: RipMethod | None = Field(default=None, sa_column=enum_column(RipMethod, "rip_method", nullable=True))
+    rip_invocation: RipInvocation | None = Field(
+        default=None, sa_column=enum_column(RipInvocation, "rip_invocation", nullable=True)
     )
     # Multi-disc CD sets: which disc of the set this job ripped (1-based) and
     # the set size. Null = single-disc / unknown. Set at identify (resolve) or

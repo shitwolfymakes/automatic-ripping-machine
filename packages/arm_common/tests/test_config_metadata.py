@@ -167,6 +167,18 @@ def test_iso_cap_meta() -> None:
     assert (m.group, m.tier, m.type, m.editable) == ("Ripping", "operator", "int", True)
 
 
+def test_transcode_concurrency_help_matches_the_settings_layout() -> None:
+    """The Transcode concurrency section shows these helps as the lane text,
+    and the setup step shows the ceiling's on its own."""
+    m = {x.key: x.help for x in CONFIG_FIELD_META}
+    assert m["max_parallel_transcodes"] == "This is the max that all encodes count against before queuing."
+    # Shown on the page it would point to, and beside the GPU lane in setup.
+    assert "Settings >" not in m["max_parallel_transcodes"]
+    assert m["max_parallel_cpu_transcodes"] == "Only applies to CPU only sessions or systems without GPUs."
+    assert m["max_parallel_audio_transcodes"] == "Maximum audio encodes."
+    assert not any("Settings > GPUs" in x.help for x in CONFIG_FIELD_META)
+
+
 def test_drive_defaults_optical() -> None:
     from arm_common import Drive
 
