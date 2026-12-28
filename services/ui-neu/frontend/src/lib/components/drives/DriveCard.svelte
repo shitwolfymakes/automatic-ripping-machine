@@ -31,7 +31,7 @@
 		transcodePresets = [],
 		variant = 'full',
 		globalAutoRip = true,
-		globalRip = { rip_end_on_completion_message: false }
+		globalRip = { rip_method: 'mkv_all', rip_end_on_completion_message: false }
 	}: Props = $props();
 </script>
 

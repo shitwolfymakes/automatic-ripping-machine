@@ -23,7 +23,12 @@ class _Client:
     async def resume(self, job_id: str) -> RipStartResponse:
         self.resume_calls.append(job_id)
         return RipStartResponse(
-            end_on_completion_message=False, job_id=job_id, rip_preset_id="rp_1", tracks=[], min_length_seconds=None
+            rip_invocation=None,
+            end_on_completion_message=False,
+            job_id=job_id,
+            rip_preset_id="rp_1",
+            tracks=[],
+            min_length_seconds=None,
         )
 
 
@@ -111,3 +116,20 @@ async def test_resume_logs_rip_started_with_resumed_true(monkeypatch, caplog) ->
     (record,) = [r for r in caplog.records if getattr(r, "event", None) == "rip.started"]
     assert record.fields["resumed"] is True
     assert record.fields["disc_type"] == "dvd"
+
+
+async def test_resume_runs_the_rip_as_a_restart_resume(monkeypatch) -> None:
+    """The boot probe no longer clears /raw/<job_id>/: the resumed rip is told it is a restart resume, so it
+    removes what no settled title owns."""
+    _quiet(monkeypatch)
+    seen: list[dict] = []
+
+    async def _record(self, **kw) -> None:
+        seen.append(kw)
+
+    monkeypatch.setattr(JobController, "_execute_rip", _record)
+    c = JobController(_Client(), "drv_test", device_path="/dev/sr0")  # type: ignore[arg-type]
+    task = await c.resume_inflight_job(_job(), "/dev/sr0")
+    assert task is not None
+    await task
+    assert [kw["restart_resume"] for kw in seen] == [True]

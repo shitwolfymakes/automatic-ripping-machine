@@ -19,6 +19,7 @@ from arm_common.enums import (
     DriveSourceKind,
     DriveStatus,
     JobStatus,
+    RipMethod,
 )
 
 
@@ -42,6 +43,7 @@ class DriveView(BaseModel):
     default_session_id: str | None
     rip_speed: int | None
     drive_mode: DriveMode | None
+    rip_method: RipMethod | None
     uhd_capable: bool | None
     rip_end_on_completion_message: bool | None
     prescan_timeout: int | None
@@ -90,6 +92,7 @@ class DriveUpdateRequest(BaseModel):
     default_session_id: str | None = None
     rip_speed: int | None = None
     drive_mode: DriveMode | None = None
+    rip_method: RipMethod | None = None
     uhd_capable: bool | None = None
     rip_end_on_completion_message: bool | None = None
     # The drive's MakeMKV scan timeout in seconds; null follows DEFAULT_SCAN_TIMEOUT_SECONDS.

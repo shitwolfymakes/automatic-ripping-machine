@@ -16,6 +16,7 @@ export function createDrive(overrides: Partial<DriveView> = {}): DriveView {
 		rip_speed: null,
 		drive_mode: null,
 		uhd_capable: false,
+		rip_method: null,
 		rip_end_on_completion_message: null,
 		prescan_timeout: null,
 		created_at: null,

@@ -4,6 +4,7 @@ from pathlib import Path
 
 from arm_common import DiscType
 from arm_common.enums import TrackKind
+from arm_common.rip_route import RipRoute, effective_disc_type, rip_route
 from arm_common.schemas import TrackView
 
 from arm_ripper.makemkv_minlength import DEFAULT_MIN_TITLE_LENGTH_SECONDS
@@ -23,33 +24,25 @@ from arm_ripper.rip.track_callbacks import (
 )
 
 
-_ROUTE_BACKUP, _ROUTE_OPTICAL, _ROUTE_CD, _ROUTE_DATA, _ROUTE_NONE = "backup", "optical", "cd", "data", "none"
-
 # What `rip_tool` returns for a disc `rip_all` cannot rip.
 NO_RIP_TOOL = "none"
 
-# The tool each route runs; `rip_all` and `rip_tool` both read the route from `_rip_route`.
-_TOOL_BY_ROUTE: dict[str, str] = {
-    _ROUTE_BACKUP: "makemkv",
-    _ROUTE_OPTICAL: "makemkv",
-    _ROUTE_CD: "abcde",
-    _ROUTE_DATA: "dd",
-    _ROUTE_NONE: NO_RIP_TOOL,
-}
-
-_ROUTE_BY_DISC_TYPE: dict[DiscType, str] = {
-    DiscType.DVD: _ROUTE_OPTICAL,
-    DiscType.BLURAY: _ROUTE_OPTICAL,
-    DiscType.CD: _ROUTE_CD,
-    DiscType.DATA: _ROUTE_DATA,
+# The tool each route runs; `rip_all` and `rip_tool` both read the route from `_route_of`.
+_TOOL_BY_ROUTE: dict[RipRoute, str] = {
+    RipRoute.BACKUP: "makemkv",
+    RipRoute.OPTICAL: "makemkv",
+    RipRoute.CD: "abcde",
+    RipRoute.DATA: "dd",
+    RipRoute.NONE: NO_RIP_TOOL,
 }
 
 
-def _rip_route(disc_type: DiscType, tracks: list[TrackView]) -> str:
-    """Which rip a disc gets: a backup when every track is a disc backup, else by the effective disc type."""
-    if tracks and all(t.kind == TrackKind.DISC_BACKUP for t in tracks):
-        return _ROUTE_BACKUP
-    return _ROUTE_BY_DISC_TYPE.get(_effective_disc_type(disc_type, tracks), _ROUTE_NONE)
+def _kinds(tracks: list[TrackView]) -> list[TrackKind]:
+    return [t.kind for t in tracks]
+
+
+def _route_of(disc_type: DiscType, tracks: list[TrackView]) -> RipRoute:
+    return rip_route(disc_type, _kinds(tracks))
 
 
 async def rip_all(
@@ -75,7 +68,7 @@ async def rip_all(
     title's file is cut short, so it is reported unfinished and `stop` is set.
     A resume passes every track so the `mkv all` output positions still line
     up, and the skipped tracks get no callbacks (their new files are deleted).
-    `options.per_title` (`ARM_RIP_INVOCATION=per_title`) rips only the ticked (not SKIPPED), unsettled
+    `options.per_title` (the job's rip invocation is per_title) rips only the ticked (not SKIPPED), unsettled
     titles instead, one invocation each. `options.end_on_completion` ends each makemkvcon run once it is complete
     and its files are closed, rather than at its exit.
 
@@ -95,12 +88,12 @@ async def rip_all(
       FAILED goes to every track abcde did not produce.
     - DATA: a single dd dump assigned to the first (only) track.
     """
-    route = _rip_route(disc_type, tracks)
-    if route == _ROUTE_BACKUP:
+    route = _route_of(disc_type, tracks)
+    if route is RipRoute.BACKUP:
         await _rip_disc_backup(device_path, tracks[0], output_dir, on_track_start, on_track_done, on_track_progress)
         return
 
-    if route == _ROUTE_OPTICAL:
+    if route is RipRoute.OPTICAL:
         await rip_optical(
             device_path=device_path,
             tracks=tracks,
@@ -116,30 +109,20 @@ async def rip_all(
         )
         return
 
-    if route == _ROUTE_CD:
+    if route is RipRoute.CD:
         await _rip_audio_cd(device_path, tracks, output_dir, on_track_start, on_track_done, on_track_progress)
         return
 
-    if route == _ROUTE_DATA:
+    if route is RipRoute.DATA:
         await _rip_data_dump(device_path, tracks, output_dir, on_track_start, on_track_done, on_track_progress)
         return
 
-    await _fail_unsupported(_effective_disc_type(disc_type, tracks), tracks, on_track_done)
+    await _fail_unsupported(effective_disc_type(disc_type, _kinds(tracks)), tracks, on_track_done)
 
 
 def rip_tool(disc_type: DiscType, tracks: list[TrackView]) -> str:
     """The tool `rip_all` runs for this disc: `makemkv`, `abcde`, `dd`, or `NO_RIP_TOOL` for a disc it cannot rip."""
-    return _TOOL_BY_ROUTE[_rip_route(disc_type, tracks)]
-
-
-def _effective_disc_type(disc_type: DiscType, tracks: list[TrackView]) -> DiscType:
-    """The disc type to rip as: DATA when every track is a full-disc dump, else the type the scan gave."""
-    if tracks and all(t.kind == TrackKind.DATA_DUMP for t in tracks):
-        # A full-disc dump is a dump whatever the scan called the disc: an
-        # operator can pick the full-disc dump session for a bluray/dvd ISO,
-        # and makemkvcon must not be asked to rip it.
-        return DiscType.DATA
-    return disc_type
+    return _TOOL_BY_ROUTE[_route_of(disc_type, tracks)]
 
 
 async def _rip_disc_backup(
