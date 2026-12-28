@@ -1,6 +1,15 @@
 // The drive card's settings slide-over, rendered directly. The drives API is
 // mocked the same way as in DriveCard.branches.test.ts; the slide-over renders
 // for real.
+//
+// Open arms the coverage tool reports for the Rip method and End each title
+// fields that are Svelte's, not the panel's, and cannot run: the `?? ''` on
+// `{drive.id}` in each field's id and label `for` (a drive id is a string), the
+// `?? ''` on each select's value (ripMethodChoice and overrideChoice always
+// return a string), the `?? ''` on the default option's label (the global
+// method is always a key of RIP_METHOD_LABELS), and in each method option the
+// value effect's unchanged arm and its `?? ''` (the effect runs once: the
+// methods are a constant list of strings).
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import DriveSettingsPanel from '../DriveSettingsPanel.svelte';
@@ -22,12 +31,21 @@ const SESSIONS = [
 
 const FIELDS = [
 	{
-		label: /Pre-scan Timeout/,
+		label: /Scan time limit/,
 		key: 'prescan_timeout',
 		min: 30,
 		max: 3600,
 		unit: '(s)',
-		tooltip: 'Community recommends 600 for slow or damaged DVD/BD media'
+		tooltip:
+			'The longest a scan may run in total, even while MakeMKV keeps printing output. The host-wide disc read limit (25 minutes unless changed) stops it sooner when that is shorter'
+	},
+	{
+		label: /Scan idle limit/,
+		key: 'scan_idle_timeout_seconds',
+		min: 30,
+		max: 3600,
+		unit: '(s)',
+		tooltip: 'How long MakeMKV may print nothing before the scan is abandoned. It cannot exceed the scan time limit'
 	}
 ] as const;
 
@@ -286,18 +304,18 @@ describe('DriveSettingsPanel prescan fields', () => {
 	});
 
 	it('uses the global defaults as placeholders', () => {
-		renderPanel({}, { globalDefaults: { prescan_timeout: 600 } });
-		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['600']);
+		renderPanel({}, { globalDefaults: { prescan_timeout: 600, scan_idle_timeout_seconds: 180 } });
+		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['600', '180']);
 	});
 
 	it('has blank placeholders when no global defaults are set', () => {
 		renderPanel();
-		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['']);
+		expect(FIELDS.map((f) => input(f.label).placeholder)).toEqual(['', '']);
 	});
 
 	it('fills each input from the drive', async () => {
-		await renderSyncedPanel({ prescan_timeout: 600 });
-		expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600']);
+		await renderSyncedPanel({ prescan_timeout: 600, scan_idle_timeout_seconds: 90 });
+		expect(FIELDS.map((f) => input(f.label).value)).toEqual(['600', '90']);
 	});
 
 	describe.each(FIELDS)('$key', (f) => {
@@ -386,16 +404,16 @@ describe('DriveSettingsPanel sync', () => {
 		await rerender({ drive: createDrive({ rip_speed: 8, prescan_timeout: 900 }) });
 		await rerender({ open: true });
 		expect(input(/Rip Speed/).value).toBe('8');
-		expect(input(/Pre-scan Timeout/).value).toBe('900');
+		expect(input(/Scan time limit/).value).toBe('900');
 	});
 
 	it('keeps typed text when the drive updates while open', async () => {
 		const { rerender } = renderPanel({ rip_speed: 4, prescan_timeout: 600 });
 		await typeInto(input(/Rip Speed/), '9');
-		await typeInto(input(/Pre-scan Timeout/), '777');
+		await typeInto(input(/Scan time limit/), '777');
 		await rerender({ drive: createDrive({ rip_speed: 8, prescan_timeout: 900 }) });
 		expect(input(/Rip Speed/).value).toBe('9');
-		expect(input(/Pre-scan Timeout/).value).toBe('777');
+		expect(input(/Scan time limit/).value).toBe('777');
 	});
 });
 
@@ -407,7 +425,7 @@ describe('DriveSettingsPanel onupdate', () => {
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
 		await typeAndBlur(input(/Rip Speed/), '8');
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(2));
-		await typeAndBlur(input(/Pre-scan Timeout/), '120');
+		await typeAndBlur(input(/Scan time limit/), '120');
 		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(3));
 	});
 
@@ -415,7 +433,7 @@ describe('DriveSettingsPanel onupdate', () => {
 		renderPanel();
 		await fireEvent.change(sessionSelect(), { target: { value: 'ses_1' } });
 		await typeAndBlur(input(/Rip Speed/), '8');
-		await typeAndBlur(input(/Pre-scan Timeout/), '120');
+		await typeAndBlur(input(/Scan time limit/), '120');
 		await waitFor(() => expect(updateDriveMock).toHaveBeenCalledTimes(3));
 	});
 });
@@ -430,5 +448,121 @@ describe('DriveSettingsPanel docs links', () => {
 		expect(screen.queryByRole('link', { name: 'Docs for Rip Speed (opens in a new tab)' })).toBeNull();
 		for (const f of FIELDS)
 			expect(screen.queryByRole('link', { name: `Docs for ${f.label} (opens in a new tab)` })).toBeNull();
+	});
+});
+
+describe('DriveSettingsPanel end on completion message', () => {
+	function endSelect(): HTMLSelectElement {
+		return screen.getByTestId('drive-end-on-completion') as HTMLSelectElement;
+	}
+
+	it('labels the field and offers the default, named after the global value, then On and Off', () => {
+		renderPanel({}, { globalRip: { rip_method: 'auto', rip_end_on_completion_message: true } });
+		expect(screen.getByLabelText("End each title on MakeMKV's completion message")).toBe(endSelect());
+		expect(Array.from(endSelect().options).map((o) => o.textContent)).toEqual(['Default (On)', 'On', 'Off']);
+		expect(endSelect().value).toBe('');
+	});
+
+	it('names an Off global as Default (Off) when the panel is given no global of its own', () => {
+		renderPanel();
+		expect(endSelect().options[0].textContent).toBe('Default (Off)');
+	});
+
+	it('shows the drive override', () => {
+		renderPanel({ rip_end_on_completion_message: false });
+		expect(endSelect().value).toBe('off');
+	});
+
+	it.each([
+		['on', true],
+		['off', false],
+		['', null]
+	])('saves %j as %j', async (choice, expected) => {
+		const onupdate = vi.fn();
+		renderPanel({ rip_end_on_completion_message: choice === '' ? true : null }, { onupdate });
+		await fireEvent.change(endSelect(), { target: { value: choice } });
+		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
+		expect(updateDriveMock).toHaveBeenCalledWith('drv_1', { rip_end_on_completion_message: expected });
+	});
+
+	it('shows the error and does not refresh when the save fails, then clears it on the next save', async () => {
+		const onupdate = vi.fn();
+		updateDriveMock.mockRejectedValueOnce(new Error('nope'));
+		renderPanel({}, { onupdate });
+		await fireEvent.change(endSelect(), { target: { value: 'on' } });
+		expect((await screen.findByTestId('drive-end-on-completion-error')).textContent).toBe('nope');
+		expect(onupdate).not.toHaveBeenCalled();
+		await fireEvent.change(endSelect(), { target: { value: 'off' } });
+		await waitFor(() => expect(screen.queryByTestId('drive-end-on-completion-error')).toBeNull());
+	});
+
+	it('disables the select while the save is in flight', async () => {
+		const finish = deferredUpdate();
+		renderPanel();
+		await fireEvent.change(endSelect(), { target: { value: 'on' } });
+		await waitFor(() => expect(endSelect().disabled).toBe(true));
+		finish();
+		await waitFor(() => expect(endSelect().disabled).toBe(false));
+	});
+});
+
+describe('DriveSettingsPanel rip method', () => {
+	function methodSelect(): HTMLSelectElement {
+		return screen.getByTestId('drive-rip-method') as HTMLSelectElement;
+	}
+
+	it('labels the field and offers the default, named after the global method, then the three methods', () => {
+		renderPanel({}, { globalRip: { rip_method: 'per_title', rip_end_on_completion_message: false } });
+		expect(screen.getByLabelText('Rip method')).toBe(methodSelect());
+		expect(Array.from(methodSelect().options).map((o) => o.textContent)).toEqual([
+			'Default (Always per title)',
+			'Auto',
+			'Always full disc',
+			'Always per title'
+		]);
+		expect(methodSelect().value).toBe('');
+	});
+
+	it('names Always full disc as the default when the panel is given no global of its own', () => {
+		renderPanel();
+		expect(methodSelect().options[0].textContent).toBe('Default (Always full disc)');
+	});
+
+	it('shows the drive override', () => {
+		renderPanel({ rip_method: 'mkv_all' });
+		expect(methodSelect().value).toBe('mkv_all');
+	});
+
+	it.each([
+		['auto', 'auto'],
+		['mkv_all', 'mkv_all'],
+		['per_title', 'per_title'],
+		['', null]
+	])('saves %j as %j', async (choice, expected) => {
+		const onupdate = vi.fn();
+		renderPanel({ rip_method: choice === '' ? 'auto' : null }, { onupdate });
+		await fireEvent.change(methodSelect(), { target: { value: choice } });
+		await waitFor(() => expect(onupdate).toHaveBeenCalledTimes(1));
+		expect(updateDriveMock).toHaveBeenCalledWith('drv_1', { rip_method: expected });
+	});
+
+	it('shows the error and does not refresh when the save fails, then clears it on the next save', async () => {
+		const onupdate = vi.fn();
+		updateDriveMock.mockRejectedValueOnce(new Error('nope'));
+		renderPanel({}, { onupdate });
+		await fireEvent.change(methodSelect(), { target: { value: 'auto' } });
+		expect((await screen.findByTestId('drive-rip-method-error')).textContent).toBe('nope');
+		expect(onupdate).not.toHaveBeenCalled();
+		await fireEvent.change(methodSelect(), { target: { value: 'mkv_all' } });
+		await waitFor(() => expect(screen.queryByTestId('drive-rip-method-error')).toBeNull());
+	});
+
+	it('disables the select while the save is in flight', async () => {
+		const finish = deferredUpdate();
+		renderPanel();
+		await fireEvent.change(methodSelect(), { target: { value: 'auto' } });
+		await waitFor(() => expect(methodSelect().disabled).toBe(true));
+		finish();
+		await waitFor(() => expect(methodSelect().disabled).toBe(false));
 	});
 });
