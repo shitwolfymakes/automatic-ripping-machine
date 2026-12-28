@@ -42,9 +42,22 @@ class _Recorder:
             raise self._exc
 
 
+class _SyncRecorder:
+    """Synchronous callback recording its calls; optionally raising."""
+
+    def __init__(self, exc: Exception | None = None) -> None:
+        self.calls: list[tuple[Any, ...]] = []
+        self._exc = exc
+
+    def __call__(self, *args: Any) -> None:
+        self.calls.append(args)
+        if self._exc is not None:
+            raise self._exc
+
+
 async def _run(lines: list[bytes], state: ParserState | None = None, **kwargs: Any) -> ParserState:
     state = state or ParserState()
-    names = ("on_title_start", "on_disc_progress", "on_title_done")
+    names = ("on_title_start", "on_title_progress", "on_disc_progress", "on_title_done")
     callbacks = makemkv_stream.RipCallbacks(**{n: kwargs.pop(n) for n in names if n in kwargs})
     await makemkv_stream.stream_output(cast(Any, _Proc(lines)), state, callbacks, **kwargs)
     return state
@@ -105,6 +118,39 @@ async def test_disc_progress_reports_the_disc_wide_total_while_a_title_is_saving
     disc = _Recorder()
     state = ParserState(current_title=3, save_phase_started=True)
     await _run([PRGV], state, on_disc_progress=disc)
+    assert disc.calls == [(0.5,)]
+
+
+async def test_saving_title_reports_its_own_fraction_alongside_the_disc_wide_total() -> None:
+    """PRGV cur=2500, total=5000, max=10000 while saving gives title 0.25 and disc 0.5, the title's first."""
+    order: list[tuple[str, float]] = []
+
+    def on_title(title_idx: int | None, fraction: float) -> None:
+        order.append(("title", fraction))
+
+    async def on_disc(fraction: float) -> None:
+        order.append(("disc", fraction))
+
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([b"PRGV:2500,5000,10000"], state, on_title_progress=on_title, on_disc_progress=on_disc)
+    assert order == [("title", 0.25), ("disc", 0.5)]
+
+
+async def test_pre_save_prgv_reports_no_title_progress() -> None:
+    """PRGV during the analyse phase carries no title figure, as it carries no disc-wide one."""
+    title = _SyncRecorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []
+
+
+async def test_a_failing_title_progress_callback_is_logged_and_the_disc_report_still_goes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    disc = _Recorder()
+    state = ParserState(current_title=3, save_phase_started=True)
+    await _run([PRGV], state, on_title_progress=_SyncRecorder(ValueError("bad")), on_disc_progress=disc)
+    _assert_one(caplog, logging.DEBUG, "title progress callback raised: bad")
     assert disc.calls == [(0.5,)]
 
 
@@ -294,29 +340,50 @@ async def test_unparseable_msg_only_logs_debug(caplog: pytest.LogCaptureFixture)
     assert [r.levelno for r in caplog.records if r.levelno > logging.DEBUG] == []
 
 
-async def test_msg_5003_without_title_index_warns(caplog: pytest.LogCaptureFixture) -> None:
+def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+
+
+async def test_msg_5003_without_title_index_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """The first MSG:5003 error already warns with its text, so its missing title number is noted at debug."""
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = 'MSG:5003,0,1,"Failed to save","Failed to save %1","abc"'
     state = await _run([line.encode()])
     assert state.titles == {}
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
-    _assert_one(caplog, logging.DEBUG, f"makemkvcon: {line}")
+    _assert_one(caplog, logging.DEBUG, f"MSG:5003 without an eligible title number: {line}")
+    assert _warnings(caplog) == ["makemkvcon error: Failed to save"]
     assert state.diagnostics == ["Failed to save"]
 
 
-async def test_msg_5003_without_any_args_warns(caplog: pytest.LogCaptureFixture) -> None:
+async def test_a_later_msg_5003_without_an_eligible_title_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A MSG:5003 after the first is not warned as an error; with no eligible title to carry its reason, it warns
+    once on its own so the job log still shows it."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    first = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
+    later = 'MSG:5003,0,2,"Failed to save title 5","fmt","5","/raw/a_t05.mkv"'
+    state = await _run([first.encode(), later.encode()], eligible_source_indexes=[0, 1])
+    assert state.titles[0].fail_reason == "Failed to save title 0"
+    assert _warnings(caplog) == [
+        "makemkvcon error: Failed to save title 0",
+        f"MSG:5003 without an eligible title number: {later}",
+        "makemkvcon: 1 more MSG 5003 errors after the first",
+    ]
+
+
+async def test_a_msg_5003_with_no_text_or_title_logs_one_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """A MSG:5003 too short to render as an error is not warned as one, so it warns on its own."""
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     line = "MSG:5003,0,0,bare"
     state = await _run([line.encode()])
     assert state.titles == {}
     assert state.diagnostics == []
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    assert _warnings(caplog) == [f"MSG:5003 without an eligible title number: {line}"]
 
 
 async def test_msg_5003_with_index_sets_unescaped_fail_reason() -> None:
     line = r'MSG:5003,0,2,"Failed to save \"weird\" title","Failed %1","2","/raw/x.mkv"'
-    state = await _run([line.encode()])
-    assert state.titles[2].fail_reason == 'Failed to save "weird" title'
+    state = await _run([line.encode()], eligible_source_indexes=[0, 1, 4])
+    assert state.titles[4].fail_reason == 'Failed to save "weird" title'
 
 
 async def test_call_safely_awaits_callback_with_args(caplog: pytest.LogCaptureFixture) -> None:
@@ -449,30 +516,51 @@ async def test_apply_milestone_true_for_other_prgt_and_marks_save_phase(caplog: 
 async def test_apply_msg_true_for_msg_false_for_non_msg(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
-    parser = _parser(state)
+    parser = _parser(state, eligible=[0, 1, 2])
     assert await parser._apply_msg("PRGV:1,2,3") is False
     assert caplog.records == []
     line = 'MSG:5003,0,2,"Failed to save title 2 to file x","Failed to save title %1 to file %2","2","x"'
     assert await parser._apply_msg(line) is True
     assert state.diagnostics == ["Failed to save title 2 to file x"]
     assert state.titles[2].fail_reason == "Failed to save title 2 to file x"
-    _assert_one(caplog, logging.DEBUG, f"makemkvcon: {line}")
+    _assert_one(caplog, logging.WARNING, "makemkvcon error: Failed to save title 2 to file x")
 
 
 def test_record_title_failure_with_index_stores_unescaped_reason() -> None:
     state = ParserState()
     line = r'MSG:5003,0,2,"Failed \"x\" to save","fmt","3","y"'
-    _parser(state)._record_title_failure(line, ["3", "y"])
-    assert state.titles[3].fail_reason == 'Failed "x" to save'
+    assert _parser(state, eligible=[0, 2, 5, 6])._record_title_failure(line, ["3", "y"]) is True
+    assert state.titles[6].fail_reason == 'Failed "x" to save'
 
 
-def test_record_title_failure_without_index_warns_and_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
+def test_record_title_failure_without_index_leaves_state(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG, logger=LOGGER)
     state = ParserState()
     line = 'MSG:5003,0,2,"nope","fmt"'
-    _parser(state)._record_title_failure(line, [])
+    assert _parser(state, eligible=[0])._record_title_failure(line, []) is False
     assert state == ParserState()
-    _assert_one(caplog, logging.WARNING, f"MSG:5003 without parseable title index: {line}")
+    assert caplog.records == []
+
+
+@pytest.mark.parametrize("number", ["-1", "1"])
+def test_record_title_failure_outside_the_eligible_list_leaves_state(number: str) -> None:
+    state = ParserState()
+    line = f'MSG:5003,0,2,"Failed to save title {number}","fmt","{number}","/raw/x.mkv"'
+    assert _parser(state, eligible=[4])._record_title_failure(line, [number, "/raw/x.mkv"]) is False
+    assert state == ParserState()
+
+
+@pytest.mark.parametrize(
+    ("line", "attributed"),
+    [
+        ('MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"', True),
+        ('MSG:5003,0,2,"Failed to save title 3","fmt","3","/raw/a_t03.mkv"', False),
+        ('MSG:2018,0,1,"write error","fmt","x"', True),
+        ("MSG:abc", True),
+    ],
+)
+def test_capture_title_failure_is_false_only_for_a_5003_without_an_eligible_title(line: str, attributed: bool) -> None:
+    assert _parser(ParserState(), eligible=[4])._capture_title_failure(line) is attributed
 
 
 async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -569,3 +657,111 @@ async def test_partial_save_progress_is_not_a_completion():
     state = await _run([b'PRGT:5024,0,"Saving all titles to MKV files"', b"PRGV:99,99,100"])
     assert state.save_full_at is None
     assert not state.completed.is_set()
+async def test_title_progress_names_the_title_it_belongs_to_across_a_title_change() -> None:
+    """PRGC position 0, PRGV, PRGC position 1, PRGV: each report carries the title saving at that moment."""
+    title = _SyncRecorder()
+    await _run(
+        [
+            b'PRGT:5024,0,"Saving all titles"',
+            b'PRGC:5017,0,"Saving"',
+            b"PRGV:900,450,2000",
+            b'PRGC:5017,1,"Saving"',
+            b"PRGV:0,1000,2000",
+        ],
+        on_title_progress=title,
+        eligible_source_indexes=[4, 7],
+    )
+    assert title.calls == [(4, 0.45), (7, 0.0)]
+
+
+async def test_title_progress_names_no_title_when_none_has_been_announced() -> None:
+    title = _SyncRecorder()
+    await _run([PRGV], on_title_progress=title)
+    assert title.calls == []
+
+
+async def test_a_failure_cause_from_an_earlier_title_is_not_given_to_a_later_failure() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failure = 'MSG:5003,0,2,"Failed to save title 1","Failed to save title %1","1","/raw/b_t01.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), b'PRGC:5017,1,"Saving to MKV file"', failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    assert state.titles[1].fail_reason == "Failed to save title 1"
+    assert state.pending_cause is None
+
+
+async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failures = [f'MSG:5003,0,2,"Failed to save title {n}","fmt","{n}","/raw/a_t0{n}.mkv"' for n in (0, 1)]
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), *(f.encode() for f in failures)]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    expected = "Error 'Scsi error - MEDIUM ERROR' occurred"
+    assert state.titles[0].fail_reason == f"Failed to save title 0: {expected}"
+    assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"
+
+
+async def test_the_last_of_several_causes_in_a_title_names_its_failure() -> None:
+    """A read error then a write error before the title fails: the failure carries the write error, the cause
+    MakeMKV reported last."""
+    read = (
+        "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '1'\","
+        '"fmt","a","/dev/sr0","1"'
+    )
+    write = (
+        "MSG:2018,0,3,\"Error 'No space left on device' occurred while writing data to '/raw/a_t00.mkv' at offset "
+        '\'9\'","fmt","a","/raw/a_t00.mkv","9"'
+    )
+    failure = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', read.encode(), write.encode(), failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0])
+    assert state.titles[0].fail_reason == (
+        "Failed to save title 0: Error 'No space left on device' occurred while writing data to the file at offset '9'"
+    )
+
+
+async def test_repeated_errors_of_a_code_warn_once_and_are_counted_at_the_end(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    lines = [f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(5)]
+    lines += [b'MSG:5037,516,0,"Copy complete. 0 titles saved, 1 failed.","fmt"']
+    state = await _run(lines)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        "makemkvcon error: write error 0",
+        "makemkvcon error: Copy complete. 0 titles saved, 1 failed.",
+        "makemkvcon: 4 more MSG 2018 errors after the first",
+    ]
+    assert state.error_counts == {2018: 5, 5037: 1}
+    assert state.diagnostics == [
+        "write error 0",
+        "write error 1",
+        "write error 2",
+        "Copy complete. 0 titles saved, 1 failed.",
+    ]
+    assert state.diagnostic_counts == {2018: 3, 5037: 1}
+
+
+class _OpenStream(_Stream):
+    """Hands out its lines, then waits for more like a makemkvcon that is still running."""
+
+    async def readline(self) -> bytes:
+        if self._lines:
+            return self._lines.pop(0)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+async def test_repeated_errors_are_counted_when_the_stream_is_cancelled(caplog: pytest.LogCaptureFixture) -> None:
+    """A timeout, a stop or a cancelled caller cancels the streamer before stdout ends: the count of repeated
+    errors is still logged."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    proc = _Proc([])
+    proc.stdout = _OpenStream([f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(3)])
+    streamer = asyncio.create_task(
+        makemkv_stream.stream_output(cast(Any, proc), ParserState(), makemkv_stream.RipCallbacks())
+    )
+    await asyncio.sleep(0)
+    streamer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await streamer
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["makemkvcon error: write error 0", "makemkvcon: 2 more MSG 2018 errors after the first"]

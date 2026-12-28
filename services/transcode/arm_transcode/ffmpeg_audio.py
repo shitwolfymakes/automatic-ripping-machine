@@ -28,6 +28,7 @@ from pathlib import Path
 
 from arm_common.schemas import MusicTags
 from arm_transcode.ffmpeg_progress import ProgressCallback, consume_progress, drain_stderr
+from arm_transcode.stop import run_until_stopped
 
 logger = logging.getLogger("arm_transcode.ffmpeg_audio")
 
@@ -151,12 +152,14 @@ async def transcode_audio(
     preset_ref: str,
     duration_seconds: int | None,
     progress_callback: ProgressCallback,
+    stop: asyncio.Event,
     tags: MusicTags | None = None,
     cover_path: Path | None = None,
 ) -> int:
     """Run ffmpeg to re-encode `input_path` → `output_path`, tagged with `tags` and `cover_path`.
 
-    Returns the final file size in bytes; raises `RuntimeError` on non-zero exit.
+    Returns the final file size in bytes; raises `RuntimeError` on non-zero exit
+    and `EncodeStopped` once `stop` is set, ending ffmpeg first.
     """
     cmd = build_audio_command(
         input_path=input_path, output_path=output_path, preset_ref=preset_ref, tags=tags, cover_path=cover_path
@@ -175,8 +178,7 @@ async def transcode_audio(
     stderr_task = asyncio.create_task(drain_stderr(proc.stderr, stderr_buf))
 
     try:
-        await consume_progress(proc.stdout, duration_seconds, progress_callback)
-        rc = await proc.wait()
+        rc = await run_until_stopped(proc, _read_until_exit(proc, duration_seconds, progress_callback), stop)
     finally:
         with contextlib.suppress(asyncio.CancelledError):
             await stderr_task
@@ -186,3 +188,10 @@ async def transcode_audio(
         raise RuntimeError(f"ffmpeg exited rc={rc}\nstderr tail:\n{tail}")
 
     return output_path.stat().st_size
+
+
+async def _read_until_exit(proc: asyncio.subprocess.Process, duration_seconds: int | None, cb: ProgressCallback) -> int:
+    """Feed ffmpeg's progress to `cb` until its stdout closes, then return its exit code."""
+    assert proc.stdout is not None
+    await consume_progress(proc.stdout, duration_seconds, cb)
+    return await proc.wait()

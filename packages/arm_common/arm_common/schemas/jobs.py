@@ -1,6 +1,6 @@
 from datetime import datetime
 from collections.abc import Callable
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 
@@ -10,6 +10,7 @@ from arm_common.enums import (
     NON_TERMINAL_JOB_STATUSES,
     RESOLVABLE_JOB_STATUSES,
     TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
     DiscType,
     JobStatus,
     MediaType,
@@ -22,7 +23,7 @@ from arm_common.enums import (
 )
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
-from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta
+from arm_common.schemas.job_metadata import ExternalIds, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
 
 
 class ResolveMatch(BaseModel):
@@ -182,15 +183,15 @@ class TranscodeProgressSummary(BaseModel):
     aggregating ALL of a job's `SessionApplication` rows. `state` is the
     job-level rollup (see `_summarize_transcode_progress`): `transcoding`
     while any session is in-flight, `done`/`done_partial`/`failed` once all
-    are terminal. `None` on `JobView` means no session was applied (the job
+    are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
     is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
     mean of the job's task `progress_pct`. `tasks_active` counts the tasks
-    that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
-    claimed): while it is above 0 the job cannot be deleted.
+    that `transcode_task_blocks_job_delete` (in progress, or queued and
+    spawned in any pool): while it is above 0 the job cannot be deleted.
     """
 
-    state: Literal["transcoding", "done", "done_partial", "failed"]
+    state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
     tasks_total: int
     tasks_done: int
     tasks_failed: int
@@ -212,9 +213,19 @@ class JobActions(BaseModel):
     can_delete: bool
 
 
+def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, Any] | None) -> bool:
+    """Does the job's finished rip hold its after-rip pass for resolve? An
+    unidentified disc that is neither video nor an audio CD does: its paths
+    would come from the raw volume label. An unidentified DVD or Blu-ray
+    does not (its auto-apply waits instead), and neither does a CD: it is
+    applied at once, its files named with what is known (defaults for
+    anything blank)."""
+    return disc_type not in VIDEO_DISC_TYPES and disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
+
+
 def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
     """`transcode_active`: a running transcode task (in progress, or queued
-    with a GPU claimed), which a delete would pull out from under its
+    and spawned in any pool), which a delete would pull out from under its
     transcoder, so the delete is refused."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,

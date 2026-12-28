@@ -4,7 +4,7 @@ from sqlalchemy import Column, DateTime, Float, ForeignKey, Index, Integer, Stri
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import created_at_column, enum_column, updated_at_column
-from arm_common.enums import TranscodeTaskStatus
+from arm_common.enums import TranscodePool, TranscodeTaskStatus
 from arm_common.ulid import new_id
 
 
@@ -44,6 +44,19 @@ class TranscodeTask(SQLModel, table=True):
             "transcode_task_status",
             server_default=TranscodeTaskStatus.QUEUED.value,
         )
+    )
+    # The GPU this task holds while it is live (queued or in progress); that
+    # row is the claim. NULL for CPU and audio tasks and for a task that has
+    # not claimed a device yet.
+    gpu_id: str | None = Field(
+        default=None,
+        sa_column=Column(String, ForeignKey("gpus.id", ondelete="SET NULL"), nullable=True, index=True),
+    )
+    # The pool this task occupies once spawned. NULL until the dispatcher
+    # spawns it. A live slot is a task with a pool and a queued or
+    # in-progress status; a queued task with a pool is awaiting its claim.
+    pool: TranscodePool | None = Field(
+        default=None, sa_column=enum_column(TranscodePool, "transcode_pool", nullable=True)
     )
     claimed_by: str | None = Field(default=None)
     claim_heartbeat_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))

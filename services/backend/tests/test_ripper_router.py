@@ -905,9 +905,9 @@ def test_identify_video_miss_as_tv_routes_the_tracks_through_the_tv_session() ->
     assert {t.source_ref: t.excluded for t in _added_tracks(db)} == {"1": False, "2": False, "3": False, "4": True}
 
 
-def test_identify_cd_miss_keeps_awaiting_user_id_without_tracks() -> None:
+def test_identify_data_disc_miss_keeps_awaiting_user_id_without_tracks() -> None:
     db = _miss_db(block_on_miss=True)
-    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan("cd"))
+    out = _identify(_make_app(db, dispatcher=_Dispatcher(None)), _four_title_scan("data"))
     assert out["status"] == "awaiting_user_id"
     assert out["media_type"] is None
     assert "unidentified" not in (out["metadata_json"].get("flags") or {})
@@ -1086,7 +1086,7 @@ def test_identify_snapshots_drive_serial_onto_job() -> None:
     assert r.json()["drive_serial"] == "SN-ABC"
 
 
-def test_identify_cd_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
+def test_identify_data_disc_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
     db.rows["config"] = [_config(block_on_miss=True)]
@@ -1095,13 +1095,34 @@ def test_identify_cd_miss_with_block_on_miss_awaits_user(signing_key: bytes) -> 
     with TestClient(app) as client:
         r = client.post(
             "/api/ripper/identify",
-            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("data")},
             headers=_SERVICE_AUTH,
         )
     assert r.status_code == 200
     assert r.json()["status"] == "awaiting_user_id"
     assert r.json()["title"] == "MY_DISC"
     assert any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
+
+
+def test_identify_data_disc_miss_without_block_rips_as_unidentified() -> None:
+    """With block_on_miss off, a missed data disc does not wait for the
+    operator: it is IDENTIFIED under its label, flagged unidentified."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=False)]
+    hub = _Hub()
+    app = _make_app(db, dispatcher=_Dispatcher(None), hub=hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("data")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["title"] == "MY_DISC"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert not any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
 
 
 def test_identify_cd_miss_without_block_marks_identified_unidentified() -> None:
@@ -1120,7 +1141,7 @@ def test_identify_cd_miss_without_block_marks_identified_unidentified() -> None:
     assert r.json()["metadata_json"]["flags"]["unidentified"] is True
 
 
-@pytest.mark.parametrize(("disc_type", "status"), [("dvd", "awaiting_review"), ("cd", "awaiting_user_id")])
+@pytest.mark.parametrize(("disc_type", "status"), [("dvd", "awaiting_review"), ("data", "awaiting_user_id")])
 def test_identify_timeout_records_diagnostic(job_log: LineCapture, disc_type: str, status: str) -> None:
     db = FakeSession()
     db.rows["drives"] = [_drive()]
@@ -1138,6 +1159,46 @@ def test_identify_timeout_records_diagnostic(job_log: LineCapture, disc_type: st
     [timeout] = job_log.lines(logger_prefix="arm_backend.identify_flow", level="info")
     assert timeout["msg"] == "identify dispatch_timeout"
     assert timeout["job_id"] == r.json()["id"]
+
+
+@pytest.mark.parametrize("block_on_miss", [True, False])
+def test_identify_cd_miss_rips_unidentified_whatever_block_on_miss(block_on_miss: bool) -> None:
+    """A CD MusicBrainz doesn't know never parks for identity: block_on_miss
+    is for video discs. It goes straight to the rip, flagged unidentified."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=block_on_miss)]
+    hub = _Hub()
+    app = _make_app(db, dispatcher=_Dispatcher(None), hub=hub)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["title"] == "MY_DISC"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert r.json()["metadata_json"]["flags"].get("dispatch_timeout", False) is False
+    assert not any(e["event_type"] == "rip.needs_user_input" for e in hub.events)
+
+
+def test_identify_cd_timeout_rips_unidentified_and_records_diagnostic() -> None:
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True)]
+    app = _make_app(db, dispatcher=_Dispatcher(raise_timeout=True))
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")},
+            headers=_SERVICE_AUTH,
+        )
+    assert r.status_code == 200
+    assert r.json()["status"] == "identified"
+    assert r.json()["metadata_json"]["flags"]["unidentified"] is True
+    assert r.json()["metadata_json"]["flags"]["dispatch_timeout"] is True
 
 
 _MISS = {"source": "tmdb", "step": "title", "kind": "movie", "outcome": "miss", "detail": "MY DISC"}
@@ -1938,9 +1999,78 @@ def test_recovery_abandon_transitions_and_emits() -> None:
         r = client.post("/api/ripper/jobs/job_01JZXR7K3M5Q8N4VWA0000H05/recovery-abandon", headers=_SERVICE_AUTH)
     assert r.status_code == 200
     assert r.json()["status"] == "abandoned"
-    assert any(e["event_type"] == "rip.abandoned" for e in hub.events)
+    # The ripper is the caller: it gets no job.abandoned command.
+    assert [e["event_type"] for e in hub.events] == ["rip.abandoned"]
     # The abandon is saved, not just flushed and rolled back with the request.
     assert db.committed == 1
+
+
+# --- /disc-removed (the disc left the drive while the job waited to rip) -------
+
+_REMOVED_ID = "job_01JZXR7K3M5Q8N4VWA0000R01"
+
+
+def _post_disc_removed(db: FakeSession, hub: _Hub) -> Any:
+    with TestClient(_make_app(db, hub=hub)) as client:
+        return client.post(f"/api/ripper/jobs/{_REMOVED_ID}/disc-removed", headers=_SERVICE_AUTH)
+
+
+@pytest.mark.parametrize(
+    "status", [JobStatus.CREATED, JobStatus.AWAITING_USER_ID, JobStatus.IDENTIFIED, JobStatus.AWAITING_REVIEW]
+)
+def test_disc_removed_abandons_a_waiting_job_without_commanding_the_ripper(status: JobStatus) -> None:
+    """A job still waiting to rip is abandoned and saved. The ripper is the
+    caller and has already stopped waiting, so it gets no job.abandoned command
+    (and nothing to eject: the disc is already out)."""
+    db = FakeSession()
+    hub = _Hub()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=status)]
+    r = _post_disc_removed(db, hub)
+    assert r.status_code == 200
+    assert r.json()["status"] == "abandoned"
+    assert [e["event_type"] for e in hub.events] == ["rip.abandoned"]
+    assert db.committed == 1
+
+
+@pytest.mark.parametrize(
+    "status",
+    [JobStatus.RIPPING, JobStatus.RIPPED, JobStatus.RIPPED_AWAITING_IDENTIFY, JobStatus.ABANDONED, JobStatus.FAILED],
+)
+def test_disc_removed_leaves_a_ripping_or_finished_job_alone(status: JobStatus) -> None:
+    """Idempotent: a job that is ripping (the rip handles drive loss itself),
+    finished, or already abandoned is returned unchanged."""
+    db = FakeSession()
+    hub = _Hub()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=status)]
+    r = _post_disc_removed(db, hub)
+    assert r.status_code == 200
+    assert r.json()["status"] == status.value
+    assert hub.events == []
+    assert db.committed == 0
+
+
+def test_disc_removed_unknown_job_404() -> None:
+    r = _post_disc_removed(FakeSession(), _Hub())
+    assert r.status_code == 404
+    assert r.json() == {"detail": f"unknown job_id: {_REMOVED_ID}"}
+
+
+def test_disc_removed_requires_the_service_token() -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=JobStatus.AWAITING_REVIEW)]
+    with TestClient(_make_app(db)) as client:
+        r = client.post(f"/api/ripper/jobs/{_REMOVED_ID}/disc-removed")
+    assert r.status_code == 401
+    assert db.rows["jobs"][0].status is JobStatus.AWAITING_REVIEW
+
+
+def test_disc_removed_logs_why_in_the_jobs_context(job_log: LineCapture) -> None:
+    db = FakeSession()
+    db.rows["jobs"] = [_job(_REMOVED_ID, status=JobStatus.AWAITING_REVIEW)]
+    _post_disc_removed(db, _Hub())
+    (line,) = job_log.lines(event="job.disc_removed")
+    assert line["msg"] == "disc removed from the drive; job abandoned"
+    assert line["job_id"] == _REMOVED_ID
 
 
 def test_recovery_abandon_unknown_404() -> None:
@@ -2682,6 +2812,153 @@ def test_identify_reuses_pre_rip_job_no_duplicate() -> None:
     assert new_fps == []  # no duplicate fingerprint rows
 
 
+def _identify_with_fingerprint(db: FakeSession, hub: _Hub, value: str) -> Any:
+    scan = _scan_dict("dvd")
+    scan["fingerprints"] = [{"algo": "crc64", "value": value}]
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result=None), hub=hub)) as client:
+        return client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+
+def test_identify_of_a_different_disc_abandons_the_drives_waiting_jobs(job_log: LineCapture) -> None:
+    """A drive holds one disc: a new disc identified on it means the drive's
+    jobs still waiting to rip lost theirs. They are abandoned (no ripper
+    command; the ripper is the caller) with a job-log line saying why. A
+    ripping job, and waiting jobs on other drives, are left alone."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
+    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    ripping = _job("job_ripping", status=JobStatus.RIPPING, disc_type="dvd")
+    elsewhere = _job("job_elsewhere", status=JobStatus.AWAITING_USER_ID, disc_type="dvd")
+    elsewhere.drive_id = "drv_y"
+    db.rows["jobs"] = [held, ripping, elsewhere]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    hub = _Hub()
+
+    resp = _identify_with_fingerprint(db, hub, "xyz")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] not in {"job_held", "job_ripping", "job_elsewhere"}
+    assert held.status is JobStatus.ABANDONED
+    assert ripping.status is JobStatus.RIPPING
+    assert elsewhere.status is JobStatus.AWAITING_USER_ID
+    abandoned = [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+    assert [(e["event_type"], e["payload"]["job_id"]) for e in abandoned] == [("rip.abandoned", "job_held")]
+    (line,) = job_log.lines(event="job.disc_replaced")
+    assert line["msg"] == "a different disc went into the drive; job abandoned"
+    assert line["job_id"] == "job_held"
+
+
+def test_a_failed_identify_logs_no_disc_replaced_line(job_log: LineCapture) -> None:
+    """The abandon of a replaced disc's job is part of identify's transaction: when identify fails before it
+    commits, the abandon rolls back, so no job-log line may say the job was abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=False)]
+    db.rows["jobs"] = [_job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    db.commit_raises = RuntimeError("database went away")
+
+    with pytest.raises(RuntimeError, match="database went away"):
+        _identify_with_fingerprint(db, _Hub(), "xyz")
+
+    assert job_log.lines(event="job.disc_replaced") == []
+
+
+def test_identify_of_the_same_disc_keeps_its_hold() -> None:
+    """The same disc seen again (a re-seat or a spin-up) lands in its waiting
+    job unchanged: still held, per-job pause and countdown anchor kept."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
+    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, disc_type="dvd")
+    anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    held.manual_pause = True
+    held.wait_start_time = anchor
+    db.rows["jobs"] = [held]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    hub = _Hub()
+
+    resp = _identify_with_fingerprint(db, hub, "abc")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] == "job_held"
+    assert held.status is JobStatus.AWAITING_REVIEW
+    assert held.manual_pause is True
+    assert held.wait_start_time == anchor
+    assert not [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+
+
+def _held_dvd_with_crc64() -> Job:
+    """A paused DVD held for review: crc64 and scan stored by its identify, an operator-edited title, a countdown anchor."""
+    held = _job("job_held", status=JobStatus.AWAITING_REVIEW, meta={"scan_result": _scan_dict("dvd")})
+    held.title = "Operator Title"
+    held.manual_pause = True
+    held.wait_start_time = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    return held
+
+
+def _identify_without_fingerprints(db: FakeSession, hub: _Hub, scan: dict[str, Any]) -> Any:
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result=None), hub=hub)) as client:
+        return client.post(
+            "/api/ripper/identify",
+            json={"drive_id": "drv_x", "scan_result": {**scan, "fingerprints": []}},
+            headers=_SERVICE_AUTH,
+        )
+
+
+def test_identify_of_the_same_disc_without_fingerprints_keeps_its_hold(job_log: LineCapture) -> None:
+    """A probe that missed (slow spin-up, ripper restart) sends no fingerprints;
+    the held disc's stored scan still matches, so its job, pause, identity and
+    countdown anchor are kept and nothing is abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    held = _held_dvd_with_crc64()
+    db.rows["jobs"] = [held]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+    hub = _Hub()
+
+    resp = _identify_without_fingerprints(db, hub, _scan_dict("dvd"))
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] == "job_held"
+    assert held.status is JobStatus.AWAITING_REVIEW
+    assert held.manual_pause is True
+    assert held.title == "Operator Title"
+    assert held.wait_start_time == datetime(2026, 11, 1, tzinfo=timezone.utc)
+    assert [r for r in db.added if type(r).__name__ == "Job"] == []
+    assert not [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+    assert job_log.lines(event="job.disc_replaced") == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"volume_label": "OTHER_DISC"}, {"titles": [{"index": 1, "duration_seconds": 3000}]}],
+    ids=["label", "titles"],
+)
+def test_identify_of_a_different_disc_without_fingerprints_abandons_the_held_job(
+    change: dict[str, Any], job_log: LineCapture
+) -> None:
+    """With no fingerprints to go on, a different label or title list is a different disc."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    held = _held_dvd_with_crc64()
+    db.rows["jobs"] = [held]
+    db.rows["disc_fingerprints"] = [DiscFingerprint(job_id="job_held", algo="crc64", value="abc")]
+
+    resp = _identify_without_fingerprints(db, _Hub(), {**_scan_dict("dvd"), **change})
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] != "job_held"
+    assert held.status is JobStatus.ABANDONED
+    (line,) = job_log.lines(event="job.disc_replaced")
+    assert line["job_id"] == "job_held"
+
+
 def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints() -> None:
     """A ripper started again for a rip parked at a review gate re-identifies
     the ISO; ISO scans carry no fingerprints, so the parked job is matched by
@@ -2707,6 +2984,90 @@ def test_identify_on_a_virtual_drive_reuses_its_parked_job_without_fingerprints(
     assert resp.status_code == 200
     assert resp.json()["id"] == "job_parked"
     assert [r for r in db.added if type(r).__name__ == "Job"] == []
+
+
+_CD_DISC_ID = "Wn8eRBtfLDfM0qjYPdxrz.Zjs_U-"
+
+
+def _cd_job(job_id: str, *, status: JobStatus, drive_id: str = "drv_x") -> Job:
+    """A CD job whose stored scan carries `_CD_DISC_ID`, as identify leaves it."""
+    job = _job(
+        job_id,
+        status=status,
+        disc_type=DiscType.CD,
+        meta={"scan_result": {**_scan_dict("cd"), "musicbrainz_disc_id": _CD_DISC_ID}},
+    )
+    job.drive_id = drive_id
+    return job
+
+
+def _identify_cd(db: FakeSession, hub: _Hub, disc_id: str) -> Any:
+    """Identify an audio CD on drv_x: like every CD scan, no fingerprints, only a disc id and TOC."""
+    scan = {**_scan_dict("cd"), "musicbrainz_disc_id": disc_id, "cd_toc": "1 2 30000 150 15000"}
+    with TestClient(_make_app(db, dispatcher=_Dispatcher(result=None), hub=hub)) as client:
+        return client.post(
+            "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": scan}, headers=_SERVICE_AUTH
+        )
+
+
+@pytest.mark.parametrize("status", [JobStatus.AWAITING_REVIEW, JobStatus.AWAITING_USER_ID])
+def test_identify_of_the_same_cd_keeps_its_hold(status: JobStatus, job_log: LineCapture) -> None:
+    """A CD scan has no fingerprints; the held CD seen again (a re-seat or a long
+    spin-up) is matched by its MusicBrainz disc id and lands in its waiting job
+    unchanged: still held, per-job pause and countdown anchor kept, nothing abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True, ripping_paused=True)]
+    held = _cd_job("job_held", status=status)
+    anchor = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    held.manual_pause = True
+    held.wait_start_time = anchor
+    db.rows["jobs"] = [held]
+    hub = _Hub()
+
+    resp = _identify_cd(db, hub, _CD_DISC_ID)
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] == "job_held"
+    assert held.status is status
+    assert held.manual_pause is True
+    assert held.wait_start_time == anchor
+    assert [r for r in db.added if type(r).__name__ == "Job"] == []
+    assert not [e for e in hub.events if e["event_type"] in {"rip.abandoned", "job.abandoned"}]
+    assert job_log.lines(event="job.disc_replaced") == []
+
+
+def test_identify_of_a_different_cd_abandons_the_held_one(job_log: LineCapture) -> None:
+    """A CD with another disc id is another disc: a new job, and the held CD's job is abandoned."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    held = _cd_job("job_held", status=JobStatus.AWAITING_REVIEW)
+    db.rows["jobs"] = [held]
+    hub = _Hub()
+
+    resp = _identify_cd(db, hub, "a-different-disc-id")
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] != "job_held"
+    assert held.status is JobStatus.ABANDONED
+    (line,) = job_log.lines(event="job.disc_replaced")
+    assert line["job_id"] == "job_held"
+
+
+def test_identify_does_not_reuse_a_held_cd_on_another_drive() -> None:
+    """The disc id match is per drive: the same CD held on drv_y does not take drv_x's scan."""
+    db = FakeSession()
+    db.rows["drives"] = [_drive()]
+    db.rows["config"] = [_config(block_on_miss=True, hold_for_review=True)]
+    elsewhere = _cd_job("job_elsewhere", status=JobStatus.AWAITING_REVIEW, drive_id="drv_y")
+    db.rows["jobs"] = [elsewhere]
+
+    resp = _identify_cd(db, _Hub(), _CD_DISC_ID)
+
+    assert resp.status_code == 200
+    assert resp.json()["id"] != "job_elsewhere"
+    assert elsewhere.status is JobStatus.AWAITING_REVIEW
 
 
 def test_identify_terminal_match_mints_fresh() -> None:
@@ -3119,15 +3480,17 @@ def test_rip_complete_unidentified_video_rip_with_an_excluded_failure_runs_after
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
 
 
-def test_rip_complete_unidentified_cd_parks_awaiting_identify(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """A CD placeholder rip (identify missed, block_on_miss=false) that ripped
+def test_rip_complete_unidentified_data_disc_parks_awaiting_identify(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """A data-disc placeholder rip (identify missed, block_on_miss=false) that ripped
     clean parks at ripped_awaiting_identify: transcode is gated on identity,
     so neither the parked application nor auto-apply may fire yet."""
     from arm_backend import config as bcfg
 
     bcfg.settings.MEDIA_ROOT = str(tmp_path)
     db = FakeSession()
-    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.CD, meta={"unidentified": True})]
+    db.rows["jobs"] = [_job(status=JobStatus.RIPPING, disc_type=DiscType.DATA, meta={"unidentified": True})]
     db.rows["drives"] = [_drive()]
     db.rows["tracks"] = [_track("t1", status=TrackStatus.DONE)]
     _seed_parked_session(db)
@@ -3192,6 +3555,37 @@ def test_rip_complete_partial_unidentified_cd_does_not_run_after_rip(
     assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
     assert db.rows["transcode_tasks"] == []
     assert not any(e["event_type"] == "session.queued" for e in hub.events)
+
+
+@pytest.mark.parametrize(
+    ("track_statuses", "expected"),
+    [([TrackStatus.DONE], "ripped"), ([TrackStatus.DONE, TrackStatus.FAILED], "ripped_partial")],
+)
+def test_rip_complete_unidentified_cd_is_applied_at_once(
+    monkeypatch: pytest.MonkeyPatch, track_statuses: list[TrackStatus], expected: str
+) -> None:
+    """A CD MusicBrainz missed does not wait for its identity: rip-complete
+    leaves it RIPPED (or RIPPED_PARTIAL) and runs the after-rip step, so its
+    files are named with what is known."""
+    import arm_backend.routers.ripper as ripper_mod
+
+    calls: list[str] = []
+
+    async def _spy_after_rip(_session: Any, job: Job, _hub: Any) -> list[Any]:
+        calls.append(job.id)
+        return []
+
+    monkeypatch.setattr(ripper_mod, "after_rip", _spy_after_rip)
+    db = FakeSession()
+    cd = _job(status=JobStatus.RIPPING, meta={"flags": {"unidentified": True}})
+    cd.disc_type = DiscType.CD
+    db.rows["jobs"] = [cd]
+    db.rows["drives"] = [_drive()]
+    db.rows["tracks"] = [_track(f"t{i}", status=st, index=i) for i, st in enumerate(track_statuses, start=1)]
+    r = _rip_complete(db, _Hub(), monkeypatch)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == expected
+    assert calls == [cd.id]
 
 
 # --- identify records the identified kind + pending session --
@@ -4516,7 +4910,7 @@ def test_identify_miss_emits_missed_with_the_attempt_reason(job_log: LineCapture
         r = c.post(
             "/api/ripper/identify", json={"drive_id": "drv_x", "scan_result": _scan_dict("cd")}, headers=_SERVICE_AUTH
         )
-    assert r.json()["status"] == "awaiting_user_id"
+    assert r.json()["status"] == "identified"
     [missed] = job_log.lines(event="identify.missed")
     assert missed["job_id"] == r.json()["id"]
     assert missed["fields"] == {"provider": "musicbrainz", "reason": "no release fits the track layout"}

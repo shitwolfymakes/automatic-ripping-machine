@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 import httpx
 
 from arm_common import Job
-from arm_common.schemas import JobView, RipStartResponse, ScanResult
+from arm_common.schemas import JobView, RipStartResponse, ScanResult, TrackView
 from arm_ripper.backend_client import BackendClient
 
 # Same logger name the calls had in job_controller, so log records and caplog filters are unchanged.
@@ -61,9 +61,11 @@ class BackendRetry:
         """Mark the job's rip complete on the backend, retrying a transient failure."""
         return await self.call(lambda: self._client.rip_complete(job_id), f"rip-complete {job_id}")
 
-    async def patch_track(self, track_id: str, **fields: object) -> None:
-        """PATCH one track's fields on the backend, retrying a transient failure."""
-        await self.call(lambda: self._client.update_track(track_id, **fields), f"PATCH track {track_id}")
+    async def patch_track(self, track_id: str, **fields: object) -> TrackView:
+        """PATCH one track's fields on the backend, retrying a transient failure.
+
+        Returns the track as the backend now has it."""
+        return await self.call(lambda: self._client.update_track(track_id, **fields), f"PATCH track {track_id}")
 
     async def identify(
         self,

@@ -97,11 +97,18 @@ describe('TranscodeCard', () => {
 			expect(matches.length).toBeGreaterThanOrEqual(1);
 		});
 
-		it('shows error indicator when the task has a last_error', () => {
+		it('shows error indicator when the failed task has a last_error', () => {
 			renderComponent(TranscodeCard, {
-				props: { job: createTranscodeTask({ last_error: 'Encode failed' }) }
+				props: { job: createTranscodeTask({ status: 'failed', last_error: 'Encode failed' }) }
 			});
 			expect(screen.getByTitle('Encode failed')).toBeInTheDocument();
+		});
+
+		it('shows no error indicator for the note a live task keeps about its previous attempt', () => {
+			renderComponent(TranscodeCard, {
+				props: { job: createTranscodeTask({ last_error: 'its transcoder stayed silent and was stopped' }) }
+			});
+			expect(screen.queryByTitle('its transcoder stayed silent and was stopped')).toBeNull();
 		});
 
 		it('does not show expanded detail by default', () => {
@@ -148,13 +155,42 @@ describe('TranscodeCard', () => {
 
 		it('shows error text when expanded', async () => {
 			renderComponent(TranscodeCard, {
-				props: { job: createTranscodeTask({ last_error: 'Encode failed' }) }
+				props: { job: createTranscodeTask({ status: 'failed', last_error: 'Encode failed' }) }
 			});
 			await fireEvent.click(screen.getByText('my_movie.mkv'));
 			await waitFor(() => {
 				expect(screen.getByText('Encode failed')).toBeInTheDocument();
 			});
+			expect(screen.queryByText(/Previous attempt stopped/)).toBeNull();
 		});
+
+		it('shows who stopped a cancelled task when expanded', async () => {
+			renderComponent(TranscodeCard, {
+				props: { job: createTranscodeTask({ status: 'cancelled', last_error: 'Stopped by admin' }) }
+			});
+			await fireEvent.click(screen.getByText('my_movie.mkv'));
+			expect(await screen.findByText('Stopped by admin')).toHaveClass('alert-warning');
+			expect(screen.queryByTitle('Stopped by admin')).toBeNull();
+		});
+
+		it.each(['queued', 'in_progress'] as const)(
+			'notes why the previous attempt stopped on a %s task when expanded',
+			async (status) => {
+				renderComponent(TranscodeCard, {
+					props: {
+						job: createTranscodeTask({
+							status,
+							last_error: 'its transcoder stopped responding and its container was gone'
+						})
+					}
+				});
+				await fireEvent.click(screen.getByText('my_movie.mkv'));
+				const note = await screen.findByText(
+					'Previous attempt stopped: its transcoder stopped responding and its container was gone'
+				);
+				expect(note).toHaveClass('alert-warning');
+			}
+		);
 
 		it('renders Task ID as a link to the owning job page', async () => {
 			renderComponent(TranscodeCard, { props: { job: createTranscodeTask() } });
