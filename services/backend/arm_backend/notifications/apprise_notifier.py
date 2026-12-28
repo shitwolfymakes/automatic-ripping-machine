@@ -42,11 +42,23 @@ class AppriseNotifier(Protocol):
 
 
 class AppriseDeliveryError(RuntimeError):
-    """Apprise reported failure. apprise signals by RETURN VALUE (False on
-    delivery failure, None on an empty/unparseable URL bag) and swallows
-    exceptions internally — this converts that into the exception the
+    """Apprise reported failure. apprise signals by RETURN VALUE (a falsy
+    AppriseResult on failure, partial delivery, timeout or an empty URL bag)
+    and swallows exceptions internally — this converts that into the exception the
     listeners' ok/last_error bookkeeping expects; without it a failed send
     is indistinguishable from success."""
+
+
+def _send_once_and_report(ap: "apprise.Apprise") -> None:
+    """Override two delivery args a channel url can carry, whether typed as a
+    raw url or saved before ARM's catalog blocked them. `optional=yes` makes
+    apprise report a failed delivery as SUCCESS, which would hide it from
+    the result check. `retry` repeats a failing send inside the sequential
+    dispatch loop, holding up every other channel (a Pushover channel saved
+    under apprise 1.x carries its old emergency `retry` there)."""
+    for server in ap:
+        server.optional = False
+        server.retry = 0
 
 
 class RealAppriseNotifier:
@@ -76,8 +88,11 @@ class RealAppriseNotifier:
         for url in urls:
             if not ap.add(url):
                 raise AppriseDeliveryError(f"apprise rejected url {redact_apprise_url(url)}")
+        _send_once_and_report(ap)
         # apprise's async_notify fans out URLs internally; one call covers
         # every configured destination for this event.
+        # An AppriseResult: truthy only on SUCCESS; its repr carries the status
+        # (FAILURE, NOMATCH, PARTIAL, TIMEOUT).
         result = await ap.async_notify(title=title, body=body)
-        if result is not True:
+        if not result:
             raise AppriseDeliveryError(f"apprise delivery failed (result={result!r})")
