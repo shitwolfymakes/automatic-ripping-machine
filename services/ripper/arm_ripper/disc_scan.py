@@ -6,7 +6,7 @@ import logging
 from arm_common.schemas import ScanResult
 from arm_ripper.drive_poll import DriveErrorKind, DriveState, classify_drive_error, read_drive_status
 from arm_ripper.scan import ScanError, scan as scan_disc
-from arm_ripper.scan.makemkv import SCAN_TIMEOUT_SECONDS
+from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS
 from arm_ripper.source import is_file_source
 
 # The moved code keeps the job controller's logger name so existing log filters and log text stay the same.
@@ -24,7 +24,7 @@ SCAN_NOT_READY_BACKOFFS = (2.0, 4.0, 8.0, 12.0)  # between attempts 1→2, 2→3
 
 
 async def scan_or_none(
-    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
+    device_path: str, min_title_length_seconds: int, *, timeout_seconds: float = SCAN_MAX_SECONDS
 ) -> ScanResult | None:
     """Scan the disc, listing titles down to `min_title_length_seconds`, or None after a log line when the scan fails or the drive goes absent mid-scan (which ends
     the pipeline). Any other OSError propagates."""
@@ -41,7 +41,7 @@ async def scan_or_none(
 
 
 async def _scan_with_ready_retry(
-    device_path: str, min_title_length_seconds: int, timeout_seconds: float = SCAN_TIMEOUT_SECONDS
+    device_path: str, min_title_length_seconds: int, timeout_seconds: float = SCAN_MAX_SECONDS
 ) -> ScanResult:
     """Scan the disc, retrying when a DISC_OK drive yields zero titles.
 

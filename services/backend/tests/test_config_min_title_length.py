@@ -114,7 +114,7 @@ def test_config_view_publishes_the_default_scan_timeout() -> None:
     app, auth = _config_app(db)
     with TestClient(app) as client:
         r = client.get("/api/config", headers=auth)
-    assert r.json()["default_scan_timeout_seconds"] == 300
+    assert r.json()["default_scan_timeout_seconds"] == 1200
 
 
 @pytest.mark.parametrize("value", [0, 60, 3600])
