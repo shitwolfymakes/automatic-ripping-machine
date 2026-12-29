@@ -2,10 +2,11 @@ import { describe, it, expect, vi, beforeEach, type Mock } from 'vitest';
 
 vi.mock('$lib/api/transcoder', () => ({
 	retryTranscoderJob: vi.fn(),
-	deleteTranscoderJob: vi.fn()
+	deleteTranscoderJob: vi.fn(),
+	stopTranscoderJob: vi.fn()
 }));
 
-import { retryTranscoderJob, deleteTranscoderJob } from '$lib/api/transcoder';
+import { retryTranscoderJob, deleteTranscoderJob, stopTranscoderJob } from '$lib/api/transcoder';
 import { TranscodeTaskActions } from '../transcode-task-actions.svelte';
 
 describe('TranscodeTaskActions', () => {
@@ -67,6 +68,23 @@ describe('TranscodeTaskActions', () => {
 		vi.mocked(deleteTranscoderJob).mockRejectedValue('nope');
 		await actions.remove('t1');
 		expect(actions.error).toBe('Delete failed');
+		expect(reload).toHaveBeenCalledTimes(1);
+	});
+
+	it('stop succeeding stops and reloads once', async () => {
+		vi.mocked(stopTranscoderJob)
+			.mockReset()
+			.mockResolvedValue(undefined as never);
+		await actions.stop('t1');
+		expect(stopTranscoderJob).toHaveBeenCalledWith('t1');
+		expect(actions.error).toBeNull();
+		expect(reload).toHaveBeenCalledTimes(1);
+	});
+
+	it('stop failing with a non-Error shows "Stop failed"', async () => {
+		vi.mocked(stopTranscoderJob).mockReset().mockRejectedValue('nope');
+		await actions.stop('t1');
+		expect(actions.error).toBe('Stop failed');
 		expect(reload).toHaveBeenCalledTimes(1);
 	});
 

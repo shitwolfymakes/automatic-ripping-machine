@@ -471,10 +471,6 @@ export type CompleteTaskRequest = {
      * Duration Seconds
      */
     duration_seconds?: number | null;
-    /**
-     * Sha256
-     */
-    sha256?: string | null;
 };
 
 /**
@@ -617,6 +613,11 @@ export type ConfigUpdateRequest = {
      * Block On Miss
      */
     block_on_miss?: boolean | null;
+    rip_method?: RipMethod | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
     /**
      * Community Keydb Enabled
      */
@@ -633,6 +634,14 @@ export type ConfigUpdateRequest = {
      * Max Parallel Transcodes
      */
     max_parallel_transcodes?: number | null;
+    /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes?: number | null;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes?: number | null;
     /**
      * Max Parallel Iso Rips
      */
@@ -768,6 +777,11 @@ export type ConfigView = {
      * Block On Miss
      */
     block_on_miss: boolean;
+    rip_method: RipMethod;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message: boolean;
     /**
      * Community Keydb Enabled
      */
@@ -784,6 +798,14 @@ export type ConfigView = {
      * Max Parallel Transcodes
      */
     max_parallel_transcodes: number;
+    /**
+     * Max Parallel Cpu Transcodes
+     */
+    max_parallel_cpu_transcodes: number;
+    /**
+     * Max Parallel Audio Transcodes
+     */
+    max_parallel_audio_transcodes: number;
     /**
      * Max Parallel Iso Rips
      */
@@ -804,6 +826,10 @@ export type ConfigView = {
      * Default Scan Timeout Seconds
      */
     default_scan_timeout_seconds: number;
+    /**
+     * Default Scan Idle Timeout Seconds
+     */
+    default_scan_idle_timeout_seconds: number;
     /**
      * Transcode Enabled
      */
@@ -1237,10 +1263,19 @@ export type Drive = {
      * Uhd Capable
      */
     uhd_capable?: boolean | null;
+    rip_method?: RipMethod | null;
+    /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
     /**
      * Prescan Timeout
      */
     prescan_timeout?: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
     /**
      * Prescan Cache Mb
      */
@@ -1466,14 +1501,23 @@ export type DriveUpdateRequest = {
      */
     rip_speed?: number | null;
     drive_mode?: DriveMode | null;
+    rip_method?: RipMethod | null;
     /**
      * Uhd Capable
      */
     uhd_capable?: boolean | null;
     /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message?: boolean | null;
+    /**
      * Prescan Timeout
      */
     prescan_timeout?: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number | null;
 };
 
 /**
@@ -1515,14 +1559,23 @@ export type DriveView = {
      */
     rip_speed: number | null;
     drive_mode: DriveMode | null;
+    rip_method: RipMethod | null;
     /**
      * Uhd Capable
      */
     uhd_capable: boolean | null;
     /**
+     * Rip End On Completion Message
+     */
+    rip_end_on_completion_message: boolean | null;
+    /**
      * Prescan Timeout
      */
     prescan_timeout: number | null;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds: number | null;
     /**
      * Created At
      */
@@ -1944,21 +1997,21 @@ export type GpuProbeScheduled = {
 };
 
 /**
- * GpuStatus
- */
-export type GpuStatus = 'available' | 'busy';
-
-/**
  * GpuUpdateRequest
  *
- * PATCH body for a GPU row - the enable/disable switch only. Vendor,
- * path and encoder kinds describe hardware; they are re-seeded, not edited.
+ * PATCH body for a GPU row: the enable switch and the per-device task
+ * limit, at least one of them. Vendor, path and encoder kinds describe
+ * hardware; they are re-seeded, not edited.
  */
 export type GpuUpdateRequest = {
     /**
      * Enabled
      */
-    enabled: boolean;
+    enabled?: boolean | null;
+    /**
+     * Max Concurrent Tasks
+     */
+    max_concurrent_tasks?: number | null;
 };
 
 /**
@@ -1969,7 +2022,9 @@ export type GpuVendor = 'vaapi' | 'nvenc' | 'qsv';
 /**
  * GpuView
  *
- * One row of the DB-authoritative GPU inventory (Settings > GPUs).
+ * One row of the DB-authoritative GPU inventory (Settings > Transcoding >
+ * Transcode GPUs), with the live tasks holding a slot on it (at most
+ * `max_concurrent_tasks`, unless the limit was lowered under running work).
  */
 export type GpuView = {
     /**
@@ -1985,15 +2040,18 @@ export type GpuView = {
      * Encoder Kinds
      */
     encoder_kinds: Array<string>;
-    status: GpuStatus;
     /**
      * Enabled
      */
     enabled: boolean;
     /**
-     * Claimed By Task Id
+     * Max Concurrent Tasks
      */
-    claimed_by_task_id?: string | null;
+    max_concurrent_tasks: number;
+    /**
+     * Active Task Ids
+     */
+    active_task_ids?: Array<string>;
     /**
      * Last Seen At
      */
@@ -2686,6 +2744,8 @@ export type Job = {
      * Pending Session Id
      */
     pending_session_id?: string | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     /**
      * Disc Number
      */
@@ -2727,6 +2787,10 @@ export type Job = {
      * Manual Pause
      */
     manual_pause?: boolean;
+    /**
+     * Failure Reason
+     */
+    failure_reason: string | null;
     /**
      * Started At
      */
@@ -2918,6 +2982,12 @@ export type JobMetadata = {
         [key: string]: unknown;
     }> | null;
     /**
+     * Default Album Indexes
+     */
+    default_album_indexes?: {
+        [key: string]: number;
+    };
+    /**
      * Provider Raw
      */
     provider_raw?: {
@@ -3077,8 +3147,14 @@ export type JobView = {
      * Manual Pause
      */
     manual_pause?: boolean;
+    /**
+     * Failure Reason
+     */
+    failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -4505,6 +4581,21 @@ export type RipAgainResponse = {
 };
 
 /**
+ * RipInvocation
+ *
+ * How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The
+ * one the job's `RipMethod` chose at Start.
+ */
+export type RipInvocation = 'mkv_all' | 'per_title';
+
+/**
+ * RipMethod
+ *
+ * How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way.
+ */
+export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
+
+/**
  * RipPresetCreateRequest
  */
 export type RipPresetCreateRequest = {
@@ -4642,6 +4733,11 @@ export type RipStartResponse = {
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
+    rip_invocation: RipInvocation | null;
+    /**
+     * End On Completion Message
+     */
+    end_on_completion_message: boolean;
 };
 
 /**
@@ -4685,6 +4781,10 @@ export type RipperConfigView = {
      * Scan Timeout Seconds
      */
     scan_timeout_seconds?: number;
+    /**
+     * Scan Idle Timeout Seconds
+     */
+    scan_idle_timeout_seconds?: number;
 };
 
 /**
@@ -4705,6 +4805,28 @@ export type RipperHeartbeatRequest = {
     drive_id: string;
     media_status: DriveMediaStatus;
 };
+
+/**
+ * ScanFailure
+ *
+ * Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output.
+ */
+export type ScanFailure = {
+    reason: ScanFailureReason;
+    /**
+     * Detail
+     */
+    detail: string;
+    /**
+     * Output Tail
+     */
+    output_tail?: Array<string>;
+};
+
+/**
+ * ScanFailureReason
+ */
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error';
 
 /**
  * ScanResult
@@ -4736,6 +4858,7 @@ export type ScanResult = {
      * Min Title Length Seconds
      */
     min_title_length_seconds?: number | null;
+    failure?: ScanFailure | null;
     /**
      * Raw
      */
@@ -4768,6 +4891,18 @@ export type ScanTitle = {
      * Source File
      */
     source_file?: string | null;
+    /**
+     * Segment Count
+     */
+    segment_count?: number | null;
+    /**
+     * Segment Map
+     */
+    segment_map?: Array<number> | null;
+    /**
+     * Comment
+     */
+    comment?: string | null;
 };
 
 /**
@@ -5455,16 +5590,18 @@ export type StatsResponse = {
 
 /**
  * StorageRoot
+ *
+ * One filesystem and the data roots on it, in the order the roots are listed.
  */
 export type StorageRoot = {
     /**
-     * Name
+     * Names
      */
-    name: string;
+    names: Array<string>;
     /**
-     * Path
+     * Paths
      */
-    path: string;
+    paths: Array<string>;
     /**
      * Total Gb
      */
@@ -5539,6 +5676,10 @@ export type SystemEnvironmentResponse = {
      * Version
      */
     version: string;
+    /**
+     * Commit
+     */
+    commit?: string | null;
     summary: EnvironmentSummary;
     /**
      * Groups
@@ -5844,7 +5985,7 @@ export type TrackStageView = {
 /**
  * TrackStatus
  */
-export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed';
+export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped';
 
 /**
  * TrackUpdateRequest
@@ -5864,10 +6005,6 @@ export type TrackUpdateRequest = {
      * Size Bytes
      */
     size_bytes?: number | null;
-    /**
-     * Sha256
-     */
-    sha256?: string | null;
     /**
      * Duration Seconds
      */
@@ -5996,6 +6133,14 @@ export type TrackView = {
 };
 
 /**
+ * TranscodePool
+ *
+ * The resource pool a spawned transcode task occupies: a GPU device, a
+ * CPU (software) encode slot, or an audio (abcde) slot.
+ */
+export type TranscodePool = 'gpu' | 'cpu' | 'audio';
+
+/**
  * TranscodePresetCreateRequest
  */
 export type TranscodePresetCreateRequest = {
@@ -6107,18 +6252,18 @@ export type TranscodePresetView = {
  * aggregating ALL of a job's `SessionApplication` rows. `state` is the
  * job-level rollup (see `_summarize_transcode_progress`): `transcoding`
  * while any session is in-flight, `done`/`done_partial`/`failed` once all
- * are terminal. `None` on `JobView` means no session was applied (the job
+ * are terminal, `cancelled` when every task was stopped by a user. `None` on `JobView` means no session was applied (the job
  * is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
  * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued with a GPU
- * claimed): while it is above 0 the job cannot be deleted.
+ * that `transcode_task_blocks_job_delete` (in progress, or queued and
+ * spawned in any pool): while it is above 0 the job cannot be deleted.
  */
 export type TranscodeProgressSummary = {
     /**
      * State
      */
-    state: 'transcoding' | 'done' | 'done_partial' | 'failed';
+    state: 'transcoding' | 'done' | 'done_partial' | 'failed' | 'cancelled';
     /**
      * Tasks Total
      */
@@ -6143,6 +6288,13 @@ export type TranscodeProgressSummary = {
 
 /**
  * TranscodeStatsView
+ *
+ * Task counts plus slot usage per pool. A usable device is enabled, probed
+ * and has a verified encoder; `gpus_available` counts the usable devices with
+ * at least one free slot, and `gpu_slots_total` sums their
+ * `max_concurrent_tasks`. `gpu_slots_in_use` counts every live GPU-pool task,
+ * so it can exceed `gpu_slots_total`: a disabled device still running work,
+ * or a limit lowered under running work.
  */
 export type TranscodeStatsView = {
     /**
@@ -6164,6 +6316,30 @@ export type TranscodeStatsView = {
      */
     gpus_available: number;
     /**
+     * Gpu Slots In Use
+     */
+    gpu_slots_in_use: number;
+    /**
+     * Gpu Slots Total
+     */
+    gpu_slots_total: number;
+    /**
+     * Cpu In Use
+     */
+    cpu_in_use: number;
+    /**
+     * Max Parallel Cpu
+     */
+    max_parallel_cpu: number;
+    /**
+     * Audio In Use
+     */
+    audio_in_use: number;
+    /**
+     * Max Parallel Audio
+     */
+    max_parallel_audio: number;
+    /**
      * Max Parallel
      */
     max_parallel: number;
@@ -6176,7 +6352,7 @@ export type TranscodeStatsView = {
 /**
  * TranscodeTaskStatus
  */
-export type TranscodeTaskStatus = 'queued' | 'in_progress' | 'done' | 'failed';
+export type TranscodeTaskStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'cancelled';
 
 /**
  * TranscodeTaskView
@@ -6199,6 +6375,7 @@ export type TranscodeTaskView = {
      */
     source_track_id: string;
     status: TranscodeTaskStatus;
+    pool?: TranscodePool | null;
     /**
      * Output Path
      */
@@ -6282,6 +6459,7 @@ export type TranscodeWorkerView = {
      * Gpu Id
      */
     gpu_id?: string | null;
+    pool?: TranscodePool | null;
     /**
      * Source Track Id
      */
@@ -6497,8 +6675,14 @@ export type JobViewWritable = {
      * Manual Pause
      */
     manual_pause?: boolean;
+    /**
+     * Failure Reason
+     */
+    failure_reason?: string | null;
     rip_progress?: RipProgressSummary | null;
     transcode_progress?: TranscodeProgressSummary | null;
+    rip_method?: RipMethod | null;
+    rip_invocation?: RipInvocation | null;
 };
 
 /**
@@ -7093,6 +7277,36 @@ export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses = {
 };
 
 export type RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponse = RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses[keyof RecoveryAbandonApiRipperJobsJobIdRecoveryAbandonPostResponses];
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/ripper/jobs/{job_id}/disc-removed';
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostError = DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostErrors];
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponse = DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses[keyof DiscRemovedApiRipperJobsJobIdDiscRemovedPostResponses];
 
 export type UpdateTrackApiRipperTracksTrackIdPatchData = {
     body: TrackUpdateRequest;
@@ -9049,6 +9263,36 @@ export type TranscodeWorkersApiTranscodesWorkersGetResponses = {
 };
 
 export type TranscodeWorkersApiTranscodesWorkersGetResponse = TranscodeWorkersApiTranscodesWorkersGetResponses[keyof TranscodeWorkersApiTranscodesWorkersGetResponses];
+
+export type StopTranscodeApiTranscodesTaskIdStopPostData = {
+    body?: never;
+    path: {
+        /**
+         * Task Id
+         */
+        task_id: string;
+    };
+    query?: never;
+    url: '/api/transcodes/{task_id}/stop';
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostError = StopTranscodeApiTranscodesTaskIdStopPostErrors[keyof StopTranscodeApiTranscodesTaskIdStopPostErrors];
+
+export type StopTranscodeApiTranscodesTaskIdStopPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: TranscodeTaskView;
+};
+
+export type StopTranscodeApiTranscodesTaskIdStopPostResponse = StopTranscodeApiTranscodesTaskIdStopPostResponses[keyof StopTranscodeApiTranscodesTaskIdStopPostResponses];
 
 export type RetryTranscodeApiTranscodesTaskIdRetryPostData = {
     body?: never;
