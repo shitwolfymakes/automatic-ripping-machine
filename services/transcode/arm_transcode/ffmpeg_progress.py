@@ -12,10 +12,8 @@ module.
 from __future__ import annotations
 
 import asyncio
-import logging
 from typing import Awaitable, Callable
 
-logger = logging.getLogger("arm_transcode.ffmpeg_progress")
 
 # (pct, eta_seconds, current_pass, fps, avg_fps); see handbrake.ProgressCallback.
 ProgressCallback = Callable[[int, int | None, str | None, float | None, float | None], Awaitable[None]]
@@ -57,16 +55,7 @@ async def consume_progress(
         if pct == last_emitted:
             continue
         last_emitted = pct
-        await _notify_progress(cb, pct, fps)
-
-
-async def _notify_progress(cb: ProgressCallback, pct: int, fps: float | None) -> None:
-    """Hand one percent tick to the callback; a raising callback is logged at debug and ignored."""
-    try:
         await cb(pct, None, "encoding", fps, None)
-    except Exception as exc:  # noqa: BLE001
-        # Swallowing callback errors is current behaviour, tracked in issue #412.
-        logger.debug("progress_callback raised: %s", exc)
 
 
 def _percent_complete(us: int, duration_seconds: int | None) -> int | None:

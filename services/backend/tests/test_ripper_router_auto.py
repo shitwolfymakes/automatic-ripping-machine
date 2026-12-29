@@ -21,12 +21,10 @@ from arm_common import (
     DiscType,
     Drive,
     DriveStatus,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
     OutputMode,
-    RetentionPolicy,
     RipPreset,
     Session,
     SessionApplication,
@@ -92,7 +90,6 @@ def _seed(
             auto_transcode_on_idle=auto_transcode_on_idle,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
         )
     ]
     db.rows["rip_presets"] = [
@@ -102,7 +99,6 @@ def _seed(
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
@@ -291,7 +287,6 @@ async def test_after_rip_drains_session_parked_on_held_disc_exactly_once(tmp_pat
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     )
@@ -402,7 +397,6 @@ async def test_after_rip_promoted_parked_application_suppresses_drive_default(tm
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     )
