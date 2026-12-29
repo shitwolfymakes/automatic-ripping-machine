@@ -1,4 +1,4 @@
-"""D60 on the rip-start answer: which ticked tracks the ripper keeps the MVC dependent view of. A 3D title keeps it
+"""The rip-start answer: which ticked tracks the ripper keeps the MVC dependent view of. A 3D title keeps it
 when the job does not transcode (a passthrough or no session); a transcode session drops it."""
 
 from __future__ import annotations

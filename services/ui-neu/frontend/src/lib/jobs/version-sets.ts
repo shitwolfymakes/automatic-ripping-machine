@@ -124,7 +124,7 @@ function membersInView(set: VersionSet, view: View): VersionMember[] {
 
 /**
  * The view choice from the anchor: each view the set offers, in the order it first appears, and the
- * member it lands on. The view and the angle are independent (D60): a new view keeps the anchor's angle
+ * member it lands on. The view and the angle are independent: a new view keeps the anchor's angle
  * when it has it, else takes its first angle.
  */
 export function viewChoices(set: VersionSet, anchor: VersionMember): AxisChoice<View>[] {

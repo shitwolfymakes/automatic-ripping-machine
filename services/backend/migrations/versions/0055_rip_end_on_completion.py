@@ -6,7 +6,7 @@ nullable; NULL follows the global. Both are plain booleans (no enum).
 Downgrade drops both columns.
 
 Revision ID: 0055_rip_end_on_completion
-Revises: 0054_drive_scan_idle_timeout
+Revises: 0059_task_side_gpu_claims
 Create Date: 2026-11-27
 """
 
@@ -16,7 +16,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0055_rip_end_on_completion"
-down_revision: Union[str, None] = "0054_drive_scan_idle_timeout"
+down_revision: Union[str, None] = "0059_task_side_gpu_claims"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
