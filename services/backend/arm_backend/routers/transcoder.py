@@ -2,7 +2,7 @@
 
 The endpoints per `03-protocol.md § Transcode container ↔ Backend`:
 - `POST /register` — bootstrap; transcoder receives the task, session, preset,
-  source track, the `raw_input_path` it should read from, and a music
+  source track, the `source_path` it should read from, and a music
   track's tags.
 - `GET /tasks/{task_id}/cover-art` — a music track's cover to embed: the
   operator's poster override, else the automatic cover; 404 when neither
@@ -16,12 +16,17 @@ The endpoints per `03-protocol.md § Transcode container ↔ Backend`:
   The transcoder also publishes `transcode.progress.{task_id}` over WS at
   ~1 Hz; the REST heartbeat is the durable surface the stale-claim sweep
   reads.
+- `POST /tasks/{task_id}/logs` — a batch of the task's log lines, appended
+  to `LOG_DIR/arm-transcode-<task_id[-12:]>.log`; lines already written by
+  an earlier send of the same instance are skipped.
 - `PATCH /tasks/{task_id}/complete` — `done`. Aggregator runs.
 - `PATCH /tasks/{task_id}/fail` — `failed` + `last_error`. Aggregator runs.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -36,17 +41,26 @@ from arm_backend.metadata.poster import cover_art_urls
 from arm_backend.handbrake_schema_runner import HandbrakeSchemaRunner
 from arm_backend.handbrake_schema_store import SchemaStore, get_schema_store
 from arm_backend.preset_views import preset_view
-from arm_backend.routers._deps import get_hub, get_schema_runner
+from arm_backend.config import Settings, staging_root
+from arm_backend.routers._deps import get_hub, get_log_cursor, get_schema_runner
 from arm_backend.routers.images import ImageUnavailable, fetch_allowed_image
 from arm_backend.session_routing import routing_media_type
+from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
+from arm_backend.staging import release_if_settled, stage_for_track, unlink_staged_copies
+from arm_backend.task_cancel import cancel_requested
+from arm_backend.transcode_container_output import task_log_path
+from arm_backend.transcode_log_ingest import IngestCursor, LogIngestError, append_lines, validate_lines
 from arm_backend.transcode_apply import log_session_settled, music_tags_for, settle_session_application
 from arm_backend.ws import WSHub
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
     Gpu,
     MediaType,
     Session,
     SessionApplication,
     SessionApplicationStatus,
+    StageStatus,
+    TrackStage,
     TranscodePreset,
     TranscodeTask,
     TranscodeTaskStatus,
@@ -61,6 +75,8 @@ from arm_common.schemas import (
     RegisterTranscoderResponse,
     SessionView,
     TrackView,
+    TranscodeLogAck,
+    TranscodeLogBatch,
     TranscodeTaskView,
 )
 
@@ -74,6 +90,21 @@ async def _load_task(db: AsyncSession, task_id: str) -> TranscodeTask:
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown transcode_task_id: {task_id}")
     return row
+
+
+_NOT_STAGED = "source not staged yet"
+
+
+def _require_staged(stage: TrackStage | None) -> TrackStage:
+    """The stage row when its copy is committed; 409 otherwise (no row, or still copying, failed, stalled)."""
+    if stage is None or stage.status != StageStatus.STAGED:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_NOT_STAGED)
+    return stage
+
+
+def transcoder_source_path(stage: TrackStage, settings: Settings) -> str:
+    """The staged file as the transcoder sees it: under its `/staging` mount, whatever the backend's own path."""
+    return str(Path("/staging") / Path(stage.dest_path).relative_to(staging_root(settings)))
 
 
 def _require_owner(task: TranscodeTask, hostname: str | None) -> None:
@@ -140,11 +171,7 @@ async def register(
         ).scalar_one_or_none()
     track = (await db.execute(select(Track).where(col(Track.id) == task.source_track_id))).scalar_one()
 
-    if not track.output_path:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"source track {track.id} has no output_path on disk; rip not yet complete",
-        )
+    stage = _require_staged(await stage_for_track(db, track.id))
 
     _refuse_image_without_settings_support(req, transcode_preset)
     _request_schema_refresh(req, store, runner)
@@ -156,7 +183,7 @@ async def register(
         session=SessionView.model_validate(sess),
         transcode_preset=preset_view(transcode_preset, store.current(), gpus) if transcode_preset is not None else None,
         source_track=TrackView.model_validate(track),
-        raw_input_path=track.output_path,
+        source_path=transcoder_source_path(stage, request_settings()),
         media_root=media_root,
         music_tags=music_tags_for(job, track),
     )
@@ -186,11 +213,15 @@ async def cover_art(task_id: str, db: AsyncSession = Depends(get_session)) -> Re
     raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="no cover art")
 
 
-def request_media_root() -> str:
+def request_settings() -> Settings:
     # Imported lazily so test settings don't have to be hot-loaded just to import the router.
     from arm_backend.config import settings
 
-    return settings.MEDIA_ROOT
+    return settings
+
+
+def request_media_root() -> str:
+    return request_settings().MEDIA_ROOT
 
 
 @router.post("/tasks/{task_id}/claim", response_model=ClaimTaskResponse)
@@ -213,6 +244,7 @@ async def claim(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"task is in status={task.status.value}, not queued",
         )
+    _require_staged(await stage_for_track(db, task.source_track_id))
 
     # The dispatcher's `FOR UPDATE SKIP LOCKED` spawn loop guarantees one
     # container per row, so the race window here is small. The natural-key
@@ -238,7 +270,7 @@ async def claim(
         application.status = SessionApplicationStatus.RUNNING
         await db.flush()
         await hub.emit(
-            topic="transcode.events",
+            topic=TRANSCODE_EVENTS_TOPIC,
             event_type="session.started",
             payload={
                 "session_application_id": application.id,
@@ -250,7 +282,7 @@ async def claim(
         )
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.started",
         payload={
             "task_id": task.id,
@@ -298,6 +330,32 @@ async def heartbeat(
     return task
 
 
+@router.post("/tasks/{task_id}/logs", response_model=TranscodeLogAck)
+async def ship_logs(
+    task_id: str,
+    batch: TranscodeLogBatch,
+    db: AsyncSession = Depends(get_session),
+    cursor: IngestCursor = Depends(get_log_cursor),
+    x_arm_hostname: str | None = Header(default=None),
+) -> TranscodeLogAck:
+    task = await _load_task(db, task_id)
+    _require_owner(task, x_arm_hostname)
+    # Nothing to write to the database; end the lookup's transaction before the file I/O.
+    await db.commit()
+    suffix = task_id[-12:]
+    try:
+        validate_lines(batch.lines, f"arm-transcode-{suffix}")
+    except LogIngestError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=exc.detail) from None
+    async with cursor.batch_lock(task_id, batch.instance):
+        skip, accepted_through = cursor.accept(task_id, batch.instance, batch.seq_start, len(batch.lines))
+        new_lines = batch.lines[skip:]
+        if new_lines:
+            await asyncio.to_thread(append_lines, task_log_path(task_id), new_lines)
+        cursor.advance(task_id, batch.instance, accepted_through)
+    return TranscodeLogAck(accepted_through=accepted_through)
+
+
 @router.patch("/tasks/{task_id}/complete", response_model=TranscodeTaskView)
 async def complete(
     task_id: str,
@@ -326,7 +384,7 @@ async def complete(
     job_id = application.job_id
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.completed",
         payload={
             "task_id": task.id,
@@ -334,7 +392,6 @@ async def complete(
             "output_path": task.output_path,
             "size_bytes": req.size_bytes,
             "duration_seconds": req.duration_seconds,
-            "sha256": req.sha256,
         },
         job_id=job_id,
         track_id=task.source_track_id,
@@ -342,13 +399,16 @@ async def complete(
     )
 
     outcome = await settle_session_application(db, hub, application)
+    released = await release_if_settled(db, task.source_track_id)
     await db.commit()
+    unlink_staged_copies(released)
     await db.refresh(task)
     logger.debug("transcode complete task_id=%s output=%s", task.id, task.output_path)
     await log_safely(
         "transcode.completed", transcode_task_events.announce_completed(db, task, req.output_path, req.size_bytes)
     )
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task
 
 
@@ -371,6 +431,13 @@ async def fail(
     task.last_error = req.last_error
     await release_gpu_for_task(db, task.id)
     await db.flush()
+    if cancel_requested(task.id):
+        # The transcoder honoured a cancel: FAILED tells cancel_running to skip the docker-stop, and its
+        # delete settles and announces the application. Nothing here announces a failure.
+        await db.commit()
+        await db.refresh(task)
+        logger.info("transcode task_id=%s stopped by its cancel; the cancel settles its application", task.id)
+        return task
 
     application = (
         await db.execute(select(SessionApplication).where(col(SessionApplication.id) == task.session_application_id))
@@ -378,7 +445,7 @@ async def fail(
     job_id = application.job_id
 
     await hub.emit(
-        topic="transcode.events",
+        topic=TRANSCODE_EVENTS_TOPIC,
         event_type="task.failed",
         payload={
             "task_id": task.id,
@@ -391,9 +458,12 @@ async def fail(
     )
 
     outcome = await settle_session_application(db, hub, application)
+    released = await release_if_settled(db, task.source_track_id)
     await db.commit()
+    unlink_staged_copies(released)
     await db.refresh(task)
     logger.debug("transcode fail task_id=%s last_error=%s", task.id, task.last_error)
     await log_safely("transcode.failed", transcode_task_events.announce_failed(db, task, req.last_error))
     await log_session_settled(db, application, outcome)
+    await remove_raw_when_session_settled(db, application, outcome)
     return task

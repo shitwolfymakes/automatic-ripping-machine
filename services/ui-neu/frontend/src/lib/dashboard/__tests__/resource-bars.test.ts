@@ -1,0 +1,16 @@
+import { describe, expect, it } from 'vitest';
+import { storageRowLabel } from '../resource-bars';
+
+describe('storageRowLabel', () => {
+	it('names every folder on the filesystem', () => {
+		expect(storageRowLabel(['MEDIA_ROOT', 'LOG_DIR'])).toBe('Media, Logs');
+	});
+
+	it('names the raw and ISO ingress folders', () => {
+		expect(storageRowLabel(['RAW_ROOT', 'ISO_INGRESS_ROOT'])).toBe('Raw, ISO');
+	});
+
+	it('shows a root it has no name for by its key', () => {
+		expect(storageRowLabel(['EXTRA_ROOT'])).toBe('EXTRA_ROOT');
+	});
+});
