@@ -26,11 +26,15 @@ class _Backend:
         self.reports.append((job_id, report))
 
 
-def _scan_titles(monkeypatch: pytest.MonkeyPatch, result: list[ScanTitle] | Exception) -> list[tuple[str, int, float]]:
-    runs: list[tuple[str, int, float]] = []
+def _scan_titles(
+    monkeypatch: pytest.MonkeyPatch, result: list[ScanTitle] | Exception
+) -> list[tuple[str, int, float, float | None]]:
+    runs: list[tuple[str, int, float, float | None]] = []
 
-    async def _fake(device_path: str, min_title_length_seconds: int, *, timeout_seconds: float) -> list[ScanTitle]:
-        runs.append((device_path, min_title_length_seconds, timeout_seconds))
+    async def _fake(
+        device_path: str, min_title_length_seconds: int, *, timeout_seconds: float, idle_seconds: float | None
+    ) -> list[ScanTitle]:
+        runs.append((device_path, min_title_length_seconds, timeout_seconds, idle_seconds))
         if isinstance(result, Exception):
             raise result
         return result
@@ -46,8 +50,16 @@ async def test_the_titles_makemkv_lists_are_posted(monkeypatch: pytest.MonkeyPat
     read = TitlesRead(backend)  # type: ignore[arg-type]
     read.start(JOB, "/dev/sr0", 120, 300.0)
     assert await read.wait(JOB) is True
-    assert runs == [("/dev/sr0", 120, 300.0)]
+    assert runs == [("/dev/sr0", 120, 300.0, None)]
     assert backend.reports == [(JOB, TitlesReport(titles=titles))]
+
+
+async def test_the_read_gives_up_after_the_idle_limit_it_was_started_with(monkeypatch: pytest.MonkeyPatch) -> None:
+    runs = _scan_titles(monkeypatch, [ScanTitle(index=0, duration_seconds=7200, source_file="00001.mpls")])
+    read = TitlesRead(_Backend())  # type: ignore[arg-type]
+    read.start(JOB, "/dev/sr0", 120, 300.0, 45.0)
+    assert await read.wait(JOB) is True
+    assert runs == [("/dev/sr0", 120, 300.0, 45.0)]
 
 
 @pytest.mark.parametrize("error", [ScanError("makemkvcon timed out after 300.0s"), OSError("device gone")])

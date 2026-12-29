@@ -15,6 +15,19 @@ class DiscType(StrEnum):
 VIDEO_DISC_TYPES: frozenset[DiscType] = frozenset({DiscType.DVD, DiscType.BLURAY})
 
 
+class ScanFailureReason(StrEnum):
+    VOLUME_KEY_UNKNOWN = "volume_key_unknown"
+    DISC_OPEN_FAILED = "disc_open_failed"
+    # The drive reported read (medium) errors while MakeMKV scanned the disc.
+    DRIVE_READ_ERROR = "drive_read_error"
+    TIMED_OUT = "timed_out"
+    # The disc probe as a whole (scan, rescans, 7-Zip and fingerprint reads) ran past its overall limit; the
+    # detail carries the limit in seconds.
+    PROBE_TIMEOUT = "probe_timeout"
+    MAKEMKV_EXPIRED = "makemkv_expired"
+    MAKEMKV_ERROR = "makemkv_error"
+
+
 class DriveStatus(StrEnum):
     ONLINE = "online"
     OFFLINE = "offline"
@@ -181,6 +194,8 @@ class TrackStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    # Unticked at Start in a per-title rip: never read, so no file will exist.
+    SKIPPED = "skipped"
 
 
 class TrackKind(StrEnum):
@@ -188,6 +203,27 @@ class TrackKind(StrEnum):
     AUDIO_TRACK = "audio_track"
     DATA_DUMP = "data_dump"
     DISC_BACKUP = "disc_backup"
+
+
+class RipMethod(StrEnum):
+    """How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."""
+
+    # Per title when Start leaves an eligible title unticked, else one pass over the whole disc.
+    AUTO = "auto"
+    # Always one `makemkvcon mkv … all`.
+    MKV_ALL = "mkv_all"
+    # Always one `makemkvcon mkv … <title>` per ticked title.
+    PER_TITLE = "per_title"
+
+
+class RipInvocation(StrEnum):
+    """How a DVD/BD rip, fresh or resumed, reads the disc: one invocation over every title, or one per title. The
+    one the job's `RipMethod` chose at Start."""
+
+    # One `makemkvcon mkv … all` over the whole disc; a resume deletes the new files of the settled titles.
+    MKV_ALL = "mkv_all"
+    # One `makemkvcon mkv … <title>` per selected, unsettled title.
+    PER_TITLE = "per_title"
 
 
 class TrackRole(StrEnum):
@@ -199,6 +235,38 @@ class TrackRole(StrEnum):
     EXTRA = "extra"
     TRAILER = "trailer"
     OTHER = "other"
+
+
+class ExternalService(StrEnum):
+    """An external service the backend calls over HTTP. The value is the id
+    config, stored provider keys and attempt records use."""
+
+    TMDB = "tmdb"
+    OMDB = "omdb"
+    TVDB = "tvdb"
+    TVMAZE = "tvmaze"
+    MUSICBRAINZ = "musicbrainz"
+    ARM_SERVER = "arm_server"
+
+
+class IdentifyAttemptStep(StrEnum):
+    """The lookup an identify attempt belongs to."""
+
+    FINGERPRINT = "fingerprint"
+    DISC_ID = "disc_id"
+    TITLE = "title"
+    IMDB = "imdb"
+
+
+class IdentifyAttemptOutcome(StrEnum):
+    """How one identify attempt ended."""
+
+    HIT = "hit"
+    MISS = "miss"
+    TIMEOUT = "timeout"
+    ERROR = "error"
+    NOT_CONFIGURED = "not_configured"
+    NO_SOURCES = "no_sources"
 
 
 class TitleClass(StrEnum):
@@ -249,12 +317,6 @@ class TrackSelection(StrEnum):
     ALL_TRACKS = "all_tracks"
     ARCHIVE = "archive"
     CUSTOM = "custom"
-
-
-class IdentificationMode(StrEnum):
-    REQUIRED = "required"
-    SKIP = "skip"
-    DEFERRED_PLACEHOLDER = "deferred_placeholder"
 
 
 class OutputMode(StrEnum):
@@ -309,12 +371,6 @@ class PreviouslyRippedAction(StrEnum):
     RIP = "rip"
 
 
-class RetentionPolicy(StrEnum):
-    KEEP_FOREVER = "keep_forever"
-    PRUNE_AFTER_SESSION = "prune_after_session"
-    CUSTOM = "custom"
-
-
 class SessionApplicationStatus(StrEnum):
     WAITING_IDENTIFY = "waiting_identify"
     QUEUED = "queued"
@@ -330,19 +386,31 @@ class TranscodeTaskStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
+    # Stopped by a user: terminal like FAILED, but intentional, so it never
+    # counts as a failure. `last_error` says who stopped it.
+    CANCELLED = "cancelled"
 
 
-def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, holds_gpu: bool) -> bool:
+def transcode_task_blocks_job_delete(status: TranscodeTaskStatus, *, spawned: bool) -> bool:
     """Whether this task keeps its job from being deleted: in progress, or
-    queued with a GPU claimed for it (the dispatcher claims the GPU when it
-    spawns the transcoder, before the transcoder's /claim). The cascade would
-    pull such a task out from under its transcoder. A queued task without a GPU
-    has no transcoder working on it: the dispatcher holds it or has yet to
-    reach it, or a CPU transcoder just spawned for it has not claimed it, and
-    that /claim then 404s (as after `DELETE /api/transcodes/{id}`)."""
+    queued and `spawned` (its pool set: the dispatcher sets it when it spawns
+    the transcoder, before the transcoder's /claim). The cascade would pull
+    such a task out from under its transcoder. A queued task that is not
+    spawned has no transcoder working on it: the dispatcher holds it or has
+    yet to reach it."""
     if status == TranscodeTaskStatus.IN_PROGRESS:
         return True
-    return status == TranscodeTaskStatus.QUEUED and holds_gpu
+    return status == TranscodeTaskStatus.QUEUED and spawned
+
+
+class StageStatus(StrEnum):
+    """Where one track's copy from /raw to staging stands."""
+
+    PENDING = "pending"  # waiting for the worker (new, resumed after restart, or retried)
+    COPYING = "copying"  # claimed by the worker
+    STAGED = "staged"  # final file at dest_path, committed
+    FAILED = "failed"  # attempts exhausted or unrecoverable (source gone); last_error says why
+    STALLED = "stalled"  # no bytes for ARM_STAGE_STALL_SECONDS; the worker re-queues or fails it
 
 
 class GpuVendor(StrEnum):
@@ -351,9 +419,13 @@ class GpuVendor(StrEnum):
     QSV = "qsv"
 
 
-class GpuStatus(StrEnum):
-    AVAILABLE = "available"
-    BUSY = "busy"
+class TranscodePool(StrEnum):
+    """The resource pool a spawned transcode task occupies: a GPU device, a
+    CPU (software) encode slot, or an audio (abcde) slot."""
+
+    GPU = "gpu"
+    CPU = "cpu"
+    AUDIO = "audio"
 
 
 class VideoCodec(StrEnum):

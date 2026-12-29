@@ -6,14 +6,21 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RetentionPolicy
+from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
 
 # MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
 # `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
 # This well-formed default keeps the first audio-CD rip working on a fresh
 # install; it is the single source of truth for the model default AND the
 # router fallback when an operator hasn't set their own.
+# Days a settled event is kept before the message dispatcher prunes it.
+DEFAULT_EVENT_RETENTION_DAYS = 30
 DEFAULT_MUSICBRAINZ_USER_AGENT = "ARM/3.0.0 ( https://github.com/automatic-ripping-machine/automatic-ripping-machine )"
+
+# The CPU and audio transcode pool limits on a fresh install: the column
+# defaults, and what the dispatcher uses while there is no config row.
+DEFAULT_MAX_PARALLEL_CPU_TRANSCODES = 1
+DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES = 8
 
 
 class Config(SQLModel, table=True):
@@ -93,6 +100,11 @@ class Config(SQLModel, table=True):
     auto_transcode_on_idle: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     auto_rip_on_insert: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
     block_on_miss: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
+    # Global default for ending a makemkvcon run once it reports the copy complete and its files are closed, instead of
+    # at its exit. A drive's own value (Drive.rip_end_on_completion_message) overrides it; NULL there follows this.
+    rip_end_on_completion_message: bool = Field(
+        default=False, sa_column=Column(Boolean, nullable=False, server_default="false")
+    )
     ripping_paused: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     # Timed pre-rip review gate: when on, an inserted disc scans + identifies then
     # parks in AWAITING_REVIEW for `manual_wait_seconds` before auto-starting the
@@ -114,6 +126,13 @@ class Config(SQLModel, table=True):
             server_default=PreviouslyRippedAction.HOLD.value,
         ),
     )
+    # How a DVD/Blu-ray is read: the whole disc in one pass by default; Auto picks per title or the whole disc at
+    # Start from the ticks. A new job snapshots the drive's value (Drive.rip_method, NULL follows this) and keeps it.
+    # VARCHAR, validated app-side by RipMethod.
+    rip_method: RipMethod = Field(
+        default=RipMethod.MKV_ALL,
+        sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.MKV_ALL.value),
+    )
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.
     miss_media_type: MissMediaType = Field(
@@ -131,9 +150,21 @@ class Config(SQLModel, table=True):
     # the MAX_PARALLEL_TRANSCODES env value once, then
     # this column is authoritative and the dispatcher reads it per tick.
     max_parallel_transcodes: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # Per-pool limits under that total: software (CPU) encodes and audio (abcde)
+    # tasks that may run at once. GPU concurrency is per device (gpus.max_concurrent_tasks).
+    max_parallel_cpu_transcodes: int = Field(
+        default=DEFAULT_MAX_PARALLEL_CPU_TRANSCODES,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_MAX_PARALLEL_CPU_TRANSCODES)),
+    )
+    max_parallel_audio_transcodes: int = Field(
+        default=DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_MAX_PARALLEL_AUDIO_TRANSCODES)),
+    )
     # ISO-source ripping (ephemeral per-ISO virtual drives, docs/developers/
     # architecture/10-iso-source-ripping.md): how many ISO rips may run at once.
     max_parallel_iso_rips: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
+    # How many stage copies (raw -> staging) the stager runs at once (Settings > Transcoding).
+    max_parallel_stages: int = Field(default=1, sa_column=Column(Integer, nullable=False, server_default="1"))
     # Shortest title (seconds) the scan lists and the rip writes (Settings >
     # Ripping). A new row gets 120; NULL only on a row that predates the
     # column, which the config seeder fills once from the ripper min-length
@@ -149,13 +180,12 @@ class Config(SQLModel, table=True):
         default=None, sa_column=Column(Boolean, nullable=True, server_default="true")
     )
     drive_detected_prune_days: int = Field(sa_column=Column(Integer, nullable=False, server_default="7"))
-    default_retention_policy: RetentionPolicy = Field(
-        sa_column=enum_column(
-            RetentionPolicy,
-            "retention_policy",
-            server_default=RetentionPolicy.PRUNE_AFTER_SESSION.value,
-        )
-    )
+    # Raw rip cleanup (Settings > Ripping > Raw files). Each removes the job's
+    # /raw/<job_id>/ when the job is abandoned or deleted, unless the request
+    # names its own `delete_raw`. Delete never touches library files here:
+    # that is the separate, request-only `delete_media`.
+    remove_raw_on_abandon: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    remove_raw_on_delete: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
     notification_apprise_urls: list[str] = Field(
         default_factory=list,
         sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
@@ -163,6 +193,13 @@ class Config(SQLModel, table=True):
     notifications_enabled: bool = Field(
         default=False,
         sa_column=Column(Boolean, nullable=False, server_default="false"),
+    )
+    # Settled events (notified, or of a type no notification selects) older
+    # than this many days are pruned by the message dispatcher; 0 keeps every
+    # event forever.
+    event_retention_days: int = Field(
+        default=DEFAULT_EVENT_RETENTION_DAYS,
+        sa_column=Column(Integer, nullable=False, server_default=str(DEFAULT_EVENT_RETENTION_DAYS)),
     )
     session_signing_key: bytes | None = Field(sa_column=Column(LargeBinary, nullable=True))
     # One-shot marker: built-in session_routes are seeded only when this

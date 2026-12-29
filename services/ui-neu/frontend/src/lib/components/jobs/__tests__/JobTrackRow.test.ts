@@ -2,7 +2,8 @@
 // each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
 // inside an #if on the same value. The track's year, the job's year, the
 // track's IMDb link, the attempt count (inside `attempts > 1`) and the failed
-// track's last error.
+// track's last error. Also the track number in a song row's title editor
+// label (`Track {track.index} title`), a number that is never nullish.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobTrackRowHarness from './JobTrackRowHarness.svelte';
@@ -11,6 +12,8 @@ import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
 import { searchMetadata, updateTrack } from '$lib/api/jobs';
 import type { TitleClassLabel } from '$lib/jobs/title-class';
 import * as authStore from '$lib/stores/auth';
+import { jobLive } from '$lib/stores/job-live.svelte';
+import type { LiveSample } from '$lib/live/feeds';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -30,10 +33,15 @@ vi.mock('$lib/api/jobs', () => ({
 	updateTrack: vi.fn()
 }));
 
+const ripTrack = vi.spyOn(jobLive, 'ripTrack');
+const jobLiveGet = vi.spyOn(jobLive, 'get');
+const sendsTrackFigures = vi.spyOn(jobLive, 'ripSendsTrackFigures');
+
 const setRole = (authStore as unknown as { __setRole: (r: string | null) => void }).__setRole;
 
 const onexcludedchange = vi.fn();
 const ontitleapplied = vi.fn();
+const onstageretried = vi.fn();
 const ontoggleedit = vi.fn();
 const oncloseedit = vi.fn();
 
@@ -44,6 +52,9 @@ interface Overrides {
 	editing?: boolean;
 	excludeError?: string | null;
 	classLabel?: TitleClassLabel | null;
+	musicTracks?: { number: number; title: string; rawTitle: string; durationLabel: string }[];
+	canEditSongs?: boolean;
+	onsongsave?: (index: number, raw: string) => Promise<void>;
 }
 
 function renderRow(track: TrackView, overrides: Overrides = {}) {
@@ -54,11 +65,15 @@ function renderRow(track: TrackView, overrides: Overrides = {}) {
 		preview: overrides.preview,
 		tracksAreSeries: overrides.tracksAreSeries ?? false,
 		editing: overrides.editing ?? false,
+		musicTracks: overrides.musicTracks,
+		canEditSongs: overrides.canEditSongs,
+		onsongsave: overrides.onsongsave,
 		ontoggleedit,
 		oncloseedit,
 		onexcludedchange,
 		excludeError: overrides.excludeError,
-		ontitleapplied
+		ontitleapplied,
+		onstageretried
 	});
 }
 
@@ -317,6 +332,28 @@ describe('JobTrackRow', () => {
 		expect(text(cell('Transcode'))).not.toContain('fps');
 	});
 
+	it('says "Waiting for files" for a queued encode whose staged copy is not ready', () => {
+		const stage = { status: 'pending', bytes_durable: 0, attempts: 0 } as TrackView['stage'];
+		renderRow(createTrack({ id: 'trk_1', status: 'done', transcode_status: 'queued', stage }));
+		expect(text(cell('Transcode'))).toBe('Waiting for files');
+		cleanup();
+		renderRow(createTrack({ id: 'trk_1', status: 'done', transcode_status: 'queued', stage: null }));
+		expect(text(cell('Transcode'))).not.toContain('Waiting for files');
+	});
+
+	it('adds a staging line under a track whose copy has not finished, and none once staged', () => {
+		const stage = (status: string) =>
+			({ status, bytes_durable: 0, attempts: 1, last_error: 'boom' }) as TrackView['stage'];
+		renderRow(createTrack({ id: 'trk_1', status: 'done', stage: stage('failed') }));
+		expect(screen.getByTestId('track-stage-row')).toBeInTheDocument();
+		cleanup();
+		renderRow(createTrack({ id: 'trk_1', status: 'done', stage: stage('staged') }));
+		expect(screen.queryByTestId('track-stage-row')).toBeNull();
+		cleanup();
+		renderRow(createTrack({ id: 'trk_1', status: 'done', stage: null }));
+		expect(screen.queryByTestId('track-stage-row')).toBeNull();
+	});
+
 	it("shows a failed track's last error under its row, and nothing for other cases", () => {
 		renderRow(failed());
 		expect(screen.getByText('MakeMKV exited 1')).toBeInTheDocument();
@@ -397,5 +434,147 @@ describe('JobTrackRow', () => {
 			await fireEvent.click(await screen.findByRole('button', { name: 'Apply' }));
 			await waitFor(() => expect(ontitleapplied).toHaveBeenCalledTimes(1));
 		});
+	});
+
+	describe('rip row', () => {
+		const live = (trackId: string | null, pct = 42): LiveSample => ({
+			pct,
+			etaSeconds: 600,
+			fps: null,
+			avgFps: null,
+			pass: null,
+			bytesDone: null,
+			bytesTotal: null,
+			rateBps: null,
+			trackId,
+			// The fixture track's attempts, so the row takes the sample as its current attempt's.
+			attempts: createTrack().attempts
+		});
+		const ripping = { status: 'ripping', disc_type: 'bluray' } as const;
+
+		beforeEach(() => {
+			ripTrack.mockReset().mockReturnValue(null);
+			jobLiveGet.mockReset().mockReturnValue({ rip: null, transcode: null });
+			sendsTrackFigures.mockReset().mockReturnValue(false);
+		});
+
+		it('shows the active title its figures beside the status', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_1'), transcode: null });
+			ripTrack.mockReturnValue(live('trk_1'));
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.getByTestId('track-rip-row')).toHaveTextContent('42%');
+		});
+
+		it('shows no rip row on a title other than the one being saved', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_2'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('shows no rip row once the track is done or failed', () => {
+			jobLiveGet.mockReturnValue({ rip: live('trk_1'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'done' }), { job: ripping });
+			renderRow(createTrack({ id: 'trk_1', status: 'failed' }), { job: ripping });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('shows no rip row when the job is not ripping', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { ...ripping, status: 'ripped' } });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+
+		it('waits for MakeMKV on the in-progress title before any report', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: ripping });
+			expect(screen.getByText('Waiting for MakeMKV')).toBeInTheDocument();
+		});
+
+		it('on a CD with every row in progress, shows only the reported track', () => {
+			const cd = { status: 'ripping', disc_type: 'cd' } as const;
+			jobLiveGet.mockReturnValue({ rip: live('trk_2'), transcode: null });
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: cd });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+			cleanup();
+			ripTrack.mockReturnValue(live('trk_2', 7));
+			renderRow(createTrack({ id: 'trk_2', status: 'in_progress' }), { job: cd });
+			expect(screen.getByTestId('track-rip-row')).toHaveTextContent('7%');
+		});
+
+		// A rip that never sends the `track_*` keys (a dd data copy, a MakeMKV backup, a CD with no track
+		// durations): the store holds no track sample, so the row draws the job-level report naming the track.
+		it.each(['data', 'bluray', 'cd'] as const)(
+			'on a %s rip with no per-track figures, shows the job-level percent, time left and transfer',
+			(discType) => {
+				jobLiveGet.mockReturnValue({
+					rip: { ...live('trk_1', 30), attempts: undefined, bytesDone: 3e9, bytesTotal: 1e10, rateBps: 2e7 },
+					transcode: null
+				});
+				renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), {
+					job: { status: 'ripping', disc_type: discType }
+				});
+				const row = screen.getByTestId('track-rip-row');
+				expect(row).toHaveTextContent('30%');
+				expect(row).toHaveTextContent('10m left');
+				expect(row).toHaveTextContent(/\/s/);
+				expect(row).not.toHaveTextContent('Waiting');
+			}
+		);
+
+		it('on a title rip that sends per-track figures, a new title waits instead of showing the disc-wide percent', () => {
+			sendsTrackFigures.mockReturnValue(true);
+			jobLiveGet.mockReturnValue({ rip: { ...live('trk_2', 62), attempts: undefined }, transcode: null });
+			renderRow(createTrack({ id: 'trk_2', status: 'in_progress' }), { job: ripping });
+			const row = screen.getByTestId('track-rip-row');
+			expect(row).toHaveTextContent('Waiting for MakeMKV');
+			expect(row).not.toHaveTextContent('62%');
+		});
+
+		it('on a CD with no report yet, shows no row', () => {
+			renderRow(createTrack({ id: 'trk_1', status: 'in_progress' }), { job: { status: 'ripping', disc_type: 'cd' } });
+			expect(screen.queryByTestId('track-rip-row')).toBeNull();
+		});
+	});
+});
+
+describe('JobTrackRow CD song titles', () => {
+	const song = { number: 1, title: 'Birds', rawTitle: 'Birds', durationLabel: '-' };
+	const audio = (over: Partial<TrackView> = {}) =>
+		createTrack({ id: 'trk_a', index: 1, kind: 'audio_track', title: 'Two Windows', ...over });
+
+	beforeEach(() => {
+		ontoggleedit.mockReset();
+		setRole('admin');
+	});
+	afterEach(cleanup);
+
+	it("shows a CD audio row's song title", () => {
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true });
+		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
+	});
+
+	it('edits the song title in place and reports the track number', async () => {
+		const onsongsave = vi.fn().mockResolvedValue(undefined);
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true, onsongsave });
+		await fireEvent.click(within(cell('Title')).getByRole('button', { name: 'Edit Track 1 title' }));
+		const input = within(cell('Title')).getByRole('textbox');
+		await fireEvent.input(input, { target: { value: 'Birds Flying High' } });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() => expect(onsongsave).toHaveBeenCalledWith(1, 'Birds Flying High'));
+		expect(ontoggleedit).not.toHaveBeenCalled();
+	});
+
+	it('keeps the title search toggle on a non-audio CD row and on a video row', async () => {
+		renderRow(audio({ kind: 'data_dump' }), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: true });
+		await fireEvent.click(within(cell('Title')).getByRole('button'));
+		expect(ontoggleedit).toHaveBeenCalledTimes(1);
+		cleanup();
+		renderRow(pilot(), { musicTracks: [song], canEditSongs: true });
+		await fireEvent.click(within(cell('Title')).getByRole('button'));
+		expect(ontoggleedit).toHaveBeenCalledTimes(2);
+	});
+
+	it('shows the song title without an editor when songs cannot be edited', () => {
+		renderRow(audio(), { job: { disc_type: 'cd' }, musicTracks: [song], canEditSongs: false });
+		expect(within(cell('Title')).queryByRole('button')).not.toBeInTheDocument();
+		expect(within(cell('Title')).getByText('Birds')).toBeInTheDocument();
 	});
 });
