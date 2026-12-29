@@ -353,6 +353,26 @@ def test_a_file_name_the_disc_map_no_longer_claims_is_cleared_and_a_typed_one_ke
     assert typed.custom_filename == "Pilot.mkv" and typed.identity_provenance["custom_filename"] == "manual"
 
 
+def test_only_a_manual_claim_names_a_file() -> None:
+    """A file name stored by any other source (an older disc-map result, a future provider) never wins: only the
+    operator names a file, and a typed name still beats every source."""
+    claims = _claims(
+        **{
+            DISC_MAP: SourceClaims(
+                tracks={
+                    "1": TrackClaim(episode=1, filename="Disc.mkv"),
+                    "2": TrackClaim(episode=2, filename="Disc.mkv"),
+                }
+            ),
+            "manual": SourceClaims(tracks={"2": TrackClaim(filename="Pilot.mkv")}),
+        }
+    )
+    resolved = _resolve(claims)
+    assert "filename" not in resolved.tracks["1"]
+    assert resolved.tracks["1"]["episode"].source == DISC_MAP
+    assert resolved.tracks["2"]["filename"] == WinningClaim("Pilot.mkv", "manual")
+
+
 def test_apply_role_and_excluded_follow_their_winner() -> None:
     track = _track(role=TrackRole.EXTRA, excluded=True)
     claim = TrackClaim(role=TrackRole.MAIN, selected=True)
