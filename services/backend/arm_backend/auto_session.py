@@ -42,12 +42,14 @@ from arm_backend.stager import wake_active_stager
 from arm_backend.staging import ensure_stage_rows
 from arm_backend.transcode_apply import (
     ResolvedTask,
+    claim_default_album_dir,
     compute_outputs,
     encoder_available,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
     transcode_enabled_now,
+    uses_default_music_identity,
 )
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -76,7 +78,9 @@ _TRANSCODE_DISABLED_DETAIL = (
     "transcoding is disabled (Settings > Transcoding); only passthrough sessions can be applied"
 )
 _NO_BACKUP_TRACK_DETAIL = "the Blu-ray decrypted backup session files a disc backup; this job has no backup track"
-_ENCODER_UNAVAILABLE_DETAIL = "no enabled device has verified {encoder}; re-probe or enable it in Settings > GPUs"
+_ENCODER_UNAVAILABLE_DETAIL = (
+    "no enabled device has verified {encoder}; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+)
 
 
 def _encoder_unavailable_detail(preset: TranscodePreset) -> str:
@@ -278,14 +282,20 @@ async def _existing_auto_outcome(db: AsyncSession, session_id: str, job: Job) ->
     return None
 
 
-def _park_until_transcoding_resumes(source: ApplySource, skipped_reason: SkippedReason) -> bool:
-    """Should a refused apply park until transcoding is switched back on?
+_PARK_UNTIL_ENCODABLE_REASONS: frozenset[SkippedReason] = frozenset({"transcode_disabled", "encoder_unavailable"})
 
-    Only the unattended apply, and only when the switch is off on a
+
+def _park_until_encodable(source: ApplySource, skipped_reason: SkippedReason) -> bool:
+    """Should a refused apply park until it can encode?
+
+    Only the unattended apply, only when it was refused because transcoding
+    is switched off or no GPU can run its pinned encoder, and only on a
     deployment that can transcode: a ripper-only one never will, and a job
     parked there would read as waiting forever.
     """
-    return source == "auto" and skipped_reason == "transcode_disabled" and effective_transcode_capable(settings)
+    return (
+        source == "auto" and skipped_reason in _PARK_UNTIL_ENCODABLE_REASONS and effective_transcode_capable(settings)
+    )
 
 
 async def _park_waiting_identify(
@@ -399,10 +409,11 @@ async def _apply_session_internal(
     # the auto idempotency block on purpose: a repeat auto apply of an
     # already-existing application returns that application unchanged.
     refusal = await encode_gate_refusal(db, transcode_preset)
-    if refusal is not None and _park_until_transcoding_resumes(source, refusal[0]):
+    if refusal is not None and _park_until_encodable(source, refusal[0]):
         # The unattended apply parks instead, so switching transcoding back
-        # on promotes it (`redrain_parked_applications`); a skip left the
-        # rip in /raw with nothing to pick it up.
+        # on or a GPU becoming usable promotes it
+        # (`redrain_parked_applications`); a skip left the rip in /raw with
+        # nothing to pick it up.
         return await _park_waiting_identify(db, session_id, job, created_by_user_id)
     if refusal is not None:
         skipped_reason, error_detail = refusal
@@ -805,8 +816,8 @@ async def fan_out_tasks_for_application(
     # path persists the scan's titles (`_persist_review_tracks`) so the review
     # card can list them, and rip-start reuses those rows. Fanning out against
     # them would queue transcode tasks for titles that have not been ripped.
-    # So every pre-rip fan-out (manual apply, resolve fan-out, transcode
-    # re-enable redrain) parks as "no_tracks" with no tasks, and
+    # So every pre-rip fan-out (manual apply, resolve fan-out, parked-encode
+    # redrain) parks as "no_tracks" with no tasks, and
     # `drain_parked_applications_after_rip` fans it out from rip-complete.
     # Output paths are not resolved here either: a still-strict template
     # token (e.g. `{year}` with no year yet) is checked at drain time, where
@@ -824,8 +835,10 @@ async def fan_out_tasks_for_application(
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    paths = [r.output_path for r in resolved]
     media_root = Path(settings.MEDIA_ROOT)
+    if uses_default_music_identity(job):
+        resolved = await claim_default_album_dir(db, job, resolved, media_root)
+    paths = [r.output_path for r in resolved]
     collisions = await find_collisions(db, paths, media_root)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
         return blocked

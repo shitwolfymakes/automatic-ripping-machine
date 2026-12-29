@@ -137,7 +137,7 @@ async def _seed_config_singleton(session: AsyncSession) -> None:
 
     # One-shot backfill for the env->DB move of the dispatcher parallelism
     # cap: NULL means this install has never seen the column, so seed it from
-    # the legacy MAX_PARALLEL_TRANSCODES env value (default 1). After this,
+    # the legacy MAX_PARALLEL_TRANSCODES env value (default 16). After this,
     # the column is authoritative and Settings edits stick.
     if existing.max_parallel_transcodes is None:
         existing.max_parallel_transcodes = settings.MAX_PARALLEL_TRANSCODES
