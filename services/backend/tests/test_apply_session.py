@@ -708,10 +708,19 @@ def test_apply_unknown_session_400(signing_key: bytes, tmp_path: Path) -> None:
     assert r.status_code == 400
 
 
+class _InsertRaceSession(FakeSession):
+    """A commit with an insert pending loses a partial-unique race. A commit with
+    nothing to insert (require_jwt ending its lookup's transaction) can't."""
+
+    async def commit(self) -> None:
+        if self.added:
+            raise IntegrityError("stmt", {}, Exception("partial unique"))
+        await super().commit()
+
+
 def test_apply_integrity_race_returns_409(signing_key: bytes, tmp_path: Path) -> None:
-    db = FakeSession()
+    db = _InsertRaceSession()
     _seed(db)
-    db.commit_raises = IntegrityError("stmt", {}, Exception("partial unique"))
     app, token = _make_app(signing_key, db, tmp_path)
     with TestClient(app) as client:
         r = client.post(

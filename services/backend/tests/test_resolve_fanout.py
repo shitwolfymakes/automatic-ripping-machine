@@ -666,9 +666,9 @@ def test_resolve_commits_identity_before_after_rip_drain_raises(
     # The resolve landed: RIPPED_AWAITING_IDENTIFY -> RIPPED, title applied.
     assert body["job"]["status"] == "ripped"
     assert body["job"]["title"] == "Iron Man"
-    # The drain found at least one commit already on the books before it ran
-    # (the resolve's own commit) -- pre-fix, this would be 0.
-    assert commits_before_drain == [1]
+    # The drain found the resolve's own commit already on the books before it
+    # ran, after require_jwt's empty one -- pre-fix, this would be 1.
+    assert commits_before_drain == [2]
     # The fan-out itself failed and stayed parked; no outcome promoted.
     assert body["fan_out"] == []
 
