@@ -19,7 +19,6 @@ from arm_common import (
     ContainerFormat,
     Drive,
     DriveStatus,
-    IdentificationMode,
     MediaType,
     OutputMode,
     RipPreset,
@@ -52,7 +51,6 @@ def _movie_rip_preset(builtin: bool = True) -> RipPreset:
         media_type=MediaType.MOVIE,
         is_builtin=builtin,
         track_selection=TrackSelection.MAIN_FEATURE,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -76,7 +74,6 @@ def _tv_rip_preset() -> RipPreset:
         media_type=MediaType.TV,
         is_builtin=True,
         track_selection=TrackSelection.ALL_TRACKS,
-        identification_mode=IdentificationMode.REQUIRED,
         output_mode=OutputMode.TRACKS,
     )
 
@@ -182,6 +179,27 @@ def test_create_session_happy_path(signing_key: bytes) -> None:
     assert out["name"] == "My Plex 1080p"
     assert out["is_builtin"] is False
     assert out["created_by_user_id"] == "usr_admin"
+    # Raw cleanup on completion defaults on.
+    assert out["remove_raw_on_complete"] is True
+
+
+def test_create_session_with_raw_cleanup_off(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body: dict[str, Any] = {
+        "name": "Keep raw",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "transcode_preset_id": "tpr_plex",
+        "output_path_template": "{title} ({year})/{title} - {transcode_slug}.{ext}",
+        "remove_raw_on_complete": False,
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 201, r.text
+    assert r.json()["remove_raw_on_complete"] is False
+    assert db.rows["sessions"][-1].remove_raw_on_complete is False
 
 
 def test_create_session_rejects_template_with_unknown_token(signing_key: bytes) -> None:
@@ -546,6 +564,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
         "name": "Renamed",
         "output_path_template": "{title} ({year}).{ext}",
         "overrides_json": {"crf": 22},
+        "remove_raw_on_complete": False,
     }
     with TestClient(app) as client:
         r = client.patch("/api/sessions/ses_user", json=body, headers=_auth(token))
@@ -554,6 +573,7 @@ def test_patch_non_builtin_updates_all_fields(signing_key: bytes) -> None:
     assert out["name"] == "Renamed"
     assert out["output_path_template"] == "{title} ({year}).{ext}"
     assert out["overrides_json"] == {"crf": 22}
+    assert out["remove_raw_on_complete"] is False
     assert out["is_builtin"] is False
 
 
@@ -682,6 +702,7 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
             transcode_preset_id="tpr_plex",
             output_path_template="{title}.{ext}",
             overrides_json={"crf": 18, "preset": "veryslow"},
+            remove_raw_on_complete=False,
         )
     )
     app, token = _make_app(signing_key, db)
@@ -694,6 +715,7 @@ def test_clone_preserves_overrides_json(signing_key: bytes) -> None:
     assert r.status_code == 201, r.text
     out = r.json()
     assert out["overrides_json"] == {"crf": 18, "preset": "veryslow"}
+    assert out["remove_raw_on_complete"] is False
     # Clone should not share the same dict object as the source — router does
     # `dict(src.overrides_json)` to defend against later mutation.
     src = next(s for s in db.rows["sessions"] if s.id == "ses_with_overrides")
@@ -896,3 +918,20 @@ def test_patch_gaining_a_transcode_preset_moves_rip_only_extras_to_the_matching_
         )
     assert r.status_code == 200, r.text
     assert r.json()["extras_templates"] == {**DEFAULT_EXTRAS_TEMPLATES, "trailer": custom}
+
+
+@pytest.mark.parametrize("template", ["/{title}.mkv", "../{title}.mkv", "{title}/../../{title}.mkv"])
+def test_create_session_rejects_template_escaping_the_media_root(signing_key: bytes, template: str) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {
+        "name": "Bad",
+        "media_type": "movie",
+        "rip_preset_id": "rpr_movie",
+        "output_path_template": template,
+    }
+    with TestClient(app) as client:
+        r = client.post("/api/sessions", json=body, headers=_auth(token))
+    assert r.status_code == 422
+    assert "media root" in r.text

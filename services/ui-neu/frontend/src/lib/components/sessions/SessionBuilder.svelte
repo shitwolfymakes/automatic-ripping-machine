@@ -26,6 +26,8 @@
 	import FieldLabel from '$lib/components/shared/FieldLabel.svelte';
 	import {
 		FIELD_IDS,
+		REMOVE_RAW_HELP_ID,
+		REMOVE_RAW_ID,
 		SESSION_FIELDS,
 		SESSION_FIELD_ORDER,
 		parseOverrides,
@@ -77,6 +79,7 @@
 	let ripId = $state(session?.rip_preset_id ?? '');
 	let tcId = $state(session?.transcode_preset_id ?? '');
 	let template = $state(session?.output_path_template ?? '');
+	let removeRaw = $state(session?.remove_raw_on_complete ?? true);
 	// A movie or TV session's extras templates; null for any other media type, and for a new session until the
 	// presets they start from have loaded.
 	let extras = $state<ExtrasTemplates | null>(session?.extras_templates ?? null);
@@ -192,7 +195,8 @@
 			tcId,
 			template,
 			extras,
-			overrides: parseOverrides(overridesJson)
+			overrides: parseOverrides(overridesJson),
+			removeRaw
 		};
 
 		submitting = true;
@@ -319,6 +323,23 @@
 				{/if}
 			</div>
 		{/if}
+		<!-- Raw cleanup once the session finishes a job -->
+		<div class="stack">
+			<div class="field field-row">
+				<input
+					id={REMOVE_RAW_ID}
+					type="checkbox"
+					bind:checked={removeRaw}
+					disabled={readOnly}
+					aria-describedby={REMOVE_RAW_HELP_ID}
+				/>
+				<FieldLabel for={REMOVE_RAW_ID} label="Remove raw files when complete" docsId={FIELD_IDS.remove_raw} />
+			</div>
+			<p class="field-help" id={REMOVE_RAW_HELP_ID}>
+				When this session finishes a job, delete the job's raw rip. Kept if anything failed or another session is still
+				running. Turn off to apply another session to the same rip later.
+			</p>
+		</div>
 
 		<!-- Advanced (collapsed) -->
 		<details class="session-builder-advanced" bind:open={advancedOpen}>

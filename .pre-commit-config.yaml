@@ -1,8 +1,12 @@
 # Pre-commit hooks for ARM.
 #
-# Install once:  uv run pre-commit install
+# Install once:  uv run pre-commit install   (sets up the pre-commit and pre-push hooks)
 # Run manually:  uv run pre-commit run --all-files
 # Bump pins:     uv run pre-commit autoupdate
+
+default_install_hook_types: [pre-commit, pre-push]
+# Hooks run on commit unless they name another stage.
+default_stages: [pre-commit]
 
 repos:
   - repo: https://github.com/astral-sh/ruff-pre-commit
@@ -33,6 +37,17 @@ repos:
           - -p
           - arm_transcode
         types: [python]
+
+      # The backend suite with coverage, failing on any missed statement
+      # (partial branches do not fail it). On push rather than commit: the
+      # suite takes about a minute and a half. CI runs the same script.
+      - id: backend-statement-coverage
+        name: backend statement coverage
+        entry: devtools/check-statement-coverage.sh --run-tests
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
 
       # ESLint + Prettier run as local hooks against ui-neu's own node_modules
       # (no global install needed). Like mypy above, each run covers the whole

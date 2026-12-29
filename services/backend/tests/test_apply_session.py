@@ -21,9 +21,7 @@ from arm_common import (
     ContainerFormat,
     DiscType,
     Gpu,
-    GpuStatus,
     GpuVendor,
-    IdentificationMode,
     Job,
     JobStatus,
     MediaType,
@@ -72,7 +70,6 @@ def _seed(db: FakeSession, *, job_status: JobStatus = JobStatus.RIPPED) -> None:
             media_type=MediaType.MOVIE,
             is_builtin=True,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]
@@ -713,10 +710,19 @@ def test_apply_unknown_session_400(signing_key: bytes, tmp_path: Path) -> None:
     assert r.status_code == 400
 
 
+class _InsertRaceSession(FakeSession):
+    """A commit with an insert pending loses a partial-unique race. A commit with
+    nothing to insert (require_jwt ending its lookup's transaction) can't."""
+
+    async def commit(self) -> None:
+        if self.added:
+            raise IntegrityError("stmt", {}, Exception("partial unique"))
+        await super().commit()
+
+
 def test_apply_integrity_race_returns_409(signing_key: bytes, tmp_path: Path) -> None:
-    db = FakeSession()
+    db = _InsertRaceSession()
     _seed(db)
-    db.commit_raises = IntegrityError("stmt", {}, Exception("partial unique"))
     app, token = _make_app(signing_key, db, tmp_path)
     with TestClient(app) as client:
         r = client.post(
@@ -1052,7 +1058,6 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
         "probed_at": datetime(2026, 9, 26, 12, 0, tzinfo=UTC),
     }
@@ -1100,7 +1105,10 @@ def test_encode_apply_refused_when_encoder_unavailable(signing_key: bytes, tmp_p
             headers=_auth(token),
         )
     assert r.status_code == 422, r.text
-    assert r.json()["detail"] == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > GPUs"
+    assert (
+        r.json()["detail"]
+        == "no enabled device has verified qsv_h265; re-probe or enable it in Settings > Transcoding > Transcode GPUs"
+    )
     assert db.rows["session_applications"] == []
 
 
@@ -1206,6 +1214,100 @@ def test_encode_apply_refused_with_unknown_catalog_encoder(signing_key: bytes, t
     assert db.rows["session_applications"] == []
 
 
+_JOB_URL = "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode"
+
+
+def _seed_application(db: FakeSession, status: SessionApplicationStatus, *, with_task: bool = False) -> None:
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_parked",
+            session_id="ses_x",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            status=status,
+            overwrite=False,
+        )
+    ]
+    if with_task:
+        db.rows["transcode_tasks"] = [
+            TranscodeTask(
+                id="txt_1",
+                session_application_id="sap_parked",
+                source_track_id="trk_1",
+                status=TranscodeTaskStatus.QUEUED,
+                output_path="a.mkv",
+                attempts=0,
+                progress_pct=0,
+            )
+        ]
+
+
+def test_cancel_parked_application_settles_cancelled_and_announces(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, tmp_path, hub=hub)
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "cancelled"
+    row = db.rows["session_applications"][0]
+    assert row.status == SessionApplicationStatus.CANCELLED
+    assert row.completed_at is not None
+    assert [e["event_type"] for e in hub.events] == ["session.cancelled"]
+    assert hub.events[0]["topic"] == "transcode.events"
+
+
+def test_cancel_unknown_application_is_404(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_missing/cancel", headers=_auth(token))
+    assert r.status_code == 404
+
+
+def test_cancel_application_of_another_job_is_404(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, SessionApplicationStatus.WAITING_IDENTIFY)
+    db.rows["session_applications"][0].job_id = "job_other"
+    app, token = _make_app(signing_key, db, tmp_path, hub=_CapturingHub())
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 404
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
+@pytest.mark.parametrize(
+    ("status", "with_task"),
+    [
+        (SessionApplicationStatus.DONE, False),
+        (SessionApplicationStatus.CANCELLED, False),
+        (SessionApplicationStatus.WAITING_IDENTIFY, True),
+    ],
+)
+def test_cancel_refused_with_409_unless_waiting_without_tasks(
+    signing_key: bytes, tmp_path: Path, status: SessionApplicationStatus, with_task: bool
+) -> None:
+    db = FakeSession()
+    _seed(db)
+    _seed_application(db, status, with_task=with_task)
+    hub = _CapturingHub()
+    app, token = _make_app(signing_key, db, tmp_path, hub=hub)
+    with TestClient(app) as client:
+        r = client.post(f"{_JOB_URL}/sap_parked/cancel", headers=_auth(token))
+    assert r.status_code == 409
+    assert db.rows["session_applications"][0].status == status
+    assert hub.events == []
+
+
+def _put_iron_man_on_disk(tmp_path: Path) -> None:
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+
+
 def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: bytes, tmp_path: Path) -> None:
     """An extra's path is protected like the film's: a live task of another job on the same path stops the apply."""
     db = FakeSession()
@@ -1244,3 +1346,52 @@ def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: by
     collision = r.json()["detail"]["collisions"][0]
     assert collision["existing_task_id"] == "txt_other"
     assert collision["reason"] == "existing_task"
+
+
+def test_pre_rip_apply_parks_and_warns_of_collisions(signing_key: bytes, tmp_path: Path) -> None:
+    """#864: a session applied before the rip parks as before, and the
+    response lists the paths its outputs would collide with as a warning."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["session_application"]["status"] == "waiting_identify"
+    assert body["session_application"]["overwrite"] is False
+    assert [(c["output_path"], c["reason"]) for c in body["collisions"]] == [
+        ("Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv", "on_disk")
+    ]
+
+
+def test_pre_rip_apply_and_overwrite_parks_with_overwrite(signing_key: bytes, tmp_path: Path) -> None:
+    """ "Apply and overwrite" re-posts with overwrite: the parked row keeps it
+    for the rip-complete fan-out, and no second row is parked."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+        second = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x", "overwrite": True},
+            headers=_auth(token),
+        )
+    assert first.status_code == 200 and second.status_code == 200, second.text
+    assert second.json()["session_application"]["id"] == first.json()["session_application"]["id"]
+    assert second.json()["session_application"]["overwrite"] is True
+    (parked,) = db.rows["session_applications"]
+    assert parked.overwrite is True
