@@ -6,7 +6,7 @@
 	import { editionClear, editionEdit } from '$lib/jobs/edition';
 
 	// The name of one version of the film, edited in place; it becomes {edition?} / {plex_edition?} in the
-	// output path, with one version kept or several (D98). Revert returns to the disc's name, Clear leaves
+	// output path, with one version kept or several. Revert returns to the disc's name, Clear leaves
 	// the version unnamed.
 	interface Props {
 		jobId: string;

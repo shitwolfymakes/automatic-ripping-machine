@@ -46,15 +46,6 @@ class ResolveMatch(BaseModel):
     facts: IdentityFacts | None = None
 
 
-class AcceptIdentityRequest(BaseModel):
-    """POST /api/jobs/{id}/identity/accept body. `alternative` is the shortlist row to apply (an index into the
-    suggestion's `alternatives`); a shortlist needs it, a single held match takes none."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    alternative: int | None = Field(default=None, ge=0)
-
-
 class ResolveRequest(BaseModel):
     """POST /api/jobs/{id}/resolve body.
 
@@ -407,6 +398,9 @@ class TrackEditRequest(BaseModel):
     episode_name: str | None = None
     excluded: bool | None = None
     custom_filename: str | None = None
+    # True makes this decoy or copy the kept title of its group (the film becomes its decoy). Allowed only
+    # on a track whose class is decoy or duplicate; there is nothing to clear.
+    make_kept: bool | None = None
     revert_fields: list[TrackRevertField] = Field(default_factory=list)
 
 
@@ -545,7 +539,7 @@ class RipStartResponse(BaseModel):
     # Structure-keyed tracks (`00334.mpls:2`) get theirs from the job's title map; every other track's ref is
     # its title number already.
     title_numbers: dict[str, int] = Field(default_factory=dict)
-    # The `source_ref`s of the ticked 3D titles whose MVC dependent view this rip must keep (D60: the job does not
+    # The `source_ref`s of the ticked 3D titles whose MVC dependent view this rip must keep (the job does not
     # transcode). MakeMKV's default selection drops that view, so the ripper adds it for these titles; every other
     # title rips under MakeMKV's own default.
     keep_3d_refs: list[str] = Field(default_factory=list)

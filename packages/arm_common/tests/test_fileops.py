@@ -614,6 +614,20 @@ def test_resume_restart_without_a_checkpoint_callback(tmp_path: Path) -> None:
     assert copy_file_resumable(src, dst, resume_from=8).size == 20
 
 
+@pytest.mark.parametrize("resume_from", [0, 8])
+def test_a_temp_that_is_a_hard_link_of_the_source_is_never_written_through(tmp_path: Path, resume_from: int) -> None:
+    """A link whose rename failed leaves the source itself under the temp name: opening that would truncate it."""
+    src = _src(tmp_path)
+    original = src.read_bytes()
+    dst = tmp_path / "media" / "o.mkv"
+    dst.parent.mkdir()
+    os.link(src, inprogress_path(dst))
+    result = copy_file_resumable(src, dst, resume_from=resume_from)
+    assert src.read_bytes() == original
+    assert dst.read_bytes() == original and not dst.samefile(src)
+    assert result == PlaceResult(size=20, linked=False)
+
+
 def test_expect_mismatch_raises_and_drops_temp(tmp_path: Path) -> None:
     src = _src(tmp_path)
     stamp = SourceStamp.of(src)
