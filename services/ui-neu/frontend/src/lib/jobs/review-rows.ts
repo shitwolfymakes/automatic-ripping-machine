@@ -1,5 +1,5 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
-import { featureLabel, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
 import { TRACK_ROLE_LABEL, extraRoleLabel } from './track-roles';
@@ -35,8 +35,6 @@ export type ReviewRow = {
 	stereo3d: boolean;
 	/** MakeMKV's list does not hold the title: it cannot be ripped. */
 	unrippable: boolean;
-	/** "Main feature" or "Extra" for a title that stands on its own, else null. */
-	featureLabel: string | null;
 	/** What the title's output is (the film, an episode, a kind of extra), as the backend settles it; null for a scan title. */
 	category: TrackRole | null;
 	/** The name the title takes among the kept versions of one film, else null. */
@@ -64,7 +62,6 @@ export function trackToRow(t: TrackView, refIndex: RefIndex): ReviewRow {
 		angle: parseTitleRef(t.source_ref)?.angle ?? null,
 		stereo3d: t.stereo_3d ?? false,
 		unrippable: t.unrippable ?? false,
-		featureLabel: featureLabel(t),
 		category: t.category ?? null,
 		versionName: t.version_name ?? null
 	};
@@ -95,7 +92,6 @@ export function scanTitleToRow(s: ScanTitle): ReviewRow {
 		angle: s.angle ?? null,
 		stereo3d: s.stereo_3d ?? false,
 		unrippable: false,
-		featureLabel: null,
 		category: null,
 		versionName: null
 	};

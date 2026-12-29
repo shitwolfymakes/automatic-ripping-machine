@@ -10,9 +10,7 @@
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import { showsStageLine, waitingForFiles } from '$lib/jobs/staging';
-	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
 	import EditionField from '$lib/components/jobs/EditionField.svelte';
-	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import { formatFps } from '$lib/transcode/fps';
 	import { tickMeaning, tickTitle } from '$lib/jobs/rip-plan';
 	import { trackKindLabel, trackSizeLabel } from '$lib/jobs/track-fields';
