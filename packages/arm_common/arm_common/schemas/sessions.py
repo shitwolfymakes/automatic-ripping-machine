@@ -14,7 +14,6 @@ from pydantic import BaseModel, ConfigDict, Field
 from arm_common.schemas.handbrake import HandbrakeSettings, SettingIssue
 from arm_common.enums import (
     ContainerFormat,
-    IdentificationMode,
     MediaType,
     OutputMode,
     SessionApplicationStatus,
@@ -49,7 +48,6 @@ class RipPresetView(BaseModel):
     media_type: MediaType
     is_builtin: bool
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None
     created_by_user_id: str | None
@@ -61,7 +59,6 @@ class RipPresetCreateRequest(BaseModel):
     name: str = Field(min_length=1)
     media_type: MediaType
     track_selection: TrackSelection
-    identification_mode: IdentificationMode
     output_mode: OutputMode
     track_filters_json: dict[str, Any] | None = None
 
@@ -69,7 +66,6 @@ class RipPresetCreateRequest(BaseModel):
 class RipPresetUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1)
     track_selection: TrackSelection | None = None
-    identification_mode: IdentificationMode | None = None
     output_mode: OutputMode | None = None
     track_filters_json: dict[str, Any] | None = None
 
@@ -132,6 +128,7 @@ class SessionView(BaseModel):
     transcode_preset_id: str | None
     output_path_template: str
     overrides_json: dict[str, Any] | None
+    remove_raw_on_complete: bool
     created_by_user_id: str | None
     created_at: datetime | None
     updated_at: datetime | None
@@ -144,6 +141,7 @@ class SessionCreateRequest(BaseModel):
     transcode_preset_id: str | None = None
     output_path_template: str = Field(min_length=1)
     overrides_json: dict[str, Any] | None = None
+    remove_raw_on_complete: bool = True
 
 
 class SessionUpdateRequest(BaseModel):
@@ -152,6 +150,7 @@ class SessionUpdateRequest(BaseModel):
     transcode_preset_id: str | None = None
     output_path_template: str | None = Field(default=None, min_length=1)
     overrides_json: dict[str, Any] | None = None
+    remove_raw_on_complete: bool | None = None
 
 
 class SessionCloneRequest(BaseModel):

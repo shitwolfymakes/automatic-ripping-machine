@@ -1,3 +1,5 @@
+import os
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import field_validator
@@ -51,9 +53,9 @@ class Settings(BaseSettings):
 
     # Comma-separated list of `Origin` header values the WS endpoint accepts
     # from browser clients. Service-token connections (rippers, transcoders)
-    # mark themselves with the `arm-service-token` subprotocol and skip this
-    # check. `NoDecode` opts the field out of pydantic-settings' default
-    # JSON parsing so the validator below sees the raw string.
+    # send no Origin header, so this check never applies to them. `NoDecode`
+    # opts the field out of pydantic-settings' default JSON parsing so the
+    # validator below sees the raw string.
     ARM_ALLOWED_ORIGINS: Annotated[list[str], NoDecode] = []
 
     @field_validator("ARM_ALLOWED_ORIGINS", mode="before")
@@ -118,6 +120,16 @@ class Settings(BaseSettings):
     # at parse time. Empty string disables the dispatcher (used in tests).
     ARM_HOST_RAW_PATH: str = ""
     ARM_HOST_MEDIA_PATH: str = ""
+    # Host path of the staging area the transcoder reads from. Empty (the
+    # default) keeps staging inside raw, at `<raw>/.staging`, so a stage is a
+    # hard link on the same mount. See `staging_root`.
+    ARM_HOST_STAGING_PATH: str = ""
+    # Container path of staging when it lives outside raw.
+    STAGING_ROOT: str = "/staging"
+    # Seconds without a byte of progress before a copy to staging counts as stalled.
+    ARM_STAGE_STALL_SECONDS: int = 300
+    # Copy attempts before a stage fails for good.
+    ARM_STAGE_MAX_ATTEMPTS: int = 3
     ARM_HOST_LOGS_PATH: str = ""
     ARM_HOST_CERTS_PATH: str = ""
     # Host path of the ISO library (mounted read-only at ISO_INGRESS_ROOT).
@@ -186,6 +198,7 @@ class Settings(BaseSettings):
     ARM_RIPPER_MIN_LENGTH_SECONDS: str = ""
     ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS: str = ""
     ARM_RIPPER_NOT_READY_REARM_POLLS: str = ""
+    ARM_RIPPER_PROBE_TIMEOUT_SECONDS: str = ""
     ARM_RIPPER_OPTICAL_SR_MAX: str = ""
     ARM_RIPPER_OPTICAL_SG_MAX: str = ""
     # Host path of the certs dir the rippers' CA mount comes from. Rippers run
@@ -257,6 +270,58 @@ def effective_transcode_capable(s: Settings) -> bool:
     flag (you cannot be incapable of something you have wired a host for);
     main.py warns about the contradictory combo at startup."""
     return s.ARM_TRANSCODE_CAPABLE or bool(s.ARM_TRANSCODE_DOCKER_HOST)
+
+
+DEFAULT_STAGING_RELPATH = ".staging"
+
+
+def _staging_inside_raw(s: Settings) -> bool:
+    """True when staging is unset, or is raw itself or a path under it (compared as normalised paths)."""
+    if not s.ARM_HOST_STAGING_PATH:
+        return True
+    raw = os.path.normpath(s.ARM_HOST_RAW_PATH)
+    staging = os.path.normpath(s.ARM_HOST_STAGING_PATH)
+    return staging == raw or staging.startswith(raw + os.sep)
+
+
+def _staging_relpath(s: Settings) -> str:
+    """Staging's path under raw: `.staging` unless the configured path names a subpath of raw."""
+    if not s.ARM_HOST_STAGING_PATH:
+        return DEFAULT_STAGING_RELPATH
+    relpath = os.path.relpath(s.ARM_HOST_STAGING_PATH, s.ARM_HOST_RAW_PATH)
+    # Raw itself is no staging area: a stage there would be its own source.
+    return DEFAULT_STAGING_RELPATH if relpath == "." else relpath
+
+
+def _staging_location(s: Settings, raw_base: str, outside: str) -> str:
+    """The one staging rule: `raw_base/<staging relpath>` while staging is inside raw, else `outside`.
+
+    `raw_base` is raw as the caller sees it (backend mount or host path); `outside` is the caller's
+    own spelling of a staging area on a separate mount. Both `staging_root` and
+    `effective_staging_host_path` resolve through here so they always name the same folder."""
+    if not _staging_inside_raw(s):
+        return outside
+    return os.path.join(os.path.normpath(raw_base), _staging_relpath(s))
+
+
+def staging_root(s: Settings) -> Path:
+    """Where the backend reaches the staging area.
+
+    Inside raw (`<raw>/.staging`, or the configured subpath of raw) while staging shares raw's
+    mount, so a stage can be a hard link; `STAGING_ROOT` otherwise."""
+    return Path(_staging_location(s, s.RAW_ROOT, s.STAGING_ROOT))
+
+
+def stages_copy(s: Settings) -> bool:
+    """True when staging is on its own mount, so each stage is a real copy that
+    `max_parallel_stages` paces; False while staging sits inside raw and a stage
+    is an instant hard link."""
+    return not _staging_inside_raw(s)
+
+
+def effective_staging_host_path(s: Settings) -> str:
+    """The host path the transcoder mounts as /staging: the host-side spelling of `staging_root`."""
+    return _staging_location(s, s.ARM_HOST_RAW_PATH, os.path.normpath(s.ARM_HOST_STAGING_PATH))
 
 
 settings = Settings()  # type: ignore[call-arg]  # fields loaded from env by pydantic-settings

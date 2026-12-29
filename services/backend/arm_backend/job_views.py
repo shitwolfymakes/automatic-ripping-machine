@@ -16,17 +16,20 @@ from arm_common import (
     SessionApplication,
     SessionApplicationStatus,
     Track,
+    TrackStage,
     TrackStatus,
     TranscodeTaskStatus,
 )
 from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
 from arm_common.models import TranscodeTask
+from arm_common.path_containment import is_within
 from arm_common.schemas import (
     DiscFingerprintView,
     JobDetailView,
     JobView,
     PreviousRipView,
     RipProgressSummary,
+    TrackStageView,
     TrackView,
     TranscodeProgressSummary,
 )
@@ -44,9 +47,10 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     `Track.index` of the row in `IN_PROGRESS`. The dispatcher transitions
     one track at a time, so at most one is `IN_PROGRESS` per job; if more
     than one ever appeared (e.g. mid-rewrite of the dispatcher) we'd pick
-    the lowest-index one as a sane default.
+    the lowest-index one as a sane default. SKIPPED tracks (unticked at Start of a
+    per-title rip, never read) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted(tracks, key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status != TrackStatus.SKIPPED), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -104,6 +108,18 @@ def _parked_apps_are_settled(job: Job) -> bool:
     return job.status in TERMINAL_JOB_STATUSES
 
 
+def _left_out_of_rollup(
+    sa: SessionApplication, tasks_by_app: dict[str, list[TranscodeTask]], parked_settled: bool
+) -> bool:
+    """Is this application one with no tasks that the job-level rollup skips:
+    a cancelled one, or a parked one once `parked_settled`?"""
+    if tasks_by_app.get(sa.id):
+        return False
+    if sa.status == SessionApplicationStatus.CANCELLED:
+        return True
+    return parked_settled and sa.status == SessionApplicationStatus.WAITING_IDENTIFY
+
+
 def _summarize_transcode_progress(
     session_apps: list[SessionApplication],
     tasks: list[TranscodeTask],
@@ -120,18 +136,15 @@ def _summarize_transcode_progress(
     `parked_settled` (see `_parked_apps_are_settled`): a WAITING_IDENTIFY
     application with no tasks is then not in flight, only parked (its reason
     is shown through `parked_session_ids`), so it is left out of the rollup;
-    otherwise a ripped job would read "Transcoding 0/0" forever.
+    otherwise a ripped job would read "Transcoding 0/0" forever. A CANCELLED
+    application with no tasks (a withdrawn parked one) never transcoded
+    anything, so it is always left out; otherwise it would read "done 0/0".
     """
     tasks_by_app: dict[str, list[TranscodeTask]] = {}
     for t in tasks:
         tasks_by_app.setdefault(t.session_application_id, []).append(t)
 
-    if parked_settled:
-        session_apps = [
-            sa
-            for sa in session_apps
-            if not (sa.status == SessionApplicationStatus.WAITING_IDENTIFY and not tasks_by_app.get(sa.id))
-        ]
+    session_apps = [sa for sa in session_apps if not _left_out_of_rollup(sa, tasks_by_app, parked_settled)]
     if not session_apps:
         return None
 
@@ -228,9 +241,18 @@ def _latest_task_by_track(tasks: list[TranscodeTask]) -> dict[str, TranscodeTask
     return latest_task
 
 
-def _track_view(track: Track, latest_task: dict[str, TranscodeTask]) -> TrackView:
-    """The TrackView of a track, with the status and frame rate of its latest transcode task."""
+async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, TrackStage]:
+    """The job's stage rows by track id."""
+    rows = (await session.execute(select(TrackStage).where(col(TrackStage.job_id) == job_id))).scalars().all()
+    return {row.track_id: row for row in rows}
+
+
+def _track_view(track: Track, latest_task: dict[str, TranscodeTask], stages: dict[str, TrackStage]) -> TrackView:
+    """The TrackView of a track, with its staging copy and the status and frame rate of its latest transcode task."""
     tv = TrackView.model_validate(track)
+    stage = stages.get(track.id)
+    if stage is not None:
+        tv.stage = TrackStageView.model_validate(stage)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
@@ -266,9 +288,10 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     )
     job_view.parked_session_ids = _parked_session_ids(sas)
     latest_task = _latest_task_by_track(job_tasks)
+    stages = await _stages_by_track(session, job.id)
     return JobDetailView(
         job=job_view,
-        tracks=[_track_view(t, latest_task) for t in tracks],
+        tracks=[_track_view(t, latest_task, stages) for t in tracks],
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
     )
@@ -289,9 +312,9 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
     track_ids = [
         t.id for t in (await db.execute(select(Track).where(col(Track.job_id) == previous.id))).scalars().all()
     ]
+    media_root = Path(settings.MEDIA_ROOT)
     outputs: list[Path] = []
     if track_ids:
-        media_root = Path(settings.MEDIA_ROOT)
         done = (
             (
                 await db.execute(
@@ -304,11 +327,12 @@ async def _previous_rip_view(db: AsyncSession, job: Job) -> PreviousRipView | No
             .all()
         )
         outputs = [media_root / t.output_path for t in done if t.output_path]
+    # An output recorded outside the media root counts as not present.
     return PreviousRipView(
         job_id=previous.id,
         title=previous.title,
         year=previous.year,
         status=previous.status,
         ripped_at=previous.ripped_at,
-        outputs_present=all(p.exists() for p in outputs) if outputs else None,
+        outputs_present=all(is_within(p, media_root) and p.exists() for p in outputs) if outputs else None,
     )

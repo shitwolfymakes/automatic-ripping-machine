@@ -56,9 +56,9 @@ class MusicTags(BaseModel):
 class RegisterTranscoderResponse(BaseModel):
     """Bootstrap bundle the transcoder needs before it can claim + run.
 
-    `raw_input_path` is the absolute path the transcoder should read from
-    (`/raw/<job>/title_tNN.mkv` for video, `/raw/<job>/track_NN.wav` for
-    audio, `/raw/<job>/dump.iso` for data). `media_root` plus the task's
+    `source_path` is the absolute path of the staged copy the transcoder should read from
+    (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
+    audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
     `output_path` is where the final file lands. `music_tags` is set for a
     music job's track only.
     """
@@ -67,7 +67,7 @@ class RegisterTranscoderResponse(BaseModel):
     session: SessionView
     transcode_preset: TranscodePresetView | None
     source_track: TrackView
-    raw_input_path: str
+    source_path: str
     media_root: str
     music_tags: MusicTags | None = None
 
@@ -86,11 +86,24 @@ class HeartbeatRequest(BaseModel):
     avg_fps: float | None = Field(default=None, ge=0)
 
 
+class TranscodeLogBatch(BaseModel):
+    """A run of a transcoder's log lines; `seq_start` numbers the first line within `instance`."""
+
+    instance: str = Field(min_length=8, max_length=64)
+    seq_start: int = Field(ge=0)
+    lines: list[str]
+
+
+class TranscodeLogAck(BaseModel):
+    """The next line number the backend expects from this instance."""
+
+    accepted_through: int
+
+
 class CompleteTaskRequest(BaseModel):
     output_path: str
     size_bytes: int | None = Field(default=None, ge=0)
     duration_seconds: int | None = Field(default=None, ge=0)
-    sha256: str | None = None
 
 
 class FailTaskRequest(BaseModel):

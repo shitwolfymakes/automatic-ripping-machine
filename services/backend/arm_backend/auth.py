@@ -114,6 +114,7 @@ async def require_jwt(
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="guest account missing")
         if guest.disabled:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="authentication required")
+        await _end_lookup(session)
         return guest
 
     token = _extract_bearer(authorization)
@@ -148,7 +149,19 @@ async def require_jwt(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="password change required",
         )
+    await _end_lookup(session)
     return user
+
+
+async def _end_lookup(session: AsyncSession) -> None:
+    """End the transaction the user lookup opened, so the request gives its pooled connection back.
+
+    An AsyncSession holds its connection until its transaction ends. Left open, a handler that then waits on slow
+    I/O (a log read on a saturated network share) keeps the connection idle in transaction for the whole request,
+    and enough of them drain the pool for every other request and background worker. Nothing is pending yet, so
+    the commit writes nothing; `expire_on_commit=False` keeps the returned user loaded, and the handler's next query
+    takes a connection again."""
+    await session.commit()
 
 
 def _must_change_allowed(request: Request) -> bool:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0059_task_side_gpu_claims"
+_PARENT = "0069_session_remove_raw"
 _REV = "0083_task_encoder_choice"
 
 

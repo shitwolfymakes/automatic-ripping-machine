@@ -38,14 +38,18 @@ from arm_backend.session_routing import (
     resolve_routed_session_id,
     routing_media_type,
 )
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import ensure_stage_rows
 from arm_backend.transcode_apply import (
     ResolvedTask,
+    claim_default_album_dir,
     compute_outputs,
     encoder_available,
     find_collisions,
     is_passthrough_preset,
     reopen_session_application,
     transcode_enabled_now,
+    uses_default_music_identity,
 )
 from arm_backend.ws import WSHub
 from arm_common import (
@@ -521,6 +525,24 @@ def _queue_tasks(
     return new_tasks
 
 
+async def _stage_resolved_tracks(
+    db: AsyncSession,
+    hub: WSHub | None,
+    transcode_preset: TranscodePreset | None,
+    tracks: list[Track],
+    resolved: list[ResolvedTask],
+) -> None:
+    """Queue a stage row for each track an encode task reads, and wake the stager.
+
+    Passthrough tasks move straight from raw to media, so they stage nothing."""
+    if is_passthrough_preset(transcode_preset):
+        return
+    resolved_ids = {r.track_id for r in resolved}
+    created = await ensure_stage_rows(db, settings, [t for t in tracks if t.id in resolved_ids], hub)
+    if created:
+        wake_active_stager()
+
+
 async def _announce_queued(
     hub: WSHub | None,
     db: AsyncSession,
@@ -635,6 +657,37 @@ def _no_backup_track_outcome(
     )
 
 
+async def _park_with_reason(
+    db: AsyncSession,
+    application: SessionApplication | None,
+    sess: Session,
+    job: Job,
+    overwrite: bool,
+    created_by_user_id: str | None,
+    skipped_reason: SkippedReason,
+) -> ApplySessionOutcome:
+    """Park a fan-out with `skipped_reason` on its own WAITING_IDENTIFY row.
+
+    Reuses the row a repeat apply already parked (idempotent), else creates
+    one; an `application` handed in by a drain is parked as it stands.
+    """
+    idempotent = False
+    if application is None:
+        application = await _existing_parked_application(db, sess.id, job.id)
+        idempotent = application is not None
+    if application is None:
+        application = await _add_application(
+            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
+        )
+    return ApplySessionOutcome(
+        application=application,
+        tasks=[],
+        collisions=[],
+        idempotent=idempotent,
+        skipped_reason=skipped_reason,
+    )
+
+
 async def _park_before_rip(
     db: AsyncSession,
     application: SessionApplication | None,
@@ -644,26 +697,7 @@ async def _park_before_rip(
     created_by_user_id: str | None,
 ) -> ApplySessionOutcome:
     """Park a pre-rip fan-out as no_tracks, reusing or creating a WAITING_IDENTIFY row."""
-    if application is None:
-        parked = await _existing_parked_application(db, sess.id, job.id)
-        if parked is not None:
-            return ApplySessionOutcome(
-                application=parked,
-                tasks=[],
-                collisions=[],
-                idempotent=True,
-                skipped_reason="no_tracks",
-            )
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_tracks",
-    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_tracks")
 
 
 async def _park_no_outputs(
@@ -681,17 +715,7 @@ async def _park_no_outputs(
     # that no drain will ever fill, and never claim "no_tracks" (which
     # promises a rip-complete fan-out that can't happen: the tracks are
     # already here and already don't qualify).
-    if application is None:
-        application = await _add_application(
-            db, sess, job, SessionApplicationStatus.WAITING_IDENTIFY, overwrite, created_by_user_id
-        )
-    return ApplySessionOutcome(
-        application=application,
-        tasks=[],
-        collisions=[],
-        idempotent=False,
-        skipped_reason="no_outputs",
-    )
+    return await _park_with_reason(db, application, sess, job, overwrite, created_by_user_id, "no_outputs")
 
 
 async def _handle_collisions(
@@ -813,8 +837,10 @@ async def fan_out_tasks_for_application(
     if not resolved:
         return await _park_no_outputs(db, application, sess, job, overwrite, created_by_user_id)
 
-    paths = [r.output_path for r in resolved]
     media_root = Path(settings.MEDIA_ROOT)
+    if uses_default_music_identity(job):
+        resolved = await claim_default_album_dir(db, job, resolved, media_root)
+    paths = [r.output_path for r in resolved]
     collisions = await find_collisions(db, paths, media_root)
     if (blocked := await _handle_collisions(db, application, collisions, job, overwrite)) is not None:
         return blocked
@@ -827,6 +853,7 @@ async def fan_out_tasks_for_application(
         application.status = SessionApplicationStatus.QUEUED
 
     new_tasks = _queue_tasks(db, application, resolved)
+    await _stage_resolved_tracks(db, hub, transcode_preset, tracks, resolved)
     await _announce_queued(hub, db, application, sess, job, source, new_tasks)
 
     return ApplySessionOutcome(

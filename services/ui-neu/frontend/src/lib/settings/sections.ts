@@ -35,6 +35,15 @@ interface SettingsSection {
 	/** Keys this section owns but does not render (a setting with a single
 	 *  option, kept at its default until a second option exists). */
 	hidden?: string[];
+	/** A read-only config flag the section's fields depend on: while the
+	 *  form's config has it false, the fields render disabled and `offNote`
+	 *  says why (and how to turn it on). */
+	onlyWhen?: SectionCondition;
+}
+
+export interface SectionCondition {
+	flag: string;
+	offNote: string;
 }
 
 /** The section shape `sectionFields()` hands the form: keys already split
@@ -45,6 +54,7 @@ export interface SectionFieldGroups {
 	custom?: SectionLayout;
 	note?: string;
 	hideFieldHelp?: boolean;
+	onlyWhen?: SectionCondition;
 	columns: ConfigFieldMeta[][];
 	fields: ConfigFieldMeta[];
 	advanced: ConfigFieldMeta[];
@@ -112,11 +122,21 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 			keys: ['hold_for_review', 'manual_wait_seconds']
 		},
 		{
+			title: 'Disc reading',
+			blurb: 'How MakeMKV reads a DVD or Blu-ray.',
+			keys: ['rip_method', 'rip_end_on_completion_message']
+		},
+		{
 			title: 'Decryption data',
 			blurb: 'Key material MakeMKV needs for protected discs, refreshed in the background.',
 			keys: ['community_keydb_enabled', 'makemkv_sdf_enabled']
 		},
-		{ title: 'ISO Ripping', keys: ['max_parallel_iso_rips'] }
+		{ title: 'ISO Ripping', keys: ['max_parallel_iso_rips'] },
+		{
+			title: 'Raw files',
+			blurb: 'The files MakeMKV writes before they are transcoded or moved into your library.',
+			keys: ['remove_raw_on_abandon', 'remove_raw_on_delete']
+		}
 	],
 	Transcoding: [
 		{ title: 'Transcoding', keys: ['transcode_enabled', 'transcode_capable'], hidden: ['transcode_capable'] },
@@ -125,6 +145,15 @@ const SECTIONS: Record<string, SettingsSection[]> = {
 			title: 'Transcode concurrency',
 			keys: ['max_parallel_transcodes', 'max_parallel_cpu_transcodes', 'max_parallel_audio_transcodes'],
 			custom: 'concurrency'
+		},
+		{
+			title: 'Performance',
+			keys: ['max_parallel_stages'],
+			onlyWhen: {
+				flag: 'stages_copy',
+				offNote:
+					'Staging is inside raw, so each stage is an instant hard link with nothing to copy. Set a staging folder outside raw to use this.'
+			}
 		}
 	]
 };
@@ -264,6 +293,7 @@ export function sectionFields(group: string, allFields: ConfigFieldMeta[]): Sect
 			blurb: section.blurb,
 			note: section.note,
 			hideFieldHelp: section.hideFieldHelp,
+			onlyWhen: section.onlyWhen,
 			columns,
 			fields: plainFields,
 			advanced

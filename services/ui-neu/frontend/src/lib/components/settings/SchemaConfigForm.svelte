@@ -135,11 +135,12 @@
 	const keyChecks = new KeyChecks();
 </script>
 
-{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string, labelId?: string)}
+{#snippet fieldRow(field: ConfigFieldMeta, noteId?: string, labelId?: string, disabled = false)}
 	{#if field.key in KEY_CHECK_NAMES && field.widget == null}
 		{@const result = keyChecks.results[field.key]}
 		<ConfigSchemaField
 			{field}
+			{disabled}
 			bind:value={values[field.key]}
 			config={values}
 			context={config}
@@ -167,6 +168,7 @@
 	{:else}
 		<ConfigSchemaField
 			{field}
+			{disabled}
 			bind:value={values[field.key]}
 			config={values}
 			context={config}
@@ -212,7 +214,12 @@
 				{#if section.custom && section.custom !== 'identity' && customSection}
 					{@render customSection(section, values, fieldRow)}
 				{:else}
-					<SchemaFormSection {section} {fieldRow} custom={section.custom === 'identity' ? identityCard : undefined} />
+					<SchemaFormSection
+						{section}
+						{fieldRow}
+						custom={section.custom === 'identity' ? identityCard : undefined}
+						off={section.onlyWhen !== undefined && config[section.onlyWhen.flag] === false}
+					/>
 				{/if}
 			{/each}
 		</section>
