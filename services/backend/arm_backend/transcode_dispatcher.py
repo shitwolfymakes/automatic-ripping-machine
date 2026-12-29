@@ -64,6 +64,8 @@ from arm_backend.transcode_container_spec import (
 )
 from arm_backend.transcode_image_pool import TranscodeImagePool
 from arm_backend.transcode_images import image_for
+from arm_backend.stager import wake_active_stager
+from arm_backend.staging import ensure_stage_rows, stage_for_track
 from arm_backend.transcode_slots import SlotBudget, pool_before_claim, task_pool
 from arm_backend.transcode_sweeps import TranscodeSweeps
 from arm_backend.transcode_task_events import GpuWaitLog, announce_failed
@@ -72,6 +74,9 @@ from arm_common import (
     Gpu,
     GpuVendor,
     SessionApplication,
+    StageStatus,
+    Track,
+    TrackStage,
     TranscodePool,
     TranscodePreset,
     TranscodeTask,
@@ -151,6 +156,22 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
 
 
+_ACTIVE_STAGE = (StageStatus.PENDING, StageStatus.COPYING, StageStatus.STALLED)
+
+
+def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
+    """Whether a queued task must wait for its source track's stage.
+
+    An encode task needs the staged copy, so it waits unless the stage is STAGED (a FAILED stage fails it
+    first, see `failed_stage_reason`). A passthrough task moves raw, so it only waits while a stage is still
+    reading it."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset):
+        return stage is not None and stage.status in _ACTIVE_STAGE
+    return stage is None or stage.status != StageStatus.STAGED
+
+
 def _is_name_conflict(exc: Exception) -> bool:
     """Docker refused the spawn because a container of the task's name still exists."""
     return isinstance(exc, APIError) and exc.status_code == 409
@@ -164,6 +185,17 @@ def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
     exc = done.exception()
     if exc is not None:
         logger.error("background cancel failed task_id=%s: %s", task_id, exc, exc_info=exc)
+
+
+def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
+    """Why an encode task can never run because its source's stage failed; None when it can still run.
+
+    A passthrough task moves raw and never reads the staged copy, so a failed stage does not stop it."""
+    from arm_backend.transcode_apply import is_passthrough_preset
+
+    if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
+        return None
+    return f"staging the source failed: {stage.last_error or 'no reason recorded'}"
 
 
 class _SpawnPass:
@@ -180,6 +212,8 @@ class _SpawnPass:
         self.gpu_claims: Counter[str]
         self.spawned: int = 0
         self.held_encode: int = 0
+        self.held_staging: int = 0
+        self.queued_stages: int = 0
         self.held_pool: int = 0
         self.encode_examined: int = 0
         self.held_lookups: int = 0
@@ -207,6 +241,8 @@ class _SpawnPass:
                 await self._handle_queued(task_id)
         self._log_held()
         await self._db.commit()
+        if self.queued_stages:
+            wake_active_stager()
         await log_safely("transcode.waiting", self._dispatcher.gpu_waits.settle(self._db))
         return self.spawned
 
@@ -220,6 +256,8 @@ class _SpawnPass:
             )
         if self.held_pool:
             logger.debug("%d encode task(s) held for a full pool", self.held_pool)
+        if self.held_staging:
+            logger.debug("%d task(s) held waiting for staged files", self.held_staging)
 
     async def _queued_task_ids(self) -> list[str]:
         queued_rows = (
@@ -331,12 +369,43 @@ class _SpawnPass:
         job_id = await self._job_id_for(task)
         with with_log_context(job_id=job_id, session_application_id=task.session_application_id):
             preset = await resolve_preset_for_task(self._db, task)
+            stage = await stage_for_track(self._db, task.source_track_id)
+            if stage is None and not is_passthrough_preset(preset):
+                stage = await self._queue_missing_stage(task)
+            stage_failure = failed_stage_reason(stage, preset)
+            if stage_failure is not None:
+                await self._fail_isolated(task, task_id, stage_failure)
+                return
+            if held_for_staging(stage, preset):
+                self.held_staging += 1
+                return
             if is_passthrough_preset(preset):
                 await self._submit_passthrough(task_id)
                 return
             if not await self._admit_encode(preset):
                 return
             await self._claim_and_spawn(task, task_id, preset)
+
+    async def _queue_missing_stage(self, task: TranscodeTask) -> TrackStage | None:
+        """Queue a stage row for an encode task whose track has none (a task queued before staging existed).
+
+        None when the track can't be staged; the task stays held and that is logged once."""
+        track = (
+            await self._db.execute(select(Track).where(col(Track.id) == task.source_track_id))
+        ).scalar_one_or_none()
+        created = (
+            []
+            if track is None
+            else await ensure_stage_rows(self._db, self._dispatcher._settings, [track], self._dispatcher._hub)
+        )
+        if created:
+            self.queued_stages += 1
+            logger.info("task_id=%s had no stage row; queued one", task.id)
+            return created[0]
+        if task.id not in self._dispatcher._unstaged_logged:
+            self._dispatcher._unstaged_logged.add(task.id)
+            logger.warning("task_id=%s has no stage row and its track can't be staged; held", task.id)
+        return None
 
     async def _claim_and_spawn(self, task: TranscodeTask, task_id: str, preset: TranscodePreset | None) -> None:
         # No separate re-verify needed here: the fresh,
@@ -563,6 +632,8 @@ class TranscodeDispatcher:
         self.last_spawn_error: str | None = None
         # (detail, monotonic time) of the last "spawns held" log line.
         self._probe_hold_logged: tuple[str | None, float] | None = None
+        # Task ids already logged as held for having no stage row at all.
+        self._unstaged_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
         # The URL a remote-spawned transcoder calls home on; only checked
         # when spawning remotely (see `probe`).
@@ -1009,7 +1080,7 @@ class TranscodeDispatcher:
 
     def host_paths_set(self) -> bool:
         return bool(
-            self._settings.ARM_HOST_RAW_PATH
+            (self._settings.ARM_HOST_RAW_PATH or self._settings.ARM_HOST_STAGING_PATH)
             and self._settings.ARM_HOST_MEDIA_PATH
             and self._settings.ARM_HOST_LOGS_PATH
             and self._settings.ARM_HOST_CERTS_PATH

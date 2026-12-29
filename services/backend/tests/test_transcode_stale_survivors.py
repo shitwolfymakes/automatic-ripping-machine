@@ -16,6 +16,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import MagicMock
 
+import pytest
 from docker.errors import APIError  # type: ignore[import-untyped]
 
 from arm_backend.transcode_dispatcher import TranscodeDispatcher
@@ -23,10 +24,17 @@ from arm_backend.ws import WSHub
 from arm_common import TranscodePool, TranscodeTask, TranscodeTaskStatus
 from tests.test_transcode_dispatcher import _db_factory, _settings
 from tests.test_transcode_unclaimed_spawns import _NOTHING, _ON_GPU, _STALE, _dispatcher, _held, _nvenc_db
+from tests._staged_sources import staged_by_default
 
 _LABEL_FILTER = {"filters": {"label": "arm.task_id=txt_1"}}
 _STOPPED = "its transcoder stayed silent and was stopped"
 _GONE = "its transcoder stopped responding and its container was gone"
+
+
+@pytest.fixture(autouse=True)
+def _staged_sources(monkeypatch: pytest.MonkeyPatch) -> None:
+    # An encode waits for its source's staged copy; these spawns are about the container name.
+    staged_by_default(monkeypatch)
 
 
 def _running_db() -> Any:
