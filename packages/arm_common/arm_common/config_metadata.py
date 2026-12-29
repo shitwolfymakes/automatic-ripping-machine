@@ -278,11 +278,36 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         setup_order=2,
     ),
     ConfigFieldMeta(
+        key="rip_method",
+        group="Ripping",
+        tier="operator",
+        label="Rip method",
+        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
+        "the ticked ones are transcoded. Auto reads only the ticked titles when any title is unticked, by you or "
+        "the preset, and the whole disc in one pass when every title is ticked. Always per title reads each "
+        "ticked title in its own pass.",
+        type="enum",
+        editable=True,
+        enum_values=["auto", "mkv_all", "per_title"],
+        enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
+    ),
+    ConfigFieldMeta(
+        key="rip_end_on_completion_message",
+        group="Ripping",
+        tier="operator",
+        label="End each title on MakeMKV's completion message",
+        help="Finish each title as soon as MakeMKV reports the copy complete and the file is closed, instead of "
+        "waiting for MakeMKV to exit. Off until validated.",
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="block_on_miss",
         group="Ripping",
         tier="operator",
         label="Block on metadata miss",
-        help="Hold a job for manual ID when no metadata match is found.",
+        help="Hold a disc for manual ID when no metadata match is found. Applies to every disc "
+        "except an audio CD: a CD MusicBrainz doesn't know always rips, unidentified.",
         type="bool",
         editable=True,
     ),
@@ -474,11 +499,29 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Transcoding",
         tier="operator",
         label="Max parallel transcodes",
-        help="Concurrent transcode containers. Applies from the next dispatcher tick; the MAX_PARALLEL_TRANSCODES env value only seeds this once.",
+        help="This is the max that all encodes count against before queuing.",
         type="int",
         editable=True,
         setup_step="transcoding",
         setup_order=2,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_cpu_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel CPU encodes",
+        help="Only applies to CPU only sessions or systems without GPUs.",
+        type="int",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="max_parallel_audio_transcodes",
+        group="Transcoding",
+        tier="operator",
+        label="Max parallel audio encodes",
+        help="Maximum audio encodes.",
+        type="int",
+        editable=True,
     ),
     ConfigFieldMeta(
         key="max_parallel_stages",

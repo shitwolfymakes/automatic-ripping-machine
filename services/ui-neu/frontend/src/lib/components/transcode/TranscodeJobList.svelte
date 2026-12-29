@@ -11,9 +11,10 @@
 		totalTasks: number;
 		onretry: (id: string) => unknown;
 		ondelete: (id: string) => unknown;
+		onstop: (id: string) => unknown;
 	}
 
-	let { jobs, loading, error, totalTasks, onretry, ondelete }: Props = $props();
+	let { jobs, loading, error, totalTasks, onretry, ondelete, onstop }: Props = $props();
 </script>
 
 <LoadState data={jobs} {loading} {error} isEmpty={(d) => d.length === 0}>
@@ -32,7 +33,7 @@
 	{#snippet ready(jobList)}
 		<div class="stack stack-sm">
 			{#each jobList as job (job.id)}
-				<TranscodeJobCard {job} {onretry} {ondelete} />
+				<TranscodeJobCard {job} {onretry} {ondelete} {onstop} />
 			{/each}
 		</div>
 	{/snippet}

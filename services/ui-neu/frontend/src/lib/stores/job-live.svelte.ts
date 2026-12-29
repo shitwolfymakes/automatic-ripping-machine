@@ -62,7 +62,6 @@ function rowSample(row: TranscodeTaskView): LiveSample {
 		bytesDone: null,
 		bytesTotal: null,
 		rateBps: null,
-		phase: null,
 		trackId: null
 	};
 }
