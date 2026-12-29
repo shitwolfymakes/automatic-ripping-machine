@@ -347,7 +347,7 @@
 			</div>
 
 			<!-- One tab bar and the panel it controls -->
-			<section>
+			<section class="tab-frame">
 				<JobTabs {job} {panels} />
 				<div class="tab-panel stack" role="tabpanel" id={JOB_TABPANEL_ID} aria-labelledby={jobTabId(tab)}>
 					{#if tab === 'title'}

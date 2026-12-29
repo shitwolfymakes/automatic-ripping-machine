@@ -199,7 +199,7 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `stat` | -label, -value | -danger, -warning, -success, -info, -muted | |
 | `status-dot` | | | [data-status] |
 | `table` | -header, -row, -cell, -sort | -compact, -right, -cell-wrap, responsive-table | |
-| `tabs` | -tab, -tab-icon; tab-panel (the joined container under a folder strip) | -pills, -folder | [aria-selected] |
+| `tabs` | -tab, -tab-icon; tab-frame (the card around a folder strip and its panel), tab-panel (the area under the strip) | -pills, -folder | [aria-selected] |
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
