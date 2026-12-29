@@ -4,7 +4,6 @@ has one (run only when the 8-bit encode verified). Verified = exit 0 AND a non-e
 
 from __future__ import annotations
 
-import subprocess
 import tempfile
 from collections.abc import Callable
 from pathlib import Path
@@ -18,9 +17,13 @@ from arm_common.encoders import (
     ten_bit_kind,
 )
 
+from arm_transcode.tool_run import run_tool
+
 Runner = Callable[[list[str], float], tuple[int, str]]
 
-CLIP_ARGS = ["-f", "lavfi", "-i", "testsrc2=duration=2:size=320x240:rate=24"]
+# Encoders have a minimum picture size (384x128 for H.265 on an RX 9070); a
+# clip below it fails as if the device lacked the codec.
+CLIP_ARGS = ["-f", "lavfi", "-i", "testsrc2=duration=2:size=640x480:rate=24"]
 CLIP_TIMEOUT_S = 30.0
 
 
@@ -29,21 +32,8 @@ class ProbeSetupError(Exception):
 
 
 def _default_run(argv: list[str], timeout: float) -> tuple[int, str]:
-    try:
-        proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired:
-        return 124, f"timed out after {timeout:.0f}s"
-    except FileNotFoundError as exc:
-        # The binary itself is missing from PATH.
-        return 127, str(exc)
-    except OSError as exc:
-        # Anything else exec() can raise (permission denied on a non-executable
-        # binary under the PUID-dropped user, ENOMEM, etc): surface it as a
-        # per-encoder error rather than an uncaught traceback that would break
-        # the --probe-device exit-code contract.
-        return 126, str(exc)
-    lines = [line.strip() for line in (proc.stdout + "\n" + proc.stderr).splitlines()]
-    return proc.returncode, " | ".join([line for line in lines if line][-5:])
+    result = run_tool(argv, timeout)
+    return result.returncode, result.summary()
 
 
 def probe_command(spec: EncoderSpec, clip: Path, out: Path, device: str, *, encoder: str) -> list[str]:

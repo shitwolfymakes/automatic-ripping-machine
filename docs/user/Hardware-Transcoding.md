@@ -59,12 +59,18 @@ the preset's encoder:
   the task queues. **If no eligible device exists at all on this host, the
   task runs the CPU encoder for that codec** instead of waiting, so a
   built-in preset that defaults to `any_h265` keeps working on a CPU-only box.
-  The HandBrake preset's own settings (scaling, filters, audio) apply when
+  The HandBrake preset's own settings (filters, quality, audio) apply when
   the job runs on the CPU, NVENC or QSV, but not when it lands on an AMD
-  (VAAPI) device, which encodes through ffmpeg instead. A WebM preset never
+  (VAAPI) device, which encodes through ffmpeg instead and takes only the
+  preset's maximum picture size. A WebM preset never
   lands on an AMD device (see below); it takes another vendor or the CPU.
+- **Picture on AMD**: video larger than the preset's maximum size is shrunk
+  to fit; smaller video is never enlarged. 10-bit video (HDR included) stays
+  10-bit in H.265 and AV1 when the card can encode it, and becomes 8-bit on
+  cards that cannot and in H.264.
 - **Containers on AMD**: the ffmpeg VAAPI path copies the source audio,
-  which WebM cannot carry, so it writes MKV or MP4 only. The API refuses a
+  which WebM cannot carry, so it writes MKV or MP4 only. MP4 cannot hold
+  TrueHD or MLP, so those tracks are converted to AAC there. The API refuses a
   `vaapi_*` encoder with a WebM container (`422`), and the preset form
   disables WebM for those encoders.
 - **`<vendor>_<codec>`** (a specific `qsv_*`, `nvenc_*` or `vaapi_*` id): picks
@@ -137,7 +143,10 @@ causes:
   testing. That's why the AMD path is ffmpeg through Mesa's VAAPI driver
   instead. It needs the `amd` transcode image variant (`mesa-va-drivers`)
   actually present on the docker host; on the base image alone, an AMD row
-  verifies nothing. See [Image variants](#image-variants) below.
+  verifies nothing. See [Image variants](#image-variants) below. Images built
+  before the probe used a 640x480 clip report H.265 as unsupported on cards
+  with a larger minimum picture size, such as the RX 9070; update the image
+  and re-probe the device.
 - **Intel Gen 9 through 11** (Skylake through Ice Lake): these need Intel's
   legacy Media SDK runtime (`libmfx1`), which trixie no longer ships and this
   image does not install. These rows verify nothing on any current image;
@@ -172,7 +181,7 @@ Vendor userspace lives in per-vendor image targets, not the base image:
 |---|---|---|
 | `base` | HandBrake (built with QSV/NVENC enabled), system ffmpeg | CPU encoders, NVENC (NVIDIA's driver + Container Toolkit inject the rest at run time) |
 | `intel` | `intel-media-va-driver-non-free`, `i965-va-driver`, `libvpl2`, `libmfx-gen1.2` | Intel QSV |
-| `amd` | `mesa-va-drivers` | AMD, through ffmpeg's VAAPI encoder |
+| `amd` | `mesa-va-drivers` from trixie-backports | AMD, through ffmpeg's VAAPI encoder |
 
 `devtools/setup-dev.sh` builds the `intel` and/or `amd` variant only for the
 vendors it detects on this host (neither with `--ripper-only`). Production

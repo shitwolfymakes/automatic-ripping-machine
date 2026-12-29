@@ -12,9 +12,12 @@ import pytest
 
 from arm_common import ContainerFormat
 from arm_common.encoders import get_encoder
+from arm_transcode.engines import ffmpeg_vaapi
 from arm_transcode.engines.ffmpeg_vaapi import transcode_ffmpeg_vaapi
 from arm_transcode.ffmpeg_audio import transcode_audio
 from arm_transcode.handbrake import ProgressCallback, transcode_handbrake
+from arm_transcode.picture_limit import NO_LIMIT
+from arm_transcode.source_info import SourceInfo
 from arm_transcode.stop import EncodeStopped
 
 
@@ -86,6 +89,7 @@ def _vaapi(tmp: Path, cb: ProgressCallback, stop: asyncio.Event) -> Awaitable[in
         device="/dev/dri/renderD128",
         container=ContainerFormat.MKV,
         extra_args=None,
+        limit=NO_LIMIT,
         duration_seconds=10,
         progress_callback=cb,
         stop=stop,
@@ -109,6 +113,9 @@ async def proc(monkeypatch: pytest.MonkeyPatch) -> _LiveProcess:
         return live
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    # 1920x800 needs no H.265 padding, so the VAAPI engine runs one process like the others.
+    source = SourceInfo(width=1920, height=800, ten_bit=False, audio=())
+    monkeypatch.setattr(ffmpeg_vaapi, "probe_source", lambda path: source)
     return live
 
 
