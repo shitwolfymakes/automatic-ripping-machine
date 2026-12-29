@@ -76,6 +76,7 @@ describe('updateTrack (bulk-PATCH wrap)', () => {
 describe('fetchNamingPreview', () => {
 	it('GETs /api/jobs/{id}/naming-preview and returns the v3 envelope', async () => {
 		const preview = {
+			routed: true,
 			job_output_dir: 'Test Show/Season 01',
 			job_output_name: 'Test Show S01E01',
 			items: [{ track_id: 'trk_0', track_number: 0, output_path: 'Test Show/Season 01/Pilot.mkv' }]
@@ -93,7 +94,7 @@ describe('fetchNamingPreview', () => {
 	});
 
 	it('passes an explicit session_id through as a query param', async () => {
-		mockFetch.mockResolvedValue(jsonResponse({ job_output_dir: '', job_output_name: '', items: [] }));
+		mockFetch.mockResolvedValue(jsonResponse({ routed: true, job_output_dir: '', job_output_name: '', items: [] }));
 		await fetchNamingPreview('job_42', 'ses_9');
 		expect(mockFetch).toHaveBeenCalledWith('/api/jobs/job_42/naming-preview?session_id=ses_9', expect.anything());
 	});
@@ -176,8 +177,8 @@ describe('resolveJob', () => {
 	});
 
 	// A disc-hint source can
-	// fill job.disc_number/disc_total before the operator ever opens the
-	// identify dialog. resolveJob must not send those keys unless the caller
+	// fill job.disc_number/disc_total before the operator ever edits the
+	// identity. resolveJob must not send those keys unless the caller
 	// actually passed them, or every hint-filled disc number would be wiped
 	// by a manual null the instant the operator picks a title.
 	it('omits disc_number/disc_total from the body when the caller does not pass them', async () => {

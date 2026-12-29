@@ -1,31 +1,40 @@
-"""GPU inventory router (/api/gpus): list, enable/disable, delete, and the
-claimed-row delete guard. The table is DB-authoritative (seed-once is covered
-in test_main_unit); this drives the management surface the Settings > GPUs
+"""GPU inventory router (/api/gpus): list, enable/disable, the per-device
+task limit, delete, and the in-use delete guard. The table is DB-authoritative (seed-once is covered
+in test_main_unit); this drives the management surface the Settings > Transcoding > Transcode GPUs
 card calls."""
 
 from __future__ import annotations
 
 
+import asyncio
 import secrets
 from datetime import UTC, datetime
+from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
 from arm_backend.routers import gpus as gpus_router
-from arm_common import Gpu, User
-from arm_common.enums import GpuStatus, GpuVendor
+from arm_common import Gpu, SessionApplicationStatus, TranscodePool, TranscodeTask, TranscodeTaskStatus, User
+from arm_common.enums import GpuVendor
 
 from tests._fakes import FakeSession
 
 
-def _app(gpus: list[Gpu]) -> tuple[FastAPI, str, FakeSession]:
-    key = secrets.token_bytes(32)
+def _app(gpus: list[Gpu], tasks: list[TranscodeTask] | None = None) -> tuple[FastAPI, str, FakeSession]:
     db = FakeSession()
-    db.rows["users"] = [User(id="usr_admin", username="admin", password_hash="x", password_must_change=False)]
     db.rows["gpus"] = gpus
+    db.rows["transcode_tasks"] = tasks or []
+    app, token = _app_on(db)
+    return app, token, db
+
+
+def _app_on(db: FakeSession) -> tuple[FastAPI, str]:
+    key = secrets.token_bytes(32)
+    db.rows["users"] = [User(id="usr_admin", username="admin", password_hash="x", password_must_change=False)]
 
     app = FastAPI()
     app.state.signing_key = key
@@ -36,7 +45,7 @@ def _app(gpus: list[Gpu]) -> tuple[FastAPI, str, FakeSession]:
 
     app.dependency_overrides[get_session] = _override_session
     token, _ = issue_access_token("usr_admin", "admin", key)
-    return app, token, db
+    return app, token
 
 
 def _auth(t: str) -> dict[str, str]:
@@ -49,11 +58,26 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
         "vendor": vendor,
         "device_path": "/dev/dri/renderD128",
         "encoder_kinds": ["h264", "h265"],
-        "status": GpuStatus.AVAILABLE,
         "enabled": True,
     }
     defaults.update(kw)
     return Gpu(**defaults)
+
+
+def _live_task(
+    task_id: str, gpu_id: str = "gpu_1", status: TranscodeTaskStatus = TranscodeTaskStatus.IN_PROGRESS
+) -> TranscodeTask:
+    """A spawned task holding a slot on `gpu_id`."""
+    return TranscodeTask(
+        id=task_id,
+        session_application_id="sap_1",
+        source_track_id=f"trk_{task_id}",
+        status=status,
+        progress_pct=0,
+        attempts=1,
+        gpu_id=gpu_id,
+        pool=TranscodePool.GPU,
+    )
 
 
 def test_list_returns_inventory() -> None:
@@ -119,7 +143,7 @@ def test_delete_removes_row() -> None:
 
 
 def test_delete_claimed_gpu_409() -> None:
-    app, token, db = _app([_gpu(status=GpuStatus.BUSY, claimed_by_task_id="tt_running")])
+    app, token, db = _app([_gpu()], [_live_task("tt_running")])
     with TestClient(app) as c:
         r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
     assert r.status_code == 409
@@ -140,8 +164,8 @@ class _Runner:
     def capable(self) -> bool:
         return self._capable
 
-    def gpu_in_use(self, gpu: Gpu) -> bool:
-        return gpu.claimed_by_task_id is not None or gpu.status == GpuStatus.BUSY
+    def gpu_in_use(self, gpu: Gpu, live_claims: dict[str, int]) -> bool:
+        return live_claims.get(gpu.id, 0) > 0
 
     def start_probe(self, gpu_id: str) -> bool:
         if gpu_id in self.probing:
@@ -153,8 +177,8 @@ class _Runner:
 
 def _real_runner(claimed: set[str]) -> object:
     """A real GpuProbeRunner over a real dispatcher whose in-process claim
-    marker holds `claimed` (a claim not yet committed: the row still reads
-    AVAILABLE from any other session)."""
+    counter holds `claimed` (a claim not yet committed: no task row shows it
+    to any other session)."""
     from unittest.mock import MagicMock
 
     from arm_backend.config import Settings
@@ -165,12 +189,12 @@ def _real_runner(claimed: set[str]) -> object:
         ARM_TRANSCODE_CAPABLE=True, ARM_TRANSCODE_DOCKER_HOST="", ARM_TRANSCODE_DISPATCH_INTERVAL_SECONDS=5
     )
     dispatcher = TranscodeDispatcher(settings, MagicMock(), MagicMock(), MagicMock())
-    dispatcher.claimed_gpu_ids.update(claimed)
+    dispatcher.pending_gpu_claims.update(claimed)
     return GpuProbeRunner(settings, MagicMock(), dispatcher, MagicMock())
 
 
 def test_probe_one_uncommitted_claim_409() -> None:
-    app, token, _db = _app([_gpu()])  # AVAILABLE as far as this session can see
+    app, token, _db = _app([_gpu()])  # no live task holds it, as far as this session can see
     app.state.gpu_probe_runner = _real_runner({"gpu_1"})
     with TestClient(app) as c:
         r = c.post("/api/gpus/gpu_1/probe", headers=_auth(token))
@@ -208,7 +232,7 @@ def test_probe_one_unknown_404() -> None:
 
 
 def test_probe_one_busy_409() -> None:
-    app, token, _db = _app([_gpu(status=GpuStatus.BUSY, claimed_by_task_id="tt_running")])
+    app, token, _db = _app([_gpu()], [_live_task("tt_running")])
     runner = _Runner()
     app.state.gpu_probe_runner = runner
     with TestClient(app) as c:
@@ -248,11 +272,12 @@ def test_probe_all_skips_busy_disabled_and_already_probing() -> None:
     app, token, _db = _app(
         [
             _gpu("gpu_free"),
-            _gpu("gpu_busy", status=GpuStatus.BUSY, claimed_by_task_id="tt_running"),
+            _gpu("gpu_busy"),
             _gpu("gpu_off", enabled=False),
             _gpu("gpu_probing"),
             _gpu("gpu_free2", GpuVendor.NVENC, device_path="nvidia://0"),
-        ]
+        ],
+        [_live_task("tt_running", "gpu_busy")],
     )
     runner = _Runner(probing={"gpu_probing"})
     app.state.gpu_probe_runner = runner
@@ -319,10 +344,10 @@ def test_disabling_a_never_probed_row_does_not_probe() -> None:
 
 def test_enabling_succeeds_when_the_probe_cannot_start() -> None:
     rows = [
-        _gpu("gpu_busy", enabled=False, status=GpuStatus.BUSY, claimed_by_task_id="tt_running"),
+        _gpu("gpu_busy", enabled=False),
         _gpu("gpu_probing", enabled=False),
     ]
-    app, token, db = _app(rows)
+    app, token, db = _app(rows, [_live_task("tt_running", "gpu_busy")])
     runner = _Runner(probing={"gpu_probing"})
     app.state.gpu_probe_runner = runner
     with TestClient(app) as c:
@@ -351,3 +376,221 @@ def test_delete_unknown_gpu_404() -> None:
         r = c.delete("/api/gpus/gpu_missing", headers=_auth(token))
     assert r.status_code == 404
     assert r.json()["detail"] == "gpu not found"
+
+
+# --- per-device limit and live claims -------------------------------------------
+
+
+def test_list_shows_each_device_limit_and_live_tasks() -> None:
+    app, token, _db = _app(
+        [_gpu(max_concurrent_tasks=2), _gpu("gpu_2", GpuVendor.VAAPI, device_path="/dev/dri/renderD129")],
+        [
+            _live_task("txt_run"),
+            _live_task("txt_spawned", status=TranscodeTaskStatus.QUEUED),
+            _live_task("txt_done", "gpu_2", status=TranscodeTaskStatus.DONE),
+        ],
+    )
+    with TestClient(app) as c:
+        r = c.get("/api/gpus", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    by_id = {g["id"]: g for g in r.json()}
+    assert by_id["gpu_1"]["max_concurrent_tasks"] == 2
+    assert by_id["gpu_1"]["active_task_ids"] == ["txt_run", "txt_spawned"]
+    assert by_id["gpu_2"]["max_concurrent_tasks"] == 1
+    assert by_id["gpu_2"]["active_task_ids"] == []
+    assert "status" not in by_id["gpu_1"] and "claimed_by_task_id" not in by_id["gpu_1"]
+
+
+def test_delete_refused_while_any_claim_is_live() -> None:
+    # A spawned task holds its slot from the spawn on, before its transcoder claims it.
+    app, token, db = _app(
+        [_gpu(max_concurrent_tasks=2)], [_live_task("txt_spawned", status=TranscodeTaskStatus.QUEUED)]
+    )
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 409
+    assert r.json()["detail"] == gpus_router._IN_USE_DETAIL
+    assert len(db.rows["gpus"]) == 1
+
+
+def test_delete_allowed_once_its_tasks_finished() -> None:
+    app, token, db = _app([_gpu()], [_live_task("txt_done", status=TranscodeTaskStatus.DONE)])
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 204
+    assert db.rows["gpus"] == []
+
+
+def test_delete_refused_while_a_claim_is_pending() -> None:
+    # The dispatcher has claimed the device for a spawn still in flight; the
+    # task's claim is not committed, so no live task shows it to this session.
+    app, token, db = _app([_gpu()])
+    app.state.gpu_probe_runner = _real_runner({"gpu_1"})
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 409
+    assert r.json()["detail"] == gpus_router._IN_USE_DETAIL
+    assert len(db.rows["gpus"]) == 1
+
+
+def test_delete_allowed_with_a_runner_and_no_claim() -> None:
+    app, token, db = _app([_gpu()])
+    app.state.gpu_probe_runner = _real_runner(set())
+    with TestClient(app) as c:
+        r = c.delete("/api/gpus/gpu_1", headers=_auth(token))
+    assert r.status_code == 204
+    assert db.rows["gpus"] == []
+
+
+async def test_disabled_device_keeps_running_tasks_and_takes_no_new_claim() -> None:
+    from tests.test_transcode_dispatcher_gpu import _build_db, _claim
+
+    db = _build_db(encoder="any_h265", gpus=[(GpuVendor.VAAPI, ["h265"], "txt_running")])
+    db.rows["gpus"][0].max_concurrent_tasks = 2  # room for the queued txt_1 while enabled
+    app, token = _app_on(db)
+
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_0", json={"enabled": False}, headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert r.json()["active_task_ids"] == ["txt_running"]
+    running = next(t for t in db.rows["transcode_tasks"] if t.id == "txt_running")
+    assert (running.gpu_id, running.pool) == ("gpu_0", TranscodePool.GPU)
+    assignment = await _claim(db)
+    assert assignment.gpu is None  # falls back to the CPU: the disabled device takes no new claim
+
+
+def test_patch_sets_max_concurrent_tasks() -> None:
+    app, token, db = _app([_gpu()])
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"max_concurrent_tasks": 3}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["max_concurrent_tasks"] == 3
+    gpu = db.rows["gpus"][0]
+    assert (gpu.max_concurrent_tasks, gpu.enabled) == (3, True)
+
+
+def test_patch_rejects_zero_and_negative() -> None:
+    app, token, db = _app([_gpu()])
+    with TestClient(app) as c:
+        zero = c.patch("/api/gpus/gpu_1", json={"max_concurrent_tasks": 0}, headers=_auth(token))
+        negative = c.patch("/api/gpus/gpu_1", json={"max_concurrent_tasks": -1}, headers=_auth(token))
+    assert (zero.status_code, negative.status_code) == (422, 422)
+    assert db.rows["gpus"][0].max_concurrent_tasks == 1
+
+
+def test_patch_rejects_empty_body() -> None:
+    app, token, _db = _app([_gpu()])
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={}, headers=_auth(token))
+    assert r.status_code == 422
+
+
+def test_disable_then_enable_keeps_the_limit() -> None:
+    app, token, db = _app([_gpu(max_concurrent_tasks=4)])
+    with TestClient(app) as c:
+        off = c.patch("/api/gpus/gpu_1", json={"enabled": False}, headers=_auth(token))
+        on = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+    assert (off.status_code, on.status_code) == (200, 200)
+    assert on.json()["max_concurrent_tasks"] == 4
+    assert db.rows["gpus"][0].max_concurrent_tasks == 4
+
+
+def test_patch_sets_both_fields_at_once() -> None:
+    app, token, db = _app([_gpu(enabled=False, probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True, "max_concurrent_tasks": 2}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    gpu = db.rows["gpus"][0]
+    assert (gpu.enabled, gpu.max_concurrent_tasks) == (True, 2)
+
+
+# --- redrain when a row is enabled (#673) ------------------------------------
+
+
+def test_enabling_a_gpu_redrains_a_rip_parked_for_its_pinned_encoder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A rip routed to a qsv_h265 session while the only QSV device was
+    disabled parks; enabling the device queues its tasks."""
+    from arm_backend import config as bcfg
+    from arm_backend.auto_session import apply_session_internal
+    from tests.test_auto_session import CapturingHub, _add_vendor_pinned_session
+    from tests.test_auto_session import _seed as seed_job
+
+    monkeypatch.setattr(bcfg.settings, "MEDIA_ROOT", str(tmp_path))
+    app, token, db = _app([_gpu(enabled=False, probed_at=datetime(2026, 9, 26, tzinfo=UTC))])
+    app.state.ws_hub = CapturingHub()
+    job = seed_job(db)
+    _add_vendor_pinned_session(db, encoder="qsv_h265")
+    asyncio.run(
+        apply_session_internal(
+            db,  # type: ignore[arg-type]
+            job=job,
+            session_id="ses_vendor",
+            overwrite=False,
+            created_by_user_id=None,
+            source="auto",
+            hub=CapturingHub(),  # type: ignore[arg-type]
+        )
+    )
+    assert db.rows["transcode_tasks"] == []
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.WAITING_IDENTIFY
+
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert r.json()["enabled"] is True
+    assert db.rows["session_applications"][0].status == SessionApplicationStatus.QUEUED
+    assert db.rows["transcode_tasks"], "the rip stayed in /raw with nothing queued"
+
+
+def _record_redrains(monkeypatch: pytest.MonkeyPatch, events: list[object]) -> None:
+    async def _redrain(_db: object, hub: object, *, trigger: str) -> int:
+        events.append(("redrain", trigger))
+        return 0
+
+    monkeypatch.setattr(gpus_router, "redrain_parked_applications", _redrain)
+
+
+def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The redrain runs once the probe is reserved, so a pinned encoder whose
+    only device is awaiting that probe queues rather than staying parked."""
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(enabled=False, probed_at=None)])
+
+    class _OrderedRunner(_Runner):
+        def start_probe(self, gpu_id: str) -> bool:
+            events.append(("probe", gpu_id))
+            return super().start_probe(gpu_id)
+
+    app.state.gpu_probe_runner = _OrderedRunner()
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json={"enabled": True}, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert events == [("probe", "gpu_1"), ("redrain", "gpu enabled")]
+
+
+@pytest.mark.parametrize(
+    ("row", "body"),
+    [
+        ({"enabled": True}, {"enabled": False}),
+        ({"enabled": True}, {"enabled": True}),
+        ({"enabled": True}, {"max_concurrent_tasks": 3}),
+        ({"enabled": False}, {"max_concurrent_tasks": 3}),
+    ],
+)
+def test_a_patch_that_enables_nothing_does_not_redrain(
+    monkeypatch: pytest.MonkeyPatch, row: dict[str, object], body: dict[str, object]
+) -> None:
+    """Only enabling a disabled row can make an encoder usable: the task limit
+    is at least 1, so changing it never does."""
+    events: list[object] = []
+    _record_redrains(monkeypatch, events)
+    app, token, _db = _app([_gpu(**row)])
+    with TestClient(app) as c:
+        r = c.patch("/api/gpus/gpu_1", json=body, headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert events == []

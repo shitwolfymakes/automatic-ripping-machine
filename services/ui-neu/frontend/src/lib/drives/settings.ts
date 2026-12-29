@@ -1,3 +1,5 @@
+import type { RipMethod } from '$lib/types/api.gen';
+
 /**
  * Reads a whole number from a settings input: null when the input is blank,
  * undefined when it is not a number or falls outside min..max.
@@ -58,7 +60,7 @@ export function numberInputText(value: number | null | undefined): string {
 }
 
 /** The drive fields that hold a prescan override. */
-export type PrescanKey = 'prescan_timeout';
+export type PrescanKey = 'prescan_timeout' | 'scan_idle_timeout_seconds';
 
 /** One prescan override input: the drive field it edits and how it is shown. */
 export interface PrescanField {
@@ -77,17 +79,75 @@ export interface PrescanField {
 export const PRESCAN_FIELDS: readonly PrescanField[] = [
 	{
 		key: 'prescan_timeout',
-		label: 'Pre-scan Timeout',
+		label: 'Scan time limit',
 		unit: 's',
 		min: 30,
 		max: 3600,
-		tooltip: 'Community recommends 600 for slow or damaged DVD/BD media'
+		tooltip:
+			'The longest a scan may run in total, even while MakeMKV keeps printing output. The host-wide disc read limit (25 minutes unless changed) stops it sooner when that is shorter'
+	},
+	{
+		key: 'scan_idle_timeout_seconds',
+		label: 'Scan idle limit',
+		unit: 's',
+		min: 30,
+		max: 3600,
+		tooltip: 'How long MakeMKV may print nothing before the scan is abandoned. It cannot exceed the scan time limit'
 	}
 ];
 
 /** The text each prescan input shows for a drive: blank when it has no override. */
 export function prescanInputTexts(d: { [K in PrescanKey]?: number | null } | undefined): Record<PrescanKey, string> {
-	return { prescan_timeout: numberInputText(d?.prescan_timeout) };
+	return {
+		prescan_timeout: numberInputText(d?.prescan_timeout),
+		scan_idle_timeout_seconds: numberInputText(d?.scan_idle_timeout_seconds)
+	};
+}
+
+/** The global rip settings a drive with no override of its own follows. */
+export interface GlobalRipSettings {
+	rip_method: RipMethod;
+	rip_end_on_completion_message: boolean;
+}
+
+/** The rip method's names, shared by the drive card and the job page. */
+export const RIP_METHOD_LABELS: Record<RipMethod, string> = {
+	auto: 'Auto',
+	mkv_all: 'Always full disc',
+	per_title: 'Always per title'
+};
+
+/** The methods in the order their select lists them. */
+export const RIP_METHODS = Object.keys(RIP_METHOD_LABELS) as RipMethod[];
+
+/** The select value for a drive's stored rip method: '' when the drive follows the global. */
+export function ripMethodChoice(value: RipMethod | null | undefined): '' | RipMethod {
+	return value ?? '';
+}
+
+/** The rip method to save for a select value: null clears it, so the drive follows the global. */
+export function parseRipMethodChoice(choice: string): RipMethod | null {
+	return RIP_METHODS.find((m) => m === choice) ?? null;
+}
+
+/** The value of the on/off/default select for a nullable boolean override: '' when the drive follows the global. */
+export type OverrideChoice = '' | 'on' | 'off';
+
+/** The select value for a drive's stored override. */
+export function overrideChoice(value: boolean | null | undefined): OverrideChoice {
+	if (value == null) return '';
+	return value ? 'on' : 'off';
+}
+
+/** The override to save for a select value: null clears it, so the drive follows the global. */
+export function parseOverrideChoice(choice: string): boolean | null {
+	if (choice === '') return null;
+	return choice === 'on';
+}
+
+/** The "On"/"Off" a select's Default option names for the global value. */
+export function onOffLabel(value: boolean): 'On' | 'Off' {
+	return value ? 'On' : 'Off';
 }
 
 /** The drive settings fields, the friendly name and 4K setting included, in the field docs registry. */
@@ -96,5 +156,17 @@ export const FIELD_IDS = {
 	default_session: 'form.drive.default_session',
 	rip_speed: 'form.drive.rip_speed',
 	prescan_timeout: 'form.drive.prescan_timeout',
-	uhd_capable: 'form.drive.uhd_capable'
-} as const satisfies Record<'name' | 'default_session' | 'rip_speed' | 'uhd_capable' | PrescanKey, string>;
+	scan_idle_timeout_seconds: 'form.drive.scan_idle_timeout_seconds',
+	uhd_capable: 'form.drive.uhd_capable',
+	rip_method: 'form.drive.rip_method',
+	rip_end_on_completion_message: 'form.drive.rip_end_on_completion_message'
+} as const satisfies Record<
+	| 'name'
+	| 'default_session'
+	| 'rip_speed'
+	| 'uhd_capable'
+	| 'rip_method'
+	| 'rip_end_on_completion_message'
+	| PrescanKey,
+	string
+>;

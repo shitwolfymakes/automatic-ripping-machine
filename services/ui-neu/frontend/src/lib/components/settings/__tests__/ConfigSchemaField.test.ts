@@ -97,12 +97,40 @@ describe('ConfigSchemaField', () => {
 		);
 	});
 
+	it.each([
+		['int', 'spinbutton'],
+		['string', 'textbox'],
+		['enum', 'combobox']
+	])('names a %s control by labelledBy instead of its own label', (type, role) => {
+		document.body.insertAdjacentHTML('beforeend', '<h4 id="lane-title">CPU video encodes</h4>');
+		renderComponent(ConfigSchemaField, {
+			props: {
+				field: f({ type, label: 'Max parallel CPU encodes', enum_values: ['a'] }),
+				value: '',
+				labelledBy: 'lane-title'
+			}
+		});
+		expect(screen.getByRole(role, { name: 'CPU video encodes' })).toBeInTheDocument();
+		expect(screen.queryByText('Max parallel CPU encodes')).toBeNull();
+		document.getElementById('lane-title')?.remove();
+	});
+
+	it('names a secret control by labelledBy instead of its own label', () => {
+		document.body.insertAdjacentHTML('beforeend', '<h4 id="key-title">Key</h4>');
+		renderComponent(ConfigSchemaField, {
+			props: { field: f({ type: 'string', tier: 'secret', label: 'API key' }), value: '', labelledBy: 'key-title' }
+		});
+		expect(screen.getByLabelText('Key')).toBeInTheDocument();
+		expect(screen.queryByText('API key')).toBeNull();
+		document.getElementById('key-title')?.remove();
+	});
+
 	it('renders an int field as a compact number input that emits numbers', async () => {
 		renderComponent(ConfigSchemaField, {
 			props: { field: f({ type: 'int', label: 'Match tolerance (seconds)' }), value: 300 }
 		});
 		const input = screen.getByRole('spinbutton', { name: 'Match tolerance (seconds)' });
-		expect(input).toHaveClass('field-control', 'config-schema-field-number');
+		expect(input).toHaveClass('field-control', 'field-control-number');
 		expect(input).toHaveAttribute('step', '1');
 		await fireEvent.input(input, { target: { value: '120' } });
 		expect(input).toHaveValue(120);
