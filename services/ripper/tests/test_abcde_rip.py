@@ -9,7 +9,7 @@ directory and then appends `movetrack-NN` to abcde's status file
   - Live reporting: each track is reported as abcde moves it, while
     abcde is still running.
   - Happy path: each callback fires once, in track order, with a
-    populated RipResult (size + sha256).
+    populated RipResult (size).
   - Late move: a WAV that lands after the last poll is caught by the
     post-exit sweep.
   - abcde executable missing: synthetic FileNotFoundError → every
@@ -27,7 +27,6 @@ directory and then appends `movetrack-NN` to abcde's status file
 from __future__ import annotations
 
 import asyncio
-import hashlib
 from pathlib import Path
 from typing import Any
 
@@ -195,7 +194,7 @@ async def test_rip_cd_reports_the_wav_bytes_written_so_far_against_the_expected_
     monkeypatch.setattr(abcde_rip.asyncio, "create_subprocess_exec", fake_create)
     seen: list[tuple[int, int | None]] = []
 
-    async def on_progress(done: int, total: int | None) -> None:
+    async def on_progress(done: int, total: int | None, _active: int, _track_bytes: int) -> None:
         seen.append((done, total))
 
     rip = asyncio.create_task(rip_cd("/dev/sr0", tmp_path, [1, 2], on_progress=on_progress, expected_bytes=5000))
@@ -203,6 +202,32 @@ async def test_rip_cd_reports_the_wav_bytes_written_so_far_against_the_expected_
     _append_status(tmp_path, "movetrack-01")
     (tmp_path / "abcde.fc110d12" / "track02.wav").write_bytes(b"b" * 300)
     await _until(lambda: (1300, 5000) in seen)
+    exit_now.set()
+    await rip
+
+
+@pytest.mark.asyncio
+async def test_rip_cd_reports_the_active_tracks_own_bytes_with_the_disc_wide_count(monkeypatch, tmp_path):
+    """The track being read is the first without a result; its bytes are those of its own WAV, not the disc's."""
+    monkeypatch.setattr(abcde_rip, "STATUS_POLL_SECONDS", 0.01)
+    exit_now = asyncio.Event()
+    fake = _RunningProc(exit_now)
+
+    async def fake_create(*_a: Any, **_kw: Any) -> _RunningProc:
+        return fake
+
+    monkeypatch.setattr(abcde_rip.asyncio, "create_subprocess_exec", fake_create)
+    seen: list[tuple[int, int, int]] = []
+
+    async def on_progress(done: int, _total: int | None, active: int, track_bytes: int) -> None:
+        seen.append((done, active, track_bytes))
+
+    rip = asyncio.create_task(rip_cd("/dev/sr0", tmp_path, [1, 2], on_progress=on_progress, expected_bytes=5000))
+    _write_track_wav(tmp_path, 1, b"a" * 1000)
+    (tmp_path / "abcde.fc110d12").mkdir(exist_ok=True)
+    (tmp_path / "abcde.fc110d12" / "track02.wav").write_bytes(b"b" * 300)
+    _append_status(tmp_path, "movetrack-01")
+    await _until(lambda: (1300, 2, 300) in seen)
     exit_now.set()
     await rip
 
@@ -253,12 +278,10 @@ async def test_rip_cd_fails_a_track_with_the_read_error_abcde_recorded_for_it(mo
 
 @pytest.mark.asyncio
 async def test_rip_cd_streams_per_track_callbacks_in_order(monkeypatch, tmp_path):
-    """Happy path: abcde moved all three tracks into place; each is reported once, in track order, with size and
-    sha256."""
+    """Happy path: abcde moved all three tracks into place; each is reported once, in track order, with size."""
     paths = [_write_track_wav(tmp_path, i) for i in (1, 2, 3)]
     _append_status(tmp_path, "movetrack-01", "movetrack-02", "movetrack-03")
     expected_sizes = [p.stat().st_size for p in paths]
-    expected_shas = [hashlib.sha256(p.read_bytes()).hexdigest() for p in paths]
 
     _stub_subprocess(
         monkeypatch,
@@ -282,9 +305,6 @@ async def test_rip_cd_streams_per_track_callbacks_in_order(monkeypatch, tmp_path
         (2, True, expected_sizes[1]),
         (3, True, expected_sizes[2]),
     ]
-    assert results[1].sha256 == expected_shas[0]
-    assert results[2].sha256 == expected_shas[1]
-    assert results[3].sha256 == expected_shas[2]
     assert results[1].output_path == tmp_path / "track01.wav"
 
 
@@ -668,7 +688,6 @@ async def test_cd_tracks_finalize_records_the_wav_and_fires_the_callback_once(tm
     assert first.ok is True
     assert first.size_bytes == 3
     assert first.duration_seconds == 0
-    assert first.sha256 == hashlib.sha256(b"abc").hexdigest()
     assert tracks.results[1] is first
     assert calls == [(1, first)]
 
@@ -906,3 +925,15 @@ async def test_rip_cd_logs_its_start_at_debug_only(monkeypatch, tmp_path, caplog
 
     start = [r for r in caplog.records if r.getMessage().startswith("abcde rip device=")]
     assert [r.levelname for r in start] == ["DEBUG"]
+
+
+@pytest.mark.asyncio
+async def test_rip_cd_with_no_tracks_starts_no_progress_reporting(monkeypatch, tmp_path):
+    _stub_subprocess(monkeypatch, lines=[])
+    seen: list[int] = []
+
+    async def on_progress(done: int, _total: int | None, _active: int, _track_bytes: int) -> None:
+        seen.append(done)
+
+    assert await rip_cd("/dev/sr0", tmp_path, [], on_progress=on_progress) == {}
+    assert seen == []

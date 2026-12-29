@@ -33,7 +33,7 @@ export class DiscReviewData {
 			const preview = await fetchNamingPreview(id);
 			this.fileNames = new SvelteMap((preview.items ?? []).map((i) => [i.track_id, i.output_name]));
 		} catch {
-			// No session routed yet (409) or a nicety that failed: the table shows the episode instead.
+			// A nicety that failed: the table shows the episode instead.
 			this.fileNames = new SvelteMap();
 		}
 	};

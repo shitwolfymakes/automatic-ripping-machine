@@ -106,4 +106,5 @@ _EVICTABLE_STATES: tuple[TranscodeTaskStatus, ...] = (
     TranscodeTaskStatus.QUEUED,
     TranscodeTaskStatus.DONE,
     TranscodeTaskStatus.FAILED,
+    TranscodeTaskStatus.CANCELLED,
 )

@@ -58,6 +58,7 @@ function expectIdle(a: DiscReviewJobActions) {
 	expect(a.starting).toBe(false);
 	expect(a.pauseBusy).toBe(false);
 	expect(a.confirmDelete).toBe(false);
+	expect(a.confirmCancel).toBe(false);
 	expect(a.errorMessage).toBeNull();
 	expect(dismiss).not.toHaveBeenCalled();
 	expect(refresh).not.toHaveBeenCalled();
@@ -78,10 +79,18 @@ describe('DiscReviewJobActions', () => {
 	describe('cancel', () => {
 		it('does nothing without a job', async () => {
 			const a = make();
-			await a.cancel(undefined, false);
+			await a.cancel(undefined, false, null);
 			expect(abandonJobMock).not.toHaveBeenCalled();
 			expect(cancelIsoRipMock).not.toHaveBeenCalled();
 			expectIdle(a);
+		});
+
+		it('closes an open confirmation when the job vanished', async () => {
+			const a = make();
+			a.confirmCancel = true;
+			await a.cancel(undefined, false, null);
+			expect(a.confirmCancel).toBe(false);
+			expect(abandonJobMock).not.toHaveBeenCalled();
 		});
 
 		it('abandons the job, then dismisses and refreshes, with the flag up while pending', async () => {
@@ -89,34 +98,36 @@ describe('DiscReviewJobActions', () => {
 			abandonJobMock.mockReturnValue(d.promise);
 			const a = make();
 			a.errorMessage = 'old';
-			const p = a.cancel(createJob({ id: 'j1' }), false);
+			a.confirmCancel = true;
+			const p = a.cancel(createJob({ id: 'j1' }), false, null);
+			expect(a.confirmCancel).toBe(false);
 			expect(a.cancelling).toBe(true);
 			expect(a.errorMessage).toBeNull();
 			d.resolve();
 			await p;
-			expect(abandonJobMock).toHaveBeenCalledWith('j1');
+			expect(abandonJobMock).toHaveBeenCalledWith('j1', null);
 			expect(calls).toEqual(['dismiss', 'refresh']);
 			expect(a.cancelling).toBe(false);
 		});
 
 		it('cancels the ISO rip by drive for an ISO name with a drive_id', async () => {
 			cancelIsoRipMock.mockResolvedValue(undefined);
-			await make().cancel(createJob({ id: 'j1', drive_id: 'drv_9' }), true);
-			expect(cancelIsoRipMock).toHaveBeenCalledWith('drv_9');
+			await make().cancel(createJob({ id: 'j1', drive_id: 'drv_9' }), true, null);
+			expect(cancelIsoRipMock).toHaveBeenCalledWith('drv_9', null);
 			expect(abandonJobMock).not.toHaveBeenCalled();
 		});
 
 		it('abandons the job for an ISO name without a drive_id', async () => {
 			abandonJobMock.mockResolvedValue(undefined);
-			await make().cancel(createJob({ id: 'j1', drive_id: null }), true);
-			expect(abandonJobMock).toHaveBeenCalledWith('j1');
+			await make().cancel(createJob({ id: 'j1', drive_id: null }), true, null);
+			expect(abandonJobMock).toHaveBeenCalledWith('j1', null);
 			expect(cancelIsoRipMock).not.toHaveBeenCalled();
 		});
 
 		it('shows an Error failure message', async () => {
 			abandonJobMock.mockRejectedValue(new Error('nope'));
 			const a = make();
-			await a.cancel(createJob(), false);
+			await a.cancel(createJob(), false, null);
 			expect(a.errorMessage).toBe('nope');
 			expect(a.cancelling).toBe(false);
 			expect(calls).toEqual([]);
@@ -125,7 +136,7 @@ describe('DiscReviewJobActions', () => {
 		it('shows the fallback for a non-Error failure', async () => {
 			abandonJobMock.mockRejectedValue('x');
 			const a = make();
-			await a.cancel(createJob(), false);
+			await a.cancel(createJob(), false, null);
 			expect(a.errorMessage).toBe('Failed to cancel the job');
 			expect(a.cancelling).toBe(false);
 			expect(calls).toEqual([]);
@@ -135,9 +146,17 @@ describe('DiscReviewJobActions', () => {
 	describe('remove', () => {
 		it('does nothing without a job', async () => {
 			const a = make();
-			await a.remove(undefined);
+			await a.remove(undefined, null);
 			expect(deleteJobMock).not.toHaveBeenCalled();
 			expectIdle(a);
+		});
+
+		it('closes an open confirmation when the job vanished', async () => {
+			const a = make();
+			a.confirmDelete = true;
+			await a.remove(undefined, null);
+			expect(a.confirmDelete).toBe(false);
+			expect(deleteJobMock).not.toHaveBeenCalled();
 		});
 
 		it('closes the confirmation, deletes, then dismisses and refreshes', async () => {
@@ -146,13 +165,13 @@ describe('DiscReviewJobActions', () => {
 			const a = make();
 			a.confirmDelete = true;
 			a.errorMessage = 'old';
-			const p = a.remove(createJob({ id: 'j1' }));
+			const p = a.remove(createJob({ id: 'j1' }), null);
 			expect(a.confirmDelete).toBe(false);
 			expect(a.deleting).toBe(true);
 			expect(a.errorMessage).toBeNull();
 			d.resolve();
 			await p;
-			expect(deleteJobMock).toHaveBeenCalledWith('j1');
+			expect(deleteJobMock).toHaveBeenCalledWith('j1', null);
 			expect(calls).toEqual(['dismiss', 'refresh']);
 			expect(a.deleting).toBe(false);
 		});
@@ -160,7 +179,7 @@ describe('DiscReviewJobActions', () => {
 		it('shows an Error failure message', async () => {
 			deleteJobMock.mockRejectedValue(new Error('nope'));
 			const a = make();
-			await a.remove(createJob());
+			await a.remove(createJob(), null);
 			expect(a.errorMessage).toBe('nope');
 			expect(a.deleting).toBe(false);
 			expect(calls).toEqual([]);
@@ -169,7 +188,7 @@ describe('DiscReviewJobActions', () => {
 		it('shows the fallback for a non-Error failure', async () => {
 			deleteJobMock.mockRejectedValue('x');
 			const a = make();
-			await a.remove(createJob());
+			await a.remove(createJob(), null);
 			expect(a.errorMessage).toBe('Failed to delete the job');
 			expect(a.deleting).toBe(false);
 			expect(calls).toEqual([]);

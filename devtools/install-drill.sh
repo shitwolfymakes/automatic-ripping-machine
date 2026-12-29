@@ -7,9 +7,9 @@
 # created. No host changes are made (--no-host-changes).
 #
 # Run it on a host that has NO ARM v3 stack: the stack's container names and
-# its data volume are fixed (armv3-*, armv3_arm-data), so a drill beside a dev
-# stack or a real install would collide with it. The script refuses if it
-# finds either.
+# its volumes are fixed (armv3-*, armv3_arm-data, armv3_arm-makemkv), so a
+# drill beside a dev stack or a real install would collide with it. The script
+# refuses if it finds any of them.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -20,9 +20,9 @@ TAG="drill"
 # grep matches and exits early, which would skip this guard.
 containers="$(docker ps -a --format '{{.Names}}')"
 volumes="$(docker volume ls -q)"
-if grep -q '^armv3-' <<<"${containers}" || grep -qx 'armv3_arm-data' <<<"${volumes}"; then
-    echo "ERROR: an ARM v3 stack or its data volume already exists on this host." >&2
-    echo "       Run the drill on a host without one (bash devtools/setup-dev.sh down does not remove the volume)." >&2
+if grep -q '^armv3-' <<<"${containers}" || grep -qx -e 'armv3_arm-data' -e 'armv3_arm-makemkv' <<<"${volumes}"; then
+    echo "ERROR: an ARM v3 stack or one of its volumes already exists on this host." >&2
+    echo "       Run the drill on a host without one (bash devtools/setup-dev.sh down does not remove the volumes)." >&2
     exit 1
 fi
 
@@ -32,7 +32,7 @@ cleanup() {
     if [[ -x "${WORK}/arm/armctl" ]]; then
         "${WORK}/arm/armctl" down --force >/dev/null 2>&1 || true
     fi
-    docker volume rm armv3_arm-data >/dev/null 2>&1 || true
+    docker volume rm armv3_arm-data armv3_arm-makemkv >/dev/null 2>&1 || true
     # The database folder is written by the postgres container's user.
     docker run --rm -v "${WORK}:/w" postgres:18 sh -c 'rm -rf /w/arm' >/dev/null 2>&1 || true
     rm -rf "${WORK}"

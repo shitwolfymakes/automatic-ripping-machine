@@ -9,7 +9,7 @@
 	import { FIELD_IDS } from '$lib/sessions/rip-preset-form';
 	import { trackFiltersBody, type TrackFilters } from '$lib/jobs/track-filters';
 	import { errorId, focusFirstInvalid, invalidAttrs, nameErrors } from '$lib/ui/form-validation';
-	import type { IdentificationMode, MediaType, OutputMode, RipPresetView, TrackSelection } from '$lib/types/api.gen';
+	import type { MediaType, OutputMode, RipPresetView, TrackSelection } from '$lib/types/api.gen';
 
 	let {
 		preset = null,
@@ -32,7 +32,6 @@
 	let name = $state(preset?.name ?? '');
 	let mediaType = $state<MediaType>(preset?.media_type ?? 'movie');
 	let trackSelection = $state<TrackSelection>(preset?.track_selection ?? 'main_feature');
-	let identificationMode = $state<IdentificationMode>(preset?.identification_mode ?? 'required');
 	let outputMode = $state<OutputMode>(preset?.output_mode ?? 'tracks');
 	let filters = $state<TrackFilters>((preset?.track_filters_json as TrackFilters) ?? {});
 
@@ -55,7 +54,6 @@
 			return updateRipPreset(preset.id, {
 				name,
 				track_selection: trackSelection,
-				identification_mode: identificationMode,
 				output_mode: outputMode,
 				track_filters_json: trackFiltersBody(trackSelection, filters)
 			});
@@ -63,7 +61,6 @@
 			name,
 			media_type: mediaType,
 			track_selection: trackSelection,
-			identification_mode: identificationMode,
 			output_mode: outputMode,
 			track_filters_json: trackFiltersBody(trackSelection, filters)
 		});
@@ -128,20 +125,6 @@
 			<option value="all_tracks">All tracks (>= 60 s)</option>
 			<option value="archive">Archive (every track)</option>
 			<option value="custom">Custom</option>
-		</select>
-	</div>
-
-	<div class="field">
-		<FieldLabel for="preset-identification-mode" label="Identification mode" docsId={FIELD_IDS.identification_mode} />
-		<select
-			id="preset-identification-mode"
-			data-testid="preset-identification-mode"
-			bind:value={identificationMode}
-			disabled={isBuiltin}
-		>
-			<option value="required">Required</option>
-			<option value="skip">Skip</option>
-			<option value="deferred_placeholder">Deferred placeholder</option>
 		</select>
 	</div>
 

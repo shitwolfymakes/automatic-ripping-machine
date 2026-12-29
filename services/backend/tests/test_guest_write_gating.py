@@ -41,7 +41,7 @@ from arm_backend.routers import (
     transcode_presets as transcode_presets_router,
     transcodes as transcodes_router,
 )
-from arm_common import Config, RetentionPolicy, User
+from arm_common import Config, User
 from arm_common.models.user import GUEST_ROLE
 
 from tests._fakes import FakeSession
@@ -91,7 +91,6 @@ def _app() -> tuple[FastAPI, FakeSession]:
             auto_transcode_on_idle=False,
             auto_rip_on_insert=True,
             block_on_miss=True,
-            default_retention_policy=RetentionPolicy.PRUNE_AFTER_SESSION,
             notification_apprise_urls=[],
             notifications_enabled=False,
         )
@@ -152,6 +151,7 @@ _GATED_ROUTES: list[tuple[str, str, dict[str, object]]] = [
     ("POST", "/api/config/keys/tmdb/check", {}),
     # transcodes
     ("POST", "/api/transcodes/tct_x/retry", {}),
+    ("POST", "/api/transcodes/tct_x/stop", {}),
     ("DELETE", "/api/transcodes/tct_x", {}),
     # notifications
     ("POST", "/api/notifications/channels", {}),
