@@ -9994,6 +9994,17 @@
             ],
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "anyOf": [
               {
@@ -10183,6 +10194,17 @@
               }
             ],
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "anyOf": [
@@ -10376,6 +10398,10 @@
             "type": "boolean",
             "title": "Episode Auto Apply"
           },
+          "episode_auto_pick_best": {
+            "type": "boolean",
+            "title": "Episode Auto Pick Best"
+          },
           "ripping_paused": {
             "type": "boolean",
             "title": "Ripping Paused"
@@ -10453,6 +10479,10 @@
           "movie_auto_apply": {
             "type": "boolean",
             "title": "Movie Auto Apply"
+          },
+          "movie_auto_pick_best": {
+            "type": "boolean",
+            "title": "Movie Auto Pick Best"
           },
           "music_auto_apply": {
             "type": "boolean",
@@ -10564,6 +10594,7 @@
           "disc_hint_sources",
           "episode_match_tolerance_seconds",
           "episode_auto_apply",
+          "episode_auto_pick_best",
           "ripping_paused",
           "hold_for_review",
           "manual_wait_seconds",
@@ -10582,6 +10613,7 @@
           "search_provider_tv",
           "search_provider_music",
           "movie_auto_apply",
+          "movie_auto_pick_best",
           "music_auto_apply",
           "crc64service_enabled",
           "updated_by_user_id",
@@ -14470,6 +14502,9 @@
             "type": "array",
             "title": "Tracks"
           },
+          "titles_read": {
+            "$ref": "#/components/schemas/TitlesReadView"
+          },
           "fingerprints": {
             "items": {
               "$ref": "#/components/schemas/DiscFingerprintView"
@@ -14491,7 +14526,8 @@
         "type": "object",
         "required": [
           "job",
-          "tracks"
+          "tracks",
+          "titles_read"
         ],
         "title": "JobDetailView"
       },
@@ -19982,6 +20018,46 @@
         "title": "TitleClass",
         "description": "What the classifier (arm_common.title_classes) decides about one scanned\nBlu-ray title."
       },
+      "TitlesReadView": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "ready",
+              "pending",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "failure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ScanFailure"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "state"
+        ],
+        "title": "TitlesReadView",
+        "description": "Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed\nreason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits\nfor the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`)."
+      },
       "TitlesReport": {
         "properties": {
           "titles": {
@@ -20911,6 +20987,16 @@
               }
             ],
             "title": "Identity Provenance"
+          },
+          "stereo_3d": {
+            "type": "boolean",
+            "title": "Stereo 3D",
+            "default": false
+          },
+          "unrippable": {
+            "type": "boolean",
+            "title": "Unrippable",
+            "default": false
           },
           "stage": {
             "anyOf": [
