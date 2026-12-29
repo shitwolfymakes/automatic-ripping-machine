@@ -134,7 +134,7 @@ describe('ActiveJobRow', () => {
 				props: { job: createJob({ drive_id: 'drv_iso_1' }), drive: createIsoDrive('a.iso') }
 			});
 			await fireEvent.click(screen.getByText('Cancel'));
-			await waitFor(() => expect(cancelIsoRip).toHaveBeenCalledWith('drv_iso_1'));
+			await waitFor(() => expect(cancelIsoRip).toHaveBeenCalledWith('drv_iso_1', null));
 			expect(screen.queryByText('Job ID')).not.toBeInTheDocument();
 		});
 

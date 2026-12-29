@@ -1,11 +1,14 @@
-import { it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
+import { it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 vi.mock('$lib/api/sessions', () => ({
 	createSession: vi.fn(),
 	updateSession: vi.fn(),
 	previewTemplate: vi.fn().mockResolvedValue({ resolved: 'p', error: null })
 }));
-import { createSession } from '$lib/api/sessions';
+import { createSession, updateSession } from '$lib/api/sessions';
+vi.mock('$lib/api/naming', () => ({ fetchExtrasPresets: vi.fn() }));
+import { fetchExtrasPresets } from '$lib/api/naming';
+import { EXTRAS_PRESETS } from '../../../sessions/__tests__/extras-fixture';
 import SessionBuilder from './SessionBuilderHarness.svelte';
 
 const rip = (id: string, mt = 'movie') => ({ id, name: `rip ${id}`, media_type: mt }) as any;
@@ -19,6 +22,9 @@ const props = (over = {}) => ({
 	...over
 });
 
+beforeEach(() => {
+	vi.mocked(fetchExtrasPresets).mockResolvedValue(EXTRAS_PRESETS);
+});
 afterEach(cleanup);
 
 it('Save with nothing filled in makes no call, marks every required field and focuses the name', async () => {
@@ -165,4 +171,127 @@ it('offers a movie transcode preset to a TV session, and never a music one', asy
 	const labels = Array.from(select.options).map((o) => o.textContent?.trim());
 	expect(labels).toContain('Plex 1080p');
 	expect(labels).not.toContain('FLAC');
+});
+
+const { transcode: WITH_TC, rip_only: RIP_ONLY } = EXTRAS_PRESETS.movie;
+
+async function fillMovie() {
+	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'My Movies' } });
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r1' } });
+	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: 'movies/{title}.{ext}' } });
+}
+
+it('a new movie session starts on the Folders preset and sends the full map on create', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props());
+	await screen.findByTestId('session-extras');
+	await fillMovie();
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(createSession).toHaveBeenCalledWith(expect.objectContaining({ extras_templates: RIP_ONLY.folders }))
+	);
+});
+
+it('Set all to Suffix and a custom edit both reach the payload', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props());
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Suffix' }));
+	const row = screen.getByTestId('extras-row-short');
+	await fireEvent.click(within(row).getByRole('button', { name: 'Custom' }));
+	await fireEvent.input(document.getElementById('sb-extras-short')!, {
+		target: { value: '{title}/Shorts/{extra_title}' }
+	});
+	await fillMovie();
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(createSession).toHaveBeenCalledWith(
+			expect.objectContaining({ extras_templates: { ...RIP_ONLY.suffix, short: '{title}/Shorts/{extra_title}' } })
+		)
+	);
+});
+
+it('choosing a transcode preset moves preset templates to the transcode variant and keeps custom ones', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props());
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(within(screen.getByTestId('extras-row-short')).getByRole('button', { name: 'Suffix' }));
+	await fireEvent.click(within(screen.getByTestId('extras-row-trailer')).getByRole('button', { name: 'Custom' }));
+	await fireEvent.input(document.getElementById('sb-extras-trailer')!, {
+		target: { value: '{title}/Mine/{extra_title}' }
+	});
+	await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: 't1' } });
+	await fillMovie();
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(createSession).toHaveBeenCalledWith(
+			expect.objectContaining({
+				extras_templates: { ...WITH_TC.folders, short: WITH_TC.suffix.short, trailer: '{title}/Mine/{extra_title}' }
+			})
+		)
+	);
+});
+
+it('editing a movie session shows its stored map and sends it back on update', async () => {
+	vi.mocked(updateSession).mockResolvedValue({ id: 'ses1' } as any);
+	const session = {
+		id: 'ses1',
+		name: 'S',
+		media_type: 'movie',
+		rip_preset_id: 'r1',
+		transcode_preset_id: 't1',
+		output_path_template: 'out/{title}',
+		extras_templates: { ...WITH_TC.suffix },
+		overrides_json: null,
+		is_builtin: false
+	} as any;
+	renderComponent(SessionBuilder, props({ session }));
+	const row = await screen.findByTestId('extras-row-interview');
+	expect(within(row).getByRole('button', { name: 'Suffix' })).toHaveAttribute('aria-pressed', 'true');
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(updateSession).toHaveBeenCalledWith('ses1', expect.objectContaining({ extras_templates: WITH_TC.suffix }))
+	);
+});
+
+it('shows the Extras section for TV on the show-folder presets and sends the TV map', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props({ ripPresets: [rip('r1'), rip('r2', 'tv')] }));
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(screen.getByRole('button', { name: 'TV' }));
+	await screen.findByTestId('session-extras');
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r2' } });
+	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'Shows' } });
+	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: '{show}/{track}.{ext}' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Set all to Suffix' }));
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() =>
+		expect(createSession).toHaveBeenCalledWith(
+			expect.objectContaining({ extras_templates: EXTRAS_PRESETS.tv.rip_only.suffix })
+		)
+	);
+	expect(EXTRAS_PRESETS.tv.rip_only.suffix.featurette).toMatch(/^\{show\}/);
+});
+
+it('hides the Extras section for music and sends no map', async () => {
+	vi.mocked(createSession).mockResolvedValue({ id: 's9' } as any);
+	renderComponent(SessionBuilder, props({ ripPresets: [rip('r1'), rip('r3', 'music')] }));
+	await screen.findByTestId('session-extras');
+	await fireEvent.click(screen.getByRole('button', { name: 'Music' }));
+	expect(screen.queryByTestId('session-extras')).toBeNull();
+	await fireEvent.change(screen.getByLabelText(/^rip preset/i), { target: { value: 'r3' } });
+	await fireEvent.input(screen.getByLabelText(/session name/i), { target: { value: 'Tunes' } });
+	await fireEvent.input(screen.getByLabelText(/^output path/i), { target: { value: '{artist}/{album}' } });
+	await fireEvent.click(screen.getByRole('button', { name: /^save$/i }));
+	await waitFor(() => expect(createSession).toHaveBeenCalled());
+	expect(vi.mocked(createSession).mock.calls.at(-1)![0]).not.toHaveProperty('extras_templates');
+});
+
+it('says so when the extras presets fail to load', async () => {
+	vi.mocked(fetchExtrasPresets).mockImplementation(async () => {
+		throw new Error('presets down');
+	});
+	renderComponent(SessionBuilder, props());
+	expect(await screen.findByText('presets down')).toBeInTheDocument();
+	expect(screen.queryByTestId('session-extras')).toBeNull();
 });

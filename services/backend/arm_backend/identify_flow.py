@@ -14,6 +14,7 @@ from arm_backend.disc_dedupe import find_previous_rips, find_reusable_job_for_di
 from arm_backend.job_abandon import abandon_jobs_whose_disc_was_replaced
 from arm_backend.metadata import MetadataDispatcher
 from arm_backend.metadata.base import MetadataResult
+from arm_backend.metadata.identity_payload import first_str
 from arm_backend.external_http import call_deadline
 from arm_backend.metadata.dispatcher import DISPATCH_TIMEOUT_SECONDS
 from arm_backend.metadata.volume_label import normalize_volume_label
@@ -503,6 +504,11 @@ class IdentifyFlow:
         await self.session.commit()
         await self.session.refresh(job)
 
+    def _log_replaced_jobs(self) -> None:
+        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
+        for replaced in self.replaced:
+            job_events.log_disc_replaced(replaced)
+
     def _held_event_type(self, job: Job) -> str:
         # A disc that waits for the operator to identify it (awaiting_user_id, or
         # a blocked video miss parked in review with no countdown) needs their
@@ -511,11 +517,6 @@ class IdentifyFlow:
         if job.status == JobStatus.AWAITING_USER_ID or self.waits_for_identify:
             return "rip.needs_user_input"
         return "rip.awaiting_review"
-
-    def _log_replaced_jobs(self) -> None:
-        """Say in each replaced job's log why it was abandoned, once the commit has made the abandon durable."""
-        for replaced in self.replaced:
-            job_events.log_disc_replaced(replaced)
 
     async def _emit_held_event(self, job: Job, scan: ScanResult) -> None:
         if job.status in (JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW):
@@ -556,7 +557,11 @@ class IdentifyFlow:
         # A CD matched only by track layout where several releases fit is a
         # guess between pressings: hold it for the operator whatever the
         # music auto-apply switch says.
-        return result is not None and result.provider == ExternalService.MUSICBRAINZ and len(result.toc_candidates) > 1
+        return (
+            result is not None
+            and result.provider == ExternalService.MUSICBRAINZ
+            and len(result.payload.get("toc_candidates") or []) > 1
+        )
 
     async def _apply_hit(self, job: Job, cfg: Config, scan: ScanResult, result: MetadataResult) -> None:
         apply_identity_result(job, result, now=datetime.now(timezone.utc))
@@ -571,7 +576,7 @@ class IdentifyFlow:
         else:
             job.status = JobStatus.IDENTIFIED
         job_events.log_identified(
-            job, result.provider or "unknown", self._hit_method(result), result.music.artist if result.music else None
+            job, result.provider or "unknown", self._hit_method(result), first_str((result.payload or {}).get("artist"))
         )
 
     async def _hold_hit(

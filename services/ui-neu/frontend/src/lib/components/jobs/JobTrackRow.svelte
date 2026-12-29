@@ -3,6 +3,8 @@
 	import StatusBadge from '$lib/components/shared/StatusBadge.svelte';
 	import InlineField from '$lib/components/shared/InlineField.svelte';
 	import TrackTitleSearch from '$lib/components/match/TrackTitleSearch.svelte';
+	import TrackCategorySelect from '$lib/components/jobs/TrackCategorySelect.svelte';
+	import { TRACK_ROLE_LABEL } from '$lib/jobs/track-roles';
 	import TrackStageRow from '$lib/components/jobs/TrackStageRow.svelte';
 	import TrackRipRow from '$lib/components/jobs/TrackRipRow.svelte';
 	import { isVideoDisc, showsRipRow } from '$lib/jobs/rip-progress';
@@ -15,8 +17,8 @@
 	import { isAdmin } from '$lib/stores/auth';
 	import type { Snippet } from 'svelte';
 	import type { JobView, NamingPreviewItem, TrackView } from '$lib/types/api.gen';
-	import type { MusicTrackRow } from '$lib/music/tracks';
 	import type { TitleClassLabel } from '$lib/jobs/title-class';
+	import type { MusicTrackRow } from '$lib/music/tracks';
 
 	interface Props {
 		job: JobView;
@@ -39,6 +41,12 @@
 		onsongsave?: (index: number, raw: string) => Promise<void>;
 		/** A failed staging copy was re-queued. */
 		onstageretried: () => void;
+		/** Asks to cancel this title's rip (the table confirms it). */
+		oncancelrip?: () => void;
+		/** This title's rip cancel is in flight. */
+		cancellingRip?: boolean;
+		/** A field of the track was saved from the row (its category): reload the job. */
+		ontrackedited: () => void;
 	}
 
 	let {
@@ -56,7 +64,10 @@
 		musicTracks = [],
 		canEditSongs = false,
 		onsongsave,
-		onstageretried
+		onstageretried,
+		oncancelrip,
+		cancellingRip = false,
+		ontrackedited
 	}: Props = $props();
 
 	// A CD's audio row is titled by its song (the title {track_title} naming
@@ -137,14 +148,21 @@
 							{#if classLabel}
 								<span class="job-detail-track-meta-pill" data-testid="track-class-label">{classLabel.text}</span>
 							{/if}
-							{#if track.role}
-								<span class="job-detail-track-meta-pill">{track.role}</span>
+							{#if track.category && !$isAdmin}
+								<span class="job-detail-track-meta-pill" data-testid="track-category"
+									>{TRACK_ROLE_LABEL[track.category]}</span
+								>
 							{/if}
 						</div>
 					</div>
 				</div>
 			{:else}
 				{@render editTrigger(untitledText)}
+			{/if}
+			{#if $isAdmin}
+				<div class="job-detail-track-category" data-testid="track-category-select">
+					<TrackCategorySelect jobId={job.id} {track} isTv={job.media_type === 'tv'} onsaved={ontrackedited} />
+				</div>
 			{/if}
 		</td>
 	{/if}
@@ -206,6 +224,11 @@
 			<StatusBadge status={track.status} />
 			{#if track.attempts > 1}
 				<span class="job-detail-track-attempts" title="Rip attempts">x{track.attempts}</span>
+			{/if}
+			{#if $isAdmin && track.can_cancel_rip && oncancelrip}
+				<button type="button" onclick={oncancelrip} disabled={cancellingRip} class="btn btn-danger btn-sm">
+					{cancellingRip ? 'Cancelling...' : 'Cancel'}
+				</button>
 			{/if}
 		</span>
 	</td>
@@ -308,6 +331,11 @@
 		border-radius: 9999px;
 		padding: 0.125rem 0.375rem;
 		font-size: 9px;
+	}
+	.job-detail-track-category {
+		position: relative;
+		z-index: 1;
+		margin-top: 0.25rem;
 	}
 	.job-detail-track-meta-pill {
 		border-radius: var(--radius-sm);
