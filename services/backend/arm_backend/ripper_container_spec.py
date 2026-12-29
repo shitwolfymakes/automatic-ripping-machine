@@ -24,6 +24,13 @@ VIRTUAL_LABEL_KEY = "arm.virtual"
 SPEC_HASH_LABEL_KEY = "arm.spec_hash"
 _DEVICE_CGROUP_RULES = ["b 11:* rmw", "c 21:* rmw"]  # sr* block + sg* char majors
 _HOST_DISK_MOUNT = "/host-disk"
+# One named volume shared by every ripper (optical and virtual) for MakeMKV's
+# ~/.MakeMKV: downloaded keys, the SDF cache and settings.conf survive a
+# recreated container. The compose file declares it as arm-makemkv, so compose
+# creates it (and `down --volumes` removes it); this name is that one with the
+# stack's compose project prefix, like its armv3_arm-data volume.
+MAKEMKV_VOLUME = "armv3_arm-makemkv"
+_MAKEMKV_DIR = "/home/arm/.MakeMKV"
 # Optical-only env: a virtual (ISO) ripper has no device, no /dev/disk and no cdrom group.
 _OPTICAL_ONLY_ENV = ("ARM_DRIVE_DEV", "ARM_HOST_DISK_ROOT", "ARM_DRIVE_BY_ID", "CDROM_GID")
 
@@ -33,6 +40,7 @@ _TUNABLE_ENV: dict[str, str] = {
     "ARM_RIPPER_MIN_LENGTH_SECONDS": "ARM_MIN_LENGTH_SECONDS",
     "ARM_RIPPER_MAKEMKV_KEYCHECK_INTERVAL_SECONDS": "MAKEMKV_KEYCHECK_INTERVAL_SECONDS",
     "ARM_RIPPER_NOT_READY_REARM_POLLS": "ARM_NOT_READY_REARM_POLLS",
+    "ARM_RIPPER_PROBE_TIMEOUT_SECONDS": "ARM_PROBE_TIMEOUT_SECONDS",
     "ARM_RIPPER_OPTICAL_SR_MAX": "ARM_OPTICAL_SR_MAX",
     "ARM_RIPPER_OPTICAL_SG_MAX": "ARM_OPTICAL_SG_MAX",
 }
@@ -78,6 +86,7 @@ def ripper_volume_pairs(settings: Settings) -> list[tuple[str, str, str]]:
         (settings.ARM_HOST_LOGS_PATH, "/logs", "rw"),
         (str(certs_root / "arm-ca.crt"), "/etc/ssl/arm/arm-ca.crt", "ro"),
         ("/dev/disk", _HOST_DISK_MOUNT, "ro"),
+        (MAKEMKV_VOLUME, _MAKEMKV_DIR, "rw"),
     ]
 
 
