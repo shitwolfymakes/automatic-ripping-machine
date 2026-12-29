@@ -42,7 +42,7 @@ def _bare_config() -> Config:
 
 @pytest.mark.parametrize("cfg", [None, _bare_config()], ids=["no-row", "legacy-row"])
 def test_readers_default_for_a_row_without_values(cfg: Config | None) -> None:
-    assert episode_sources_setting(cfg) == ("tmdb", "tvmaze", "tvdb")
+    assert episode_sources_setting(cfg) == ("thediscdb", "tmdb", "tvmaze", "tvdb")
     assert hint_sources_setting(cfg) == ("bd_title", "iso_name", "label")
     assert episode_tolerance(cfg) == 300
     assert movie_sources_setting(cfg) == ("tmdb", "omdb")
@@ -66,6 +66,7 @@ def test_ranked_lists_follow_operator_order_and_drop_unknown_values() -> None:
     assert movie_sources_setting(cfg) == ("omdb",)
     assert music_sources_setting(Config(id=1, music_sources=[])) == ()
     assert episode_sources_setting(Config(id=1, episode_sources=[])) == ()
+    assert episode_sources_setting(Config(id=1, episode_sources=["tvdb", "thediscdb"])) == ("tvdb", "thediscdb")
 
 
 def test_hint_order_is_fixed_whatever_the_stored_order() -> None:

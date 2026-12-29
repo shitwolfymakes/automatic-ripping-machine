@@ -78,7 +78,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Identification",
         tier="operator",
         label="Episode sources",
-        help="Tried top to bottom. ARM stops at the first confident match. TVmaze needs no key.",
+        help=(
+            "This ranking decides who places a TV disc's episodes, and online lookup tries the shows top to bottom. "
+            "With TheDiscDB first, an exact disc match wins. Unticking TheDiscDB here stops only its episode "
+            "placements; the TheDiscDB checkbox under Disc database switches it off entirely. TVmaze needs no key."
+        ),
         type="ranked",
         editable=True,
         enum_values=PROVIDER_CHOICES,

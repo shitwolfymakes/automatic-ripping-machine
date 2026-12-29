@@ -45,6 +45,7 @@ from arm_backend.identify.place.track_listing import TrackListingPlacer
 from arm_backend.identify.profiles import PROFILES, IdentifyProfileId, candidate_profiles, episode_auto_apply
 from arm_backend.identify.resolve.claims import claims_of, put_source
 from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX, PLACEMENT_PREFIX
+from arm_backend.identify.settings import disc_map_rank, episode_sources_setting
 from arm_backend.identify.stored import job_profile, job_tracks, load_config, waits_for_title_map
 from arm_backend.identify.work.model import WorkVerdict
 from arm_backend.identity.episodes.source import EpisodeSource
@@ -64,7 +65,7 @@ _SWEEP_STATUSES: frozenset[JobStatus] = frozenset(
     {JobStatus.IDENTIFIED, JobStatus.AWAITING_REVIEW, JobStatus.AWAITING_USER_ID, JobStatus.RIPPING}
 )
 
-# Placers that place episodes; once the disc map has placed episodes, these are not run.
+# Placers that place episodes; not run once the disc map's episodes settle the placement (`_disc_map_settles`).
 _EPISODE_PLACERS = frozenset({episode_runtime.METHOD_ID})
 Settle = Callable[[AsyncSession, Job, str], Awaitable[IdentifyDecision]]
 VerdictLoader = Callable[[Job], WorkVerdict | None]
@@ -117,6 +118,19 @@ def _disc_map_placed_episodes(results: Sequence[PlacementResult]) -> bool:
     )
 
 
+def _disc_map_leads(ctx: PlacementContext) -> bool:
+    """The operator's TV shows list holds the disc map above every episode provider that would be asked."""
+    order = episode_sources_setting(ctx.cfg)
+    lead = disc_map_rank(order)
+    return lead is not None and all(i > lead for i, p in enumerate(order) if p in ctx.episode_providers)
+
+
+def _disc_map_settles(results: Sequence[PlacementResult], ctx: PlacementContext) -> bool:
+    """Whether the disc map's episodes stand without asking the episode providers: it placed episodes, it ranks
+    above every provider that would be asked, and the operator pinned none."""
+    return ctx.pinned is None and _disc_map_placed_episodes(results) and _disc_map_leads(ctx)
+
+
 async def _run_placer(
     placer: Placer, facts: DiscFacts, work: WorkVerdict | None, ctx: PlacementContext
 ) -> tuple[PlacementResult, ...]:
@@ -135,13 +149,13 @@ async def _run_placer(
 async def run_placements(
     placers: Sequence[Placer], facts: DiscFacts, work: WorkVerdict | None, ctx: PlacementContext
 ) -> tuple[PlacementResult, ...]:
-    """Every result of `placers`, run in order. Once the disc map has placed episodes, the other episode placers
-    are not run: only the first usable episode placement is kept. With `episode_auto_apply` off every episode
+    """Every result of `placers`, run in order. Once the disc map's episodes settle the placement
+    (`_disc_map_settles`), the other episode placers are not run. With `episode_auto_apply` off every episode
     result is held (`held_for_operator`)."""
     results: list[PlacementResult] = []
     for placer in placers:
-        if placer.id in _EPISODE_PLACERS and _disc_map_placed_episodes(results):
-            logger.debug("placer %s skipped job_id=%s: disc map placed episodes", placer.id, ctx.job_id)
+        if placer.id in _EPISODE_PLACERS and _disc_map_settles(results, ctx):
+            logger.debug("placer %s skipped job_id=%s: the disc map placed the episodes", placer.id, ctx.job_id)
             continue
         results.extend(await _run_placer(placer, facts, work, ctx))
     return tuple(held_for_operator(r, ctx.cfg) for r in results)

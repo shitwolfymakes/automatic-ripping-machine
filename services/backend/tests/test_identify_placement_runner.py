@@ -295,6 +295,50 @@ async def test_disc_map_present_skips_other_episode_placers() -> None:
     assert set(settle.calls[0][2]) == {"placement:disc_map"}
 
 
+def _ranked_db(job: Job, episode_sources: list[str]) -> FakeSession:
+    db = _db(job)
+    db.rows["config"] = [Config(id=1, episode_sources=episode_sources)]
+    return db
+
+
+@pytest.mark.parametrize(
+    ("episode_sources", "pin"),
+    [
+        (["tmdb", "thediscdb"], None),
+        (["tmdb"], None),
+        (["thediscdb", "tmdb"], "placement:episode_runtime:tmdb"),
+    ],
+    ids=["a-provider-outranks-the-disc-map", "the-disc-map-is-unchecked", "a-provider-is-pinned"],
+)
+async def test_the_episode_placers_run_beside_a_disc_map_that_does_not_settle_the_episodes(
+    episode_sources: list[str], pin: str | None
+) -> None:
+    episode = {"0": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=1)}
+    disc_map = _FakePlacer("disc_map", results=(_result("disc_map", tracks=episode),))
+    runtime = _FakePlacer("episode_runtime")
+    claims = {"pin": {"episode": pin}} if pin is not None else None
+    db = _ranked_db(_job(claims=claims), episode_sources)
+    runner = _runner(db, [disc_map, runtime], providers=lambda cfg: {"tmdb": object()})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    assert runtime.calls == ["job_1"]
+
+
+async def test_a_disc_map_ranked_above_every_asked_provider_settles_the_episodes() -> None:
+    episode = {"0": TrackPlacement(role=TrackRole.EPISODE, season=1, episode=1)}
+    disc_map = _FakePlacer("disc_map", results=(_result("disc_map", tracks=episode),))
+    runtime = _FakePlacer("episode_runtime")
+    db = _ranked_db(_job(), ["tvdb", "thediscdb", "tmdb"])
+    runner = _runner(db, [disc_map, runtime], providers=lambda cfg: {"tmdb": object()})
+
+    runner.schedule("job_1", reason="identify")
+    await runner.drain()
+
+    assert runtime.calls == []
+
+
 @pytest.mark.parametrize(
     "result",
     [

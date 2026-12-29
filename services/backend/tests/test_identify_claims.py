@@ -39,7 +39,8 @@ from arm_backend.identify.resolve.precedence import (
     ClaimTier,
     known_tier,
 )
-from arm_backend.identify.stored import claim_ranks
+from arm_backend.identify.profiles import IdentifyProfileId
+from arm_backend.identify.stored import claim_ranks, disabled_sources
 
 NOW = datetime(2026, 12, 10, tzinfo=timezone.utc)
 RUNTIME = f"{PLACEMENT_PREFIX}episode_runtime"
@@ -318,7 +319,7 @@ def test_a_reidentify_replaces_the_id_fill() -> None:
     claims = IdentityClaims.model_validate({"sources": {ID_FILL_SOURCE: {"job": {"external_ids": {"tvdb": "1"}}}}})
     assert clear_for_reidentify(claims, discard_manual=False).sources == {}
     assert known_tier(ID_FILL_SOURCE) is ClaimTier.FILL and ClaimTier.WORK < ClaimTier.FILL < ClaimTier.HINT
-    assert ID_FILL_SOURCE not in claim_ranks(Config(id=1))
+    assert ID_FILL_SOURCE not in claim_ranks(Config(id=1), IdentifyProfileId.TV)
 
 
 def test_forget_work_ids_changes_nothing_without_work_or_fill_ids() -> None:
@@ -328,3 +329,36 @@ def test_forget_work_ids_changes_nothing_without_work_or_fill_ids() -> None:
     before = job.metadata_json
     forget_work_ids(job)
     assert job.metadata_json is before
+
+
+# --- Ranks and unchecked sources from the TV shows list ---------------------------------------------------------
+
+RUNTIME_TMDB = "placement:episode_runtime:tmdb"
+RUNTIME_TVDB = "placement:episode_runtime:tvdb"
+
+
+def test_the_disc_map_ranks_first_by_default() -> None:
+    ranks = claim_ranks(Config(id=1), IdentifyProfileId.TV)
+    assert ranks[DISC_MAP_PREFIX] < ranks[RUNTIME_TMDB]
+    assert DISC_MAP_PREFIX not in disabled_sources(Config(id=1), IdentifyProfileId.TV)
+
+
+def test_the_disc_map_ranks_where_thediscdb_sits_in_the_tv_list() -> None:
+    cfg = Config(id=1, episode_sources=["tvdb", "thediscdb", "tmdb"])
+    ranks = claim_ranks(cfg, IdentifyProfileId.TV)
+    assert ranks[RUNTIME_TVDB] < ranks[DISC_MAP_PREFIX] < ranks[RUNTIME_TMDB]
+    assert "placement:episode_runtime:thediscdb" not in ranks
+    assert disabled_sources(cfg, IdentifyProfileId.TV) == {"placement:episode_runtime:tvmaze"}
+
+
+def test_the_disc_map_is_unchecked_when_thediscdb_is_not_in_the_tv_list() -> None:
+    cfg = Config(id=1, episode_sources=["tmdb", "tvdb"])
+    assert DISC_MAP_PREFIX not in claim_ranks(cfg, IdentifyProfileId.TV)
+    assert DISC_MAP_PREFIX in disabled_sources(cfg, IdentifyProfileId.TV)
+
+
+@pytest.mark.parametrize("profile", [IdentifyProfileId.MOVIE, IdentifyProfileId.MUSIC])
+def test_the_tv_list_does_not_rank_or_uncheck_a_film_disc_map(profile: IdentifyProfileId) -> None:
+    cfg = Config(id=1, episode_sources=["tmdb", "tvdb"])
+    assert claim_ranks(cfg, profile)[DISC_MAP_PREFIX] == 0
+    assert DISC_MAP_PREFIX not in disabled_sources(cfg, profile)

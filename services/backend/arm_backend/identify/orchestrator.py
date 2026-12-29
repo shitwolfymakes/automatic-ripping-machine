@@ -145,8 +145,9 @@ def assess(
     """Resolve the job's stored claims and decide on them; `call` is what was decided about `verdict`. Pure:
     nothing is written."""
     claims = claims_of(job)
+    profile = resolve_profile(job, verdict)
     identity = resolve(
-        claims, profile=resolve_profile(job, verdict), ranks=claim_ranks(cfg), disabled=disabled_sources(cfg)
+        claims, profile=profile, ranks=claim_ranks(cfg, profile.id), disabled=disabled_sources(cfg, profile.id)
     )
     placements = stored_placements(claims, identity.placements)
     return Assessment(identity, decide(identity, verdict, call, placements, cfg, job_state(job, tracks, cfg)))

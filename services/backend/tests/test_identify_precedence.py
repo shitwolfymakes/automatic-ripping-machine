@@ -29,8 +29,7 @@ PROFILE = PROFILES[IdentifyProfileId.MOVIE]
     ("source_id", "tier"),
     [
         (MANUAL, ClaimTier.MANUAL),
-        (DISC_MAP_PREFIX, ClaimTier.DISC_MAP),
-        (f"{DISC_MAP_PREFIX}", ClaimTier.DISC_MAP),
+        (DISC_MAP_PREFIX, ClaimTier.PLACEMENT),
         (f"{PLACEMENT_PREFIX}episode_runtime", ClaimTier.PLACEMENT),
         (f"{WORK_PREFIX}thediscdb", ClaimTier.WORK),
         (f"{HINT_PREFIX}bdmt", ClaimTier.HINT),
@@ -47,12 +46,16 @@ def test_unknown_source_rejected(source_id: str) -> None:
         tier_of(source_id)
 
 
-def test_disc_map_beats_episode_runtime() -> None:
-    claims = IdentityClaims(
-        sources={f"{PLACEMENT_PREFIX}episode_runtime": SourceClaims(), f"{DISC_MAP_PREFIX}": SourceClaims()}
-    )
-    ordered = sorted(claims.sources, key=lambda s: sort_key(s, claims, set(), {}))
-    assert ordered == [DISC_MAP_PREFIX, f"{PLACEMENT_PREFIX}episode_runtime"]
+def test_the_disc_map_ranks_among_the_episode_placements() -> None:
+    runtime = f"{PLACEMENT_PREFIX}episode_runtime:tmdb"
+    claims = IdentityClaims(sources={runtime: SourceClaims(), DISC_MAP_PREFIX: SourceClaims()})
+
+    def ordered(pins: set[str], ranks: dict[str, int]) -> list[str]:
+        return sorted(claims.sources, key=lambda s: sort_key(s, claims, pins, ranks))
+
+    assert ordered(set(), {DISC_MAP_PREFIX: 0, runtime: 1}) == [DISC_MAP_PREFIX, runtime]
+    assert ordered(set(), {runtime: 0, DISC_MAP_PREFIX: 1}) == [runtime, DISC_MAP_PREFIX]
+    assert ordered({runtime}, {DISC_MAP_PREFIX: 0, runtime: 1}) == [runtime, DISC_MAP_PREFIX]
 
 
 def test_sort_key_orders_within_tier() -> None:

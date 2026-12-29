@@ -57,7 +57,7 @@ describe('IdentityCard', () => {
 		const movies = within(step(3)).getByRole('list', { name: 'Movie sources' });
 		await fireEvent.click(within(movies).getByRole('checkbox', { name: 'Use OMDb' }));
 		expect(pillText('movie')).toEqual(['1 TMDb']);
-		expect(pillText('tv')).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(pillText('tv')).toEqual(['1 TheDiscDB', '2 TMDb', '3 TVmaze', '4 TVDB']);
 	});
 
 	it('step headings are plain sentence-case titles with no number badge', () => {
@@ -85,7 +85,7 @@ describe('IdentityCard', () => {
 		expect(chips('provider_settings.thediscdb.enabled')).toEqual(['Blu-ray', 'UHD', 'DVD']);
 		expect(chips('provider_settings.arm_server.enabled')).toEqual(['DVD']);
 		expect(discdb).toHaveAccessibleDescription(
-			"Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below."
+			"Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely."
 		);
 		expect(within(s2).getByRole('checkbox', { name: 'ARM community database (CRC64)' })).toHaveAccessibleDescription(
 			"Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed."
@@ -108,6 +108,21 @@ describe('IdentityCard', () => {
 		expect(within(tv).getByRole('heading', { name: 'TV shows' })).toBeInTheDocument();
 		expect(within(tv).getByRole('spinbutton', { name: 'Episode match tolerance (seconds)' })).toHaveValue(300);
 		expect(s3).not.toHaveTextContent('No sources on');
+	});
+
+	it('the TV shows list ranks TheDiscDB with its own checkbox and move buttons, and explains the ranking', async () => {
+		render();
+		const tv = within(step(3)).getByRole('list', { name: 'Episode sources' });
+		const use = within(tv).getByRole('checkbox', { name: 'Use TheDiscDB' });
+		expect(use).toBeChecked();
+		expect(within(tv).getByRole('button', { name: 'Move TheDiscDB up' })).toBeDisabled();
+		await fireEvent.click(within(tv).getByRole('button', { name: 'Move TheDiscDB down' }));
+		expect(pillText('tv')).toEqual(['1 TMDb', '2 TheDiscDB', '3 TVmaze', '4 TVDB']);
+		await fireEvent.click(use);
+		expect(pillText('tv')).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(within(step(2)).getByRole('checkbox', { name: 'TheDiscDB disc map' })).toBeChecked();
+		const help = step(3).querySelector('#setting-episode_sources .field-help') as HTMLElement;
+		expect(help).toHaveTextContent('With TheDiscDB first, an exact disc match wins.');
 	});
 
 	it('an empty list shows No sources on under its heading', () => {

@@ -25,9 +25,9 @@ from arm_backend.identify.place.episode_runtime import SOURCE_PREFIX as EPISODE_
 from arm_backend.identify.place.model import JobPlacement, PlacementResult, TrackPlacement
 from arm_backend.identify.profiles import PROFILES, IdentifyProfile, IdentifyProfileId
 from arm_backend.identify.report import candidate_record
-from arm_backend.identify.resolve.precedence import HINT_PREFIX, PLACEMENT_PREFIX, effective_round
+from arm_backend.identify.resolve.precedence import DISC_MAP_PREFIX, HINT_PREFIX, PLACEMENT_PREFIX, effective_round
 from arm_backend.identify.work.model import ScoredCandidate, WorkCandidate, WorkMatchKind, WorkVerdict
-from arm_backend.identify.settings import episode_sources_setting
+from arm_backend.identify.settings import disc_map_rank, episode_sources_setting, holds_disc_map
 from arm_backend.metadata.providers.registry import in_settings_list
 from arm_backend.title_map_service import titles_read_view
 
@@ -172,18 +172,33 @@ def job_state(job: Job, tracks: Sequence[Track], cfg: Config) -> IdentifyDecisio
     )
 
 
-def claim_ranks(cfg: Config) -> dict[str, int]:
-    """Within-tier rank of the ranked sources: the disc texts in their fixed order, the episode providers in the
-    operator's order."""
+def _disc_map_rank(cfg: Config, profile: IdentifyProfileId) -> int | None:
+    """Where the disc map's placements rank: on a TV job, where its provider sits in the TV shows list (None when
+    the operator unchecked it); on any other job first, since only episode placements are ranked."""
+    if profile is not IdentifyProfileId.TV:
+        return 0
+    return disc_map_rank(episode_sources_setting(cfg))
+
+
+def claim_ranks(cfg: Config, profile: IdentifyProfileId) -> dict[str, int]:
+    """Within-tier rank of the ranked sources: the disc texts in their fixed order, the episode providers and the
+    disc map in the operator's TV shows order."""
     ranks = {f"{HINT_PREFIX}{text}": i for i, text in enumerate(TEXT_ORDER)}
-    ranks.update({f"{EPISODE_PREFIX}{p}": i for i, p in enumerate(episode_sources_setting(cfg))})
+    order = episode_sources_setting(cfg)
+    ranks.update({f"{EPISODE_PREFIX}{p}": i for i, p in enumerate(order) if not holds_disc_map(p)})
+    disc_map = _disc_map_rank(cfg, profile)
+    if disc_map is not None:
+        ranks[DISC_MAP_PREFIX] = disc_map
     return ranks
 
 
-def disabled_sources(cfg: Config) -> frozenset[str]:
-    """The ranked sources the operator unchecked: episode providers and disc texts not enabled."""
+def disabled_sources(cfg: Config, profile: IdentifyProfileId) -> frozenset[str]:
+    """The ranked sources the operator unchecked: episode providers, the disc map on a TV job, and disc texts not
+    enabled."""
     providers = set(episode_sources_setting(cfg))
     texts = enabled_texts(cfg)
-    episode = {f"{EPISODE_PREFIX}{p}" for p in in_settings_list("episode_sources") if p not in providers}
+    listable = [p for p in in_settings_list("episode_sources") if not holds_disc_map(p)]
+    episode = {f"{EPISODE_PREFIX}{p}" for p in listable if p not in providers}
+    disc_map = {DISC_MAP_PREFIX} if _disc_map_rank(cfg, profile) is None else set()
     hints = {f"{HINT_PREFIX}{t}" for t in TEXT_ORDER if t not in texts}
-    return frozenset(episode | hints)
+    return frozenset(episode | disc_map | hints)

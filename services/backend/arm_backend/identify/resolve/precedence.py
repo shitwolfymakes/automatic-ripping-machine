@@ -31,18 +31,15 @@ class ClaimTier(IntEnum):
     """Lower wins."""
 
     MANUAL = 1
-    DISC_MAP = 2
-    PLACEMENT = 3
-    WORK = 4
-    FILL = 5
-    HINT = 6
-    PRESET = 7
+    PLACEMENT = 2
+    WORK = 3
+    FILL = 4
+    HINT = 5
+    PRESET = 6
 
 
 _EXACT_TIERS: Mapping[str, ClaimTier] = {MANUAL: ClaimTier.MANUAL, PRESET: ClaimTier.PRESET}
-# Order matters: the disc-map prefix is checked before the general placement prefix.
 _PREFIX_TIERS: tuple[tuple[str, ClaimTier], ...] = (
-    (DISC_MAP_PREFIX, ClaimTier.DISC_MAP),
     (PLACEMENT_PREFIX, ClaimTier.PLACEMENT),
     (WORK_PREFIX, ClaimTier.WORK),
     (FILL_PREFIX, ClaimTier.FILL),

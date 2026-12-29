@@ -76,7 +76,7 @@ def test_config_view_includes_identity_settings(signing_key: bytes) -> None:
         r = client.get("/api/config", headers=_auth(token))
     assert r.status_code == 200, r.text
     body = r.json()
-    assert body["episode_sources"] == ["tmdb", "tvmaze", "tvdb"]
+    assert body["episode_sources"] == ["thediscdb", "tmdb", "tvmaze", "tvdb"]
     assert body["disc_hint_sources"] == ["bd_title", "iso_name", "label"]
     assert body["episode_match_tolerance_seconds"] == 300
     assert body["episode_auto_apply"] is True
@@ -93,7 +93,7 @@ def test_config_view_defaults_for_none_columns(signing_key: bytes) -> None:
     app, token = _make_app(signing_key, db)
     with TestClient(app) as client:
         body = client.get("/api/config", headers=_auth(token)).json()
-    assert body["episode_sources"] == ["tmdb", "tvmaze", "tvdb"]
+    assert body["episode_sources"] == ["thediscdb", "tmdb", "tvmaze", "tvdb"]
     assert body["disc_hint_sources"] == ["bd_title", "iso_name", "label"]
     assert body["episode_match_tolerance_seconds"] == 300
     assert body["episode_auto_apply"] is True
@@ -108,6 +108,17 @@ def test_patch_keeps_the_sent_order(signing_key: bytes) -> None:
     assert r.status_code == 200, r.text
     assert r.json()["episode_sources"] == ["tvdb", "tmdb"]
     assert _row(db).disc_hint_sources == []
+
+
+def test_patch_accepts_thediscdb_in_the_tv_list(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = _patch(client, token, {"episode_sources": ["tvdb", "thediscdb", "tmdb"]})
+    assert r.status_code == 200, r.text
+    assert r.json()["episode_sources"] == ["tvdb", "thediscdb", "tmdb"]
+    assert _row(db).episode_sources == ["tvdb", "thediscdb", "tmdb"]
 
 
 @pytest.mark.parametrize(
