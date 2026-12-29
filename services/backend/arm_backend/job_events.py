@@ -5,27 +5,16 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING
+from typing import Protocol
 
+from arm_backend.metadata.providers.registry import label
 from arm_backend.track_labels import TrackLabel, track_label, track_position
-from arm_common import IdentifyAttemptOutcome, IdentifyAttemptStep, Job, JobStatus, Track
+from arm_common import Job, JobStatus, Track
 from arm_common.log_format import elapsed, human_duration, human_size
 from arm_common.logging import log_event, with_log_context
 
-if TYPE_CHECKING:
-    from arm_common.schemas import IdentifyAttempt
-
 logger = logging.getLogger("arm_backend.job_events")
 
-_PROVIDER_NAMES: dict[str, str] = {
-    "musicbrainz": "MusicBrainz",
-    "tmdb": "TMDB",
-    "omdb": "OMDb",
-    "tvmaze": "TVmaze",
-    "tvdb": "TVDB",
-    "arm_server": "ARM server",
-    "thediscdb": "TheDiscDB",
-}
 _METHOD_NAMES: dict[str, str] = {
     "disc_id": "disc ID",
     "fingerprint": "fingerprint",
@@ -35,10 +24,6 @@ _METHOD_NAMES: dict[str, str] = {
 }
 
 
-def _provider_name(provider: str) -> str:
-    return _PROVIDER_NAMES.get(provider, provider)
-
-
 def identified_message(
     title: str | None, year: int | None, provider: str, method: str, artist: str | None = None
 ) -> str:
@@ -46,7 +31,7 @@ def identified_message(
     name = title or "untitled"
     named = f"{artist} - {name}" if artist else name
     shown = f"{named} ({year})" if year else named
-    return f"identified: {shown}, {_provider_name(provider)} {_METHOD_NAMES.get(method, method)}"
+    return f"identified: {shown}, {label(provider)} {_METHOD_NAMES.get(method, method)}"
 
 
 # What happens next to a disc that missed identification, as the not-identified line states it.
@@ -58,7 +43,7 @@ MISS_RIPS_AFTER_COUNTDOWN = "ripping when the review countdown ends"
 
 def not_identified_message(provider: str | None, reason: str, outcome: str = MISS_WAITS_FOR_IDENTIFICATION) -> str:
     """`not identified: <Provider>: <reason>; <what happens next>`, the outcome being one of the `MISS_*` phrases."""
-    cause = f"{_provider_name(provider)}: {reason}" if provider else reason
+    cause = f"{label(provider)}: {reason}" if provider else reason
     return f"not identified: {cause}; {outcome}"
 
 
@@ -81,17 +66,38 @@ def episodes_matched_message(
     return f"matched {matched} {noun} to {target}{_season_label(season, episodes)} ({unmatched} unmatched)"
 
 
-_KEYED_STEPS = frozenset({IdentifyAttemptStep.TITLE, IdentifyAttemptStep.FINGERPRINT, IdentifyAttemptStep.IMDB})
+class ScoredTitle(Protocol):
+    """A scored candidate as a log line names it."""
+
+    @property
+    def title(self) -> str: ...
+    @property
+    def year(self) -> int | None: ...
+    @property
+    def score(self) -> float: ...
+    @property
+    def provider(self) -> str | None: ...
 
 
-def miss_cause(attempt: IdentifyAttempt | None) -> tuple[str | None, str]:
-    """The provider and reason of the lookup attempt a miss ended on; no attempt means no source answered."""
-    if attempt is None:
-        return None, "no source answered"
-    detail = attempt.get("detail") or attempt["outcome"]
-    if attempt["outcome"] == IdentifyAttemptOutcome.MISS and attempt["step"] in _KEYED_STEPS:
-        detail = f"no match for {detail}"
-    return attempt["source"], detail
+def _closest(top: ScoredTitle) -> str:
+    year = f" ({top.year})" if top.year is not None else ""
+    return f"{top.title}{year}, score {top.score:.0f}"
+
+
+def searched_miss_cause(searched: str | None, top: ScoredTitle | None) -> tuple[str | None, str]:
+    """The provider and reason of a miss a title search decided: no candidate scored high enough. The reason names
+    the searched title and the closest candidate, as the review card does."""
+    reason = f'no close match for "{searched}"' if searched else "no close match"
+    if top is not None:
+        reason = f"{reason}; closest: {_closest(top)}"
+    return (top.provider if top is not None else None), reason
+
+
+def _shortlisted_text(count: int, searched: str | None, top: ScoredTitle | None, outcome: str) -> str:
+    """`shortlisted: 2 close candidates for "Total Recall"; best: Total Recall (1990), score 72; <what happens next>`."""
+    target = f' for "{searched}"' if searched else ""
+    best = f"; best: {_closest(top)}" if top is not None else ""
+    return f"shortlisted: {count} close candidates{target}{best}; {outcome}"
 
 
 def held_hit_reason(kind: str, title: str, ambiguous_toc: bool) -> str:
@@ -175,9 +181,36 @@ def log_not_identified(
         )
 
 
+def log_close_candidates(job: Job, count: int, searched: str | None, top: ScoredTitle | None, outcome: str) -> None:
+    """`count` close titles fit the search for `searched`, `top` the best of them: the operator picks one."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "identify.shortlisted",
+            _shortlisted_text(count, searched, top, outcome),
+            provider=top.provider if top is not None else None,
+            searched=searched,
+            shortlist=count,
+        )
+
+
 def log_identify_held(job: Job, reason: str) -> None:
     with with_log_context(job_id=job.id):
         log_event(logger, "identify.held", f"held: {reason}", reason=reason)
+
+
+def log_auto_picked(job: Job, title: str, year: int | None, score: float) -> None:
+    """The weighted search offered a close shortlist and the "pick the best" switch applied its top row."""
+    named = f"{title} ({year})" if year is not None else title
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "identify.auto_picked",
+            f"several titles fit closely; applied the top one, {named!r} (score {score:.0f})",
+            title=title,
+            year=year,
+            score=score,
+        )
 
 
 def log_disc_removed(job: Job) -> None:
@@ -243,6 +276,27 @@ def log_track_failed(job: Job, track: Track, tracks: Sequence[Track]) -> None:
         )
 
 
+def log_track_rip_cancelled(job: Job, track: Track, tracks: Sequence[Track]) -> None:
+    """The operator cancelled one title of the rip under way; the ripper stops or skips its read."""
+    label = track_label(job, track, tracks)
+    with with_log_context(job_id=job.id, track_id=track.id):
+        log_event(
+            logger,
+            "track.rip_cancelled",
+            f"{_track_name(label)} rip cancelled by the operator",
+            track_index=label.index,
+            track_total=label.total,
+            title=label.title,
+            track_status=track.status.value,
+        )
+
+
+def log_rip_all_cancelled(job: Job) -> None:
+    """Every title the rip was for was cancelled, so the job ended abandoned."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "rip.all_cancelled", "every title was cancelled; job abandoned")
+
+
 def _now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -292,3 +346,40 @@ def log_session_completed(
             cancelled=cancelled,
             total=total,
         )
+
+
+def log_job_transcodes_cancelled(job: Job, count: int, *, withdrawn: int = 0) -> None:
+    """The operator cancelled every running or queued transcode task of the job, and withdrew its parked
+    sessions."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger, "job.transcodes_cancelled", "transcodes cancelled by the operator", tasks=count, withdrawn=withdrawn
+        )
+
+
+def log_titles_retry(job: Job) -> None:
+    """The operator asked MakeMKV to read the titles of a disc it could not read again."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "titles.retry", "title read retried: MakeMKV reads the disc again")
+
+
+# How the operator chose to copy a disc MakeMKV could not read, as the titles.whole_disc line states it.
+WHOLE_DISC_COPIES: dict[str, str] = {"data": "as a data disc", "iso": "as a full-disc ISO image"}
+
+
+def log_whole_disc_rip(job: Job, copy_as: str, session_id: str) -> None:
+    """`MakeMKV could not read the disc; ripping it as a data disc`: the operator's way past a failed title read."""
+    with with_log_context(job_id=job.id):
+        log_event(
+            logger,
+            "titles.whole_disc",
+            f"MakeMKV could not read the disc; ripping it {WHOLE_DISC_COPIES[copy_as]}",
+            copy_as=copy_as,
+            session=session_id,
+        )
+
+
+def log_job_abandoned(job: Job, delete_raw: bool) -> None:
+    """The operator abandoned the job; the ripper gives the disc back."""
+    with with_log_context(job_id=job.id):
+        log_event(logger, "job.abandoned", "abandoned by the operator", delete_raw=delete_raw)

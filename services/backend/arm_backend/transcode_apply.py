@@ -9,20 +9,25 @@ of writing `Iron Man () - .mkv` to disk.
 `find_collisions` is the I/O step: queries the live `transcode_tasks` table
 for any matching `output_path` in queued/in_progress/done state, then stats
 each candidate path under `MEDIA_ROOT` to surface filesystem-only hits
-(pre-v3 content the user copied in by hand).
+(pre-v3 content the user copied in by hand). `explain_duplicates` then says
+why tracks of one apply share a path.
 """
 
 import re
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Literal, NamedTuple
 
+from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
 from arm_backend import job_events
-from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.config_row import load_config_or_none
+from arm_backend.disc_dedupe import jobs_of_the_same_disc
+from arm_backend.genre_choice import EVERY_GENRE, GenreChoice, chosen_genres
+from arm_backend.output_category import output_category
 from arm_backend.path_sanitize import sanitize_path_component
 from arm_backend.path_template import (
     NEVER_OPTIONAL,
@@ -33,14 +38,15 @@ from arm_backend.path_template import (
     referenced_tokens,
     required_tokens,
 )
-from arm_backend.identity.ids import current_ids
+from arm_backend.identify.resolve.ids import current_ids
+from arm_backend.metadata.providers.registry import music_tag_ids
 from arm_backend.session_routing import routing_media_type
 from arm_backend.slugify import slugify
 from arm_backend.log_safely import log_safely
 from arm_backend.task_cancel import cancel_requested
+from arm_backend.version_naming import plex_edition, version_names
 from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
 from arm_common import (
-    Config,
     Gpu,
     Job,
     MediaType,
@@ -51,10 +57,17 @@ from arm_common import (
     TranscodePreset,
 )
 from arm_common.encoders import EncoderSpec, get_encoder, gpu_could_serve, gpu_is_eligible
-from arm_common.enums import DiscType, SessionApplicationStatus, TranscodeTaskStatus, TranscodeTool
+from arm_common.enums import (
+    EXTRA_ROLES,
+    POST_RIP_JOB_STATUSES,
+    DiscType,
+    SessionApplicationStatus,
+    TranscodeTaskStatus,
+    TranscodeTool,
+)
 from arm_common.models import SessionApplication, TranscodeTask
 from arm_common.path_containment import safe_join
-from arm_common.schemas import CollisionInfo, MusicTags
+from arm_common.schemas import CollisionCause, CollisionInfo, CollisionJob, GenreVote, MusicTags
 from arm_common.schemas.job_metadata import JobMetadata
 
 if TYPE_CHECKING:
@@ -72,6 +85,16 @@ class ResolvedTask(NamedTuple):
     output_path: str
 
 
+class OutputNaming(NamedTuple):
+    """The inputs `compute_outputs` named a job's outputs from."""
+
+    job: Job
+    tracks: list[Track]
+    session: Session
+    transcode_preset: TranscodePreset | None
+    stereo_3d: Collection[str] = ()
+
+
 def _format_duration_human(seconds: int | None) -> str:
     if seconds is None or seconds <= 0:
         return ""
@@ -86,15 +109,15 @@ def _music_meta(metadata: dict[str, object]) -> dict[str, Any]:
     return raw_music if isinstance(raw_music, dict) else {}
 
 
-def _music_tracks(music_meta: dict[str, Any], metadata: dict[str, object]) -> list[Any]:
-    """The music track listing; the bare top-level `tracks` key is the fallback for older rows."""
-    tracks_meta = music_meta.get("tracks") or metadata.get("tracks")
+def _music_tracks(music_meta: dict[str, Any]) -> list[Any]:
+    """The music track listing from the typed `music` section, or [] when absent."""
+    tracks_meta = music_meta.get("tracks")
     return tracks_meta if isinstance(tracks_meta, list) else []
 
 
-def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> dict[str, Any]:
+def _music_track_entry(music_meta: dict[str, Any], index: int) -> dict[str, Any]:
     """The listing entry for the 1-based track index, or {} when there is none."""
-    tracks_meta = _music_tracks(music_meta, metadata)
+    tracks_meta = _music_tracks(music_meta)
     if 0 <= index - 1 < len(tracks_meta):
         entry = tracks_meta[index - 1]
         if isinstance(entry, dict):
@@ -102,9 +125,9 @@ def _music_track_entry(music_meta: dict[str, Any], metadata: dict[str, object], 
     return {}
 
 
-def _music_track_title(music_meta: dict[str, Any], metadata: dict[str, object], index: int) -> str:
+def _music_track_title(music_meta: dict[str, Any], index: int) -> str:
     """Return the best-effort music title for the 1-based track index, or ''."""
-    raw_title = _music_track_entry(music_meta, metadata, index).get("title")
+    raw_title = _music_track_entry(music_meta, index).get("title")
     return raw_title if isinstance(raw_title, str) else ""
 
 
@@ -116,29 +139,55 @@ def _int_or_none(value: object) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
-def music_tags_for(job: Job, track: Track) -> MusicTags | None:
+def _genre_votes(section: dict[str, Any]) -> list[GenreVote]:
+    """The genres a metadata section lists under `genres`, in order; an entry
+    that isn't a named genre is skipped. [] for none."""
+    genres = section.get("genres")
+    votes: list[GenreVote] = []
+    for raw in genres if isinstance(genres, list) else []:
+        try:
+            vote = GenreVote.model_validate(raw)
+        except ValidationError:
+            continue
+        if vote.name:
+            votes.append(vote)
+    return votes
+
+
+def _track_genres(music_meta: dict[str, Any], entry: dict[str, Any]) -> list[GenreVote]:
+    """A track's genres, most votes first: its listing entry's (its recording's
+    votes and the album's, counted together), else the release's for an entry
+    stored without any."""
+    return _genre_votes(entry) or _genre_votes(music_meta)
+
+
+def music_tags_for(job: Job, track: Track, genres: GenreChoice = EVERY_GENRE) -> MusicTags | None:
     """The tags `track`'s encoded file carries, or None for a job that is not music.
 
     Read from the same stored identity the output filename uses, and resolved
     the same way: the 1-based track index into the music track listing.
     Unknown fields stay None so the transcoder leaves them out of the file.
+    `genres` picks which of the track's genres the genre tag holds.
     """
     if routing_media_type(job) != MediaType.MUSIC:
         return None
     metadata: dict[str, object] = job.metadata_json or {}
     music_meta = _music_meta(metadata)
-    entry = _music_track_entry(music_meta, metadata, track.index)
-    track_total = len(_music_tracks(music_meta, metadata))
+    entry = _music_track_entry(music_meta, track.index)
+    track_total = len(_music_tracks(music_meta))
+    # The release's artist: the stored listing has no per-track artist.
+    artist = _str_or_none(music_meta.get("artist"))
     return MusicTags(
-        artist=_str_or_none(music_meta.get("artist") or metadata.get("artist")),
-        album=_str_or_none(music_meta.get("album") or metadata.get("album")),
+        artist=artist,
+        album_artist=artist,
+        album=_str_or_none(music_meta.get("album")),
         title=_str_or_none(entry.get("title")),
         year=job.year,
+        genre=chosen_genres(_track_genres(music_meta, entry), genres) or None,
         disc_number=job.disc_number if job.disc_number is not None else _int_or_none(entry.get("disc_number")),
         track_number=track.index,
         track_total=track_total or None,
-        musicbrainz_release_id=current_ids(job).musicbrainz_release,
-    )
+    ).model_copy(update=music_tag_ids(current_ids(job)))
 
 
 UNKNOWN_ARTIST = "Unknown Artist"
@@ -146,8 +195,9 @@ UNKNOWN_ALBUM = "Unknown Album"
 
 
 def _music_field(metadata: dict[str, object], key: str) -> str:
-    """The job's music `artist` or `album`, sanitised for a path segment ('' when blank)."""
-    return sanitize_path_component(str(_music_meta(metadata).get(key) or metadata.get(key) or ""))
+    """The job's music `artist` or `album` from the typed `music` section,
+    sanitised for a path segment ('' when blank)."""
+    return sanitize_path_component(str(_music_meta(metadata).get(key) or ""))
 
 
 def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
@@ -158,7 +208,7 @@ def _music_tokens(metadata: dict[str, object], track: Track) -> dict[str, str]:
     tokens = {
         "artist": _music_field(metadata, "artist"),
         "album": _music_field(metadata, "album"),
-        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), metadata, track.index)),
+        "track_title": sanitize_path_component(_music_track_title(_music_meta(metadata), track.index)),
     }
     if track.kind == TrackKind.AUDIO_TRACK:
         defaults = {"artist": UNKNOWN_ARTIST, "album": UNKNOWN_ALBUM, "track_title": f"Track {track.index:02d}"}
@@ -206,17 +256,26 @@ def _track_label(track: Track, number: int) -> str:
     return "" if track.title else f"Track {number:02d}"
 
 
+def _extra_title(track: Track, track_number: int) -> str:
+    """An extra's own title (the disc's or the operator's); a title-less one is named by its number."""
+    return sanitize_path_component(track.episode_name or "") or f"Track {track_number:02d}"
+
+
 def _build_track_ctx(
     job: Job,
     track: Track,
     transcode_preset: TranscodePreset | None,
+    edition: str = "",
 ) -> dict[str, str]:
-    """Build the per-track template context using real (not synthetic) job/track data."""
+    """Build the per-track template context using real (not synthetic) job/track data. `edition` is the track's
+    name within its version set (see `version_names`), empty when the set keeps one version."""
     metadata: dict[str, object] = job.metadata_json or {}
     track_number = _track_number(track)
 
     eff_title, eff_year, eff_season = _effective_identity(job, track)
     episode = _episode_label(track)
+    # A version set's name or, for a track kept alone, its own edition.
+    edition = edition or sanitize_path_component(track.edition or "")
 
     # Human-readable metadata fields land inside path segments; sanitise
     # so titles like "Crown / She Said" don't introduce a phantom path
@@ -228,17 +287,15 @@ def _build_track_ctx(
         "year": str(eff_year) if eff_year is not None else "",
         "show": sanitize_path_component(job.title or ""),
         # Per-track season (set by a disc map or episode match) wins over the
-        # job-level season; the metadata.get() fallback remains for rows without a per-track season.
-        # Ints are zero-padded to match the S{NN}D{NN} convention (docs/developers/architecture/02 § TV).
-        "season": sanitize_path_component(
-            f"{eff_season:02d}" if eff_season is not None else str(metadata.get("season") or "")
-        ),
-        "disc": sanitize_path_component(
-            f"{job.disc_number:02d}" if job.disc_number is not None else str(metadata.get("disc") or "")
-        ),
+        # job-level season. Ints are zero-padded to match the S{NN}D{NN}
+        # convention (docs/developers/architecture/02 § TV).
+        "season": f"{eff_season:02d}" if eff_season is not None else "",
+        "disc": sanitize_path_component(f"{job.disc_number:02d}" if job.disc_number is not None else ""),
         "track": f"{track_number:02d}",
         "track_label": _track_label(track, track_number),
-        "edition": sanitize_path_component(track.edition or ""),
+        "edition": edition,
+        "plex_edition": plex_edition(edition),
+        "extra_title": _extra_title(track, track_number),
         "episode": episode,
         "episode_title": sanitize_path_component(track.episode_name or ""),
         "duration_human": _format_duration_human(track.expected_duration_seconds or track.duration_seconds),
@@ -362,51 +419,107 @@ def _apply_custom_filename(path: str, custom_filename: str) -> str:
     return name if parent == "." else f"{parent}/{name}"
 
 
+def _is_extra(session: Session, category: TrackRole) -> bool:
+    """Whether the track's category is named by one of the session's extras templates. A session with none (TV)
+    names every track with its main template."""
+    return session.extras_templates is not None and category in EXTRA_ROLES
+
+
+def _template_for(session: Session, category: TrackRole) -> str:
+    """The path template for a track of `category`: the session's extras template for an extra, else the main one."""
+    if not _is_extra(session, category):
+        return session.output_path_template
+    templates = session.extras_templates or {}
+    if category.value not in templates:
+        raise TemplateValidationError(f"session has no extras template for role {category.value}")
+    return templates[category.value]
+
+
+def _render_path(job: Job, track: Track, session: Session, category: TrackRole, ctx: dict[str, str]) -> str:
+    """Expand the template for the track's category against `ctx`."""
+    template = _template_for(session, category)
+    if _check_required_tokens(job, track, session, ctx, required_tokens(template)):
+        return _render_with_empty_episode_path(template, ctx, referenced_tokens(template), track.index)
+    return expand_template(template, ctx)
+
+
+def _routed_tracks(tracks: list[Track], session: Session) -> list[Track]:
+    """The tracks whose kind `session` takes, by its media type."""
+    relevant_kinds = _track_kinds_for_media(session.media_type)
+    return [t for t in tracks if t.kind in relevant_kinds]
+
+
+class NoOutputCounts(NamedTuple):
+    """Why no track gave a session an output: how many are excluded, and how many it does not take."""
+
+    excluded: int
+    unrouted: int
+
+
+def no_output_counts(tracks: list[Track], session: Session) -> NoOutputCounts:
+    """Count the tracks `compute_outputs` passes over for `session`: excluded ones of a kind it takes, and the
+    ones of a kind it does not take (excluded or not)."""
+    routed = _routed_tracks(tracks, session)
+    return NoOutputCounts(excluded=sum(1 for t in routed if t.excluded), unrouted=len(tracks) - len(routed))
+
+
 def compute_outputs(
     job: Job,
     tracks: list[Track],
     session: Session,
     transcode_preset: TranscodePreset | None,
+    stereo_3d: Collection[str] = (),
 ) -> list[ResolvedTask]:
-    """Resolve every track's output path. Empty token → `TemplateValidationError`."""
-    relevant_kinds = _track_kinds_for_media(session.media_type)
-    candidates = [t for t in tracks if t.kind in relevant_kinds and not t.excluded]
+    """Resolve every track's output path. Empty token → `TemplateValidationError`. `stereo_3d` holds the
+    `source_ref`s of the titles that play a 3D view, which name the 3D and 2D versions of a film."""
+    candidates = [t for t in _routed_tracks(tracks, session) if not t.excluded]
     if not candidates:
         return []
 
-    template = session.output_path_template
-    referenced = referenced_tokens(template)
-    required = required_tokens(template)
-    resolved: list[ResolvedTask] = []
+    editions = version_names(tracks, stereo_3d)
+    media_type = job.media_type or session.media_type
+    rendered: list[tuple[Track, TrackRole, str]] = []
     for track in candidates:
-        ctx = _build_track_ctx(job, track, transcode_preset)
-        if _check_required_tokens(job, track, session, ctx, required):
-            path = _render_with_empty_episode_path(template, ctx, referenced, track.index)
-        else:
-            path = expand_template(template, ctx)
+        category = output_category(track, media_type)
+        ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
+        rendered.append((track, category, _render_path(job, track, session, category, ctx)))
+
+    # Two extras of one job with the same title would share a path: tell them apart by number.
+    extra_paths = [path for _, category, path in rendered if _is_extra(session, category)]
+    repeated = {path for path in extra_paths if extra_paths.count(path) > 1}
+    resolved: list[ResolvedTask] = []
+    for track, category, path in rendered:
+        if path in repeated and _is_extra(session, category):
+            ctx = _build_track_ctx(job, track, transcode_preset, editions.get(track.id, ""))
+            ctx["extra_title"] += f" (Track {_track_number(track):02d})"
+            path = _render_path(job, track, session, category, ctx)
         if track.custom_filename:
             path = _apply_custom_filename(path, track.custom_filename)
         resolved.append(ResolvedTask(track_id=track.id, output_path=path))
     return resolved
 
 
-async def _live_task_hits(db: AsyncSession, paths: list[str]) -> tuple[dict[str, str], dict[str, str]]:
-    """Return the live tasks holding `paths` as (task id, application id) maps keyed by path."""
+class _TaskHit(NamedTuple):
+    """A live task holding an output path."""
+
+    task_id: str
+    application_id: str | None
+    status: TranscodeTaskStatus
+
+
+async def _live_task_hits(db: AsyncSession, paths: list[str]) -> dict[str, _TaskHit]:
+    """Return the live task holding each of `paths` that one holds, keyed by path."""
     stmt = (
-        select(TranscodeTask.id, TranscodeTask.output_path, TranscodeTask.session_application_id)
+        select(TranscodeTask.id, TranscodeTask.output_path, TranscodeTask.session_application_id, TranscodeTask.status)
         .where(col(TranscodeTask.output_path).in_(paths))
         .where(col(TranscodeTask.status).in_(LIVE_STATES))
     )
     result = await db.execute(stmt)
-    db_hits: dict[str, str] = {}
-    hit_application_ids: dict[str, str] = {}
-    for row in result.all():
-        if not row.output_path:
-            continue
-        db_hits[row.output_path] = row.id
-        if row.session_application_id:
-            hit_application_ids[row.output_path] = row.session_application_id
-    return db_hits, hit_application_ids
+    return {
+        row.output_path: _TaskHit(row.id, row.session_application_id or None, row.status)
+        for row in result.all()
+        if row.output_path
+    }
 
 
 async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) -> dict[str, str]:
@@ -424,84 +537,212 @@ async def _job_ids_by_application(db: AsyncSession, application_ids: list[str]) 
     return job_id_by_application
 
 
+_FINISHED_TASK_STATES = frozenset({TranscodeTaskStatus.DONE, TranscodeTaskStatus.FAILED})
+
+
+async def _holding_jobs(
+    db: AsyncSession, job_id: str, holders: dict[str, str], hits: dict[str, _TaskHit]
+) -> dict[str, CollisionJob]:
+    """Describe each job other than `job_id` holding a path, keyed by job id.
+
+    `holders` maps each held path to the job holding it. A holder is an earlier
+    rip of this disc when it shares a disc fingerprint with `job_id` and was
+    created first (smaller ULID); it is finished when it ripped and every one of
+    its tasks at these paths is done or failed.
+    """
+    other_ids = sorted({holder for holder in holders.values() if holder != job_id})
+    if not other_ids:
+        return {}
+    jobs = (await db.execute(select(Job).where(col(Job.id).in_(other_ids)))).scalars().all()
+    same_disc = await jobs_of_the_same_disc(db, job_id)
+    described: dict[str, CollisionJob] = {}
+    for other in jobs:
+        shares_disc = other.id in same_disc
+        earlier = shares_disc and other.id < job_id
+        finished = other.status in POST_RIP_JOB_STATUSES and all(
+            hits[path].status in _FINISHED_TASK_STATES for path, holder in holders.items() if holder == other.id
+        )
+        described[other.id] = CollisionJob(
+            id=other.id,
+            title=other.title,
+            created_at=other.created_at,
+            same_disc=shares_disc,
+            earlier_rip_of_this_disc=earlier,
+            finished=finished,
+            replaceable=earlier and finished,
+        )
+    return described
+
+
 def _collisions_for_paths(
-    paths: list[str],
-    db_hits: dict[str, str],
-    hit_application_ids: dict[str, str],
-    job_id_by_application: dict[str, str],
+    track_ids_by_path: dict[str, list[str]],
+    hits: dict[str, _TaskHit],
+    holders: dict[str, str],
+    holding_jobs: dict[str, CollisionJob],
     media_root: Path,
 ) -> list[CollisionInfo]:
     """Flag each distinct path held by a live task or already on disk."""
     collisions: list[CollisionInfo] = []
-    seen: set[str] = set()
-    for path in paths:
-        if path in seen:
-            continue
-        seen.add(path)
-        existing_id = db_hits.get(path)
-        on_fs = stat_exists(media_root, path)
-        if existing_id is not None:
-            application_id = hit_application_ids.get(path)
-            existing_job_id = job_id_by_application.get(application_id) if application_id else None
+    for path, track_ids in track_ids_by_path.items():
+        hit = hits.get(path)
+        if hit is not None:
+            existing_job_id = holders.get(path)
             collisions.append(
                 CollisionInfo(
                     output_path=path,
-                    existing_task_id=existing_id,
-                    on_filesystem=False,
+                    existing_task_id=hit.task_id,
+                    on_filesystem=stat_exists(media_root, path),
                     reason="existing_task",
                     existing_job_id=existing_job_id,
+                    existing_job=holding_jobs.get(existing_job_id) if existing_job_id else None,
+                    track_ids=track_ids,
                 )
             )
-        elif on_fs:
+        elif stat_exists(media_root, path):
             collisions.append(
                 CollisionInfo(
                     output_path=path,
                     existing_task_id=None,
                     on_filesystem=True,
                     reason="on_disk",
+                    track_ids=track_ids,
                 )
             )
     return collisions
 
 
-def _add_duplicate_collisions(paths: list[str], collisions: list[CollisionInfo]) -> None:
-    """Append a collision for each path repeated in the request and not already flagged."""
+def _add_duplicate_collisions(track_ids_by_path: dict[str, list[str]], collisions: list[CollisionInfo]) -> None:
+    """Append a collision for each path two or more tracks resolve to that is not already flagged."""
     flagged_paths = {c.output_path for c in collisions}
-    seen_in_request: set[str] = set()
-    for path in paths:
-        if path in seen_in_request:
-            if path not in flagged_paths:
-                flagged_paths.add(path)
-                collisions.append(
-                    CollisionInfo(
-                        output_path=path,
-                        existing_task_id=None,
-                        on_filesystem=False,
-                        reason="duplicate_in_request",
-                    )
+    for path, track_ids in track_ids_by_path.items():
+        if len(track_ids) > 1 and path not in flagged_paths:
+            collisions.append(
+                CollisionInfo(
+                    output_path=path,
+                    existing_task_id=None,
+                    on_filesystem=False,
+                    reason="duplicate_in_request",
+                    track_ids=track_ids,
                 )
-        seen_in_request.add(path)
+            )
 
 
 async def find_collisions(
     db: AsyncSession,
-    paths: list[str],
+    resolved: Sequence[ResolvedTask],
     media_root: Path,
+    *,
+    job_id: str,
 ) -> list[CollisionInfo]:
-    """Return any `output_path` already claimed by a live task or sitting on disk."""
-    if not paths:
+    """Return any `output_path` already claimed by a live task, sitting on disk, or resolved by two tracks of
+    `resolved`, each with the tracks that resolve to it. `job_id` is the applying job: a path another job
+    holds names that job (`existing_job`)."""
+    if not resolved:
         return []
 
-    db_hits, hit_application_ids = await _live_task_hits(db, paths)
-    application_ids = sorted(set(hit_application_ids.values()))
-    job_id_by_application = await _job_ids_by_application(db, application_ids)
-    collisions = _collisions_for_paths(paths, db_hits, hit_application_ids, job_id_by_application, media_root)
-
-    # Same path resolved twice in this apply — usually a template missing `{track}`
-    # for a multi-track rip. Surfaces distinctly so the user can fix the template
-    # rather than chase a non-existent on-disk file.
-    _add_duplicate_collisions(paths, collisions)
+    track_ids_by_path: dict[str, list[str]] = {}
+    for task in resolved:
+        track_ids_by_path.setdefault(task.output_path, []).append(task.track_id)
+    hits = await _live_task_hits(db, list(track_ids_by_path))
+    job_id_by_application = await _job_ids_by_application(
+        db, sorted({hit.application_id for hit in hits.values() if hit.application_id})
+    )
+    holders = {
+        path: job_id_by_application[hit.application_id]
+        for path, hit in hits.items()
+        if hit.application_id in job_id_by_application
+    }
+    holding_jobs = await _holding_jobs(db, job_id, holders, hits)
+    collisions = _collisions_for_paths(track_ids_by_path, hits, holders, holding_jobs, media_root)
+    _add_duplicate_collisions(track_ids_by_path, collisions)
     return collisions
+
+
+def _shared_custom_filename(group: list[Track]) -> str | None:
+    """The filename override every track of `group` carries (compared as the stem it writes), or None."""
+    if not all(t.custom_filename for t in group):
+        return None
+    stems = {_apply_custom_filename("x", t.custom_filename or "") for t in group}
+    return group[0].custom_filename if len(stems) == 1 else None
+
+
+def _episode_code(job: Job, track: Track) -> str | None:
+    """`S04E01` (`S04E01-E02` for a range, `E01` with no season) for a placed track, None for an unplaced one."""
+    if track.episode_number is None:
+        return None
+    _, _, season = _effective_identity(job, track)
+    prefix = f"S{season:02d}" if season is not None else ""
+    return f"{prefix}E{_episode_label(track)}"
+
+
+def _shared_placement(job: Job, group: list[Track]) -> str | None:
+    """The episode code every track of `group` is placed on, or None."""
+    codes = {_episode_code(job, t) for t in group}
+    return codes.pop() if len(codes) == 1 and None not in codes else None
+
+
+def _provenance(track: Track, attr: str) -> str | None:
+    return (track.identity_provenance or {}).get(attr)
+
+
+def _cleared_track(track: Track, clear: bool) -> Track:
+    """A transient copy of `track` with its filename override dropped (never added to a session)."""
+    if not clear:
+        return track
+    return Track(**{**track.model_dump(), "custom_filename": None})
+
+
+def _cleared_example(naming: OutputNaming, group: list[Track]) -> str | None:
+    """The path the first track of `group` resolves to once the group's filename overrides are cleared."""
+    group_ids = {t.id for t in group}
+    tracks = [_cleared_track(t, t.id in group_ids) for t in naming.tracks]
+    # The template already rendered for these tracks before their overrides were applied, so this resolves.
+    resolved = compute_outputs(naming.job, tracks, naming.session, naming.transcode_preset, naming.stereo_3d)
+    return next((r.output_path for r in resolved if r.track_id == group[0].id), None)
+
+
+def _has_track_token(naming: OutputNaming, track: Track) -> bool:
+    """Whether the template `track` is named with has `{track}`, the token that tells a disc's tracks apart."""
+    category = output_category(track, naming.job.media_type or naming.session.media_type)
+    try:
+        template = _template_for(naming.session, category)
+    except TemplateValidationError:
+        return False
+    return "track" in referenced_tokens(template)
+
+
+def _duplicate_cause(collision: CollisionInfo, naming: OutputNaming, by_id: dict[str, Track]) -> CollisionCause | None:
+    group = [by_id[track_id] for track_id in collision.track_ids if track_id in by_id]
+    if not group:
+        return None
+    has_token = _has_track_token(naming, group[0])
+    if (name := _shared_custom_filename(group)) is not None:
+        return CollisionCause(
+            field="custom_filename",
+            source=_provenance(group[0], "custom_filename"),
+            value=name,
+            template_has_track_token=has_token,
+            cleared_example=_cleared_example(naming, group),
+        )
+    if (code := _shared_placement(naming.job, group)) is not None:
+        return CollisionCause(
+            field="placement",
+            source=_provenance(group[0], "episode_number"),
+            value=code,
+            template_has_track_token=has_token,
+        )
+    return CollisionCause(
+        field="template", value=PurePosixPath(collision.output_path).name, template_has_track_token=has_token
+    )
+
+
+def explain_duplicates(collisions: list[CollisionInfo], naming: OutputNaming) -> list[CollisionInfo]:
+    """`collisions` with the cause filled in on each path two tracks of the apply share."""
+    by_id = {t.id: t for t in naming.tracks}
+    return [
+        c.model_copy(update={"cause": _duplicate_cause(c, naming, by_id)}) if c.reason == "duplicate_in_request" else c
+        for c in collisions
+    ]
 
 
 def _shared_parent(resolved: list[ResolvedTask]) -> str | None:
@@ -612,7 +853,7 @@ async def transcode_enabled_now(db: AsyncSession) -> bool:
 
     if not effective_transcode_capable(settings):
         return False
-    cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
+    cfg = await load_config_or_none(db)
     return cfg is None or cfg.transcode_enabled is not False
 
 
@@ -704,8 +945,8 @@ def reopen_session_application(application: SessionApplication) -> bool:
 
 
 async def requeue_failed_task(db: AsyncSession, hub: WSHub | None, task: TranscodeTask) -> None:
-    """Put a FAILED task back in the queue for the dispatcher's next tick, reopen its settled session
-    application and announce `task.retried` on `hub` (when given). The caller commits.
+    """Put a FAILED or stopped (CANCELLED) task back in the queue for the dispatcher's next tick, reopen its
+    settled session application and announce `task.retried` on `hub` (when given). The caller commits.
 
     Attempts are kept (an audit trail); the run state the next claim sets again is cleared."""
     task.status = TranscodeTaskStatus.QUEUED

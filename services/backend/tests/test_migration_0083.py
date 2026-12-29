@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0069_session_remove_raw"
+_PARENT = "0082_session_tick_one_version"
 _REV = "0083_task_encoder_choice"
 
 

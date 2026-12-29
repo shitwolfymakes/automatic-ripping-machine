@@ -9,6 +9,7 @@ import pytest
 from arm_backend import job_events
 from arm_backend.track_labels import TrackLabel
 from arm_common import DiscType, Job, JobStatus, MediaType, Track, TrackKind, TrackStatus
+from arm_common.schemas.identify import ReportCandidate
 from tests._logs import LineCapture
 
 
@@ -55,9 +56,9 @@ def test_identified_message_leads_with_the_artist() -> None:
 @pytest.mark.parametrize(
     ("title", "year", "provider", "method", "expected"),
     [
-        (None, None, "tmdb", "title", "identified: untitled, TMDB title search"),
-        ("Iron Man", None, "tmdb", "imdb", "identified: Iron Man, TMDB IMDb lookup"),
-        ("Heat", 1995, "arm_server", "fingerprint", "identified: Heat (1995), ARM server fingerprint"),
+        (None, None, "tmdb", "title", "identified: untitled, TMDb title search"),
+        ("Iron Man", None, "tmdb", "imdb", "identified: Iron Man, TMDb IMDb lookup"),
+        ("Heat", 1995, "arm_server", "fingerprint", "identified: Heat (1995), ARM community database fingerprint"),
         ("Heat", 1995, "thediscdb", "release", "identified: Heat (1995), TheDiscDB release"),
         ("Heat", 1995, "newsrc", "other", "identified: Heat (1995), newsrc other"),
     ],
@@ -75,7 +76,7 @@ def test_not_identified_message_carries_the_reason() -> None:
 
 def test_not_identified_message_for_a_placeholder_rip() -> None:
     msg = job_events.not_identified_message("tmdb", "no match for MY_DISC", job_events.MISS_RIPS_UNIDENTIFIED)
-    assert msg == "not identified: TMDB: no match for MY_DISC; ripping as unidentified"
+    assert msg == "not identified: TMDb: no match for MY_DISC; ripping as unidentified"
 
 
 def test_not_identified_message_without_a_provider() -> None:
@@ -162,31 +163,6 @@ def test_held_hit_reason(ambiguous: bool, why: str) -> None:
 
 def test_previously_ripped_reason() -> None:
     assert job_events.previously_ripped_reason("job_0") == "disc already ripped as job_0"
-
-
-@pytest.mark.parametrize(
-    ("attempt", "expected"),
-    [
-        (None, (None, "no source answered")),
-        (
-            {
-                "source": "musicbrainz",
-                "step": "disc_id",
-                "outcome": "miss",
-                "detail": "no release fits the track layout",
-            },
-            ("musicbrainz", "no release fits the track layout"),
-        ),
-        ({"source": "tmdb", "step": "title", "outcome": "miss", "detail": "MY_DISC"}, ("tmdb", "no match for MY_DISC")),
-        ({"source": "tmdb", "step": "title", "outcome": "timeout", "detail": None}, ("tmdb", "timeout")),
-        (
-            {"source": None, "step": "title", "outcome": "timeout", "detail": "lookup took longer than 30 s"},
-            (None, "lookup took longer than 30 s"),
-        ),
-    ],
-)
-def test_miss_cause(attempt: dict[str, object] | None, expected: tuple[str | None, str]) -> None:
-    assert job_events.miss_cause(attempt) == expected
 
 
 def test_track_ripped_message_with_and_without_title() -> None:
@@ -320,3 +296,15 @@ def test_log_session_completed_with_failures_warns(job_log: LineCapture) -> None
     job_events.log_session_completed(_job(), 17, 2, 19, cancelled=0)
     (line,) = job_log.lines(event="session.completed")
     assert line["level"] == "warning" and line["job_id"] == "job_1"
+
+
+@pytest.mark.parametrize(
+    ("year", "closest"),
+    [(1982, "Blade Runner (1982), score 61"), (None, "Blade Runner, score 61")],
+)
+def test_a_searched_miss_names_the_closest_candidate_and_its_provider(year: int | None, closest: str) -> None:
+    top = ReportCandidate(title="Blade Runner", year=year, kind="movie", provider="tmdb", score=61.4)
+
+    cause = job_events.searched_miss_cause("blade runer", top)
+
+    assert cause == ("tmdb", f'no close match for "blade runer"; closest: {closest}')

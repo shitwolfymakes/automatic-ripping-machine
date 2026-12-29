@@ -5,7 +5,7 @@ from __future__ import annotations
 from arm_common import Config
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0058_drop_track_sha256"
+_PARENT = "0059_task_side_gpu_claims"
 _REV = "0060_config_max_parallel_stages"
 
 

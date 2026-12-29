@@ -2,6 +2,7 @@
 // the title `{displayTitle}` (always a string) and `{displayJob.year}` (inside
 // an #if on it) each compile to `(...) ?? ''`.
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
+import { heldReport, report } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
@@ -78,9 +79,9 @@ describe('DiscReviewWidget', () => {
 	describe('tracks', () => {
 		it('renders the v3 tracks table from data.tracks', async () => {
 			renderWidget();
-			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			// The tracks table lives in the Titles panel — open it first.
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => {
 				expect(screen.getByText('Main')).toBeInTheDocument();
 				expect(screen.getByText('t00.mkv')).toBeInTheDocument();
@@ -149,6 +150,74 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => {
 				expect(screen.getByLabelText('Title')).toBeInTheDocument();
 			});
+		});
+	});
+
+	describe('titles panel', () => {
+		it('opens Titles by default at review for a movie', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'true');
+			expect(await screen.findByText('Main')).toBeInTheDocument();
+		});
+
+		it('does not open Titles by default for a movie that is not awaiting review', async () => {
+			renderWidget({ status: 'identified', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('opens Titles when a disc that was scanning reaches review as a movie', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() =>
+				expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'true')
+			);
+		});
+
+		it('keeps Info when the operator opened it before the disc reached review', async () => {
+			const { rerender } = renderWidget({ status: 'identifying', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie' }),
+				paused: false,
+				drive: null
+			});
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toHaveAttribute('aria-pressed', 'true'));
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('does not reopen Titles after the operator closes it', async () => {
+			const { rerender } = renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
+			await rerender({
+				job: createJob({ status: 'awaiting_review', media_type: 'movie', title: 'Other' }),
+				paused: false,
+				drive: null
+			});
+			expect(screen.getByRole('button', { name: 'Titles' })).toHaveAttribute('aria-pressed', 'false');
+		});
+
+		it('Info no longer shows the tracks table', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByLabelText('Title')).toBeInTheDocument());
+			expect(screen.queryByText('Main')).not.toBeInTheDocument();
+			expect(screen.queryByText('t00.mkv')).not.toBeInTheDocument();
+		});
+
+		it('a TV job shows the plain tracks table in Titles', async () => {
+			renderWidget({ status: 'awaiting_review', media_type: 'tv' });
+			const btn = await screen.findByRole('button', { name: 'Titles' });
+			expect(btn).toHaveAttribute('aria-pressed', 'false');
+			await fireEvent.click(btn);
+			expect(await screen.findByText('Main')).toBeInTheDocument();
 		});
 	});
 
@@ -464,17 +533,13 @@ describe('DiscReviewWidget', () => {
 
 	describe('held identity suggestion', () => {
 		const suggestionMeta = {
-			identity_suggestion: {
+			identify_report: heldReport({
 				provider: 'tmdb',
 				title: 'Iron Man',
 				year: 2008,
 				kind: 'movie',
-				poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg',
-				external_ids: {},
-				overview: null,
-				payload: {},
-				suggested_at: '2026-10-15T10:00:00Z'
-			},
+				poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg'
+			}),
 			flags: { unidentified: true }
 		};
 		const heldFor = (disc_type: 'bluray' | 'cd' = 'bluray', extraMeta: Record<string, unknown> = {}) =>
@@ -602,11 +667,14 @@ describe('DiscReviewWidget', () => {
 		it('says which title no source matched', async () => {
 			const restore = await renderMissed({
 				flags: {},
-				identify_attempts: [{ source: 'tmdb', step: 'title', kind: 'movie', outcome: 'miss', detail: 'MY DISC' }]
+				identify_report: report({
+					queries: ['MY DISC'],
+					attempts: [{ provider: 'tmdb', capability: 'search', query: 'MY DISC', status: 'miss', count: 0, ms: 50 }]
+				})
 			});
 			try {
 				expect(await screen.findByTestId('identify-miss-reason')).toHaveTextContent(
-					'No source found a close match for "MY DISC". Try another source in the search below.'
+					'No close match for "MY DISC". Try another source in the search below.'
 				);
 			} finally {
 				restore();

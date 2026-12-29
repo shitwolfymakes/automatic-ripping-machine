@@ -1,12 +1,11 @@
-// The Fix match form: its fields, and the match request it sends.
-import type { EpisodeSource } from '$lib/api/identity';
+// The match options of the source being previewed: its fields, and the match request they send.
 import type { JobView, MatchRequest } from '$lib/types/api.gen';
-import { EPISODE_SOURCES, shortSourceId, type EpisodeSourceOption } from '../episodes/sources';
 
-/** The Re-run form. An empty season or disc is null (unknown); a season of
+/** The match options. An empty season or disc is null (unknown); a season of
  * 'scan' asks the source to try every season. */
 export interface RerunForm {
-	source: 'tmdb' | 'tvmaze' | 'tvdb';
+	/** The provider id of the source being previewed. */
+	source: string;
 	season: number | 'scan' | null;
 	disc: number | null;
 	/** Empty means the backend's default. */
@@ -24,20 +23,15 @@ export function rerunRequest(form: RerunForm, apply: boolean): MatchRequest {
 	return req;
 }
 
-/** The form Fix match opens on: the active source when it is one of
- * EPISODE_SOURCES, else the first option that is not off (TMDb when
- * every one is); the season the source guessed, else the job's; and the
- * job's disc. */
-export function fixMatchForm(
-	active: string | null,
-	options: EpisodeSourceOption[],
+/** The options a source picked in the switcher previews with: the season
+ * the applied source guessed, else the job's; and the job's disc. */
+export function previewForm(
+	source: string,
 	guessedSeason: number | null,
 	job: Pick<JobView, 'season' | 'disc_number'>
 ): RerunForm {
-	const current = active ? shortSourceId(active) : null;
-	const first = options.find((o) => !o.disabled)?.id ?? 'tmdb';
 	return {
-		source: current && EPISODE_SOURCES.includes(current) ? current : first,
+		source,
 		season: guessedSeason ?? job.season ?? null,
 		disc: job.disc_number ?? null,
 		tolerance: null
@@ -47,7 +41,7 @@ export function fixMatchForm(
 /** The form Fill the rest previews: the picker's source, the fill season
  * and the job's disc. */
 export function fillRestForm(
-	source: EpisodeSource,
+	source: string,
 	job: Pick<JobView, 'season' | 'disc_number'>,
 	rows: { handSet: boolean; season: number | null }[]
 ): RerunForm {

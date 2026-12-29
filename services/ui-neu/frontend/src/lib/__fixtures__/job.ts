@@ -1,18 +1,56 @@
-import type { JobView, JobDetailView, TrackView, JobStatus, JobActions } from '$lib/types/api.gen';
+import type {
+	RipPlanView,
+	JobView,
+	JobDetailView,
+	JobDecisionView,
+	TrackView,
+	JobStatus,
+	JobActions
+} from '$lib/types/api.gen';
 
 // Test mirror of arm_common job_actions_for(). Keyed on JobStatus so a new
 // backend status fails `npm run check` here too.
 const ACTIONS: Record<JobStatus, JobActions> = {
-	created: { can_resolve: false, can_apply: false, can_abandon: true, can_delete: false },
-	awaiting_user_id: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	identified: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	awaiting_review: { can_resolve: true, can_apply: true, can_abandon: true, can_delete: false },
-	ripping: { can_resolve: false, can_apply: false, can_abandon: true, can_delete: false },
-	ripped: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	ripped_partial: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	ripped_awaiting_identify: { can_resolve: true, can_apply: true, can_abandon: false, can_delete: true },
-	abandoned: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: true },
-	failed: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: true }
+	created: { can_resolve: false, can_apply: false, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	awaiting_user_id: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: true,
+		can_cancel_transcode: false,
+		can_delete: false
+	},
+	identified: { can_resolve: true, can_apply: true, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	awaiting_review: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: true,
+		can_cancel_transcode: false,
+		can_delete: false
+	},
+	ripping: { can_resolve: false, can_apply: false, can_abandon: true, can_cancel_transcode: false, can_delete: false },
+	ripped: { can_resolve: true, can_apply: true, can_abandon: false, can_cancel_transcode: false, can_delete: true },
+	ripped_partial: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	ripped_awaiting_identify: {
+		can_resolve: true,
+		can_apply: true,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	abandoned: {
+		can_resolve: false,
+		can_apply: false,
+		can_abandon: false,
+		can_cancel_transcode: false,
+		can_delete: true
+	},
+	failed: { can_resolve: false, can_apply: false, can_abandon: false, can_cancel_transcode: false, can_delete: true }
 };
 
 export function actionsFor(status: JobStatus): JobActions {
@@ -38,6 +76,21 @@ const jobDefaults: JobView = {
 	has_series: false,
 	episodes_unsure: false
 };
+
+/** The backend's plan for a disc that has not started. */
+export function plan(invocation: RipPlanView['invocation'], overrides: Partial<RipPlanView> = {}): RipPlanView {
+	return {
+		method: 'auto',
+		full_disc_percent: 50,
+		ticked_percent: invocation === 'mkv_all' ? 80 : 20,
+		invocation,
+		titles: 4,
+		disc_titles: 4,
+		size_bytes: 40 * 1024 ** 3,
+		min_length_seconds: 120,
+		...overrides
+	};
+}
 
 export function createJob(overrides: Partial<JobView> = {}): JobView {
 	const status = overrides.status ?? jobDefaults.status;
@@ -76,6 +129,26 @@ export function createTrack(overrides: Partial<TrackView> = {}): TrackView {
 }
 
 export function createJobDetail(overrides: Partial<JobDetailView> = {}): JobDetailView {
-	const { tracks = [], fingerprints = [], ...jobOverrides } = overrides;
-	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints };
+	const {
+		tracks = [],
+		fingerprints = [],
+		titles_read = { state: 'ready' },
+		decision = createDecision(),
+		...jobOverrides
+	} = overrides;
+	return { job: createJob(jobOverrides as Partial<JobView>), tracks, fingerprints, titles_read, decision };
+}
+
+export function createDecision(overrides: Partial<JobDecisionView> = {}): JobDecisionView {
+	return {
+		session: null,
+		automatic: { id: null, name: null, reason: 'none', notes: [] },
+		routing_media_type: 'movie',
+		disc_type: 'bluray',
+		rip_preset: null,
+		transcode_preset: null,
+		after_rip: { auto: true, held_back: null },
+		warnings: [],
+		...overrides
+	};
 }

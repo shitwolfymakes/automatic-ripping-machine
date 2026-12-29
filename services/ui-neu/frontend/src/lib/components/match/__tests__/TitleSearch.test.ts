@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
 import TitleSearch from '../TitleSearch.svelte';
 import { createJob } from '../../../__fixtures__/job';
-import type { MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+import type { ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 
 vi.mock('$lib/stores/auth', async () => {
 	const { derived, writable } = await import('svelte/store');
@@ -44,7 +44,7 @@ const mockFetchDetail = vi.mocked(fetchMediaDetail);
 const mockUpdateTitle = vi.mocked(updateJobTitle);
 const mockResolve = vi.mocked(resolveJob);
 
-function createCandidate(overrides: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function createCandidate(overrides: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return {
 		title: 'Result',
 		year: 2024,
@@ -113,7 +113,7 @@ describe('TitleSearch', () => {
 			renderComponent(TitleSearch, { props: { job: createJob({ title: 'Kolchak', media_type: 'tv' }) } });
 			await pick('tvmaze');
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze', 2024));
+			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze'));
 			expect(mockSearchMetadata.mock.calls.every((c) => c[2] !== 'tmdb')).toBe(true);
 		});
 
@@ -123,7 +123,7 @@ describe('TitleSearch', () => {
 			renderComponent(TitleSearch, { props: { job: createJob({ title: 'Kolchak', media_type: 'tv' }) } });
 			expect(checkedSource()).toBe('TVmaze');
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze', 2024));
+			await waitFor(() => expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tvmaze'));
 		});
 
 		it('starts on TMDb when the movie default OMDb has no key', () => {
@@ -159,11 +159,11 @@ describe('TitleSearch', () => {
 			expect(screen.getByText('Search')).toBeInTheDocument();
 		});
 
-		it('renders year input pre-filled', () => {
+		it('has no year search box', () => {
 			renderComponent(TitleSearch, {
 				props: { job: createJob({ year: 2024 }) }
 			});
-			expect(screen.getByDisplayValue('2024')).toBeInTheDocument();
+			expect(screen.queryByDisplayValue('2024')).toBeNull();
 		});
 	});
 
@@ -175,7 +175,7 @@ describe('TitleSearch', () => {
 			});
 			await fireEvent.click(screen.getByText('Search'));
 			await waitFor(() => {
-				expect(mockSearchMetadata).toHaveBeenCalledWith('Test', 'movie', 'omdb', 2024);
+				expect(mockSearchMetadata).toHaveBeenCalledWith('Test', 'movie', 'omdb');
 				expect(screen.getByRole('heading', { name: 'Result 1' })).toBeInTheDocument();
 			});
 		});
@@ -422,7 +422,7 @@ describe('TitleSearch', () => {
 				props: { job: createJob({ title: 'kolchak', media_type: null, looks_episodic: true }) }
 			});
 			await fireEvent.click(screen.getByText('Search'));
-			expect(mockSearchMetadata).toHaveBeenCalledWith('kolchak', 'tv', 'tmdb', 2024);
+			expect(mockSearchMetadata).toHaveBeenCalledWith('kolchak', 'tv', 'tmdb');
 		});
 
 		it("changing the job's type clears results and searches the new type", async () => {
@@ -435,7 +435,7 @@ describe('TitleSearch', () => {
 			await rerender({ job: createJob({ title: 'x', media_type: 'tv' }) });
 			expect(screen.queryByText('Result 1')).not.toBeInTheDocument();
 			await fireEvent.click(screen.getByText('Search'));
-			expect(mockSearchMetadata).toHaveBeenLastCalledWith('x', 'tv', 'tmdb', 2024);
+			expect(mockSearchMetadata).toHaveBeenLastCalledWith('x', 'tv', 'tmdb');
 		});
 
 		it('applying a series sends its ids and opens episode matching', async () => {
@@ -468,12 +468,13 @@ describe('TitleSearch', () => {
 					title: 'Kolchak: The Night Stalker',
 					year: 1974,
 					media_type: 'tv',
-					external_ids: { ...ids, tvmaze: null },
+					external_ids: ids,
 					match: {
 						provider: 'tmdb',
 						poster_url: null,
 						poster_is_manual: false,
 						poster_url_manual: null,
+						overview: null,
 						facts: null
 					}
 				})
@@ -482,8 +483,8 @@ describe('TitleSearch', () => {
 			expect(onapply).not.toHaveBeenCalled();
 		});
 
-		it('sends every show id with nulls included when a match is picked (null means clear)', async () => {
-			const ids = { tmdb: '5084', imdb: null, tvdb: null, tmdb_kind: 'tv' as const };
+		it('sends the picked match its ids when a match is picked', async () => {
+			const ids = { tmdb: '5084', tmdb_kind: 'tv' };
 			mockSearchMetadata.mockResolvedValue({
 				candidates: [createCandidate({ title: 'Kolchak', year: 1974, kind: 'tv', provider: 'tmdb', external_ids: ids })]
 			});
@@ -494,17 +495,11 @@ describe('TitleSearch', () => {
 			await screen.findByRole('heading', { name: 'Kolchak' });
 			await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
 			await waitFor(() => expect(mockResolve).toHaveBeenCalled());
-			expect(mockResolve.mock.calls[0][1].external_ids).toEqual({
-				imdb: null,
-				tmdb: '5084',
-				tmdb_kind: 'tv',
-				tvdb: null,
-				tvmaze: null
-			});
+			expect(mockResolve.mock.calls[0][1].external_ids).toEqual({ tmdb: '5084', tmdb_kind: 'tv' });
 		});
 
-		it('a candidate without a provider sends no ids even when its ids are all null', async () => {
-			const ids = { tmdb: null, imdb: null, tvdb: null, tmdb_kind: null };
+		it('a candidate without a provider sends no ids', async () => {
+			const ids = {};
 			mockSearchMetadata.mockResolvedValue({
 				candidates: [createCandidate({ title: 'Kolchak', year: 1974, kind: 'tv', external_ids: ids })]
 			});
@@ -570,17 +565,18 @@ describe('TitleSearch', () => {
 			provider: 'tvmaze',
 			poster_url: 'https://static.tvmaze.com/k.jpg',
 			external_ids: { imdb: 'tt0071003', tvdb: '77170', tvmaze: '1' },
-			facts: { genres: ['Horror'], cast: [], creators: [] }
+			overview: 'A reporter.',
+			extension: { kind: 'video', facts: { genres: ['Horror'], cast: [], creators: [] } }
 		});
 
-		it('sends the year and shows results in the picker with the first selected', async () => {
+		it('shows results in the picker with the first selected', async () => {
 			mockSearchMetadata.mockResolvedValue({ candidates: [tvmazeRow] });
 			renderComponent(TitleSearch, {
 				props: { job: createJob({ status: 'awaiting_user_id', title: 'Kolchak', year: 1974, media_type: 'tv' }) }
 			});
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb', 1974);
-			expect(await screen.findByText('1 RESULT')).toBeInTheDocument();
+			expect(mockSearchMetadata).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb');
+			expect(await screen.findByText(/^1 result for /)).toBeInTheDocument();
 			expect(screen.getByRole('heading', { name: 'Kolchak: The Night Stalker' })).toBeInTheDocument();
 		});
 
@@ -596,12 +592,13 @@ describe('TitleSearch', () => {
 				title: 'Kolchak: The Night Stalker',
 				year: 1974,
 				media_type: 'tv',
-				external_ids: { imdb: 'tt0071003', tmdb: null, tmdb_kind: null, tvdb: '77170', tvmaze: '1' },
+				external_ids: { imdb: 'tt0071003', tvdb: '77170', tvmaze: '1' },
 				match: {
 					provider: 'tvmaze',
 					poster_url: 'https://static.tvmaze.com/k.jpg',
 					poster_is_manual: false,
 					poster_url_manual: null,
+					overview: 'A reporter.',
 					facts: { genres: ['Horror'], cast: [], creators: [] }
 				}
 			});
@@ -665,8 +662,8 @@ describe('TitleSearch', () => {
 				props: { job: createJob({ status: 'awaiting_user_id', title: 'Kolchak', media_type: 'tv' }) }
 			});
 			await fireEvent.click(screen.getByRole('button', { name: 'Search' }));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Close' }));
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			await fireEvent.click(await screen.findByRole('button', { name: 'Close results' }));
+			expect(screen.queryByText(/^1 result for /)).toBeNull();
 		});
 	});
 
@@ -690,7 +687,7 @@ describe('TitleSearch', () => {
 		};
 
 		async function openEditBeforeDetails() {
-			let resolveDetails!: (v: { candidates: MetadataCandidate[] }) => void;
+			let resolveDetails!: (v: { candidates: ProviderRecordView[] }) => void;
 			mockMatchDetails.mockReturnValue(new Promise((r) => (resolveDetails = r)));
 			mockSearchMetadata.mockResolvedValue({ candidates: [row] });
 			renderComponent(TitleSearch, { props: { job: job() } });

@@ -38,7 +38,7 @@ describe('IdentityPreview', () => {
 
 		const tv = screen.getByTestId('identity-preview-tv');
 		expect(tv).toHaveTextContent('TV shows');
-		expect(pills(tv).map((p) => p[1])).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(pills(tv).map((p) => p[1])).toEqual(['1 TheDiscDB', '2 TMDb', '3 TVmaze', '4 TVDB']);
 		expect(screen.queryByTestId('identity-preview-music')).not.toBeInTheDocument();
 	});
 
@@ -51,7 +51,7 @@ describe('IdentityPreview', () => {
 	});
 
 	it('an empty list shows No sources on in place of the pills; a switch off reads Waits for review', () => {
-		render('bluray', { movie_sources: [], episode_auto_apply: false });
+		render('bluray', { movie_sources: [], tv_auto_apply: false });
 		const movie = screen.getByTestId('identity-preview-movie');
 		expect(pills(movie)).toEqual([]);
 		expect(movie).toHaveTextContent('No sources on');

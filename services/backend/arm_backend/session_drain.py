@@ -19,17 +19,20 @@ from arm_backend.auto_session import (
     ApplySessionOutcome,
     SkippedReason,
     encode_gate_refusal,
+    encode_refusal_detail,
     fan_out_tasks_for_application,
     job_tracks,
     load_rip_preset,
     load_transcode_preset,
     maybe_auto_apply_session,
     media_mismatch_detail,
+    record_parked_reason,
 )
 from arm_backend.log_safely import log_safely_sync
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.ws import WSHub
 from arm_common import Job, Session, SessionApplication, SessionApplicationStatus, Track, TranscodeTask
+from arm_common.schemas import ParkedDetail, ParkedMissing
 from arm_common.enums import REDRAIN_JOB_STATUSES
 
 logger = logging.getLogger(__name__)
@@ -43,9 +46,10 @@ _NO_OUTPUTS_DETAIL = (
 
 # Drain outcomes that keep the operator's pre-rip application as this disc's
 # choice: promoted now, or held until it can encode (transcoding switched back
-# on, or a GPU usable for its pinned encoder) and redrained then.
+# on, a GPU usable for its pinned encoder, the HandBrake schema loaded, 10-bit
+# verified or 8-bit allowed) and redrained then.
 _OPERATOR_CHOICE_STANDS: frozenset[SkippedReason | None] = frozenset(
-    {None, "transcode_disabled", "encoder_unavailable"}
+    {None, "transcode_disabled", "encoder_unavailable", "schema_pending", "ten_bit_unavailable"}
 )
 
 
@@ -72,10 +76,11 @@ def settle_cancelled_application(application: SessionApplication) -> None:
     application.completed_at = datetime.now(timezone.utc)
 
 
-async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
-    """Cancel the job's WAITING_IDENTIFY applications: the rip failed or the
-    job was abandoned, so the drain that would fill them never runs. Leaves
-    the commit to the caller. Returns how many were cancelled."""
+async def cancel_parked_applications(db: AsyncSession, job: Job) -> list[SessionApplication]:
+    """Cancel the job's WAITING_IDENTIFY applications: the rip failed, the job
+    was abandoned or the operator cancelled its transcodes, so the drain that
+    would fill them never runs. Leaves the commit to the caller. Returns the
+    applications cancelled."""
     parked = (
         (
             await db.execute(
@@ -92,7 +97,7 @@ async def cancel_parked_applications(db: AsyncSession, job: Job) -> int:
         db.add(application)
     if parked:
         logger.info("cancelled %d parked session application(s) job_id=%s", len(parked), job.id)
-    return len(parked)
+    return list(parked)
 
 
 def _to_resolve_fan_out_outcome(
@@ -164,38 +169,51 @@ async def _fan_out_waiting_application(
     tracks: list[Track],
     hub: WSHub | None,
 ) -> ResolveFanOutOutcome:
-    """Try to promote one waiting_identify application to queued and return its outcome."""
+    """Try to promote one waiting_identify application to queued and return its outcome.
+
+    Records why it stays parked (`record_parked_reason`), and clears a reason
+    an earlier drain left.
+    """
+    record_parked_reason(app, None)
+    return await _try_fan_out_waiting_application(db, app, job, tracks, hub)
+
+
+def _session_missing(app: SessionApplication, missing: ParkedMissing, error_detail: str) -> ResolveFanOutOutcome:
+    """Park `app` because `missing` (its session, or one of the session's presets) was deleted."""
+    record_parked_reason(app, "session_missing", ParkedDetail(missing=missing))
+    return ResolveFanOutOutcome(application=app, tasks=[], skipped_reason="session_missing", error_detail=error_detail)
+
+
+async def _try_fan_out_waiting_application(
+    db: AsyncSession,
+    app: SessionApplication,
+    job: Job,
+    tracks: list[Track],
+    hub: WSHub | None,
+) -> ResolveFanOutOutcome:
+    """The fan-out behind `_fan_out_waiting_application`. Records the reasons
+    found here (deleted session or preset, encode gate, collisions); the
+    shared fan-out records the template, media mismatch and no-outputs ones."""
     sess = (await db.execute(select(Session).where(col(Session.id) == app.session_id))).scalar_one_or_none()
     if sess is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"session {app.session_id} no longer exists",
-        )
+        return _session_missing(app, "session", f"session {app.session_id} no longer exists")
 
     rip_preset = await load_rip_preset(db, sess)
     if rip_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"rip_preset {sess.rip_preset_id} no longer exists",
-        )
+        return _session_missing(app, "rip_preset", f"rip_preset {sess.rip_preset_id} no longer exists")
 
     transcode_preset = await load_transcode_preset(db, sess)
     if sess.transcode_preset_id is not None and transcode_preset is None:
-        return ResolveFanOutOutcome(
-            application=app,
-            tasks=[],
-            skipped_reason="session_missing",
-            error_detail=f"transcode_preset {sess.transcode_preset_id} no longer exists",
+        return _session_missing(
+            app, "transcode_preset", f"transcode_preset {sess.transcode_preset_id} no longer exists"
         )
 
     refusal = await encode_gate_refusal(db, transcode_preset)
     if refusal is not None:
-        skipped_reason, error_detail = refusal
-        return ResolveFanOutOutcome(application=app, tasks=[], skipped_reason=skipped_reason, error_detail=error_detail)
+        record_parked_reason(app, refusal.skipped_reason, encode_refusal_detail(refusal))
+        return ResolveFanOutOutcome(
+            application=app, tasks=[], skipped_reason=refusal.skipped_reason, error_detail=refusal.error_detail
+        )
 
     try:
         outcome = await fan_out_tasks_for_application(
@@ -208,7 +226,7 @@ async def _fan_out_waiting_application(
             tracks=tracks,
             hub=hub,
             source="manual",
-            overwrite=False,
+            overwrite=app.overwrite,
             created_by_user_id=None,
         )
     except TemplateValidationError as exc:
@@ -219,6 +237,8 @@ async def _fan_out_waiting_application(
             error_detail=str(exc),
         )
 
+    if outcome.skipped_reason == "collisions":
+        record_parked_reason(app, "collisions", ParkedDetail(collisions=outcome.collisions))
     return _to_resolve_fan_out_outcome(app, job, sess, outcome)
 
 
@@ -266,10 +286,9 @@ async def after_rip(db: AsyncSession, job: Job, hub: WSHub) -> list[ResolveFanOu
 
     An application the operator applied before the rip wins over the drive
     default, so the auto-apply is skipped when the drain promoted one to
-    QUEUED-with-tasks, or held one only because it cannot encode yet
-    (transcoding off, or no GPU for its pinned encoder): the redrain promotes
-    that application once it can (`redrain_parked_applications`), and an
-    auto-apply parked beside it
+    QUEUED-with-tasks, or held one only because it cannot encode yet: the
+    redrain promotes that application once it can
+    (`redrain_parked_applications`), and an auto-apply parked beside it
     would queue a second encode of the same disc. Without this, a disc with
     both a parked session (explicit, pre-rip apply) and a drive default
     (auto_transcode_on_idle) would fan out tasks for both.
@@ -298,8 +317,7 @@ async def drain_parked_applications_after_rip(
 
     Also reused by `redrain_parked_applications` (`trigger` labels the log
     lines): encode applications that hit this drain while they could not
-    encode stayed parked with reason `transcode_disabled` or
-    `encoder_unavailable`.
+    encode stayed parked.
     """
     # Read before the try: a rollback expires every loaded instance, and an
     # expired attribute cannot lazy-load on an AsyncSession (MissingGreenlet).
@@ -337,7 +355,9 @@ async def redrain_parked_applications(db: AsyncSession, hub: WSHub | None, *, tr
     """Promote encode applications parked because they could not encode.
 
     Callers run it once encoding may have become possible: transcoding
-    switched back on, a GPU enabled or verified by a probe, and once at boot.
+    switched back on, 8-bit allowed, a GPU enabled, disabled, deleted or
+    verified by a probe, the HandBrake schema stored, a transcode preset
+    edited, and once at boot.
     Reuses the after-rip drain, which re-checks the encode gate (a job still
     blocked stays parked), commits per job and never raises; a listing
     failure here is logged and swallowed, so the caller's own commit always

@@ -48,7 +48,14 @@ function createSession(overrides: Partial<SessionView> = {}): SessionView {
 		rip_preset_id: 'rip_1',
 		transcode_preset_id: 'tx_1',
 		output_path_template: '{title}/{title}.mkv',
+		extras_templates: null,
+		tick_one_version: true,
 		overrides_json: null,
+		music_tag_fields: [],
+		music_cover_size: '500',
+		music_cover_max_size: '2mb',
+		music_genre_limit: '5',
+		music_genre_min_usage: 90,
 		remove_raw_on_complete: true,
 		created_by_user_id: null,
 		created_at: null,
@@ -309,6 +316,16 @@ describe('ApplySessionDialog branches', () => {
 			await waitFor(() => expect(fetchSessionsMock).toHaveBeenCalledTimes(1));
 			await new Promise((r) => setTimeout(r, 30));
 			expect(optionTexts()).toEqual(['Choose...']);
+		});
+	});
+
+	describe('preset lists failing', () => {
+		it('still lists the sessions, and the recipe falls back to preset ids', async () => {
+			fetchSessionsMock.mockResolvedValue([createSession({ id: 'ses_a', name: 'Alpha', rip_preset_id: 'rip_1' })]);
+			fetchRipPresetsMock.mockRejectedValue(new Error('network down'));
+			renderDialog();
+			await pickSession(/Alpha/, 'ses_a');
+			await waitFor(() => expect(screen.getByTestId('recipe-rip-preset')).toHaveTextContent('rip_1'));
 		});
 	});
 

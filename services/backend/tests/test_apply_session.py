@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 
 from arm_backend.db import get_session
 from arm_backend.jwt_utils import issue_access_token
+from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES
 from arm_backend.routers import jobs as jobs_router
 from arm_common import (
     Config,
@@ -31,6 +32,7 @@ from arm_common import (
     SessionApplicationStatus,
     Track,
     TrackKind,
+    TrackRole,
     TrackSelection,
     TrackStatus,
     TranscodePreset,
@@ -40,6 +42,7 @@ from arm_common import (
     User,
 )
 
+from arm_common.enums import TenBitBehaviour
 from tests._fakes import FakeSession
 
 
@@ -500,6 +503,100 @@ def test_apply_duplicate_in_request_collision_for_multi_track_no_track_token(
     assert c["reason"] == "duplicate_in_request"
     assert c["existing_task_id"] is None
     assert c["on_filesystem"] is False
+    assert c["track_ids"] == ["trk_1", "trk_2"]
+    assert c["cause"] == {
+        "field": "template",
+        "source": None,
+        "value": "Iron Man - plex-1080p-h-265.mkv",
+        "template_has_track_token": False,
+        "cleared_example": None,
+    }
+
+
+def test_overwrite_does_not_license_two_tracks_writing_one_path(signing_key: bytes, tmp_path: Path) -> None:
+    """Overwrite replaces earlier output; it cannot settle two new tracks sharing a path."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+        )
+    )
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x", "overwrite": True},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    assert [c["reason"] for c in r.json()["detail"]["collisions"]] == ["duplicate_in_request"]
+    assert db.rows["transcode_tasks"] == []
+    assert db.rows["session_applications"] == []
+
+
+def test_apply_409_names_a_shared_filename_override_and_its_source(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].output_path_template = "{title} ({year})/{title} - T{track}.{ext}"
+    first = db.rows["tracks"][0]
+    first.custom_filename = "Iron Man Disc"
+    first.identity_provenance = {"custom_filename": "manual"}
+    db.rows["tracks"].append(
+        Track(
+            id="trk_2",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=2,
+            source_ref="2",
+            expected_duration_seconds=7000,
+            status=TrackStatus.DONE,
+            custom_filename="Iron Man Disc",
+            identity_provenance={"custom_filename": "manual"},
+        )
+    )
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    (c,) = r.json()["detail"]["collisions"]
+    assert c["output_path"] == "Iron Man (2008)/Iron Man Disc.mkv"
+    assert c["track_ids"] == ["trk_1", "trk_2"]
+    assert c["cause"] == {
+        "field": "custom_filename",
+        "source": "manual",
+        "value": "Iron Man Disc",
+        "template_has_track_token": True,
+        "cleared_example": "Iron Man (2008)/Iron Man - T02.mkv",
+    }
+
+
+def test_apply_409_lists_the_track_on_a_path_already_on_disk(signing_key: bytes, tmp_path: Path) -> None:
+    db = FakeSession()
+    _seed(db)
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    (c,) = r.json()["detail"]["collisions"]
+    assert c["track_ids"] == ["trk_1"]
+    assert c["cause"] is None
 
 
 def test_manual_apply_media_mismatch_is_422(signing_key: bytes, tmp_path: Path) -> None:
@@ -1063,7 +1160,7 @@ def _gpu(gpu_id: str = "gpu_1", vendor: GpuVendor = GpuVendor.QSV, **kw: object)
     return Gpu(**defaults)
 
 
-def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
+def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str, handbrake_settings: dict | None = None) -> None:
     db.rows["transcode_presets"].append(
         TranscodePreset(
             id="tpr_vendor",
@@ -1073,6 +1170,7 @@ def _seed_vendor_pinned_session(db: FakeSession, *, encoder: str) -> None:
             tool=TranscodeTool.HANDBRAKE,
             container=ContainerFormat.MKV,
             encoder=encoder,
+            handbrake_settings=handbrake_settings,
         )
     )
     db.rows["sessions"].append(
@@ -1172,6 +1270,51 @@ def test_encode_apply_with_a_device_awaiting_its_first_probe(
     finally:
         td.set_active_dispatcher(None)
     assert r.status_code == expected_status, r.text
+
+
+@pytest.mark.usefixtures("no_hb_schema")
+def test_encode_apply_refused_while_the_handbrake_schema_is_pending(signing_key: bytes, tmp_path: Path) -> None:
+    """A profile with HandBrake settings is refused with a typed 422 while no
+    HandBrake schema is loaded to check them against; no application row is
+    created."""
+    db = FakeSession()
+    _seed(db)
+    _seed_vendor_pinned_session(
+        db, encoder="any_h265", handbrake_settings={"common": {}, "encoders": {"x265": {"VideoPreset": "slow"}}}
+    )
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_vendor"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"] == "waiting for the HandBrake schema"
+    assert db.rows["session_applications"] == []
+
+
+def test_encode_apply_refused_when_require_ten_bit_has_no_device(signing_key: bytes, tmp_path: Path) -> None:
+    """Under Require 10-bit, a profile whose only device has not verified the
+    10-bit variant is refused with a typed 422; no application row is
+    created."""
+    db = FakeSession()
+    _seed(db)
+    _seed_vendor_pinned_session(
+        db, encoder="nvenc_h265", handbrake_settings={"common": {}, "encoders": {"nvenc_h265": {"bit_depth": 10}}}
+    )
+    db.rows["gpus"] = [_gpu("gpu_nv", GpuVendor.NVENC, device_path="nvidia://0", encoder_kinds=["h265"])]
+    db.rows["config"] = [Config(id=1, transcode_ten_bit=TenBitBehaviour.REQUIRE_10BIT)]
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_vendor"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"].startswith("Require 10-bit: no enabled device has verified 10-bit h265 for nvenc_h265")
+    assert db.rows["session_applications"] == []
 
 
 def test_transcode_disabled_wins_over_encoder_unavailable(signing_key: bytes, tmp_path: Path) -> None:
@@ -1298,3 +1441,98 @@ def test_cancel_refused_with_409_unless_waiting_without_tasks(
     assert r.status_code == 409
     assert db.rows["session_applications"][0].status == status
     assert hub.events == []
+
+
+def _put_iron_man_on_disk(tmp_path: Path) -> None:
+    target = tmp_path / "Iron Man (2008)"
+    target.mkdir(parents=True)
+    (target / "Iron Man - plex-1080p-h-265.mkv").write_text("pre-existing")
+
+
+def test_pre_rip_apply_parks_and_warns_of_collisions(signing_key: bytes, tmp_path: Path) -> None:
+    """#864: a session applied before the rip parks as before, and the
+    response lists the paths its outputs would collide with as a warning."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["session_application"]["status"] == "waiting_identify"
+    assert body["session_application"]["overwrite"] is False
+    assert [(c["output_path"], c["reason"]) for c in body["collisions"]] == [
+        ("Iron Man (2008)/Iron Man - plex-1080p-h-265.mkv", "on_disk")
+    ]
+
+
+def test_pre_rip_apply_and_overwrite_parks_with_overwrite(signing_key: bytes, tmp_path: Path) -> None:
+    """ "Apply and overwrite" re-posts with overwrite: the parked row keeps it
+    for the rip-complete fan-out, and no second row is parked."""
+    db = FakeSession()
+    _seed(db, job_status=JobStatus.AWAITING_REVIEW)
+    _as_review_tracks(db)
+    _put_iron_man_on_disk(tmp_path)
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+        second = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x", "overwrite": True},
+            headers=_auth(token),
+        )
+    assert first.status_code == 200 and second.status_code == 200, second.text
+    assert second.json()["session_application"]["id"] == first.json()["session_application"]["id"]
+    assert second.json()["session_application"]["overwrite"] is True
+    (parked,) = db.rows["session_applications"]
+    assert parked.overwrite is True
+
+
+def test_apply_extra_collision_with_another_jobs_task_still_409s(signing_key: bytes, tmp_path: Path) -> None:
+    """An extra's path is protected like the film's: a live task of another job on the same path stops the apply."""
+    db = FakeSession()
+    _seed(db)
+    db.rows["sessions"][0].extras_templates = dict(DEFAULT_EXTRAS_TEMPLATES)
+    db.rows["tracks"] = [
+        Track(
+            id="trk_trailer",
+            job_id="job_01JZXR7K3M5Q8N4VWA00000001",
+            kind=TrackKind.VIDEO_TITLE,
+            index=1,
+            source_ref="1",
+            expected_duration_seconds=144,
+            role=TrackRole.TRAILER,
+            episode_name="Theatrical Trailer",
+            status=TrackStatus.DONE,
+        )
+    ]
+    db.rows["transcode_tasks"] = [
+        TranscodeTask(
+            id="txt_other",
+            session_application_id="sap_other",
+            source_track_id="trk_other",
+            status=TranscodeTaskStatus.QUEUED,
+            output_path="Iron Man (2008)/Trailers/Theatrical Trailer - plex-1080p-h-265.mkv",
+        )
+    ]
+    app, token = _make_app(signing_key, db, tmp_path)
+    with TestClient(app) as client:
+        r = client.post(
+            "/api/jobs/job_01JZXR7K3M5Q8N4VWA00000001/transcode",
+            json={"session_id": "ses_x"},
+            headers=_auth(token),
+        )
+    assert r.status_code == 409
+    collision = r.json()["detail"]["collisions"][0]
+    assert collision["existing_task_id"] == "txt_other"
+    assert collision["reason"] == "existing_task"

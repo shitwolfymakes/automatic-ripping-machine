@@ -15,7 +15,8 @@ import {
 	fetchNamingVariables,
 	namingPreview,
 	resolveJob,
-	applySession
+	applySession,
+	withdrawParkedSession
 } from '../jobs';
 
 beforeEach(() => mockFetch.mockReset());
@@ -241,6 +242,17 @@ describe('resolveJob season', () => {
 	});
 });
 
+describe('withdrawParkedSession', () => {
+	it('POSTs /api/jobs/{id}/transcode/{application_id}/cancel with no body', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ id: 'sap_1', status: 'cancelled' }));
+		await withdrawParkedSession('job_1', 'sap_1');
+		expect(mockFetch).toHaveBeenCalledWith(
+			'/api/jobs/job_1/transcode/sap_1/cancel',
+			expect.objectContaining({ method: 'POST' })
+		);
+	});
+});
+
 describe('applySession', () => {
 	it('POSTs /api/jobs/{id}/transcode with {session_id, overwrite:false} by default', async () => {
 		mockFetch.mockResolvedValue(jsonResponse({ collisions: [] }));
@@ -262,6 +274,18 @@ describe('applySession', () => {
 			expect.objectContaining({
 				method: 'POST',
 				body: JSON.stringify({ session_id: 'ses_1', overwrite: true })
+			})
+		);
+	});
+
+	it('names the earlier rips a Replace takes over', async () => {
+		mockFetch.mockResolvedValue(jsonResponse({ collisions: [] }));
+		await applySession('job_1', { session_id: 'ses_1', overwrite: true, replace_job_ids: ['job_0'] });
+		expect(mockFetch).toHaveBeenCalledWith(
+			'/api/jobs/job_1/transcode',
+			expect.objectContaining({
+				method: 'POST',
+				body: JSON.stringify({ session_id: 'ses_1', overwrite: true, replace_job_ids: ['job_0'] })
 			})
 		);
 	});

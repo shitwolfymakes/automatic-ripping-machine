@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import JobDetailPage from '../[id]/+page.svelte';
-import { createJob, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createTrack } from '$lib/__fixtures__/job';
 import type { JobView, JobDetailView, SessionView, ApplySessionResponse } from '$lib/types/api.gen';
 
 vi.mock('$app/stores', async () => {
@@ -46,7 +46,9 @@ const { buildDetail } = vi.hoisted(() => {
 					status: 'done'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' },
+			decision: createDecision()
 		})
 	};
 });
@@ -112,9 +114,9 @@ describe('Job Detail Page', () => {
 
 		it('renders tracks table', async () => {
 			renderComponent(JobDetailPage);
-			// The table has Kind + Filename columns; assert on the Kind header.
+			// The table has Category + Filename columns; assert on the Category header.
 			await waitFor(() => {
-				expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument();
+				expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
 			});
 		});
 
@@ -123,14 +125,14 @@ describe('Job Detail Page', () => {
 			expect(container).toBeInTheDocument();
 		});
 
-		it('shows the poster/metadata-search tab for video discs', async () => {
+		it('shows the Title tab for video discs', async () => {
 			renderComponent(JobDetailPage);
 			await waitFor(() => {
-				expect(screen.getByRole('button', { name: /Poster & metadata search/ })).toBeInTheDocument();
+				expect(screen.getByRole('tab', { name: 'Title' })).toBeInTheDocument();
 			});
 		});
 
-		it('hides the poster/metadata-search tab for non-video discs', async () => {
+		it('hides the Title tab for data discs', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			const detail = buildDetail({ id: 'job_2', title: 'Data Disc', disc_type: 'data' });
 			detail.tracks = [];
@@ -140,7 +142,7 @@ describe('Job Detail Page', () => {
 			await waitFor(() => {
 				expect(screen.getByRole('heading', { name: 'Data Disc' })).toBeInTheDocument();
 			});
-			expect(screen.queryByRole('button', { name: /Poster & metadata search/ })).not.toBeInTheDocument();
+			expect(screen.queryByRole('tab', { name: 'Title' })).not.toBeInTheDocument();
 		});
 
 		it('a held review disc with an identity edits it in place: no dialog button, the title is a field', async () => {
@@ -160,11 +162,14 @@ describe('Job Detail Page', () => {
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 		});
 
-		it('shows Apply session for a ripped disc awaiting identification', async () => {
+		it('offers a session change for a ripped disc awaiting identification', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			vi.mocked(fetchJob).mockResolvedValueOnce(buildDetail({ status: 'ripped_awaiting_identify' }));
 			renderComponent(JobDetailPage);
-			await waitFor(() => expect(screen.getByTestId('apply-open')).toBeInTheDocument());
+			expect(
+				within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' })
+			).toBeInTheDocument();
+			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		});
 
 		it('shows Apply session for a resolvable status, and no Identify button', async () => {
@@ -207,16 +212,17 @@ describe('Job Detail Page', () => {
 			});
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
 			expect(screen.queryByText('Delete')).not.toBeInTheDocument();
 		});
 
-		it('shows Apply session and Delete for admins', async () => {
+		it('shows the session Change and Delete for admins', async () => {
 			const { fetchJob } = await import('$lib/api/jobs');
 			vi.mocked(fetchJob).mockResolvedValueOnce(buildDetail({ status: 'ripped_awaiting_identify' }));
 			renderComponent(JobDetailPage);
-			await waitFor(() => {
-				expect(screen.getByTestId('apply-open')).toBeInTheDocument();
-			});
+			expect(
+				within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' })
+			).toBeInTheDocument();
 			expect(screen.queryByTestId('identify-open')).not.toBeInTheDocument();
 			expect(screen.getByText('Delete')).toBeInTheDocument();
 		});
@@ -231,7 +237,14 @@ describe('Job Detail Page', () => {
 			rip_preset_id: 'rpr_1',
 			transcode_preset_id: null,
 			output_path_template: '{title}/{title}.mkv',
+			extras_templates: null,
+			tick_one_version: true,
 			overrides_json: null,
+			music_tag_fields: [],
+			music_cover_size: '500',
+			music_cover_max_size: '2mb',
+			music_genre_limit: '5',
+			music_genre_min_usage: 90,
 			remove_raw_on_complete: true,
 			created_by_user_id: null,
 			created_at: null,
@@ -244,8 +257,7 @@ describe('Job Detail Page', () => {
 			vi.mocked(fetchSessions).mockResolvedValue([session]);
 			vi.mocked(applySession).mockResolvedValueOnce(resp);
 			renderComponent(JobDetailPage);
-			await waitFor(() => expect(screen.getByTestId('apply-open')).toBeInTheDocument());
-			await fireEvent.click(screen.getByTestId('apply-open'));
+			await fireEvent.click(within(await screen.findByTestId('session-row')).getByRole('button', { name: 'Change' }));
 			const select = await screen.findByTestId('apply-session-select');
 			await waitFor(() => expect(select.querySelector('option[value="ses_1"]')).not.toBeNull());
 			await fireEvent.change(select, { target: { value: 'ses_1' } });

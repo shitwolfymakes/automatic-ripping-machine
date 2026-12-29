@@ -4,7 +4,7 @@
 	import { fetchSessions } from '$lib/api/sessions';
 	import { fetchRipPresets } from '$lib/api/rip-presets';
 	import { fetchTranscodePresets } from '$lib/api/transcode-presets';
-	import { applySession } from '$lib/api/jobs';
+	import { applySession, clearFilenameOverrides } from '$lib/api/jobs';
 	import { transcodeRuntimeEnabled } from '$lib/stores/config';
 	import { NamingPreview } from '$lib/stores/naming-preview.svelte';
 	import ApplySessionCollisions from './apply-session/ApplySessionCollisions.svelte';
@@ -17,17 +17,24 @@
 		JobView,
 		RipPresetView,
 		SessionView,
+		TrackView,
 		TranscodePresetView
 	} from '$lib/types/api.gen';
 
 	let {
 		job,
+		tracks = [],
 		onclose,
-		onapplied
+		onapplied,
+		onopenepisodes
 	}: {
 		job: JobView;
+		/** The job's tracks, to name the ones whose outputs collide. */
+		tracks?: Pick<TrackView, 'id' | 'index'>[];
 		onclose: () => void;
 		onapplied: (resp: ApplySessionResponse) => void;
+		/** Opens the job's episode screen; leave it out where the host has none. */
+		onopenepisodes?: () => void;
 	} = $props();
 
 	let sessions = $state<SessionView[]>([]);
@@ -40,6 +47,10 @@
 	let presetsLoading = $state(true);
 	let selected = $state<string>('');
 	let collisions = $state<CollisionInfo[]>([]);
+	// A park whose outputs would collide once filed: the apply landed, and the
+	// dialog stays open to warn before reporting it (Apply), or to re-apply it
+	// with overwrite.
+	let parked = $state<ApplySessionResponse | null>(null);
 	let error = $state<string | null>(null);
 	let submitting = $state(false);
 
@@ -107,11 +118,47 @@
 			});
 	});
 
-	async function applyOnce(overwrite: boolean): Promise<void> {
+	// The collisions view's Cancel; parked, its Apply: the park stands, so report it.
+	function closeCollisions(): void {
+		if (parked) onapplied(parked);
+		else onclose();
+	}
+
+	// Open episode screen: leave the dialog as Cancel (or, parked, Apply) does, then open it.
+	function openEpisodes(): void {
+		closeCollisions();
+		onopenepisodes?.();
+	}
+
+	// Clear overrides and apply: revert the tracks' filename overrides, then apply the session again.
+	async function clearOverridesAndApply(trackIds: string[]): Promise<void> {
 		submitting = true;
 		error = null;
 		try {
-			const resp = await applySession(job.id, { session_id: selected, overwrite });
+			await clearFilenameOverrides(job.id, trackIds);
+		} catch (e) {
+			error = errorMessage(e, 'Clearing the overrides failed');
+			submitting = false;
+			return;
+		}
+		await applyOnce(false);
+	}
+
+	// `replaceJobIds` names the earlier rips of this disc whose output the apply replaces (with overwrite).
+	async function applyOnce(overwrite: boolean, replaceJobIds?: string[]): Promise<void> {
+		submitting = true;
+		error = null;
+		try {
+			const resp = await applySession(job.id, {
+				session_id: selected,
+				overwrite,
+				...(replaceJobIds ? { replace_job_ids: replaceJobIds } : {})
+			});
+			if (!overwrite && resp.collisions.length > 0) {
+				parked = resp;
+				collisions = resp.collisions;
+				return;
+			}
 			onapplied(resp);
 		} catch (e) {
 			const found = collisionsFromApplyError(e);
@@ -193,7 +240,18 @@
 				</button>
 			</div>
 		{:else}
-			<ApplySessionCollisions {collisions} jobId={job.id} {submitting} {onclose} onoverwrite={() => applyOnce(true)} />
+			<ApplySessionCollisions
+				{collisions}
+				jobId={job.id}
+				{tracks}
+				{submitting}
+				parked={parked !== null}
+				onclose={closeCollisions}
+				onoverwrite={() => applyOnce(true)}
+				onreplace={(ids) => applyOnce(true, ids)}
+				onclearoverrides={clearOverridesAndApply}
+				onopenepisodes={onopenepisodes ? openEpisodes : undefined}
+			/>
 		{/if}
 	</div>
 </div>

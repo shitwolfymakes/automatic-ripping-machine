@@ -13,6 +13,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from arm_common.enums import GpuVendor, TranscodePool
 from arm_common.schemas.jobs import TrackView
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_common.schemas.sessions import (
     SessionView,
     TranscodePresetView,
@@ -44,9 +45,12 @@ class MusicTags(BaseModel):
     out of the file rather than written empty."""
 
     artist: str | None = None
+    album_artist: str | None = None
     album: str | None = None
     title: str | None = None
     year: int | None = None
+    # The release's genres, most votes first; the transcoder writes them as one value.
+    genre: list[str] | None = None
     disc_number: int | None = None
     track_number: int | None = None
     track_total: int | None = None
@@ -60,12 +64,15 @@ class RegisterTranscoderResponse(BaseModel):
     (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
     audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
     `output_path` is where the final file lands. `music_tags` is set for a
-    music job's track only.
+    music job's track only. `behaviours` are the choices resolved
+    for this task's profile, disc and claimed device, including `eight_bit_only`
+    and the language lists; None without a transcode preset.
     """
 
     task: TranscodeTaskView
     session: SessionView
     transcode_preset: TranscodePresetView | None
+    behaviours: ResolvedBehaviours | None = None
     source_track: TrackView
     source_path: str
     media_root: str
@@ -149,6 +156,7 @@ class GpuView(BaseModel):
     last_seen_at: datetime | None = None
     probed_at: datetime | None = None
     probe_error: str | None = None
+    probe_encoder_errors: dict[str, str] = {}
 
 
 class GpuUpdateRequest(BaseModel):

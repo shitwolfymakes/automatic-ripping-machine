@@ -5,13 +5,19 @@ const deleteJobMock = vi.fn();
 const startWaitingJobMock = vi.fn();
 const pauseWaitingJobMock = vi.fn();
 const resolveJobMock = vi.fn();
+const patchJobMock = vi.fn();
 const cancelIsoRipMock = vi.fn();
+const retryTitlesReadMock = vi.fn();
+const ripWholeDiscMock = vi.fn();
 vi.mock('$lib/api/jobs', () => ({
 	abandonJob: (...a: unknown[]) => abandonJobMock(...a),
 	deleteJob: (...a: unknown[]) => deleteJobMock(...a),
 	startWaitingJob: (...a: unknown[]) => startWaitingJobMock(...a),
 	pauseWaitingJob: (...a: unknown[]) => pauseWaitingJobMock(...a),
-	resolveJob: (...a: unknown[]) => resolveJobMock(...a)
+	resolveJob: (...a: unknown[]) => resolveJobMock(...a),
+	patchJob: (...a: unknown[]) => patchJobMock(...a),
+	retryTitlesRead: (...a: unknown[]) => retryTitlesReadMock(...a),
+	ripWholeDisc: (...a: unknown[]) => ripWholeDiscMock(...a)
 }));
 vi.mock('$lib/api/iso', () => ({
 	cancelIsoRip: (...a: unknown[]) => cancelIsoRipMock(...a)
@@ -19,6 +25,7 @@ vi.mock('$lib/api/iso', () => ({
 
 import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 import { createJob } from '../../__fixtures__/job';
+import { ApiError } from '$lib/api/client';
 
 const calls: string[] = [];
 const dismiss = vi.fn(() => calls.push('dismiss'));
@@ -41,7 +48,10 @@ beforeEach(() => {
 		startWaitingJobMock,
 		pauseWaitingJobMock,
 		resolveJobMock,
+		patchJobMock,
 		cancelIsoRipMock,
+		retryTitlesReadMock,
+		ripWholeDiscMock,
 		dismiss,
 		refresh
 	]) {
@@ -57,6 +67,8 @@ function expectIdle(a: DiscReviewJobActions) {
 	expect(a.deleting).toBe(false);
 	expect(a.starting).toBe(false);
 	expect(a.pauseBusy).toBe(false);
+	expect(a.retryingTitles).toBe(false);
+	expect(a.titlesRetryPending).toBe(false);
 	expect(a.confirmDelete).toBe(false);
 	expect(a.confirmCancel).toBe(false);
 	expect(a.errorMessage).toBeNull();
@@ -245,7 +257,7 @@ describe('DiscReviewJobActions', () => {
 		it.each([['   '], [''], [null]])('refuses a blank title (%j) without a request', async (title) => {
 			const a = make();
 			await a.startRip(createJob({ title }), undefined, () => false);
-			expect(a.errorMessage).toBe('A title is required to start. Open Info or Search to set one.');
+			expect(a.errorMessage).toBe('Set a title before starting.');
 			expect(a.starting).toBe(false);
 			expect(resolveJobMock).not.toHaveBeenCalled();
 			expect(calls).toEqual([]);
@@ -388,5 +400,154 @@ describe('DiscReviewJobActions', () => {
 			expect(a.pauseBusy).toBe(false);
 			expect(calls).toEqual([]);
 		});
+	});
+});
+
+describe('DiscReviewJobActions setVersions', () => {
+	it('does nothing without a job', async () => {
+		const a = make();
+		await a.setVersions(undefined, true);
+		expect(patchJobMock).not.toHaveBeenCalled();
+	});
+
+	it('patches the job field and refreshes', async () => {
+		patchJobMock.mockResolvedValue(undefined);
+		const a = make();
+		await a.setVersions(createJob({ id: 'j1' }), false);
+		expect(patchJobMock).toHaveBeenCalledWith('j1', { tick_one_version: false });
+		expect(calls).toEqual(['refresh']);
+		expect(a.errorMessage).toBeNull();
+	});
+
+	it('shows a failed change in the error banner', async () => {
+		patchJobMock.mockRejectedValue(new Error('nope'));
+		const a = make();
+		await a.setVersions(createJob({ id: 'j1' }), true);
+		expect(a.errorMessage).toContain('nope');
+		expect(refresh).not.toHaveBeenCalled();
+	});
+});
+
+describe('DiscReviewJobActions setRipMethod', () => {
+	it('does nothing without a job', async () => {
+		await make().setRipMethod(undefined, 'auto');
+		expect(patchJobMock).not.toHaveBeenCalled();
+	});
+
+	it.each(['per_title', null] as const)('patches %s and refreshes', async (method) => {
+		patchJobMock.mockResolvedValue(undefined);
+		const a = make();
+		await a.setRipMethod(createJob({ id: 'j1' }), method);
+		expect(patchJobMock).toHaveBeenCalledWith('j1', { rip_method: method });
+		expect(calls).toEqual(['refresh']);
+		expect(a.errorMessage).toBeNull();
+	});
+
+	it('shows a failed change in the error banner', async () => {
+		patchJobMock.mockRejectedValue(new Error('nope'));
+		const a = make();
+		await a.setRipMethod(createJob({ id: 'j1' }), 'auto');
+		expect(a.errorMessage).toContain('nope');
+		expect(refresh).not.toHaveBeenCalled();
+	});
+});
+
+describe('DiscReviewJobActions.retryTitles', () => {
+	const reload = vi.fn();
+
+	beforeEach(() => {
+		reload.mockReset();
+		reload.mockResolvedValue('pending');
+	});
+
+	it('does nothing without a job', async () => {
+		const a = make();
+		await a.retryTitles(undefined, reload);
+		expect(retryTitlesReadMock).not.toHaveBeenCalled();
+		expect(reload).not.toHaveBeenCalled();
+		expectIdle(a);
+	});
+
+	it('asks for the read, marks it pending and reloads once, busy while it runs', async () => {
+		const d = deferred();
+		retryTitlesReadMock.mockReturnValue(d.promise);
+		const a = make();
+		a.errorMessage = 'old';
+		const p = a.retryTitles(createJob({ id: 'j1' }), reload);
+		expect(a.retryingTitles).toBe(true);
+		expect(a.errorMessage).toBeNull();
+		d.resolve();
+		await p;
+		expect(retryTitlesReadMock).toHaveBeenCalledWith('j1');
+		expect(a.titlesRetryPending).toBe(true);
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(calls).toEqual([]);
+		expect(dismiss).not.toHaveBeenCalled();
+		expect(a.retryingTitles).toBe(false);
+	});
+
+	it('takes a 409 for a read already running as pending, without an error', async () => {
+		retryTitlesReadMock.mockRejectedValue(new ApiError(409, 'only offered once MakeMKV has failed', {}));
+		const a = make();
+		await a.retryTitles(createJob(), reload);
+		expect(reload).toHaveBeenCalledTimes(1);
+		expect(a.titlesRetryPending).toBe(true);
+		expect(a.errorMessage).toBeNull();
+		expect(a.retryingTitles).toBe(false);
+	});
+
+	it("shows the backend's sentence for a 409 while the read still reads failed", async () => {
+		retryTitlesReadMock.mockRejectedValue(new ApiError(409, "the drive's ripper is offline", {}));
+		reload.mockResolvedValue('failed');
+		const a = make();
+		await a.retryTitles(createJob(), reload);
+		expect(a.titlesRetryPending).toBe(false);
+		expect(a.errorMessage).toBe("the drive's ripper is offline");
+	});
+
+	it("shows the backend's sentence for another refusal without reloading", async () => {
+		retryTitlesReadMock.mockRejectedValue(new ApiError(400, 'no disc loaded in the drive', {}));
+		const a = make();
+		await a.retryTitles(createJob(), reload);
+		expect(reload).not.toHaveBeenCalled();
+		expect(a.errorMessage).toBe('no disc loaded in the drive');
+		expect(calls).toEqual([]);
+	});
+
+	it('shows the fallback for a non-Error failure', async () => {
+		retryTitlesReadMock.mockRejectedValue('x');
+		const a = make();
+		await a.retryTitles(createJob(), reload);
+		expect(a.errorMessage).toBe('Failed to retry the title read');
+	});
+});
+
+describe('DiscReviewJobActions.ripWholeDisc', () => {
+	it('does nothing without a job', async () => {
+		const a = make();
+		await a.ripWholeDisc(undefined, 'data');
+		expect(ripWholeDiscMock).not.toHaveBeenCalled();
+		expectIdle(a);
+	});
+
+	it.each(['data', 'iso'] as const)('starts the %s copy, then dismisses and refreshes', async (copyAs) => {
+		const d = deferred();
+		ripWholeDiscMock.mockReturnValue(d.promise);
+		const a = make();
+		const p = a.ripWholeDisc(createJob({ id: 'j1' }), copyAs);
+		expect(a.starting).toBe(true);
+		d.resolve();
+		await p;
+		expect(ripWholeDiscMock).toHaveBeenCalledWith('j1', copyAs);
+		expect(calls).toEqual(['dismiss', 'refresh']);
+		expect(a.starting).toBe(false);
+	});
+
+	it("shows the backend's sentence when it is refused", async () => {
+		ripWholeDiscMock.mockRejectedValue(new Error('built-in session iso is not seeded'));
+		const a = make();
+		await a.ripWholeDisc(createJob(), 'iso');
+		expect(a.errorMessage).toBe('built-in session iso is not seeded');
+		expect(calls).toEqual([]);
 	});
 });

@@ -14,24 +14,40 @@ const rows = [
 		kind: 'tv',
 		provider: 'tvmaze',
 		external_ids: { tvmaze: '1' },
-		facts: null
+		extension: null
 	},
-	{ title: 'The Night Stalker', year: 1972, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '2' }, facts: null }
+	{
+		title: 'The Night Stalker',
+		year: 1972,
+		kind: 'tv',
+		provider: 'tvmaze',
+		external_ids: { tvmaze: '2' },
+		extension: null
+	}
 ];
 const props = (o = {}) => ({
 	results: rows,
 	query: 'Kolchak: The Night Stalker',
-	year: '1974',
 	providerLabel: 'TVmaze',
 	canUse: true,
 	useLabel: 'Use this match',
 	applying: false,
 	onclose: vi.fn(),
 	onuse: vi.fn(),
+	canLoadMore: false,
+	loadingMore: false,
+	onloadmore: vi.fn(),
 	...o
 });
 const detail = (title: string, cast: string[]) => ({
-	candidates: [{ title, kind: 'tv', provider: 'tvmaze', facts: { cast, genres: [], creators: [] } }]
+	candidates: [
+		{
+			title,
+			kind: 'tv',
+			provider: 'tvmaze',
+			extension: { kind: 'video' as const, facts: { cast, genres: [], creators: [] } }
+		}
+	]
 });
 
 describe('MatchPicker', () => {
@@ -43,8 +59,7 @@ describe('MatchPicker', () => {
 	it('shows the header and selects the first row, fetching its details', async () => {
 		mockDetails.mockResolvedValue(detail('Kolchak: The Night Stalker', ['Darren McGavin']));
 		renderComponent(MatchPicker, { props: props() });
-		expect(screen.getByText('2 RESULTS')).toBeInTheDocument();
-		expect(screen.getByText('"Kolchak: The Night Stalker" | 1974 | TVmaze')).toBeInTheDocument();
+		expect(screen.getByText('2 results for Kolchak: The Night Stalker on TVmaze')).toBeInTheDocument();
 		expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
 		expect(mockDetails).toHaveBeenCalledWith('tvmaze', 'tv', '1');
 		await screen.findByText('Darren McGavin');
@@ -120,16 +135,16 @@ describe('MatchPicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Use this match' }));
 		expect(onuse.mock.calls[0][0]).toMatchObject({
 			external_ids: { tvmaze: '1' },
-			facts: { cast: ['Darren McGavin'] }
+			extension: { kind: 'video', facts: { cast: ['Darren McGavin'] } }
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Close results' }));
 		expect(onclose).toHaveBeenCalledOnce();
 	});
 
 	it('a row without a provider id skips the details call', () => {
 		renderComponent(MatchPicker, { props: props({ results: [{ title: 'X', kind: 'movie', provider: null }] }) });
 		expect(mockDetails).not.toHaveBeenCalled();
-		expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+		expect(screen.getByText(/^1 result for /)).toBeInTheDocument();
 	});
 
 	it('a new results list resets to its first row and drops old details', async () => {
@@ -142,7 +157,7 @@ describe('MatchPicker', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /^The Night Stalker/ }));
 		await screen.findByText('cast2');
 		const fresh = [
-			{ title: 'Fresh', year: 2000, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '9' }, facts: null }
+			{ title: 'Fresh', year: 2000, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '9' }, extension: null }
 		];
 		onselect.mockClear();
 		await rerender(props({ onselect, results: fresh }));
@@ -151,6 +166,43 @@ describe('MatchPicker', () => {
 		expect(screen.getAllByRole('button', { pressed: true })).toHaveLength(1);
 		expect(onselect.mock.calls[0][1]).toBe(0);
 		expect(onselect.mock.calls[0][0]).toMatchObject({ title: 'Fresh' });
+	});
+
+	it('an appended page keeps the selected row and its details', async () => {
+		mockDetails.mockImplementation(async (_p, _t, id) => detail(`T${id}`, [`cast${id}`]));
+		const onselect = vi.fn();
+		const { rerender } = renderComponent(MatchPicker, { props: props({ onselect }) });
+		await screen.findByText('cast1');
+		await fireEvent.click(screen.getByRole('button', { name: /^The Night Stalker/ }));
+		await screen.findByText('cast2');
+		onselect.mockClear();
+		const more = {
+			title: 'More',
+			year: 2000,
+			kind: 'tv',
+			provider: 'tvmaze',
+			external_ids: { tvmaze: '9' },
+			extension: null
+		};
+		await rerender(props({ onselect, results: [...rows, more] }));
+		await tick();
+		expect(screen.getByText('3 results for Kolchak: The Night Stalker on TVmaze')).toBeInTheDocument();
+		expect(screen.getByText('cast2')).toBeInTheDocument();
+		expect(screen.getByRole('button', { pressed: true, name: /^The Night Stalker/ })).toBeInTheDocument();
+		expect(onselect).not.toHaveBeenCalled();
+		expect(mockDetails).toHaveBeenCalledTimes(2);
+	});
+
+	it('offers Load more under the list only when asked, and reports the click', async () => {
+		mockDetails.mockResolvedValue(detail('Kolchak: The Night Stalker', ['A']));
+		const onloadmore = vi.fn();
+		const { rerender } = renderComponent(MatchPicker, { props: props() });
+		expect(screen.queryByRole('button', { name: 'Load more' })).toBeNull();
+		await rerender(props({ canLoadMore: true, loadingMore: false, onloadmore }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Load more' }));
+		expect(onloadmore).toHaveBeenCalledOnce();
+		await rerender(props({ canLoadMore: true, loadingMore: true, onloadmore }));
+		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();
 	});
 
 	it('a stale fetch from the old list does not touch the new list state', async () => {

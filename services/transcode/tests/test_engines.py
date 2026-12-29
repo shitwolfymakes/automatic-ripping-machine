@@ -1,13 +1,10 @@
-"""Engine seam: which encoder the dispatcher asked for, and how the
-HandBrake engine turns an `EncoderSpec` into `--encoder` args."""
+"""Engine seam: which encoder the dispatcher asked for."""
 
 from __future__ import annotations
 
 import pytest
 
-from arm_common.encoders import get_encoder
 from arm_transcode.engines import selected_encoder
-from arm_transcode.engines.handbrake_engine import encoder_args
 
 
 def test_selected_encoder_from_new_env(monkeypatch):
@@ -39,19 +36,3 @@ def test_selected_encoder_unknown_id_raises(monkeypatch):
     monkeypatch.setenv("ARM_TRANSCODE_ENCODER", "vce_h265")
     with pytest.raises(ValueError):
         selected_encoder()
-
-
-@pytest.mark.parametrize(
-    ("eid", "args"),
-    [
-        ("preset", []),
-        ("cpu_h265", ["--encoder", "x265"]),
-        ("qsv_av1", ["--encoder", "qsv_av1"]),
-    ],
-)
-def test_encoder_args(eid, args):
-    assert encoder_args(get_encoder(eid)) == args
-
-
-def test_encoder_args_none():
-    assert encoder_args(None) == []

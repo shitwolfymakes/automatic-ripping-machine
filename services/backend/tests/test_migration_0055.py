@@ -7,7 +7,7 @@ from arm_common import Config, Drive
 
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0054_drive_scan_idle_timeout"
 _REV = "0055_rip_end_on_completion"
 
 

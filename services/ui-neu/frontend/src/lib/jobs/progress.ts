@@ -1,10 +1,10 @@
 // What a screen shows for a job's progress, from the job snapshot plus its
 // live record. Every progress surface renders from jobProgress.
-import type { IdentitySuggestion, JobView } from '$lib/types/api.gen';
+import type { JobView } from '$lib/types/api.gen';
 import type { JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
 import { effectiveJobStatus } from '$lib/jobs/status';
-import { identitySuggestionOf, isIdentifyMiss, previouslyRippedJobId } from '$lib/jobs/review';
+import { heldReportOf, isIdentifyMiss, type HeldReport, isShortlist, previouslyRippedJobId } from '$lib/jobs/review';
 import { formatDuration } from '$lib/utils/format';
 
 export type RailStage = 'identifying' | 'waiting' | 'ripping' | 'transcoding' | 'complete';
@@ -17,6 +17,8 @@ export interface RailSegment {
 	state: SegmentState;
 	/** Fill percent for an active segment; null when unknown (it pulses). */
 	pct: number | null;
+	/** What the step says under its label on the job page's rail. */
+	detail: string;
 }
 
 export interface Readout {
@@ -166,7 +168,7 @@ type ReviewCase = 'suggestion' | 'previous' | 'unsure' | 'paused' | 'countdown';
 
 /** Which of the five awaiting_review cases the job is in, checked in the backend's hold order. */
 function reviewCase(job: ProgressJob, ctx: ProgressContext): ReviewCase {
-	if (identitySuggestionOf(job)) return 'suggestion';
+	if (heldReportOf(job)) return 'suggestion';
 	if (previouslyRippedJobId(job)) return 'previous';
 	if (job.episodes_unsure) return 'unsure';
 	if (job.manual_pause || ctx.rippingPaused || job.wait_start_time == null) return 'paused';
@@ -201,13 +203,19 @@ const heldAt = (readout: Readout): Position => ({
 	readout
 });
 
+function suggestionReadout(report: HeldReport): Readout {
+	return isShortlist(report)
+		? say('Pick the match', `${report.shortlist} close titles`)
+		: say('Confirm the match', report.held.title);
+}
+
 function awaitingReview(job: ProgressJob, ctx: ProgressContext): Position {
 	switch (reviewCase(job, ctx)) {
 		case 'suggestion':
 			return {
 				states: row('attention', 'pending', 'pending', 'pending', 'pending'),
 				pct: null,
-				readout: say('Confirm the match', (identitySuggestionOf(job) as IdentitySuggestion).title)
+				readout: suggestionReadout(heldReportOf(job) as HeldReport)
 			};
 		case 'previous':
 			return heldAt(say('Ripped before', 'rip again or discard'));
@@ -265,9 +273,23 @@ function withIdentityOwed(job: ProgressJob, status: string, pos: Position): Posi
 	};
 }
 
+const STATE_DETAIL: Record<SegmentState, string | null> = {
+	done: 'Done',
+	pending: 'Not started',
+	failed: 'Failed',
+	partial: 'With failures',
+	active: null,
+	attention: null
+};
+
 function segmentsFor(pos: Position): RailSegment[] {
 	const activeAt = pos.states.indexOf('active');
-	return STAGES.map((s, i) => ({ ...s, state: pos.states[i], pct: i === activeAt ? pos.pct : null }));
+	return STAGES.map((s, i) => {
+		const state = pos.states[i];
+		// The step at work (or waiting on the operator) says what the readout says.
+		const detail = STATE_DETAIL[state] ?? pos.readout.label;
+		return { ...s, state, pct: i === activeAt ? pos.pct : null, detail };
+	});
 }
 
 export function jobProgress(job: ProgressJob, live: JobLive, ctx: ProgressContext): JobProgressView {

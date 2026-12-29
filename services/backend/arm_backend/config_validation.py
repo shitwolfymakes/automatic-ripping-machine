@@ -1,5 +1,6 @@
 """Checks a config PATCH body, before anything is written."""
 
+import re
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -8,11 +9,22 @@ from sqlalchemy import inspect as sa_inspect
 from arm_common import Config
 from arm_common.config_metadata import CONFIG_FIELD_META, ConfigFieldMeta
 
+from arm_backend.metadata.providers.settings import pending_setting
+from arm_backend.provider_fields import config_field_meta
+
 
 _NON_EDITABLE_KEYS = frozenset(m.key for m in CONFIG_FIELD_META if not m.editable)
 
-_RANKED_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "ranked"}
-_ENUM_META = {m.key: m for m in CONFIG_FIELD_META if m.type == "enum" and m.key != "on_previously_ripped"}
+_LANGUAGE_KEYS = tuple(m.key for m in CONFIG_FIELD_META if m.type == "languages")
+_ISO_639_2 = re.compile(r"[a-z]{3}")
+
+
+def _ranked_meta() -> dict[str, ConfigFieldMeta]:
+    return {m.key: m for m in config_field_meta() if m.type == "ranked"}
+
+
+def _enum_meta() -> dict[str, ConfigFieldMeta]:
+    return {m.key: m for m in config_field_meta() if m.type == "enum" and m.key != "on_previously_ripped"}
 
 
 def reject_non_editable_keys(raw: dict[str, Any]) -> None:
@@ -36,14 +48,14 @@ def _validate_enum_field(key: str, meta: ConfigFieldMeta, fields: dict[str, Any]
     required = (meta.enum_requires or {}).get(value)
     if required:
         # The key sent in this body counts; otherwise the stored one.
-        present = fields[required] if required in fields else getattr(cfg, required, None)
+        present = pending_setting(cfg, fields.get("provider_settings"), required)
         if not (present or "").strip():
             label = (meta.enum_labels or {}).get(value, value)
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: {label} needs its API key")
 
 
 def _validate_enum_fields(fields: dict[str, Any], cfg: Config) -> None:
-    for key, meta in _ENUM_META.items():
+    for key, meta in _enum_meta().items():
         _validate_enum_field(key, meta, fields, cfg)
 
 
@@ -56,7 +68,6 @@ def _validate_positive_ints(fields: dict[str, Any]) -> None:
         "max_parallel_transcodes",
         "max_parallel_cpu_transcodes",
         "max_parallel_audio_transcodes",
-        "thediscdb_refresh_days",
     ):
         if key in fields and (fields[key] is None or fields[key] < 1):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a positive integer")
@@ -82,6 +93,14 @@ def _validate_min_title_length(fields: dict[str, Any]) -> None:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"min_title_length_seconds must be 0 to {MAX_MIN_TITLE_LENGTH_SECONDS} seconds",
+        )
+
+
+def _validate_rip_auto_full_disc_percent(fields: dict[str, Any]) -> None:
+    value = fields.get("rip_auto_full_disc_percent", 0)
+    if value is None or not 0 <= value <= 100:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail="rip_auto_full_disc_percent must be 0 to 100 percent"
         )
 
 
@@ -126,7 +145,7 @@ def _validate_transcode_enabled_not_null(fields: dict[str, Any]) -> None:
 
 
 def _validate_ranked_fields(fields: dict[str, Any]) -> None:
-    for key, meta in _RANKED_META.items():
+    for key, meta in _ranked_meta().items():
         if key not in fields:
             continue
         values = fields[key]
@@ -138,6 +157,20 @@ def _validate_ranked_fields(fields: dict[str, Any]) -> None:
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"{key}: unknown value(s) {', '.join(unknown)}",
             )
+        if len(set(values)) != len(values):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: duplicate values")
+
+
+def _validate_language_lists(fields: dict[str, Any]) -> None:
+    for key in _LANGUAGE_KEYS:
+        if key not in fields:
+            continue
+        values = fields[key]
+        if values is None:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be a list")
+        bad = [v for v in values if not _ISO_639_2.fullmatch(v)]
+        if bad:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: not ISO 639-2 code(s) {bad}")
         if len(set(values)) != len(values):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key}: duplicate values")
 
@@ -158,7 +191,14 @@ def _validate_episode_tolerance(fields: dict[str, Any], raw: dict[str, Any]) -> 
 def _validate_auto_apply_flags(fields: dict[str, Any]) -> None:
     # The checkbox inputs send null for a cleared tri-state; these columns are
     # NOT NULL, so refuse it here rather than 500 on the commit.
-    for key in ("episode_auto_apply", "movie_auto_apply", "music_auto_apply", "crc64service_enabled"):
+    for key in (
+        "episode_auto_apply",
+        "tv_auto_apply",
+        "tv_auto_pick_best",
+        "movie_auto_apply",
+        "movie_auto_pick_best",
+        "music_auto_apply",
+    ):
         if key in fields and fields[key] is None:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"{key} must be true or false")
 
@@ -178,11 +218,13 @@ def validate_config_update(fields: dict[str, Any], raw: dict[str, Any], cfg: Con
     _validate_positive_ints(fields)
     _validate_manual_wait(fields)
     _validate_min_title_length(fields)
+    _validate_rip_auto_full_disc_percent(fields)
     _validate_event_retention(fields)
     _validate_on_previously_ripped(fields)
     _validate_parallel_caps(fields)
     _validate_transcode_enabled_not_null(fields)
     _validate_ranked_fields(fields)
+    _validate_language_lists(fields)
     _validate_episode_tolerance(fields, raw)
     _validate_auto_apply_flags(fields)
     _validate_not_null_columns(fields)

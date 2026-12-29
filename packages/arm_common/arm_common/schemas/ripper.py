@@ -71,6 +71,8 @@ class RipperHeartbeatRequest(BaseModel):
 
     drive_id: str
     media_status: DriveMediaStatus
+    # A pre-job scan is running: the claimed task has no job yet.
+    scanning: bool
 
 
 class ScanTitle(BaseModel):
@@ -84,9 +86,20 @@ class ScanTitle(BaseModel):
     # The clips the title plays, in play order, and how many there are.
     segment_count: int | None = None
     segment_map: list[int] | None = None
-    # MakeMKV's comment: the disc's own name for the playlist, when it has one
+    # The disc's own name for the playlist, when it has one
     # (`FPL_MainFeature`). Decoy playlists usually have none.
-    comment: str | None = None
+    playlist_name: str | None = None
+    # Which angle of a multi-angle playlist the title plays (1-based); None for a single-angle one.
+    angle: int | None = None
+    # A 3D title: its play items have MVC dependent-view clips (the base and dependent views are ripped together).
+    stereo_3d: bool = False
+
+
+# The algo names of the disc fingerprints a scan carries: a DVD's pydvdid CRC64, TheDiscDB's content hash, and the
+# matrix256v1 structural hash.
+CRC64_ALGO = "crc64"
+THEDISCDB_ALGO = "thediscdb"
+MATRIX256_ALGO = "matrix256"
 
 
 class DiscFingerprintInput(BaseModel):
@@ -120,6 +133,34 @@ class ScanFailure(BaseModel):
     output_tail: list[str] = Field(default_factory=list)
 
 
+class BdPlaylist(BaseModel):
+    """One Blu-ray playlist (`BDMV/PLAYLIST/<name>.mpls`) as the ripper read it off the disc."""
+
+    name: str  # "00202.mpls"
+    # Clip numbers in play order (ScanTitle.segment_map numbering) and the
+    # seconds each plays; the two lists are parallel.
+    clips: list[int]
+    clip_seconds: list[float]
+    duration_seconds: int
+    chapter_count: int
+    # One list per extra angle (angle 2, 3, ...), parallel to `clips`: the clip
+    # each PlayItem plays in that angle. An item without angles repeats its own
+    # clip. Empty for a single-angle playlist.
+    angle_clips: list[list[int]] = Field(default_factory=list)
+    # Dependent-view (3D) clips named by MVC SubPaths, in play order, every
+    # angle included. Empty for 2D.
+    mvc_clips: list[int] = Field(default_factory=list)
+
+
+class BdClip(BaseModel):
+    """One Blu-ray clip (`BDMV/CLIPINF/<number>.clpi` + `BDMV/STREAM/<number>.m2ts`)."""
+
+    number: int
+    seconds: float  # CLPI sequence info: the clip's whole presentation time
+    size_bytes: int | None = None  # the .m2ts size from the STREAM listing; None when unlisted
+    mvc: bool = False  # CLPI declares an MVC dependent-view video stream (a 3D dependent clip)
+
+
 class ScanResult(BaseModel):
     disc_type: DiscType
     volume_label: str | None = None
@@ -132,12 +173,18 @@ class ScanResult(BaseModel):
     fingerprints: list[DiscFingerprintInput] = Field(default_factory=list)
     # Studio disc title + set position from the Blu-ray BDMT file, when present.
     bd_meta: BdDiscMeta | None = None
-    # The minimum title length (seconds) MakeMKV listed titles with; the rip
+    # The minimum title length (seconds) MakeMKV lists titles with (during
+    # the scan, or in a structure scan's background title read); the rip
     # never goes below it. None for a scan that did not use MakeMKV, or from
     # a ripper that predates the setting.
     min_title_length_seconds: int | None = None
     # Set when MakeMKV could not scan the disc; the backend then fails the job with this as its reason.
     failure: ScanFailure | None = None
+    # Blu-ray playlists read from BDMV/PLAYLIST before makemkvcon ran; empty
+    # on other media or when the read failed.
+    playlists: list[BdPlaylist] = Field(default_factory=list)
+    # Per-clip length, size and 3D marker from BDMV/CLIPINF and BDMV/STREAM.
+    clips: list[BdClip] = Field(default_factory=list)
     raw: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -149,6 +196,15 @@ class IdentifyRequest(BaseModel):
     # `maybe_auto_apply_session` can prefer it over the drive's persistent
     # default_session_id.
     pending_session_id: str | None = None
+
+
+class TitlesReport(BaseModel):
+    """POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
+    whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+    (then `titles` is empty); the job keeps its card and cannot start."""
+
+    titles: list[ScanTitle] = Field(default_factory=list)
+    failure: ScanFailure | None = None
 
 
 class TrackUpdateRequest(BaseModel):

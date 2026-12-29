@@ -58,7 +58,14 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	rip_preset_id: 'r1',
 	transcode_preset_id: null,
 	output_path_template: 'movies/{title}.{ext}',
+	extras_templates: null,
+	tick_one_version: true,
 	overrides_json: null,
+	music_tag_fields: [],
+	music_cover_size: '500' as const,
+	music_cover_max_size: '2mb' as const,
+	music_genre_limit: '5' as const,
+	music_genre_min_usage: 90,
 	remove_raw_on_complete: true,
 	created_by_user_id: null,
 	created_at: null,
@@ -84,8 +91,11 @@ const makeTranscode = (id = 't1', name = 'tc t1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	tool: 'handbrake' as const,
-	preset_ref: null,
+	preset_ref: 'Fast 1080p30',
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -361,7 +371,7 @@ describe('every editor opens a sidebar', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /new session/i }));
 		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '__create_tc__' } });
 		const sidebar = await screen.findByRole('dialog', { name: 'New transcode preset' });
-		expect(sidebar).toHaveTextContent('Import HandBrake preset');
+		expect(within(sidebar).getByRole('button', { name: 'Import preset' })).toBeInTheDocument();
 		expect(within(sidebar).getByRole('button', { name: 'Save' })).toBeInTheDocument();
 	});
 
@@ -380,7 +390,7 @@ describe('every editor opens a sidebar', () => {
 		await fireEvent.click(screen.getByRole('tab', { name: /rip presets/i }));
 		await fireEvent.click(screen.getByRole('button', { name: /new rip preset/i }));
 		const dialog = await screen.findByRole('dialog', { name: 'New rip preset' });
-		expect(dialog).not.toHaveTextContent('Import HandBrake preset');
+		expect(within(dialog).queryByRole('button', { name: 'Import preset' })).not.toBeInTheDocument();
 		expect(dialog).toHaveAttribute('data-stacked', 'false');
 		expect(document.querySelector('.sessions-area-inline-modal')).toBeNull();
 	});
@@ -599,6 +609,7 @@ describe('creating a preset from the session sidebar keeps the session form', ()
 		await fireEvent.change(screen.getByLabelText(/^transcode preset/i), { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New transcode preset' })).not.toBeInTheDocument());
 		await waitFor(() => expect(screen.getByLabelText(/^transcode preset/i)).toHaveValue('t2'));
@@ -616,4 +627,34 @@ describe('creating a preset from the session sidebar keeps the session form', ()
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New rip preset' })).not.toBeInTheDocument());
 		expect(screen.getByLabelText(/session name/i)).toHaveValue('Keep me');
 	});
+});
+
+describe('initialTarget', () => {
+	it('opens the session builder for a session link', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'session', id: 's1' } });
+		await screen.findByRole('dialog');
+		expect(screen.getByDisplayValue('ses Alpha')).toBeInTheDocument();
+	});
+
+	it('opens the rip preset sidebar on the Rip presets view', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'rip-preset', id: 'r1' } });
+		await screen.findByDisplayValue('rip r1');
+		expect(screen.getByRole('tab', { name: /rip presets/i })).toHaveAttribute('aria-selected', 'true');
+	});
+
+	it('opens the transcode preset sidebar on the Transcode presets view', async () => {
+		renderComponent(SessionsArea, { initialTarget: { kind: 'transcode-preset', id: 't1' } });
+		await screen.findByDisplayValue('tc t1');
+		expect(screen.getByRole('tab', { name: /transcode presets/i })).toHaveAttribute('aria-selected', 'true');
+	});
+
+	it.each(['session', 'rip-preset', 'transcode-preset'] as const)(
+		'an unknown %s id falls back to the list',
+		async (kind) => {
+			renderComponent(SessionsArea, { initialTarget: { kind, id: 'nope' } });
+			await screen.findByText(/ses /i);
+			expect(screen.queryByRole('dialog')).toBeNull();
+			expect(screen.getByRole('tab', { name: /^sessions/i })).toHaveAttribute('aria-selected', 'true');
+		}
+	);
 });

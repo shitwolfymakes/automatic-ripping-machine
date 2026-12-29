@@ -24,6 +24,12 @@ class TranscodePreset(SQLModel, table=True):
     tool: TranscodeTool = Field(sa_column=enum_column(TranscodeTool, "transcode_tool"))
     preset_ref: str | None = Field(default=None)
     handbrake_settings: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Encoder family -> the built-in HandBrake preset a run on that family starts from.
+    family_bases: dict[str, str] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Per-profile overrides of the global deinterlace / hardware-decode behaviours.
+    behaviours: dict[str, Any] | None = Field(default=None, sa_column=Column(JSONB, nullable=True))
+    # Set when the profile came from an imported HandBrake preset.
+    imported: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
     container: ContainerFormat = Field(sa_column=enum_column(ContainerFormat, "container_format"))
     # Catalog id (arm_common.encoders): what to encode with; replaces codec +
     # hw_preference. Validated in the app layer, stored as VARCHAR.

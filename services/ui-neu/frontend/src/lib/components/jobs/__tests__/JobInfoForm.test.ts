@@ -190,7 +190,7 @@ describe('JobInfoForm', () => {
 		mockResolve.mockResolvedValue({ job: job({ season: 2 }), fan_out: [] } as any);
 		const onsaved = vi.fn();
 		renderComponent(JobInfoForm, {
-			props: { isTv: true, job: job({ season: 2, identity_provenance: { season: 'label' } }), onsaved }
+			props: { isTv: true, job: job({ season: 2, identity_provenance: { season: 'hint:volume_label' } }), onsaved }
 		});
 		await fireEvent.input(screen.getByLabelText('Season'), { target: { value: '' } });
 		await fireEvent.click(screen.getByText('Save'));
@@ -209,7 +209,7 @@ describe('JobInfoForm', () => {
 
 	it('shows the provenance line for a set season', () => {
 		renderComponent(JobInfoForm, {
-			props: { isTv: true, job: job({ season: 2, identity_provenance: { season: 'label' } }) }
+			props: { isTv: true, job: job({ season: 2, identity_provenance: { season: 'hint:volume_label' } }) }
 		});
 		expect(screen.getByText('Season from the disc label')).toBeInTheDocument();
 	});
@@ -218,7 +218,7 @@ describe('JobInfoForm', () => {
 describe('JobInfoForm on a movie', () => {
 	it('hides the season input and its provenance line, keeps the disc fields', () => {
 		renderComponent(JobInfoForm, {
-			props: { isTv: false, job: job({ season: 2, identity_provenance: { season: 'label' } }) }
+			props: { isTv: false, job: job({ season: 2, identity_provenance: { season: 'hint:volume_label' } }) }
 		});
 		expect(screen.queryByLabelText('Season')).not.toBeInTheDocument();
 		expect(screen.queryByText('Season from the disc label')).not.toBeInTheDocument();

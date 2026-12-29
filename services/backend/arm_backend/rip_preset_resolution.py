@@ -7,6 +7,7 @@ from sqlmodel import col, select
 
 from arm_backend.session_routing import resolve_routed_session_id
 from arm_common import DiscType, Job, RipPreset, Session
+from arm_common.enums import RipPresetReason
 
 logger = logging.getLogger("arm_backend.rip_preset_resolution")
 
@@ -64,6 +65,11 @@ def rip_preset_id_from_session(sess: Session | None, disc_type: DiscType) -> str
     if preset_id is None:
         raise RipPresetUnavailable("no_default", f"no default rip preset for disc_type={disc_type.value}")
     return preset_id
+
+
+def rip_preset_reason_from_session(sess: Session | None) -> RipPresetReason:
+    """Pure derivation: SESSION when a routed session supplies the preset, else the disc-type default."""
+    return RipPresetReason.SESSION if sess is not None else RipPresetReason.DISC_TYPE_DEFAULT
 
 
 def min_length_override_from_session(sess: Session | None) -> int | None:

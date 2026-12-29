@@ -1,6 +1,5 @@
 """`transcode_handbrake` command assembly: the caller-supplied `encoder_args`
-(from the engine seam, see `test_engines.py`) land after `--preset` and
-before `extra_args`.
+and the behaviour flags land after `--preset` and before `extra_args`.
 """
 
 from __future__ import annotations
@@ -12,6 +11,7 @@ from typing import Any
 import pytest
 
 import arm_transcode.handbrake as handbrake
+from arm_common.transcode_behaviours import ResolvedBehaviours
 from arm_transcode.handbrake import transcode_handbrake
 
 
@@ -71,7 +71,9 @@ async def test_cmd_order_with_encoder_args(monkeypatch: pytest.MonkeyPatch, tmp_
         output_path=output_path,
         preset_ref="Fast 1080p30",
         extra_args="--verbose 1",
-        encoder_args=["--encoder", "x265"],
+        encoder_args=["--encoder-preset", "slow"],
+        behaviours=ResolvedBehaviours(deinterlace=True, hw_decode=True),
+        family="qsv_h265",
         progress_callback=_noop_progress,
         stop=asyncio.Event(),
     )
@@ -86,8 +88,12 @@ async def test_cmd_order_with_encoder_args(monkeypatch: pytest.MonkeyPatch, tmp_
         str(output_path),
         "--preset",
         "Fast 1080p30",
-        "--encoder",
-        "x265",
+        "--encoder-preset",
+        "slow",
+        "--comb-detect",
+        "--decomb",
+        "--enable-hw-decoding",
+        "qsv",
         "--verbose",
         "1",
     ]
@@ -106,6 +112,8 @@ async def test_cmd_omits_encoder_args_when_empty(monkeypatch: pytest.MonkeyPatch
         preset_ref="Fast 1080p30",
         extra_args=None,
         encoder_args=[],
+        behaviours=None,
+        family="x264",
         progress_callback=_noop_progress,
         stop=asyncio.Event(),
     )

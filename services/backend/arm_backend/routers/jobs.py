@@ -4,6 +4,61 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request, Response, status
+from fastapi.exceptions import RequestValidationError
+from sqlalchemy import ColumnElement, func
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col, select
+
+from arm_backend.job_views import job_view
+from arm_backend.auth import require_jwt, require_writer
+from arm_backend.auto_session import (
+    SessionNotFoundError,
+    apply_session_internal,
+)
+from arm_backend.config import settings, staging_root
+from arm_backend.db import get_session
+from arm_backend.identify_flow import pause_refuses_new_jobs
+from arm_backend.identify.orchestrator import IdentifyOrchestrator
+from arm_backend.identify.stored import load_config
+from arm_backend.identify.resolve.manual_edits import apply_manual_edits
+from arm_backend.metadata.providers.id_keys import IdsInvalid, checked_ids
+from arm_backend.metadata.providers.registry import title_provider
+from arm_backend.identify.resolve.operator import (
+    accepted_identity,
+    apply_operator_identity,
+    accepted_record,
+    resolved_identity,
+)
+from arm_backend.identify.report import candidate_result
+from arm_backend.identify.stored import stored_report
+from arm_backend.job_abandon import abandon_job_transition
+from arm_backend.job_events import log_job_transcodes_cancelled, log_track_rip_cancelled
+from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.job_events import log_job_abandoned, log_titles_retry
+from arm_backend.job_failure import scan_failure_text
+from arm_backend.title_map_service import clear_makemkv_failure, makemkv_failure
+from arm_backend.job_views import job_detail_view, job_list_views
+from arm_backend.log_reader import per_job_log_path
+from arm_backend.path_template import TemplateValidationError
+from arm_backend.raw_cleanup_settings import resolve_delete_raw
+from arm_backend.routers._deps import get_hub, get_identify
+from arm_backend.rip_item_cancel import command_drop, rip_cancellable
+from arm_backend.rip_preset_resolution import resolve_min_length_override
+from arm_backend.rip_snapshot import freeze_rip_plan
+from arm_backend.routers._params import JobIdParam, TrackIdParam
+from arm_backend.session_drain import cancel_parked_applications, settle_cancelled_application
+from arm_backend.transcode_apply import emit_session_outcome
+from arm_backend.constants import CONFIG_SINGLETON_ID
+from arm_backend.stager import cancel_job_staging, wake_active_stager
+from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
+from arm_backend.task_cancel import delete_task_row
+from arm_backend.task_stop import after_stop_commit, mark_task_stopped
+from arm_backend.transcode_dispatcher import TranscodeDispatcher
+from arm_backend.whole_disc_rip import WholeDiscSessionMissing, switch_to_whole_disc
+from arm_backend.ws import WSHub
 from arm_common import (
     Config,
     DiscFingerprint,
@@ -11,20 +66,12 @@ from arm_common import (
     DriveMediaStatus,
     Job,
     JobStatus,
-    MediaType,
     Session,
     SessionApplicationStatus,
     TrackStage,
+    TrackStatus,
     TranscodeTaskStatus,
     User,
-)
-from arm_common.enums import (
-    NON_TERMINAL_JOB_STATUSES,
-    POST_RIP_JOB_STATUSES,
-    RESOLVABLE_JOB_STATUSES,
-    TERMINAL_JOB_STATUSES,
-    VIDEO_DISC_TYPES,
-    transcode_task_blocks_job_delete,
 )
 from arm_common.models import SessionApplication, Track, TranscodeTask
 from arm_common.models._columns import enum_value_str
@@ -34,64 +81,37 @@ from arm_common.schemas import (
     ApplySessionResponse,
     BulkDeleteJobsRequest,
     BulkDeleteJobsResponse,
-    ExternalIdsInput,
     JobDetailView,
     JobStatsResponse,
     JobUpdateRequest,
     JobView,
     ManualTriggerRequest,
     ManualTriggerResponse,
+    RipAgainResponse,
+    AcceptIdentityRequest,
     ResolveRequest,
     ResolveResponse,
-    RipAgainResponse,
     SessionApplicationView,
     TrackStageView,
+    TrackView,
     TranscodeTaskView,
+    WholeDiscRipRequest,
 )
+from arm_common.enums import (
+    NON_TERMINAL_JOB_STATUSES,
+    POST_RIP_JOB_STATUSES,
+    RESOLVABLE_JOB_STATUSES,
+    TERMINAL_JOB_STATUSES,
+    VIDEO_DISC_TYPES,
+    transcode_task_blocks_job_delete,
+)
+from arm_common.schemas.identify import HoldReason, IdentifyReport
 from arm_common.schemas.job_metadata import (
-    identity_suggestion_of,
     no_countdown_reason,
     previously_ripped_job_id,
     with_flags,
     without_flags,
-    without_identity_suggestion,
 )
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
-from sqlalchemy import ColumnElement, func
-from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlmodel import col, select
-
-from arm_backend.auth import require_jwt, require_writer
-from arm_backend.auto_session import (
-    SessionNotFoundError,
-    apply_session_internal,
-)
-from arm_backend.config import settings, staging_root
-from arm_backend.constants import CONFIG_SINGLETON_ID
-from arm_backend.db import get_session
-from arm_backend.identify_flow import pause_refuses_new_jobs
-from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
-from arm_backend.identity.manual_edits import apply_manual_edits
-from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
-from arm_backend.identity.stage_runner import EpisodeStageRunner
-from arm_backend.job_abandon import abandon_job_transition
-from arm_backend.job_files import delete_media_outputs, remove_job_raw_dir, remove_staging_dir
-from arm_backend.job_transcode_tasks import apps_and_tasks_for
-from arm_backend.job_views import job_detail_view, job_list_views
-from arm_backend.log_reader import per_job_log_path
-from arm_backend.metadata.identity_payload import external_ids_of
-from arm_backend.path_template import TemplateValidationError
-from arm_backend.raw_cleanup_settings import resolve_delete_raw
-from arm_backend.rip_preset_resolution import resolve_min_length_override
-from arm_backend.rip_snapshot import freeze_rip_plan
-from arm_backend.routers._deps import get_hub, get_stage_runner
-from arm_backend.routers._params import JobIdParam, TrackIdParam
-from arm_backend.session_drain import settle_cancelled_application
-from arm_backend.stager import cancel_job_staging, wake_active_stager
-from arm_backend.staging import StageNotRetryable, retry_failed_stage, stage_for_track
-from arm_backend.transcode_apply import emit_session_outcome
-from arm_backend.ws import WSHub
 
 logger = logging.getLogger("arm_backend.routers.jobs")
 
@@ -115,6 +135,31 @@ _MEDIA_STATUS_DETAIL: dict[DriveMediaStatus, str] = {
         "the drive node exists but could not be opened; check the device cgroup rule and CDROM_GID"
     ),
 }
+
+
+def _require_disc_ready(drive: Drive) -> None:
+    """Refuse a command the drive's ripper cannot act on: 409 for a detached drive or a ripper that has stopped
+    beating, 400 when its last heartbeat (fresh) says no disc is ready in the tray."""
+    if not drive.present:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
+    if drive.media_status_at is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="the drive's ripper is offline (no heartbeat yet)",
+        )
+    age = datetime.now(timezone.utc) - drive.media_status_at
+    if age >= _MEDIA_STATUS_FRESHNESS:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
+        )
+    # Fast-fail when the user clicks without a disc loaded. The reading is
+    # from the heartbeat that just passed the freshness check.
+    if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=_MEDIA_STATUS_DETAIL[drive.media_status],
+        )
 
 
 _LIST_JOBS_RESPONSES: dict[int | str, dict[str, Any]] = {
@@ -236,7 +281,7 @@ async def abandon_job(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-) -> Job:
+) -> JobView:
     """Move a non-terminal job to `abandoned` and tell the ripper to clean up.
 
     Two cases the ripper handles via the `job.abandoned` WS command:
@@ -263,9 +308,99 @@ async def abandon_job(
     delete_raw = await abandon_job_transition(db, hub, job, delete_raw=req.delete_raw if req else None)
     await db.commit()
     await db.refresh(job)
+    log_job_abandoned(job, delete_raw)
 
     logger.info("abandon job_id=%s delete_raw=%s", job.id, delete_raw)
-    return job
+    return job_view(job)
+
+
+def _stop_dispatcher(request: Request) -> TranscodeDispatcher:
+    """The dispatcher that stops running tasks; 503 when the backend runs without one."""
+    dispatcher: TranscodeDispatcher | None = getattr(request.app.state, "transcode_dispatcher", None)
+    if dispatcher is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="transcode dispatcher unavailable; cannot stop a running task",
+        )
+    return dispatcher
+
+
+@router.post("/{job_id}/cancel-transcodes", response_model=JobView)
+async def cancel_job_transcodes(
+    job_id: JobIdParam,
+    request: Request,
+    user: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> JobView:
+    """Cancel every queued or running transcode task of the job. A running one (in progress, or queued and spawned)
+    is stopped and kept as CANCELLED, as `POST /api/transcodes/{id}/stop` does; a queued one the dispatcher holds
+    has no transcoder and is deleted (`task_cancel.delete_task_row`, which settles its application). A session
+    parked on the job (waiting for identify) is withdrawn as CANCELLED, as the withdraw route does. 409 when there
+    is nothing to cancel; 503 when a running task cannot be stopped for want of a dispatcher."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tasks = (await apps_and_tasks_for(db, [job.id], lock_tasks=True))[1].get(job.id, [])
+    running = [t for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None)]
+    held = [t for t in tasks if t.status == TranscodeTaskStatus.QUEUED and t not in running]
+    dispatcher = _stop_dispatcher(request) if running else None
+    # Stopped first, so the deletes below find no live task left and settle the application.
+    stopped = [await mark_task_stopped(db, hub, t, user.username) for t in running]
+    for task in held:
+        await delete_task_row(db, hub, task)
+    # A session parked on the job would start transcoding later: it is withdrawn too, CANCELLED.
+    parked = await cancel_parked_applications(db, job)
+    if not running and not held and not parked:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="job has no running or queued transcodes")
+    for application in parked:
+        await emit_session_outcome(hub, db, application, "session.cancelled")
+    await db.commit()
+    for one in stopped:
+        await after_stop_commit(db, one)
+    if dispatcher is not None:
+        for one in stopped:
+            dispatcher.stop_in_background(one.task.id)
+    await db.refresh(job)
+    log_job_transcodes_cancelled(job, len(running) + len(held), withdrawn=len(parked))
+    return (await job_list_views(db, [job]))[0]
+
+
+@router.post("/{job_id}/tracks/{track_id}/cancel-rip", response_model=TrackView, status_code=status.HTTP_202_ACCEPTED)
+async def cancel_track_rip(
+    job_id: JobIdParam,
+    track_id: TrackIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> TrackView:
+    """Cancel one title's rip. The drive's ripper stops the title's makemkvcon in a per-title rip, skips a
+    title it has not reached, or, in a rip that reads every title in one run, lets the run finish and discards the
+    title's output; it then marks the track cancelled. 409 unless the job is ripping and the title has not settled.
+    Accepted, not done: the returned track is as it stands until the ripper acts."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id))).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    tracks = (await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all()
+    track = next((t for t in tracks if t.id == track_id), None)
+    if track is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown track_id {track_id} for job {job_id}"
+        )
+    if not rip_cancellable(job.status, track.status) or job.drive_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"only a title still to be ripped can be cancelled while the job rips "
+                f"(job {enum_value_str(job.status)}, track {enum_value_str(track.status)})"
+            ),
+        )
+    await command_drop(db, hub, job, track.id, TrackStatus.CANCELLED)
+    await db.commit()
+    log_track_rip_cancelled(job, track, tracks)
+    view = TrackView.model_validate(track)
+    view.can_cancel_rip = True
+    return view
 
 
 @router.post("/{job_id}/rip-start-review", response_model=JobView)
@@ -274,7 +409,7 @@ async def rip_start_review(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-) -> Job:
+) -> JobView:
     """Operator Start for a disc held in the timed review gate.
 
     Transitions AWAITING_REVIEW -> RIPPING here (the backend owns the transition;
@@ -291,21 +426,23 @@ async def rip_start_review(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"rip-start-review only valid for awaiting_review, got {enum_value_str(job.status)}",
         )
+    failure = makemkv_failure(job)
+    if failure is not None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=scan_failure_text(failure))
     await _start_held_job(db, hub, job)
     await db.refresh(job)
     logger.info("rip-start-review job_id=%s -> ripping", job.id)
-    return job
+    return job_view(job)
 
 
 async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     """AWAITING_REVIEW -> RIPPING, plus the `rip.start` command that unblocks
     the parked ripper. The rip method and the ticks pick the invocation here, and in a per-title rip the unticked
     titles become SKIPPED: the ticks freeze at Start. Commits. 422 when every track is
-    excluded. Starting a missed video disc with no held suggestion counts it
-    as matched and releases a blocked miss, so the `unidentified` flag and the
-    blocked-miss marker go and auto-apply runs once the rip finishes. Any
-    other hold keeps its flags: a suggestion started without accepting it is
-    unconfirmed, and a missed CD rips as the placeholder it is."""
+    excluded. Starting a missed video disc counts it as matched and releases a
+    blocked miss, so the `unidentified` flag and the blocked-miss marker go and
+    auto-apply runs once the rip finishes. A missed CD keeps its flags: it rips
+    as the placeholder it is."""
     tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
     if tracks and all(t.excluded for t in tracks):
         raise HTTPException(
@@ -316,7 +453,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     await freeze_rip_plan(db, job, await resolve_min_length_override(db, job))
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
-    if job.disc_type in VIDEO_DISC_TYPES and identity_suggestion_of(job.metadata_json) is None:
+    if job.disc_type in VIDEO_DISC_TYPES:
         job.metadata_json = without_flags(job.metadata_json, "unidentified", "blocked_miss")
     db.add(job)
     await db.flush()
@@ -337,6 +474,99 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
         session=db,
     )
     await db.commit()
+
+
+# A failed title read can be retried while the ripper holds the disc parked for the operator.
+_TITLES_RETRY_STATUSES = frozenset({JobStatus.AWAITING_USER_ID, JobStatus.AWAITING_REVIEW})
+
+
+async def _locked_job(db: AsyncSession, job_id: str) -> Job:
+    """The job, its row locked for this request; 404 when there is none."""
+    job = (await db.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
+    return job
+
+
+def _require_titles_failed(job: Job, action: str) -> None:
+    """409 unless MakeMKV's title read of the job's disc has failed: the outcomes below exist only for that."""
+    if makemkv_failure(job) is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"{action} is only offered once MakeMKV has failed to read the disc",
+        )
+
+
+@router.post("/{job_id}/titles/retry", response_model=JobView)
+async def retry_titles_read(
+    job_id: JobIdParam,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> JobView:
+    """Run MakeMKV's title read again for a disc it could not read.
+
+    The failure is cleared (the card reads "pending" again, Start waiting for the titles) and the `titles.retry`
+    command tells the drive's ripper to read the disc again, on the same drive with the minimum title length its
+    scan recorded. A second press finds the read pending and is refused, so two reads never run at once. Refused
+    when the drive is gone or its last heartbeat says the disc is not in the tray.
+    """
+    job = await _locked_job(db, job_id)
+    if job.status not in _TITLES_RETRY_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"the title read can only be retried while the disc waits for review, got {enum_value_str(job.status)}",
+        )
+    _require_titles_failed(job, "retrying the title read")
+    drive = (await db.execute(select(Drive).where(col(Drive.id) == job.drive_id))).scalar_one_or_none()
+    if drive is None:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the job's drive no longer exists")
+    _require_disc_ready(drive)
+    clear_makemkv_failure(job)
+    db.add(job)
+    await db.flush()
+    await hub.emit(
+        topic=f"ripper.commands.{job.drive_id}",
+        event_type="titles.retry",
+        payload={"job_id": job.id, "drive_id": job.drive_id},
+        job_id=job.id,
+        session=db,
+    )
+    await db.commit()
+    await db.refresh(job)
+    log_titles_retry(job)
+    return job_view(job)
+
+
+@router.post("/{job_id}/rip-whole-disc", response_model=JobView)
+async def rip_whole_disc(
+    job_id: JobIdParam,
+    req: WholeDiscRipRequest,
+    _: User = Depends(require_writer),
+    db: AsyncSession = Depends(get_session),
+    hub: WSHub = Depends(get_hub),
+) -> JobView:
+    """Rip a disc MakeMKV could not read as a whole-disc dump: `data` the way a data disc rips (Data: Copy),
+    `iso` as a full-disc image (ISO dump). The job is routed through that built-in session, its titles become the
+    one dump, and the rip starts as Start starts it. dd copies what the drive returns, so a disc MakeMKV could
+    not decrypt may copy still encrypted."""
+    job = await _locked_job(db, job_id)
+    if job.status != JobStatus.AWAITING_REVIEW:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"rip-whole-disc only valid for awaiting_review, got {enum_value_str(job.status)}",
+        )
+    _require_titles_failed(job, "a whole-disc rip")
+    try:
+        await switch_to_whole_disc(db, job, req.copy_as)
+    except WholeDiscSessionMissing as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"built-in session {exc} is not seeded"
+        ) from exc
+    await _start_held_job(db, hub, job)
+    await db.refresh(job)
+    logger.info("rip-whole-disc job_id=%s copy_as=%s -> ripping", job.id, req.copy_as)
+    return job_view(job)
 
 
 @router.post("/{job_id}/rip-again", response_model=RipAgainResponse)
@@ -408,7 +638,7 @@ async def review_pause(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-) -> Job:
+) -> JobView:
     """Pause/resume ONE held disc's review countdown (per-job pause).
 
     `?paused=true` freezes this disc's auto-start countdown (waits indefinitely
@@ -446,7 +676,7 @@ async def review_pause(
     await db.commit()
     await db.refresh(job)
     logger.info("review-pause job_id=%s paused=%s", job.id, paused)
-    return job
+    return job_view(job)
 
 
 async def _resolve_media_outputs(db: AsyncSession, job_id: str) -> list[Path]:
@@ -540,14 +770,23 @@ async def _drop_job_staging(job_id: str, staging: Path) -> int:
 async def _clean_up_job_files(
     db: AsyncSession, job_id: str, *, delete_raw: bool, delete_media: bool, raw_root: Path, media_root: Path
 ) -> dict[str, int]:
-    """Delete a job's raw dir and/or its recorded media outputs. Returns the counters."""
+    """Delete a job's raw dir and/or its recorded media outputs. Returns the counters.
+
+    The file work runs in a worker thread: over a slow mount an rmtree takes minutes, and on the event loop it would
+    stall every other request (the UI, live updates, the rippers' reports) until it finished."""
     counters = _empty_delete_counters()
     if delete_raw:
-        counters["raw_dir_removed"] = remove_job_raw_dir(job_id, raw_root)
+        counters["raw_dir_removed"] = await asyncio.to_thread(remove_job_raw_dir, job_id, raw_root)
     if delete_media:
         media_outputs = await _resolve_media_outputs(db, job_id)
-        counters.update(delete_media_outputs(media_outputs, media_root=media_root))
+        counters.update(await asyncio.to_thread(delete_media_outputs, media_outputs, media_root=media_root))
     return counters
+
+
+async def _delete_job_logs(job_ids: Sequence[str]) -> None:
+    """Remove the deleted jobs' per-job logs, in a worker thread like the rest of the file cleanup."""
+    for job_id in job_ids:
+        await asyncio.to_thread(_delete_per_job_log, job_id)
 
 
 def _log_delete_summary(
@@ -608,7 +847,7 @@ async def delete_job(
     the `remove_raw_on_delete` setting decides. `delete_media=true` also
     unlinks every transcode output recorded for the job; nothing else ever
     removes library files. Backend mounts both bind paths directly, so the
-    cleanup runs synchronously here — no WS roundtrip, no dependency on the
+    cleanup runs here, in a worker thread — no WS roundtrip, no dependency on the
     ripper container being up. Per-file unlink for media (sibling re-rips
     share the `media/<Title>/` parent dir); empty parents are pruned after
     the unlink phase.
@@ -642,7 +881,7 @@ async def delete_job(
 
     await db.delete(job)
     await db.commit()
-    _delete_per_job_log(job_id)
+    await _delete_job_logs([job_id])
     _log_delete_summary(job_id, staging_dir_removed, remove_raw, delete_media, counters)
 
 
@@ -696,8 +935,7 @@ async def delete_all_jobs(
         deleted_ids.append(job.id)
 
     await db.commit()
-    for jid in deleted_ids:
-        _delete_per_job_log(jid)
+    await _delete_job_logs(deleted_ids)
     _log_bulk_delete_summary(len(deleted_ids), len(skipped), staging_dirs, remove_raw, delete_media, totals)
     return BulkDeleteJobsResponse(deleted_ids=deleted_ids, skipped_non_terminal=skipped)
 
@@ -748,27 +986,7 @@ async def manual_trigger(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"the drive already has a job in progress ({enum_value_str(live.status)})",
         )
-    if not drive.present:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the drive is not connected")
-    if drive.media_status_at is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="the drive's ripper is offline (no heartbeat yet)",
-        )
-    age = datetime.now(timezone.utc) - drive.media_status_at
-    if age >= _MEDIA_STATUS_FRESHNESS:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"the drive's ripper is offline (last heartbeat {int(age.total_seconds())}s ago)",
-        )
-
-    # Fast-fail when the user clicks Start without loading a disc. The
-    # reading is from the heartbeat that just passed the freshness check.
-    if drive.media_status is not None and drive.media_status not in _MEDIA_STATUS_READY:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=_MEDIA_STATUS_DETAIL[drive.media_status],
-        )
+    _require_disc_ready(drive)
 
     if req.session_id is not None:
         sess = (await db.execute(select(Session).where(col(Session.id) == req.session_id))).scalar_one_or_none()
@@ -796,18 +1014,61 @@ async def update_job(
     _: User = Depends(require_writer),
     db: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-    stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
-) -> Job:
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
+) -> JobView:
     """Edit user-controlled fields on a Job + optional per-track operator edits.
     Job title/year stay behind identify/resolve; track `status` stays ripper-owned
     (not in TrackEditRequest)."""
     # Lock the job row (then its tracks) so a concurrent identity write
-    # (the episode stage's apply, /identity/match) serializes with this one.
+    # (a placement run's apply, /identity/match) serializes with this one.
     job = (await db.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
     if job is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
-    await apply_manual_edits(db, job, req, hub=hub, stage_runner=stage_runner)
+    await apply_manual_edits(db, job, req, orchestrator=orchestrator, hub=hub)
+    return job_view(job)
+
+
+async def _resolvable_job(session: AsyncSession, job_id: str) -> Job:
+    """The job row, locked before the identity write (lock order: job, then tracks); 404 when unknown."""
+    job = (await session.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
+    if job is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
     return job
+
+
+def _require_resolvable(job: Job) -> None:
+    if job.status not in RESOLVABLE_JOB_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"job {job.id} is in status {enum_value_str(job.status)}, not in an identify-resolvable status",
+        )
+
+
+def _value_error(loc: tuple[str, ...], why: str, value: Any) -> dict[str, Any]:
+    return {"type": "value_error", "loc": loc, "msg": f"Value error, {why}", "input": value}
+
+
+def _check_match_provider(req: ResolveRequest) -> None:
+    """A picked match names a registered title provider; a 422 naming `provider` otherwise."""
+    if req.match is not None and title_provider(req.match.provider) is None:
+        why = f"no title provider {req.match.provider}"
+        raise RequestValidationError([_value_error(("body", "match", "provider"), why, req.match.provider)])
+
+
+def _with_checked_ids(req: ResolveRequest) -> ResolveRequest:
+    """`req` with its ids normalised to their formats; a 422 naming each unknown id key and malformed id, like any
+    other invalid field of the body."""
+    if req.external_ids is None:
+        return req
+    try:
+        ids = checked_ids(req.external_ids)
+    except IdsInvalid as e:
+        errors = [
+            _value_error(("body", "external_ids", key), why, req.external_ids.get(key))
+            for key, why in e.problems.items()
+        ]
+        raise RequestValidationError(errors) from e
+    return req.model_copy(update={"external_ids": ids})
 
 
 @router.post("/{job_id}/resolve", response_model=ResolveResponse)
@@ -817,80 +1078,78 @@ async def resolve(
     _: User = Depends(require_writer),
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-    stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
 ) -> ResolveResponse:
-    # Lock the job row before the identity write (lock order: job, then tracks).
-    job = (await session.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
-    if job.status not in RESOLVABLE_JOB_STATUSES:
+    """The operator names the work (the identify dialog): stored as their claims and settled."""
+    _check_match_provider(req)
+    req = _with_checked_ids(req)
+    job = await _resolvable_job(session, job_id)
+    _require_resolvable(job)
+    change = resolved_identity(job, req)
+    return await apply_operator_identity(session, job, change, orchestrator=orchestrator, hub=hub, trigger="resolve")
+
+
+def _offered_rows(report: IdentifyReport) -> tuple[int, bool]:
+    """How many of the report's candidates an accept may pick from, and whether it must pick one: a close shortlist
+    offers its rows and needs a pick, an ambiguous CD layout offers every release it fits (the held one first), any
+    other held match only itself."""
+    if HoldReason.CLOSE in report.hold_reasons:
+        return report.shortlist, True
+    if HoldReason.AMBIGUOUS_TOC in report.hold_reasons:
+        return len(report.candidates), False
+    return 0, False
+
+
+def _accepted_index(report: IdentifyReport, alternative: int | None) -> int:
+    """The candidate an accept applies (422 for a pick the report does not offer)."""
+    offered, pick_required = _offered_rows(report)
+    if alternative is None and not pick_required:
+        return 0
+    if not offered and alternative is not None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="this match has no alternatives")
+    if alternative is None or alternative >= offered:
         raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"job {job_id} is in status {enum_value_str(job.status)}, not in an identify-resolvable status",
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="pick one of the shortlisted titles (alternative)"
         )
-    return await resolve_identity(session, job, req, hub=hub, stage_runner=stage_runner)
+    return alternative
+
+
+def _held_report(job: Job) -> IdentifyReport:
+    """The job's identify report while it holds a candidate for the operator; 409 otherwise."""
+    report = stored_report(job)
+    if report is None or report.held is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=f"job {job.id} has no identity suggestion to accept"
+        )
+    return report
 
 
 @router.post("/{job_id}/identity/accept", response_model=ResolveResponse)
 async def accept_identity_suggestion(
     job_id: JobIdParam,
+    req: AcceptIdentityRequest | None = None,
     _: User = Depends(require_writer),
     session: AsyncSession = Depends(get_session),
     hub: WSHub = Depends(get_hub),
-    stage_runner: EpisodeStageRunner | None = Depends(get_stage_runner),
+    orchestrator: IdentifyOrchestrator = Depends(get_identify),
 ) -> ResolveResponse:
-    """Confirm the confident match identify held because the media type's
-    auto-apply switch was off.
-
-    Applies the stored hit exactly as identify would have, then hands the
-    job to the resolve path (provenance, fan-out, `identify.resolved`, the
-    episode stage). The status is settled first: a held disc is released to
-    rip when the review gate is off, or gets the gate's countdown when it is
-    on; a pause keeps it held with no countdown until un-pause stamps one;
-    a ripped placeholder follows resolve's promote rule. A job also held as
-    previously ripped keeps that hold untouched (status, no countdown).
-    """
-    job = (await session.execute(select(Job).where(col(Job.id) == job_id).with_for_update())).scalar_one_or_none()
-    if job is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown job_id: {job_id}")
-    suggestion = identity_suggestion_of(job.metadata_json)
-    if suggestion is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=f"job {job_id} has no identity suggestion to accept"
-        )
-    if job.status not in RESOLVABLE_JOB_STATUSES:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"job {job_id} is in status {job.status.value}, not in an identify-resolvable status",
-        )
-    cfg = (await session.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    before_identity = identity_snapshot(job)
-    now = datetime.now(timezone.utc)
-    result = suggestion_to_result(suggestion)
-    job.metadata_json = without_identity_suggestion(job.metadata_json)
-    apply_identity_result(job, result, now=now)
-    if previously_ripped_job_id(job.metadata_json) is not None:
-        # The previously-ripped hold still wins: identifying the disc neither
-        # releases it nor starts a countdown; Rip again / Discard leave it.
-        pass
-    elif job.status == JobStatus.AWAITING_REVIEW:
-        paused = cfg is not None and bool(cfg.ripping_paused)
-        if cfg is not None and cfg.hold_for_review:
-            job.wait_start_time = None if paused else now
-        elif paused:
-            job.wait_start_time = None
-        else:
-            job.status = JobStatus.IDENTIFIED
-    # The hit's ids are a provider's, not the operator's: one in an odd format
-    # is left out of the request rather than failing the accept.
-    ids, dropped = ExternalIdsInput.well_formed(external_ids_of(result))
-    if dropped:
-        logger.warning("accept job_id=%s: malformed suggestion ids left out: %s", job.id, ", ".join(dropped))
-    req = ResolveRequest(title=result.title, year=result.year, media_type=MediaType(result.kind), external_ids=ids)
-    logger.info("accept job_id=%s: %s suggestion %r applied -> %s", job.id, result.kind, result.title, job.status.value)
-    return await resolve_identity(
-        session, job, req, hub=hub, stage_runner=stage_runner, before_identity=before_identity
-    )
+    """Confirm a match identify held for the operator: the held one (auto-apply off), one row of a close shortlist
+    (`alternative`, required), or one release of an ambiguous CD layout (`alternative`, the held one by default).
+    The candidate's full record is asked of its provider once (the report's stored fields stand in when the provider
+    has none) and applied as the operator's choice. The job's status follows from that: released, counting down,
+    still held as previously ripped, or a finished placeholder made ripped. Then the resolve pass runs (fan-out,
+    `identify.resolved`, placement)."""
+    alternative = req.alternative if req is not None else None
+    job = await _resolvable_job(session, job_id)
+    report = _held_report(job)
+    _require_resolvable(job)
+    index = _accepted_index(report, alternative)
+    candidate = candidate_result(report, index)
+    cfg = await load_config(session)
+    record = await accepted_record(orchestrator.providers(cfg), candidate, job.id)
+    logger.info("accept job_id=%s: %s %r applied", job.id, record.kind, record.title)
+    change = accepted_identity(job, record, index)
+    return await apply_operator_identity(session, job, change, orchestrator=orchestrator, hub=hub, trigger="accept")
 
 
 @router.post("/{job_id}/transcode", response_model=ApplySessionResponse)
@@ -911,6 +1170,7 @@ async def apply_session(
             job=job,
             session_id=req.session_id,
             overwrite=req.overwrite,
+            replace_job_ids=req.replace_job_ids,
             created_by_user_id=user.id,
             source="manual",
             hub=hub,
@@ -934,7 +1194,7 @@ async def apply_session(
             status_code=status.HTTP_409_CONFLICT,
             detail={
                 "message": "output_path collisions detected",
-                "collisions": [c.model_dump() for c in outcome.collisions],
+                "collisions": [c.model_dump(mode="json") for c in outcome.collisions],
             },
         )
 
@@ -956,11 +1216,24 @@ async def apply_session(
             detail=outcome.error_detail or "no enabled device has verified this encoder",
         )
 
+    if outcome.skipped_reason == "schema_pending":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=outcome.error_detail or "waiting for the HandBrake schema",
+        )
+
+    if outcome.skipped_reason == "ten_bit_unavailable":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=outcome.error_detail or "no enabled device has verified 10-bit for this encoder",
+        )
+
     assert outcome.application is not None
     return ApplySessionResponse(
         session_application=SessionApplicationView.model_validate(outcome.application),
         tasks=[TranscodeTaskView.model_validate(t) for t in outcome.tasks],
-        collisions=[],
+        # On a park, the paths its outputs would collide with: a warning, not a refusal.
+        collisions=outcome.collisions,
         idempotent=outcome.idempotent,
     )
 

@@ -4,7 +4,8 @@
 # Debian's `handbrake-cli` package ships with NO hardware encoders (only x264/
 # x265/SVT-AV1 software), so we compile HandBrakeCLI from source with the HW
 # encoders enabled: --enable-nvenc (NVIDIA), --enable-qsv (Intel), --enable-vce
-# (AMD VCN). The runtime stage below copies this binary over Debian's, reusing
+# (AMD VCN). --enable-nvdec builds in NVDEC (NVIDIA hardware decode), used when
+# the hardware-decoding behaviour is Auto. The runtime stage below copies this binary over Debian's, reusing
 # Debian's dependency closure. Trixie builder so sonames match the runtime
 # (both stages move together: bookworm's intel-media-va-driver-non-free 23.1 /
 # libmfx-gen 23.x predate Intel Arc Battlemage (B580); trixie ships 25.2.3 /
@@ -57,8 +58,10 @@ RUN set -eux; \
 # `--launch` runs the build immediately; contrib libs (incl. nv-codec-headers
 # and oneVPL) are fetched + built by HandBrake's own contrib system.
 RUN ./configure --launch-jobs="$(nproc)" --launch --disable-gtk \
-        --enable-qsv --enable-nvenc --enable-vce \
-    && strip build/HandBrakeCLI
+        --enable-qsv --enable-nvenc --enable-nvdec --enable-vce \
+    && strip build/HandBrakeCLI \
+    && grep -Eq '^FEATURE\.nvdec[[:space:]]*=[[:space:]]*1' build/GNUmakefile \
+    && ./build/HandBrakeCLI --help 2>&1 | grep -q -- '--enable-hw-decoding'
 
 # Dump the HandBrake preset schema (template keys and defaults, encoder preset/
 # tune/profile/level lists, quality limits, filters, built-in presets) from the
@@ -201,11 +204,23 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 # ---- runtime image: amd ---------------------------------------------------
-# mesa-va-drivers: the AMD VAAPI driver (VCN encode) on top of `base`.
+# mesa-va-drivers: the AMD VAAPI driver (VCN encode) on top of `base`, from
+# trixie-backports. Trixie's own Mesa 25.0.7 crashes the video engine of an
+# RX 9070 (VCN 5) on every PAL-sized H.265 encode; backports' 26.1.6 does not.
 FROM base AS amd
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends mesa-va-drivers \
+RUN printf '%s\n' \
+        'Types: deb' \
+        'URIs: http://deb.debian.org/debian' \
+        'Suites: trixie-backports' \
+        'Components: main' \
+        'Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp' \
+        > /etc/apt/sources.list.d/backports.sources \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends -t trixie-backports mesa-va-drivers \
     && rm -rf /var/lib/apt/lists/*
+# A spawned container keeps nothing, and Mesa complains in every encode's output
+# when the PUID user cannot create the cache folder.
+ENV MESA_SHADER_CACHE_DISABLE=true
 
 # ---- default target -------------------------------------------------------
 # Last stage, so a plain `docker build` (no --target) produces the base image.

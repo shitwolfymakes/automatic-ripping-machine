@@ -278,6 +278,16 @@ async def test_emit_prunes_expired_entries_of_other_topics() -> None:
     assert list(hub._last_progress) == [("transcode.progress.tsk_1", "tsk_1")]
 
 
+async def test_replay_sends_the_last_staging_progress_of_a_track() -> None:
+    hub = WSHub(clock=_Clock())
+    await _emit_progress(hub, "trk_1", 40, topic="staging.progress.trk_1")
+
+    late = _FakeWS()
+    await hub.replay_progress(late, "staging.progress.trk_1")  # type: ignore[arg-type]
+
+    assert [(f["topic"], f["payload"]["progress_pct"]) for f in late.sent] == [("staging.progress.trk_1", 40)]
+
+
 async def test_replay_only_for_the_requested_topic() -> None:
     hub = WSHub(clock=_Clock())
     await _emit_progress(hub, "trk_1", 10)

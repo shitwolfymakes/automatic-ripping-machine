@@ -7,7 +7,7 @@ from arm_common import TrackStage
 
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0056_rip_method"
 _REV = "0057_track_stages"
 
 

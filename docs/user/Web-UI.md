@@ -38,6 +38,15 @@ search offers the same Movie/TV toggle (it defaults to TV for episodic discs),
 and applying a result stores the show's TMDb, IMDb and TVDB ids so episodes can
 be matched.
 
+Before a DVD or Blu-ray rips, the **Rip** line says whether ARM will rip the
+**Full disc** or only the **Single titles** you ticked, and why. With the
+**Auto** rip method, ARM adds up the sizes of the ticked titles and compares
+them with every title MakeMKV would write: from the threshold in Settings,
+Ripping, upwards it rips the full disc in one pass, and below it only the
+ticked titles. Changing a tick, the rip method or the threshold updates a disc
+that is still waiting. **Change** sets the method for that one disc, and
+**Use the settings** undoes it.
+
 TV jobs also get a **Match Episodes** tab. It shows where each track's season
 and episode came from, lists the other sources that matched (TMDb, TVmaze,
 TVDB), and offers a suggestion when ARM was not confident enough to apply a

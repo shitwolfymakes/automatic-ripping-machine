@@ -6,6 +6,8 @@
 	import type { JobDetail } from '$lib/stores/job-detail.svelte';
 	import type { JobView } from '$lib/types/api.gen';
 	import { effectiveJobStatus } from '$lib/jobs/status';
+	import { isUnmatched } from '$lib/jobs/match';
+	import { videoKindOf } from '$lib/jobs/type';
 
 	interface Props {
 		job: JobView;
@@ -15,9 +17,12 @@
 	}
 
 	let { job, jobDetail, onsavetitle, children }: Props = $props();
+
+	let unmatched = $derived(isUnmatched(job, jobDetail.jobMeta, videoKindOf(job.disc_type, job.media_type).isTv));
 </script>
 
-<div class="flex flex-wrap items-center gap-2 job-detail-title-bar">
+<div class="job-title-row">
+	<div class="job-title-badge"><StatusBadge status={effectiveJobStatus(job)} size="hero" /></div>
 	<h1 class="job-detail-title">
 		<InlineField
 			label="Title"
@@ -25,68 +30,53 @@
 			canEdit={$isAdmin && jobDetail.canResolve}
 			onsave={(raw) => onsavetitle(raw)}
 		/>
+		{#if unmatched}<span class="job-title-unmatched">not matched yet</span>{/if}
 	</h1>
-	{#if job.year}
-		<span class="job-detail-year">({job.year})</span>
-	{/if}
-	<StatusBadge status={effectiveJobStatus(job)} />
-	{#if jobDetail.isVideoDisc && !$isAdmin}
-		<span class="badge" data-testid="media-type-text">{job.media_type === 'tv' ? 'TV' : 'Movie'}</span>
-	{/if}
-	{#if jobDetail.jobMeta.imdb_id && !jobDetail.isCdDisc}
-		<a
-			href="https://www.imdb.com/title/{jobDetail.jobMeta.imdb_id}"
-			target="_blank"
-			rel="noopener noreferrer"
-			class="badge badge-imdb job-detail-imdb-badge">IMDb</a
-		>
-	{/if}
-	{#if jobDetail.jobMeta.multi_title}
-		<span class="badge badge-sm job-detail-multi-title-badge">Multi-Title</span>
-	{/if}
-	{#if jobDetail.jobMeta.source_type === 'iso'}
-		<span class="job-detail-source-badge">ISO</span>
-	{:else if jobDetail.jobMeta.source_type === 'folder'}
-		<span class="job-detail-source-badge">Folder</span>
-	{/if}
 
 	<!-- Action buttons pushed right -->
 	{@render children()}
 </div>
 
 <style>
-	.job-detail-title-bar {
+	.job-title-row {
+		position: relative;
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		justify-content: space-between;
+		gap: 0.75rem;
+		min-height: 4rem;
+		padding: 0.875rem 1.25rem;
 		border-bottom: 1px solid var(--color-border);
-		padding: 0.75rem 1.25rem;
+	}
+	/* Phones and tablets: the badge takes its own line above the title. */
+	.job-title-badge {
+		display: flex;
+		flex-basis: 100%;
+		justify-content: center;
+	}
+	/* Wide screens: the badge sits centred over the row, as the job editor design draws it. */
+	@media (min-width: 1024px) {
+		.job-title-badge {
+			position: absolute;
+			top: 0.6875rem;
+			left: 50%;
+			transform: translateX(-50%);
+		}
 	}
 	.job-detail-title {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 0.5rem;
+		min-width: 0;
 		font-size: 1.25rem;
 		line-height: 1.75rem;
-		font-weight: 700;
+		font-weight: 600;
 		color: var(--color-text);
 	}
-	.job-detail-year {
-		font-size: 1rem;
-		line-height: 1.5rem;
+	.job-title-unmatched {
+		font-weight: 400;
 		color: var(--color-text-faint);
-	}
-	.job-detail-imdb-badge {
-		border-radius: 9999px;
-		padding: 0.125rem 0.625rem;
-		font-size: 10px;
-	}
-	.job-detail-multi-title-badge {
-		border-radius: 9999px;
-		text-transform: uppercase;
-		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-accent-3);
-	}
-	.job-detail-source-badge {
-		border-radius: var(--radius-sm);
-		padding: 0.125rem 0.5rem;
-		font-size: 10px;
-		font-weight: 500;
-		background: color-mix(in srgb, var(--color-accent-3) 15%, transparent);
-		color: var(--color-accent-3);
 	}
 </style>

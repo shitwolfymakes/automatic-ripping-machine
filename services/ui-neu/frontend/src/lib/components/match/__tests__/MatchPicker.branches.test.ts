@@ -13,6 +13,7 @@ import MatchPicker from '../MatchPicker.svelte';
 // - select's `if (!row) return;` guard: select is only called with the index of
 //   a rendered row, or with 0 when the list is non-empty, so `results[index]`
 //   is always set when it runs.
+// The heading's `{results.length}` also compiles to `(...) ?? ''`; a length is never nullish.
 
 vi.mock('$lib/api/jobs', () => ({ fetchMatchDetails: vi.fn() }));
 import { fetchMatchDetails } from '$lib/api/jobs';
@@ -25,24 +26,40 @@ const rows = [
 		kind: 'tv',
 		provider: 'tvmaze',
 		external_ids: { tvmaze: '1' },
-		facts: null
+		extension: null
 	},
-	{ title: 'The Night Stalker', year: 1972, kind: 'tv', provider: 'tvmaze', external_ids: { tvmaze: '2' }, facts: null }
+	{
+		title: 'The Night Stalker',
+		year: 1972,
+		kind: 'tv',
+		provider: 'tvmaze',
+		external_ids: { tvmaze: '2' },
+		extension: null
+	}
 ];
 const props = (o = {}) => ({
 	results: rows,
 	query: 'Kolchak: The Night Stalker',
-	year: '1974',
 	providerLabel: 'TVmaze',
 	canUse: true,
 	useLabel: 'Use this match',
 	applying: false,
 	onclose: vi.fn(),
 	onuse: vi.fn(),
+	canLoadMore: false,
+	loadingMore: false,
+	onloadmore: vi.fn(),
 	...o
 });
 const detail = (title: string, cast: string[]) => ({
-	candidates: [{ title, kind: 'tv', provider: 'tvmaze', facts: { cast, genres: [], creators: [] } }]
+	candidates: [
+		{
+			title,
+			kind: 'tv',
+			provider: 'tvmaze',
+			extension: { kind: 'video' as const, facts: { cast, genres: [], creators: [] } }
+		}
+	]
 });
 const settle = async () => {
 	await tick();
@@ -55,22 +72,22 @@ describe('MatchPicker empty list', () => {
 		vi.clearAllMocks();
 	});
 
-	it('shows 0 RESULTS, no detail pane and fetches nothing', () => {
+	it('shows 0 results, no detail pane and fetches nothing', () => {
 		renderComponent(MatchPicker, { props: props({ results: [] }) });
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/^0 results for /)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).not.toHaveBeenCalled();
 	});
 
-	it('a list that empties shows 0 RESULTS, drops the detail pane and fetches nothing more', async () => {
+	it('a list that empties shows 0 results, drops the detail pane and fetches nothing more', async () => {
 		mockDetails.mockResolvedValue(detail('Kolchak: The Night Stalker', ['A']));
 		const { rerender } = renderComponent(MatchPicker, { props: props() });
 		await screen.findByText('A');
 		expect(mockDetails).toHaveBeenCalledTimes(1);
 		await rerender(props({ results: [] }));
 		await settle();
-		expect(screen.getByText('0 RESULTS')).toBeInTheDocument();
+		expect(screen.getByText(/^0 results for /)).toBeInTheDocument();
 		expect(screen.queryByRole('heading')).toBeNull();
 		expect(screen.queryByRole('button', { name: 'Use this match' })).toBeNull();
 		expect(mockDetails).toHaveBeenCalledTimes(1);
@@ -97,7 +114,7 @@ describe('MatchPicker details cache', () => {
 		expect(onselect).toHaveBeenCalledOnce();
 		expect(onselect.mock.calls[0][0]).toMatchObject({
 			title: 'Kolchak: The Night Stalker',
-			facts: { cast: ['A'] }
+			extension: { kind: 'video', facts: { cast: ['A'] } }
 		});
 		expect(onselect.mock.calls[0][1]).toBe(0);
 		expect(mockDetails).toHaveBeenCalledTimes(2);

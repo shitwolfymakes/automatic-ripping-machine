@@ -4,19 +4,23 @@
 	import type { JobView, TrackView, ScanResult } from '$lib/types/api.gen';
 	import { DiscReviewData } from '$lib/stores/disc-review-data.svelte';
 	import { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
-	import { parkedSessionLine } from '$lib/sessions/parked-session';
-	import { removeRawOnAbandon, removeRawOnDelete, transcodeRuntimeEnabled } from '$lib/stores/config';
+	import { parkedNotes, parkedSessionLine } from '$lib/sessions/parked-session';
+	import { removeRawOnAbandon, removeRawOnDelete } from '$lib/stores/config';
 	import { PARTIAL_RIP_SUBJECT, rawFolderDeleteNote } from '$lib/jobs/raw-delete-note';
 	import { readJobMetadata } from '$lib/jobs/metadata';
+	import { isVideoDiscType, videoKindOf } from '$lib/jobs/type';
 	import { episodeStatus } from '$lib/episodes/status';
 	import { handSetTrackCount } from '$lib/jobs/track-fields';
+	import { heldReportOf, previouslyRippedJobId, reviewPhaseBadge } from '$lib/jobs/review';
+	import { reviewGateOf } from '$lib/jobs/review-gate';
 	import {
-		identitySuggestionOf,
-		isRippedAwaitingIdentity,
-		previouslyRippedJobId,
-		reviewPhaseBadge
-	} from '$lib/jobs/review';
-	import { appliedSessionName, reviewSourceRow, reviewStatusLabel } from '$lib/jobs/review-card';
+		appliedSessionName,
+		cancelWording,
+		reviewCountdown,
+		reviewSourceRow,
+		reviewStatusLabelOf,
+		titlesFailedNote
+	} from '$lib/jobs/review-card';
 	import DiscReviewActions from './disc-review/DiscReviewActions.svelte';
 	import DiscReviewFacts from './disc-review/DiscReviewFacts.svelte';
 	import DiscReviewStatusBar from './disc-review/DiscReviewStatusBar.svelte';
@@ -30,6 +34,7 @@
 	import JobInfoForm from '../jobs/JobInfoForm.svelte';
 	import ReviewTracksTable from '../jobs/ReviewTracksTable.svelte';
 	import IdentitySuggestionBanner from '../jobs/IdentitySuggestionBanner.svelte';
+	import ParkedSessionNotes from '../jobs/ParkedSessionNotes.svelte';
 	import MediaTypeSwitch from '../episodes/MediaTypeSwitch.svelte';
 	import EpisodeMatchPanel from '../episodes/EpisodeMatchPanel.svelte';
 	import { EpisodeMatching, watchEpisodeMatching } from '$lib/stores/episode-matching.svelte';
@@ -54,14 +59,18 @@
 
 	let { job, drive, paused = false, manualWaitSeconds = 60, onrefresh, ondismiss }: Props = $props();
 
-	// awaiting_review = the timed review gate (Start / countdown); other waiting
-	// statuses (awaiting_user_id / ripped_awaiting_identify) are identify-only.
-	let isReviewGate = $derived(job?.status === 'awaiting_review');
 	// The countdown is frozen by the global pause OR this disc's own pause.
 	let countdownPaused = $derived(paused || !!job?.manual_pause);
 
 	const reviewData = new DiscReviewData(() => job?.id);
 	const sections = new ReviewSections();
+	// The first time a movie reaches review, its titles open (once per card).
+	let titlesOpenedByDefault = false;
+	$effect(() => {
+		if (titlesOpenedByDefault || job?.status !== 'awaiting_review' || job.media_type !== 'movie') return;
+		titlesOpenedByDefault = true;
+		sections.openByDefault('titles');
+	});
 	let episodePanel = $state<{ reload: () => Promise<void> } | undefined>(undefined);
 	// "Matching episodes..." while the Backend re-matches after a series pick or a
 	// flip to TV; job.identity_updated for this job (or a timeout) ends it.
@@ -78,71 +87,68 @@
 	// v3 classifies disc kind via disc_type. cd → music, data → data, the rest
 	// are video.
 	let isMusic = $derived(job?.disc_type === 'cd');
-	let isData = $derived(job?.disc_type === 'data');
-	let isVideo = $derived(!isMusic && !isData);
+	let isVideo = $derived(isVideoDiscType(job?.disc_type));
+	// Video and music discs always have a titles panel; a data disc only once it has tracks or scanned titles.
+	let hasTitles = $derived(isVideo || isMusic || tracks.length > 0 || scanTitles.length > 0);
 	// Prefer the reloaded detail (fresh after an apply/resolve) over the list-level
 	// `job` prop, so the poster/title update immediately without a full dashboard
 	// refresh. Falls back to the prop before the first detail load. Only read
 	// inside the `{#if !job}{:else}` branch, where `job` is guaranteed defined.
 	let displayJob = $derived((reviewData.detail?.job ?? job) as JobView);
-	let status = $derived(displayJob.status);
-	// The rip is done but identification never landed: the ripped placeholder,
-	// or a ripped (or partial) job still flagged unidentified.
-	let rippedNeedsIdentity = $derived.by(() => {
-		const current = reviewData.detail?.job ?? job;
-		return !!current && isRippedAwaitingIdentity(current);
-	});
-	// "Start rip" (save + start) stays available through the whole review phase —
-	// including after a metadata Save has identified the disc — so saving never
-	// removes the way to start the rip. On a disc that already ripped the same
-	// button only saves the identity. Cancel still abandons.
-	let canStart = $derived(
-		['awaiting_user_id', 'awaiting_review', 'identified'].includes(status) || rippedNeedsIdentity
+	// The review gate follows the live list status; the other start rules read the loaded detail.
+	let gate = $derived(
+		reviewGateOf(
+			displayJob,
+			reviewData.detail?.titles_read,
+			actions.titlesRetryPending,
+			job?.status ?? displayJob.status
+		)
 	);
-	// Post-rip phase: the disc already ripped, has its identity, and is awaiting
-	// a transcode session. The card comes back so the operator can apply a
-	// session (which starts the transcode) and fix metadata. No countdown, and
-	// "Apply session" is primary.
-	let isPostRip = $derived(['ripped', 'ripped_partial'].includes(status) && !rippedNeedsIdentity);
-
+	let {
+		isReviewGate,
+		rippedNeedsIdentity,
+		canStart,
+		isPostRip,
+		startBlocked,
+		titlesFailed,
+		wholeDiscOffered,
+		retryPending
+	} = $derived(gate);
+	// MakeMKV's title read: Start waits for it, and a failed read keeps the card with the reason. Read
+	// apart from the gate, whose flags carry only the read's state.
+	let titlesRead = $derived(reviewData.detail?.titles_read);
+	let failedNote = $derived(titlesFailedNote(titlesRead?.failure?.reason, wholeDiscOffered));
 	// Episode matching is for TV video discs only, as on the job page.
-	let isTv = $derived(isVideo && displayJob.media_type === 'tv');
-	// The ripper holds the countdown while the episode placement is a guess; the card only says so.
-	let countdownHeld = $derived(isTv && !!displayJob.episodes_unsure ? 'Held: episodes are a guess' : null);
+	let isTv = $derived(videoKindOf(job?.disc_type, displayJob.media_type).isTv);
+	let countdown = $derived(reviewCountdown(displayJob, countdownPaused));
 	// An ISO rip's drive is a still-enrolled virtual drive; once the rip
 	// completes that drive retires and reads as a plain drive, matching the
 	// card leaving the dashboard.
 	let fromIso = $derived(liveSource(drive) !== null);
+	// An ISO source has no tray, so Cancel ejects only a real disc.
+	let ejects = $derived(titlesFailed && !fromIso);
 
 	let jobMeta = $derived(readJobMetadata(displayJob.metadata_json, displayJob));
 
 	// on_previously_ripped = hold: this disc matched an earlier rip. No
 	// countdown runs; the operator chooses Rip again (Start) or Discard (Cancel).
 	let previousId = $derived(isReviewGate ? previouslyRippedJobId(displayJob) : null);
-	// The Cancel confirmation's wording: a held repeat disc is discarded, an ISO
-	// rip also loses its virtual drive, and either way the raw-files setting
-	// decides the partial rip.
-	let cancelVerb = $derived(previousId ? 'Discard' : 'Cancel');
-	let cancelQuestion = $derived(fromIso ? 'Cancel this rip and remove the virtual drive?' : `${cancelVerb} this job?`);
-	let cancelMessage = $derived(`${cancelQuestion} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`);
+	// The Cancel confirmation's wording; the raw-files setting decides the partial rip.
+	let cancelText = $derived(cancelWording({ ejects, previouslyRipped: !!previousId, fromIso }));
+	let cancelMessage = $derived(
+		`${cancelText.question} ${rawFolderDeleteNote($removeRawOnAbandon, PARTIAL_RIP_SUBJECT)}`
+	);
 	let previous = $derived(reviewData.detail?.previous_rip ?? null);
 	// A confident match identify held for confirmation (auto-apply off).
-	let suggestion = $derived(identitySuggestionOf(displayJob));
-	let statusLabel = $derived(
-		reviewStatusLabel({
-			previouslyRipped: !!previousId,
-			suggestion: !!suggestion,
-			reviewGate: isReviewGate,
-			postRip: isPostRip,
-			rippedNeedsIdentity
-		})
-	);
+	let suggestion = $derived(heldReportOf(displayJob));
+	let statusLabel = $derived(reviewStatusLabelOf(displayJob, gate, !!previousId, titlesRead?.state));
 	// Null off a TV video disc and after the rip; the Episodes button follows it.
 	let episodeRow = $derived(
 		isTv ? episodeStatus(displayJob, reviewData.detail ? tracks : null, matching.active) : null
 	);
 	let sourceRow = $derived(reviewSourceRow(displayJob, drive));
-	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames, $transcodeRuntimeEnabled));
+	let parkedLine = $derived(parkedSessionLine(displayJob, reviewData.sessionNames));
+	let hasParkedNotes = $derived(parkedNotes(displayJob, reviewData.sessionNames).length > 0);
 	let appliedSession = $derived(appliedSessionName(parkedLine, jobMeta.pending_session_id, reviewData.sessionNames));
 
 	// Header phase pill. For a post-rip job that already HAS a session pending but
@@ -182,6 +188,13 @@
 		handleTitleApply();
 	}
 
+	// Refreshes the dashboard and reloads the card after a retry; answers where the title read now stands.
+	async function refreshAfterRetry() {
+		onrefresh?.();
+		await reviewData.loadDetail();
+		return reviewData.detail?.titles_read?.state;
+	}
+
 	function handleSessionApplied() {
 		showApplySession = false;
 		onrefresh?.();
@@ -217,8 +230,8 @@
 			label={statusLabel}
 			waitStartTime={isReviewGate ? job.wait_start_time : null}
 			waitSeconds={manualWaitSeconds}
-			paused={countdownPaused || !!countdownHeld}
-			held={countdownHeld}
+			paused={countdown.paused}
+			held={countdown.held}
 			onpause={!$isAdmin || paused ? undefined : () => actions.setPaused(job, true)}
 			onresume={!$isAdmin || paused ? undefined : () => actions.setPaused(job, false)}
 			busy={actions.pauseBusy}
@@ -234,7 +247,10 @@
 
 			<div class="disc-review-widget-content">
 				<div class="disc-review-widget-title-row">
-					<span class="disc-review-widget-phase-badge" style:--phase-accent={phaseBadge.accent}>{phaseBadge.label}</span
+					<span
+						class="disc-review-widget-phase-badge"
+						style:--phase-accent={phaseBadge.accent}
+						style:--phase-ink={phaseBadge.ink}>{phaseBadge.label}</span
 					>
 					<h3 class="disc-review-widget-title" title={displayTitle}>
 						{displayTitle}
@@ -259,9 +275,20 @@
 					{isPostRip}
 					{episodeRow}
 					{sourceRow}
+					{tracks}
+					{isReviewGate}
 					{appliedSession}
 					onopenseason={sections.openSeason}
 					onopenepisodes={() => sections.open('episodes')}
+					canEditRip={$isAdmin && canStart && !rippedNeedsIdentity}
+					onsetversions={async (one) => {
+						await actions.setVersions(displayJob, one);
+						reviewData.loadDetail();
+					}}
+					onsetripmethod={async (method) => {
+						await actions.setRipMethod(displayJob, method);
+						reviewData.loadDetail();
+					}}
 				/>
 			</div>
 		</div>
@@ -270,8 +297,21 @@
 			<PreviouslyRippedNotice {previous} loading={reviewData.initialLoading} />
 		{/if}
 
+		{#if hasParkedNotes}
+			<div class="disc-review-widget-banner stack stack-sm">
+				<ParkedSessionNotes
+					job={displayJob}
+					{tracks}
+					sessionNames={reviewData.sessionNames}
+					canAct={$isAdmin}
+					onapplied={handleSessionApplied}
+					onwithdrawn={handleSessionApplied}
+				/>
+			</div>
+		{/if}
+
 		{#if suggestion}
-			<div class="disc-review-widget-suggestion">
+			<div class="disc-review-widget-banner">
 				<IdentitySuggestionBanner
 					job={displayJob}
 					canAct={$isAdmin}
@@ -284,6 +324,13 @@
 					}}
 				/>
 			</div>
+		{/if}
+
+		{#if titlesFailed}
+			<p class="alert alert-danger disc-review-widget-error" data-testid="makemkv-failure">
+				{titlesRead?.message ?? 'MakeMKV could not read this disc.'}
+				{failedNote}
+			</p>
 		{/if}
 
 		<!-- Error banner -->
@@ -305,14 +352,22 @@
 			{actions}
 			{isVideo}
 			{isMusic}
+			{hasTitles}
 			{isPostRip}
 			{canStart}
+			{startBlocked}
 			{episodeRow}
 			previouslyRipped={!!previousId}
 			{fromIso}
+			{titlesFailed}
+			{retryPending}
+			{wholeDiscOffered}
+			{ejects}
 			onapplysession={() => (showApplySession = true)}
 			oncancel={() => (actions.confirmCancel = true)}
 			onstartrip={() => actions.startRip(job, reviewData.detail?.job, () => isReviewGate)}
+			onretrytitles={() => actions.retryTitles(job, refreshAfterRetry)}
+			onripwholedisc={(copyAs) => actions.ripWholeDisc(job, copyAs)}
 		/>
 
 		<!-- Expanded sections -->
@@ -346,6 +401,30 @@
 			</div>
 		{/if}
 
+		{#if sections.isOpen('titles') && hasTitles}
+			<!-- Scanned titles (pre-rip) / tracks (post-rip) -->
+			<div class="disc-review-widget-panel">
+				{#if reviewData.initialLoading}
+					<p class="disc-review-widget-loading">Loading...</p>
+				{:else}
+					<ReviewTracksTable
+						job={displayJob}
+						{tracks}
+						{scanTitles}
+						{isVideo}
+						{isTv}
+						{isMusic}
+						fileNames={reviewData.fileNames}
+						titlesPending={titlesRead?.state === 'pending'}
+						onrefresh={() => {
+							onrefresh?.();
+							reviewData.loadDetail();
+						}}
+					/>
+				{/if}
+			</div>
+		{/if}
+
 		{#if sections.isOpen('info')}
 			<JobInfoForm
 				{job}
@@ -359,38 +438,24 @@
 					reviewData.loadDetail();
 				}}
 			/>
-			<!-- Scanned titles (pre-rip) / tracks (post-rip) live at the bottom of the Info tab -->
-			<div class="disc-review-widget-panel-top">
-				{#if reviewData.initialLoading}
-					<p class="disc-review-widget-loading">Loading...</p>
-				{:else}
-					<ReviewTracksTable
-						{job}
-						{tracks}
-						{scanTitles}
-						{isVideo}
-						{isTv}
-						{isMusic}
-						fileNames={reviewData.fileNames}
-						onrefresh={() => {
-							onrefresh?.();
-							reviewData.loadDetail();
-						}}
-					/>
-				{/if}
-			</div>
 		{/if}
 	</div>
 
 	{#if showApplySession}
-		<ApplySessionDialog {job} onclose={() => (showApplySession = false)} onapplied={handleSessionApplied} />
+		<ApplySessionDialog
+			{job}
+			{tracks}
+			onclose={() => (showApplySession = false)}
+			onapplied={handleSessionApplied}
+			onopenepisodes={isTv ? () => sections.open('episodes') : undefined}
+		/>
 	{/if}
 
 	<ConfirmDialog
 		open={actions.confirmCancel}
-		title={`${cancelVerb} job`}
+		title={cancelText.title}
 		message={cancelMessage}
-		confirmLabel={previousId ? 'Discard' : 'Cancel job'}
+		confirmLabel={cancelText.confirmLabel}
 		variant="danger"
 		onconfirm={() => actions.cancel(job, fromIso, $removeRawOnAbandon)}
 		oncancel={() => (actions.confirmCancel = false)}
@@ -419,7 +484,7 @@
 		box-shadow: var(--shadow-2);
 		background: var(--color-surface);
 	}
-	.disc-review-widget-suggestion {
+	.disc-review-widget-banner {
 		margin: 0 1rem 0.75rem;
 	}
 	/* :global: forwarded through PosterImage's class prop onto its own img */
@@ -458,7 +523,7 @@
 		font-weight: 800;
 		text-transform: uppercase;
 		letter-spacing: 0.06em;
-		color: var(--color-on-primary);
+		color: var(--phase-ink);
 		background: var(--phase-accent);
 	}
 	.disc-review-widget-body {
@@ -526,8 +591,5 @@
 	.disc-review-widget-panel {
 		border-top: 1px solid var(--color-border);
 		padding: 1rem;
-	}
-	.disc-review-widget-panel-top {
-		border-top: 1px solid var(--color-border);
 	}
 </style>

@@ -21,6 +21,36 @@ export type AbandonJobRequest = {
 };
 
 /**
+ * AcceptIdentityRequest
+ *
+ * POST /api/jobs/{id}/identity/accept body. `alternative` is the candidate to apply (an index into the identify
+ * report's `candidates`): a close shortlist needs one of its rows, an ambiguous CD layout takes any release it
+ * offers (the held one when left out), a single held match takes none.
+ */
+export type AcceptIdentityRequest = {
+    /**
+     * Alternative
+     */
+    alternative?: number | null;
+};
+
+/**
+ * AfterRipView
+ *
+ * Whether rip-complete may queue the session unattended; `held_back` says why not.
+ */
+export type AfterRipView = {
+    /**
+     * Auto
+     */
+    auto: boolean;
+    /**
+     * Held Back
+     */
+    held_back: string | null;
+};
+
+/**
  * ApplySessionRequest
  */
 export type ApplySessionRequest = {
@@ -32,6 +62,10 @@ export type ApplySessionRequest = {
      * Overwrite
      */
     overwrite?: boolean;
+    /**
+     * Replace Job Ids
+     */
+    replace_job_ids?: Array<string>;
 };
 
 /**
@@ -75,6 +109,51 @@ export type AppriseChannelConfig = {
     fields?: {
         [key: string]: string | number | number | boolean;
     } | null;
+};
+
+/**
+ * ArmServerSettings
+ */
+export type ArmServerSettings = {
+    /**
+     * ARM community database (CRC64)
+     *
+     * Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.
+     */
+    enabled: boolean;
+};
+
+/**
+ * ArmServerSettingsUpdate
+ */
+export type ArmServerSettingsUpdate = {
+    /**
+     * ARM community database (CRC64)
+     *
+     * Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.
+     */
+    enabled?: boolean;
+};
+
+/**
+ * AutomaticDecisionView
+ *
+ * What routing alone gives (the pick ignored): the session panel's Automatic row.
+ */
+export type AutomaticDecisionView = {
+    /**
+     * Id
+     */
+    id: string | null;
+    /**
+     * Name
+     */
+    name: string | null;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
 };
 
 /**
@@ -253,6 +332,30 @@ export type BashScriptSummary = {
 };
 
 /**
+ * BdClip
+ *
+ * One Blu-ray clip (`BDMV/CLIPINF/<number>.clpi` + `BDMV/STREAM/<number>.m2ts`).
+ */
+export type BdClip = {
+    /**
+     * Number
+     */
+    number: number;
+    /**
+     * Seconds
+     */
+    seconds: number;
+    /**
+     * Size Bytes
+     */
+    size_bytes?: number | null;
+    /**
+     * Mvc
+     */
+    mvc?: boolean;
+};
+
+/**
  * BdDiscMeta
  *
  * Blu-ray disc title from BDMV/META/DL/bdmt_<lang>.xml (studio-authored).
@@ -275,6 +378,42 @@ export type BdDiscMeta = {
      * Language
      */
     language?: string | null;
+};
+
+/**
+ * BdPlaylist
+ *
+ * One Blu-ray playlist (`BDMV/PLAYLIST/<name>.mpls`) as the ripper read it off the disc.
+ */
+export type BdPlaylist = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Clips
+     */
+    clips: Array<number>;
+    /**
+     * Clip Seconds
+     */
+    clip_seconds: Array<number>;
+    /**
+     * Duration Seconds
+     */
+    duration_seconds: number;
+    /**
+     * Chapter Count
+     */
+    chapter_count: number;
+    /**
+     * Angle Clips
+     */
+    angle_clips?: Array<Array<number>>;
+    /**
+     * Mvc Clips
+     */
+    mvc_clips?: Array<number>;
 };
 
 /**
@@ -431,6 +570,38 @@ export type ClaimTaskResponse = {
 };
 
 /**
+ * CollisionCause
+ *
+ * What made two or more tracks of one apply resolve to the same path.
+ *
+ * `field` is the first that holds for the whole group: every track carries the
+ * same filename override (`custom_filename`), else every track sits on the same
+ * episode (`placement`), else the session template names them alike (`template`).
+ */
+export type CollisionCause = {
+    /**
+     * Field
+     */
+    field: 'custom_filename' | 'placement' | 'template';
+    /**
+     * Source
+     */
+    source?: string | null;
+    /**
+     * Value
+     */
+    value?: string | null;
+    /**
+     * Template Has Track Token
+     */
+    template_has_track_token?: boolean;
+    /**
+     * Cleared Example
+     */
+    cleared_example?: string | null;
+};
+
+/**
  * CollisionInfo
  */
 export type CollisionInfo = {
@@ -454,6 +625,51 @@ export type CollisionInfo = {
      * Existing Job Id
      */
     existing_job_id?: string | null;
+    existing_job?: CollisionJob | null;
+    /**
+     * Track Ids
+     */
+    track_ids?: Array<string>;
+    cause?: CollisionCause | null;
+};
+
+/**
+ * CollisionJob
+ *
+ * The other job whose task holds a colliding path, as it stood when the collision was found.
+ *
+ * `replaceable` is `earlier_rip_of_this_disc and finished`: the apply may then
+ * take the path over by naming the job in `replace_job_ids`.
+ */
+export type CollisionJob = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Created At
+     */
+    created_at?: string | null;
+    /**
+     * Same Disc
+     */
+    same_disc?: boolean;
+    /**
+     * Earlier Rip Of This Disc
+     */
+    earlier_rip_of_this_disc?: boolean;
+    /**
+     * Finished
+     */
+    finished?: boolean;
+    /**
+     * Replaceable
+     */
+    replaceable?: boolean;
 };
 
 /**
@@ -583,25 +799,10 @@ export type ConfigFieldMeta = {
  */
 export type ConfigUpdateRequest = {
     /**
-     * Tmdb Api Key
-     */
-    tmdb_api_key?: string | null;
-    /**
-     * Omdb Api Key
-     */
-    omdb_api_key?: string | null;
-    /**
-     * Tvdb Api Key
-     */
-    tvdb_api_key?: string | null;
-    /**
      * Makemkv Key
      */
     makemkv_key?: string | null;
-    /**
-     * Musicbrainz User Agent
-     */
-    musicbrainz_user_agent?: string | null;
+    provider_settings?: ProviderSettingsUpdate | null;
     /**
      * Auto Transcode On Idle
      */
@@ -615,6 +816,10 @@ export type ConfigUpdateRequest = {
      */
     block_on_miss?: boolean | null;
     rip_method?: RipMethod | null;
+    /**
+     * Rip Auto Full Disc Percent
+     */
+    rip_auto_full_disc_percent?: number | null;
     /**
      * Rip End On Completion Message
      */
@@ -664,14 +869,6 @@ export type ConfigUpdateRequest = {
      */
     makemkv_sdf_enabled?: boolean | null;
     /**
-     * Thediscdb Enabled
-     */
-    thediscdb_enabled?: boolean | null;
-    /**
-     * Thediscdb Refresh Days
-     */
-    thediscdb_refresh_days?: number | null;
-    /**
      * Episode Sources
      */
     episode_sources?: Array<string> | null;
@@ -687,6 +884,14 @@ export type ConfigUpdateRequest = {
      * Episode Auto Apply
      */
     episode_auto_apply?: boolean | null;
+    /**
+     * Tv Auto Apply
+     */
+    tv_auto_apply?: boolean | null;
+    /**
+     * Tv Auto Pick Best
+     */
+    tv_auto_pick_best?: boolean | null;
     /**
      * Ripping Paused
      */
@@ -710,6 +915,18 @@ export type ConfigUpdateRequest = {
      * Remove Raw On Delete
      */
     remove_raw_on_delete?: boolean | null;
+    transcode_deinterlace?: DeinterlaceBehaviour | null;
+    transcode_hw_decode?: HwDecodeBehaviour | null;
+    transcode_ten_bit?: TenBitBehaviour | null;
+    transcode_language_lists?: LanguageListsBehaviour | null;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
     /**
      * Notifications Enabled
      */
@@ -743,41 +960,24 @@ export type ConfigUpdateRequest = {
      */
     movie_auto_apply?: boolean | null;
     /**
+     * Movie Auto Pick Best
+     */
+    movie_auto_pick_best?: boolean | null;
+    /**
      * Music Auto Apply
      */
     music_auto_apply?: boolean | null;
-    /**
-     * Crc64Service Enabled
-     */
-    crc64service_enabled?: boolean | null;
 };
 
 /**
  * ConfigView
- *
- * `Config` row projected for the UI. `session_signing_key` is intentionally absent.
  */
 export type ConfigView = {
-    /**
-     * Tmdb Api Key
-     */
-    tmdb_api_key: string | null;
-    /**
-     * Omdb Api Key
-     */
-    omdb_api_key: string | null;
-    /**
-     * Tvdb Api Key
-     */
-    tvdb_api_key: string | null;
     /**
      * Makemkv Key
      */
     makemkv_key: string | null;
-    /**
-     * Musicbrainz User Agent
-     */
-    musicbrainz_user_agent: string | null;
+    provider_settings: ProviderSettings;
     /**
      * Auto Transcode On Idle
      */
@@ -791,6 +991,10 @@ export type ConfigView = {
      */
     block_on_miss: boolean;
     rip_method: RipMethod;
+    /**
+     * Rip Auto Full Disc Percent
+     */
+    rip_auto_full_disc_percent: number;
     /**
      * Rip End On Completion Message
      */
@@ -856,14 +1060,6 @@ export type ConfigView = {
      */
     makemkv_sdf_enabled: boolean;
     /**
-     * Thediscdb Enabled
-     */
-    thediscdb_enabled: boolean;
-    /**
-     * Thediscdb Refresh Days
-     */
-    thediscdb_refresh_days: number;
-    /**
      * Episode Sources
      */
     episode_sources: Array<string>;
@@ -879,6 +1075,14 @@ export type ConfigView = {
      * Episode Auto Apply
      */
     episode_auto_apply: boolean;
+    /**
+     * Tv Auto Apply
+     */
+    tv_auto_apply: boolean;
+    /**
+     * Tv Auto Pick Best
+     */
+    tv_auto_pick_best: boolean;
     /**
      * Ripping Paused
      */
@@ -902,6 +1106,18 @@ export type ConfigView = {
      * Remove Raw On Delete
      */
     remove_raw_on_delete: boolean;
+    transcode_deinterlace: DeinterlaceBehaviour;
+    transcode_hw_decode: HwDecodeBehaviour;
+    transcode_ten_bit: TenBitBehaviour;
+    transcode_language_lists: LanguageListsBehaviour;
+    /**
+     * Audio Languages
+     */
+    audio_languages: Array<string>;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages: Array<string>;
     /**
      * Notification Apprise Urls
      */
@@ -939,13 +1155,13 @@ export type ConfigView = {
      */
     movie_auto_apply: boolean;
     /**
+     * Movie Auto Pick Best
+     */
+    movie_auto_pick_best: boolean;
+    /**
      * Music Auto Apply
      */
     music_auto_apply: boolean;
-    /**
-     * Crc64Service Enabled
-     */
-    crc64service_enabled: boolean;
     /**
      * Makemkv Key Valid
      */
@@ -1054,6 +1270,21 @@ export type ContainerView = {
      */
     env: Array<ContainerEnvView>;
 };
+
+/**
+ * DecisionWarning
+ */
+export type DecisionWarning = {
+    /**
+     * Code
+     */
+    code: 'needs_bluray' | 'no_session';
+};
+
+/**
+ * DeinterlaceBehaviour
+ */
+export type DeinterlaceBehaviour = 'auto' | 'always' | 'off';
 
 /**
  * DiagnosticDetail
@@ -1272,6 +1503,10 @@ export type Drive = {
      * Media Status At
      */
     media_status_at: string | null;
+    /**
+     * Scanning
+     */
+    scanning?: boolean;
     /**
      * Rip Params Json
      */
@@ -1575,6 +1810,10 @@ export type DriveView = {
      */
     media_status_at: string | null;
     /**
+     * Scanning
+     */
+    scanning: boolean;
+    /**
      * Default Session Id
      */
     default_session_id: string | null;
@@ -1855,78 +2094,46 @@ export type EventTypeInfo = {
     default_body: string;
 };
 
-/**
- * ExternalIds
- */
 export type ExternalIds = {
-    /**
-     * Imdb
-     */
-    imdb?: string | null;
-    /**
-     * Tmdb
-     */
-    tmdb?: string | null;
-    /**
-     * Tvdb
-     */
-    tvdb?: string | null;
-    /**
-     * Tvmaze
-     */
-    tvmaze?: string | null;
-    /**
-     * Anidb
-     */
-    anidb?: string | null;
-    /**
-     * Musicbrainz Release
-     */
-    musicbrainz_release?: string | null;
-    /**
-     * Tmdb Kind
-     */
-    tmdb_kind?: 'movie' | 'tv' | null;
-    [key: string]: unknown;
+    [key: string]: string;
+};
+
+export type ExternalIdsInput = {
+    [key: string]: string | null;
 };
 
 /**
- * ExternalIdsInput
- *
- * `ExternalIds` as a request sends them: each id must have its
- * provider's format (see `external_id_formats`), so a malformed one is a
- * 422 naming the field instead of a failed provider lookup.
+ * ExtrasPresetSet
  */
-export type ExternalIdsInput = {
+export type ExtrasPresetSet = {
     /**
-     * Imdb
+     * Folders
      */
-    imdb?: string | null;
+    folders: {
+        [key: string]: string;
+    };
     /**
-     * Tmdb
+     * Suffix
      */
-    tmdb?: string | null;
-    /**
-     * Tvdb
-     */
-    tvdb?: string | null;
-    /**
-     * Tvmaze
-     */
-    tvmaze?: string | null;
-    /**
-     * Anidb
-     */
-    anidb?: string | null;
-    /**
-     * Musicbrainz Release
-     */
-    musicbrainz_release?: string | null;
-    /**
-     * Tmdb Kind
-     */
-    tmdb_kind?: 'movie' | 'tv' | null;
-    [key: string]: unknown;
+    suffix: {
+        [key: string]: string;
+    };
+};
+
+/**
+ * ExtrasPresetVariants
+ */
+export type ExtrasPresetVariants = {
+    transcode: ExtrasPresetSet;
+    rip_only: ExtrasPresetSet;
+};
+
+/**
+ * ExtrasPresetsResponse
+ */
+export type ExtrasPresetsResponse = {
+    movie: ExtrasPresetVariants;
+    tv: ExtrasPresetVariants;
 };
 
 /**
@@ -1937,6 +2144,22 @@ export type FailTaskRequest = {
      * Last Error
      */
     last_error: string;
+};
+
+/**
+ * FieldProvenance
+ *
+ * One job identity field's current value and the source id that set it (None when nothing did).
+ */
+export type FieldProvenance = {
+    /**
+     * Value
+     */
+    value?: unknown;
+    /**
+     * Source
+     */
+    source?: string | null;
 };
 
 /**
@@ -2034,6 +2257,22 @@ export type FixPermsResponse = {
 };
 
 /**
+ * GenreVote
+ *
+ * A genre and the MusicBrainz votes it has.
+ */
+export type GenreVote = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Votes
+     */
+    votes?: number | null;
+};
+
+/**
  * GpuProbeAllScheduled
  *
  * 202 body for a re-probe of every enabled, idle row: the ids whose
@@ -2127,6 +2366,12 @@ export type GpuView = {
      * Probe Error
      */
     probe_error?: string | null;
+    /**
+     * Probe Encoder Errors
+     */
+    probe_encoder_errors?: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -2205,6 +2450,12 @@ export type HandbrakeSchemaSlimView = {
      * Builtin Names
      */
     builtin_names: Array<string>;
+    /**
+     * Base Families
+     */
+    base_families: {
+        [key: string]: Array<string>;
+    };
     /**
      * Static Enums
      */
@@ -2339,45 +2590,101 @@ export type HeldJobView = {
 };
 
 /**
- * IdentifyAttempt
+ * HoldReason
  *
- * One source tried (or skipped) while identifying a disc, and how that
- * lookup ended. `source` is the provider id (None for a whole-lookup
- * timeout); `step` is the lookup it belongs to; `detail` is what was searched
- * (or a note); `reason` says why a call timed out or errored.
+ * Why an identified job is held for the operator (or, for `close`, routed as a miss).
  */
-export type IdentifyAttempt = {
+export type HoldReason = 'auto_apply_off' | 'close' | 'ambiguous_toc' | 'previously_ripped' | 'placement_conflict' | 'episode_hold';
+
+/**
+ * HwDecodeBehaviour
+ */
+export type HwDecodeBehaviour = 'auto' | 'off';
+
+/**
+ * IdentifyReport
+ *
+ * Why the disc was identified as it was. `candidates` are best first (at most 5) and `attempts` at most 20.
+ */
+export type IdentifyReport = {
     /**
-     * Source
+     * Version
      */
-    source: string | null;
-    step: IdentifyAttemptStep;
-    kind: MediaType | null;
-    outcome: IdentifyAttemptOutcome;
+    version?: 1;
     /**
-     * Detail
+     * Decision
      */
-    detail?: string | null;
+    decision: 'exact' | 'accept' | 'shortlist' | 'no_match';
     /**
-     * Reason
+     * Strategy
      */
-    reason?: string | null;
-    [key: string]: unknown;
+    strategy?: string | null;
+    /**
+     * Profile
+     */
+    profile?: string | null;
+    /**
+     * Candidates
+     */
+    candidates?: Array<ReportCandidate>;
+    /**
+     * Shortlist
+     */
+    shortlist?: number;
+    runner_up?: ReportCandidate | null;
+    /**
+     * Thresholds
+     */
+    thresholds?: {
+        [key: string]: number;
+    };
+    /**
+     * Queries
+     */
+    queries?: Array<string>;
+    /**
+     * Attempts
+     */
+    attempts?: Array<ReportCall>;
+    held?: ReportCandidate | null;
+    /**
+     * Hold Reasons
+     */
+    hold_reasons?: Array<HoldReason>;
+    outcome?: WorkDisposition | null;
+    /**
+     * Auto Pickable
+     */
+    auto_pickable?: boolean;
+    /**
+     * Auto Picked
+     */
+    auto_picked?: boolean;
+    /**
+     * Picked
+     */
+    picked?: number | null;
+    /**
+     * Text Disagrees
+     */
+    text_disagrees?: boolean;
+    /**
+     * Disc Runtime Minutes
+     */
+    disc_runtime_minutes?: number | null;
+    /**
+     * Toc Candidates
+     */
+    toc_candidates?: Array<ReportTocCandidate>;
+    /**
+     * Placements
+     */
+    placements?: Array<ReportPlacement>;
+    /**
+     * Identified At
+     */
+    identified_at: string;
 };
-
-/**
- * IdentifyAttemptOutcome
- *
- * How one identify attempt ended.
- */
-export type IdentifyAttemptOutcome = 'hit' | 'miss' | 'timeout' | 'error' | 'not_configured' | 'no_sources';
-
-/**
- * IdentifyAttemptStep
- *
- * The lookup an identify attempt belongs to.
- */
-export type IdentifyAttemptStep = 'fingerprint' | 'disc_id' | 'title' | 'imdb';
 
 /**
  * IdentifyRequest
@@ -2424,8 +2731,9 @@ export type IdentityClaims = {
  * IdentityFacts
  *
  * What a person uses to tell titles apart: run, plot, rating, people.
- * Filled from a provider payload by `arm_backend.metadata.facts`; shown in
- * the match picker and snapshotted on the job when a match is used.
+ * Each provider client fills it from its own payload (shared parsers live in
+ * `arm_backend.metadata.facts`); shown in the match picker and snapshotted on
+ * the job when a match is used.
  */
 export type IdentityFacts = {
     /**
@@ -2467,59 +2775,24 @@ export type IdentityFacts = {
 };
 
 /**
- * IdentitySuggestion
- *
- * A confident online match identify did not apply because the media
- * type's "Apply confident matches" switch is off. The job keeps its miss title and the `unidentified` flag and
- * waits in AWAITING_REVIEW with no countdown until the operator accepts
- * it (POST /api/jobs/{id}/identity/accept) or identifies the disc another
- * way (any resolve clears this section).
- */
-export type IdentitySuggestion = {
-    /**
-     * Provider
-     */
-    provider: string;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: 'movie' | 'tv' | 'music';
-    /**
-     * Poster Url
-     */
-    poster_url?: string | null;
-    external_ids?: ExternalIds;
-    /**
-     * Overview
-     */
-    overview?: string | null;
-    /**
-     * Payload
-     */
-    payload?: {
-        [key: string]: unknown;
-    };
-    /**
-     * Suggested At
-     */
-    suggested_at: string;
-    [key: string]: unknown;
-};
-
-/**
  * IdentityView
  *
- * `GET /api/jobs/{id}/identity` response.
+ * `GET /api/jobs/{id}/identity` response: the job's identity fields with their provenance, the identify
+ * report and its placement summaries, every source's claims, each track's identity and the placement
+ * conflicts the resolver found.
  */
 export type IdentityView = {
+    /**
+     * Fields
+     */
+    fields?: {
+        [key: string]: FieldProvenance;
+    };
+    report?: IdentifyReport | null;
+    /**
+     * Placements
+     */
+    placements?: Array<ReportPlacement>;
     /**
      * Sources
      */
@@ -2536,22 +2809,10 @@ export type IdentityView = {
      * Tracks
      */
     tracks?: Array<TrackIdentityView>;
-};
-
-/**
- * ImportParseResponse
- */
-export type ImportParseResponse = {
     /**
-     * Handbrake Version
+     * Conflicts
      */
-    handbrake_version: {
-        [key: string]: string;
-    };
-    /**
-     * Presets
-     */
-    presets: Array<ImportedPresetView>;
+    conflicts?: Array<PlacementConflictView>;
 };
 
 /**
@@ -2569,6 +2830,11 @@ export type ImportProposal = {
      * Encoder
      */
     encoder: string;
+    /**
+     * Imported
+     */
+    imported: boolean;
+    behaviours: PresetBehaviours;
     handbrake_settings: HandbrakeSettings;
 };
 
@@ -2599,14 +2865,6 @@ export type ImportedPresetView = {
      * Not Imported
      */
     not_imported: Array<string>;
-    /**
-     * Copied Depth To
-     */
-    copied_depth_to: Array<string>;
-    /**
-     * Eight Bit Only
-     */
-    eight_bit_only: Array<string>;
     /**
      * Warnings
      */
@@ -2846,6 +3104,14 @@ export type Job = {
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
     /**
+     * Rip Auto Full Disc Percent
+     */
+    rip_auto_full_disc_percent?: number | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Disc Number
      */
     disc_number: number | null;
@@ -2931,6 +3197,10 @@ export type JobActions = {
      */
     can_abandon: boolean;
     /**
+     * Can Cancel Transcode
+     */
+    can_cancel_transcode: boolean;
+    /**
      * Can Delete
      */
     can_delete: boolean;
@@ -2956,6 +3226,24 @@ export type JobClaim = {
      * Title
      */
     title?: string | null;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * End Year
+     */
+    end_year?: number | null;
+    media_type?: MediaType | null;
+    external_ids?: ExternalIds | null;
+    /**
+     * Cleared Ids
+     */
+    cleared_ids?: Array<string> | null;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
 };
 
 /**
@@ -2971,6 +3259,25 @@ export type JobCompleteRequest = {
 };
 
 /**
+ * JobDecisionView
+ *
+ * What governs the job's rip and what follows it, derived from its routed session.
+ */
+export type JobDecisionView = {
+    session: SessionDecisionView | null;
+    automatic: AutomaticDecisionView;
+    routing_media_type: MediaType | null;
+    disc_type: DiscType;
+    rip_preset: RipPresetDecisionView | null;
+    transcode_preset: TranscodePresetDecisionView | null;
+    after_rip: AfterRipView;
+    /**
+     * Warnings
+     */
+    warnings: Array<DecisionWarning>;
+};
+
+/**
  * JobDetailView
  */
 export type JobDetailView = {
@@ -2979,11 +3286,13 @@ export type JobDetailView = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
+    decision: JobDecisionView;
 };
 
 /**
@@ -3006,6 +3315,14 @@ export type JobFlags = {
      * Blocked Miss
      */
     blocked_miss?: boolean;
+    /**
+     * Versions Overridden
+     */
+    versions_overridden?: boolean;
+    /**
+     * Rip Method Overridden
+     */
+    rip_method_overridden?: boolean;
     [key: string]: unknown;
 };
 
@@ -3073,17 +3390,21 @@ export type JobMetadata = {
     } | null;
     flags?: JobFlags;
     previously_ripped?: PreviouslyRipped | null;
-    identity_suggestion?: IdentitySuggestion | null;
-    /**
-     * Identify Attempts
-     */
-    identify_attempts?: Array<IdentifyAttempt> | null;
     /**
      * Default Album Indexes
      */
     default_album_indexes?: {
         [key: string]: number;
     };
+    identify_report?: IdentifyReport | null;
+    /**
+     * Identify Source Name
+     */
+    identify_source_name?: string | null;
+    /**
+     * Rip Min Length Seconds
+     */
+    rip_min_length_seconds?: number | null;
     /**
      * Provider Raw
      */
@@ -3103,6 +3424,10 @@ export type JobNamingPreviewResponse = {
      * Routed
      */
     routed: boolean;
+    /**
+     * Session Name
+     */
+    session_name?: string | null;
     /**
      * Job Output Dir
      */
@@ -3169,6 +3494,11 @@ export type JobUpdateRequest = {
     disc_total?: number | null;
     media_type?: MediaType | null;
     /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    rip_method?: RipMethod | null;
+    /**
      * Tracks
      */
     tracks?: Array<TrackEditRequest> | null;
@@ -3210,9 +3540,17 @@ export type JobView = {
      */
     pending_session_id?: string | null;
     /**
-     * Parked Session Ids
+     * Tick One Version
      */
-    parked_session_ids?: Array<string>;
+    tick_one_version?: boolean | null;
+    /**
+     * Parked Applications
+     */
+    parked_applications?: Array<ParkedApplicationView>;
+    /**
+     * Has Series
+     */
+    has_series?: boolean;
     /**
      * Disc Number
      */
@@ -3256,6 +3594,11 @@ export type JobView = {
     transcode_progress?: TranscodeProgressSummary | null;
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
+    /**
+     * Rip Auto Full Disc Percent
+     */
+    rip_auto_full_disc_percent?: number | null;
+    rip_plan?: RipPlanView | null;
     readonly actions: JobActions;
     /**
      * Looks Episodic
@@ -3265,14 +3608,6 @@ export type JobView = {
      */
     readonly looks_episodic: boolean;
     /**
-     * Has Series
-     *
-     * A TV show is known: a TMDb id of kind tv, a TVDB or TVmaze id, or a
-     * show id some episode source resolved. False means the
-     * Match Episodes tab asks for the series first.
-     */
-    readonly has_series: boolean;
-    /**
      * Episodes Unsure
      *
      * The episode placement on the tracks came from a held result (a
@@ -3280,6 +3615,13 @@ export type JobView = {
      */
     readonly episodes_unsure: boolean;
 };
+
+/**
+ * KeptBy
+ *
+ * Why a kept title won its group of titles that play the same feature.
+ */
+export type KeptBy = 'playlist_name' | 'thediscdb' | 'first_listed' | 'operator';
 
 /**
  * KeyCheckRequest
@@ -3350,6 +3692,11 @@ export type KeydbStatusReport = {
      */
     age_days?: number | null;
 };
+
+/**
+ * LanguageListsBehaviour
+ */
+export type LanguageListsBehaviour = 'fill' | 'leave';
 
 /**
  * LoginRequest
@@ -3551,6 +3898,12 @@ export type MatchPreview = {
      * Outcomes
      */
     outcomes?: Array<MatchOutcomeView>;
+    /**
+     * Names
+     */
+    names?: {
+        [key: string]: string;
+    };
 };
 
 /**
@@ -3562,7 +3915,7 @@ export type MatchRequest = {
     /**
      * Source
      */
-    source?: 'tmdb' | 'tvmaze' | 'tvdb' | null;
+    source?: string | null;
     /**
      * Season
      */
@@ -3610,58 +3963,6 @@ export type MemoryInfo = {
      * Percent
      */
     percent: number;
-};
-
-/**
- * MetadataCandidate
- */
-export type MetadataCandidate = {
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year?: number | null;
-    /**
-     * Kind
-     */
-    kind: string;
-    /**
-     * Poster Url
-     */
-    poster_url?: string | null;
-    /**
-     * Provider Id
-     */
-    provider_id?: string | null;
-    /**
-     * Release Type
-     */
-    release_type?: string | null;
-    /**
-     * Format
-     */
-    format?: string | null;
-    /**
-     * Country
-     */
-    country?: string | null;
-    /**
-     * Status
-     */
-    status?: string | null;
-    /**
-     * Track Count
-     */
-    track_count?: number | null;
-    external_ids?: ExternalIds | null;
-    /**
-     * Provider
-     */
-    provider?: string | null;
-    facts?: IdentityFacts | null;
 };
 
 /**
@@ -3720,6 +4021,10 @@ export type MetadataReleaseDetail = {
      * Tracks
      */
     tracks?: Array<MetadataReleaseTrack>;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3742,6 +4047,10 @@ export type MetadataReleaseTrack = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
 };
 
 /**
@@ -3751,11 +4060,15 @@ export type MetadataSearchResponse = {
     /**
      * Candidates
      */
-    candidates: Array<MetadataCandidate>;
+    candidates: Array<ProviderRecordView>;
     /**
      * Detail
      */
     detail?: string | null;
+    /**
+     * Has More
+     */
+    has_more?: boolean;
 };
 
 /**
@@ -3768,7 +4081,7 @@ export type MissMediaType = 'movie' | 'tv';
 /**
  * MissTitlesKept
  *
- * Which titles an unidentified disc keeps: every title, or what the routed
+ * Which titles an unidentified disc keeps: every film, or what the routed
  * session's rip preset would keep.
  */
 export type MissTitlesKept = 'all' | 'preset';
@@ -3814,6 +4127,31 @@ export type MoveRequest = {
 };
 
 /**
+ * MusicCoverMaxSize
+ *
+ * The largest cover file a music session embeds. A Cover Art Archive cover
+ * over it gives way to the next smaller size; UNLIMITED embeds any size.
+ */
+export type MusicCoverMaxSize = '500kb' | '1mb' | '2mb' | '5mb' | '10mb' | 'unlimited';
+
+/**
+ * MusicCoverSize
+ *
+ * The Cover Art Archive front cover a music session embeds: a thumbnail
+ * whose longest side is this many pixels, or the image as uploaded. The
+ * archive sends the original when it is smaller than the size asked for.
+ */
+export type MusicCoverSize = '250' | '500' | '1200' | 'source';
+
+/**
+ * MusicGenreLimit
+ *
+ * How many genres a music session writes into the genre tag, the most
+ * voted first. UNLIMITED writes every genre the release has.
+ */
+export type MusicGenreLimit = '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '10' | 'unlimited';
+
+/**
  * MusicMeta
  */
 export type MusicMeta = {
@@ -3829,8 +4167,74 @@ export type MusicMeta = {
      * Tracks
      */
     tracks?: Array<MusicTrackMeta>;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
+
+/**
+ * MusicRecordExtension
+ *
+ * What a music search result shows of its release: the release facts only.
+ */
+export type MusicRecordExtension = {
+    /**
+     * Kind
+     */
+    kind: 'music';
+    release: MusicRelease;
+};
+
+/**
+ * MusicRelease
+ *
+ * The release facts a music candidate shows, each None when the provider did not send a value of the right
+ * type.
+ */
+export type MusicRelease = {
+    /**
+     * Release Type
+     */
+    release_type?: string | null;
+    /**
+     * Format
+     */
+    format?: string | null;
+    /**
+     * Country
+     */
+    country?: string | null;
+    /**
+     * Status
+     */
+    status?: string | null;
+    /**
+     * Track Count
+     */
+    track_count?: number | null;
+    /**
+     * Disc Count
+     */
+    disc_count?: number | null;
+    /**
+     * Catalog Number
+     */
+    catalog_number?: string | null;
+    /**
+     * Barcode
+     */
+    barcode?: string | null;
+};
+
+/**
+ * MusicTagField
+ *
+ * What a music session writes into each encoded track: one value per
+ * `MusicTags` field, then the embedded cover. Settings order.
+ */
+export type MusicTagField = 'artist' | 'album_artist' | 'album' | 'title' | 'track_number' | 'track_total' | 'disc_number' | 'year' | 'genre' | 'musicbrainz_release_id' | 'cover';
 
 /**
  * MusicTags
@@ -3845,6 +4249,10 @@ export type MusicTags = {
      */
     artist?: string | null;
     /**
+     * Album Artist
+     */
+    album_artist?: string | null;
+    /**
      * Album
      */
     album?: string | null;
@@ -3856,6 +4264,10 @@ export type MusicTags = {
      * Year
      */
     year?: number | null;
+    /**
+     * Genre
+     */
+    genre?: Array<string> | null;
     /**
      * Disc Number
      */
@@ -3894,6 +4306,10 @@ export type MusicTrackMeta = {
      * Disc Number
      */
     disc_number?: number | null;
+    /**
+     * Genres
+     */
+    genres?: Array<GenreVote>;
     [key: string]: unknown;
 };
 
@@ -3937,6 +4353,10 @@ export type NamingPreviewRequest = {
      */
     has_transcode_preset?: boolean;
     /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
+    /**
      * Variables
      */
     variables?: {
@@ -3967,6 +4387,10 @@ export type NamingValidateRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -4324,9 +4748,86 @@ export type NotificationTestResult = {
 };
 
 /**
+ * OmdbSettings
+ */
+export type OmdbSettings = {
+    /**
+     * OMDb API key
+     *
+     * Open Movie Database API key (1000 req/day free tier).
+     */
+    api_key: string | null;
+};
+
+/**
+ * OmdbSettingsUpdate
+ */
+export type OmdbSettingsUpdate = {
+    /**
+     * OMDb API key
+     *
+     * Open Movie Database API key (1000 req/day free tier).
+     */
+    api_key?: string | null;
+};
+
+/**
  * OutputMode
  */
 export type OutputMode = 'tracks' | 'iso' | 'data_copy' | 'folder';
+
+/**
+ * ParkedApplicationView
+ *
+ * A session application parked on a job (waiting_identify), why it is
+ * held (`reason`, None on rows stored before a reason was recorded, or
+ * parked only until the rip finishes), and the facts behind it (see
+ * `ParkedDetail`).
+ */
+export type ParkedApplicationView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Session Id
+     */
+    session_id: string;
+    reason?: ParkedReason | null;
+    /**
+     * Encoder
+     */
+    encoder?: string | null;
+    /**
+     * Collisions
+     */
+    collisions?: Array<CollisionInfo>;
+    /**
+     * Excluded Count
+     */
+    excluded_count?: number | null;
+    /**
+     * Unrouted Count
+     */
+    unrouted_count?: number | null;
+    /**
+     * Template Error
+     */
+    template_error?: string | null;
+    job_media_type?: MediaType | null;
+    session_media_type?: MediaType | null;
+    /**
+     * Missing
+     */
+    missing?: 'session' | 'rip_preset' | 'transcode_preset' | null;
+};
+
+/**
+ * ParkedReason
+ *
+ * What holds a parked (WAITING_IDENTIFY) session application, and so what releases it.
+ */
+export type ParkedReason = 'transcode_disabled' | 'encoder_unavailable' | 'schema_pending' | 'ten_bit_unavailable' | 'collisions' | 'no_outputs' | 'template' | 'media_mismatch' | 'session_missing' | 'no_backup_track';
 
 /**
  * PasswordChangeRequest
@@ -4374,6 +4875,37 @@ export type PathStatus = {
      * Gid
      */
     gid?: number | null;
+    placement?: StoragePlacement | null;
+};
+
+/**
+ * PlacementConflictView
+ *
+ * A track the disc-scan and after-rip placements place differently; the disc-scan answer stays on it.
+ */
+export type PlacementConflictView = {
+    /**
+     * Track Ref
+     */
+    track_ref: string;
+    /**
+     * Scan Source
+     */
+    scan_source: string;
+    /**
+     * Post Rip Source
+     */
+    post_rip_source: string;
+};
+
+/**
+ * PresetBehaviours
+ */
+export type PresetBehaviours = {
+    deinterlace?: DeinterlaceBehaviour | null;
+    hw_decode?: HwDecodeBehaviour | null;
+    ten_bit?: TenBitBehaviour | null;
+    language_lists?: LanguageListsBehaviour | null;
 };
 
 /**
@@ -4428,6 +4960,167 @@ export type PreviouslyRipped = {
  * (a job in POST_RIP_JOB_STATUSES, on any drive).
  */
 export type PreviouslyRippedAction = 'hold' | 'reject' | 'rip';
+
+/**
+ * ProviderRecordView
+ */
+export type ProviderRecordView = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Kind
+     */
+    kind: string;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
+    /**
+     * Provider Id
+     */
+    provider_id?: string | null;
+    external_ids?: ExternalIds | null;
+    /**
+     * Provider
+     */
+    provider?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Extension
+     */
+    extension?: ({
+        kind: 'video';
+    } & VideoRecordExtension) | ({
+        kind: 'music';
+    } & MusicRecordExtension) | null;
+};
+
+/**
+ * ProviderSettingField
+ *
+ * One field of a provider's settings (`ConfigView.provider_settings[<provider id>][<name>]`).
+ */
+export type ProviderSettingField = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Type
+     */
+    type: 'secret' | 'string' | 'bool' | 'int' | 'url' | 'datetime';
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Read Only
+     */
+    read_only: boolean;
+    /**
+     * Help
+     */
+    help: string | null;
+    /**
+     * Signup Url
+     */
+    signup_url: string | null;
+    /**
+     * Doc Url
+     */
+    doc_url: string | null;
+    /**
+     * Disc Kinds
+     */
+    disc_kinds: Array<string> | null;
+};
+
+/**
+ * ProviderSettings
+ */
+export type ProviderSettings = {
+    tmdb: TmdbSettings;
+    omdb: OmdbSettings;
+    tvdb: TvdbSettings;
+    arm_server: ArmServerSettings;
+    thediscdb: TheDiscDbSettings;
+};
+
+/**
+ * ProviderSettingsUpdate
+ */
+export type ProviderSettingsUpdate = {
+    tmdb?: TmdbSettingsUpdate | null;
+    omdb?: OmdbSettingsUpdate | null;
+    tvdb?: TvdbSettingsUpdate | null;
+    arm_server?: ArmServerSettingsUpdate | null;
+    thediscdb?: TheDiscDbSettingsUpdate | null;
+};
+
+/**
+ * ProviderView
+ *
+ * One metadata provider, as GET /api/metadata/providers lists it.
+ */
+export type ProviderView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Id Key
+     */
+    id_key?: string | null;
+    /**
+     * Id Label
+     */
+    id_label?: string | null;
+    /**
+     * Aux Id Keys
+     */
+    aux_id_keys: Array<string>;
+    /**
+     * Id Kind Key
+     */
+    id_kind_key?: string | null;
+    /**
+     * Kinds
+     */
+    kinds: Array<string>;
+    /**
+     * Capabilities
+     */
+    capabilities: Array<string>;
+    /**
+     * Requires Key
+     */
+    requires_key?: string | null;
+    /**
+     * Detail Url Template
+     */
+    detail_url_template?: string | null;
+    /**
+     * Id Format
+     */
+    id_format?: string | null;
+    /**
+     * Settings Fields
+     */
+    settings_fields: Array<ProviderSettingField>;
+};
 
 /**
  * RegisterRequest
@@ -4493,12 +5186,15 @@ export type RegisterTranscoderRequest = {
  * (`/staging/<job>/title_tNN.mkv` for video, `/staging/<job>/track_NN.wav` for
  * audio, `/staging/<job>/dump.iso` for data). `media_root` plus the task's
  * `output_path` is where the final file lands. `music_tags` is set for a
- * music job's track only.
+ * music job's track only. `behaviours` are the choices resolved
+ * for this task's profile, disc and claimed device, including `eight_bit_only`
+ * and the language lists; None without a transcode preset.
  */
 export type RegisterTranscoderResponse = {
     task: TranscodeTaskView;
     session: SessionView;
     transcode_preset: TranscodePresetView | null;
+    behaviours?: ResolvedBehaviours | null;
     source_track: TrackView;
     /**
      * Source Path
@@ -4509,6 +5205,18 @@ export type RegisterTranscoderResponse = {
      */
     media_root: string;
     music_tags?: MusicTags | null;
+};
+
+/**
+ * ReidentifyRequest
+ *
+ * `POST /api/jobs/{id}/identity/reidentify` body: `discard_manual` also drops the operator's own claims.
+ */
+export type ReidentifyRequest = {
+    /**
+     * Discard Manual
+     */
+    discard_manual?: boolean;
 };
 
 /**
@@ -4527,6 +5235,166 @@ export type RenameRequest = {
      * New Name
      */
     new_name: string;
+};
+
+/**
+ * ReportCall
+ *
+ * One provider call the identify made; `ms` is 0 for an answer from the cache.
+ */
+export type ReportCall = {
+    /**
+     * Provider
+     */
+    provider: string;
+    /**
+     * Capability
+     */
+    capability: string;
+    /**
+     * Query
+     */
+    query?: string | null;
+    /**
+     * Status
+     */
+    status: 'ok' | 'miss' | 'error' | 'timeout';
+    /**
+     * Count
+     */
+    count: number;
+    /**
+     * Ms
+     */
+    ms: number;
+    /**
+     * Error
+     */
+    error?: string | null;
+};
+
+/**
+ * ReportCandidate
+ */
+export type ReportCandidate = {
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Kind
+     */
+    kind: 'movie' | 'tv' | 'music';
+    /**
+     * Provider
+     */
+    provider?: string | null;
+    /**
+     * Provider Ref
+     */
+    provider_ref?: string | null;
+    ids?: ExternalIds;
+    /**
+     * Poster Url
+     */
+    poster_url?: string | null;
+    /**
+     * Runtime Minutes
+     */
+    runtime_minutes?: number | null;
+    /**
+     * Score
+     */
+    score: number;
+    /**
+     * Features
+     */
+    features?: Array<ReportFeature>;
+};
+
+/**
+ * ReportFeature
+ *
+ * One scoring feature of a candidate: its raw value, the profile's weight for it and a short note.
+ */
+export type ReportFeature = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Value
+     */
+    value: number;
+    /**
+     * Weight
+     */
+    weight: number;
+    /**
+     * Note
+     */
+    note: string;
+};
+
+/**
+ * ReportPlacement
+ *
+ * What one placer settled on, without its per-track detail.
+ */
+export type ReportPlacement = {
+    /**
+     * Method
+     */
+    method: string;
+    /**
+     * Round
+     */
+    round: 'scan' | 'post_rip';
+    /**
+     * Status
+     */
+    status: 'ok' | 'miss' | 'skipped' | 'error';
+    /**
+     * Margin
+     */
+    margin?: number | null;
+    /**
+     * Hold Reasons
+     */
+    hold_reasons?: Array<string>;
+    /**
+     * Tracks Placed
+     */
+    tracks_placed: number;
+};
+
+/**
+ * ReportTocCandidate
+ *
+ * One release that fits a CD's track layout, shown when several do.
+ */
+export type ReportTocCandidate = {
+    /**
+     * Id
+     */
+    id?: string | null;
+    /**
+     * Title
+     */
+    title?: string | null;
+    /**
+     * Date
+     */
+    date?: string | null;
+    /**
+     * Artist
+     */
+    artist?: string | null;
+    [key: string]: unknown;
 };
 
 /**
@@ -4558,7 +5426,7 @@ export type ResolveFanOutOutcomeView = {
     /**
      * Skipped Reason
      */
-    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | null;
+    skipped_reason?: 'collisions' | 'template' | 'session_missing' | 'no_tracks' | 'no_outputs' | 'media_mismatch' | 'transcode_disabled' | 'encoder_unavailable' | 'schema_pending' | 'ten_bit_unavailable' | null;
     /**
      * Error Detail
      */
@@ -4575,7 +5443,7 @@ export type ResolveMatch = {
     /**
      * Provider
      */
-    provider: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+    provider: string;
     /**
      * Poster Url
      */
@@ -4588,6 +5456,10 @@ export type ResolveMatch = {
      * Poster Url Manual
      */
     poster_url_manual?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
     facts?: IdentityFacts | null;
 };
 
@@ -4606,14 +5478,10 @@ export type ResolveMatch = {
  * dialog after a disc-hint source already filled disc_number/disc_total --
  * must not wipe them), **explicit null = clear** it (the operator saying
  * "this isn't a season" / "clear the kind" / "clear the disc position").
- * The same omitted=keep / explicit-null=clears rule applies per-field
+ * The same omitted=keep / explicit-null=clears rule applies per key
  * inside `external_ids`: sending `external_ids` at all starts an identity
- * edit, and each of its member fields (imdb/tmdb/tvdb/musicbrainz_release)
- * that is explicitly present -- even as `null` -- clears that one id,
- * while a member field left out of the payload keeps its previously
- * stored value. Distinguishing "sent null" from "not sent" requires
- * Pydantic's `model_fields_set`, not an `is not None` check, since both
- * collapse to the same `None` once parsed.
+ * edit, and each id key present -- even as `null` -- sets or clears that
+ * one id, while a key left out keeps its previously stored value.
  */
 export type ResolveRequest = {
     /**
@@ -4659,6 +5527,32 @@ export type ResolveResponse = {
 };
 
 /**
+ * ResolvedBehaviours
+ */
+export type ResolvedBehaviours = {
+    /**
+     * Deinterlace
+     */
+    deinterlace: boolean | null;
+    /**
+     * Hw Decode
+     */
+    hw_decode: boolean;
+    /**
+     * Eight Bit Only
+     */
+    eight_bit_only?: boolean;
+    /**
+     * Audio Languages
+     */
+    audio_languages?: Array<string> | null;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages?: Array<string> | null;
+};
+
+/**
  * RipAgainResponse
  *
  * POST /api/jobs/{id}/rip-again. `started_job_id` names a held copy of
@@ -4692,6 +5586,41 @@ export type RipInvocation = 'mkv_all' | 'per_title';
 export type RipMethod = 'auto' | 'mkv_all' | 'per_title';
 
 /**
+ * RipPlanView
+ *
+ * What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and
+ * the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them.
+ */
+export type RipPlanView = {
+    method: RipMethod;
+    /**
+     * Full Disc Percent
+     */
+    full_disc_percent: number | null;
+    /**
+     * Ticked Percent
+     */
+    ticked_percent: number;
+    invocation: RipInvocation;
+    /**
+     * Titles
+     */
+    titles: number;
+    /**
+     * Disc Titles
+     */
+    disc_titles: number;
+    /**
+     * Size Bytes
+     */
+    size_bytes: number | null;
+    /**
+     * Min Length Seconds
+     */
+    min_length_seconds: number;
+};
+
+/**
  * RipPresetCreateRequest
  */
 export type RipPresetCreateRequest = {
@@ -4709,6 +5638,34 @@ export type RipPresetCreateRequest = {
         [key: string]: unknown;
     } | null;
 };
+
+/**
+ * RipPresetDecisionView
+ */
+export type RipPresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    reason: RipPresetReason;
+    track_selection: TrackSelection;
+    output_mode: OutputMode;
+    /**
+     * Min Length Seconds
+     */
+    min_length_seconds: number | null;
+};
+
+/**
+ * RipPresetReason
+ *
+ * Where a job's rip preset comes from: its routed session, else the disc type's default.
+ */
+export type RipPresetReason = 'session' | 'disc_type_default';
 
 /**
  * RipPresetUpdateRequest
@@ -4831,6 +5788,16 @@ export type RipStartResponse = {
      * End On Completion Message
      */
     end_on_completion_message: boolean;
+    /**
+     * Title Numbers
+     */
+    title_numbers?: {
+        [key: string]: number;
+    };
+    /**
+     * Keep 3D Refs
+     */
+    keep_3d_refs?: Array<string>;
 };
 
 /**
@@ -4897,6 +5864,10 @@ export type RipperHeartbeatRequest = {
      */
     drive_id: string;
     media_status: DriveMediaStatus;
+    /**
+     * Scanning
+     */
+    scanning: boolean;
 };
 
 /**
@@ -4919,7 +5890,7 @@ export type ScanFailure = {
 /**
  * ScanFailureReason
  */
-export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error';
+export type ScanFailureReason = 'volume_key_unknown' | 'disc_open_failed' | 'drive_read_error' | 'timed_out' | 'probe_timeout' | 'makemkv_expired' | 'makemkv_error' | 'no_titles' | 'no_disc' | 'drive_busy';
 
 /**
  * ScanResult
@@ -4952,6 +5923,14 @@ export type ScanResult = {
      */
     min_title_length_seconds?: number | null;
     failure?: ScanFailure | null;
+    /**
+     * Playlists
+     */
+    playlists?: Array<BdPlaylist>;
+    /**
+     * Clips
+     */
+    clips?: Array<BdClip>;
     /**
      * Raw
      */
@@ -4993,9 +5972,17 @@ export type ScanTitle = {
      */
     segment_map?: Array<number> | null;
     /**
-     * Comment
+     * Playlist Name
      */
-    comment?: string | null;
+    playlist_name?: string | null;
+    /**
+     * Angle
+     */
+    angle?: number | null;
+    /**
+     * Stereo 3D
+     */
+    stereo_3d?: boolean;
 };
 
 /**
@@ -5155,16 +6142,77 @@ export type SessionCreateRequest = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean;
+    /**
      * Overrides Json
      */
     overrides_json?: {
         [key: string]: unknown;
     } | null;
     /**
+     * Music Tag Fields
+     */
+    music_tag_fields?: Array<MusicTagField> | null;
+    music_cover_size?: MusicCoverSize | null;
+    music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage?: number | null;
+    /**
      * Remove Raw On Complete
      */
     remove_raw_on_complete?: boolean;
 };
+
+/**
+ * SessionDecisionView
+ *
+ * The session routing chose for a job, the rung that chose it and the rungs it passed over.
+ */
+export type SessionDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    media_type: MediaType;
+    reason: SessionReason;
+    /**
+     * Notes
+     */
+    notes: Array<SessionNote>;
+    /**
+     * Is Builtin
+     */
+    is_builtin: boolean;
+};
+
+/**
+ * SessionNote
+ *
+ * Why a routing rung was passed over.
+ */
+export type SessionNote = 'no_drive_default' | 'virtual_drive' | 'drive_default_incompatible' | 'drive_default_missing' | 'media_type_unknown' | 'no_route';
+
+/**
+ * SessionReason
+ *
+ * The routing rung that produced a job's session.
+ */
+export type SessionReason = 'picked' | 'drive_default' | 'route' | 'route_any_disc' | 'none';
 
 /**
  * SessionRouteUpsert
@@ -5223,11 +6271,32 @@ export type SessionUpdateRequest = {
      */
     output_path_template?: string | null;
     /**
+     * Extras Templates
+     */
+    extras_templates?: {
+        [key: string]: string;
+    } | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version?: boolean | null;
+    /**
      * Overrides Json
      */
     overrides_json?: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Music Tag Fields
+     */
+    music_tag_fields?: Array<MusicTagField> | null;
+    music_cover_size?: MusicCoverSize | null;
+    music_cover_max_size?: MusicCoverMaxSize | null;
+    music_genre_limit?: MusicGenreLimit | null;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage?: number | null;
     /**
      * Remove Raw On Complete
      */
@@ -5264,11 +6333,32 @@ export type SessionView = {
      */
     output_path_template: string;
     /**
+     * Extras Templates
+     */
+    extras_templates: {
+        [key: string]: string;
+    } | null;
+    /**
+     * Tick One Version
+     */
+    tick_one_version: boolean;
+    /**
      * Overrides Json
      */
     overrides_json: {
         [key: string]: unknown;
     } | null;
+    /**
+     * Music Tag Fields
+     */
+    music_tag_fields: Array<MusicTagField>;
+    music_cover_size: MusicCoverSize;
+    music_cover_max_size: MusicCoverMaxSize;
+    music_genre_limit: MusicGenreLimit;
+    /**
+     * Music Genre Min Usage
+     */
+    music_genre_min_usage: number;
     /**
      * Remove Raw On Complete
      */
@@ -5304,7 +6394,7 @@ export type SettingIssue = {
     /**
      * Code
      */
-    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder';
+    code: 'unknown_key' | 'not_allowed_here' | 'wrong_type' | 'not_in_list' | 'out_of_range' | 'encoder_not_reachable' | 'engine_ignores_settings' | 'not_supported_by_encoder' | 'unknown_base_preset' | 'base_family_mismatch' | 'no_base_for_family' | 'missing_base';
     /**
      * Message
      */
@@ -5412,6 +6502,23 @@ export type SetupView = {
      * Deferred
      */
     deferred?: boolean;
+};
+
+/**
+ * SharedProfileView
+ *
+ * A profile file as the review step shows it: the profile to create and what is different here.
+ */
+export type SharedProfileView = {
+    profile: TranscodePresetCreateRequest;
+    /**
+     * Warnings
+     */
+    warnings: Array<string>;
+    /**
+     * Issues
+     */
+    issues: Array<SettingIssue>;
 };
 
 /**
@@ -5594,6 +6701,14 @@ export type SourceClaims = {
      */
     detail?: string | null;
     /**
+     * Margin
+     */
+    margin?: number | null;
+    /**
+     * Round
+     */
+    round?: 'scan' | 'post_rip' | null;
+    /**
      * Inputs
      */
     inputs?: {
@@ -5660,6 +6775,10 @@ export type SourceSummary = {
     extra?: {
         [key: string]: unknown;
     };
+    /**
+     * Unusable Reason
+     */
+    unusable_reason?: string | null;
 };
 
 /**
@@ -5692,6 +6811,13 @@ export type StatsResponse = {
      */
     events_unsent: number;
 };
+
+/**
+ * StoragePlacement
+ *
+ * Where the staging area sits relative to the raw folder.
+ */
+export type StoragePlacement = 'inside_raw' | 'same_device' | 'separate_device';
 
 /**
  * StorageRoot
@@ -5854,6 +6980,10 @@ export type TemplatePreviewRequest = {
      * Has Transcode Preset
      */
     has_transcode_preset?: boolean;
+    /**
+     * Scope
+     */
+    scope?: 'main' | 'extra';
 };
 
 /**
@@ -5868,6 +6998,117 @@ export type TemplatePreviewResponse = {
      * Expansion Without Optional
      */
     expansion_without_optional?: string | null;
+};
+
+/**
+ * TenBitBehaviour
+ */
+export type TenBitBehaviour = 'allow_8bit' | 'require_10bit';
+
+/**
+ * TheDiscDbSettings
+ */
+export type TheDiscDbSettings = {
+    /**
+     * TheDiscDB disc map
+     *
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely.
+     */
+    enabled: boolean;
+    /**
+     * TheDiscDB refresh interval (days)
+     *
+     * How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub.
+     */
+    refresh_days: number;
+    /**
+     * Snapshot last refreshed
+     */
+    refreshed_at: string | null;
+};
+
+/**
+ * TheDiscDbSettingsUpdate
+ */
+export type TheDiscDbSettingsUpdate = {
+    /**
+     * TheDiscDB disc map
+     *
+     * Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely.
+     */
+    enabled?: boolean;
+    /**
+     * TheDiscDB refresh interval (days)
+     *
+     * How often the backend refreshes the local TheDiscDB snapshot ARM matches discs against, from GitHub.
+     */
+    refresh_days?: number;
+};
+
+/**
+ * TitleClass
+ *
+ * What the classifier (arm_common.title_classes) decides about one scanned
+ * Blu-ray title.
+ */
+export type TitleClass = 'primary' | 'edition' | 'duplicate' | 'decoy' | 'variant' | 'angle' | 'subset' | 'view' | 'loop' | 'repeat';
+
+/**
+ * TitlesReadView
+ *
+ * Where MakeMKV's title list stands for a job: `pending` while it reads the disc, `failed` with its typed
+ * reason when it could not (Start stays off until a retry reads it), else `ready`. Only a structure scan waits
+ * for the list, and a whole-disc dump never does (the rule of `title_map_service.start_blocker`).
+ */
+export type TitlesReadView = {
+    /**
+     * State
+     */
+    state: 'ready' | 'pending' | 'failed';
+    failure?: ScanFailure | null;
+    /**
+     * Message
+     */
+    message?: string | null;
+};
+
+/**
+ * TitlesReport
+ *
+ * POST /api/ripper/jobs/{job_id}/titles body: what the background `makemkvcon info` run found on a disc
+ * whose review card was posted from the playlist structure. `failure` is why MakeMKV could not read the disc
+ * (then `titles` is empty); the job keeps its card and cannot start.
+ */
+export type TitlesReport = {
+    /**
+     * Titles
+     */
+    titles?: Array<ScanTitle>;
+    failure?: ScanFailure | null;
+};
+
+/**
+ * TmdbSettings
+ */
+export type TmdbSettings = {
+    /**
+     * TMDb API key
+     *
+     * The Movie Database API key (free; recommended).
+     */
+    api_key: string | null;
+};
+
+/**
+ * TmdbSettingsUpdate
+ */
+export type TmdbSettingsUpdate = {
+    /**
+     * TMDb API key
+     *
+     * The Movie Database API key (free; recommended).
+     */
+    api_key?: string | null;
 };
 
 /**
@@ -5973,6 +7214,10 @@ export type TrackEditRequest = {
      */
     custom_filename?: string | null;
     /**
+     * Make Kept
+     */
+    make_kept?: boolean | null;
+    /**
      * Revert Fields
      */
     revert_fields?: Array<'role' | 'title' | 'edition' | 'season' | 'episode_number' | 'episode_number_end' | 'episode_name' | 'custom_filename' | 'excluded'>;
@@ -6047,7 +7292,7 @@ export type TrackKind = 'video_title' | 'audio_track' | 'data_dump' | 'disc_back
  * What one title on a disc is. Set by identity sources via the resolver
  * (arm_backend.identity) or by the operator.
  */
-export type TrackRole = 'main' | 'episode' | 'extra' | 'trailer' | 'other';
+export type TrackRole = 'main' | 'episode' | 'trailer' | 'featurette' | 'deleted_scene' | 'behind_the_scenes' | 'interview' | 'short' | 'extra';
 
 /**
  * TrackSelection
@@ -6090,7 +7335,7 @@ export type TrackStageView = {
 /**
  * TrackStatus
  */
-export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped';
+export type TrackStatus = 'queued' | 'in_progress' | 'done' | 'failed' | 'skipped' | 'cancelled';
 
 /**
  * TrackUpdateRequest
@@ -6189,6 +7434,19 @@ export type TrackView = {
      */
     edition?: string | null;
     /**
+     * Source File
+     */
+    source_file?: string | null;
+    /**
+     * Playlist Name
+     */
+    playlist_name?: string | null;
+    title_class?: TitleClass | null;
+    /**
+     * Title Class Ref
+     */
+    title_class_ref?: string | null;
+    /**
      * Title
      */
     title?: string | null;
@@ -6234,7 +7492,44 @@ export type TrackView = {
     identity_provenance?: {
         [key: string]: string;
     } | null;
+    /**
+     * Stereo 3D
+     */
+    stereo_3d?: boolean;
+    /**
+     * Unrippable
+     */
+    unrippable?: boolean;
+    title_class_reason?: KeptBy | null;
     stage?: TrackStageView | null;
+    /**
+     * Can Cancel Rip
+     */
+    can_cancel_rip?: boolean;
+    category?: TrackRole | null;
+    /**
+     * Version Name
+     */
+    version_name?: string | null;
+};
+
+/**
+ * TranscodeImportResponse
+ *
+ * What an import file holds: HandBrake presets, or one ARM profile in ``shared``.
+ */
+export type TranscodeImportResponse = {
+    /**
+     * Handbrake Version
+     */
+    handbrake_version: {
+        [key: string]: string;
+    };
+    /**
+     * Presets
+     */
+    presets: Array<ImportedPresetView>;
+    shared?: SharedProfileView | null;
 };
 
 /**
@@ -6292,6 +7587,17 @@ export type TranscodePresetCreateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported?: boolean;
     container: ContainerFormat;
     /**
      * Encoder
@@ -6301,6 +7607,26 @@ export type TranscodePresetCreateRequest = {
      * Extra Args
      */
     extra_args?: string | null;
+};
+
+/**
+ * TranscodePresetDecisionView
+ */
+export type TranscodePresetDecisionView = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Name
+     */
+    name: string;
+    tool: TranscodeTool;
+    container: ContainerFormat;
+    /**
+     * Passthrough
+     */
+    passthrough: boolean;
 };
 
 /**
@@ -6317,6 +7643,13 @@ export type TranscodePresetUpdateRequest = {
      */
     preset_ref?: string | null;
     handbrake_settings?: HandbrakeSettings | null;
+    /**
+     * Family Bases
+     */
+    family_bases?: {
+        [key: string]: string;
+    } | null;
+    behaviours?: PresetBehaviours | null;
     container?: ContainerFormat | null;
     /**
      * Encoder
@@ -6352,6 +7685,17 @@ export type TranscodePresetView = {
     preset_ref: string | null;
     handbrake_settings: HandbrakeSettings | null;
     /**
+     * Family Bases
+     */
+    family_bases: {
+        [key: string]: string;
+    } | null;
+    behaviours: PresetBehaviours | null;
+    /**
+     * Imported
+     */
+    imported: boolean;
+    /**
      * Issues
      */
     issues?: Array<SettingIssue>;
@@ -6383,6 +7727,27 @@ export type TranscodePresetView = {
 };
 
 /**
+ * TranscodeProfileFile
+ *
+ * The file itself. ``profile`` is the request that creates the same profile on another install.
+ */
+export type TranscodeProfileFile = {
+    /**
+     * Format
+     */
+    format?: 'arm-transcode-profile';
+    /**
+     * Version
+     */
+    version?: number;
+    /**
+     * Handbrake Version
+     */
+    handbrake_version: string | null;
+    profile: TranscodePresetCreateRequest;
+};
+
+/**
  * TranscodeProgressSummary
  *
  * Per-job transcode-phase summary surfaced on `JobView`, derived by
@@ -6393,9 +7758,9 @@ export type TranscodePresetView = {
  * rollup: none was applied, or the only ones are parked with no tasks or cancelled with
  * no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
  * `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
- * mean of the job's task `progress_pct`. `tasks_active` counts the tasks
- * that `transcode_task_blocks_job_delete` (in progress, or queued and
- * spawned in any pool): while it is above 0 the job cannot be deleted.
+ * mean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks
+ * still in progress or queued (dispatcher-held included): while it is above 0
+ * the job offers cancel-transcodes and no delete.
  */
 export type TranscodeProgressSummary = {
     /**
@@ -6419,9 +7784,9 @@ export type TranscodeProgressSummary = {
      */
     percent: number;
     /**
-     * Tasks Active
+     * Tasks Cancellable
      */
-    tasks_active?: number;
+    tasks_cancellable?: number;
 };
 
 /**
@@ -6621,6 +7986,30 @@ export type TranscodeWorkerView = {
 };
 
 /**
+ * TvdbSettings
+ */
+export type TvdbSettings = {
+    /**
+     * TVDb API key
+     *
+     * Needed for the TVDB episode source.
+     */
+    api_key: string | null;
+};
+
+/**
+ * TvdbSettingsUpdate
+ */
+export type TvdbSettingsUpdate = {
+    /**
+     * TVDb API key
+     *
+     * Needed for the TVDB episode source.
+     */
+    api_key?: string | null;
+};
+
+/**
  * UserDisabledRequest
  */
 export type UserDisabledRequest = {
@@ -6706,6 +8095,41 @@ export type ValidationError = {
 };
 
 /**
+ * VideoRecordExtension
+ *
+ * What a film or show search result shows of its extension: the facts only.
+ */
+export type VideoRecordExtension = {
+    /**
+     * Kind
+     */
+    kind: 'video';
+    facts?: IdentityFacts | null;
+};
+
+/**
+ * WholeDiscRipRequest
+ *
+ * POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+ * data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+ * both read the disc with dd.
+ */
+export type WholeDiscRipRequest = {
+    /**
+     * Copy As
+     */
+    copy_as: 'data' | 'iso';
+};
+
+/**
+ * WorkDisposition
+ *
+ * What was done with the work verdict. It is decided once (at identify, once a structure scan's title map
+ * lands, or by the operator's accept or resolve) and every later settle reads it back.
+ */
+export type WorkDisposition = 'applied' | 'held' | 'auto_picked' | 'close_miss' | 'miss';
+
+/**
  * HeldJobView
  *
  * Boot-probe payload for a disc held in AWAITING_REVIEW (timed review gate).
@@ -6744,11 +8168,13 @@ export type JobDetailViewWritable = {
      * Tracks
      */
     tracks: Array<TrackView>;
+    titles_read: TitlesReadView;
     /**
      * Fingerprints
      */
     fingerprints?: Array<DiscFingerprintView>;
     previous_rip?: PreviousRipView | null;
+    decision: JobDecisionView;
 };
 
 /**
@@ -6787,9 +8213,17 @@ export type JobViewWritable = {
      */
     pending_session_id?: string | null;
     /**
-     * Parked Session Ids
+     * Tick One Version
      */
-    parked_session_ids?: Array<string>;
+    tick_one_version?: boolean | null;
+    /**
+     * Parked Applications
+     */
+    parked_applications?: Array<ParkedApplicationView>;
+    /**
+     * Has Series
+     */
+    has_series?: boolean;
     /**
      * Disc Number
      */
@@ -6833,6 +8267,11 @@ export type JobViewWritable = {
     transcode_progress?: TranscodeProgressSummary | null;
     rip_method?: RipMethod | null;
     rip_invocation?: RipInvocation | null;
+    /**
+     * Rip Auto Full Disc Percent
+     */
+    rip_auto_full_disc_percent?: number | null;
+    rip_plan?: RipPlanView | null;
 };
 
 /**
@@ -7271,6 +8710,42 @@ export type RipStartApiRipperJobsJobIdRipStartPostResponses = {
 };
 
 export type RipStartApiRipperJobsJobIdRipStartPostResponse = RipStartApiRipperJobsJobIdRipStartPostResponses[keyof RipStartApiRipperJobsJobIdRipStartPostResponses];
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostData = {
+    body: TitlesReport;
+    headers?: {
+        /**
+         * X-Arm-Hostname
+         */
+        'x-arm-hostname'?: string | null;
+    };
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/ripper/jobs/{job_id}/titles';
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostError = PostTitlesApiRipperJobsJobIdTitlesPostErrors[keyof PostTitlesApiRipperJobsJobIdTitlesPostErrors];
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type PostTitlesApiRipperJobsJobIdTitlesPostResponse = PostTitlesApiRipperJobsJobIdTitlesPostResponses[keyof PostTitlesApiRipperJobsJobIdTitlesPostResponses];
 
 export type ResumeApiRipperJobsJobIdResumePostData = {
     body?: never;
@@ -7793,6 +9268,70 @@ export type AbandonJobApiJobsJobIdAbandonPostResponses = {
 
 export type AbandonJobApiJobsJobIdAbandonPostResponse = AbandonJobApiJobsJobIdAbandonPostResponses[keyof AbandonJobApiJobsJobIdAbandonPostResponses];
 
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/cancel-transcodes';
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostError = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostErrors];
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponse = CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses[keyof CancelJobTranscodesApiJobsJobIdCancelTranscodesPostResponses];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+        /**
+         * Track Id
+         */
+        track_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/tracks/{track_id}/cancel-rip';
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostError = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostErrors];
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses = {
+    /**
+     * Successful Response
+     */
+    202: TrackView;
+};
+
+export type CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponse = CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses[keyof CancelTrackRipApiJobsJobIdTracksTrackIdCancelRipPostResponses];
+
 export type RipStartReviewApiJobsJobIdRipStartReviewPostData = {
     body?: never;
     path: {
@@ -7822,6 +9361,66 @@ export type RipStartReviewApiJobsJobIdRipStartReviewPostResponses = {
 };
 
 export type RipStartReviewApiJobsJobIdRipStartReviewPostResponse = RipStartReviewApiJobsJobIdRipStartReviewPostResponses[keyof RipStartReviewApiJobsJobIdRipStartReviewPostResponses];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostData = {
+    body?: never;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/titles/retry';
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostError = RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostErrors];
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RetryTitlesReadApiJobsJobIdTitlesRetryPostResponse = RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses[keyof RetryTitlesReadApiJobsJobIdTitlesRetryPostResponses];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostData = {
+    body: WholeDiscRipRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/rip-whole-disc';
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostError = RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostErrors];
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: JobView;
+};
+
+export type RipWholeDiscApiJobsJobIdRipWholeDiscPostResponse = RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses[keyof RipWholeDiscApiJobsJobIdRipWholeDiscPostResponses];
 
 export type RipAgainApiJobsJobIdRipAgainPostData = {
     body?: never;
@@ -7944,7 +9543,10 @@ export type ResolveApiJobsJobIdResolvePostResponses = {
 export type ResolveApiJobsJobIdResolvePostResponse = ResolveApiJobsJobIdResolvePostResponses[keyof ResolveApiJobsJobIdResolvePostResponses];
 
 export type AcceptIdentitySuggestionApiJobsJobIdIdentityAcceptPostData = {
-    body?: never;
+    /**
+     * Req
+     */
+    body?: AcceptIdentityRequest | null;
     path: {
         /**
          * Job Id
@@ -8067,6 +9669,36 @@ export type GetIdentityApiJobsJobIdIdentityGetResponses = {
 
 export type GetIdentityApiJobsJobIdIdentityGetResponse = GetIdentityApiJobsJobIdIdentityGetResponses[keyof GetIdentityApiJobsJobIdIdentityGetResponses];
 
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostData = {
+    body: ReidentifyRequest;
+    path: {
+        /**
+         * Job Id
+         */
+        job_id: string;
+    };
+    query?: never;
+    url: '/api/jobs/{job_id}/identity/reidentify';
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostError = ReidentifyApiJobsJobIdIdentityReidentifyPostErrors[keyof ReidentifyApiJobsJobIdIdentityReidentifyPostErrors];
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: IdentityView;
+};
+
+export type ReidentifyApiJobsJobIdIdentityReidentifyPostResponse = ReidentifyApiJobsJobIdIdentityReidentifyPostResponses[keyof ReidentifyApiJobsJobIdIdentityReidentifyPostResponses];
+
 export type ClearEpisodeMatchApiJobsJobIdIdentityMatchDeleteData = {
     body?: never;
     path: {
@@ -8169,7 +9801,7 @@ export type BrowseEpisodesApiJobsJobIdIdentityEpisodesGetData = {
         /**
          * Source
          */
-        source: 'tmdb' | 'tvmaze' | 'tvdb';
+        source: string;
         /**
          * Season
          */
@@ -8208,7 +9840,7 @@ export type BrowseSeasonsApiJobsJobIdIdentitySeasonsGetData = {
         /**
          * Source
          */
-        source: 'tmdb' | 'tvmaze' | 'tvdb';
+        source: string;
     };
     url: '/api/jobs/{job_id}/identity/seasons';
 };
@@ -8496,6 +10128,36 @@ export type UnenrollDriveApiDrivesDriveIdUnenrollPostResponses = {
 };
 
 export type UnenrollDriveApiDrivesDriveIdUnenrollPostResponse = UnenrollDriveApiDrivesDriveIdUnenrollPostResponses[keyof UnenrollDriveApiDrivesDriveIdUnenrollPostResponses];
+
+export type CancelScanApiDrivesDriveIdCancelScanPostData = {
+    body?: never;
+    path: {
+        /**
+         * Drive Id
+         */
+        drive_id: string;
+    };
+    query?: never;
+    url: '/api/drives/{drive_id}/cancel-scan';
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostError = CancelScanApiDrivesDriveIdCancelScanPostErrors[keyof CancelScanApiDrivesDriveIdCancelScanPostErrors];
+
+export type CancelScanApiDrivesDriveIdCancelScanPostResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type CancelScanApiDrivesDriveIdCancelScanPostResponse = CancelScanApiDrivesDriveIdCancelScanPostResponses[keyof CancelScanApiDrivesDriveIdCancelScanPostResponses];
 
 export type LibraryApiIsoLibraryGetData = {
     body?: never;
@@ -9029,21 +10691,21 @@ export type UpdateRipPresetApiRipPresetsPresetIdPatchResponses = {
 
 export type UpdateRipPresetApiRipPresetsPresetIdPatchResponse = UpdateRipPresetApiRipPresetsPresetIdPatchResponses[keyof UpdateRipPresetApiRipPresetsPresetIdPatchResponses];
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostData = {
+export type ParseImportFileApiTranscodePresetsImportParsePostData = {
     body: unknown;
     path?: never;
     query?: never;
     url: '/api/transcode-presets/import/parse';
 };
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses = {
+export type ParseImportFileApiTranscodePresetsImportParsePostResponses = {
     /**
      * Successful Response
      */
-    200: ImportParseResponse;
+    200: TranscodeImportResponse;
 };
 
-export type ParseHandbrakeExportApiTranscodePresetsImportParsePostResponse = ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses[keyof ParseHandbrakeExportApiTranscodePresetsImportParsePostResponses];
+export type ParseImportFileApiTranscodePresetsImportParsePostResponse = ParseImportFileApiTranscodePresetsImportParsePostResponses[keyof ParseImportFileApiTranscodePresetsImportParsePostResponses];
 
 export type ListTranscodePresetsApiTranscodePresetsGetData = {
     body?: never;
@@ -9193,6 +10855,36 @@ export type UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses = {
 };
 
 export type UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponse = UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses[keyof UpdateTranscodePresetApiTranscodePresetsPresetIdPatchResponses];
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetData = {
+    body?: never;
+    path: {
+        /**
+         * Preset Id
+         */
+        preset_id: string;
+    };
+    query?: never;
+    url: '/api/transcode-presets/{preset_id}/export';
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetError = ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors[keyof ExportTranscodePresetApiTranscodePresetsPresetIdExportGetErrors];
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: TranscodeProfileFile;
+};
+
+export type ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponse = ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses[keyof ExportTranscodePresetApiTranscodePresetsPresetIdExportGetResponses];
 
 export type RegisterApiTranscoderRegisterPostData = {
     body: RegisterTranscoderRequest;
@@ -9918,7 +11610,7 @@ export type CheckKeyApiConfigKeysNameCheckPostData = {
         /**
          * Name
          */
-        name: 'tmdb' | 'omdb' | 'tvdb' | 'makemkv';
+        name: string;
     };
     query?: never;
     url: '/api/config/keys/{name}/check';
@@ -9958,6 +11650,24 @@ export type GetDiagnosticsApiDiagnosticsGetResponses = {
 
 export type GetDiagnosticsApiDiagnosticsGetResponse = GetDiagnosticsApiDiagnosticsGetResponses[keyof GetDiagnosticsApiDiagnosticsGetResponses];
 
+export type ListProvidersApiMetadataProvidersGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/metadata/providers';
+};
+
+export type ListProvidersApiMetadataProvidersGetResponses = {
+    /**
+     * Response List Providers Api Metadata Providers Get
+     *
+     * Successful Response
+     */
+    200: Array<ProviderView>;
+};
+
+export type ListProvidersApiMetadataProvidersGetResponse = ListProvidersApiMetadataProvidersGetResponses[keyof ListProvidersApiMetadataProvidersGetResponses];
+
 export type SearchMetadataApiMetadataSearchGetData = {
     body?: never;
     path?: never;
@@ -9973,11 +11683,11 @@ export type SearchMetadataApiMetadataSearchGetData = {
         /**
          * Provider
          */
-        provider?: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb' | null;
+        provider?: string | null;
         /**
-         * Year
+         * Page
          */
-        year?: number | null;
+        page?: number;
     };
     url: '/api/metadata/search';
 };
@@ -10007,7 +11717,7 @@ export type MatchDetailsApiMetadataDetailsGetData = {
         /**
          * Provider
          */
-        provider: 'tmdb' | 'omdb' | 'tvmaze' | 'tvdb';
+        provider: string;
         /**
          * Id
          */
@@ -10041,15 +11751,13 @@ export type MatchDetailsApiMetadataDetailsGetResponse = MatchDetailsApiMetadataD
 export type LookupMetadataApiMetadataLookupGetData = {
     body?: never;
     path?: never;
-    query?: {
+    query: {
         /**
          * Imdb Id
+         *
+         * IMDb title id: 'tt' followed by 7 or more digits, e.g. tt0111161
          */
-        imdb_id?: string | null;
-        /**
-         * Crc64
-         */
-        crc64?: string | null;
+        imdb_id: string;
     };
     url: '/api/metadata/lookup';
 };
@@ -10104,6 +11812,10 @@ export type SearchMusicApiMetadataMusicSearchGetData = {
          * Status
          */
         status?: string | null;
+        /**
+         * Page
+         */
+        page?: number;
     };
     url: '/api/metadata/music/search';
 };
@@ -10166,6 +11878,10 @@ export type NamingVariablesApiNamingVariablesGetData = {
          * Media Type
          */
         media_type?: MediaType | null;
+        /**
+         * Scope
+         */
+        scope?: 'main' | 'extra';
     };
     url: '/api/naming/variables';
 };
@@ -10187,6 +11903,22 @@ export type NamingVariablesApiNamingVariablesGetResponses = {
 };
 
 export type NamingVariablesApiNamingVariablesGetResponse = NamingVariablesApiNamingVariablesGetResponses[keyof NamingVariablesApiNamingVariablesGetResponses];
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/naming/extras-presets';
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: ExtrasPresetsResponse;
+};
+
+export type NamingExtrasPresetsApiNamingExtrasPresetsGetResponse = NamingExtrasPresetsApiNamingExtrasPresetsGetResponses[keyof NamingExtrasPresetsApiNamingExtrasPresetsGetResponses];
 
 export type JobNamingPreviewApiJobsJobIdNamingPreviewGetData = {
     body?: never;

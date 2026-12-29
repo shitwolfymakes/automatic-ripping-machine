@@ -16,21 +16,42 @@ function render(
 	onsave = vi.fn().mockResolvedValue(undefined),
 	ontextsave = vi.fn().mockResolvedValue(undefined)
 ) {
-	renderComponent(JobFactsGrid, { fields, canEdit, onsave, ontextsave });
+	renderComponent(JobFactsGrid, { groups: [{ key: 'job', fields }], canEdit, onsave, ontextsave });
 	return onsave;
 }
 
 describe('JobFactsGrid', () => {
-	it('renders an empty pad cell with no label', () => {
+	it('renders one labelled list per column, each fact a term and its value', () => {
 		const { container } = renderComponent(JobFactsGrid, {
-			fields: [{ label: '', value: '', empty: true }],
+			groups: [
+				{ key: 'disc', fields: [{ label: 'Disc Type', value: 'Blu-ray' }] },
+				{ key: 'job', fields: [{ label: 'Status', value: 'Ripped' }] },
+				{ key: 'sources', fields: [{ label: 'Poster', value: 'Auto' }] }
+			],
 			canEdit: true,
-			onsave: vi.fn()
+			onsave: vi.fn(),
+			ontextsave: vi.fn()
 		});
-		const cells = container.querySelectorAll('.job-detail-metadata-cell');
-		expect(cells).toHaveLength(1);
-		expect(cells[0].querySelector('.job-detail-metadata-label')).toBeNull();
-		expect(cells[0].textContent?.trim()).toBe('');
+		const lists = container.querySelectorAll('dl.fact-columns-group');
+		expect(lists).toHaveLength(3);
+		expect(lists[0]).toHaveAttribute('data-group', 'disc');
+		expect(within(lists[1] as HTMLElement).getByText('Status').tagName).toBe('DT');
+		expect(
+			within(lists[1] as HTMLElement)
+				.getByText('Ripped')
+				.closest('dd')
+		).not.toBeNull();
+	});
+
+	it('a guest sees the year as text', () => {
+		render([{ label: 'Year', value: '1979', edit: 'year', raw: '1979' }], false);
+		expect(screen.getByText('1979')).toBeInTheDocument();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('shows an empty value as a faint dash', () => {
+		render([{ label: 'Drive', value: '-' }]);
+		expect(screen.getByText('-')).toHaveClass('fact-columns-empty');
 	});
 
 	it('renders a link field as a new-tab link', () => {

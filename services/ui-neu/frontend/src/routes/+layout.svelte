@@ -189,8 +189,12 @@
 				</div>
 			{/if}
 
-			<!-- Page content -->
-			<main data-stats-bar={$uiPrefs.showStats || undefined} class="layout-main flex-1 overflow-y-auto p-4 lg:p-6">
+			<!-- Page content. relative: absolutely placed content (a table's sr-only header) scrolls here; without
+			     it, it belongs to the document and adds blank scroll under the shell. -->
+			<main
+				data-stats-bar={$uiPrefs.showStats || undefined}
+				class="layout-main relative flex-1 overflow-y-auto p-4 lg:p-6"
+			>
 				<LiveUpdatesBanner />
 				<PageReveal>{@render children()}</PageReveal>
 			</main>

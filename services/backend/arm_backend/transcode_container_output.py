@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from arm_backend import log_reader
+from arm_backend.transcode_container_spec import task_container_name
 from arm_backend.transcode_log_ingest import append_lines
 
 # Enough for a transcoder's start-up and failure; a task that never claimed
@@ -24,16 +25,16 @@ CAPTURE_TAIL_LINES = 5000
 
 
 def task_log_path(task_id: str) -> Path:
-    """The task's log file: its container's service name, `arm-transcode-<id[-12:]>`.
-    LOG_DIR is read at call time so tests can point it elsewhere."""
-    return log_reader.LOG_DIR / f"arm-transcode-{task_id[-12:]}.log"
+    """The task's log file, named after its container. LOG_DIR is read at call
+    time so tests can point it elsewhere."""
+    return log_reader.LOG_DIR / f"{task_container_name(task_id)}.log"
 
 
 def save_container_output(container: Any, task_id: str) -> int:
     """Append the container's output to the task's log file, after a note saying
     where it came from, and return how many lines it had. Blocking."""
     raw = container.logs(stdout=True, stderr=True, timestamps=True, tail=CAPTURE_TAIL_LINES)
-    service = f"arm-transcode-{task_id[-12:]}"
+    service = task_container_name(task_id)
     lines = output_records(raw, service)
     what = f"its last {len(lines)} lines of output follow" if lines else "it wrote no output"
     note = _record(

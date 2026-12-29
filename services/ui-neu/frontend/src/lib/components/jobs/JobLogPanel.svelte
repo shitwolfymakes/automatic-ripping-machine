@@ -11,9 +11,11 @@
 		jobId: string;
 		job: Pick<JobView, 'status' | 'transcode_progress'>;
 		defaultOpen?: boolean;
+		/** False while the page hides the panel under another tab. */
+		visible?: boolean;
 	}
 
-	let { jobId, job, defaultOpen }: Props = $props();
+	let { jobId, job, defaultOpen, visible = true }: Props = $props();
 
 	const log = createJobLog(jobId, { limit: 200 });
 
@@ -81,6 +83,7 @@
 		search
 		header={titlebar}
 		collapsed={!open}
+		{visible}
 	/>
 </section>
 

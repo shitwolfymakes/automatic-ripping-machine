@@ -1,4 +1,10 @@
+// Open arms the coverage tool reports that cannot run. Svelte's, each a text
+// `{...}` compiled to `(...) ?? ''`: the title (displayTitle, always a string)
+// and the year inside `{#if displayJob.year}`. The widget's own: the final
+// `?? ''` of canStart and isPostRip, derived values read only inside the
+// `{:else}` of `{#if !job}`, where the job and its status are set.
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { report } from '$lib/__fixtures__/identify-report';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
@@ -277,8 +283,8 @@ describe('DiscReviewWidget', () => {
 			);
 			renderWidget({ disc_type: 'bluray' });
 			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => {
 				expect(screen.getByText('Demon in Lace')).toBeInTheDocument();
 				expect(screen.getByText('Kolchak_t00.mkv')).toBeInTheDocument();
@@ -287,14 +293,14 @@ describe('DiscReviewWidget', () => {
 
 		it('persists an episode-number edit via updateTrack bulk-PATCH', async () => {
 			mockFetchJob.mockResolvedValue(
-				detail({ disc_type: 'bluray', media_type: 'tv' }, [
+				detail({ id: 'job_3', disc_type: 'bluray', media_type: 'tv' }, [
 					createTrack({ id: 'trk_1', index: 0, source_ref: 't00.mkv', title: 'Ep' })
 				])
 			);
 			renderWidget({ id: 'job_3', disc_type: 'bluray', media_type: 'tv' });
 			// The tracks table lives at the bottom of the Info tab — open it first.
-			await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-			await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+			await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+			await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 			await waitFor(() => expect(screen.getByText('Ep')).toBeInTheDocument());
 			const epInput = screen.getByPlaceholderText('--');
 			await fireEvent.change(epInput, { target: { value: '7' } });
@@ -325,6 +331,30 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => {
 				expect(screen.getByText('RIPPED | NEEDS SESSION')).toBeInTheDocument();
 			});
+		});
+
+		it('shows RIPPED | SESSION HELD and the held note for a ripped job with a parked session (#864)', async () => {
+			const parked = [
+				{
+					id: 'sap_a',
+					session_id: 'ses_tv',
+					reason: 'collisions' as const,
+					collisions: [
+						{
+							output_path: 'TV/Kolchak/S01D01T01.mkv',
+							existing_task_id: null,
+							on_filesystem: true,
+							reason: 'on_disk' as const,
+							existing_job_id: null
+						}
+					]
+				}
+			];
+			mockFetchJob.mockResolvedValue(detail({ status: 'ripped', title: 'Kolchak', parked_applications: parked }));
+			renderWidget({ status: 'ripped', title: 'Kolchak', parked_applications: parked });
+			await waitFor(() => expect(screen.getByText('RIPPED | SESSION HELD')).toBeInTheDocument());
+			expect(screen.getByTestId('parked-note')).toBeInTheDocument();
+			expect(screen.getByText('TV/Kolchak/S01D01T01.mkv')).toBeInTheDocument();
 		});
 
 		it('shows RIPPED | NEEDS TITLE when post-rip job has a pending session but no title', async () => {
@@ -367,8 +397,8 @@ describe('DiscReviewWidget', () => {
 		);
 		renderWidget({ status: 'awaiting_user_id' });
 		// The tracks table lives at the bottom of the Info tab — open it first.
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Info' })).toBeInTheDocument());
-		await fireEvent.click(screen.getByRole('button', { name: 'Info' }));
+		await waitFor(() => expect(screen.getByRole('button', { name: 'Titles' })).toBeInTheDocument());
+		await fireEvent.click(screen.getByRole('button', { name: 'Titles' }));
 		await waitFor(() => expect(screen.getByText('Scanned titles (2)')).toBeInTheDocument());
 	});
 
@@ -402,7 +432,7 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => expect(screen.getByText('Blu-ray, Disc 1/3, 2 titles')).toBeInTheDocument());
 			const show = screen.getByTestId('match-row');
 			expect(show).toHaveTextContent('Show');
-			expect(within(show).getByText('tt0071003')).toHaveAttribute('href', 'https://www.imdb.com/title/tt0071003');
+			expect(within(show).getByText('tt0071003')).toHaveAttribute('href', 'https://www.imdb.com/title/tt0071003/');
 			expect(show).toHaveTextContent(', TV Series, 1974-1975');
 			expect(show).not.toHaveTextContent('Season 2');
 			// The season has its own row.
@@ -435,18 +465,18 @@ describe('DiscReviewWidget', () => {
 			await waitFor(() => expect(screen.getByTestId('match-row')).toHaveTextContent('Set by hand'));
 		});
 
-		it("names the provider's video type when the job has no media type", async () => {
+		it("names the job's media type, ignoring the provider's raw video type", async () => {
 			const over = {
 				status: 'identified',
 				title: 'Kolchak',
 				year: 1974,
-				media_type: null,
+				media_type: 'movie',
 				metadata_json: { identity: { provider: 'arm_server' }, provider_raw: { arm_server: { video_type: 'series' } } }
 			};
 			mockFetchJob.mockResolvedValueOnce(detail(over as never));
 			renderWidget(over as never);
 			await waitFor(() =>
-				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Series, 1974')
+				expect(screen.getByTestId('match-row')).toHaveTextContent('Matched on ARM community database, Movie, 1974')
 			);
 		});
 
@@ -457,7 +487,10 @@ describe('DiscReviewWidget', () => {
 				disc_type: 'cd',
 				metadata_json: {
 					flags: {},
-					identify_attempts: [{ source: 'musicbrainz', step: 'title', outcome: 'miss', detail: 'CD-Text Album' }]
+					identify_report: report({
+						queries: ['CD-Text Album'],
+						attempts: [{ provider: 'musicbrainz', capability: 'search', status: 'miss', count: 0, ms: 50 }]
+					})
 				}
 			};
 			mockFetchJob.mockResolvedValueOnce(detail(over as never));
@@ -503,8 +536,10 @@ describe('DiscReviewWidget', () => {
 			vi.mocked(fetchSessions).mockResolvedValueOnce([
 				{ id: 'ses_a', name: 'Plex 1080p', media_type: 'movie' } as never
 			]);
-			mockFetchJob.mockResolvedValueOnce(detail({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }));
-			renderWidget({ status: 'awaiting_review', parked_session_ids: ['ses_a'] });
+			mockFetchJob.mockResolvedValueOnce(
+				detail({ status: 'awaiting_review', parked_applications: [{ id: 'sap_a', session_id: 'ses_a' }] })
+			);
+			renderWidget({ status: 'awaiting_review', parked_applications: [{ id: 'sap_a', session_id: 'ses_a' }] });
 			await waitFor(() => expect(screen.getByText('Plex 1080p, applies when the rip finishes')).toBeInTheDocument());
 		});
 
@@ -514,7 +549,7 @@ describe('DiscReviewWidget', () => {
 				{ id: 'ses_a', name: 'Plex 1080p', media_type: 'movie' } as never
 			]);
 			mockFetchJob.mockResolvedValueOnce(
-				detail({ status: 'identified', parked_session_ids: [], pending_session_id: 'ses_a' })
+				detail({ status: 'identified', parked_applications: [], pending_session_id: 'ses_a' })
 			);
 			renderWidget({ status: 'identified' });
 			await waitFor(() => expect(screen.getByText('Plex 1080p')).toBeInTheDocument());
@@ -545,7 +580,10 @@ describe('DiscReviewWidget', () => {
 		it('names the matching source as a link that opens the episodes panel', async () => {
 			await renderTv({
 				has_series: true,
-				metadata_json: { flags: {}, identity_claims: { sources: { episodes_tvmaze: { status: 'ok' } } } }
+				metadata_json: {
+					flags: {},
+					identity_claims: { sources: { 'placement:episode_runtime:tvmaze': { status: 'ok' } } }
+				}
 			});
 			const line = await screen.findByTestId('episode-status');
 			expect(line).toHaveAttribute('data-state', 'matched');
@@ -560,7 +598,10 @@ describe('DiscReviewWidget', () => {
 						status: 'awaiting_review',
 						media_type: 'tv',
 						has_series: true,
-						metadata_json: { flags: {}, identity_claims: { sources: { episodes_tmdb: { status: 'miss' } } } }
+						metadata_json: {
+							flags: {},
+							identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'miss' } } }
+						}
 					} as never,
 					[
 						createTrack({ kind: 'video_title', episode_number: 1, role: 'episode' }),

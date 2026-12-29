@@ -7,7 +7,7 @@ from __future__ import annotations
 from arm_common import Config, Gpu, GpuVendor, TranscodePool, TranscodeTask
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0058_drop_track_sha256"
 _REV = "0059_task_side_gpu_claims"
 
 

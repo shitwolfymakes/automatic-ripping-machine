@@ -1,7 +1,3 @@
-// Open arms the coverage tool reports that are Svelte's, not the component's:
-// each text or attribute `{...}` below compiles to `(...) ?? ''`, and each sits
-// inside an #if on the same value. The year beside the title and the IMDb id
-// in the IMDb badge's link.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { createRawSnippet } from 'svelte';
 import { renderComponent, screen, fireEvent, waitFor, cleanup } from '$lib/testing/render';
@@ -34,12 +30,11 @@ function render(job: JobView) {
 	return { onsavetitle };
 }
 
-const withMeta = (job: Partial<JobView>, imdb?: string, armServer: Record<string, unknown> = {}) =>
+const withMeta = (job: Partial<JobView>, imdb?: string) =>
 	createJob({
 		...job,
 		metadata_json: {
-			identity: { provider: 'omdb', external_ids: imdb ? { imdb } : {} },
-			provider_raw: { arm_server: armServer }
+			identity: { provider: 'omdb', external_ids: imdb ? { imdb } : {} }
 		}
 	});
 
@@ -78,84 +73,59 @@ describe('JobTitleBar', () => {
 		expect(screen.queryByRole('button', { name: 'Edit Title' })).not.toBeInTheDocument();
 	});
 
-	it('shows the year when there is one', () => {
-		render(createJob({ year: 1979 }));
-		expect(screen.getByText('(1979)')).toBeInTheDocument();
-	});
-
-	it('shows no year when there is none', () => {
-		render(createJob({ year: null }));
-		expect(screen.queryByText(/^\(\d+\)$/)).not.toBeInTheDocument();
-	});
-
 	it('shows the status badge', () => {
 		render(createJob({ status: 'ripping' }));
-		expect(document.querySelector('.status-badge')).toBeInTheDocument();
+		expect(document.querySelector('.badge-hero')).toHaveTextContent('Ripping');
 	});
 
-	it('shows a guest Movie text on a video disc', () => {
+	// The year, the type and the IMDb id are facts now (JobFactsGrid's Job and Sources columns).
+	it('shows no year, media type or IMDb badge in the bar', () => {
 		setRole('guest');
-		render(createJob({ disc_type: 'dvd', media_type: 'movie' }));
-		expect(screen.getByTestId('media-type-text')).toHaveTextContent('Movie');
-	});
-
-	it('shows a guest TV text on a video disc', () => {
-		setRole('guest');
-		render(createJob({ disc_type: 'bluray', media_type: 'tv' }));
-		expect(screen.getByTestId('media-type-text')).toHaveTextContent('TV');
-	});
-
-	it('shows no media type text for a guest on a CD', () => {
-		setRole('guest');
-		render(createJob({ disc_type: 'cd' }));
+		render(withMeta({ disc_type: 'bluray', media_type: 'movie', year: 1979 }, 'tt0078748'));
+		expect(screen.queryByText('(1979)')).not.toBeInTheDocument();
 		expect(screen.queryByTestId('media-type-text')).not.toBeInTheDocument();
-	});
-
-	it('shows no media type text for an admin', () => {
-		render(createJob({ disc_type: 'dvd' }));
-		expect(screen.queryByTestId('media-type-text')).not.toBeInTheDocument();
-	});
-
-	it('links the IMDb badge on a video disc with an IMDb id', () => {
-		render(withMeta({ disc_type: 'bluray' }, 'tt0078748'));
-		expect(screen.getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt0078748');
-	});
-
-	it('shows no IMDb badge on a CD', () => {
-		render(withMeta({ disc_type: 'cd' }, 'tt0078748'));
 		expect(screen.queryByRole('link', { name: 'IMDb' })).not.toBeInTheDocument();
 	});
 
-	it('shows no IMDb badge without an IMDb id', () => {
-		render(withMeta({ disc_type: 'bluray' }));
-		expect(screen.queryByRole('link', { name: 'IMDb' })).not.toBeInTheDocument();
-	});
-
-	it('shows the Multi-Title badge for a multi-title job', () => {
-		render(withMeta({}, undefined, { multi_title: true }));
-		expect(screen.getByText('Multi-Title')).toBeInTheDocument();
-	});
-
-	it('shows no Multi-Title badge otherwise', () => {
-		render(withMeta({}));
+	it('renders no multi-title or source badge, whatever provider_raw carries', () => {
+		render(
+			createJob({
+				metadata_json: { provider_raw: { arm_server: { multi_title: true, source_type: 'iso' } } }
+			})
+		);
+		expect(document.querySelector('.job-detail-multi-title-badge, .job-detail-source-badge')).toBeNull();
 		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
-	});
-
-	it('shows the ISO badge for an ISO source', () => {
-		render(withMeta({}, undefined, { source_type: 'iso' }));
-		expect(screen.getByText('ISO')).toBeInTheDocument();
-		expect(screen.queryByText('Folder')).not.toBeInTheDocument();
-	});
-
-	it('shows the Folder badge for a folder source', () => {
-		render(withMeta({}, undefined, { source_type: 'folder' }));
-		expect(screen.getByText('Folder')).toBeInTheDocument();
 		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
 	});
 
-	it('shows neither source badge for another source', () => {
-		render(withMeta({}, undefined, { source_type: 'disc' }));
-		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
-		expect(screen.queryByText('Folder')).not.toBeInTheDocument();
+	it('shows the hero status badge before the title', () => {
+		render(createJob({ title: 'Alien', status: 'awaiting_review' }));
+		const badge = screen.getByText('Waiting for review').closest('.badge')!;
+		expect(badge).toHaveClass('badge-hero');
+		const h1 = screen.getByRole('heading', { level: 1 });
+		expect(badge.compareDocumentPosition(h1) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+	});
+
+	it('says not matched yet after the title when the job has no match', () => {
+		render(createJob({ title: null, status: 'created' }));
+		expect(screen.getByText('not matched yet')).toBeInTheDocument();
+	});
+
+	it('says nothing more after the title once the job has a match', () => {
+		render(createJob({ title: 'Alien' }));
+		expect(screen.queryByText('not matched yet')).toBeNull();
+	});
+
+	it('a guest sees the title as text', () => {
+		setRole('guest');
+		render(createJob({ title: 'Alien' }));
+		expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Alien');
+		expect(screen.queryByRole('textbox')).toBeNull();
+		expect(screen.queryByRole('button')).toBeNull();
+	});
+
+	it('sits the badge in the title row, as the design overlays it', () => {
+		render(createJob({ title: 'Alien', status: 'ripping' }));
+		expect(document.querySelector('.badge-hero')!.closest('.job-title-row')).not.toBeNull();
 	});
 });

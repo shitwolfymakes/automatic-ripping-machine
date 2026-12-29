@@ -587,6 +587,93 @@ async def test_feed_tries_handlers_in_order_and_stops_at_the_first_taker(monkeyp
     assert calls == [f"{n}:M" for n in names[:4]]
 
 
+async def test_a_failure_cause_from_an_earlier_title_is_not_given_to_a_later_failure() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failure = 'MSG:5003,0,2,"Failed to save title 1","Failed to save title %1","1","/raw/b_t01.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), b'PRGC:5017,1,"Saving to MKV file"', failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    assert state.titles[1].fail_reason == "Failed to save title 1"
+    assert state.pending_cause is None
+
+
+async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
+    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
+    failures = [f'MSG:5003,0,2,"Failed to save title {n}","fmt","{n}","/raw/a_t0{n}.mkv"' for n in (0, 1)]
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), *(f.encode() for f in failures)]
+    state = await _run(lines, eligible_source_indexes=[0, 1])
+    expected = "Error 'Scsi error - MEDIUM ERROR' occurred"
+    assert state.titles[0].fail_reason == f"Failed to save title 0: {expected}"
+    assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"
+
+
+async def test_the_last_of_several_causes_in_a_title_names_its_failure() -> None:
+    """A read error then a write error before the title fails: the failure carries the write error, the cause
+    MakeMKV reported last."""
+    read = (
+        "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '1'\","
+        '"fmt","a","/dev/sr0","1"'
+    )
+    write = (
+        "MSG:2018,0,3,\"Error 'No space left on device' occurred while writing data to '/raw/a_t00.mkv' at offset "
+        '\'9\'","fmt","a","/raw/a_t00.mkv","9"'
+    )
+    failure = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
+    lines = [b'PRGC:5017,0,"Saving to MKV file"', read.encode(), write.encode(), failure.encode()]
+    state = await _run(lines, eligible_source_indexes=[0])
+    assert state.titles[0].fail_reason == (
+        "Failed to save title 0: Error 'No space left on device' occurred while writing data to the file at offset '9'"
+    )
+
+
+async def test_repeated_errors_of_a_code_warn_once_and_are_counted_at_the_end(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    lines = [f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(5)]
+    lines += [b'MSG:5037,516,0,"Copy complete. 0 titles saved, 1 failed.","fmt"']
+    state = await _run(lines)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == [
+        "makemkvcon error: write error 0",
+        "makemkvcon error: Copy complete. 0 titles saved, 1 failed.",
+        "makemkvcon: 4 more MSG 2018 errors after the first",
+    ]
+    assert state.error_counts == {2018: 5, 5037: 1}
+    assert state.diagnostics == [
+        "write error 0",
+        "write error 1",
+        "write error 2",
+        "Copy complete. 0 titles saved, 1 failed.",
+    ]
+    assert state.diagnostic_counts == {2018: 3, 5037: 1}
+
+
+class _OpenStream(_Stream):
+    """Hands out its lines, then waits for more like a makemkvcon that is still running."""
+
+    async def readline(self) -> bytes:
+        if self._lines:
+            return self._lines.pop(0)
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+async def test_repeated_errors_are_counted_when_the_stream_is_cancelled(caplog: pytest.LogCaptureFixture) -> None:
+    """A timeout, a stop or a cancelled caller cancels the streamer before stdout ends: the count of repeated
+    errors is still logged."""
+    caplog.set_level(logging.DEBUG, logger=LOGGER)
+    proc = _Proc([])
+    proc.stdout = _OpenStream([f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(3)])
+    streamer = asyncio.create_task(
+        makemkv_stream.stream_output(cast(Any, proc), ParserState(), makemkv_stream.RipCallbacks())
+    )
+    await asyncio.sleep(0)
+    streamer.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await streamer
+
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
+    assert warnings == ["makemkvcon error: write error 0", "makemkvcon: 2 more MSG 2018 errors after the first"]
+
+
 class _TickClock:
     """A clock that reads 1.0, 2.0, 3.0 ... one tick per call."""
 
@@ -680,90 +767,3 @@ async def test_title_progress_names_no_title_when_none_has_been_announced() -> N
     title = _SyncRecorder()
     await _run([PRGV], on_title_progress=title)
     assert title.calls == []
-
-
-async def test_a_failure_cause_from_an_earlier_title_is_not_given_to_a_later_failure() -> None:
-    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
-    failure = 'MSG:5003,0,2,"Failed to save title 1","Failed to save title %1","1","/raw/b_t01.mkv"'
-    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), b'PRGC:5017,1,"Saving to MKV file"', failure.encode()]
-    state = await _run(lines, eligible_source_indexes=[0, 1])
-    assert state.titles[1].fail_reason == "Failed to save title 1"
-    assert state.pending_cause is None
-
-
-async def test_a_failure_cause_names_every_title_failure_after_it() -> None:
-    cause = 'MSG:2003,0,1,"Error \'Scsi error - MEDIUM ERROR\' occurred","Error \'%1\' occurred","x"'
-    failures = [f'MSG:5003,0,2,"Failed to save title {n}","fmt","{n}","/raw/a_t0{n}.mkv"' for n in (0, 1)]
-    lines = [b'PRGC:5017,0,"Saving to MKV file"', cause.encode(), *(f.encode() for f in failures)]
-    state = await _run(lines, eligible_source_indexes=[0, 1])
-    expected = "Error 'Scsi error - MEDIUM ERROR' occurred"
-    assert state.titles[0].fail_reason == f"Failed to save title 0: {expected}"
-    assert state.titles[1].fail_reason == f"Failed to save title 1: {expected}"
-
-
-async def test_the_last_of_several_causes_in_a_title_names_its_failure() -> None:
-    """A read error then a write error before the title fails: the failure carries the write error, the cause
-    MakeMKV reported last."""
-    read = (
-        "MSG:2003,0,3,\"Error 'Scsi error - MEDIUM ERROR' occurred while reading '/dev/sr0' at offset '1'\","
-        '"fmt","a","/dev/sr0","1"'
-    )
-    write = (
-        "MSG:2018,0,3,\"Error 'No space left on device' occurred while writing data to '/raw/a_t00.mkv' at offset "
-        '\'9\'","fmt","a","/raw/a_t00.mkv","9"'
-    )
-    failure = 'MSG:5003,0,2,"Failed to save title 0","fmt","0","/raw/a_t00.mkv"'
-    lines = [b'PRGC:5017,0,"Saving to MKV file"', read.encode(), write.encode(), failure.encode()]
-    state = await _run(lines, eligible_source_indexes=[0])
-    assert state.titles[0].fail_reason == (
-        "Failed to save title 0: Error 'No space left on device' occurred while writing data to the file at offset '9'"
-    )
-
-
-async def test_repeated_errors_of_a_code_warn_once_and_are_counted_at_the_end(caplog: pytest.LogCaptureFixture) -> None:
-    caplog.set_level(logging.DEBUG, logger=LOGGER)
-    lines = [f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(5)]
-    lines += [b'MSG:5037,516,0,"Copy complete. 0 titles saved, 1 failed.","fmt"']
-    state = await _run(lines)
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == [
-        "makemkvcon error: write error 0",
-        "makemkvcon error: Copy complete. 0 titles saved, 1 failed.",
-        "makemkvcon: 4 more MSG 2018 errors after the first",
-    ]
-    assert state.error_counts == {2018: 5, 5037: 1}
-    assert state.diagnostics == [
-        "write error 0",
-        "write error 1",
-        "write error 2",
-        "Copy complete. 0 titles saved, 1 failed.",
-    ]
-    assert state.diagnostic_counts == {2018: 3, 5037: 1}
-
-
-class _OpenStream(_Stream):
-    """Hands out its lines, then waits for more like a makemkvcon that is still running."""
-
-    async def readline(self) -> bytes:
-        if self._lines:
-            return self._lines.pop(0)
-        await asyncio.Event().wait()
-        raise AssertionError("unreachable")
-
-
-async def test_repeated_errors_are_counted_when_the_stream_is_cancelled(caplog: pytest.LogCaptureFixture) -> None:
-    """A timeout, a stop or a cancelled caller cancels the streamer before stdout ends: the count of repeated
-    errors is still logged."""
-    caplog.set_level(logging.DEBUG, logger=LOGGER)
-    proc = _Proc([])
-    proc.stdout = _OpenStream([f'MSG:2018,0,1,"write error {n}","fmt","x"'.encode() for n in range(3)])
-    streamer = asyncio.create_task(
-        makemkv_stream.stream_output(cast(Any, proc), ParserState(), makemkv_stream.RipCallbacks())
-    )
-    await asyncio.sleep(0)
-    streamer.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await streamer
-
-    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
-    assert warnings == ["makemkvcon error: write error 0", "makemkvcon: 2 more MSG 2018 errors after the first"]

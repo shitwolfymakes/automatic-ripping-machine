@@ -1,7 +1,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
 from arm_common.enums import (
     APPLY_OK_JOB_STATUSES,
@@ -12,11 +12,13 @@ from arm_common.enums import (
     VIDEO_DISC_TYPES,
     DiscType,
     JobStatus,
+    KeptBy,
     MediaType,
     RipInvocation,
     RipMethod,
     SessionApplicationStatus,
     StageStatus,
+    TitleClass,
     TrackKind,
     TrackRole,
     TrackStatus,
@@ -25,7 +27,9 @@ from arm_common.enums import (
 from arm_common.disc_shape import looks_episodic as _looks_episodic
 from arm_common.schemas.identity import IdentityClaims
 from arm_common.schemas.external_id_formats import ImdbId
-from arm_common.schemas.job_metadata import ExternalIdsInput, IdentityFacts, JobMetadata, MusicMeta, flag_is_set
+from arm_common.schemas.external_ids import ExternalIdsInput
+from arm_common.schemas.job_metadata import IdentityFacts, JobMetadata, MusicMeta, flag_is_set
+from arm_common.schemas.sessions import ParkedApplicationView
 
 
 class ResolveMatch(BaseModel):
@@ -34,14 +38,28 @@ class ResolveMatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    provider: Literal["tmdb", "omdb", "tvmaze", "tvdb"]
+    # The provider id of the title provider that found it.
+    provider: str
     # The candidate's own poster, edited or not: it becomes the automatic one.
     poster_url: str | None = None
     # True when the operator edited the poster URL before using the match;
     # `poster_url_manual` is then the override (null clears it).
     poster_is_manual: bool = False
     poster_url_manual: str | None = None
+    # The result's plot summary.
+    overview: str | None = None
+    # A film or show result's facts (its extension's).
     facts: IdentityFacts | None = None
+
+
+class AcceptIdentityRequest(BaseModel):
+    """POST /api/jobs/{id}/identity/accept body. `alternative` is the candidate to apply (an index into the identify
+    report's `candidates`): a close shortlist needs one of its rows, an ambiguous CD layout takes any release it
+    offers (the held one when left out), a single held match takes none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    alternative: int | None = Field(default=None, ge=0)
 
 
 class ResolveRequest(BaseModel):
@@ -57,14 +75,10 @@ class ResolveRequest(BaseModel):
     dialog after a disc-hint source already filled disc_number/disc_total --
     must not wipe them), **explicit null = clear** it (the operator saying
     "this isn't a season" / "clear the kind" / "clear the disc position").
-    The same omitted=keep / explicit-null=clears rule applies per-field
+    The same omitted=keep / explicit-null=clears rule applies per key
     inside `external_ids`: sending `external_ids` at all starts an identity
-    edit, and each of its member fields (imdb/tmdb/tvdb/musicbrainz_release)
-    that is explicitly present -- even as `null` -- clears that one id,
-    while a member field left out of the payload keeps its previously
-    stored value. Distinguishing "sent null" from "not sent" requires
-    Pydantic's `model_fields_set`, not an `is not None` check, since both
-    collapse to the same `None` once parsed.
+    edit, and each id key present -- even as `null` -- sets or clears that
+    one id, while a key left out keeps its previously stored value.
     """
 
     # Unknown keys are a caller bug: there is no free-form metadata bag.
@@ -132,6 +146,14 @@ class AbandonJobRequest(BaseModel):
     delete_raw: bool | None = None
 
 
+class WholeDiscRipRequest(BaseModel):
+    """POST /api/jobs/{id}/rip-whole-disc body: how to copy a disc MakeMKV could not read. `data` rips it the way a
+    data disc rips (the built-in Data: Copy session), `iso` as a full-disc image (the built-in ISO dump session);
+    both read the disc with dd."""
+
+    copy_as: Literal["data", "iso"]
+
+
 class BulkDeleteJobsRequest(BaseModel):
     """DELETE /api/jobs body (optional). Filters which terminal jobs are
     deleted:
@@ -190,9 +212,9 @@ class TranscodeProgressSummary(BaseModel):
     rollup: none was applied, or the only ones are parked with no tasks or cancelled with
     no tasks (the job is `ripped`/awaiting action). Live per-task percent flows on the
     `transcode.progress.{task_id}` WS topic; `percent` here is a poll-time
-    mean of the job's task `progress_pct`. `tasks_active` counts the tasks
-    that `transcode_task_blocks_job_delete` (in progress, or queued and
-    spawned in any pool): while it is above 0 the job cannot be deleted.
+    mean of the job's task `progress_pct`. `tasks_cancellable` counts the tasks
+    still in progress or queued (dispatcher-held included): while it is above 0
+    the job offers cancel-transcodes and no delete.
     """
 
     state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
@@ -200,7 +222,7 @@ class TranscodeProgressSummary(BaseModel):
     tasks_done: int
     tasks_failed: int
     percent: float
-    tasks_active: int = 0
+    tasks_cancellable: int = 0
 
 
 class JobActions(BaseModel):
@@ -214,6 +236,7 @@ class JobActions(BaseModel):
     can_resolve: bool
     can_apply: bool
     can_abandon: bool
+    can_cancel_transcode: bool
     can_delete: bool
 
 
@@ -227,16 +250,37 @@ def waits_for_identity_after_rip(disc_type: DiscType, metadata_json: dict[str, A
     return disc_type not in VIDEO_DISC_TYPES and disc_type != DiscType.CD and flag_is_set(metadata_json, "unidentified")
 
 
-def job_actions_for(status: JobStatus, *, transcode_active: bool = False) -> JobActions:
-    """`transcode_active`: a running transcode task (in progress, or queued
-    and spawned in any pool), which a delete would pull out from under its
-    transcoder, so the delete is refused."""
+def job_actions_for(status: JobStatus, *, transcode_cancellable: bool = False) -> JobActions:
+    """`transcode_cancellable`: a transcode task in progress or queued. The
+    operator cancels it instead of deleting the job, which the backend refuses
+    while a task runs."""
     return JobActions(
         can_resolve=status in RESOLVABLE_JOB_STATUSES,
         can_apply=status in APPLY_OK_JOB_STATUSES or status in APPLY_PARK_JOB_STATUSES,
         can_abandon=status in NON_TERMINAL_JOB_STATUSES,
-        can_delete=status in TERMINAL_JOB_STATUSES and not transcode_active,
+        can_cancel_transcode=transcode_cancellable,
+        can_delete=status in TERMINAL_JOB_STATUSES and not transcode_cancellable,
     )
+
+
+class RipPlanView(BaseModel):
+    """What Start would do with a held disc: the invocation the rip method, the ticks and the Auto threshold pick, and
+    the titles it would rip. Titles MakeMKV lists that no track shows are counted: a whole-disc rip writes them."""
+
+    # The method in force: the one set for this disc, else its drive's or the global one as they are now.
+    method: RipMethod
+    # The share of the disc (percent) the ticked titles must reach for Auto to rip the whole disc; None reads as 100.
+    full_disc_percent: int | None
+    # The share they make up, rounded down.
+    ticked_percent: int
+    invocation: RipInvocation
+    titles: int
+    # Every title a whole-disc rip would write: what `titles` and `ticked_percent` are counted from.
+    disc_titles: int
+    # None when the size of a title it would rip is not known.
+    size_bytes: int | None
+    # The shortest title the rip would write.
+    min_length_seconds: int
 
 
 class JobView(BaseModel):
@@ -257,11 +301,19 @@ class JobView(BaseModel):
     media_type: MediaType | None = None
     season: int | None = None
     pending_session_id: str | None = None
-    # Sessions applied to this job that are parked (waiting_identify): pre-rip
-    # they fan out at rip-complete; post-rip something else holds them (e.g.
-    # transcoding disabled). Filled by GET /api/jobs and GET /api/jobs/{id}
-    # only; other endpoints returning a JobView leave it empty.
-    parked_session_ids: list[str] = []
+    # One version of the film per set (True) or every version (False); None for a job that is not
+    # a video disc. Snapshotted from the global default at creation.
+    tick_one_version: bool | None = None
+    # Session applications parked on this job (waiting_identify), oldest
+    # first: pre-rip they fan out at rip-complete; post-rip something holds
+    # them, named by `reason` when the operator can act on it (transcoding
+    # off, no device for the encoder, output path collisions). Filled by
+    # GET /api/jobs and GET /api/jobs/{id} only; other endpoints returning a
+    # JobView leave it empty.
+    parked_applications: list[ParkedApplicationView] = []
+    # A TV show is known for the job (its ids name one, or an episode source looked up a show id). The backend
+    # fills it when it builds the view; False means the Match Episodes tab asks for the series first.
+    has_series: bool = False
     disc_number: int | None = None
     disc_total: int | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
@@ -285,17 +337,23 @@ class JobView(BaseModel):
     # session_applications. None when no session is in the rollup (see
     # TranscodeProgressSummary).
     transcode_progress: TranscodeProgressSummary | None = None
-    # How the job reads a DVD/BD: the method it took when it was created, and the invocation Start chose from it and
-    # the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
+    # How the job reads a DVD/BD: the method Start used (before Start `rip_plan` has the one in force), and the
+    # invocation it chose from that and the ticks (per_title rips only the ticked titles, mkv_all writes every title). None for a disc that is not a
     # DVD/BD, and for the invocation before Start.
     rip_method: RipMethod | None = None
     rip_invocation: RipInvocation | None = None
+    # The Auto threshold Start used; None reads as 100.
+    rip_auto_full_disc_percent: int | None = None
+    # What Start would do with the ticks as they are. Filled by GET /api/jobs/{id} only, for a DVD/BD before Start.
+    rip_plan: RipPlanView | None = None
 
     @computed_field  # type: ignore[prop-decorator]
     @property
     def actions(self) -> JobActions:
         progress = self.transcode_progress
-        return job_actions_for(self.status, transcode_active=progress is not None and progress.tasks_active > 0)
+        return job_actions_for(
+            self.status, transcode_cancellable=progress is not None and progress.tasks_cancellable > 0
+        )
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -304,21 +362,6 @@ class JobView(BaseModel):
         titles, no feature): the title search defaults to TV."""
         scan = self.metadata_json.scan_result
         return bool(scan and _looks_episodic(scan.titles))
-
-    @computed_field  # type: ignore[prop-decorator]
-    @property
-    def has_series(self) -> bool:
-        """A TV show is known: a TMDb id of kind tv, a TVDB or TVmaze id, or a
-        show id some episode source resolved. False means the
-        Match Episodes tab asks for the series first."""
-        identity = self.metadata_json.identity
-        ids = identity.external_ids if identity else None
-        if ids and ((ids.tmdb and ids.tmdb_kind == "tv") or ids.tvdb or ids.tvmaze):
-            return True
-        claims = self.metadata_json.identity_claims
-        if isinstance(claims, IdentityClaims):
-            return any(src.inputs.get("show_id") for src in claims.sources.values())
-        return False
 
     @computed_field  # type: ignore[prop-decorator]
     @property
@@ -379,6 +422,9 @@ class TrackEditRequest(BaseModel):
     episode_name: str | None = None
     excluded: bool | None = None
     custom_filename: str | None = None
+    # True makes this decoy or copy the kept title of its group (the film becomes its decoy). Allowed only
+    # on a track whose class is decoy or duplicate; there is nothing to clear.
+    make_kept: bool | None = None
     revert_fields: list[TrackRevertField] = Field(default_factory=list)
 
 
@@ -395,7 +441,19 @@ class JobUpdateRequest(BaseModel):
     # The header Movie | TV switch: the type alone, ids untouched. The episode
     # stage re-runs on the change (routers/jobs.py identity snapshot).
     media_type: MediaType | None = None
+    # The card's "one version / every version" switch; only a video job that has not started takes it.
+    tick_one_version: bool | None = None
+    # How this disc rips, whatever the settings say; null follows the settings again. Only a DVD/BD that has not
+    # started takes it.
+    rip_method: RipMethod | None = None
     tracks: list[TrackEditRequest] | None = None
+
+    @field_validator("tick_one_version")
+    @classmethod
+    def _tick_one_version_is_set(cls, value: bool | None) -> bool | None:
+        if value is None:
+            raise ValueError("tick_one_version cannot be cleared")
+        return value
 
 
 class TrackStageView(BaseModel):
@@ -450,6 +508,10 @@ class TrackView(BaseModel):
     label: str | None = None
     role: TrackRole | None = None
     edition: str | None = None
+    source_file: str | None = None
+    playlist_name: str | None = None
+    title_class: TitleClass | None = None
+    title_class_ref: str | None = None
     title: str | None = None
     year: int | None = None
     imdb_id: str | None = None
@@ -462,9 +524,27 @@ class TrackView(BaseModel):
     custom_filename: str | None = None
     # {attribute: source_id} for resolver-managed fields (display-only).
     identity_provenance: dict[str, str] | None = None
+    # Review facts of a Blu-ray structure scan, display-only, set by get_job_detail: the title plays a 3D (MVC)
+    # view, and MakeMKV's title list does not include it (it cannot be ripped). The rip-start answer sets
+    # stereo_3d too: the ripper reads it to know which titles' scan size counts the dependent view.
+    stereo_3d: bool = False
+    unrippable: bool = False
+    # Why this kept title won its group (set only on a kept title other titles point at). Display-only, set by
+    # get_job_detail.
+    title_class_reason: KeptBy | None = None
     # The track's staging copy; None when it has no stage row (passthrough, pre-apply).
     # Display-only, set by get_job_detail.
     stage: TrackStageView | None = None
+    # The operator may cancel this title's rip: the job is ripping and the title has not settled. Display-only,
+    # set by get_job_detail; the cancel-rip endpoint enforces the same rule.
+    can_cancel_rip: bool = False
+    # What the track's output is (the film, an episode, one kind of extra): its role, else the length rule of
+    # `arm_backend.output_category`. Display-only, set by the job detail view; None elsewhere.
+    category: TrackRole | None = None
+    # The name the track's output takes among the kept versions of one film ("Director's Cut", "3D"), from
+    # `arm_backend.version_naming`; None for a title that is no named version. Display-only, set by the job
+    # detail view.
+    version_name: str | None = None
 
 
 class RipStartResponse(BaseModel):
@@ -485,6 +565,14 @@ class RipStartResponse(BaseModel):
     # Whether each makemkvcon run of this rip may be ended once it reports the copy complete and its files are closed.
     # Resolved per request (the drive's override, else the global setting), so a resume sees the current answer.
     end_on_completion_message: bool
+    # `Track.source_ref` -> the title number MakeMKV rips it as (`mkv title N`, and the `_tNN` output pairing).
+    # Structure-keyed tracks (`00334.mpls:2`) get theirs from the job's title map; every other track's ref is
+    # its title number already.
+    title_numbers: dict[str, int] = Field(default_factory=dict)
+    # The `source_ref`s of the ticked 3D titles whose MVC dependent view this rip must keep (the job does not
+    # transcode). MakeMKV's default selection drops that view, so the ripper adds it for these titles; every other
+    # title rips under MakeMKV's own default.
+    keep_3d_refs: list[str] = Field(default_factory=list)
 
 
 # The one definition of apply/fan-out skip reasons — the backend engine
@@ -509,6 +597,13 @@ class RipStartResponse(BaseModel):
 # vendor/codec; checked after the `transcode_disabled` gate, so a deployment
 # with transcoding off reports "transcode_disabled" even when the encoder
 # would also be unavailable.
+# "schema_pending": the session resolves a HandBrake preset with settings and
+# no HandBrake schema is loaded yet to check them against; storing a schema
+# re-drains parked applications. Checked after "encoder_unavailable".
+# "ten_bit_unavailable": the preset requires 10-bit and every enabled, probed
+# device for its encoder's codec lacks a verified 10-bit variant; it applies
+# once a device verifies 10-bit (probe) or the preset allows 8-bit. Checked
+# last.
 ApplySkippedReason = Literal[
     "collisions",
     "template",
@@ -518,6 +613,8 @@ ApplySkippedReason = Literal[
     "media_mismatch",
     "transcode_disabled",
     "encoder_unavailable",
+    "schema_pending",
+    "ten_bit_unavailable",
 ]
 
 

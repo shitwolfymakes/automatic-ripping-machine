@@ -20,6 +20,7 @@ Cancel-running flow lives here too: emit `task.cancel` on
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import math
 import time
@@ -34,7 +35,13 @@ from sqlmodel import col, select, update
 from arm_backend.config import Settings
 from arm_backend.container_logging import log_config
 from arm_backend.docker_client import HealingDockerClient
-from arm_backend.docker_probe import TtlProbe, probe_backend_url, probe_docker
+from arm_backend.docker_probe import (
+    TtlProbe,
+    certs_dir_difference,
+    probe_backend_url,
+    probe_docker,
+    probe_transcode_ca,
+)
 from arm_backend.transcode_container_output import save_container_output, task_log_path
 from arm_backend.gpu_claim import (
     GpuAssignment,
@@ -42,17 +49,19 @@ from arm_backend.gpu_claim import (
     assignment_when_only_family_invalid,
     assignment_with_no_candidate,
     cpu_fallback_reason,
-    exclude_ffmpeg_engine,
-    exclude_invalid_families,
+    eligible_gpus,
+    exclude_without_ten_bit,
     invalid_families_or_failure,
     pick_free_gpu,
     record_assignment,
     release_gpu_for_task,
+    usable_gpus,
 )
 from arm_backend.live_slots import claims_per_gpu, slots_per_pool
 from arm_backend.log_safely import log_safely
 from arm_backend.passthrough_worker import PassthroughWorker
 from arm_backend.session_raw_cleanup import remove_raw_when_session_settled
+from arm_backend.ten_bit import schema_wait_refusal, ten_bit_rule, ten_bit_wait
 from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_container_spec import (
     DOCKER_LABEL_KEY,
@@ -97,8 +106,6 @@ from arm_common import (
 )
 from arm_common.encoders import (
     gpu_encoder_for,
-    gpu_is_eligible,
-    vendor_supports_container,
 )
 
 if TYPE_CHECKING:
@@ -133,6 +140,11 @@ _QUEUE_SCAN_LIMIT = 50
 # While `probe()` says the transcode image or docker host is unusable, encode
 # spawns are skipped and one line says why, repeated at most this often.
 _PROBE_HOLD_LOG_SECONDS = 600
+# At startup the backend URL check runs before this backend is serving, so it fails on the
+# backend's own restart; the startup check rechecks it this many times, this far apart, before
+# reporting it.
+STARTUP_URL_RECHECKS = 6
+STARTUP_URL_RECHECK_SECONDS = 5.0
 
 
 def _enabled_vendors(gpus: Sequence[Gpu]) -> set[GpuVendor]:
@@ -166,18 +178,12 @@ def set_active_dispatcher(dispatcher: TranscodeDispatcher | None) -> None:
     _active_dispatcher = dispatcher
 
 
-# The `cancel_running` calls `cancel_running_task` started, held so none is garbage-collected mid-cancel.
-_cancel_tasks: set[asyncio.Task[None]] = set()
-
-
 def cancel_running_task(task_id: str) -> None:
-    """Start the running dispatcher's `cancel_running` for a task without waiting for it; a no-op when no
-    dispatcher runs. Synchronous so a post-commit hook can call it on the event loop."""
-    if _active_dispatcher is None:
-        return
-    task = asyncio.get_running_loop().create_task(_active_dispatcher.cancel_running(task_id))
-    _cancel_tasks.add(task)
-    task.add_done_callback(_cancel_tasks.discard)
+    """Start the running dispatcher's `cancel_running` for a task without waiting for it
+    (`TranscodeDispatcher.cancel_in_background`); a no-op when no dispatcher runs. Synchronous so a
+    post-commit hook can call it on the event loop."""
+    if _active_dispatcher is not None:
+        _active_dispatcher.cancel_in_background(task_id)
 
 
 def gpu_awaiting_probe(gpu: Gpu) -> bool:
@@ -186,13 +192,19 @@ def gpu_awaiting_probe(gpu: Gpu) -> bool:
     return _active_dispatcher is not None and _active_dispatcher.awaiting_probe(gpu)
 
 
+def active_handbrake_schema() -> HandbrakeSchema | None:
+    """The running dispatcher's loaded HandBrake schema; None when none is
+    loaded or no dispatcher is running."""
+    return _active_dispatcher._current_schema() if _active_dispatcher is not None else None
+
+
 def held_for_staging(stage: TrackStage | None, preset: TranscodePreset | None) -> bool:
     """Whether a queued task must wait for its source track's stage.
 
     Staging is the one route to completion: an encode needs the staged copy, and a passthrough moves it into
     media. Both wait unless the stage is STAGED (a FAILED stage fails an encode first, see
-    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds
-    and moves raw; an encode has no such fallback, so it waits."""
+    `failed_stage_reason`). A passthrough whose track has no stage row (the stager isn't running) proceeds and
+    moves raw; an encode has no such fallback, so it waits."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) and stage is None:
@@ -218,8 +230,8 @@ def _log_background_cancel_end(task_id: str, done: asyncio.Task[None]) -> None:
 def failed_stage_reason(stage: TrackStage | None, preset: TranscodePreset | None) -> str | None:
     """Why an encode task can never run because its source's stage failed; None when it can still run.
 
-    A passthrough is not failed here: it stays held (and warned once, see `_log_failed_stage_hold`) until the
-    stage is retried."""
+    A passthrough is never failed here: a FAILED stage holds it until the stage is retried (S7, see
+    `_SpawnPass._log_failed_stage_hold`)."""
     from arm_backend.transcode_apply import is_passthrough_preset
 
     if is_passthrough_preset(preset) or stage is None or stage.status != StageStatus.FAILED:
@@ -417,9 +429,9 @@ class _SpawnPass:
             await self._claim_and_spawn(task, task_id, preset)
 
     def _log_failed_stage_hold(self, task: TranscodeTask, stage: TrackStage | None) -> None:
-        """Warn, once per stage failure, that a FAILED stage holds the task: nothing runs it until the stage
-        is retried. Only a passthrough is held so (an encode fails instead): it has no raw fallback while its
-        track has a stage (S7)."""
+        """Warn, once per stage failure, that a FAILED stage holds the passthrough task: nothing runs it until
+        the stage is retried. A passthrough has no raw fallback while its track has a stage (S7); an encode
+        task is failed instead (`failed_stage_reason`)."""
         logged = self._dispatcher._failed_stage_logged
         if stage is None or stage.status != StageStatus.FAILED:
             logged.discard(task.id)  # held by a retried stage: its next failure warns again
@@ -689,12 +701,19 @@ class TranscodeDispatcher:
         # Task ids already logged as held by a FAILED stage (dropped once the stage is retried).
         self._failed_stage_logged: set[str] = set()
         self._probe = TtlProbe(lambda: probe_docker(self._docker_client, self._settings.ARM_TRANSCODE_IMAGE))
+        # Local transcoders mount ARM_HOST_CERTS_PATH/arm-ca.crt; it must be
+        # the CA this backend serves under (see `probe_transcode_ca`).
+        self._ca_probe = TtlProbe(lambda: probe_transcode_ca(self._docker_client, self._settings))
+        # Set by `probe`: rippers and local transcoders use different certs dirs.
+        self.certs_dir_warning: str | None = None
         # The URL a remote-spawned transcoder calls home on; only checked
         # when spawning remotely (see `probe`).
         self._backend_url_probe = TtlProbe(lambda: probe_backend_url(self._settings.ARM_TRANSCODE_BACKEND_URL))
         # The URL check's failure while ARM_TRANSCODE_BACKEND_URL_CHECK=warn
         # lets spawns through; diagnostics still reports it. Set by `probe`.
         self.backend_url_warning: str | None = None
+        # The startup check's recheck of a backend URL it could not reach (see `startup_checks`).
+        self._startup_recheck: asyncio.Task[None] | None = None
         # GPU rows currently running a device probe; the claim never hands
         # one of these to a task.
         self.probing_gpu_ids: set[str] = set()
@@ -754,13 +773,70 @@ class TranscodeDispatcher:
         """Forget every cached probe answer: they were made against the client
         a rebuild just replaced."""
         self._probe.invalidate()
+        self._ca_probe.invalidate()
         self.images.invalidate()
 
     def stop(self) -> None:
         self._stop.set()
         self._wake.set()
 
+    async def startup_checks(self) -> None:
+        """Log, once at startup, what `probe` finds wrong with the transcode
+        host (a CA mismatch above all), so it is not first met as failed
+        spawns. Never raises.
+
+        A backend URL that does not answer is only a warning here: this runs
+        before the backend is serving, so its own URL fails on every restart.
+        A background recheck reports it as an error only if it keeps failing."""
+        if self._docker_client is None:
+            return
+        try:
+            ok, detail = await asyncio.to_thread(self.probe)
+            url_failed = not ok and await asyncio.to_thread(self._is_backend_url_failure, detail)
+        except Exception:
+            logger.exception("transcode startup check failed")
+            return
+        if url_failed:
+            logger.warning("transcode startup check: %s; rechecking while this backend starts serving", detail)
+            self._startup_recheck = asyncio.create_task(self._recheck_backend_url(detail))
+        elif not ok:
+            logger.error("transcode startup check failed; encode spawns held: %s", detail)
+        if self.certs_dir_warning:
+            logger.warning("transcode startup check: %s", self.certs_dir_warning)
+
+    def _is_backend_url_failure(self, detail: str | None) -> bool:
+        """Whether `detail` is the backend URL check's failure (blocking; the probe is cached)."""
+        if not (self._settings.ARM_TRANSCODE_DOCKER_HOST and self._settings.ARM_TRANSCODE_BACKEND_URL):
+            return False
+        url_ok, url_detail = self._backend_url_probe()
+        return not url_ok and url_detail == detail
+
+    async def _recheck_backend_url(self, detail: str | None) -> None:
+        """Probe the backend URL again until it answers (logged once) or the
+        recheck window ends (the startup error). Ends quietly on stop. Never raises."""
+        try:
+            for _ in range(STARTUP_URL_RECHECKS):
+                if self._stop.is_set():
+                    return
+                with contextlib.suppress(TimeoutError):
+                    await asyncio.wait_for(self._stop.wait(), STARTUP_URL_RECHECK_SECONDS)
+                    return
+                self._backend_url_probe.invalidate()
+                ok, detail = await asyncio.to_thread(self._backend_url_probe)
+                if ok:
+                    logger.info(
+                        "transcode startup check: backend URL %s reachable now",
+                        self._settings.ARM_TRANSCODE_BACKEND_URL,
+                    )
+                    self._wake.set()
+                    return
+        except Exception:
+            logger.exception("transcode startup check failed")
+            return
+        logger.error("transcode startup check failed; encode spawns held: %s", detail)
+
     async def run(self) -> None:
+        await self.startup_checks()
         logger.info(
             "transcode dispatcher starting: max_parallel=db-config (env seed %d) image=%s tick=%ds",
             self._settings.MAX_PARALLEL_TRANSCODES,
@@ -1075,12 +1151,22 @@ class TranscodeDispatcher:
         - otherwise no eligible device: `any_<codec>` falls back to
           `cpu_<codec>`; a vendor-pinned encoder fails the task.
         - an encoder id missing from the catalog fails the task.
-        - with a schema loaded and a preset carrying HandBrake settings, the
-          families those settings make invalid are skipped under `any_<codec>`
+        - a HandBrake preset with settings, whatever its encoder, queues
+          (`SCHEMA_WAIT_DETAIL`) until a schema is loaded to check them
+          against.
+        - under Require 10-bit (the profile's, else the global setting), a
+          device that has not verified 10-bit for the codec is not eligible
+          when the profile would encode its family at 10 bits. When that
+          leaves no eligible device the task queues (a device awaiting its
+          probe, else `TEN_BIT_REQUIRED_DETAIL`), never falling back to the
+          CPU; `any_<codec>` takes the CPU only when no device has the codec.
+        - with a schema loaded, the families a HandBrake preset cannot run
+          on (no base preset of that family's encoder, or settings invalid
+          against that family's base) are skipped under `any_<codec>`
           (other devices, then CPU; the task fails only when none is valid)
           and fail a single-family encoder; an unknown base preset fails the
-          task. A preset carrying HandBrake settings never claims a VAAPI
-          device (ffmpeg engine), schema or not.
+          task. A user preset carrying HandBrake settings never claims a
+          VAAPI device (ffmpeg engine).
 
         Eligibility (enabled, probed, codec verified) is `gpu_is_eligible`;
         a device in `probing_gpu_ids` is never claimed. A device is free while
@@ -1091,7 +1177,12 @@ class TranscodeDispatcher:
         if isinstance(decided, GpuAssignment) and (preset is None or decided.action == "fail"):
             return decided
         assert preset is not None  # a no-preset claim is always decided above
-        invalid = invalid_families_or_failure(self._current_schema(), preset)
+        schema = self._current_schema()
+        schema_wait = schema_wait_refusal(preset, schema)
+        if schema_wait is not None:
+            encoder = decided.encoder if isinstance(decided, GpuAssignment) else decided
+            return GpuAssignment(gpu=None, encoder=encoder, action="queue", reason=schema_wait)
+        invalid = invalid_families_or_failure(schema, preset)
         if isinstance(invalid, GpuAssignment):
             return invalid
         blocked = assignment_when_only_family_invalid(decided, invalid)
@@ -1118,27 +1209,30 @@ class TranscodeDispatcher:
         live_claims: Mapping[str, int],
     ) -> GpuAssignment:
         """Claim the best device with room that can run `spec` for this preset,
-        or decide what to do when none can (`assignment_with_no_candidate`)."""
+        or decide what to do when none can (`ten_bit_wait`,
+        `assignment_with_no_candidate`)."""
         codec = str(spec.codec)
         # Filter in Python: `text[]` ANY predicates are awkward to express in
         # SQLAlchemy ORM and the in-memory test fake doesn't grok them. The
         # gpus table is small (1-4 rows on real hosts) so the cost is trivial.
-        rows = (await db.execute(select(Gpu))).scalars().all()
-        self._enabled_gpu_vendors = _enabled_vendors(rows)
-        # An `any_*` WebM preset must not land on a VAAPI device, whose
-        # ffmpeg engine cannot write WebM (a pinned vaapi_* + WebM preset is
-        # refused at create time).
-        all_gpus = [g for g in rows if vendor_supports_container(g.vendor, preset.container)]
-        all_gpus = self._exclude_for_settings(all_gpus, preset, codec, invalid)
-        eligible = [
-            g for g in all_gpus if gpu_is_eligible(g, codec) and (spec.kind == "any" or g.vendor == spec.vendor)
-        ]
+        all_gpus = (await db.execute(select(Gpu))).scalars().all()
+        self._enabled_gpu_vendors = _enabled_vendors(all_gpus)
+        usable = usable_gpus(all_gpus, preset, codec, invalid)
+        eligible = eligible_gpus(usable, spec)
+        # Require 10-bit narrows the eligible devices only: `usable` keeps
+        # the never-probed ones the awaiting-probe wait looks at.
+        ten_bit_eligible = exclude_without_ten_bit(
+            eligible, rule=await ten_bit_rule(db, self._current_schema(), preset, codec)
+        )
+        if eligible and not ten_bit_eligible:
+            return ten_bit_wait(spec, usable, self.awaiting_probe)
+        eligible = ten_bit_eligible
         candidates = [g for g in eligible if g.id not in self.probing_gpu_ids]
         if not candidates:
-            assignment = assignment_with_no_candidate(spec, codec, eligible, all_gpus, self.awaiting_probe, invalid)
+            assignment = assignment_with_no_candidate(spec, codec, eligible, usable, self.awaiting_probe, invalid)
             if assignment.action == "spawn":
                 # Only an `any_*` preset spawns from here, on its CPU encoder.
-                return assignment._replace(fallback_reason=cpu_fallback_reason(rows, codec, preset, invalid))
+                return assignment._replace(fallback_reason=cpu_fallback_reason(all_gpus, codec, preset, invalid))
             return assignment
         gpu = pick_free_gpu(candidates, Counter(live_claims) + self.pending_gpu_claims)
         if gpu is None:
@@ -1147,15 +1241,6 @@ class TranscodeDispatcher:
         self.pending_gpu_claims[gpu.id] += 1
         resolved = spec if spec.kind == "gpu" else gpu_encoder_for(gpu.vendor, codec)
         return GpuAssignment(gpu=gpu, encoder=resolved, action="spawn")
-
-    def _exclude_for_settings(
-        self, gpus: list[Gpu], preset: TranscodePreset, codec: str, invalid: dict[str, list[SettingIssue]]
-    ) -> list[Gpu]:
-        """Drop the devices the preset's HandBrake settings rule out: the
-        ffmpeg VAAPI engine whenever it has settings, schema or not, and
-        the families the claim-time check found invalid (`invalid` is
-        empty without a loaded schema)."""
-        return exclude_invalid_families(exclude_ffmpeg_engine(gpus, preset), codec, invalid)
 
     async def _fail_queued_task(self, db: AsyncSession, task: TranscodeTask, reason: str) -> None:
         """Terminal-fail a queued task that can never run as configured, emit
@@ -1191,8 +1276,10 @@ class TranscodeDispatcher:
 
     def probe(self) -> tuple[bool, str | None]:
         """Can this dispatcher actually run a transcode right now? Pings the
-        docker host and checks the BASE image exists there; when spawning on
-        a remote host (`ARM_TRANSCODE_DOCKER_HOST` + `ARM_TRANSCODE_BACKEND_URL`),
+        docker host and checks the BASE image exists there; when spawning
+        locally, that the CA transcoders mount is this backend's
+        (`probe_transcode_ca`; `certs_dir_warning` notes differing ripper and
+        host certs dirs); when spawning on a remote host (`ARM_TRANSCODE_DOCKER_HOST` + `ARM_TRANSCODE_BACKEND_URL`),
         also that the backend URL the transcoder dials home on answers over
         TLS with the ARM CA (`probe_backend_url`). Never raises;
         cached for docker_probe.PROBE_TTL_SECONDS (see there for why). A
@@ -1213,6 +1300,10 @@ class TranscodeDispatcher:
         ok, detail = self._probe()
         if not ok:
             return ok, detail
+        self.certs_dir_warning = certs_dir_difference(self._settings)
+        ca_ok, ca_detail = self._ca_probe()
+        if not ca_ok:
+            return ca_ok, ca_detail
         if self._settings.ARM_TRANSCODE_DOCKER_HOST and self._settings.ARM_TRANSCODE_BACKEND_URL:
             # A remote transcoder that cannot reach this URL (moved address,
             # a certificate without that SAN) spawns fine and then never

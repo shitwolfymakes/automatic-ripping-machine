@@ -3,6 +3,13 @@ from pydantic import BaseModel
 from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction
 
 
+# The choices of a field that lists metadata providers. The backend's provider registry
+# (arm_backend.metadata.providers) is their one owner: these fields carry no values here, and
+# arm_backend.provider_fields fills each one's values, labels and required keys from the
+# registered providers before it validates a setting or serves the schema.
+PROVIDER_CHOICES: list[str] = []
+
+
 class ConfigFieldMeta(BaseModel):
     """Render + classification metadata for one configuration field. The single
     source of truth for the settings UI: tier (secret/operator/infra), grouping,
@@ -15,14 +22,15 @@ class ConfigFieldMeta(BaseModel):
     tier: str  # "secret" | "operator" | "infra"
     label: str
     help: str
-    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked"
+    type: str  # "string" | "bool" | "int" | "enum" | "string[]" | "ranked" | "provider_settings" | "languages"
     editable: bool
     # Enum-backed fields derive these from the enum (declaration order is the
     # order the UI offers them), so a new member can't go unoffered.
     enum_values: list[str] | None = None
     # Display names for enum / ranked values (value -> label).
     enum_labels: dict[str, str] | None = None
-    # Ranked only: value -> the secret config key it needs before it can run.
+    # Ranked only: value -> the secret it needs before it can run (a provider's API key, as the path
+    # `provider_settings.<provider id>.<field>`).
     enum_requires: dict[str, str] | None = None
     # First-run walkthrough: which step renders this field, and in what order
     # Settings and setup share this one registry.
@@ -38,41 +46,20 @@ class ConfigFieldMeta(BaseModel):
 
 CONFIG_FIELD_META: list[ConfigFieldMeta] = [
     # --- Metadata ---
+    # Every metadata provider's own settings (API keys, switches, refresh intervals): one typed object per provider,
+    # whose fields the backend's provider list describes. The settings page and the setup walkthrough render them
+    # from that list, in place of this entry.
     ConfigFieldMeta(
-        key="tmdb_api_key",
+        key="provider_settings",
         group="Keys",
-        tier="secret",
-        label="TMDb API key",
-        help="The Movie Database API key (free; recommended).",
-        type="string",
+        tier="operator",
+        label="Metadata providers",
+        help="Each metadata provider's own settings: its API key and service options.",
+        type="provider_settings",
         editable=True,
+        # The setup walkthrough asks for the providers' API keys here, before the movie search provider.
         setup_step="metadata",
         setup_order=1,
-        signup_url="https://www.themoviedb.org/settings/api",
-    ),
-    ConfigFieldMeta(
-        key="omdb_api_key",
-        group="Keys",
-        tier="secret",
-        label="OMDb API key",
-        help="Open Movie Database API key (1000 req/day free tier).",
-        type="string",
-        editable=True,
-        setup_step="metadata",
-        setup_order=2,
-        signup_url="https://www.omdbapi.com/apikey.aspx",
-    ),
-    ConfigFieldMeta(
-        key="tvdb_api_key",
-        group="Keys",
-        tier="secret",
-        label="TVDb API key",
-        help="Needed for the TVDB episode source.",
-        type="string",
-        editable=True,
-        setup_step="metadata",
-        setup_order=3,
-        signup_url="https://thetvdb.com/api-information",
     ),
     ConfigFieldMeta(
         key="makemkv_key",
@@ -87,34 +74,18 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         widget="makemkv_key",
     ),
     ConfigFieldMeta(
-        key="thediscdb_enabled",
-        group="Identification",
-        tier="operator",
-        label="Match discs against TheDiscDB",
-        help="Match discs against the local TheDiscDB snapshot to label titles, pick the main feature, and name extras/episodes.",
-        type="bool",
-        editable=True,
-    ),
-    ConfigFieldMeta(
-        key="thediscdb_refresh_days",
-        group="Keys",
-        tier="operator",
-        label="TheDiscDB refresh interval (days)",
-        help="How often the backend refreshes its TheDiscDB snapshot from GitHub.",
-        type="int",
-        editable=True,
-    ),
-    ConfigFieldMeta(
         key="episode_sources",
         group="Identification",
         tier="operator",
         label="Episode sources",
-        help="Tried top to bottom. ARM stops at the first confident match. TVmaze needs no key.",
+        help=(
+            "This ranking decides who places a TV disc's episodes, and online lookup tries the shows top to bottom. "
+            "With TheDiscDB first, an exact disc match wins. Unticking TheDiscDB here stops only its episode "
+            "placements; the TheDiscDB checkbox under Disc database switches it off entirely. TVmaze needs no key."
+        ),
         type="ranked",
         editable=True,
-        enum_values=["tmdb", "tvmaze", "tvdb"],
-        enum_labels={"tmdb": "TMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"},
-        enum_requires={"tmdb": "tmdb_api_key", "tvdb": "tvdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="disc_hint_sources",
@@ -124,8 +95,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Read from the disc in this order, before ARM identifies it.",
         type="ranked",
         editable=True,
-        enum_values=["bd_title", "label"],
-        enum_labels={"bd_title": "Blu-ray disc title", "label": "Disc volume label"},
+        enum_values=["bd_title", "iso_name", "label"],
+        enum_labels={"bd_title": "Blu-ray disc title", "iso_name": "ISO file name", "label": "Disc volume label"},
     ),
     ConfigFieldMeta(
         key="episode_match_tolerance_seconds",
@@ -154,6 +125,31 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
+        key="tv_auto_apply",
+        group="Identification",
+        tier="operator",
+        label="Apply confident TV show matches",
+        help=(
+            "When off, a TV show match waits on the job page for you to confirm it and the disc is held with no "
+            "countdown. Ripping › Review first still holds every disc."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="tv_auto_pick_best",
+        group="Identification",
+        tier="operator",
+        label="Pick the best close TV match",
+        help=(
+            "When several TV titles fit a disc closely, apply the top one instead of waiting for you to choose. "
+            "ARM still holds the disc when the top two score the same or the top title does not fit the disc's "
+            "name well. Needs Apply confident matches on."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="movie_sources",
         group="Identification",
         tier="operator",
@@ -161,9 +157,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Tried top to bottom when a disc looks like a movie. ARM stops at the first confident match.",
         type="ranked",
         editable=True,
-        enum_values=["tmdb", "omdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="movie_auto_apply",
@@ -178,6 +172,19 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         editable=True,
     ),
     ConfigFieldMeta(
+        key="movie_auto_pick_best",
+        group="Identification",
+        tier="operator",
+        label="Pick the best close movie match",
+        help=(
+            "When several movie titles fit a disc closely, apply the top one instead of waiting for you to choose. "
+            "ARM still holds the disc when the top two score the same or the top title does not fit the disc's "
+            "name well. Needs Apply confident movie matches on."
+        ),
+        type="bool",
+        editable=True,
+    ),
+    ConfigFieldMeta(
         key="music_sources",
         group="Identification",
         tier="operator",
@@ -185,8 +192,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Tried top to bottom for audio CDs, matched by the disc's track layout. MusicBrainz needs no key.",
         type="ranked",
         editable=True,
-        enum_values=["musicbrainz"],
-        enum_labels={"musicbrainz": "MusicBrainz"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="music_auto_apply",
@@ -213,9 +219,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         # and the Finish step reports a provider they were never shown.
         setup_step="metadata",
         setup_order=4,
-        enum_values=["tmdb", "omdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="search_provider_tv",
@@ -225,9 +229,7 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The service behind the job page's search box for TV. TVmaze needs no key.",
         type="enum",
         editable=True,
-        enum_values=["tmdb", "omdb", "tvmaze", "tvdb"],
-        enum_labels={"tmdb": "TMDb", "omdb": "OMDb", "tvmaze": "TVmaze", "tvdb": "TVDB"},
-        enum_requires={"tmdb": "tmdb_api_key", "omdb": "omdb_api_key", "tvdb": "tvdb_api_key"},
+        enum_values=PROVIDER_CHOICES,
     ),
     ConfigFieldMeta(
         key="search_provider_music",
@@ -237,23 +239,8 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="The service behind the job page's search box for audio CDs.",
         type="enum",
         editable=True,
-        enum_values=["musicbrainz"],
-        enum_labels={"musicbrainz": "MusicBrainz"},
+        enum_values=PROVIDER_CHOICES,
     ),
-    ConfigFieldMeta(
-        key="crc64service_enabled",
-        group="Identification",
-        tier="operator",
-        label="ARM community database (CRC64)",
-        help="Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed.",
-        type="bool",
-        editable=True,
-    ),
-    # NOTE: musicbrainz_user_agent is intentionally NOT registered — the column
-    # + ConfigView/ConfigUpdateRequest wire fields persist (dropping them would be
-    # an OpenAPI change), but the value is not read: the backend hardcodes
-    # MUSICBRAINZ_USER_AGENT next to its use (arm_backend.metadata.sources).
-    # See tests/test_config_metadata.py::_DORMANT_EDITABLE_FIELDS.
     # --- Ripping ---
     ConfigFieldMeta(
         key="auto_rip_on_insert",
@@ -286,14 +273,27 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Rip method",
-        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
-        "the ticked ones are transcoded. Auto reads only the ticked titles when any title is unticked, by you or "
-        "the preset, and the whole disc in one pass when every title is ticked. Always per title reads each "
-        "ticked title in its own pass.",
+        help="Always full disc, the default, rips every title in one pass: unticked titles are ripped too, and only "
+        "the ticked ones are transcoded. Auto rips only the ticked titles when enough of the disc is unticked, by "
+        "you or the preset, and the whole disc in one pass otherwise. Always per title rips each ticked title in "
+        "its own pass. Disc images and folders use Auto in place of Always full disc, unless their drive has its "
+        "own method. A disc waiting for Start follows a change here, unless its method was set on its own page.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],
         enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
+    ),
+    ConfigFieldMeta(
+        key="rip_auto_full_disc_percent",
+        group="Ripping",
+        tier="operator",
+        label="Single vs Rip All Threshold",
+        help="When the ticked titles make up at least this share of the disc, by size, Auto rips the whole disc in "
+        "one pass and leaves the unticked titles out of the transcode. Below it, Auto rips only the ticked titles, "
+        "one at a time. 0 always rips the whole disc; 100 rips the whole disc only when every title is ticked. "
+        "A disc waiting for Start follows a change here. Default 50%.",
+        type="int",
+        editable=True,
     ),
     ConfigFieldMeta(
         key="rip_end_on_completion_message",
@@ -457,11 +457,11 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Defaults",
         tier="operator",
         label="Titles kept on an unidentified disc",
-        help="All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
-        "(for example only the main feature).",
+        help="All keeps every film for you to review (every edition, no duplicate or partial copies). "
+        "Preset keeps what the routed session's rip preset would (for example only the main feature).",
         type="enum",
         enum_values=[m.value for m in MissTitlesKept],
-        enum_labels={"all": "All titles", "preset": "Same as the rip preset"},
+        enum_labels={"all": "Every film", "preset": "Same as the rip preset"},
         editable=True,
     ),
     # --- Notifications ---
@@ -525,6 +525,77 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         help="Backend HTTPS listen port.",
         type="string",
         editable=False,
+    ),
+    ConfigFieldMeta(
+        key="transcode_deinterlace",
+        group="Transcoding",
+        tier="operator",
+        label="Deinterlacing",
+        help="Auto deinterlaces every disc except Blu-ray. Always deinterlaces every encode. "
+        "Off leaves it to the profile's own filters. Each transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "always", "off"],
+        enum_labels={
+            "auto": "Auto (Blu-ray off, other discs on)",
+            "always": "Always",
+            "off": "Off (the profile decides)",
+        },
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_hw_decode",
+        group="Transcoding",
+        tier="operator",
+        label="Hardware decoding",
+        help="Auto decodes on the GPU when the encoder runs on one. Off always decodes on the CPU. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["auto", "off"],
+        enum_labels={"auto": "Auto (use the GPU's decoder)", "off": "Off"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_ten_bit",
+        group="Transcoding",
+        tier="operator",
+        label="10-bit on a GPU without 10-bit",
+        help="Allow 8-bit encodes at 8-bit on a GPU that cannot do 10-bit and says so in the job log. "
+        "Require 10-bit waits for a GPU that can; a profile pinned to a GPU type with none is held. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["allow_8bit", "require_10bit"],
+        enum_labels={"allow_8bit": "Allow 8-bit (logged)", "require_10bit": "Require 10-bit"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="transcode_language_lists",
+        group="Transcoding",
+        tier="operator",
+        label="Language lists",
+        help="Fill gives a profile that sets no audio or subtitle language list the preferred languages below. "
+        "Each transcode profile can override this.",
+        type="enum",
+        enum_values=["fill", "leave"],
+        enum_labels={"fill": "Fill empty lists from preferences", "leave": "Leave as the profile sets them"},
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="audio_languages",
+        group="Transcoding",
+        tier="operator",
+        label="Preferred audio languages",
+        help="In order of preference. Empty means all languages.",
+        type="languages",
+        editable=True,
+    ),
+    ConfigFieldMeta(
+        key="subtitle_languages",
+        group="Transcoding",
+        tier="operator",
+        label="Preferred subtitle languages",
+        help="In order of preference. Empty means all languages.",
+        type="languages",
+        editable=True,
     ),
     ConfigFieldMeta(
         key="max_parallel_transcodes",

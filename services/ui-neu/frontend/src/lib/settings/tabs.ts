@@ -2,6 +2,7 @@
 // and how the URL hash and a field key map to a tab.
 import type { SettingsGroup } from '$lib/types/api.gen';
 import { groupLabel, legacyTab, settingsTabFor } from '$lib/settings/sections';
+import type { SessionsTargetKind } from '$lib/settings/links';
 
 // Non-config screen-tabs (their own bespoke UI).
 export const SCREEN_TABS = [
@@ -63,9 +64,27 @@ export function tabFromHash(hash: string): string {
 	return allowed.includes(tabPart) ? tabPart : CONFIG_GROUP_TABS[0];
 }
 
+const TARGET_KINDS: readonly SessionsTargetKind[] = ['session', 'rip-preset', 'transcode-preset'];
+
+/** The session or preset a `#sessions/<kind>=<id>` link points at. */
+export interface SessionsTarget {
+	kind: SessionsTargetKind;
+	id: string;
+}
+
+export function sessionsTargetFromHash(hash: string): SessionsTarget | null {
+	const [tab, part] = hash.replace('#', '').split('/');
+	if (tab !== 'sessions' || !part) return null;
+	const eq = part.indexOf('=');
+	const kind = part.slice(0, eq) as SessionsTargetKind;
+	const id = eq > 0 ? decodeURIComponent(part.slice(eq + 1)) : '';
+	return TARGET_KINDS.includes(kind) && id ? { kind, id } : null;
+}
+
 export function fieldFromHash(hash: string): string | null {
 	const part = hash.replace('#', '').split('/')[1];
-	return part ? decodeURIComponent(part) : null;
+	if (!part || sessionsTargetFromHash(hash)) return null;
+	return decodeURIComponent(part);
 }
 
 /** The visible tab that renders `key`'s schema group, if any. */

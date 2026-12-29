@@ -109,6 +109,14 @@ def test_list_surfaces_probe_state() -> None:
     assert by_id["gpu_2"]["probe_error"] == "vaapi init failed"
 
 
+def test_gpu_view_carries_probe_encoder_errors() -> None:
+    app, token, _db = _app([_gpu(probe_encoder_errors={"nvenc_h265_10bit": "no 10-bit"})])
+    with TestClient(app) as c:
+        r = c.get("/api/gpus", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()[0]["probe_encoder_errors"] == {"nvenc_h265_10bit": "no 10-bit"}
+
+
 def test_patch_toggles_enabled() -> None:
     app, token, db = _app([_gpu()])
     with TestClient(app) as c:
@@ -555,7 +563,7 @@ def _record_redrains(monkeypatch: pytest.MonkeyPatch, events: list[object]) -> N
 
 
 def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The redrain runs once the probe is reserved, so a pinned encoder whose
+    """The redrain runs once the probe is reserved, so an application whose
     only device is awaiting that probe queues rather than staying parked."""
     events: list[object] = []
     _record_redrains(monkeypatch, events)
@@ -576,17 +584,17 @@ def test_enabling_a_row_redrains_after_scheduling_its_probe(monkeypatch: pytest.
 @pytest.mark.parametrize(
     ("row", "body"),
     [
-        ({"enabled": True}, {"enabled": False}),
         ({"enabled": True}, {"enabled": True}),
+        ({"enabled": False}, {"enabled": False}),
         ({"enabled": True}, {"max_concurrent_tasks": 3}),
         ({"enabled": False}, {"max_concurrent_tasks": 3}),
     ],
 )
-def test_a_patch_that_enables_nothing_does_not_redrain(
+def test_a_patch_that_toggles_nothing_does_not_redrain(
     monkeypatch: pytest.MonkeyPatch, row: dict[str, object], body: dict[str, object]
 ) -> None:
-    """Only enabling a disabled row can make an encoder usable: the task limit
-    is at least 1, so changing it never does."""
+    """Only toggling a row can release a parked rip: the task limit is at least
+    1, so changing it never does."""
     events: list[object] = []
     _record_redrains(monkeypatch, events)
     app, token, _db = _app([_gpu(**row)])

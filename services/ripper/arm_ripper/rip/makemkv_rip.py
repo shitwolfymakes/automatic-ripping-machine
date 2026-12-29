@@ -29,12 +29,14 @@ with them (typically: mark FAILED with "skipped: below minlength").
 """
 
 import asyncio
+import contextlib
 import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
 from arm_ripper.rip.makemkv_process import run_makemkvcon
+from arm_ripper.rip.makemkv_selection import keep_mvc_environment
 from arm_ripper.rip.makemkv_settle import RunWatch
 from arm_ripper.rip.makemkv_stream import (
     OnDiscProgress,
@@ -123,8 +125,9 @@ def _mkv_title_command(device_path: str, output_dir: Path, title: int, minlength
     ]
 
 
-def _attribute_outputs(output_dir: Path, eligible: list[int]) -> dict[int, RipResult]:
-    """Credit each eligible source index with the output file numbered by its rip position (`_tNN`).
+def _attribute_outputs(output_dir: Path, eligible: list[int], first_output_number: int = 0) -> dict[int, RipResult]:
+    """Credit each eligible source index with its output file: `_tNN` with NN = `first_output_number` + its
+    position in the eligible list (0 for `mkv all`, the title itself for a run of one title).
 
     An eligible title without its file gets no entry; files numbered past the eligible list stay unclaimed
     (stragglers MakeMKV picked up that we didn't expect) and remain on disk for inspection.
@@ -133,7 +136,7 @@ def _attribute_outputs(output_dir: Path, eligible: list[int]) -> dict[int, RipRe
     output_files = output_files_by_number(output_dir)
 
     for position, source_idx in enumerate(eligible):
-        file_path = output_files.get(position)
+        file_path = output_files.get(first_output_number + position)
         if file_path is None:
             continue
         size = file_path.stat().st_size
@@ -185,6 +188,7 @@ async def rip_disc(
     stop: asyncio.Event | None = None,
     title: int | None = None,
     end_on_completion: bool = False,
+    keep_3d: bool = False,
 ) -> RipDiscResult:
     """Rip every title with duration ≥ `minlength_seconds` from the disc
     in `device_path` to `output_dir`. Single makemkvcon invocation; the
@@ -207,11 +211,14 @@ async def rip_disc(
 
     `title` rips only that source title (`mkv … <title>`) instead of `all`,
     numbered as the scan numbered it (see `_mkv_title_command`); the caller passes
-    `eligible_source_indexes=[title]`, so its one output file pairs with it
-    positionally like any `mkv all` output.
+    `eligible_source_indexes=[title]`. MakeMKV names that run's one file after
+    the title (`_t{title}`), not `_t00`, so it is credited by that number.
 
     `end_on_completion` ends makemkvcon once it has said the copy is complete and its output files are closed, instead
     of waiting for it to exit (see run_makemkvcon); the titles are attributed as for any other end.
+
+    `keep_3d` runs makemkvcon with a selection that includes MVC video, so a 3D title keeps its dependent view
+    (see makemkv_selection); otherwise MakeMKV's own default selection applies.
 
     Returns a `RipDiscResult` whose `titles` dict maps source title
     index to a RipResult. The dispatcher cross-references this with
@@ -234,6 +241,8 @@ async def rip_disc(
         )
 
     eligible = eligible_source_indexes or []
+    # `mkv all` numbers the eligible titles' files from 0; a run of one title numbers its file after that title.
+    first_output_number = 0 if title is None else title
     watch = RunWatch(
         output_dir=output_dir,
         outputs=lambda: list(output_files_by_number(output_dir).values()),
@@ -241,25 +250,29 @@ async def rip_disc(
         end_on_completion=end_on_completion and bool(eligible),
     )
     state = ParserState()
-    error = await run_makemkvcon(
-        cmd,
-        state,
-        callbacks=RipCallbacks(
-            on_title_start=on_title_start,
-            on_title_progress=on_title_progress,
-            on_disc_progress=on_disc_progress,
-            on_title_done=on_title_done,
-        ),
-        eligible_source_indexes=eligible_source_indexes,
-        stop=stop,
-        watch=watch,
+    callbacks = RipCallbacks(
+        on_title_start=on_title_start,
+        on_title_progress=on_title_progress,
+        on_disc_progress=on_disc_progress,
+        on_title_done=on_title_done,
     )
+    with keep_mvc_environment() if keep_3d else contextlib.nullcontext() as env:
+        error = await run_makemkvcon(
+            cmd,
+            state,
+            callbacks=callbacks,
+            eligible_source_indexes=eligible_source_indexes,
+            first_output_number=first_output_number,
+            stop=stop,
+            watch=watch,
+            env=env,
+        )
     if error is not None:
         return RipDiscResult(overall_error=error, titles={})
 
     await finish_pending_titles(state, on_title_done)
 
-    titles_out = _attribute_outputs(output_dir, eligible)
+    titles_out = _attribute_outputs(output_dir, eligible, first_output_number)
 
     titles_out.update(_failed_titles(state, eligible, titles_out))
 

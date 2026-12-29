@@ -1,12 +1,14 @@
 <script lang="ts">
 	// The five-stage rail and its readout, drawn from jobProgress. Watching the
 	// job here means any surface that mounts a StageRail gets live numbers.
+	import type { Snippet } from 'svelte';
 	import type { JobView } from '$lib/types/api.gen';
 	import { dashboard } from '$lib/stores/dashboard';
 	import { jobLive } from '$lib/stores/job-live.svelte';
 	import {
 		isCountingDown,
 		jobProgress,
+		type JobProgressView,
 		type ProgressContext,
 		type ProgressJob,
 		type RailStage
@@ -15,9 +17,13 @@
 	interface Props {
 		job: ProgressJob & Pick<JobView, 'id'>;
 		size?: 'sm' | 'md';
+		/** Show the readout line under the rail; the job page's now panel says it instead. */
+		readout?: boolean;
+		/** Content below the rail, handed the rail's view (the job page's now panel). */
+		children?: Snippet<[JobProgressView]>;
 	}
 
-	let { job, size = 'sm' }: Props = $props();
+	let { job, size = 'sm', readout = true, children }: Props = $props();
 
 	let now = $state(Date.now());
 
@@ -73,16 +79,20 @@
 					{/if}
 				</span>
 				<span class="stage-rail-label">{seg.label}<span class="sr-only">: {seg.state}</span></span>
+				{#if size === 'md'}<span class="stage-rail-detail">{seg.detail}</span>{/if}
 			</li>
 		{/each}
 	</ol>
-	<p class="stage-rail-readout" data-tone={view.readout.tone}>
-		<span class="min-w-0 truncate">
-			<strong class="stage-rail-readout-label">{view.readout.label}</strong>
-			{#if view.readout.detail}<span class="stage-rail-readout-detail">{view.readout.detail}</span>{/if}
-		</span>
-		{#if view.readout.figure}<span class="stage-rail-figure">{view.readout.figure}</span>{/if}
-	</p>
+	{#if readout}
+		<p class="stage-rail-readout" data-tone={view.readout.tone}>
+			<span class="min-w-0 truncate">
+				<strong class="stage-rail-readout-label">{view.readout.label}</strong>
+				{#if view.readout.detail}<span class="stage-rail-readout-detail">{view.readout.detail}</span>{/if}
+			</span>
+			{#if view.readout.figure}<span class="stage-rail-figure">{view.readout.figure}</span>{/if}
+		</p>
+	{/if}
+	{@render children?.(view)}
 </div>
 
 <style>
@@ -217,5 +227,65 @@
 		flex-shrink: 0;
 		font-family: var(--font-mono);
 		color: var(--rail-text-quiet);
+	}
+	/* md (the job page, job editor design): each step is a tile, its bar the tile's background, the label and
+	   detail on top; the active tile has a ring in its stage hue. Done and failed tiles are solid, white text. */
+	[data-size='md'] .stage-rail-track {
+		gap: 0.375rem;
+	}
+	[data-size='md'] .stage-rail-step {
+		position: relative;
+		justify-content: center;
+		gap: 0.125rem;
+		min-height: 3rem;
+		padding: 0.375rem 0.5rem;
+		overflow: hidden;
+		border-radius: 0.375rem;
+		text-align: center;
+	}
+	[data-size='md'] .stage-rail-bar {
+		position: absolute;
+		inset: 0;
+		height: auto;
+		border-radius: 0;
+		background: color-mix(in srgb, var(--color-text-faint) 16%, transparent);
+	}
+	[data-size='md'] .stage-rail-fill {
+		background: color-mix(in srgb, var(--hue) 35%, transparent);
+	}
+	[data-size='md'] .stage-rail-step[data-state='active']::after {
+		content: '';
+		position: absolute;
+		inset: 0;
+		border-radius: inherit;
+		box-shadow: inset 0 0 0 1px var(--hue);
+		pointer-events: none;
+	}
+	[data-size='md'] :is(.stage-rail-label, .stage-rail-detail) {
+		position: relative;
+	}
+	[data-size='md'] .stage-rail-label {
+		font-size: 0.75rem;
+		letter-spacing: 0.12em;
+	}
+	.stage-rail-detail {
+		font-size: 0.75rem;
+		line-height: 1rem;
+		color: var(--color-text-secondary);
+	}
+	[data-size='md'] .stage-rail-step[data-state='active'] :is(.stage-rail-label, .stage-rail-detail) {
+		color: var(--color-text);
+	}
+	/* A tile waiting on the operator is an amber tint, not the solid bar, so its text keeps full contrast. */
+	[data-size='md'] .stage-rail-step[data-state='attention'] .stage-rail-bar {
+		background: color-mix(in srgb, var(--color-status-waiting) 35%, transparent);
+	}
+	[data-size='md'] .stage-rail-step[data-state='attention'] :is(.stage-rail-label, .stage-rail-detail) {
+		color: var(--color-text);
+	}
+	[data-size='md']
+		.stage-rail-step:is([data-state='done'], [data-state='failed'])
+		:is(.stage-rail-label, .stage-rail-detail) {
+		color: var(--color-on-primary);
 	}
 </style>

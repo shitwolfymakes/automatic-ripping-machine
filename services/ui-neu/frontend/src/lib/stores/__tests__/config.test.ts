@@ -87,9 +87,7 @@ describe('config store', () => {
 			json: async () => ({
 				transcode_capable: true,
 				transcode_enabled: true,
-				tmdb_api_key: '<hidden>',
-				omdb_api_key: null,
-				tvdb_api_key: ''
+				provider_settings: { tmdb: { api_key: '<hidden>' }, omdb: { api_key: null }, tvdb: { api_key: '' } }
 			})
 		}) as unknown as typeof fetch;
 
@@ -103,7 +101,8 @@ describe('config store', () => {
 
 		const { keyedSources, hydrateConfig } = await import('../config');
 		await hydrateConfig();
-		expect(get(keyedSources)).toEqual({ tmdb: true, omdb: true, tvdb: true });
+		// No provider named: each counts as keyed until the config says otherwise.
+		expect(get(keyedSources)).toEqual({});
 	});
 
 	it('removeRawOnDelete is null before hydration and follows setRemoveRawOnDelete', async () => {
@@ -156,5 +155,18 @@ describe('config store', () => {
 		await hydrateConfig();
 		expect(get(removeRawOnDelete)).toBeNull();
 		expect(get(removeRawOnAbandon)).toBeNull();
+	});
+
+	it('hydrateMetadataProviders fills the provider list, and on a failed fetch keeps it and says so', async () => {
+		const list = [{ id: 'tmdb', label: 'TMDb' }];
+		globalThis.fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => list }) as unknown as typeof fetch;
+		const { hydrateMetadataProviders } = await import('../config');
+		const providers = await import('../metadata-providers.svelte');
+		expect(await hydrateMetadataProviders()).toBe(true);
+		expect(providers.metadataProviders.list).toEqual(list);
+
+		globalThis.fetch = vi.fn().mockRejectedValueOnce(new Error('network')) as unknown as typeof fetch;
+		expect(await hydrateMetadataProviders()).toBe(false);
+		expect(providers.metadataProviders.list).toEqual(list);
 	});
 });

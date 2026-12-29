@@ -57,7 +57,7 @@ describe('IdentityCard', () => {
 		const movies = within(step(3)).getByRole('list', { name: 'Movie sources' });
 		await fireEvent.click(within(movies).getByRole('checkbox', { name: 'Use OMDb' }));
 		expect(pillText('movie')).toEqual(['1 TMDb']);
-		expect(pillText('tv')).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(pillText('tv')).toEqual(['1 TheDiscDB', '2 TMDb', '3 TVmaze', '4 TVDB']);
 	});
 
 	it('step headings are plain sentence-case titles with no number badge', () => {
@@ -79,11 +79,13 @@ describe('IdentityCard', () => {
 		expect(discdb).toBeChecked();
 		expect(within(s2).getByRole('checkbox', { name: 'ARM community database (CRC64)' })).toBeChecked();
 		const chips = (key: string) =>
-			Array.from(s2.querySelectorAll(`#setting-${key} .chip`)).map((c) => c.textContent?.trim());
-		expect(chips('thediscdb_enabled')).toEqual(['Blu-ray', 'UHD', 'DVD']);
-		expect(chips('crc64service_enabled')).toEqual(['DVD']);
+			Array.from(document.getElementById(`setting-${key}`)?.querySelectorAll('.chip') ?? []).map((c) =>
+				c.textContent?.trim()
+			);
+		expect(chips('provider_settings.thediscdb.enabled')).toEqual(['Blu-ray', 'UHD', 'DVD']);
+		expect(chips('provider_settings.arm_server.enabled')).toEqual(['DVD']);
 		expect(discdb).toHaveAccessibleDescription(
-			"Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below."
+			"Matches the disc itself and names its titles before any online lookup. When it matches, it wins over the disc's labels, and ARM confirms the title with the first online source below. Its episode placements beat the TV show sources while it stays first in the TV shows list. Unticking it here switches TheDiscDB off entirely."
 		);
 		expect(within(s2).getByRole('checkbox', { name: 'ARM community database (CRC64)' })).toHaveAccessibleDescription(
 			"Send a DVD's CRC64 fingerprint to the ARM project's community database and take its title when it has one. DVDs only; no key needed."
@@ -108,13 +110,28 @@ describe('IdentityCard', () => {
 		expect(s3).not.toHaveTextContent('No sources on');
 	});
 
+	it('the TV shows list ranks TheDiscDB with its own checkbox and move buttons, and explains the ranking', async () => {
+		render();
+		const tv = within(step(3)).getByRole('list', { name: 'Episode sources' });
+		const use = within(tv).getByRole('checkbox', { name: 'Use TheDiscDB' });
+		expect(use).toBeChecked();
+		expect(within(tv).getByRole('button', { name: 'Move TheDiscDB up' })).toBeDisabled();
+		await fireEvent.click(within(tv).getByRole('button', { name: 'Move TheDiscDB down' }));
+		expect(pillText('tv')).toEqual(['1 TMDb', '2 TheDiscDB', '3 TVmaze', '4 TVDB']);
+		await fireEvent.click(use);
+		expect(pillText('tv')).toEqual(['1 TMDb', '2 TVmaze', '3 TVDB']);
+		expect(within(step(2)).getByRole('checkbox', { name: 'TheDiscDB disc map' })).toBeChecked();
+		const help = step(3).querySelector('#setting-episode_sources .field-help') as HTMLElement;
+		expect(help).toHaveTextContent('With TheDiscDB first, an exact disc match wins.');
+	});
+
 	it('an empty list shows No sources on under its heading', () => {
 		render({ initial: { ...IDENTITY_DEFAULTS, movie_sources: [] } });
 		const movies = step(3).querySelector('#setting-movie_sources') as HTMLElement;
 		expect(movies).toHaveTextContent('No sources on');
 	});
 
-	it('Step 4 stacks the three Apply confident matches boxes with no caption, bound to the auto-apply fields', async () => {
+	it('Step 4 stacks the trust boxes with no caption, bound to the auto-apply and pick-best fields', async () => {
 		const { component } = render();
 		const s4 = step(4);
 		expect(within(s4).getByRole('heading', { name: 'Trust' })).toBeInTheDocument();
@@ -124,6 +141,9 @@ describe('IdentityCard', () => {
 		const labels = [
 			'Apply confident matches | Movies',
 			'Apply confident matches | TV shows',
+			'Apply confident episode matches | TV shows',
+			'Pick the best close match | Movies',
+			'Pick the best close match | TV shows',
 			'Apply confident matches | Music'
 		];
 		expect(boxes.map((c) => c.getAttribute('aria-label'))).toEqual(labels);
@@ -131,12 +151,21 @@ describe('IdentityCard', () => {
 		expect(s4).toHaveTextContent(
 			"When off, a match waits on the job page for you to confirm it and the disc is held with no countdown; a TV show's episode placement is then a guess too: still placed, shown amber, and it holds the countdown. Ripping > Review first still holds every disc."
 		);
+		await fireEvent.click(within(s4).getByRole('checkbox', { name: 'Pick the best close match | Movies' }));
+		expect(
+			(component as unknown as { getValues: () => Record<string, unknown> }).getValues().movie_auto_pick_best
+		).toBe(true);
 		await fireEvent.click(within(s4).getByRole('checkbox', { name: 'Apply confident matches | Movies' }));
 		expect((component as unknown as { getValues: () => Record<string, unknown> }).getValues().movie_auto_apply).toBe(
 			false
 		);
 		expect(screen.getByTestId('identity-preview-movie')).toHaveTextContent('Waits for review');
 		expect(screen.getByTestId('identity-preview-tv')).toHaveTextContent('Applies confident matches');
+		await fireEvent.click(within(s4).getByRole('checkbox', { name: 'Apply confident matches | TV shows' }));
+		expect((component as unknown as { getValues: () => Record<string, unknown> }).getValues().tv_auto_apply).toBe(
+			false
+		);
+		expect(screen.getByTestId('identity-preview-tv')).toHaveTextContent('Waits for review');
 	});
 
 	it('Advanced: ignoring the volume label drops it from disc_hint_sources', async () => {
@@ -144,11 +173,12 @@ describe('IdentityCard', () => {
 		const getValues = (component as unknown as { getValues: () => Record<string, unknown> }).getValues;
 		expect(screen.getByText('Advanced')).toBeInTheDocument();
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Ignore the volume label' }));
-		expect(getValues().disc_hint_sources).toEqual(['bd_title']);
+		expect(getValues().disc_hint_sources).toEqual(['bd_title', 'iso_name']);
 
 		await fireEvent.click(screen.getByRole('checkbox', { name: 'Ignore the volume label' }));
-		expect(getValues().disc_hint_sources).toEqual(['bd_title', 'label']);
+		expect(getValues().disc_hint_sources).toEqual(['bd_title', 'iso_name', 'label']);
 		expect(screen.getByRole('checkbox', { name: 'Ignore the disc title metadata' })).not.toBeChecked();
+		expect(screen.getByRole('checkbox', { name: 'Ignore the ISO file name' })).not.toBeChecked();
 		const advanced = document.querySelector('.identity-card-step[data-step="advanced"]') as HTMLElement;
 		expect(advanced).toHaveTextContent(
 			"For collections where the disc's own text is usually wrong. Fix a single disc from its job page instead."
@@ -166,6 +196,16 @@ describe('IdentityCard', () => {
 		);
 	});
 
+	it('Advanced: ignoring the ISO file name drops only it from disc_hint_sources', async () => {
+		const { component } = render();
+		const getValues = (component as unknown as { getValues: () => Record<string, unknown> }).getValues;
+		await fireEvent.click(screen.getByRole('checkbox', { name: 'Ignore the ISO file name' }));
+		expect(getValues().disc_hint_sources).toEqual(['bd_title', 'label']);
+		expect(screen.getByRole('checkbox', { name: 'Ignore the ISO file name' })).toHaveAccessibleDescription(
+			"Only for ISO rips. ARM won't read the title, season, disc number or year from the file name and identifies the disc from its other text, TheDiscDB and online lookup instead."
+		);
+	});
+
 	it('disabled renders every control disabled; the segmented control stays usable', async () => {
 		render({ disabled: true });
 		const card = screen.getByTestId('identity-card');
@@ -178,12 +218,12 @@ describe('IdentityCard', () => {
 		for (const r of radios) expect(r).toBeEnabled();
 		await fireEvent.click(screen.getByRole('radio', { name: 'DVD' }));
 		expect(screen.getByTestId('identity-preview-disc')).toHaveTextContent(
-			'Volume label, then TheDiscDB and the ARM community database'
+			'Volume label, then TheDiscDB and ARM community database'
 		);
 	});
 
 	it('skips a control whose meta is missing instead of throwing', () => {
-		render({ fields: IDENTITY_METAS.filter((f) => f.key !== 'crc64service_enabled') });
+		render({ fields: IDENTITY_METAS.filter((f) => f.key !== 'provider_settings.arm_server.enabled') });
 		expect(screen.queryByRole('checkbox', { name: 'ARM community database (CRC64)' })).not.toBeInTheDocument();
 		expect(screen.getByRole('checkbox', { name: 'TheDiscDB disc map' })).toBeInTheDocument();
 	});
@@ -194,7 +234,13 @@ describe('IdentityCard', () => {
 			within(el)
 				.getAllByRole('link', { name: /^Docs for/ })
 				.map((a) => a.getAttribute('data-field-id'));
-		expect(ids(step(2))).toEqual(expect.arrayContaining(['config.thediscdb_enabled', 'config.crc64service_enabled']));
+		// A disc database's switch is a provider setting: its docs link comes from the provider list.
+		expect(ids(step(2))).toEqual([
+			'config.provider_settings.thediscdb.enabled',
+			'config.provider_settings.arm_server.enabled'
+		]);
+		const links = within(step(2)).getAllByRole('link', { name: /^Docs for/ });
+		expect(links.every((a) => a.getAttribute('href')?.includes('guide/configuring-arm'))).toBe(true);
 		expect(ids(step(3))).toEqual(
 			expect.arrayContaining([
 				'config.movie_sources',
@@ -202,7 +248,9 @@ describe('IdentityCard', () => {
 				'config.episode_match_tolerance_seconds'
 			])
 		);
-		expect(ids(step(4))).toEqual(expect.arrayContaining(['config.movie_auto_apply', 'config.episode_auto_apply']));
+		expect(ids(step(4))).toEqual(
+			expect.arrayContaining(['config.movie_auto_apply', 'config.tv_auto_apply', 'config.episode_auto_apply'])
+		);
 		expect(new Set(ids(document.querySelector('[data-step="advanced"]') as HTMLElement))).toEqual(
 			new Set(['config.disc_hint_sources'])
 		);

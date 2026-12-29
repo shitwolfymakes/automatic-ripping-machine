@@ -141,7 +141,7 @@ has "a missing image during an upgrade: the hint names the live .env" "ARM_IMAGE
 lacks "a missing image during an upgrade: the hint does not name .env.next" ".env.next" "$out"
 
 # --- up and down ordering -----------------------------------------------------
-STEPS=(select_up_services pull_images verify_images_present guard_running_spawned refresh_arm_gpus refresh_ui_leaf backup_db remove_spawned_containers remove_retired_services restart_ui_for_new_leaf respawn_rippers_if_needed wait_for_backend)
+STEPS=(select_up_services pull_images verify_images_present guard_running_spawned refresh_arm_gpus refresh_ui_leaf backup_db apply_selinux_labels remove_spawned_containers remove_retired_services restart_ui_for_new_leaf respawn_rippers_if_needed wait_for_backend)
 # run_cmd <install name> <FAIL_AT step or ''> <command> [args...]: run an
 # armctl command with every step replaced by a recorder; print the order.
 run_cmd() {
@@ -166,7 +166,7 @@ run_cmd() {
     )
 }
 check "up: pull and verify come before anything changes" \
-    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;FORCE=0 NO_BACKUP=0;" \
+    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;apply_selinux_labels;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;FORCE=0 NO_BACKUP=0;" \
     "$(run_cmd up-ok '' cmd_up)"
 check "up: a missing image stops before the guard, backup and removal" \
     "select_up_services;pull_images;verify_images_present;FORCE=0 NO_BACKUP=0;" \
@@ -661,9 +661,82 @@ has "path link: a failed ln keeps the full path" "CMD=${TMPROOT}/plink-lnfail/ar
 has "path link: a failed ln is recorded" "could not create" "$out"
 chmod -R u+w "${TMPROOT}/plink-lnfail" 2>/dev/null || true
 
+# --- certificate folders in .env ------------------------------------------------
+# certs_install <name>: an install folder with a real CA and backend certificate.
+certs_install() {
+    new_install "$1"
+    mkdir -p "${ARM_DIR}/certs"
+    ARM_CERTS_DIR="${ARM_DIR}/certs"
+    ensure_ca >/dev/null
+    make_leaf arm-backend >/dev/null
+}
+certs_install certs-ok
+good="${ARM_DIR}/certs"
+check "certs: a folder with the CA that signed the backend certificate has no problem" "" "$(certs_dir_problem "${good}")"
+has "certs: a missing folder is named" "does not exist" "$(certs_dir_problem "${TMPROOT}/nowhere")"
+mkdir -p "${TMPROOT}/empty-certs"
+has "certs: a folder without arm-ca.crt is named" "has no arm-ca.crt" "$(certs_dir_problem "${TMPROOT}/empty-certs")"
+certs_install certs-other
+other="${ARM_DIR}/certs"
+mkdir -p "${TMPROOT}/mixed"; cp "${good}/arm-backend.crt" "${TMPROOT}/mixed/"; cp "${other}/arm-ca.crt" "${TMPROOT}/mixed/"
+has "certs: a CA that did not sign the backend certificate is named" "did not sign" "$(certs_dir_problem "${TMPROOT}/mixed")"
+
+# certs_check <install> <profile> <host path> <ripper path>: certs_env_problems for an .env with those paths.
+certs_check() {
+    (
+        new_install "$1"; PROFILE="$2"
+        env_set ARM_HOST_CERTS_PATH "$3"
+        if [[ -n "${4:-}" ]]; then env_set ARM_RIPPER_CERTS_PATH "$4"; fi
+        certs_env_problems
+    )
+}
+check "certs: a local install on its own folder is clean" "" "$(certs_check certs-c1 full "${good}")"
+has "certs: another stack's CA on a local install is named" "did not sign" "$(certs_check certs-c2 full "${TMPROOT}/mixed")"
+has "certs: differing ripper and transcoder folders are flagged" "must be the same folder" "$(certs_check certs-c3 full "${good}" "${other}")"
+check "certs: offload leaves the remote transcoder folder to its own check" "" "$(certs_check certs-c4 offload /remote/certs "${good}")"
+has "certs: offload still needs the local ripper folder to hold the CA" "does not exist" "$(certs_check certs-c5 offload /remote/certs /nowhere)"
+has "certs: offload without a ripper folder is named" "ARM_RIPPER_CERTS_PATH is not set" "$(certs_check certs-c6 offload /remote/certs)"
+
+# reconcile_certs_env <install> <profile> <host path> <assume> <tty 0|1> <keep? answer y|n>
+certs_reconcile() {
+    (
+        new_install "$1"; PROFILE="$2"; ARMCTL_ASSUME="$4"; SKIPPED=()
+        env_set ARM_HOST_CERTS_PATH "$3"
+        local tty="$5" keep="$6"
+        stdin_is_tty() { [[ "${tty}" -eq 1 ]]; }
+        confirm() { [[ "${keep}" == y ]]; }
+        reconcile_certs_env >/dev/null
+        echo "KEEP=${KEEP_CERTS_ENV} SKIPPED=${#SKIPPED[@]}"
+    )
+}
+check "certs: an .env on this install's folder asks nothing" "KEEP=0 SKIPPED=0" "$(new_install certs-r0 >/dev/null; certs_reconcile certs-r0 full "${TMPROOT}/certs-r0/arm/certs" ask 1 y)"
+check "certs: unattended, a wrong folder is fixed" "KEEP=0 SKIPPED=0" "$(certs_reconcile certs-r1 full /other/certs ask 0 n)"
+check "certs: --yes fixes a wrong folder without asking" "KEEP=0 SKIPPED=0" "$(certs_reconcile certs-r2 full /other/certs yes 1 y)"
+check "certs: a terminal can choose to keep the wrong folder" "KEEP=1 SKIPPED=1" "$(certs_reconcile certs-r3 full /other/certs ask 1 y)"
+check "certs: a terminal that declines keeping fixes the folder" "KEEP=0 SKIPPED=0" "$(certs_reconcile certs-r4 full /other/certs ask 1 n)"
+
+# A re-run on an .env from another stack: write_env points both settings at this install.
+certs_rewrite() {
+    ( new_install "$1"; env_set ARM_HOST_CERTS_PATH /other/certs; env_set ARM_RIPPER_CERTS_PATH /other/certs
+      PROFILE=full; KEEP_CERTS_ENV="${2:-0}"; write_certs_env; cat "${ENV_FILE}" )
+}
+has "certs: a re-run repoints the transcoder folder" "ARM_HOST_CERTS_PATH=${TMPROOT}/certs-w1/arm/certs" "$(certs_rewrite certs-w1)"
+lacks "certs: a re-run drops the ripper override on a local install" "ARM_RIPPER_CERTS_PATH" "$(certs_rewrite certs-w1)"
+has "certs: a kept .env is left alone" "ARM_HOST_CERTS_PATH=/other/certs" "$(certs_rewrite certs-w2 1)"
+
+# verify_certs_env stops the install on a bad folder, warns when the user kept it.
+verify_case() {
+    ( new_install "$1"; PROFILE=full; KEEP_CERTS_ENV="$3"; env_set ARM_HOST_CERTS_PATH "$2"
+      set +e; ( verify_certs_env ) 2>&1; echo "rc=$?" )
+}
+has "certs: verify passes on this install's folder" "rc=0" "$(verify_case certs-v1 "${good}" 0)"
+has "certs: verify stops on a CA that did not sign" "rc=1" "$(verify_case certs-v2 "${TMPROOT}/mixed" 0)"
+has "certs: verify names the problem" "did not sign" "$(verify_case certs-v2 "${TMPROOT}/mixed" 0)"
+has "certs: a kept folder only warns" "rc=0" "$(verify_case certs-v3 "${TMPROOT}/mixed" 1)"
+
 # --- install flow -------------------------------------------------------------
 echo v3.1.0 > "${REL}/VERSION"
-FLOW_STEPS=(ensure_docker refuse_second_stack acquire_lock ensure_layout choose_storage ensure_ca write_host_overlay ensure_nvidia_container_toolkit install_udev_rule link_armctl stack_up finish_up offload_completion_report)
+FLOW_STEPS=(ensure_docker refuse_second_stack acquire_lock ensure_layout choose_storage ensure_ca reconcile_certs_env verify_certs_env write_host_overlay ensure_nvidia_container_toolkit install_udev_rule link_armctl stack_up finish_up offload_completion_report)
 # flow <install name> [install args...]: run cmd_install with every stage
 # replaced by a recorder; print the order, then the parsed answers.
 flow() {
@@ -693,7 +766,7 @@ flow() {
     )
 }
 check "install: full box runs every stage in order" \
-    "banner v3.1.0;choose_profile full;ensure_docker;refuse_second_stack;acquire_lock;ensure_layout;choose_storage;ensure_ca;make_leaf arm-backend;make_leaf arm-db;make_leaf arm-ui localhost testhost;write_env;write_host_overlay;ensure_nvidia_container_toolkit;install_udev_rule;link_armctl;stack_up;finish_up;ASSUME=ask RAW= MEDIA= ISO= STAGING= PREFIX= TAG=v3.1.0;ARGV=install --profile full;rc=0;" \
+    "banner v3.1.0;choose_profile full;ensure_docker;refuse_second_stack;acquire_lock;ensure_layout;choose_storage;ensure_ca;make_leaf arm-backend;make_leaf arm-db;make_leaf arm-ui localhost testhost;reconcile_certs_env;write_env;verify_certs_env;write_host_overlay;ensure_nvidia_container_toolkit;install_udev_rule;link_armctl;stack_up;finish_up;ASSUME=ask RAW= MEDIA= ISO= STAGING= PREFIX= TAG=v3.1.0;ARGV=install --profile full;rc=0;" \
     "$(flow flow-full)"
 ui_sans_out="$(
     hostname() {
@@ -718,7 +791,7 @@ lacks "install: ripper-only has no offload walkthrough" "setup_remote_offload" "
 lacks "install: no second banner after the docker group restart" "banner" "$(ARMCTL_SG_REEXEC=1 flow flow-regroup)"
 out="$(flow flow-nostart --no-start)"
 lacks "install: --no-start does not start the stack" "stack_up" "$out"
-has "install: --no-start still configures" "write_env;write_host_overlay;" "$out"
+has "install: --no-start still configures" "write_env;verify_certs_env;write_host_overlay;" "$out"
 out="$(flow flow-flags --yes --raw-path /r --media-path=/m --iso-library-path /i --staging-path /s --image-prefix ghcr.io/fork)"
 has "install: flags are parsed in both --x v and --x=v forms" "ASSUME=yes RAW=/r MEDIA=/m ISO=/i STAGING=/s PREFIX=ghcr.io/fork TAG=v3.1.0;" "$out"
 out="$(flow flow-decline --no-host-changes)"
@@ -1179,7 +1252,7 @@ apply_case() {
 }
 out="$(apply_case apply-ok '')"
 has "apply: pull, verify, guard and backup all come before the switch" \
-    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;rc=0;" "$out"
+    "select_up_services;pull_images;verify_images_present;guard_running_spawned;refresh_arm_gpus;refresh_ui_leaf;backup_db;apply_selinux_labels;remove_spawned_containers;remove_retired_services;compose up -d --no-build;restart_ui_for_new_leaf;respawn_rippers_if_needed;wait_for_backend;rc=0;" "$out"
 has "apply: .env is on the new release" "TAG=v3.2.0;RIPPER=reg/arm-ripper:v3.2.0;" "$out"
 has "apply: current points at the new release" "CURRENT=releases/v3.2.0;" "$out"
 has "apply: the previous release is kept, older ones pruned" "RELEASES=v3.1.0 v3.2.0;" "$out"
@@ -1303,5 +1376,265 @@ rc=0; (ARM_DIR="${TMPROOT}/settings/arm"; current_uid() { echo 1000; }; armctl_m
 check "an unknown command exits 2" "2" "$rc"
 has "help lists the commands" "upgrade" "$(armctl_main help)"
 has "help lists --no-pull" "--no-pull" "$(armctl_main help)"
+
+# --- SELinux overlay (lib/selinux.sh) -----------------------------------------
+# A `docker compose config` document in compose's own long form, as the
+# overlay writer reads it. Paths are filled in per case.
+se_config() {  # se_config <arm dir> <outside dir> <device dir>
+    cat <<EOF
+name: armv3
+services:
+  arm-backend:
+    command:
+      - sh
+      - -c
+      - |
+        source: not-a-mount
+    volumes:
+      - type: bind
+        source: $1/logs
+        target: /logs
+        bind:
+          create_host_path: true
+      - type: bind
+        source: "$1/my certs/ca.crt"
+        target: /etc/ssl/arm/arm-ca.crt
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $1/raw
+        target: /raw
+        bind:
+          create_host_path: true
+          propagation: rslave
+      - type: bind
+        source: $2
+        target: /ingress
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $1-other
+        target: /sibling
+        bind:
+          create_host_path: true
+      - type: bind
+        source: /var/run/docker.sock
+        target: /var/run/docker.sock
+        bind:
+          create_host_path: true
+      - type: bind
+        source: $3
+        target: /host-disk
+        read_only: true
+        bind:
+          create_host_path: true
+      - type: volume
+        source: arm-data
+        target: /data
+        volume: {}
+  arm-db:
+    volumes:
+      - type: bind
+        source: $1/db
+        target: /var/lib/postgresql
+        bind: {}
+      - type: bind
+        source: $2
+        target: /ingress-again
+        bind: {}
+      - type: bind
+        source: "$1/we\"ird\\\\dir"
+        target: /weird
+        bind: {}
+      - type: bind
+        source: '$1/it''s'
+        target: /quoted
+        bind: {}
+  arm-ui:
+    image: reg/arm-ui:v3.1.0
+volumes:
+  arm-data:
+    name: armv3_arm-data
+EOF
+}
+# se_overlay <case> <stub code>: the overlay for se_config, then a ---- line,
+# then what the run printed to stderr. Sockets, labels and filesystems are
+# stubs: the device folder is devtmpfs labelled device_t, everything else a
+# Linux filesystem labelled user_home_t.
+se_overlay() {
+    (
+        new_install "$1"
+        dev="${TMPROOT}/$1/fakedev/disk"
+        mkdir -p "${ARM_DIR}/logs" "${ARM_DIR}/raw" "${ARM_DIR}/db" "${ARM_DIR}/my certs" \
+            "${ARM_DIR}/we\"ird\\dir" "${ARM_DIR}/it's" "${ARM_DIR}-other" "${TMPROOT}/$1/outside" "${dev}"
+        touch "${ARM_DIR}/my certs/ca.crt"
+        selinux_is_socket() { [[ "$1" == /var/run/docker.sock ]]; }
+        selinux_label_type() { case "$1" in */fakedev/*) echo device_t ;; *) echo user_home_t ;; esac; }
+        se_fs() { echo ext2/ext3; }
+        selinux_fs_type() { case "$1" in */fakedev/*) echo devtmpfs ;; *) se_fs ;; esac; }
+        selinux_bool_on() { return 1; }
+        eval "$2"
+        se_config "${ARM_DIR}" "${TMPROOT}/$1/outside" "${dev}" \
+            | selinux_overlay_from_config armctl 2> "${TMPROOT}/$1.err"
+        echo ----
+        cat "${TMPROOT}/$1.err"
+    )
+}
+out="$(se_overlay se-base '')"
+ov="${out%%----*}"
+notes="${out#*----}"
+A="${TMPROOT}/se-base/arm"
+has "selinux: the backend runs unlabelled for the docker socket" $'  arm-backend:\n    security_opt:\n      - label=disable\n    volumes:' "$ov"
+has "selinux: a folder under the arm dir is labelled, create_host_path kept" \
+    $'        target: "/logs"\n        bind:\n          create_host_path: true\n          selinux: z' "$ov"
+has "selinux: a read-only file keeps read_only, a spaced path is quoted" \
+    "        source: \"${A}/my certs/ca.crt\""$'\n        target: "/etc/ssl/arm/arm-ca.crt"\n        read_only: true' "$ov"
+has "selinux: a mount without create_host_path does not gain it" \
+    $'        target: "/var/lib/postgresql"\n        bind:\n          selinux: z' "$ov"
+has "selinux: a mount's propagation is carried over" \
+    $'        target: "/raw"\n        bind:\n          create_host_path: true\n          propagation: rslave\n          selinux: z' "$ov"
+has "selinux: a double-quoted source is unescaped, then quoted again" \
+    "        source: \"${A}/we\\\"ird\\\\dir\""$'\n        target: "/weird"' "$ov"
+has "selinux: a single-quoted source is unescaped" "        source: \"${A}/it's\"" "$ov"
+lacks "selinux: a mount without propagation does not gain it" $'target: "/logs"\n        bind:\n          create_host_path: true\n          propagation' "$ov"
+lacks "selinux: the socket itself is not relabelled" "/var/run/docker.sock" "$ov"
+lacks "selinux: a device folder is not relabelled" "/host-disk" "$ov"
+lacks "selinux: a folder outside the arm dir is not relabelled" "/ingress" "$ov"
+lacks "selinux: a sibling of the arm dir (arm-other) is outside it" "/sibling" "$ov"
+lacks "selinux: a service with no bind mounts is left out" "arm-ui" "$ov"
+lacks "selinux: a block scalar is not read as a mount" "not-a-mount" "$ov"
+lacks "selinux: a device folder (devtmpfs) gets no chcon hint" "fakedev" "$notes"
+lacks "selinux: device_t is never reported" "device_t" "$notes"
+has "selinux: the outside folder's wrong label is reported" "${TMPROOT}/se-base/outside is labelled user_home_t" "$notes"
+check "selinux: a folder mounted twice is reported once" "1" "$(grep -c "se-base/outside is labelled" <<<"$notes")"
+has "selinux: the sibling arm-other is reported as outside" "${A}-other is labelled user_home_t" "$notes"
+has "selinux: the report names the fix" "sudo chcon -R -t container_file_t '${TMPROOT}/se-base/outside'" "$notes"
+has "selinux: the run says what it labelled" "labelling 6 bind-mounted path(s)" "$notes"
+has "selinux: the run names the unlabelled service" "arm-backend mounts the Docker socket" "$notes"
+
+out="$(se_overlay se-ok 'selinux_label_type() { echo container_file_t; }')"
+lacks "selinux: an outside folder already labelled for containers is not reported" "is labelled" "${out#*----}"
+
+out="$(se_overlay se-nfs 'se_fs() { echo nfs; }')"
+lacks "selinux: nothing on NFS is relabelled (Docker would fail to)" "selinux: z" "${out%%----*}"
+has "selinux: NFS gets the boolean hint" "sudo setsebool -P virt_use_nfs 1" "${out#*----}"
+# Eight paths can take a hint (six inside, the sibling, the outside folder,
+# which is mounted twice); the device folder takes none.
+check "selinux: the NFS hint is given once per path" "8" "$(grep -c 'setsebool' <<<"${out#*----}")"
+# shellcheck disable=SC2016 # the stub body is evaluated later, single quotes are intended
+out="$(se_overlay se-nfs-on 'se_fs() { echo nfs; }; selinux_bool_on() { [[ "$1" == virt_use_nfs ]]; }')"
+lacks "selinux: no NFS hint once virt_use_nfs is on" "setsebool" "${out#*----}"
+out="$(se_overlay se-cifs 'se_fs() { echo cifs; }')"
+has "selinux: CIFS gets the samba boolean" "sudo setsebool -P virt_use_samba 1" "${out#*----}"
+out="$(se_overlay se-fuse 'se_fs() { echo fuse.sshfs; }')"
+has "selinux: FUSE gets the fusefs boolean" "sudo setsebool -P virt_use_fusefs 1" "${out#*----}"
+out="$(se_overlay se-vfat 'se_fs() { echo vfat; }')"
+has "selinux: a filesystem with no boolean gets the context= advice" 'Mount it with context="system_u:object_r:container_file_t:s0"' "${out#*----}"
+lacks "selinux: a filesystem with no boolean gets no setsebool" "setsebool" "${out#*----}"
+
+out="$(new_install se-none; printf 'services:\n  arm-db:\n    image: postgres:18\n' | selinux_overlay_from_config armctl 2>/dev/null)"
+has "selinux: nothing to label gives an empty overlay" $'\nservices: {}' "$out"
+
+# The per-mount decision and the device rule, case by case.
+check "selinux: action, inside on a Linux fs" "label" "$(selinux_mount_action 1 xfs user_home_t)"
+check "selinux: action, inside on NFS" "hint" "$(selinux_mount_action 1 nfs nfs_t)"
+check "selinux: action, inside on NFS mounted with context=" "skip" "$(selinux_mount_action 1 nfs container_file_t)"
+check "selinux: action, outside and already usable" "skip" "$(selinux_mount_action 0 xfs container_file_t)"
+check "selinux: action, a host without labels" "skip" "$(selinux_mount_action 0 xfs '')"
+check "selinux: action, outside with another label" "hint" "$(selinux_mount_action 0 xfs user_home_t)"
+se_never() { if selinux_never_label "$1" "$2"; then echo never; else echo maybe; fi; }
+check "selinux: /dev/disk is never labelled" "never" "$(se_never /dev/disk ext4)"
+check "selinux: /run trees are never labelled" "never" "$(se_never /run/udev tmpfs)"
+check "selinux: anything on devtmpfs is never labelled" "never" "$(se_never /srv/x devtmpfs)"
+check "selinux: /device-library is not /dev" "maybe" "$(se_never /device-library ext4)"
+
+# The real probes, on this host. On a host without SELinux the label is empty;
+# on one with it, a type.
+check "selinux: the fs probe names the filesystem" "yes" "$( [[ -n "$(selinux_fs_type "${TMPROOT}")" ]] && echo yes || echo no )"
+check "selinux: the label probe gives a type or nothing" "yes" \
+    "$( [[ "$(selinux_label_type "${TMPROOT}")" =~ ^([a-z0-9_]+_t)?$ ]] && echo yes || echo no )"
+check "selinux: a missing path has no label" "" "$(selinux_label_type "${TMPROOT}/no-such-path")"
+: > "${TMPROOT}/plain-file"
+check "selinux: a plain file is not a socket" "no" "$(selinux_is_socket "${TMPROOT}/plain-file" && echo yes || echo no)"
+if command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import socket, sys; socket.socket(socket.AF_UNIX).bind(sys.argv[1])' "${TMPROOT}/real.sock"
+    check "selinux: a real socket is a socket" "yes" "$(selinux_is_socket "${TMPROOT}/real.sock" && echo yes || echo no)"
+fi
+check "selinux: an unknown boolean is off" "no" "$(selinux_bool_on arm_no_such_boolean && echo yes || echo no)"
+
+# The mode switch and detection.
+se_mode() {  # se_mode <case> <.env line> <docker info stdout, or FAIL>
+    (
+        new_install "$1"
+        printf '%s\n' "$2" > "${ENV_FILE}"
+        info="$3"
+        docker() { [[ "${info}" == FAIL ]] && return 1; printf '%s\n' "${info}"; }
+        if selinux_labels_needed 2>/dev/null; then echo yes; else echo no; fi
+    )
+}
+check "selinux: auto follows docker info (selinux)" "yes" "$(se_mode sm1 '' '["name=seccomp,profile=builtin","name=selinux"]')"
+check "selinux: auto follows docker info (no selinux)" "no" "$(se_mode sm2 'ARM_SELINUX_LABELS=auto' '["name=seccomp,profile=builtin"]')"
+check "selinux: auto follows docker info (Ubuntu, AppArmor)" "no" "$(se_mode sm2a '' '["name=apparmor","name=seccomp,profile=builtin","name=cgroupns"]')"
+check "selinux: auto with docker unreachable is no" "no" "$(se_mode sm3 '' FAIL)"
+check "selinux: off wins over docker" "no" "$(se_mode sm4 'ARM_SELINUX_LABELS=off' '["name=selinux"]')"
+check "selinux: on wins over docker" "yes" "$(se_mode sm5 'ARM_SELINUX_LABELS=on' FAIL)"
+# Docker reports SELinux here, so "yes" shows the unknown value fell back to
+# auto (off would give "no").
+check "selinux: an unknown value falls back to auto" "yes" "$(se_mode sm6 'ARM_SELINUX_LABELS=yes' '["name=selinux"]')"
+out="$( (new_install sm7; printf 'ARM_SELINUX_LABELS=yes\n' > "${ENV_FILE}"; selinux_labels_mode) 2>&1 )"
+has "selinux: an unknown value is named in a warning" "ignoring ARM_SELINUX_LABELS='yes' (use auto, on or off)" "$out"
+
+# armctl: the overlay is on the compose command line only once it exists, and
+# goes after the host overlay.
+out="$( (new_install se-cmd; printf '%s\n' "${ARM_COMPOSE_CMD[*]}") )"
+lacks "selinux: no overlay file, no -f for it" "selinux-overlay.yml" "$out"
+out="$( (new_install se-cmd2; ensure_selinux_overlay_file "${SELINUX_OVERLAY}"
+         use_env_file "${ENV_FILE}"; printf '%s\n' "${ARM_COMPOSE_CMD[*]}") )"
+has "selinux: the overlay comes last, after the host overlay" "host-overlay.yml -f ${TMPROOT}/se-cmd2/arm/.armctl/selinux-overlay.yml" "$out"
+
+# apply_selinux_labels: a host that never needed it gets no file; one that does
+# gets the file, written from an emptied overlay, on the command line.
+out="$( (new_install se-apply-no; selinux_labels_needed() { return 1; }; apply_selinux_labels
+         [[ -e "${SELINUX_OVERLAY}" ]] && echo file || echo nofile) )"
+check "selinux: not needed and never written: no file" "nofile" "$out"
+out="$( (new_install se-apply-yes; mkdir -p "${ARM_DIR}/logs"; : > "${ENV_FILE}"
+         selinux_labels_needed() { return 0; }
+         selinux_label_type() { echo user_home_t; }
+         printf 'stale\n' > "${SELINUX_OVERLAY}"
+         compose() { [[ "$(cat "${SELINUX_OVERLAY}")" == "services: {}" ]] || echo "STALE INPUT" >&2
+                     printf 'services:\n  arm-backend:\n    volumes:\n      - type: bind\n        source: %s/logs\n        target: /logs\n' "${ARM_DIR}"; }
+         apply_selinux_labels 2>&1
+         printf '%s\n' "${ARM_COMPOSE_CMD[*]}"
+         echo "TMP=$( [[ -e "${SELINUX_OVERLAY}.tmp" ]] && echo left || echo none )"
+         echo "OVERLAY:"; cat "${SELINUX_OVERLAY}") )"
+lacks "selinux: the config is read with the overlay emptied" "STALE INPUT" "$out"
+has "selinux: needed: the overlay is on the command line" "-f ${TMPROOT}/se-apply-yes/arm/.armctl/selinux-overlay.yml" "$out"
+has "selinux: needed: the overlay labels the logs folder" $'target: "/logs"\n        bind:\n          selinux: z' "$out"
+has "selinux: needed: the overlay file is replaced with the new one" \
+    $'OVERLAY:\n# Generated by armctl (deploy/lib/selinux.sh). Do not edit: it is rewritten on every run.\nservices:' "$out"
+lacks "selinux: needed: the old overlay is gone" "stale" "$out"
+has "selinux: needed: no temporary file is left" "TMP=none" "$out"
+out="$( (new_install se-apply-fail; : > "${ENV_FILE}"; printf 'stale\n' > "${SELINUX_OVERLAY}"
+         selinux_labels_needed() { return 0; }
+         compose() { return 1; }
+         rc=0; apply_selinux_labels 2>&1 || rc=$?
+         echo "rc=${rc}"
+         echo "TMP=$( [[ -e "${SELINUX_OVERLAY}.tmp" ]] && echo left || echo none )"
+         echo "OVERLAY=$(cat "${SELINUX_OVERLAY}")") )"
+has "selinux: an unreadable config fails the step" "rc=1" "$out"
+has "selinux: an unreadable config is reported" "could not read the compose config" "$out"
+has "selinux: an unreadable config leaves the overlay empty" "OVERLAY=services: {}" "$out"
+has "selinux: an unreadable config leaves no temporary file" "TMP=none" "$out"
+out="$( (new_install se-apply-off; printf 'old\n' > "${SELINUX_OVERLAY}"; selinux_labels_needed() { return 1; }
+         apply_selinux_labels; cat "${SELINUX_OVERLAY}") )"
+check "selinux: no longer needed: the overlay is emptied, not removed" "services: {}" "$out"
+
+# An upgrade runs go_live in a subshell. When go_live creates the overlay,
+# finish_up must still see it on the compose command line.
+# shellcheck disable=SC2016 # evaluated inside apply_case
+out="$(apply_case apply-selinux '' 'apply_selinux_labels() { echo apply_selinux_labels >> "${log_file}"; selinux_empty_overlay "${SELINUX_OVERLAY}"; use_env_file "${ENV_FILE}"; }; published_url() { echo "FINISH ${ARM_COMPOSE_CMD[*]}" >> "${log_file}"; }')"
+has "selinux: after an upgrade creates the overlay, finish_up uses it" "/.armctl/selinux-overlay.yml;" "$out"
 
 exit "$fail"

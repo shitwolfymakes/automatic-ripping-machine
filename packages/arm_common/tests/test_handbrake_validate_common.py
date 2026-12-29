@@ -27,7 +27,11 @@ def test_unknown_key(hb_schema):
 
 
 def test_arm_owned_key_not_allowed(hb_schema):
-    assert check(hb_schema, {"VideoHWDecode": 1}) == [("VideoHWDecode", "not_allowed_here")]
+    assert check(hb_schema, {"VideoEncoder": "x264"}) == [("VideoEncoder", "not_allowed_here")]
+
+
+def test_hardware_decode_is_a_valid_common_key(hb_schema):
+    assert check(hb_schema, {"VideoHWDecode": 4}) == []
 
 
 def test_encoder_specific_key_not_allowed_in_common(hb_schema):

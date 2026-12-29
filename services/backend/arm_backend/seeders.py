@@ -33,8 +33,10 @@ from arm_common import (
     TranscodeTool,
 )
 
+from arm_common.handbrake_schema.family_bases import BUILTIN_VIDEO_POLICY, STOCK_GPU_BASES
 from arm_backend.constants import ADMIN_USERNAME, CONFIG_SINGLETON_ID, GUEST_USERNAME
 from arm_backend.min_title_length import env_min_title_length_seconds
+from arm_backend.path_template import DEFAULT_EXTRAS_TEMPLATES, DEFAULT_TV_EXTRAS_TEMPLATES
 from arm_backend.notification_dispatcher import DEFAULT_INBOX_EVENT_TYPES
 from arm_backend.notifications.inbox_listener import INBOX_CHANNEL_ID
 
@@ -244,6 +246,14 @@ RIP_PRESETS: list[dict[str, Any]] = [
 
 # --- Built-in transcode presets -----------------------------------------------
 
+
+def _gpu_family_fields(preset_ref: str) -> dict[str, Any]:
+    return {
+        "family_bases": STOCK_GPU_BASES[preset_ref],
+        "handbrake_settings": {"common": BUILTIN_VIDEO_POLICY, "encoders": {}},
+    }
+
+
 TRANSCODE_PRESETS: list[dict[str, Any]] = [
     {
         "id": "tpr_builtin_plex_1080p_h265",
@@ -253,6 +263,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         # GPU-preferred sibling: same HandBrake preset and encoder. Kept as its
@@ -264,6 +275,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         "id": "tpr_builtin_plex_2160p_hevc",
@@ -273,6 +285,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 2160p60 4K",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 2160p60 4K"),
     },
     {
         # Pure copy of the MakeMKV-produced .mkv onto /media — `tool=none`
@@ -295,6 +308,7 @@ TRANSCODE_PRESETS: list[dict[str, Any]] = [
         "preset_ref": "H.265 MKV 1080p30",
         "container": ContainerFormat.MKV,
         "encoder": "any_h265",
+        **_gpu_family_fields("H.265 MKV 1080p30"),
     },
     {
         "id": "tpr_builtin_music_flac",
@@ -344,7 +358,8 @@ SESSIONS: list[dict[str, Any]] = [
         "media_type": MediaType.MOVIE,
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265",
-        "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "output_path_template": "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_plex_1080p_gpu",
@@ -352,7 +367,8 @@ SESSIONS: list[dict[str, Any]] = [
         "media_type": MediaType.MOVIE,
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265_gpu",
-        "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "output_path_template": "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_plex_2160p",
@@ -360,7 +376,8 @@ SESSIONS: list[dict[str, Any]] = [
         "media_type": MediaType.MOVIE,
         "rip_preset_id": "rpr_builtin_movie_main_feature",
         "transcode_preset_id": "tpr_builtin_plex_2160p_hevc",
-        "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) - {transcode_slug}.{ext}",
+        "output_path_template": "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_movie_archive",
@@ -368,7 +385,8 @@ SESSIONS: list[dict[str, Any]] = [
         "media_type": MediaType.MOVIE,
         "rip_preset_id": "rpr_builtin_movie_archive",
         "transcode_preset_id": "tpr_builtin_passthrough_mkv",
-        "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "output_path_template": "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         # Same `rpr_builtin_movie_archive` (every title), but each track is
@@ -380,7 +398,8 @@ SESSIONS: list[dict[str, Any]] = [
         "media_type": MediaType.MOVIE,
         "rip_preset_id": "rpr_builtin_movie_archive",
         "transcode_preset_id": "tpr_builtin_plex_1080p_h265_gpu",
-        "output_path_template": "{title} ({year?}) [{edition?}]/{title} ({year?}) [{edition?}] ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "output_path_template": "{title} ({year?})/{title} ({year?}) {plex_edition?} ({track_label?}) ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_tv_plex_1080p",
@@ -389,6 +408,7 @@ SESSIONS: list[dict[str, Any]] = [
         "rip_preset_id": "rpr_builtin_tv_all_tracks",
         "transcode_preset_id": "tpr_builtin_tv_plex_1080p_h265",
         "output_path_template": "{show} ({year?})/Season {season}/{show} - S{season}D{disc}T{track} ({duration_human}) - {transcode_slug}.{ext}",
+        "extras_templates": dict(DEFAULT_TV_EXTRAS_TEMPLATES),
     },
     {
         "id": "ses_builtin_music_flac",

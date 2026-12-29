@@ -34,8 +34,14 @@ export type GlyphName =
 	| 'moon'
 	| 'star'
 	| 'trash'
+	| 'ban'
 	| 'folder-plus'
-	| 'arrow-left-short';
+	| 'arrow-left-short'
+	| 'undo'
+	| 'search'
+	| 'list-video'
+	| 'braces'
+	| 'terminal';
 
 export const GLYPH_PATHS: Record<GlyphName, string> = {
 	check: 'M5 13l4 4L19 7',
@@ -94,8 +100,18 @@ export const GLYPH_PATHS: Record<GlyphName, string> = {
 	// Files page and orphan-folder cleanup: delete actions.
 	trash:
 		'M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16',
+	// Job page: Abandon (a circle with a slash).
+	ban: 'M12 3a9 9 0 1 0 0 18a9 9 0 0 0 0-18zM5.6 5.6l12.8 12.8',
 	// Files page: new folder.
 	'folder-plus': 'M9 13h6m-3-3v6m-9 1V7a2 2 0 012-2h6l2 2h6a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z',
 	// Files page and its move dialog: back to the parent folder.
-	'arrow-left-short': 'M11 17l-5-5m0 0l5-5m-5 5h12'
+	'arrow-left-short': 'M11 17l-5-5m0 0l5-5m-5 5h12',
+	// The job page's edition row: revert to the disc's name.
+	undo: 'M3 10h10a8 8 0 018 8v2M3 10l6 6m-6-6l6-6',
+	// Job page tabs (Title, Episodes, Metadata, Log): lucide glyphs flattened to one path each.
+	search: 'M21 21l-4.35-4.35M11 19a8 8 0 100-16 8 8 0 000 16z',
+	'list-video': 'M12 12H3M16 6H3M12 18H3M16 12l5 3-5 3v-6z',
+	braces:
+		'M8 3H7a2 2 0 00-2 2v5a2 2 0 01-2 2 2 2 0 012 2v5a2 2 0 002 2h1M16 21h1a2 2 0 002-2v-5a2 2 0 012-2 2 2 0 01-2-2V5a2 2 0 00-2-2h-1',
+	terminal: 'M4 17l6-6-6-6M12 19h8'
 };

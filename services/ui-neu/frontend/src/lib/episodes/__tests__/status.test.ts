@@ -23,18 +23,21 @@ describe('episodeStatus', () => {
 		});
 	});
 	it('an ok episode claim with every title placed is matched, naming its source', () => {
-		const c = { episodes_tvmaze: { status: 'ok' }, episodes_tmdb: { status: 'miss' } };
+		const c = {
+			'placement:episode_runtime:tvmaze': { status: 'ok' },
+			'placement:episode_runtime:tmdb': { status: 'miss' }
+		};
 		expect(episodeStatus(tv({}, c), [ep(1), ep(2), ep(null, { role: 'extra' })])).toEqual({
 			state: 'matched',
 			source: 'TVmaze',
 			total: 3,
 			unmatched: 0
 		});
-		expect(episodeStatus(tv({}, { episodes_tvdb: { status: 'ok' } }))?.source).toBe('TVDB');
-		expect(episodeStatus(tv({}, { episodes_tmdb: { status: 'ok' } }))?.source).toBe('TMDb');
+		expect(episodeStatus(tv({}, { 'placement:episode_runtime:tvdb': { status: 'ok' } }))?.source).toBe('TVDB');
+		expect(episodeStatus(tv({}, { 'placement:episode_runtime:tmdb': { status: 'ok' } }))?.source).toBe('TMDb');
 	});
 	it('every title placed from a held result is a guess, not matched', () => {
-		const c = { episodes_tmdb: { status: 'ok' } };
+		const c = { 'placement:episode_runtime:tmdb': { status: 'ok' } };
 		expect(episodeStatus(tv({ episodes_unsure: true }, c), [ep(1), ep(2)])).toEqual({
 			state: 'guess',
 			source: 'TMDb',
@@ -46,7 +49,7 @@ describe('episodeStatus', () => {
 	});
 	it('an ok claim with unplaced titles needs attention, counting only selected video titles', () => {
 		const tracks = [ep(1), ep(null), ep(null, { excluded: true }), ep(null, { kind: 'audio_track' })];
-		expect(episodeStatus(tv({}, { episodes_tmdb: { status: 'ok' } }), tracks)).toEqual({
+		expect(episodeStatus(tv({}, { 'placement:episode_runtime:tmdb': { status: 'ok' } }), tracks)).toEqual({
 			state: 'attention',
 			source: 'TMDb',
 			total: 2,
@@ -54,16 +57,27 @@ describe('episodeStatus', () => {
 		});
 	});
 	it('a pinned source wins over an earlier ok source', () => {
-		const c = { episodes_tmdb: { status: 'ok' }, episodes_tvmaze: { status: 'ok' } };
-		const j = tv({ metadata_json: { identity_claims: { sources: c, pin: { episode: 'episodes_tvmaze' } } } });
+		const c = {
+			'placement:episode_runtime:tmdb': { status: 'ok' },
+			'placement:episode_runtime:tvmaze': { status: 'ok' }
+		};
+		const j = tv({
+			metadata_json: { identity_claims: { sources: c, pin: { episode: 'placement:episode_runtime:tvmaze' } } }
+		});
 		expect(episodeStatus(j)?.source).toBe('TVmaze');
 	});
 	it('an ok non-suggestion beats an earlier ok suggestion', () => {
-		const c = { episodes_tmdb: { status: 'ok', suggestion: true }, episodes_tvdb: { status: 'ok' } };
+		const c = {
+			'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true },
+			'placement:episode_runtime:tvdb': { status: 'ok' }
+		};
 		expect(episodeStatus(tv({}, c as any))?.source).toBe('TVDB');
 	});
 	it('claims present but none ok needs attention', () => {
-		const c = { episodes_tmdb: { status: 'miss' }, episodes_tvmaze: { status: 'error' } };
+		const c = {
+			'placement:episode_runtime:tmdb': { status: 'miss' },
+			'placement:episode_runtime:tvmaze': { status: 'error' }
+		};
 		expect(episodeStatus(tv({}, c), [ep(null), ep(null)])).toEqual({
 			state: 'attention',
 			source: null,
@@ -73,7 +87,7 @@ describe('episodeStatus', () => {
 		expect(episodeStatus(tv({}, c))?.state).toBe('attention');
 	});
 	it('claims present but none ok, with every title placed by hand, is matched', () => {
-		const c = { episodes_tmdb: { status: 'miss' } };
+		const c = { 'placement:episode_runtime:tmdb': { status: 'miss' } };
 		expect(episodeStatus(tv({}, c), [ep(1), ep(null, { role: 'extra' })])).toEqual({
 			state: 'matched',
 			source: null,
@@ -84,7 +98,11 @@ describe('episodeStatus', () => {
 	it('no episode claims yet, or a re-match running, is matching', () => {
 		expect(episodeStatus(tv())?.state).toBe('matching');
 		expect(episodeStatus(tv({}, { tmdb: { status: 'ok' } }))?.state).toBe('matching');
-		const running = episodeStatus(tv({}, { episodes_tmdb: { status: 'ok' } }), [ep(1), ep(null)], true);
+		const running = episodeStatus(
+			tv({}, { 'placement:episode_runtime:tmdb': { status: 'ok' } }),
+			[ep(1), ep(null)],
+			true
+		);
 		expect(running).toEqual({ state: 'matching', source: 'TMDb', total: 2, unmatched: 1 });
 	});
 	it('absent for movies and post-rip jobs', () => {
@@ -97,13 +115,13 @@ describe('episodeStatus', () => {
 		const tvJob = { status: 'awaiting_review', media_type: 'tv', has_series: true, metadata_json: {} } as any;
 		expect(episodeStatus(tvJob, null, true)).toEqual({ state: 'matching', source: null, total: null, unmatched: null });
 	});
-	it('episodeStatus of a re-match names an unknown source by its id', () => {
+	it('episodeStatus of a re-match names an unknown source by its provider id', () => {
 		const tvJob = {
 			status: 'awaiting_review',
 			media_type: 'tv',
 			has_series: true,
-			metadata_json: { identity_claims: { sources: { episodes_other: { status: 'error' } } } }
+			metadata_json: { identity_claims: { sources: { 'placement:episode_runtime:other': { status: 'error' } } } }
 		} as any;
-		expect(episodeStatus(tvJob, null, true)?.source).toBe('episodes_other');
+		expect(episodeStatus(tvJob, null, true)?.source).toBe('other');
 	});
 });

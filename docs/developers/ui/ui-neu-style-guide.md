@@ -99,7 +99,8 @@ The twelve literal names: `--color-danger`, `--color-danger-soft`,
 
 ### Status scale (the job/drive state machine)
 
-`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`.
+`--color-status-{ripping,transcoding,finishing,waiting,scanning,success,error}`. Deep shades for solid fills under white text (the job page's status badge):
+`--color-status-deep-{identifying,waiting,active,processing,success,error}`.
 These colour **state indicators**: dots, progress fills, status badges.
 Schemes are free to redefine them wholesale (winamp maps them all onto its
 LED palette), so never use them for ordinary text — that is what cost the
@@ -178,11 +179,11 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | block | elements | modifiers | state |
 |---|---|---|---|
 | `alert` | alert-title, alert-body | -info (default), -warning, -danger, -success, -lg | |
-| `badge` | | -status, -danger, -warning, -success, -info, -sm, -imdb | [data-status] |
+| `badge` | -hero-spin (the hero badge's spinning disc) | -status, -danger, -warning, -success, -info, -sm, -imdb, -hero (the job page's large status badge) | [data-status] |
 | `btn` | .chevron child | -primary, -danger, -warning, -ghost, -link, -icon, -sm | :disabled, [aria-pressed], [data-busy], [aria-expanded] |
 | `card` | -header, -title, -body, -footer, -accent | -status | [data-status], [data-selected] |
 | `chip` | | -danger, -warning, -success, -info, -sm | [aria-pressed], [data-selected] |
-| `code-block` | | -scroll | |
+| `code-block` | | -scroll, -terminal (dark well; sets `--code-key/-string/-number/-punct` for syntax colours) | |
 | `docs-prose` | docs-alert, docs-table-scroll | | |
 | `field` | -label, -help, -error, -control | -row | [aria-invalid], :disabled, :focus-visible |
 | `flyout` | -item, -divider | | [data-placement] |
@@ -198,13 +199,24 @@ comment is the block's contract (name, elements, modifiers, state). Summary:
 | `slide-over` | -panel, -header | | |
 | `stat` | -label, -value | -danger, -warning, -success, -info, -muted | |
 | `status-dot` | | | [data-status] |
-| `table` | -header, -row, -cell, -sort | -compact, -right, responsive-table | |
-| `tabs` | -tab | -pills | [aria-selected] |
+| `table` | -header, -row, -cell, -sort | -compact, -right, -cell-wrap, responsive-table | |
+| `tabs` | -tab, -tab-icon; tab-frame (the card around a folder strip and its panel), tab-panel (the area under the strip) | -pills, -folder | [aria-selected] |
 | `text` helpers | eyebrow, mono, kbd | | |
 | `toast` | -title, -body | -info, -danger, -warning, -success | |
 | `toggle` | -thumb | -sm, -lg | [aria-checked], :disabled |
+| `fact-columns` | -poster, -poster-empty, -groups, -group, -row, -empty | | [data-disc-type] |
+| `now-panel` | -item, -label, -value, -note | | [data-tone] |
+| `tooltip` | anchor: has-tooltip (with the `whenCutOff` action for text that may be cut off) | -above | :hover, :focus-within, [data-tooltip-off] |
 
 Notes with teeth:
+
+- `tooltip` repeats text the anchor already holds, so it carries
+  `aria-hidden="true"` and no `aria-describedby`. It sits flush against the
+  anchor and takes the pointer (hoverable), Escape hides it (`whenCutOff` in
+  `lib/ui/when-cut-off.ts`). Hidden, it is `display: none`, so it never
+  gives a scrolling table something to scroll to. `whenCutOff` adds the
+  tooltip only while the anchor's `.truncate` text (a block box) is cut off;
+  pass the text as its parameter so a new title is measured again.
 
 - `.mono` is **size-neutral** (family + tabular-nums only); size comes from
   context.

@@ -60,7 +60,14 @@ const makeSession = (id = 's1', name = 'ses Alpha') => ({
 	rip_preset_id: 'r1',
 	transcode_preset_id: null,
 	output_path_template: 'movies/{title}.{ext}',
+	extras_templates: null,
+	tick_one_version: true,
 	overrides_json: null,
+	music_tag_fields: [],
+	music_cover_size: '500' as const,
+	music_cover_max_size: '2mb' as const,
+	music_genre_limit: '5' as const,
+	music_genre_min_usage: 90,
 	remove_raw_on_complete: true,
 	created_by_user_id: null,
 	created_at: null,
@@ -86,8 +93,11 @@ const makeTranscode = (id = 't1', name = 'tc t1') => ({
 	media_type: 'movie' as MediaType,
 	is_builtin: false,
 	tool: 'handbrake' as const,
-	preset_ref: null,
+	preset_ref: 'Fast 1080p30',
 	handbrake_settings: null,
+	family_bases: null,
+	behaviours: null,
+	imported: false,
 	container: 'mkv' as const,
 	encoder: 'any_h265',
 	extra_args: null,
@@ -389,7 +399,9 @@ describe('presets, cloning', () => {
 				handbrake_settings: null,
 				container: 'mkv',
 				encoder: 'any_h265',
-				extra_args: '--x'
+				extra_args: '--x',
+				family_bases: null,
+				behaviours: null
 			})
 		);
 	});
@@ -606,6 +618,7 @@ describe('the inline dialog and the transcode preset sidebar', () => {
 		await fireEvent.change(select, { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(createTranscodePreset).toHaveBeenCalled());
 		await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New transcode preset' })).not.toBeInTheDocument());
@@ -621,6 +634,7 @@ describe('the inline dialog and the transcode preset sidebar', () => {
 		await fireEvent.change(select, { target: { value: '__create_tc__' } });
 		const tcDialog = await screen.findByRole('dialog', { name: 'New transcode preset' });
 		await fireEvent.input(screen.getByTestId('tp-name'), { target: { value: 'tc new' } });
+		await fireEvent.change(screen.getByTestId('tp-preset-ref'), { target: { value: 'Fast 1080p30' } });
 		await fireEvent.click(within(tcDialog).getByRole('button', { name: 'Save' }));
 		await waitFor(() => expect(select.value).toBe('t2'));
 		await fireEvent.click(

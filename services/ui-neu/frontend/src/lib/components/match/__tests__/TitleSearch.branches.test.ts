@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor } from '$lib/testing/render';
-import type { MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+import type { ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 import TitleSearch from '../TitleSearch.svelte';
 import { createJob } from '../../../__fixtures__/job';
 
@@ -51,11 +51,11 @@ const providers = configStore.searchProviders as unknown as {
 
 const RESOLVED = { job: {}, fan_out: [] } as unknown as ResolveResponse;
 
-function cand(overrides: Partial<MetadataCandidate> = {}): MetadataCandidate {
+function cand(overrides: Partial<ProviderRecordView> = {}): ProviderRecordView {
 	return { title: 'Result', year: 2024, kind: 'movie', poster_url: null, provider_id: 'tt1111', ...overrides };
 }
 
-// A resolvable job with no year, so the year box starts blank.
+// A resolvable job with no year.
 const resolvable = (o: Parameters<typeof createJob>[0] = {}) =>
 	createJob({ id: 'job_1', status: 'awaiting_user_id', title: 'Q', year: null, ...o });
 
@@ -68,7 +68,6 @@ type Props = Partial<{
 
 const searchButton = () => screen.getByRole('button', { name: /^Search/ });
 const titleBox = () => screen.getByRole('textbox', { name: 'Title' });
-const yearBox = () => screen.getByPlaceholderText('Year');
 const imdbBox = () => screen.getByPlaceholderText('IMDb ID (tt...)');
 const sourceSelect = () => screen.getByRole('combobox', { name: 'Search with' }) as HTMLSelectElement;
 const typeInto = (el: HTMLElement, value: string) => fireEvent.input(el, { target: { value } });
@@ -83,7 +82,7 @@ async function search() {
 }
 
 /** Render, search for `candidates`, and wait for the picker. */
-async function openResults(candidates: MetadataCandidate[], job = resolvable(), props: Props = {}) {
+async function openResults(candidates: ProviderRecordView[], job = resolvable(), props: Props = {}) {
 	mockSearch.mockResolvedValue({ candidates });
 	const view = renderComponent(TitleSearch, { props: { job, ...props } });
 	await search();
@@ -131,7 +130,7 @@ describe('TitleSearch branches', () => {
 			renderComponent(TitleSearch, { props: { job: resolvable(jobOverrides), initialType } });
 			await search();
 			const source = expected === 'tv' ? 'tmdb' : 'omdb';
-			expect(mockSearch).toHaveBeenCalledWith('Q', expected, source, null);
+			expect(mockSearch).toHaveBeenCalledWith('Q', expected, source);
 		});
 
 		it('sends the picked source', async () => {
@@ -139,7 +138,7 @@ describe('TitleSearch branches', () => {
 			renderComponent(TitleSearch, { props: { job: resolvable({ media_type: 'movie' }) } });
 			await fireEvent.change(sourceSelect(), { target: { value: 'tmdb' } });
 			await search();
-			expect(mockSearch).toHaveBeenCalledWith('Q', 'movie', 'tmdb', null);
+			expect(mockSearch).toHaveBeenCalledWith('Q', 'movie', 'tmdb');
 		});
 
 		it('a type change drops the pick, the results and the error line', async () => {
@@ -159,7 +158,7 @@ describe('TitleSearch branches', () => {
 			await screen.findByRole('heading', { name: 'Found' });
 			await second.rerender({ job: resolvable({ media_type: 'tv' }) });
 			expect(screen.queryByRole('heading', { name: 'Found' })).toBeNull();
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			expect(screen.queryByText(/^1 result for /)).toBeNull();
 		});
 
 		it('sends undefined when the Settings default is not among the type sources', async () => {
@@ -167,7 +166,7 @@ describe('TitleSearch branches', () => {
 			mockSearch.mockResolvedValue({ candidates: [] });
 			renderComponent(TitleSearch, { props: { job: resolvable({ media_type: 'movie' }) } });
 			await search();
-			expect(mockSearch).toHaveBeenCalledWith('Q', 'movie', undefined, null);
+			expect(mockSearch).toHaveBeenCalledWith('Q', 'movie', undefined);
 		});
 
 		it('a TV pick is dropped on a change to movie: the movie search sends the movie default', async () => {
@@ -175,10 +174,10 @@ describe('TitleSearch branches', () => {
 			const { rerender } = renderComponent(TitleSearch, { props: { job: resolvable({ media_type: 'tv' }) } });
 			await fireEvent.change(sourceSelect(), { target: { value: 'tvdb' } });
 			await search();
-			expect(mockSearch).toHaveBeenLastCalledWith('Q', 'tv', 'tvdb', null);
+			expect(mockSearch).toHaveBeenLastCalledWith('Q', 'tv', 'tvdb');
 			await rerender({ job: resolvable({ media_type: 'movie' }) });
 			await search();
-			expect(mockSearch).toHaveBeenLastCalledWith('Q', 'movie', 'omdb', null);
+			expect(mockSearch).toHaveBeenLastCalledWith('Q', 'movie', 'omdb');
 		});
 	});
 
@@ -193,7 +192,7 @@ describe('TitleSearch branches', () => {
 			expect(await screen.findByRole('heading', { name: 'First' })).toBeInTheDocument();
 			expect(mockFetchDetail).toHaveBeenCalledWith('tt0133093');
 			expect(mockSearch).not.toHaveBeenCalled();
-			expect(screen.getByText('1 RESULT')).toBeInTheDocument();
+			expect(screen.getByText(/^1 result for /)).toBeInTheDocument();
 			expect(screen.queryByText('Second')).toBeNull();
 		});
 
@@ -223,27 +222,17 @@ describe('TitleSearch branches', () => {
 	});
 
 	describe('text search', () => {
-		it('sends the trimmed query, the type, the source and the year', async () => {
+		it('sends the trimmed query, the type and the source', async () => {
 			mockSearch.mockResolvedValue({ candidates: [] });
 			renderComponent(TitleSearch, { props: { job: resolvable({ media_type: 'tv' }) } });
 			await typeInto(titleBox(), '  Kolchak  ');
-			await typeInto(yearBox(), '1974');
 			await search();
-			expect(mockSearch).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb', 1974);
+			expect(mockSearch).toHaveBeenCalledWith('Kolchak', 'tv', 'tmdb');
 		});
 
-		it.each([
-			[' 1999 ', 1999],
-			['99', null],
-			['19999', null],
-			['abc', null],
-			['', null]
-		])('year input %j is sent as %j', async (input, sent) => {
-			mockSearch.mockResolvedValue({ candidates: [] });
+		it('has no Year search box', () => {
 			renderComponent(TitleSearch, { props: { job: resolvable() } });
-			await typeInto(yearBox(), input);
-			await search();
-			expect(mockSearch).toHaveBeenCalledWith('Q', 'movie', 'omdb', sent);
+			expect(screen.queryByPlaceholderText('Year')).toBeNull();
 		});
 
 		it('shows the no-results line', async () => {
@@ -294,7 +283,7 @@ describe('TitleSearch branches', () => {
 			mockSearch.mockReturnValueOnce(new Promise(() => {}));
 			await search();
 			expect(screen.queryByRole('heading', { name: 'Old' })).toBeNull();
-			expect(screen.queryByText('1 RESULT')).toBeNull();
+			expect(screen.queryByText(/^1 result for /)).toBeNull();
 		});
 
 		it('a new search clears the previous error line before the answer lands', async () => {
@@ -349,13 +338,10 @@ describe('TitleSearch branches', () => {
 	});
 
 	describe('search controls', () => {
-		it.each([
-			['title', titleBox],
-			['year', yearBox]
-		])('Enter in the %s input searches', async (_n, box) => {
+		it('Enter in the title input searches', async () => {
 			mockSearch.mockResolvedValue({ candidates: [] });
 			renderComponent(TitleSearch, { props: { job: resolvable() } });
-			await fireEvent.keyDown(box(), { key: 'Enter' });
+			await fireEvent.keyDown(titleBox(), { key: 'Enter' });
 			expect(mockSearch).toHaveBeenCalledTimes(1);
 		});
 
@@ -370,7 +356,6 @@ describe('TitleSearch branches', () => {
 		it('another key does not search', async () => {
 			renderComponent(TitleSearch, { props: { job: resolvable() } });
 			await fireEvent.keyDown(titleBox(), { key: 'a' });
-			await fireEvent.keyDown(yearBox(), { key: 'Tab' });
 			await fireEvent.keyDown(imdbBox(), { key: ' ' });
 			expect(mockSearch).not.toHaveBeenCalled();
 			expect(mockFetchDetail).not.toHaveBeenCalled();
@@ -547,7 +532,8 @@ describe('TitleSearch branches', () => {
 					provider: 'tmdb',
 					poster_url: 'https://p/s.jpg',
 					external_ids: { imdb: 'tt1', tmdb: '2', tmdb_kind: 'tv', tvdb: '3', tvmaze: '4' },
-					facts
+					overview: 'Plot.',
+					extension: { kind: 'video', facts }
 				})
 			]);
 			await clickUse();
@@ -562,13 +548,14 @@ describe('TitleSearch branches', () => {
 					poster_url: 'https://p/s.jpg',
 					poster_is_manual: false,
 					poster_url_manual: null,
+					overview: 'Plot.',
 					facts
 				}
 			});
 			expect(mockUpdateTitle).not.toHaveBeenCalled();
 		});
 
-		it('the match path sends null for missing ids, facts and poster when external_ids is absent', async () => {
+		it('the match path sends no ids and null facts and poster when external_ids is absent', async () => {
 			await openResults([cand({ title: 'Film', year: 2001, kind: 'movie', provider: 'omdb', poster_url: null })]);
 			await clickUse();
 			await waitFor(() => expect(mockResolve).toHaveBeenCalled());
@@ -576,8 +563,15 @@ describe('TitleSearch branches', () => {
 				title: 'Film',
 				year: 2001,
 				media_type: 'movie',
-				external_ids: { imdb: null, tmdb: null, tmdb_kind: null, tvdb: null, tvmaze: null },
-				match: { provider: 'omdb', poster_url: null, poster_is_manual: false, poster_url_manual: null, facts: null }
+				external_ids: {},
+				match: {
+					provider: 'omdb',
+					poster_url: null,
+					poster_is_manual: false,
+					poster_url_manual: null,
+					overview: null,
+					facts: null
+				}
 			});
 		});
 
@@ -592,6 +586,7 @@ describe('TitleSearch branches', () => {
 				poster_url: 'https://p/auto.jpg',
 				poster_is_manual: true,
 				poster_url_manual: 'https://p/mine.jpg',
+				overview: null,
 				facts: null
 			});
 		});
@@ -725,5 +720,99 @@ describe('TitleSearch branches', () => {
 			await screen.findByRole('heading', { name: 'Film' });
 			expect(screen.queryByText('Identified')).toBeNull();
 		});
+	});
+});
+
+describe('TitleSearch load more', () => {
+	afterEach(cleanup);
+	beforeEach(() => {
+		mockSearch.mockReset();
+		providers.set({ movie: 'omdb', tv: 'tmdb' });
+	});
+	const loadMore = () => screen.queryByRole('button', { name: 'Load more' });
+
+	it('is hidden when the provider has no further page', async () => {
+		mockSearch.mockResolvedValue({ candidates: [cand({ title: 'One' })], has_more: false });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		expect(loadMore()).toBeNull();
+	});
+
+	it('appends the next page, skipping rows it already has, and hides when the last page is short', async () => {
+		mockSearch.mockResolvedValueOnce({
+			candidates: [cand({ title: 'One', provider_id: 'tt1' }), cand({ title: 'Two', provider_id: 'tt2' })],
+			has_more: true
+		});
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		mockSearch.mockResolvedValueOnce({
+			candidates: [cand({ title: 'Two again', provider_id: 'tt2' }), cand({ title: 'Three', provider_id: 'tt3' })],
+			has_more: false
+		});
+		await fireEvent.click(loadMore()!);
+		await waitFor(() => expect(screen.getByText(/^3 results for /)).toBeInTheDocument());
+		expect(mockSearch).toHaveBeenLastCalledWith('Q', 'movie', 'omdb', 2);
+		expect(screen.getByRole('heading', { name: 'One' })).toBeInTheDocument();
+		expect(loadMore()).toBeNull();
+	});
+
+	it('shows the loading state on the button while a page is fetching', async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		let resolve!: (v: { candidates: ProviderRecordView[]; has_more: boolean }) => void;
+		mockSearch.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+		await fireEvent.click(loadMore()!);
+		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled();
+		resolve({ candidates: [], has_more: false });
+		await waitFor(() => expect(loadMore()).toBeNull());
+	});
+
+	it('hides when the query is edited, and a new search starts over at page 1', async () => {
+		mockSearch.mockResolvedValue({ candidates: [cand({ title: 'One' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		expect(loadMore()).not.toBeNull();
+		await typeInto(titleBox(), 'Other');
+		expect(loadMore()).toBeNull();
+		await search();
+		await waitFor(() => expect(mockSearch).toHaveBeenLastCalledWith('Other', 'movie', 'omdb'));
+		await waitFor(() => expect(loadMore()).not.toBeNull());
+	});
+
+	it('hides when the source is changed', async () => {
+		mockSearch.mockResolvedValue({ candidates: [cand({ title: 'One' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		await fireEvent.change(sourceSelect(), { target: { value: 'tmdb' } });
+		expect(loadMore()).toBeNull();
+	});
+
+	it('an IMDb lookup offers no next page', async () => {
+		mockSearch.mockResolvedValue({ candidates: [cand({ title: 'One' })], has_more: true });
+		mockFetchDetail.mockResolvedValue({ candidates: [cand({ title: 'By id' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		await typeInto(imdbBox(), 'tt5');
+		await search();
+		await screen.findByRole('heading', { name: 'By id' });
+		expect(loadMore()).toBeNull();
+	});
+
+	it('shows the failure and keeps the button when a page fails', async () => {
+		mockSearch.mockResolvedValueOnce({ candidates: [cand({ title: 'One' })], has_more: true });
+		renderComponent(TitleSearch, { props: { job: resolvable() } });
+		await search();
+		await screen.findByRole('heading', { name: 'One' });
+		mockSearch.mockRejectedValueOnce(new Error('page broke'));
+		await fireEvent.click(loadMore()!);
+		expect(await screen.findByText('page broke')).toBeInTheDocument();
+		expect(loadMore()).not.toBeNull();
 	});
 });

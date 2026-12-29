@@ -1,8 +1,9 @@
 // Each device's probe on the GPUs card: running until its result arrives or
 // the timeout passes, then timed out.
 
-/** How long a probe may run before the card says it couldn't test. */
-export const PROBE_TIMEOUT_MS = 120_000;
+/** How long a probe may run before the card says it couldn't test; kept above the
+ * backend probe container timeout (PROBE_TIMEOUT_S, 210 s). */
+export const PROBE_TIMEOUT_MS = 240_000;
 
 export class ProbeTimers {
 	#timers = $state<Record<string, ReturnType<typeof setTimeout>>>({});

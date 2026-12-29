@@ -1,9 +1,14 @@
-import type { MediaType } from '$lib/types/api.gen';
+import type { MediaType, TemplatePreviewRequest } from '$lib/types/api.gen';
+
+/** Which template a token set is for: the main-feature one, or one of a movie session's extras templates. */
+export type TemplateScope = NonNullable<TemplatePreviewRequest['scope']>;
 
 export const MEDIA_SAMPLE: Record<MediaType, Record<string, string>> = {
 	movie: {
 		title: 'Fight Club',
 		year: '1999',
+		edition: "Director's Cut",
+		plex_edition: "{edition-Director's Cut}",
 		track: '01',
 		duration_human: '2h 19m',
 		transcode_slug: 'h265',
@@ -35,9 +40,10 @@ export const MEDIA_SAMPLE: Record<MediaType, Record<string, string>> = {
 };
 
 /** The tokens a template for the media type can use, in the order the
- * chips show them: the keys of its sample. */
-export function mediaTokens(mediaType: MediaType): string[] {
-	return Object.keys(MEDIA_SAMPLE[mediaType] ?? {});
+ * chips show them: the keys of its sample, and for an extras template the extra's own title. */
+export function mediaTokens(mediaType: MediaType, scope: TemplateScope = 'main'): string[] {
+	const tokens = Object.keys(MEDIA_SAMPLE[mediaType] ?? {});
+	return scope === 'extra' ? [...tokens, 'extra_title'] : tokens;
 }
 
 export function resolveSample(template: string, mediaType: MediaType): string {

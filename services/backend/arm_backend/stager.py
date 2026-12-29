@@ -19,7 +19,6 @@ import functools
 import logging
 import threading
 import time
-from collections import deque
 from collections.abc import AsyncIterator, Callable, Collection, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -35,6 +34,7 @@ from sqlmodel import col, select
 from arm_backend.config import Settings, staging_root
 from arm_backend.job_files import remove_staging_dir
 from arm_backend.staging import emit_stage_event, staged_path_for_source
+from arm_backend.tracked_tasks import TrackedTasks
 from arm_backend.transcode_queue import max_parallel_stages
 from arm_common import Job, StageStatus, Track, TrackStage, TrackStatus
 from arm_common.fileops import (
@@ -51,6 +51,7 @@ from arm_common.fileops import (
     is_placed,
     place_by_link,
 )
+from arm_common.transfer_rate import RateWindow, eta_seconds
 from arm_common.ulid import is_valid_id
 
 if TYPE_CHECKING:
@@ -62,8 +63,6 @@ logger = logging.getLogger("arm_backend.stager")
 IDLE_POLL_SECONDS = 5.0
 # How often a running copy's progress is published and its stall checked.
 PROGRESS_INTERVAL_SECONDS = 2.0
-# Transfer speed and ETA are averaged over this span so a sync pause between ticks doesn't blank them.
-RATE_WINDOW_SECONDS = 10.0
 # How long `cancel_job` waits for a copy to stop at its next chunk boundary.
 CANCEL_WAIT_SECONDS = 10.0
 SOURCE_MISSING = "raw source missing"
@@ -85,30 +84,6 @@ def is_stalled(last_advance: float, now: float, threshold: float) -> bool:
 def status_after_failure(attempts: int, max_attempts: int) -> StageStatus:
     """Where a stage goes after an attempt failed: another try while attempts remain, else FAILED."""
     return StageStatus.PENDING if attempts < max_attempts else StageStatus.FAILED
-
-
-def transfer_rate(delta_bytes: int, delta_seconds: float) -> float:
-    """Bytes per second over an interval; 0 for an empty interval."""
-    return delta_bytes / delta_seconds if delta_seconds > 0 else 0.0
-
-
-def eta_seconds(done: int, total: int, rate: float) -> int | None:
-    """Seconds left at `rate`; None when nothing is moving."""
-    return int((total - done) / rate) if rate > 0 else None
-
-
-class _RateWindow:
-    """Bytes per second over the recent `RATE_WINDOW_SECONDS` of (time, bytes done) samples."""
-
-    def __init__(self, now: float, done: int) -> None:
-        self._samples: deque[tuple[float, int]] = deque([(now, done)])
-
-    def add(self, now: float, done: int) -> float:
-        self._samples.append((now, done))
-        while self._samples[0][0] < now - RATE_WINDOW_SECONDS:
-            self._samples.popleft()
-        start_time, start_done = self._samples[0]
-        return transfer_rate(done - start_done, now - start_time)
 
 
 def refund_attempt(attempts: int) -> int:
@@ -326,7 +301,7 @@ class _ProgressPublisher:
         self._run = run
         self._progress = progress
         self._last_done = progress.done
-        self._rates = _RateWindow(run.clock(), progress.done)
+        self._rates = RateWindow(run.clock(), progress.done)
 
     async def run(self, stop: asyncio.Event) -> None:
         """Tick every `PROGRESS_INTERVAL_SECONDS` until `stop` is set."""
@@ -675,7 +650,7 @@ class TrackStager:
         self._shutdown = threading.Event()
         self._runs: dict[str, _StageRun] = {}
         # The tasks running `_runs`, held so none is garbage-collected mid-copy.
-        self._tasks: set[asyncio.Task[None]] = set()
+        self._tasks = TrackedTasks()
         # Claimed stages whose run ended in an error before their outcome was written.
         self._unsettled: set[str] = set()
         # Runs whose copy thread was given up on after a stall and has not returned yet. That thread may still
@@ -695,17 +670,11 @@ class TrackStager:
             while not self._stop.is_set():
                 if not await self._work_once():
                     await self._idle()
-            await asyncio.gather(*self._tasks)
+            await asyncio.gather(*self._tasks.pending())
         finally:
-            await self._cancel_tasks()
+            # Nothing is left to cancel after a clean stop.
+            await self._tasks.cancel_all()
             self._exited.set()
-
-    async def _cancel_tasks(self) -> None:
-        """Cancel the run tasks still going and wait for them; nothing after a clean stop."""
-        tasks = list(self._tasks)
-        for task in tasks:
-            task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
 
     async def stop(self) -> None:
         """Ask every running copy to stop at a chunk boundary and return once `run` has exited."""
@@ -751,9 +720,7 @@ class TrackStager:
     def _start_run(self, stage_id: str) -> None:
         run = _StageRun(stage_id, self._settings, self._hub, self._db_factory, self._shutdown, self._clock)
         self._runs[stage_id] = run
-        task = asyncio.ensure_future(self._run_stage(run))
-        self._tasks.add(task)
-        task.add_done_callback(self._tasks.discard)
+        self._tasks.spawn(self._run_stage(run))
 
     async def _run_stage(self, run: _StageRun) -> None:
         """Run one stage; an error before its outcome was written leaves it for `_requeue_unsettled`. When it

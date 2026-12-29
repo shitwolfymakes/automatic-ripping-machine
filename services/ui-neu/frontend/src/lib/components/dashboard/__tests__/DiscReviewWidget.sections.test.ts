@@ -11,7 +11,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { renderComponent, screen, fireEvent, cleanup, waitFor, within } from '$lib/testing/render';
 import DiscReviewWidget from '../DiscReviewWidget.svelte';
 import type { JobView, TrackView } from '$lib/types/api.gen';
-import { createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
+import { plan, createJob, createJobDetail, createTrack } from '../../../__fixtures__/job';
 import { setRemoveRawOnAbandon, setRemoveRawOnDelete } from '$lib/stores/config';
 
 vi.mock('$lib/stores/auth', async () => {
@@ -120,13 +120,13 @@ function tvTracks(count: number, placed: number): TrackView[] {
 const TV_SOURCE_OK = {
 	media_type: 'tv',
 	has_series: true,
-	metadata_json: { identity_claims: { sources: { episodes_tmdb: { status: 'ok' } } } }
+	metadata_json: { identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'ok' } } } }
 } as Partial<JobView>;
 
 const TV_SOURCE_FAILED = {
 	media_type: 'tv',
 	has_series: true,
-	metadata_json: { identity_claims: { sources: { episodes_tvmaze: { status: 'error' } } } }
+	metadata_json: { identity_claims: { sources: { 'placement:episode_runtime:tvmaze': { status: 'error' } } } }
 } as Partial<JobView>;
 
 const statusRow = () => screen.findByTestId('episode-status');
@@ -210,6 +210,14 @@ describe('DiscReviewWidget sections', () => {
 		});
 	});
 
+	describe('rip mode', () => {
+		it('shows on a TV card with the Titles section closed', async () => {
+			renderCard({ ...TV_SOURCE_OK, rip_plan: plan('mkv_all') }, { tracks: tvTracks(3, 3) });
+			expect(await screen.findByTestId('rip-mode')).toHaveTextContent('Full disc');
+			expect(document.querySelector('.review-tracks-table-wrap')).toBeNull();
+		});
+	});
+
 	describe('match row', () => {
 		const IMDB = { identity: { external_ids: { imdb: 'tt0071049' } } };
 
@@ -289,7 +297,9 @@ describe('DiscReviewWidget sections', () => {
 			renderCard({
 				...TV_SOURCE_OK,
 				episodes_unsure: true,
-				metadata_json: { identity_claims: { sources: { episodes_tmdb: { status: 'ok', suggestion: true } } } } as never
+				metadata_json: {
+					identity_claims: { sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } } }
+				} as never
 			});
 			const row = await statusRow();
 			await waitFor(() => expect(row).toHaveAttribute('data-state', 'guess'));
@@ -313,7 +323,7 @@ describe('DiscReviewWidget sections', () => {
 			const tracks = [
 				createTrack({ id: 'a', identity_provenance: { episode_number: 'manual' } }),
 				createTrack({ id: 'b', identity_provenance: { role: 'manual' } }),
-				createTrack({ id: 'c', identity_provenance: { episode_number: 'episodes_tmdb' } }),
+				createTrack({ id: 'c', identity_provenance: { episode_number: 'placement:episode_runtime:tmdb' } }),
 				createTrack({ id: 'd', identity_provenance: null }),
 				createTrack({ id: 'e' })
 			];
@@ -386,7 +396,7 @@ describe('DiscReviewWidget sections', () => {
 		it("puts the preview's file names in the tracks table", async () => {
 			mockPreview.mockResolvedValue({ items: [{ track_id: 'trk_1', output_name: 'Kolchak S01E01.mkv' }] } as never);
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByTestId('track-generated-name')).toHaveTextContent('Kolchak S01E01.mkv');
 		});
 
@@ -395,7 +405,7 @@ describe('DiscReviewWidget sections', () => {
 			renderCard({ media_type: 'tv' }, { tracks: withTrack });
 			await waitFor(() => expect(mockPreview).toHaveBeenCalled());
 			await new Promise((r) => setTimeout(r, 0));
-			await fireEvent.click(await screen.findByRole('button', { name: 'Info' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Titles' }));
 			expect(await screen.findByRole('table')).toBeInTheDocument();
 			expect(screen.queryByTestId('track-generated-name')).toBeNull();
 		});
@@ -410,6 +420,21 @@ describe('DiscReviewWidget sections', () => {
 			expect(screen.queryByTestId('apply-session-stub')).toBeNull();
 			expect(onrefresh).toHaveBeenCalledTimes(1);
 			await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(loads));
+		});
+
+		it('lets the dialog open the episodes of a TV disc', async () => {
+			renderCard({ media_type: 'tv', has_series: true });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
+			expect(screen.queryByRole('button', { name: 'Stub panel changed' })).toBeNull();
+			await fireEvent.click(screen.getByRole('button', { name: 'Stub open episodes' }));
+			expect(screen.queryByTestId('apply-session-stub')).toBeNull();
+			expect(await screen.findByRole('button', { name: 'Stub panel changed' })).toBeInTheDocument();
+		});
+
+		it('gives the dialog no episodes to open off a TV disc', async () => {
+			renderCard({ media_type: 'movie' });
+			await fireEvent.click(await screen.findByRole('button', { name: 'Apply session' }));
+			expect(screen.queryByRole('button', { name: 'Stub open episodes' })).toBeNull();
 		});
 
 		it('closes the dialog without refreshing when closed', async () => {
@@ -518,7 +543,7 @@ describe('DiscReviewWidget sections', () => {
 		it('asks for a title and sends nothing when an identify-only job has none', async () => {
 			renderCard({ title: null, status: 'awaiting_user_id' });
 			await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
-			expect(screen.getByText('A title is required to start. Open Info or Search to set one.')).toBeInTheDocument();
+			expect(screen.getByText('Set a title before starting.')).toBeInTheDocument();
 			expect(resolveJob).not.toHaveBeenCalled();
 		});
 

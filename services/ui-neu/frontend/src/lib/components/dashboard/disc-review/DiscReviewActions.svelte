@@ -1,10 +1,10 @@
 <script lang="ts">
-	import type { JobView } from '$lib/types/api.gen';
+	import type { JobView, WholeDiscRipRequest } from '$lib/types/api.gen';
 	import type { EpisodeStatus } from '$lib/episodes/status';
 	import type { ReviewSections } from '$lib/stores/review-sections.svelte';
 	import type { DiscReviewJobActions } from '$lib/stores/disc-review-job-actions.svelte';
 	import { isAdmin } from '$lib/stores/auth';
-	import { isRipped } from '$lib/jobs/status-groups';
+	import ReviewStartButtons from '../../jobs/ReviewStartButtons.svelte';
 
 	interface Props {
 		/** The job the card shows; its actions flags decide the admin buttons. */
@@ -17,22 +17,38 @@
 		isVideo: boolean;
 		/** Whether the disc is a music CD. */
 		isMusic: boolean;
+		/** Whether the card has titles or tracks to show; the Titles button needs them. */
+		hasTitles: boolean;
 		/** Whether the disc already ripped and awaits a transcode session. */
 		isPostRip: boolean;
 		/** Whether the rip can be started from the card; on a ripped disc this saves the identity. */
 		canStart: boolean;
+		/** Why Start is off for now (MakeMKV has not read the titles); null when it is on. */
+		startBlocked?: string | null;
 		/** The episode matching state, or null when the card has no episodes. */
 		episodeRow: EpisodeStatus | null;
 		/** Whether this disc matched an earlier rip. */
 		previouslyRipped: boolean;
 		/** Whether the disc is an ISO rip. */
 		fromIso: boolean;
+		/** Whether MakeMKV failed to read the titles: its outcomes take Start's place. */
+		titlesFailed?: boolean;
+		/** Whether a title read this card asked for is running: Retry shows it, disabled. */
+		retryPending?: boolean;
+		/** Whether the whole-disc copies (data disc, ISO dump) are among those outcomes. */
+		wholeDiscOffered?: boolean;
+		/** Whether Cancel ejects the disc (MakeMKV could not read it). */
+		ejects?: boolean;
 		/** Called when Apply session is pressed. */
 		onapplysession: () => void;
 		/** Called when Cancel is pressed. */
 		oncancel: () => void;
 		/** Called when Start rip, Rip again or Start (an already ripped disc) is pressed. */
 		onstartrip: () => void;
+		/** Called when Retry title read is pressed. */
+		onretrytitles: () => void;
+		/** Called when Rip as data disc or ISO dump is pressed. */
+		onripwholedisc: (copyAs: WholeDiscRipRequest['copy_as']) => void;
 	}
 
 	let {
@@ -41,27 +57,33 @@
 		actions,
 		isVideo,
 		isMusic,
+		hasTitles,
 		isPostRip,
 		canStart,
+		startBlocked = null,
 		episodeRow,
 		previouslyRipped,
 		fromIso,
+		titlesFailed = false,
+		retryPending = false,
+		wholeDiscOffered = false,
+		ejects = false,
 		onapplysession,
 		oncancel,
-		onstartrip
+		onstartrip,
+		onretrytitles,
+		onripwholedisc
 	}: Props = $props();
 
-	// The disc already ripped: Start saves the identity and the ripped files go
-	// on to their session (the after-rip pass); no rip starts.
-	let alreadyRipped = $derived(isRipped(job.status));
-	let startLabel = $derived.by(() => {
-		if (actions.starting) return 'Starting...';
-		if (alreadyRipped) return 'Start';
-		return previouslyRipped ? 'Rip again' : 'Start rip';
+	let startGate = $derived({ canStart, startBlocked, titlesFailed, retryPending, wholeDiscOffered });
+	let cancelLabel = $derived.by(() => {
+		if (actions.cancelling) return ejects ? 'Ejecting...' : 'Cancelling...';
+		if (ejects) return 'Eject';
+		return previouslyRipped ? 'Discard' : 'Cancel';
 	});
-	let startTitle = $derived.by(() => {
-		if (alreadyRipped) return 'Save the identity and send the ripped files on to their session';
-		return previouslyRipped ? 'Rip this disc again' : 'Save the metadata and start ripping this disc';
+	let cancelTitle = $derived.by(() => {
+		if (fromIso) return 'Cancel the rip and remove the virtual drive';
+		return ejects ? 'Eject the disc and end this job' : undefined;
 	});
 </script>
 
@@ -80,6 +102,14 @@
 			onclick={() => sections.toggle('title')}
 			class="btn disc-review-widget-action-btn"
 			aria-pressed={sections.isOpen('title')}>Search</button
+		>
+	{/if}
+	{#if hasTitles}
+		<button
+			type="button"
+			onclick={() => sections.toggle('titles')}
+			class="btn disc-review-widget-action-btn"
+			aria-pressed={sections.isOpen('titles')}>Titles</button
 		>
 	{/if}
 	{#if episodeRow && (episodeRow.state !== 'matched' || sections.isOpen('episodes'))}
@@ -113,9 +143,9 @@
 			onclick={oncancel}
 			disabled={actions.cancelling}
 			class="btn btn-danger ml-auto"
-			title={fromIso ? 'Cancel the rip and remove the virtual drive' : undefined}
+			title={cancelTitle}
 		>
-			{actions.cancelling ? 'Cancelling...' : previouslyRipped ? 'Discard' : 'Cancel'}
+			{cancelLabel}
 		</button>
 	{/if}
 	{#if $isAdmin && job.actions.can_delete}
@@ -128,17 +158,15 @@
 			{actions.deleting ? 'Deleting...' : 'Delete'}
 		</button>
 	{/if}
-	{#if canStart && $isAdmin}
-		<button
-			type="button"
-			onclick={onstartrip}
-			disabled={actions.starting}
-			class="btn disc-review-widget-success-btn"
-			title={startTitle}
-		>
-			{startLabel}
-		</button>
-	{/if}
+	<ReviewStartButtons
+		{job}
+		gate={startGate}
+		{actions}
+		{previouslyRipped}
+		{onstartrip}
+		{onretrytitles}
+		{onripwholedisc}
+	/>
 </div>
 
 <style>

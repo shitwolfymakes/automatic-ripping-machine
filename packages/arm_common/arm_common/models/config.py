@@ -6,16 +6,19 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlmodel import Field, SQLModel
 
 from arm_common.models._columns import enum_column, updated_at_column
-from arm_common.enums import MissMediaType, MissTitlesKept, PreviouslyRippedAction, RipMethod
+from arm_common.enums import (
+    DeinterlaceBehaviour,
+    HwDecodeBehaviour,
+    LanguageListsBehaviour,
+    MissMediaType,
+    MissTitlesKept,
+    PreviouslyRippedAction,
+    RipMethod,
+    TenBitBehaviour,
+)
 
-# MusicBrainz 403s any User-Agent that doesn't follow their etiquette guide's
-# `AppName/version ( contact )` shape — a bare token like `armv3` is rejected.
-# This well-formed default keeps the first audio-CD rip working on a fresh
-# install; it is the single source of truth for the model default AND the
-# router fallback when an operator hasn't set their own.
 # Days a settled event is kept before the message dispatcher prunes it.
 DEFAULT_EVENT_RETENTION_DAYS = 30
-DEFAULT_MUSICBRAINZ_USER_AGENT = "ARM/3.0.0 ( https://github.com/automatic-ripping-machine/automatic-ripping-machine )"
 
 # The CPU and audio transcode pool limits on a fresh install: the column
 # defaults, and what the dispatcher uses while there is no config row.
@@ -27,9 +30,6 @@ class Config(SQLModel, table=True):
     __tablename__ = "config"
 
     id: int = Field(sa_column=Column(Integer, primary_key=True, autoincrement=False))
-    tmdb_api_key: str | None = Field(default=None)
-    omdb_api_key: str | None = Field(default=None)
-    tvdb_api_key: str | None = Field(default=None)
     # Operator's MakeMKV registration key (a purchased perma-key or a beta key
     # pasted in by hand). When set it is the authoritative source the ripper
     # writes into ~/.MakeMKV/settings.conf before each rip, overriding the
@@ -56,47 +56,37 @@ class Config(SQLModel, table=True):
     makemkv_sdf_enabled: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
     makemkv_sdf_state: str | None = Field(sa_column=Column(String, nullable=True))
     makemkv_sdf_checked_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
-    # TheDiscDB disc-map matching.
-    thediscdb_enabled: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
-    thediscdb_refresh_days: int = Field(sa_column=Column(Integer, nullable=False, server_default="7"))
-    thediscdb_refreshed_at: datetime | None = Field(sa_column=Column(DateTime(timezone=True), nullable=True))
-    # Identity settings: ranked source lists for episode matching + disc
-    # hints, the match-tolerance window, and the auto-apply gate.
-    episode_sources: list[str] = Field(
-        default_factory=lambda: ["tmdb", "tvmaze", "tvdb"],
-        sa_column=Column(ARRAY(String), nullable=False, server_default="{tmdb,tvmaze,tvdb}"),
+    # Each metadata provider's own settings, by provider id: the backend's provider packages define their shape
+    # and read and write them through their typed settings models.
+    provider_settings: dict[str, Any] = Field(
+        default_factory=dict, sa_column=Column(JSONB, nullable=False, server_default="{}")
     )
+    # Identity settings: ranked source lists for episode matching + disc
+    # hints, the match-tolerance window, and the auto-apply gate. A provider
+    # list (`*_sources`, `search_provider_*`) is NULL until the operator saves
+    # one: the backend then uses its registered providers' order.
+    episode_sources: list[str] | None = Field(default=None, sa_column=Column(ARRAY(String), nullable=True))
     disc_hint_sources: list[str] = Field(
-        default_factory=lambda: ["bd_title", "label"],
-        sa_column=Column(ARRAY(String), nullable=False, server_default="{bd_title,label}"),
+        default_factory=lambda: ["bd_title", "iso_name", "label"],
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{bd_title,iso_name,label}"),
     )
     episode_match_tolerance_seconds: int = Field(
         default=300, sa_column=Column(Integer, nullable=False, server_default="300")
     )
     episode_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
-    # Identification settings: ranked online sources per
-    # media type, the job page's search provider per type, per-type auto-apply
-    # gates, and the ARM community CRC64 database switch. The TV list is
-    # `episode_sources` above.
-    movie_sources: list[str] = Field(
-        default_factory=lambda: ["tmdb", "omdb"],
-        sa_column=Column(ARRAY(String), nullable=False, server_default="{tmdb,omdb}"),
-    )
-    music_sources: list[str] = Field(
-        default_factory=lambda: ["musicbrainz"],
-        sa_column=Column(ARRAY(String), nullable=False, server_default="{musicbrainz}"),
-    )
-    search_provider_movie: str = Field(default="tmdb", sa_column=Column(String, nullable=False, server_default="tmdb"))
-    search_provider_tv: str = Field(default="tmdb", sa_column=Column(String, nullable=False, server_default="tmdb"))
-    search_provider_music: str = Field(
-        default="musicbrainz", sa_column=Column(String, nullable=False, server_default="musicbrainz")
-    )
+    tv_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    tv_auto_pick_best: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
+    # Identification settings: ranked online sources per media type, the job
+    # page's search provider per type and per-type auto-apply gates. The TV
+    # list is `episode_sources` above.
+    movie_sources: list[str] | None = Field(default=None, sa_column=Column(ARRAY(String), nullable=True))
+    music_sources: list[str] | None = Field(default=None, sa_column=Column(ARRAY(String), nullable=True))
+    search_provider_movie: str | None = Field(default=None, sa_column=Column(String, nullable=True))
+    search_provider_tv: str | None = Field(default=None, sa_column=Column(String, nullable=True))
+    search_provider_music: str | None = Field(default=None, sa_column=Column(String, nullable=True))
     movie_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
+    movie_auto_pick_best: bool = Field(default=False, sa_column=Column(Boolean, nullable=False, server_default="false"))
     music_auto_apply: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
-    crc64service_enabled: bool = Field(default=True, sa_column=Column(Boolean, nullable=False, server_default="true"))
-    # See DEFAULT_MUSICBRAINZ_USER_AGENT above — a bare token 403s; operators are
-    # still encouraged to override with their own contact info (UI placeholder hint).
-    musicbrainz_user_agent: str | None = Field(default=DEFAULT_MUSICBRAINZ_USER_AGENT)
     auto_transcode_on_idle: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="false"))
     auto_rip_on_insert: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
     block_on_miss: bool = Field(sa_column=Column(Boolean, nullable=False, server_default="true"))
@@ -123,12 +113,15 @@ class Config(SQLModel, table=True):
         ),
     )
     # How a DVD/Blu-ray is read: the whole disc in one pass by default; Auto picks per title or the whole disc at
-    # Start from the ticks. A new job snapshots the drive's value (Drive.rip_method, NULL follows this) and keeps it.
-    # VARCHAR, validated app-side by RipMethod.
+    # Start from the ticks. A drive can have its own (Drive.rip_method, NULL follows this). Start records the
+    # one it used on the job. VARCHAR, validated app-side by RipMethod.
     rip_method: RipMethod = Field(
         default=RipMethod.MKV_ALL,
         sa_column=enum_column(RipMethod, "rip_method", server_default=RipMethod.MKV_ALL.value),
     )
+    # The least share of the disc (percent) the ticked titles must make up for the Auto method to rip the whole
+    # disc in one pass; below it Auto rips only the ticked titles. Start records the one it used on the job.
+    rip_auto_full_disc_percent: int = Field(default=50, sa_column=Column(Integer, nullable=False, server_default="50"))
     # What a DVD/Blu-ray that misses identification starts as, and which of its
     # titles it keeps. VARCHAR, validated app-side by MissMediaType / MissTitlesKept.
     miss_media_type: MissMediaType = Field(
@@ -138,6 +131,39 @@ class Config(SQLModel, table=True):
     miss_titles_kept: MissTitlesKept = Field(
         default=MissTitlesKept.ALL,
         sa_column=enum_column(MissTitlesKept, "miss_titles_kept", server_default=MissTitlesKept.ALL.value),
+    )
+    # Global transcode behaviours; a profile can override either. VARCHAR,
+    # validated app-side by DeinterlaceBehaviour / HwDecodeBehaviour.
+    transcode_deinterlace: DeinterlaceBehaviour = Field(
+        default=DeinterlaceBehaviour.AUTO,
+        sa_column=enum_column(
+            DeinterlaceBehaviour, "transcode_deinterlace", server_default=DeinterlaceBehaviour.AUTO.value
+        ),
+    )
+    transcode_hw_decode: HwDecodeBehaviour = Field(
+        default=HwDecodeBehaviour.AUTO,
+        sa_column=enum_column(HwDecodeBehaviour, "transcode_hw_decode", server_default=HwDecodeBehaviour.AUTO.value),
+    )
+    # 10-bit handling and language lists; a profile can override the two
+    # behaviours. The preferred languages are ISO 639-2 codes in order of
+    # preference; empty means all languages.
+    transcode_ten_bit: TenBitBehaviour = Field(
+        default=TenBitBehaviour.ALLOW_8BIT,
+        sa_column=enum_column(TenBitBehaviour, "transcode_ten_bit", server_default=TenBitBehaviour.ALLOW_8BIT.value),
+    )
+    transcode_language_lists: LanguageListsBehaviour = Field(
+        default=LanguageListsBehaviour.FILL,
+        sa_column=enum_column(
+            LanguageListsBehaviour, "transcode_language_lists", server_default=LanguageListsBehaviour.FILL.value
+        ),
+    )
+    audio_languages: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
+    )
+    subtitle_languages: list[str] = Field(
+        default_factory=list,
+        sa_column=Column(ARRAY(String), nullable=False, server_default="{}"),
     )
     # Drive scanner. Read on every tick, so edits apply live.
     drive_scan_interval_seconds: int = Field(sa_column=Column(Integer, nullable=False, server_default="30"))

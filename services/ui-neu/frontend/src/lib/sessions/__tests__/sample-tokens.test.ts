@@ -2,8 +2,20 @@ import { describe, it, expect } from 'vitest';
 import { resolveSample, mediaTokens, MEDIA_SAMPLE } from '../sample-tokens';
 
 describe('mediaTokens', () => {
+	it('adds the extra title to the movie tokens for an extras template', () => {
+		expect(mediaTokens('movie', 'extra')).toEqual([...mediaTokens('movie'), 'extra_title']);
+	});
 	it('lists the movie tokens in chip order', () => {
-		expect(mediaTokens('movie')).toEqual(['title', 'year', 'track', 'duration_human', 'transcode_slug', 'ext']);
+		expect(mediaTokens('movie')).toEqual([
+			'title',
+			'year',
+			'edition',
+			'plex_edition',
+			'track',
+			'duration_human',
+			'transcode_slug',
+			'ext'
+		]);
 	});
 	it('lists the tv tokens in chip order', () => {
 		expect(mediaTokens('tv')).toEqual([
@@ -33,6 +45,11 @@ describe('mediaTokens', () => {
 	});
 });
 
+it('samples the edition tokens in both forms', () => {
+	expect(resolveSample('{title} {edition?} {plex_edition?}', 'movie')).toBe(
+		"Fight Club Director's Cut {edition-Director's Cut}"
+	);
+});
 it('substitutes movie tokens', () => {
 	expect(resolveSample('movies/{title} ({year}).{ext}', 'movie')).toBe('movies/Fight Club (1999).mkv');
 });
@@ -51,7 +68,7 @@ it('every declared token for a type has a sample value', () => {
 // recipe preview leaves real tokens like {show}/{disc} literally unsubstituted.
 it('samples every authoritative token per media type', () => {
 	const BACKEND_TOKENS: Record<string, string[]> = {
-		movie: ['title', 'year', 'track', 'duration_human', 'transcode_slug', 'ext'],
+		movie: ['title', 'year', 'edition', 'plex_edition', 'track', 'duration_human', 'transcode_slug', 'ext'],
 		tv: [
 			'show',
 			'year',

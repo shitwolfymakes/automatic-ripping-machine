@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { BLADE_RUNNER_HELD, TOTAL_RECALL_SHORTLIST } from '$lib/__fixtures__/identify-report';
 import { jobProgress, isCountingDown, progressSample, type ProgressJob, type ProgressContext } from '../progress';
 import { EMPTY_LIVE, type JobLive } from '$lib/stores/job-live.svelte';
 import type { LiveSample } from '$lib/live/feeds';
@@ -86,9 +87,18 @@ describe('jobProgress: status table', () => {
 		expect(readout(j)).toEqual({ tone: 'default', label: 'Waiting for identification', detail: null, figure: null });
 	});
 	it('awaiting_review: suggestion', () => {
-		const j = waiting({ metadata_json: { identity_suggestion: { provider: 'tmdb', title: 'Heat' } } });
+		const j = waiting({ metadata_json: { identify_report: BLADE_RUNNER_HELD } });
 		expect(states(j)).toEqual(['attention', 'pending', 'pending', 'pending', 'pending']);
-		expect(readout(j)).toEqual({ tone: 'default', label: 'Confirm the match', detail: 'Heat', figure: null });
+		expect(readout(j)).toEqual({
+			tone: 'default',
+			label: 'Confirm the match',
+			detail: 'Blade Runner 2049',
+			figure: null
+		});
+	});
+	it('awaiting_review: a shortlist asks for a pick', () => {
+		const j = waiting({ metadata_json: { identify_report: TOTAL_RECALL_SHORTLIST } });
+		expect(readout(j)).toEqual({ tone: 'default', label: 'Pick the match', detail: '2 close titles', figure: null });
 	});
 	it('awaiting_review: previously ripped', () => {
 		const j = waiting({ metadata_json: { previously_ripped: { job_id: 'j0' } } });
@@ -346,7 +356,7 @@ describe('jobProgress: review countdown', () => {
 });
 
 describe('jobProgress: review case precedence', () => {
-	const suggestion = { identity_suggestion: { provider: 'tmdb', title: 'Heat' } };
+	const suggestion = { identify_report: BLADE_RUNNER_HELD };
 	const prev = { previously_ripped: { job_id: 'j0' } };
 	it('paused wins over a running countdown', () => {
 		expect(readout(waiting({ manual_pause: true })).label).toBe('Paused');
@@ -426,5 +436,36 @@ describe('progressSample', () => {
 	it('does not fall back for a job that is not transcoding', () => {
 		expect(progressSample(job({ status: 'ripped', transcode_progress: null }), EMPTY_LIVE)).toBeNull();
 		expect(progressSample(job({ status: 'complete', transcode_progress: tp({ percent: 30 }) }), EMPTY_LIVE)).toBeNull();
+	});
+});
+
+describe('step details', () => {
+	const details = (j: ProgressJob, live: JobLive = EMPTY_LIVE) =>
+		jobProgress(j, live, CTX).segments.map((s) => s.detail);
+
+	it('an identifying job: the active step says what the readout says, the rest Not started', () => {
+		const j = job({ status: 'created' });
+		const label = jobProgress(j, EMPTY_LIVE, CTX).readout.label;
+		expect(details(j)).toEqual([label, 'Not started', 'Not started', 'Not started', 'Not started']);
+	});
+
+	it('a complete job: every step Done', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'done' }) });
+		expect(details(j)).toEqual(['Done', 'Done', 'Done', 'Done', 'Done']);
+	});
+
+	it('a job done with gaps: the last step With failures', () => {
+		const j = job({
+			status: 'ripped',
+			transcode_progress: tp({ state: 'done_partial', tasks_done: 2, tasks_failed: 1 })
+		});
+		expect(details(j).at(-1)).toBe('With failures');
+	});
+
+	it('a failed step says Failed', () => {
+		const j = job({ status: 'ripped', transcode_progress: tp({ state: 'failed', tasks_done: 0, tasks_failed: 2 }) });
+		const segs = jobProgress(j, EMPTY_LIVE, CTX).segments;
+		const failed = segs.find((s) => s.state === 'failed');
+		expect(failed?.detail).toBe('Failed');
 	});
 });

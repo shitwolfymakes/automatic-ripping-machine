@@ -9,6 +9,11 @@ vi.mock('$lib/api/settings', () => ({
 	checkApiKey: (name: string, value?: string) => checkApiKey(name, value)
 }));
 
+// The providers' API key fields (the test setup seeds the provider list).
+const TMDB = 'provider_settings.tmdb.api_key';
+const OMDB = 'provider_settings.omdb.api_key';
+const TVDB = 'provider_settings.tvdb.api_key';
+
 beforeEach(() => {
 	checkApiKey.mockClear();
 });
@@ -49,45 +54,45 @@ describe('KeyChecks.run', () => {
 		let resolve!: (r: KeyCheckResponse) => void;
 		checkApiKey.mockReturnValueOnce(new Promise((r) => (resolve = r)));
 		const checks = new KeyChecks();
-		const pending = checks.run('tmdb_api_key', 'abc');
-		expect(checks.running).toEqual({ tmdb_api_key: true });
+		const pending = checks.run(TMDB, 'abc');
+		expect(checks.running).toEqual({ [TMDB]: true });
 		resolve(result);
 		await pending;
 		expect(checkApiKey).toHaveBeenCalledWith('tmdb', 'abc');
-		expect(checks.running).toEqual({ tmdb_api_key: false });
-		expect(checks.results).toEqual({ tmdb_api_key: result });
+		expect(checks.running).toEqual({ [TMDB]: false });
+		expect(checks.results).toEqual({ [TMDB]: result });
 	});
 
 	it('stores an error result with the message of a rejected Error', async () => {
 		checkApiKey.mockRejectedValueOnce(new Error('boom'));
 		const checks = new KeyChecks();
-		await checks.run('omdb_api_key', undefined);
-		expect(checks.results.omdb_api_key).toEqual({
+		await checks.run(OMDB, undefined);
+		expect(checks.results[OMDB]).toEqual({
 			name: 'omdb',
 			status: 'error',
 			detail: 'boom',
 			checked_at: null
 		});
-		expect(checks.running.omdb_api_key).toBe(false);
+		expect(checks.running[OMDB]).toBe(false);
 	});
 
 	it('stores "check failed" when the rejection is not an Error', async () => {
 		checkApiKey.mockRejectedValueOnce('nope');
 		const checks = new KeyChecks();
-		await checks.run('tvdb_api_key', 'k');
-		expect(checks.results.tvdb_api_key).toEqual({
+		await checks.run(TVDB, 'k');
+		expect(checks.results[TVDB]).toEqual({
 			name: 'tvdb',
 			status: 'error',
 			detail: 'check failed',
 			checked_at: null
 		});
-		expect(checks.running.tvdb_api_key).toBe(false);
+		expect(checks.running[TVDB]).toBe(false);
 	});
 
 	it('keeps a second field result beside the first', async () => {
 		const checks = new KeyChecks();
-		await checks.run('tmdb_api_key', 'a');
-		await checks.run('omdb_api_key', 'b');
-		expect(Object.keys(checks.results)).toEqual(['tmdb_api_key', 'omdb_api_key']);
+		await checks.run(TMDB, 'a');
+		await checks.run(OMDB, 'b');
+		expect(Object.keys(checks.results)).toEqual([TMDB, OMDB]);
 	});
 });

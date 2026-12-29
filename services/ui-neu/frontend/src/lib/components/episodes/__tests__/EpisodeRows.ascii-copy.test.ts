@@ -4,6 +4,7 @@ import { describe, it, expect, afterEach } from 'vitest';
 import { renderComponent, screen, cleanup } from '$lib/testing/render';
 import EpisodeRows from '../EpisodeRows.svelte';
 import type { EpisodeRow } from '../../../episodes/episode-model';
+import { createJob } from '../../../__fixtures__/job';
 
 // UI copy is ASCII: an empty value is "-", a trailing wait is "...", and joined
 // facts are separated by ", ". Comments and <style> blocks are not copy.
@@ -13,7 +14,9 @@ const FILES = [
 	'episodes/EpisodeMatchPanel.svelte',
 	'episodes/EpisodeRows.svelte',
 	'episodes/RerunPanel.svelte',
-	'episodes/SeasonSelect.svelte'
+	'episodes/SeasonSelect.svelte',
+	'episodes/SourceSwitcher.svelte',
+	'episodes/EpisodeStatusBar.svelte'
 ];
 const NON_ASCII = /[—–·…→✓✗⚠≥○▾]/;
 
@@ -49,12 +52,20 @@ describe('ASCII copy', () => {
 			proposed: null,
 			changed: false,
 			handSet: false,
+			holdReason: null,
+			nameSet: false,
+			customName: null,
+			skip: false,
+			duplicateOf: null,
 			season: null,
+			episode: 1,
+			unrippable: false,
 			seconds: null,
 			excluded: false,
+			status: 'queued',
 			pickValue: ''
 		};
-		renderComponent(EpisodeRows, { rows: [row], fileNames: new Map() });
+		renderComponent(EpisodeRows, { job: createJob(), rows: [row] });
 		expect(screen.getAllByText('-').length).toBeGreaterThan(0);
 	});
 });

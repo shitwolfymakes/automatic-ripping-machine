@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { EpisodeSourceOption } from '../../episodes/sources';
-import { fillRestForm, fixMatchForm, rerunRequest, type RerunForm } from '../rerun-form';
+import { fillRestForm, previewForm, rerunRequest, type RerunForm } from '../rerun-form';
 
 const BARE: RerunForm = { source: 'tvmaze', season: null, disc: null, tolerance: null };
 
@@ -44,59 +43,27 @@ describe('rerunRequest', () => {
 	});
 });
 
-const ALL_ON: EpisodeSourceOption[] = [
-	{ id: 'tmdb', label: 'TMDb', disabled: false },
-	{ id: 'tvmaze', label: 'TVmaze', disabled: false },
-	{ id: 'tvdb', label: 'TVDB', disabled: false }
-];
 const NO_JOB = { season: null, disc_number: null };
 
-describe('fixMatchForm', () => {
-	it('opens on the active source, bare or with the episodes_ prefix', () => {
-		expect(fixMatchForm('tvdb', ALL_ON, null, NO_JOB).source).toBe('tvdb');
-		expect(fixMatchForm('episodes_tvmaze', ALL_ON, null, NO_JOB).source).toBe('tvmaze');
-		expect(fixMatchForm('episodes_tmdb', ALL_ON, null, NO_JOB).source).toBe('tmdb');
-	});
-
-	it('opens on the first option that is on for a source outside the three', () => {
-		const options = [{ ...ALL_ON[0], disabled: true }, ALL_ON[1], ALL_ON[2]];
-		expect(fixMatchForm('episodes_other', options, null, NO_JOB).source).toBe('tvmaze');
-	});
-
-	it('opens on the first option that is on when there is no active source', () => {
-		const options = [{ ...ALL_ON[0], disabled: true }, { ...ALL_ON[1], disabled: true }, ALL_ON[2]];
-		expect(fixMatchForm(null, options, null, NO_JOB).source).toBe('tvdb');
-	});
-
-	it('opens on TMDb when every option is off', () => {
-		const off = ALL_ON.map((o) => ({ ...o, disabled: true }));
-		expect(fixMatchForm(null, off, null, NO_JOB).source).toBe('tmdb');
-		expect(fixMatchForm(null, [], null, NO_JOB).source).toBe('tmdb');
-	});
-
+describe('previewForm', () => {
 	it('takes the guessed season over the job, 0 included', () => {
-		expect(fixMatchForm('tvdb', ALL_ON, 2, { season: 5, disc_number: null }).season).toBe(2);
-		expect(fixMatchForm('tvdb', ALL_ON, 0, { season: 5, disc_number: null }).season).toBe(0);
+		expect(previewForm('tvdb', 2, { season: 5, disc_number: null }).season).toBe(2);
+		expect(previewForm('tvdb', 0, { season: 5, disc_number: null }).season).toBe(0);
 	});
 
 	it('falls back to the job season, then to null', () => {
-		expect(fixMatchForm('tvdb', ALL_ON, null, { season: 5, disc_number: null }).season).toBe(5);
-		expect(fixMatchForm('tvdb', ALL_ON, null, NO_JOB).season).toBeNull();
+		expect(previewForm('tvdb', null, { season: 5, disc_number: null }).season).toBe(5);
+		expect(previewForm('tvdb', null, NO_JOB).season).toBeNull();
 	});
 
-	it('builds the whole form with the job disc and no tolerance', () => {
-		expect(fixMatchForm('tvdb', ALL_ON, 2, { season: 5, disc_number: 3 })).toEqual({
+	it('builds the whole form for the source with the job disc and no tolerance', () => {
+		expect(previewForm('tvdb', 2, { season: 5, disc_number: 3 })).toEqual({
 			source: 'tvdb',
 			season: 2,
 			disc: 3,
 			tolerance: null
 		});
-		expect(fixMatchForm('tvdb', ALL_ON, null, NO_JOB)).toEqual({
-			source: 'tvdb',
-			season: null,
-			disc: null,
-			tolerance: null
-		});
+		expect(previewForm('tmdb', null, NO_JOB)).toEqual({ source: 'tmdb', season: null, disc: null, tolerance: null });
 	});
 });
 

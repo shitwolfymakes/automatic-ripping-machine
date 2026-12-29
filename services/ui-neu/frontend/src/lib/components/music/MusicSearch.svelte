@@ -1,17 +1,19 @@
 <script lang="ts">
 	import { errorMessage } from '$lib/utils/errors';
-	import type { JobView, TrackView, MetadataCandidate, MetadataReleaseDetail } from '$lib/types/api.gen';
+	import type { JobView, TrackView, ProviderRecordView, MetadataReleaseDetail } from '$lib/types/api.gen';
 	import { searchMusicMetadata, fetchMusicDetail } from '$lib/api/jobs';
 	import { matchIndicator } from '$lib/jobs/track-match';
 	import { musicReleaseBody } from '$lib/jobs/resolve';
 	import type { MusicSearchOpts } from '$lib/music/search';
 	import { visibleTracksFor, discTotalSeconds, releaseTotalMs, pairTracks, releasePatchBody } from '$lib/music/release';
+	import { appendCandidates } from '$lib/stores/metadata-search.svelte';
 	import { MusicFlipCards } from '$lib/stores/music-flip-cards.svelte';
 	import { MusicReleaseApply } from '$lib/stores/music-release-apply.svelte';
 	import { MusicReleaseFields } from '$lib/stores/music-release-fields.svelte';
 	import MusicReleaseDetail from './music-search/MusicReleaseDetail.svelte';
 	import MusicSearchForm from './music-search/MusicSearchForm.svelte';
 	import MusicResultCard from './music-search/MusicResultCard.svelte';
+	import LoadMoreButton from '$lib/components/shared/LoadMoreButton.svelte';
 
 	interface Props {
 		job: JobView;
@@ -21,8 +23,14 @@
 	let { job, discTracks, onapply }: Props = $props();
 
 	let searching = $state(false);
-	let results = $state<MetadataCandidate[]>([]);
+	let results = $state<ProviderRecordView[]>([]);
 	let searchError = $state<string | null>(null);
+	// The search the listed results came from, its last page and whether the
+	// provider has another, for "Load more".
+	let searched: { q: string; opts: MusicSearchOpts } = { q: '', opts: {} };
+	let page = 1;
+	let hasMore = $state(false);
+	let loadingMore = $state(false);
 
 	let detail = $state<MetadataReleaseDetail | null>(null);
 	let loadingDetail = $state(false);
@@ -51,6 +59,9 @@
 		if (release.applying) return;
 		searching = true;
 		results = [];
+		searched = { q, opts };
+		page = 1;
+		hasMore = false;
 		searchError = null;
 		loadError = null;
 		detail = null;
@@ -60,6 +71,7 @@
 		try {
 			const resp = await searchMusicMetadata(q, opts);
 			results = resp.candidates;
+			hasMore = resp.has_more === true;
 			if (resp.detail) searchError = resp.detail;
 			else if (results.length === 0) searchError = 'No results found.';
 		} catch (e) {
@@ -69,7 +81,22 @@
 		}
 	}
 
-	async function openDetail(c: MetadataCandidate) {
+	async function handleLoadMore() {
+		loadingMore = true;
+		searchError = null;
+		try {
+			const resp = await searchMusicMetadata(searched.q, searched.opts, page + 1);
+			page += 1;
+			results = appendCandidates(results, resp.candidates);
+			hasMore = resp.has_more === true && resp.candidates.length > 0;
+		} catch (e) {
+			searchError = errorMessage(e, 'Search failed');
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	async function openDetail(c: ProviderRecordView) {
 		if (!c.provider_id) return;
 		const seq = ++loadSeq;
 		loadingDetail = true;
@@ -98,7 +125,7 @@
 				jobId: job.id,
 				totalMismatch: discTracks.length > 0 && matchIndicator(mbTotalMs, discTotalSec) === 'mismatch',
 				needsMapping: audioDiscTracks.length > 0 && visibleTracks.length > 0,
-				resolveBody: musicReleaseBody(fields, visibleTracks),
+				resolveBody: musicReleaseBody(fields, visibleTracks, detail.genres),
 				// Persist the release cover + any track-title mappings in one PATCH so
 				// the cover art shows on the job's cards/rows (resolve doesn't set it).
 				// Built now, from the release being applied.
@@ -143,6 +170,9 @@
 				/>
 			{/each}
 		</div>
+		{#if hasMore}
+			<LoadMoreButton loading={loadingMore} onclick={handleLoadMore} />
+		{/if}
 	{/if}
 
 	<!-- Detail / apply -->

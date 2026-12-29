@@ -7,7 +7,7 @@ from arm_common import Config
 from arm_common.models.config import DEFAULT_EVENT_RETENTION_DAYS
 from tests.test_migration_chain import _render_sql
 
-_PARENT = "0052_config_min_title_length"
+_PARENT = "0061_drop_preset_ident_mode"
 _REV = "0062_event_retention"
 
 

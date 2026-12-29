@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { parseEpisodeNumber, trackOptionsBody, trackTitleBody } from '../track-edit';
+import { parseEpisodeNumber, trackEpisodeBody, trackFilenameBody, trackTitleBody } from '../track-edit';
 
 describe('parseEpisodeNumber', () => {
 	it.each([
@@ -21,53 +21,38 @@ describe('parseEpisodeNumber', () => {
 	});
 });
 
-const opts = { filename: '', episodeNumber: '', episodeName: '' };
-
-describe('trackOptionsBody', () => {
+describe('trackFilenameBody', () => {
 	it('trims the custom filename', () => {
-		const body = trackOptionsBody({ ...opts, filename: '  out.mkv  ' }, false);
-		expect(body).toEqual({ custom_filename: 'out.mkv' });
+		expect(trackFilenameBody('  out.mkv  ')).toEqual({ custom_filename: 'out.mkv' });
 	});
 
-	it('sends a null filename when blank', () => {
-		const body = trackOptionsBody({ ...opts, filename: '   ' }, false);
-		expect(body).toEqual({ custom_filename: null });
+	it('sends a null filename when blank, returning to the template name', () => {
+		expect(trackFilenameBody('   ')).toEqual({ custom_filename: null });
+	});
+});
+
+describe('trackEpisodeBody', () => {
+	it('sends the episode number and trimmed name', () => {
+		expect(trackEpisodeBody({ episodeNumber: ' 3 ', episodeName: '  Pilot ' })).toEqual({
+			episode_number: 3,
+			episode_name: 'Pilot'
+		});
 	});
 
-	it('sends no episode keys on a non-series track', () => {
-		const body = trackOptionsBody({ filename: 'a', episodeNumber: '3', episodeName: 'Pilot' }, false);
-		expect(Object.keys(body)).toEqual(['custom_filename']);
+	it('sends nulls when blank', () => {
+		expect(trackEpisodeBody({ episodeNumber: '  ', episodeName: '  ' })).toEqual({
+			episode_number: null,
+			episode_name: null
+		});
 	});
 
-	it('sends the episode number and trimmed name on a series track', () => {
-		const body = trackOptionsBody({ filename: 'a', episodeNumber: ' 3 ', episodeName: '  Pilot ' }, true);
-		expect(body).toEqual({ custom_filename: 'a', episode_number: 3, episode_name: 'Pilot' });
-		expect(Object.keys(body)).toEqual(['custom_filename', 'episode_number', 'episode_name']);
-	});
-
-	it('sends null episode number and name when blank on a series track', () => {
-		const body = trackOptionsBody({ ...opts, episodeNumber: '  ', episodeName: '  ' }, true);
-		expect(body).toEqual({ custom_filename: null, episode_number: null, episode_name: null });
-	});
-
-	it('sends a null episode number when it is not a number', () => {
-		const body = trackOptionsBody({ ...opts, episodeNumber: 'abc' }, true);
-		expect(body).toEqual({ custom_filename: null, episode_number: null, episode_name: null });
-	});
-
-	it('sends a null episode number when it is Infinity', () => {
-		const body = trackOptionsBody({ ...opts, episodeNumber: 'Infinity' }, true);
-		expect(body).toEqual({ custom_filename: null, episode_number: null, episode_name: null });
-	});
-
-	it('sends an exponent episode number as a number', () => {
-		const body = trackOptionsBody({ ...opts, episodeNumber: '1e2' }, true);
-		expect(body).toEqual({ custom_filename: null, episode_number: 100, episode_name: null });
-	});
-
-	it('sends a padded episode number as a number', () => {
-		const body = trackOptionsBody({ ...opts, episodeNumber: ' 7 ' }, true);
-		expect(body).toEqual({ custom_filename: null, episode_number: 7, episode_name: null });
+	it.each([
+		['abc', null],
+		['Infinity', null],
+		['1e2', 100],
+		[' 7 ', 7]
+	])('reads %j as %s', (raw, want) => {
+		expect(trackEpisodeBody({ episodeNumber: raw, episodeName: '' }).episode_number).toBe(want);
 	});
 });
 

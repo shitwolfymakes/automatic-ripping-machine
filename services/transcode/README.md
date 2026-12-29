@@ -26,7 +26,7 @@ The Dockerfile builds three runtime targets from that common `base`:
 |---------|------------------------------|------------------------------------------------------------------------------------|------------------------------|
 | `base`  | `arm-transcode:latest` (also `:latest-nvidia`) | nothing: CPU encoders + NVENC (`libnvidia-encode` is injected by the host toolkit) | CPU, NVENC, and the fallback |
 | `intel` | `arm-transcode:latest-intel` | `intel-media-va-driver-non-free`, `i965-va-driver`, `libvpl2`, `libmfx-gen1.2`     | QSV (Intel)                  |
-| `amd`   | `arm-transcode:latest-amd`   | `mesa-va-drivers`                                                                  | VAAPI (AMD)                  |
+| `amd`   | `arm-transcode:latest-amd`   | `mesa-va-drivers` from trixie-backports                                            | VAAPI (AMD)                  |
 
 The Backend spawns the variant matching the GPU's vendor when that image exists
 and falls back to `base` otherwise. `ARM_TRANSCODE_IMAGE_QSV`,
@@ -167,8 +167,17 @@ NVENC, but it can't run in any of these images: AMD's proprietary AMF
 runtime isn't packaged for Debian, so it's not installed anywhere.
 Supporting it is deferred pending hardware testing (a catalog and image
 change only, no claim/model change). That gap is exactly why AMD is routed
-through ffmpeg's VAAPI encoder on Mesa instead. Verify with the spawned
-container's logs:
+through ffmpeg's VAAPI encoder on Mesa instead.
+
+A VAAPI encode reads the source with ffprobe, shrinks the picture to the
+preset's maximum size (`arm_transcode/picture_limit.py`) and keeps 10-bit
+video when a short trial encode shows the device can. H.265 sizes that are not
+whole 64x16 blocks (1080p, 720-wide DVDs) are padded, marked as trimmed, and
+piped through a second, copying ffmpeg, because ffmpeg 7.1 and the Mesa driver
+otherwise record different sizes in one file
+(`arm_transcode/engines/vaapi_picture.py`).
+
+Verify with the spawned container's logs:
 
 ```sh
 docker compose logs arm-transcode-<id> | grep -iE "HandBrakeCLI launching|ffmpeg_vaapi start"

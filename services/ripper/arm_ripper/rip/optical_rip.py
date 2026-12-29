@@ -3,8 +3,9 @@ ticked tracks."""
 
 import asyncio
 import logging
+import shutil
 import time
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -22,6 +23,7 @@ from arm_ripper.rip.makemkv_rip import (
 from arm_ripper.rip.makemkv_settle import suspect_output
 from arm_ripper.rip.options import RipOptions
 from arm_ripper.rip.result import RipResult
+from arm_ripper.rip.title_cancel import CANCELLED_ERROR, TitleCancels
 from arm_ripper.rip.title_retry import rip_title_with_retry
 from arm_ripper.rip.track_callbacks import (
     OnTrackDone,
@@ -38,18 +40,17 @@ logger = logging.getLogger("arm_ripper.rip.dispatcher")
 
 
 def _index_tracks(
-    tracks: list[TrackView], skip_track_ids: Collection[str]
+    tracks: list[TrackView], skip_track_ids: Collection[str], title_numbers: Mapping[str, int]
 ) -> tuple[dict[int, TrackView], list[TrackView]]:
-    """Map each track to its source title index; also return, in order, the tracks whose `source_ref` isn't an int
-    and that no earlier pass settled, which the caller fails."""
-    # Pre-compute source_ref → track lookup so the rip-side callbacks
-    # are O(1). Skip tracks already settled; collect malformed ones.
+    """Map each track to the MakeMKV title number the backend gave its `source_ref`; also return, in order, the
+    tracks with no title number that no earlier pass settled, which the caller fails."""
+    # Pre-compute title number → track lookup so the rip-side callbacks
+    # are O(1). Skip tracks already settled; collect unnumbered ones.
     track_by_index: dict[int, TrackView] = {}
     invalid: list[TrackView] = []
     for track in tracks:
-        try:
-            idx = int(track.source_ref)
-        except ValueError:
+        idx = title_numbers.get(track.source_ref)
+        if idx is None:
             if track.id not in skip_track_ids:
                 invalid.append(track)
             continue
@@ -74,11 +75,11 @@ def _eligible_source_indexes(track_by_index: dict[int, TrackView], min_length_se
     # sorted ascending. MakeMKV's `mkv all` output files carry an
     # output-position suffix (`_t00`, `_t01`, ...) rather than the
     # source title index, so the file numbered NN post-rip belongs to
-    # this list's entry NN. Tracks with no known duration (rare —
-    # scan didn't find one) are treated as eligible to avoid dropping
-    # them silently. MakeMKV numbers only the titles it rips, so if it
-    # skips one of them every later output number is one lower than its
-    # entry here and those files are credited to the entry before.
+    # this list's entry NN. Tracks with no known duration (rare — scan
+    # didn't find one) are treated as eligible to avoid dropping them
+    # silently. MakeMKV numbers only the titles it rips, so if it skips
+    # one of them every later output number is one lower than its entry
+    # here and those files are credited to the entry before.
     return sorted(idx for idx, t in track_by_index.items() if _meets_min_length(_scan_duration(t), min_length_seconds))
 
 
@@ -126,6 +127,17 @@ def _finished_file(output_dir: Path, title_idx: int, position: int) -> tuple[Pat
     return file_path, size
 
 
+def expected_output_size(track: TrackView, keep_3d: bool) -> int | None:
+    """The size a finished output of `track` should reach, or None when the scan's figure does not apply.
+
+    The scan's size for a 3D title counts its MVC dependent-view clips. A run that keeps MVC writes them, so the figure
+    stands (and a 3D rip that lost the view lands under it). A run that drops MVC writes the base view only, and the
+    scan holds no base-only figure, so a 3D title ripped as 2D has no expected size to compare against."""
+    if track.stereo_3d and not keep_3d:
+        return None
+    return track.expected_size_bytes
+
+
 class _OpticalRip:
     """One single-invocation DVD/BD rip: the per-title callbacks makemkvcon's stream fires, and the attribution after it
     exits."""
@@ -147,8 +159,10 @@ class _OpticalRip:
         title: int | None = None,
         end_on_completion: bool = False,
         clock: Callable[[], float] = time.monotonic,
+        keep_3d: bool = False,
     ) -> None:
         self._device_path = device_path
+        self._keep_3d = keep_3d
         self._title = title
         self._end_on_completion = end_on_completion
         self._output_dir = output_dir
@@ -182,7 +196,7 @@ class _OpticalRip:
 
     def _audit(self, title_idx: int, track: TrackView, path: Path, size: int) -> None:
         """Log a finished output that looks short or unfinalised. Only logs: a failed check never fails the title."""
-        problems = suspect_output(path, size, track.expected_size_bytes)
+        problems = suspect_output(path, size, expected_output_size(track, self._keep_3d))
         if problems:
             logger.warning("title %d output %s looks suspect: %s", title_idx, path.name, "; ".join(problems))
 
@@ -300,6 +314,7 @@ class _OpticalRip:
             stop=self._stop,
             title=self._title,
             end_on_completion=self._end_on_completion,
+            keep_3d=self._keep_3d,
         )
         _delete_skipped_outputs(self._output_dir, self._eligible, self._skipped)
         if disc_result.overall_error is None and self._drive_dropped():
@@ -377,6 +392,13 @@ class _OpticalRip:
             await self._on_track_done(track, RipResult(ok=False, error=error))
 
 
+def _keep_3d_titles(track_by_index: dict[int, TrackView], keep_3d_refs: Collection[str]) -> set[int]:
+    """The ticked titles whose MVC dependent view the rip keeps."""
+    return {
+        idx for idx, t in track_by_index.items() if t.source_ref in keep_3d_refs and t.status is not TrackStatus.SKIPPED
+    }
+
+
 async def rip_optical(
     *,
     device_path: str,
@@ -386,25 +408,32 @@ async def rip_optical(
     on_track_done: OnTrackDone,
     on_track_progress: OnTrackProgress | None,
     min_length_seconds: int,
+    title_numbers: Mapping[str, int],
     stop: asyncio.Event | None = None,
     skip_track_ids: Collection[str] = (),
     drive_lost: Callable[[], bool] | None = None,
     options: RipOptions = RipOptions(),
+    cancels: TitleCancels | None = None,
 ) -> None:
     """Single-invocation DVD/BD rip with per-title attribution.
 
     `options.per_title` (the job's rip invocation is per_title) instead runs one `mkv … <title>` per ticked (not SKIPPED),
-    unsettled eligible title, each into its own folder. `options.end_on_completion` ends each makemkvcon run once it
+    unsettled eligible title, each into its own folder. There, a title in `cancels` is skipped when the loop reaches
+    it, and dropping the title being ripped stops its makemkvcon and moves on to the next. One `mkv all` run is never
+    stopped for a dropped title: the caller discards that title's result. `options.keep_3d_refs` names the 3D titles
+    that keep their MVC view: per title, each one's run selects MVC video; in one `mkv all` run, any of them does so
+    for the whole run. `options.end_on_completion` ends each makemkvcon run once it
     is complete and its files are closed, instead of at its exit.
 
     The makemkvcon invocation rips every title ≥ minlength to
     `output_dir`. The caller settles minlength never below the minimum
     the scan listed titles with (`rip_min_length_seconds`), so every file
     belongs to a listed title.
-    We map title_index → TrackView via `source_ref` and fan the
-    lifecycle callbacks out as MakeMKV's stream announces each
-    title. Tracks whose `source_ref` doesn't parse as an int are
-    failed up front — same shape as the per-title implementation.
+    We map MakeMKV title number → TrackView through `title_numbers`
+    (the backend's `source_ref` → number answer) and fan the lifecycle
+    callbacks out as MakeMKV's stream announces each title. Tracks with
+    no title number are failed up front — same shape as the per-title
+    implementation.
 
     Lifecycle correctness: the backend's track state machine requires
     `queued → in_progress → done|failed`. PRGT-driven `on_track_start`
@@ -416,15 +445,17 @@ async def rip_optical(
     attribution for any track that didn't — so PATCH `done` / `failed`
     always lands on a row in `in_progress`.
     """
-    track_by_index, invalid = _index_tracks(tracks, skip_track_ids)
-    # No need to fire on_track_start for an invalid-source_ref
+    track_by_index, invalid = _index_tracks(tracks, skip_track_ids, title_numbers)
+    # No need to fire on_track_start for an unnumbered
     # track — the backend rejects the track entirely via the
     # FAILED-from-QUEUED guard. Falling through to on_track_done
     # is consistent with how the per-title implementation handled
     # it, and the upstream patch_with_retry catches the 409 if
     # it ever shows up here.
     for track in invalid:
-        await on_track_done(track, RipResult(ok=False, error=f"invalid source_ref: {track.source_ref!r}"))
+        await on_track_done(
+            track, RipResult(ok=False, error=f"MakeMKV has no title number for source_ref {track.source_ref!r}")
+        )
 
     if not track_by_index:
         return
@@ -435,6 +466,7 @@ async def rip_optical(
     # drive dropped off the bus): makemkvcon rips them again, as `mkv all`
     # does, but they get no callbacks and their new files are deleted.
     skipped = {idx for idx, t in track_by_index.items() if t.id in skip_track_ids}
+    keep_3d_titles = _keep_3d_titles(track_by_index, options.keep_3d_refs)
     if options.per_title:
         await _rip_each_title(
             device_path=device_path,
@@ -452,6 +484,8 @@ async def rip_optical(
             stop=stop,
             drive_lost=drive_lost,
             end_on_completion=options.end_on_completion,
+            cancels=cancels if cancels is not None else TitleCancels(),
+            keep_3d_titles=keep_3d_titles,
         )
         return
     await _OpticalRip(
@@ -467,6 +501,7 @@ async def rip_optical(
         stop=stop,
         drive_lost=drive_lost,
         end_on_completion=options.end_on_completion,
+        keep_3d=bool(keep_3d_titles),
     ).run()
 
 
@@ -502,9 +537,32 @@ class _TitleRun:
     stop: asyncio.Event | None
     drive_lost: Callable[[], bool] | None
     end_on_completion: bool
+    cancel: asyncio.Event
+    keep_3d: bool
 
     async def attempt(self, on_done: OnTrackDone) -> None:
-        """Run makemkvcon once for the title, reporting its result through `on_done`."""
+        """Run makemkvcon once for the title, reporting its result through `on_done`. The operator dropping the title
+        (`cancel`) stops the run, and the title is reported cancelled."""
+        if not self.cancel.is_set():
+            rip = asyncio.ensure_future(self._run(on_done))
+            dropped = asyncio.ensure_future(self.cancel.wait())
+            try:
+                await asyncio.wait({rip, dropped}, return_when=asyncio.FIRST_COMPLETED)
+            except BaseException:
+                rip.cancel()
+                raise
+            finally:
+                dropped.cancel()
+            if rip.done():
+                rip.result()
+                return
+            # Cancelling the run kills its makemkvcon before it unwinds.
+            rip.cancel()
+            await asyncio.wait({rip})
+        logger.info("title %d cancelled by the operator; its makemkvcon run is stopped", self.title)
+        await on_done(self.track, RipResult(ok=False, error=CANCELLED_ERROR))
+
+    async def _run(self, on_done: OnTrackDone) -> None:
         await _OpticalRip(
             device_path=self.device_path,
             output_dir=self.output_dir,
@@ -519,6 +577,7 @@ class _TitleRun:
             drive_lost=self.drive_lost,
             title=self.title,
             end_on_completion=self.end_on_completion,
+            keep_3d=self.keep_3d,
         ).run()
 
 
@@ -590,16 +649,22 @@ async def _rip_each_title(
     stop: asyncio.Event | None,
     drive_lost: Callable[[], bool] | None,
     end_on_completion: bool,
+    cancels: TitleCancels,
+    keep_3d_titles: Collection[int],
 ) -> None:
     """One `mkv … <title>` per selected, unsettled eligible title, each into `output_dir/title-NN`, in source order.
 
     Settled and SKIPPED titles are never read. Each title waits for the drive to be readable first, and one that
-    fails because the drive was not ready is tried once more. Progress is reported disc-wide. Once `stop` is set (the
-    drive dropped), the titles not yet reached are reported stopped so the caller leaves them for its next resume.
+    fails because the drive was not ready is tried once more. Progress is reported disc-wide, with each run's own
+    fraction as its title's track figures. Once `stop` is set (the drive dropped), the titles not yet reached are
+    reported stopped so the caller leaves them for its next resume.
     Selected titles MakeMKV would not rip (below the minimum length) fail first, with the same reason a full pass gives
     them, so no ending of the loop leaves them queued.
     Each run passes `title_min_length_seconds` (the scan's minimum) as `--minlength`, so the title numbers mean what
-    the scan numbered; `min_length_seconds` (never below it) picks which titles are ripped.
+    the scan numbered; `min_length_seconds` (never below it) picks which titles are ripped. A title the operator dropped
+    (`cancels`) before the loop reached it is skipped; one dropped while it rips has its run stopped and its folder
+    removed, and the loop goes on to the next title.
+    A title in `keep_3d_titles` is ripped with MVC video selected; the others under MakeMKV's default.
     """
     pending = [idx for idx in eligible if idx not in skipped]
     # Unticked (SKIPPED) titles are no rip work; the ones an earlier pass settled stay in as done work.
@@ -612,6 +677,11 @@ async def _rip_each_title(
                 pending[n:], track_by_index, on_track_start, on_track_done, STOPPED_ERROR, start=False
             )
             return
+        track = track_by_index[idx]
+        if cancels.cancelled(track.id):
+            logger.info("title %d was dropped before it was reached; skipping it", idx)
+            disc.settle(idx)
+            continue
         outcome = await wait_until_readable(device_path)
         if outcome is not ReadyOutcome.READY:
             await _give_up_on_drive(pending[n:], outcome, track_by_index, on_track_start, on_track_done)
@@ -620,7 +690,7 @@ async def _rip_each_title(
         title_run = _TitleRun(
             device_path=device_path,
             output_dir=folder,
-            track=track_by_index[idx],
+            track=track,
             title=idx,
             on_track_start=on_track_start,
             on_track_progress=_disc_wide(on_track_progress, disc, idx),
@@ -628,14 +698,18 @@ async def _rip_each_title(
             stop=stop,
             drive_lost=drive_lost,
             end_on_completion=end_on_completion,
+            cancel=cancels.event(track.id),
+            keep_3d=idx in keep_3d_titles,
         )
         await rip_title_with_retry(
-            track=track_by_index[idx],
+            track=track,
             device_path=device_path,
             folder=folder,
             run_attempt=title_run.attempt,
             on_track_done=on_track_done,
         )
+        if cancels.cancelled(track.id):
+            shutil.rmtree(folder, ignore_errors=True)
         disc.settle(idx)
 
 

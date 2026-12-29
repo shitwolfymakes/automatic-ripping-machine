@@ -1,20 +1,24 @@
 import { describe, it, expect } from 'vitest';
-import {
-	SEARCH_SOURCES,
-	chooseSource,
-	effectiveMovieProvider,
-	sourceKeyed,
-	type SearchSource
-} from '../search-providers';
+import { chooseSource, effectiveSearchProvider, searchSources, sourceKeyed } from '../search-providers';
+import { METADATA_PROVIDERS } from '$lib/__fixtures__/metadata-providers';
+import { setMetadataProviders } from '$lib/stores/metadata-providers.svelte';
 
 const ALL_KEYED = { tmdb: true, omdb: true, tvdb: true };
 const NONE_KEYED = { tmdb: false, omdb: false, tvdb: false };
 
-describe('SEARCH_SOURCES', () => {
-	it('offers each search type its sources in picker order', () => {
-		expect(SEARCH_SOURCES.movie.map((o) => o.id)).toEqual(['tmdb', 'omdb']);
-		expect(SEARCH_SOURCES.tv.map((o) => o.id)).toEqual(['tmdb', 'omdb', 'tvmaze', 'tvdb']);
-		expect(SEARCH_SOURCES.tv.map((o) => o.label)).toEqual(['TMDb', 'OMDb', 'TVmaze', 'TVDB']);
+describe('searchSources', () => {
+	it('offers each search type the providers that search it, in the backend order', () => {
+		expect(searchSources('movie').map((o) => o.id)).toEqual(['tmdb', 'omdb']);
+		expect(searchSources('tv').map((o) => o.id)).toEqual(['tmdb', 'omdb', 'tvmaze', 'tvdb']);
+		expect(searchSources('tv').map((o) => o.label)).toEqual(['TMDb', 'OMDb', 'TVmaze', 'TVDB']);
+	});
+
+	it('offers a provider the backend adds, and none before the list loads', () => {
+		const added = { ...METADATA_PROVIDERS[2], id: 'newtv', label: 'New TV' };
+		setMetadataProviders([...METADATA_PROVIDERS, added]);
+		expect(searchSources('tv').map((o) => o.id)).toEqual(['tmdb', 'omdb', 'tvmaze', 'tvdb', 'newtv']);
+		setMetadataProviders([]);
+		expect(searchSources('tv')).toEqual([]);
 	});
 });
 
@@ -27,18 +31,23 @@ describe('sourceKeyed', () => {
 		expect(sourceKeyed(id, ALL_KEYED)).toBe(true);
 		expect(sourceKeyed(id, NONE_KEYED)).toBe(false);
 	});
+
+	it('counts a key the store does not know of as saved, and an unlisted provider as keyless', () => {
+		expect(sourceKeyed('tmdb', {})).toBe(true);
+		expect(sourceKeyed('unlisted', NONE_KEYED)).toBe(true);
+	});
 });
 
 describe('chooseSource', () => {
-	const tv = SEARCH_SOURCES.tv;
-	const movie = SEARCH_SOURCES.movie;
+	const tv = searchSources('tv');
+	const movie = searchSources('movie');
 
 	it('returns the pick while the type offers it', () => {
 		expect(chooseSource(tv, 'tvdb', 'tmdb', ALL_KEYED)).toBe('tvdb');
 	});
 
 	it('ignores a pick the type does not offer', () => {
-		expect(chooseSource(movie, 'tvdb' as SearchSource, 'omdb', ALL_KEYED)).toBe('omdb');
+		expect(chooseSource(movie, 'tvdb', 'omdb', ALL_KEYED)).toBe('omdb');
 	});
 
 	it('uses the Settings default when it is keyed', () => {
@@ -60,22 +69,37 @@ describe('chooseSource', () => {
 	});
 });
 
-describe('effectiveMovieProvider', () => {
+/** A config whose provider settings hold a saved key for each provider in `keyed`. */
+function withKeys(...keyed: string[]): Record<string, unknown> {
+	return {
+		provider_settings: Object.fromEntries(
+			['tmdb', 'omdb', 'tvdb'].map((id) => [id, { api_key: keyed.includes(id) ? '<hidden>' : null }])
+		)
+	};
+}
+
+describe('effectiveSearchProvider', () => {
 	it('honours the choice when its key is saved', () => {
-		expect(effectiveMovieProvider({ search_provider_movie: 'omdb', omdb_api_key: 'k' })).toBe('omdb');
-		expect(effectiveMovieProvider({ search_provider_movie: 'tmdb', tmdb_api_key: 'k' })).toBe('tmdb');
+		expect(effectiveSearchProvider({ ...withKeys('omdb'), search_provider_movie: 'omdb' }, 'movie')).toBe('omdb');
+		expect(effectiveSearchProvider({ ...withKeys('tmdb'), search_provider_movie: 'tmdb' }, 'movie')).toBe('tmdb');
+		expect(effectiveSearchProvider({ ...withKeys(), search_provider_tv: 'tvmaze' }, 'tv')).toBe('tvmaze');
 	});
 
 	it('reports the fallback the backend will use when the chosen key is missing', () => {
 		// The seeded default is tmdb, so an OMDb-only install must not be told TMDb.
-		expect(effectiveMovieProvider({ search_provider_movie: 'tmdb', omdb_api_key: 'k' })).toBe('omdb');
-		expect(effectiveMovieProvider({ search_provider_movie: 'omdb', tmdb_api_key: 'k' })).toBe('tmdb');
+		expect(effectiveSearchProvider({ ...withKeys('omdb'), search_provider_movie: 'tmdb' }, 'movie')).toBe('omdb');
+		expect(effectiveSearchProvider({ ...withKeys('tmdb'), search_provider_movie: 'omdb' }, 'movie')).toBe('tmdb');
+		expect(effectiveSearchProvider({ ...withKeys(), search_provider_tv: 'tvdb' }, 'tv')).toBe('tvmaze');
 	});
 
-	it('has no provider when neither movie key is saved', () => {
+	it('has no provider when no movie key is saved', () => {
 		// A TVDb-only install: the backend 400s a movie search, so the summary
 		// must not name one.
-		expect(effectiveMovieProvider({})).toBeNull();
-		expect(effectiveMovieProvider({ search_provider_movie: 'omdb' })).toBeNull();
+		expect(effectiveSearchProvider(withKeys('tvdb'), 'movie')).toBeNull();
+		expect(effectiveSearchProvider({ ...withKeys(), search_provider_movie: 'omdb' }, 'movie')).toBeNull();
+	});
+
+	it('ignores a choice the kind does not offer', () => {
+		expect(effectiveSearchProvider({ ...withKeys('omdb'), search_provider_movie: 'tvmaze' }, 'movie')).toBe('omdb');
 	});
 });

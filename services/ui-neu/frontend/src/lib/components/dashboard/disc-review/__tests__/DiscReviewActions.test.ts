@@ -39,11 +39,17 @@ interface Options {
 	job?: JobView;
 	isVideo?: boolean;
 	isMusic?: boolean;
+	hasTitles?: boolean;
 	isPostRip?: boolean;
 	canStart?: boolean;
+	startBlocked?: string | null;
 	episodeRow?: EpisodeStatus | null;
 	previouslyRipped?: boolean;
 	fromIso?: boolean;
+	titlesFailed?: boolean;
+	retryPending?: boolean;
+	wholeDiscOffered?: boolean;
+	ejects?: boolean;
 }
 
 function row(state: EpisodeState): EpisodeStatus {
@@ -53,7 +59,14 @@ function row(state: EpisodeState): EpisodeStatus {
 // A job whose status offers every admin action at once.
 function jobWith(flags: Partial<JobView['actions']>): JobView {
 	return createJob({
-		actions: { can_resolve: false, can_apply: false, can_abandon: false, can_delete: false, ...flags }
+		actions: {
+			can_resolve: false,
+			can_apply: false,
+			can_abandon: false,
+			can_cancel_transcode: false,
+			can_delete: false,
+			...flags
+		}
 	});
 }
 
@@ -63,22 +76,32 @@ function setup(options: Options = {}) {
 	const onapplysession = vi.fn();
 	const oncancel = vi.fn();
 	const onstartrip = vi.fn();
+	const onretrytitles = vi.fn();
+	const onripwholedisc = vi.fn();
 	renderComponent(DiscReviewActions, {
 		job: options.job ?? createJob({ id: 'job_7', actions: actionsFor('ripping') }),
 		sections,
 		actions,
 		isVideo: options.isVideo ?? false,
 		isMusic: options.isMusic ?? false,
+		hasTitles: options.hasTitles ?? options.isVideo ?? options.isMusic ?? false,
 		isPostRip: options.isPostRip ?? false,
 		canStart: options.canStart ?? false,
+		startBlocked: options.startBlocked ?? null,
 		episodeRow: options.episodeRow ?? null,
 		previouslyRipped: options.previouslyRipped ?? false,
 		fromIso: options.fromIso ?? false,
+		titlesFailed: options.titlesFailed ?? false,
+		retryPending: options.retryPending ?? false,
+		wholeDiscOffered: options.wholeDiscOffered ?? false,
+		ejects: options.ejects ?? false,
 		onapplysession,
 		oncancel,
-		onstartrip
+		onstartrip,
+		onretrytitles,
+		onripwholedisc
 	});
-	return { sections, actions, onapplysession, oncancel, onstartrip };
+	return { sections, actions, onapplysession, oncancel, onstartrip, onretrytitles, onripwholedisc };
 }
 
 const btn = (name: string) => screen.getByRole('button', { name });
@@ -123,6 +146,29 @@ describe('DiscReviewActions: Search', () => {
 	it('shows no Search for a data disc', () => {
 		setup();
 		expect(maybeBtn('Search')).toBeNull();
+	});
+});
+
+describe('DiscReviewActions: Titles', () => {
+	it('toggles the titles section for a video disc, after Search', async () => {
+		const { sections } = setup({ isVideo: true });
+		const labels = screen.getAllByRole('button').map((b) => b.textContent?.trim());
+		expect(labels.indexOf('Titles')).toBe(labels.indexOf('Search') + 1);
+		expect(btn('Titles')).toHaveAttribute('aria-pressed', 'false');
+		await fireEvent.click(btn('Titles'));
+		expect(sections.isOpen('titles')).toBe(true);
+		await waitFor(() => expect(btn('Titles')).toHaveAttribute('aria-pressed', 'true'));
+	});
+
+	it('shows Titles for a music disc, and for a data disc only when it has titles', () => {
+		setup({ isMusic: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup({ hasTitles: true });
+		expect(btn('Titles')).toBeInTheDocument();
+		cleanup();
+		setup();
+		expect(maybeBtn('Titles')).toBeNull();
 	});
 });
 
@@ -319,5 +365,83 @@ describe('DiscReviewActions: a non-admin', () => {
 		expect(maybeBtn('Delete')).toBeNull();
 		expect(maybeBtn('Start rip')).toBeNull();
 		expect(btn('Info')).toBeInTheDocument();
+	});
+});
+
+describe('DiscReviewActions: Start rip while MakeMKV has not read the titles', () => {
+	it('disables Start and says why in its title', () => {
+		setup({ canStart: true, startBlocked: 'Waiting for MakeMKV to read the disc' });
+		const button = btn('Start rip');
+		expect(button).toBeDisabled();
+		expect(button).toHaveAttribute('title', 'Waiting for MakeMKV to read the disc');
+	});
+});
+
+describe('DiscReviewActions: a failed MakeMKV title read', () => {
+	it('swaps Start for Retry title read, which calls onretrytitles', async () => {
+		const { onretrytitles } = setup({ canStart: true, titlesFailed: true });
+		expect(maybeBtn('Start rip')).toBeNull();
+		const retry = btn('Retry title read');
+		expect(retry).toBeEnabled();
+		expect(retry).toHaveAttribute('title', "Read this disc's titles with MakeMKV again");
+		await fireEvent.click(retry);
+		expect(onretrytitles).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads "Retrying..." and is disabled while the request runs', async () => {
+		const { actions } = setup({ canStart: true, titlesFailed: true });
+		actions.retryingTitles = true;
+		await tick();
+		expect(btn('Retrying...')).toBeDisabled();
+	});
+
+	it('reads "Retry pending..." and is disabled while the read runs', () => {
+		setup({ canStart: true, retryPending: true });
+		expect(btn('Retry pending...')).toBeDisabled();
+		expect(maybeBtn('Start rip')).toBeNull();
+	});
+
+	it('offers the whole-disc copies at the review gate, each calling onripwholedisc', async () => {
+		const { onripwholedisc } = setup({ canStart: true, titlesFailed: true, wholeDiscOffered: true });
+		await fireEvent.click(btn('Rip as data disc'));
+		expect(onripwholedisc).toHaveBeenLastCalledWith('data');
+		await fireEvent.click(btn('ISO dump'));
+		expect(onripwholedisc).toHaveBeenLastCalledWith('iso');
+	});
+
+	it('disables the whole-disc copies while a rip starts', async () => {
+		const { actions } = setup({ canStart: true, titlesFailed: true, wholeDiscOffered: true });
+		actions.starting = true;
+		await tick();
+		expect(btn('Rip as data disc')).toBeDisabled();
+		expect(btn('ISO dump')).toBeDisabled();
+	});
+
+	it('leaves the whole-disc copies out when they are not offered', () => {
+		setup({ canStart: true, titlesFailed: true });
+		expect(maybeBtn('Rip as data disc')).toBeNull();
+		expect(maybeBtn('ISO dump')).toBeNull();
+	});
+
+	it('shows none of them to a non-admin', async () => {
+		await setRole('viewer');
+		setup({ canStart: true, titlesFailed: true, wholeDiscOffered: true });
+		expect(maybeBtn('Retry title read')).toBeNull();
+		expect(maybeBtn('Rip as data disc')).toBeNull();
+	});
+
+	it('names Cancel Eject, with its title, and calls oncancel', async () => {
+		const { oncancel } = setup({ job: jobWith({ can_abandon: true }), ejects: true, previouslyRipped: true });
+		const eject = btn('Eject');
+		expect(eject).toHaveAttribute('title', 'Eject the disc and end this job');
+		await fireEvent.click(eject);
+		expect(oncancel).toHaveBeenCalledTimes(1);
+	});
+
+	it('reads "Ejecting..." while the abandon runs', async () => {
+		const { actions } = setup({ job: jobWith({ can_abandon: true }), ejects: true });
+		actions.cancelling = true;
+		await tick();
+		expect(btn('Ejecting...')).toBeDisabled();
 	});
 });

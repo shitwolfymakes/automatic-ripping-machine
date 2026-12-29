@@ -5,8 +5,16 @@ from arm_common.schemas import ScanResult
 
 from arm_ripper import iso_extract, prepare
 from arm_ripper.drive_poll import AUDIO_CONTENT, read_disc_content
+from arm_ripper.scan.bd_structure import BdStructure, scan_structure
 from arm_ripper.scan.data import scan_data
-from arm_ripper.scan.makemkv import SCAN_MAX_SECONDS, MakemkvScanFailed, ScanError, scan_disc as scan_makemkv
+from arm_ripper.scan.disc_probe import probe_disc
+from arm_ripper.scan.makemkv import (
+    SCAN_MAX_SECONDS,
+    MakemkvScanFailed,
+    ScanError,
+    disc_fingerprints,
+    scan_disc as scan_makemkv,
+)
 from arm_ripper.scan.musicbrainz_disc import scan_cd
 from arm_ripper.source import is_file_source, is_iso_source
 
@@ -50,6 +58,30 @@ async def _scan_extracted(
     return result
 
 
+async def _scan_structure_first(device_path: str, structure: BdStructure, min_title_length_seconds: int) -> ScanResult:
+    """A Blu-ray scan from the disc's structure alone: the playlists and clips, the disc probe's fingerprints and
+    BDMT name, and the volume label. No MakeMKV titles: `makemkvcon info` runs afterwards (arm_ripper.titles_read),
+    down to the same `min_title_length_seconds` this scan records.
+    """
+    probe = await probe_disc(device_path, bluray=True)
+    label = (await scan_data(device_path)).volume_label
+    logger.info(
+        "scan complete device=%s via structure disc_type=bluray volume=%s playlists=%d",
+        device_path,
+        label,
+        len(structure.playlists),
+    )
+    return ScanResult(
+        disc_type=DiscType.BLURAY,
+        volume_label=label,
+        fingerprints=disc_fingerprints(probe),
+        bd_meta=probe.bd_meta,
+        playlists=structure.playlists,
+        clips=structure.clips,
+        min_title_length_seconds=min_title_length_seconds,
+    )
+
+
 async def scan(
     device_path: str,
     min_title_length_seconds: int,
@@ -57,9 +89,9 @@ async def scan(
     timeout_seconds: float = SCAN_MAX_SECONDS,
     idle_seconds: float | None = None,
 ) -> ScanResult:
-    """Heuristic disc scan: a disc the kernel reports as audio is read as a CD straight away; otherwise MakeMKV
-    first (listing titles down to `min_title_length_seconds`, never longer than `timeout_seconds`, giving up after
-    `idle_seconds` of silence), fall back to MusicBrainz disc-id, then data.
+    """Heuristic disc scan: a disc the kernel reports as audio is read as a CD straight away; otherwise a Blu-ray's
+    structure first, then MakeMKV (listing titles down to `min_title_length_seconds`, never longer than
+    `timeout_seconds`, giving up after `idle_seconds` of silence), then MusicBrainz disc-id, then data.
 
     An ISO ripper reports this as its "preparing" phase (`prepare`, a no-op
     for a physical drive) until the scan is done and identify takes over."""
@@ -158,13 +190,20 @@ async def _fallback(device_path: str, mkv_result: ScanResult | MakemkvScanFailed
 async def _scan(
     device_path: str, min_title_length_seconds: int, timeout_seconds: float, idle_seconds: float | None
 ) -> ScanResult:
+    # The kernel's disc status first: an audio CD never reaches the Blu-ray structure read or MakeMKV.
     audio_cd = await _scan_audio_cd(device_path)
     if audio_cd is not None:
         return audio_cd
 
+    structure = await scan_structure(device_path)
+    if structure.playlists:
+        return await _scan_structure_first(device_path, structure, min_title_length_seconds)
+
     result = await _makemkv_or_failure(device_path, min_title_length_seconds, timeout_seconds, idle_seconds)
 
     if isinstance(result, ScanResult) and result.titles:
+        if result.disc_type == DiscType.BLURAY:
+            logger.info("scan: no playlists read; blu-ray titles from makemkv structure_source=makemkv")
         logger.info(
             "scan complete device=%s disc_type=%s volume=%s titles=%d",
             device_path,

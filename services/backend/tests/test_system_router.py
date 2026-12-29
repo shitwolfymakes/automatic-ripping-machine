@@ -77,10 +77,13 @@ def _make_app(signing_key: bytes, db: FakeSession, *, tmp) -> tuple[FastAPI, str
     raw.mkdir()
     logs = tmp / "logs"
     logs.mkdir()
+    staging = tmp / "staging"
+    staging.mkdir()
     app.state.system_paths = {
         "MEDIA_ROOT": str(media),
         "RAW_ROOT": str(raw),
         "LOG_DIR": str(logs),
+        "STAGING_ROOT": str(staging),
     }
     app.include_router(system_router.router)
 
@@ -121,7 +124,7 @@ def test_diagnostics_ok(signing_key: bytes, tmp_path) -> None:
     body = r.json()
     assert body["status"] == "ok"
     names = {ch["name"] for ch in body["checks"]}
-    assert {"config", "MEDIA_ROOT", "RAW_ROOT", "LOG_DIR", "drives"} <= names
+    assert {"config", "MEDIA_ROOT", "RAW_ROOT", "STAGING_ROOT", "LOG_DIR", "drives"} <= names
     media = next(p for p in body["paths"] if p["name"] == "MEDIA_ROOT")
     assert media["exists"] is True and media["writable"] is True
 
@@ -374,7 +377,7 @@ def test_diagnostics_uses_settings_fallback(signing_key: bytes, tmp_path, monkey
     r = _get(app, token)
     assert r.status_code == 200, r.text
     paths = {p["name"]: p for p in r.json()["paths"]}
-    assert {"MEDIA_ROOT", "RAW_ROOT", "LOG_DIR"} <= set(paths)
+    assert {"MEDIA_ROOT", "RAW_ROOT", "LOG_DIR", "STAGING_ROOT"} <= set(paths)
     # read-only diagnostics: settings-pointed roots are reported, not created
     assert paths["MEDIA_ROOT"]["exists"] is False
     assert not (tmp_path / "m").exists() and not (tmp_path / "r").exists()
@@ -392,11 +395,13 @@ class _StubDispatcher:
         probe=(True, None),
         last_spawn_error: str | None = None,
         backend_url_warning: str | None = None,
+        certs_dir_warning: str | None = None,
     ) -> None:
         self._host_paths = host_paths
         self._probe = probe
         self.last_spawn_error = last_spawn_error
         self.backend_url_warning = backend_url_warning
+        self.certs_dir_warning = certs_dir_warning
 
     def host_paths_set(self) -> bool:
         return self._host_paths
@@ -682,6 +687,20 @@ def test_diagnostics_transcoder_warns_about_a_backend_url_check_set_to_warn(sign
     assert check["detail"] == "backend URL x unreachable (ARM_TRANSCODE_BACKEND_URL_CHECK=warn: spawning anyway)"
 
 
+def test_diagnostics_transcoder_warns_about_differing_certs_dirs(signing_key: bytes, tmp_path) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp=tmp_path)
+    app.state.transcode_dispatcher = _StubDispatcher(
+        host_paths=True, certs_dir_warning="ARM_RIPPER_CERTS_PATH (/b) differs"
+    )
+    with TestClient(app) as c:
+        r = c.get("/api/system/diagnostics", headers=_auth(token))
+    check = next(ch for ch in r.json()["checks"] if ch["name"] == "transcoder")
+    assert check["status"] == "warning"
+    assert check["detail"] == "ARM_RIPPER_CERTS_PATH (/b) differs"
+
+
 def test_diagnostics_transcoder_ok_when_probe_and_spawns_clean(signing_key: bytes, tmp_path) -> None:
     db = FakeSession()
     _seed(db)
@@ -831,95 +850,6 @@ def test_stats_no_started_at(signing_key: bytes, tmp_path) -> None:
     assert r.json()["uptime_seconds"] == 0
 
 
-def test_thediscdb_refresh_now_returns_count_and_persists_refreshed_at(
-    signing_key: bytes, tmp_path, monkeypatch
-) -> None:
-    async def _fake(http, path):  # noqa: ANN001, ANN202 — matches thediscdb_refresh signature
-        return 4724
-
-    monkeypatch.setattr(system_router, "thediscdb_refresh", _fake)
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db, tmp=tmp_path)
-    app.state.http = object()
-    with TestClient(app) as c:
-        r = c.post("/api/system/thediscdb/refresh", headers=_auth(token))
-    assert r.status_code == 200, r.text
-    body = r.json()
-    assert body["discs"] == 4724
-    assert datetime.fromisoformat(body["refreshed_at"])
-    assert db.rows["config"][0].thediscdb_refreshed_at is not None
-
-
-def test_thediscdb_refresh_now_maps_failure_to_502(signing_key: bytes, tmp_path, monkeypatch) -> None:
-    async def _fake(http, path):  # noqa: ANN001, ANN202 — matches thediscdb_refresh signature
-        raise RuntimeError("down")
-
-    monkeypatch.setattr(system_router, "thediscdb_refresh", _fake)
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db, tmp=tmp_path)
-    app.state.http = object()
-    with TestClient(app) as c:
-        r = c.post("/api/system/thediscdb/refresh", headers=_auth(token))
-    assert r.status_code == 502, r.text
-    assert db.rows["config"][0].thediscdb_refreshed_at is None
-
-
-def test_thediscdb_refresh_now_409_when_the_lock_is_taken_after_the_check(
-    signing_key: bytes, tmp_path, monkeypatch
-) -> None:
-    """The daily loop can take the lock between the running check and the
-    call; refresh then raises RefreshBusy and the route still answers 409."""
-
-    async def _busy(http, path):  # noqa: ANN001, ANN202 — matches thediscdb_refresh signature
-        raise system_router.RefreshBusy("thediscdb refresh already in progress")
-
-    monkeypatch.setattr(system_router, "thediscdb_refresh", _busy)
-    monkeypatch.setattr(system_router, "thediscdb_refresh_running", lambda: False)
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db, tmp=tmp_path)
-    app.state.http = object()
-    with TestClient(app) as c:
-        r = c.post("/api/system/thediscdb/refresh", headers=_auth(token))
-    assert r.status_code == 409
-    assert "already in progress" in r.json()["detail"]
-
-
-def test_thediscdb_refresh_now_409_while_refresh_running(signing_key: bytes, tmp_path, monkeypatch) -> None:
-    """A manual refresh during the loop's (or another click's) build is refused."""
-    called: list[bool] = []
-
-    async def _fake(http, path):  # noqa: ANN001, ANN202 — matches thediscdb_refresh signature
-        called.append(True)
-        return 1
-
-    monkeypatch.setattr(system_router, "thediscdb_refresh", _fake)
-    monkeypatch.setattr(system_router, "thediscdb_refresh_running", lambda: True)
-    db = FakeSession()
-    _seed(db)
-    app, token = _make_app(signing_key, db, tmp=tmp_path)
-    app.state.http = object()
-    with TestClient(app) as c:
-        r = c.post("/api/system/thediscdb/refresh", headers=_auth(token))
-    assert r.status_code == 409, r.text
-    assert "already in progress" in r.json()["detail"]
-    assert called == []
-    assert db.rows["config"][0].thediscdb_refreshed_at is None
-
-
-def test_thediscdb_refresh_now_denied_for_guest(signing_key: bytes, tmp_path) -> None:
-    """Refresh is a mutating route (network fetch + config write) — guests get 403."""
-    db = FakeSession()
-    _seed(db)
-    app, _ = _make_app(signing_key, db, tmp=tmp_path)
-    guest_token, _ = issue_access_token("usr_guest", "guest", signing_key)
-    with TestClient(app) as c:
-        r = c.post("/api/system/thediscdb/refresh", headers=_auth(guest_token))
-    assert r.status_code == 403
-
-
 # --- Setup walkthrough detail ---
 
 
@@ -944,6 +874,44 @@ def test_diagnostics_paths_carry_host_path_and_ids(signing_key: bytes, tmp_path,
     assert by_name["RAW_ROOT"]["host_path"] is None
     assert by_name["MEDIA_ROOT"]["uid"] == os.getuid()
     assert by_name["MEDIA_ROOT"]["gid"] == os.getgid()
+
+
+def test_diagnostics_lists_staging_with_placement_and_host_path(signing_key: bytes, tmp_path, monkeypatch) -> None:
+    from arm_backend.config import settings
+
+    monkeypatch.setattr(settings, "ARM_HOST_RAW_PATH", "/srv/arm/raw")
+    monkeypatch.setattr(settings, "ARM_HOST_STAGING_PATH", "/srv/arm/staging")
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp=tmp_path)
+    roots = app.state.system_paths
+    monkeypatch.setattr(
+        "arm_backend.storage_placement.get_disk_usage",
+        lambda path: {"total": 1, "used": 0, "free": 1, "percent": 0.0, "dev": 1.0} if path in roots.values() else None,
+    )
+    body = _diag(app, token)
+    by_name = {p["name"]: p for p in body["paths"]}
+    staging = by_name["STAGING_ROOT"]
+    assert staging["exists"] is True and staging["writable"] is True
+    assert staging["host_path"] == "/srv/arm/staging"
+    assert staging["placement"] == "same_device"  # both roots cached on one device
+    assert by_name["RAW_ROOT"]["placement"] is None
+    assert {ch["name"]: ch["status"] for ch in body["checks"]}["STAGING_ROOT"] == "ok"
+
+
+def test_diagnostics_missing_staging_is_a_warning_without_placement(signing_key: bytes, tmp_path, monkeypatch) -> None:
+    from arm_backend.config import settings
+
+    monkeypatch.setattr(settings, "ARM_HOST_RAW_PATH", "/srv/arm/raw")
+    monkeypatch.setattr(settings, "ARM_HOST_STAGING_PATH", "/srv/arm/staging")
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db, tmp=tmp_path)
+    app.state.system_paths["STAGING_ROOT"] = str(tmp_path / "gone")
+    body = _diag(app, token)
+    staging = next(p for p in body["paths"] if p["name"] == "STAGING_ROOT")
+    assert staging["exists"] is False and staging["placement"] is None
+    assert {ch["name"]: ch["status"] for ch in body["checks"]}["STAGING_ROOT"] == "warning"
 
 
 def test_diagnostics_ripper_details_split_socket_and_image(signing_key: bytes, tmp_path) -> None:

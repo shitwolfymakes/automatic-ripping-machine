@@ -2,16 +2,17 @@
 // CD field edits, the music search's release apply, the title search's apply,
 // and whether a fact edit re-runs the episode match. Pure, so each rule is
 // tested without the page.
-import type { MatchProvider, resolveJob } from '$lib/api/jobs';
+import type { resolveJob } from '$lib/api/jobs';
 import type {
-	ExternalIds,
+	GenreVote,
 	JobView,
-	MetadataCandidate,
+	ProviderRecordView,
 	MetadataReleaseTrack,
 	MusicMeta,
 	MusicTrackMeta
 } from '$lib/types/api.gen';
 import type { EditableJobField } from '$lib/jobs/fields';
+import { candidateFacts } from '$lib/match/match';
 
 export type ResolveBody = Parameters<typeof resolveJob>[1];
 
@@ -90,12 +91,14 @@ export function cdEditBody(job: JobView, edit: CdEdit, raw: string, trackCount: 
  * The music search's resolve body for the chosen release, with the trimmed
  * album as the title, the year, disc number and disc total parsed from their
  * fields (null when blank or not a finite number), and `music` holding the
- * trimmed artist and album and each track with its position, title, length
- * and disc number (the length and disc number null when missing).
+ * trimmed artist and album, each track with its position, title, length,
+ * disc number (the length and disc number null when missing) and its
+ * recording's genres, and the release's genres, for the genre tag.
  */
 export function musicReleaseBody(
 	f: { album: string; artist: string; year: string; discNumber: string; discTotal: string },
-	tracks: MetadataReleaseTrack[]
+	tracks: MetadataReleaseTrack[],
+	genres: GenreVote[] = []
 ): ResolveBody {
 	return {
 		title: f.album.trim(),
@@ -109,8 +112,10 @@ export function musicReleaseBody(
 				position: t.position,
 				title: t.title,
 				length_ms: t.length_ms ?? null,
-				disc_number: t.disc_number ?? null
-			}))
+				disc_number: t.disc_number ?? null,
+				genres: t.genres ?? []
+			})),
+			genres
 		}
 	};
 }
@@ -127,36 +132,25 @@ export interface TitleApplyValues {
 	poster: string | null;
 }
 
-// Every show id, null when missing.
-function externalIdsFrom(ids: ExternalIds | null | undefined): ExternalIds {
-	const given = ids ?? {};
-	return {
-		imdb: given.imdb ?? null,
-		tmdb: given.tmdb ?? null,
-		tmdb_kind: given.tmdb_kind ?? null,
-		tvdb: given.tvdb ?? null,
-		tvmaze: given.tvmaze ?? null
-	};
-}
-
 /**
  * The title search's resolve body for a picked match. A picked match states
- * the whole show: every show id, nulls included, plus provider,
- * poster and facts in one call.
+ * the whole show: its ids (an id it lacks clears the stored one), plus
+ * provider, poster and facts in one call.
  */
-export function titleMatchBody(c: MetadataCandidate, values: TitleApplyValues, posterIsManual: boolean): ResolveBody {
+export function titleMatchBody(c: ProviderRecordView, values: TitleApplyValues, posterIsManual: boolean): ResolveBody {
 	return {
 		title: values.title,
 		year: finiteNum(values.year),
 		media_type: values.isSeries ? 'tv' : 'movie',
-		external_ids: externalIdsFrom(c.external_ids),
+		external_ids: { ...c.external_ids },
 		match: {
-			provider: c.provider as MatchProvider,
+			provider: c.provider ?? '',
 			// The candidate's own poster stays the automatic one; an edit is the override.
 			poster_url: c.poster_url ?? null,
 			poster_is_manual: posterIsManual,
 			poster_url_manual: posterIsManual ? values.poster : null,
-			facts: c.facts ?? null
+			overview: c.overview ?? null,
+			facts: candidateFacts(c)
 		}
 	};
 }

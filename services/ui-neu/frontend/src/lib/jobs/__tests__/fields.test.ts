@@ -4,7 +4,7 @@ import { createIsoDrive } from '../../__fixtures__/drive';
 import { buildMetadataFields, type MetadataField } from '../fields';
 
 function fieldLabels(fields: MetadataField[]): string[] {
-	return fields.filter((f) => !f.empty).map((f) => f.label);
+	return fields.map((f) => f.label);
 }
 
 function findField(fields: MetadataField[], label: string): MetadataField | undefined {
@@ -111,24 +111,16 @@ describe('buildMetadataFields', () => {
 
 		it('does not say Waiting for session when a session is parked on the job', () => {
 			const fields = buildMetadataFields(
-				createJob({ status: 'ripped', transcode_progress: null, parked_session_ids: ['ses_movies'] }),
+				createJob({
+					status: 'ripped',
+					transcode_progress: null,
+					parked_applications: [{ id: 'sap_1', session_id: 'ses_movies' }]
+				}),
 				null,
 				new Map([['ses_movies', 'Movies']])
 			);
 			expect(findField(fields, 'State')?.value).toBe('Waiting');
-			expect(findField(fields, 'Session')?.value).toBe('Movies, waiting');
-		});
-
-		it('says the parked session waits on transcoding while it is switched off', () => {
-			const fields = buildMetadataFields(
-				createJob({ status: 'ripped', transcode_progress: null, parked_session_ids: ['ses_movies'] }),
-				null,
-				new Map([['ses_movies', 'Movies']]),
-				false
-			);
-			expect(findField(fields, 'Session')?.value).toBe(
-				'Movies: Transcoding is currently unavailable. Please enable to resume.'
-			);
+			expect(findField(fields, 'Session')?.value).toBe('Movies');
 		});
 
 		it('shows Waiting for identity for a ripped placeholder disc', () => {
@@ -147,29 +139,8 @@ describe('buildMetadataFields', () => {
 		});
 	});
 
-	describe('padding to multiple of 4', () => {
-		it('total length is a multiple of 4', () => {
-			const fields = buildMetadataFields(createJob());
-			expect(fields.length % 4).toBe(0);
-		});
-
-		it('padded fields have empty=true with blank label/value', () => {
-			const fields = buildMetadataFields(createJob());
-			const empties = fields.filter((f) => f.empty);
-			for (const e of empties) {
-				expect(e.label).toBe('');
-				expect(e.value).toBe('');
-			}
-		});
-
-		it('content fields do not have empty=true', () => {
-			const fields = buildMetadataFields(createJob());
-			const content = fields.filter((f) => !f.empty);
-			expect(content.length).toBeGreaterThan(0);
-			for (const f of content) {
-				expect(f.label).not.toBe('');
-			}
-		});
+	it('adds no pad cells: every field has a label', () => {
+		expect(buildMetadataFields(createJob()).every((f) => f.label !== '')).toBe(true);
 	});
 });
 
@@ -200,24 +171,10 @@ describe('buildMetadataFields — drive + crash', () => {
 describe('buildMetadataFields session', () => {
 	it('adds a Session field when a session is parked', () => {
 		const fields = buildMetadataFields(
-			createJob({ status: 'awaiting_review', parked_session_ids: ['ses_a'] }),
+			createJob({ status: 'awaiting_review', parked_applications: [{ id: 'sap_1', session_id: 'ses_a' }] }),
 			null,
 			new Map([['ses_a', 'Plex 1080p']])
 		);
-		expect(findField(fields, 'Session')?.value).toBe('Plex 1080p, applies when the rip finishes');
-	});
-});
-
-describe('buildMetadataFields padding', () => {
-	it('adds no empty cells when the field count is already a multiple of 4', () => {
-		const fields = buildMetadataFields(createJob({ resumed_from_crash: true, disc_number: 1, disc_total: 2 }));
-		expect(fields).toHaveLength(8);
-		expect(fields.some((f) => f.empty)).toBe(false);
-	});
-
-	it('pads with empty cells up to a multiple of 4', () => {
-		const fields = buildMetadataFields(createJob());
-		expect(fields).toHaveLength(8);
-		expect(fields.filter((f) => f.empty)).toHaveLength(3);
+		expect(findField(fields, 'Session')?.value).toBe('Plex 1080p');
 	});
 });

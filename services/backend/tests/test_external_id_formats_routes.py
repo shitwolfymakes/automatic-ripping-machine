@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 
 from arm_common import JobStatus
 from tests._fakes import FakeSession
-from tests.test_jobs_router import _StageRunner, _auth, _job, _make_app, signing_key  # noqa: F401
+from tests.test_jobs_router import _PlacementRecorder, _auth, _job, _make_app, _use_placement, signing_key  # noqa: F401
 from tests.test_metadata_details_router import _client as _details_client
 from tests.test_metadata_search_router import _auth as _md_auth
 from tests.test_metadata_search_router import _make_app as _md_app
@@ -32,7 +32,7 @@ def _resolve(signing_key: bytes, ids: dict[str, str | None]) -> tuple[httpx.Resp
     app, token = _make_app(signing_key, db)
     job = _job(status=JobStatus.IDENTIFIED, meta={"identity": {"provider": "tmdb", "external_ids": {}}})
     db.rows["jobs"] = [job]
-    app.state.episode_stage = _StageRunner()
+    _use_placement(app, _PlacementRecorder())
     with TestClient(app) as client:
         r = client.post(
             f"/api/jobs/{job.id}/resolve",
@@ -52,7 +52,9 @@ def _resolve(signing_key: bytes, ids: dict[str, str | None]) -> tuple[httpx.Resp
         ("tmdb", "0", "a positive whole number"),
         ("tvdb", "-5", "a positive whole number"),
         ("tvmaze", "1/episodes", "a positive whole number"),
-        ("anidb", "", "a positive whole number"),
+        ("anidb", "x1", "a positive whole number"),
+        ("tmdb_kind", "film", "must be one of movie, tv"),
+        ("nope", "1", "unknown id key"),
         ("musicbrainz_release", "mbid-1", "a MusicBrainz UUID"),
     ],
 )
@@ -66,6 +68,33 @@ def test_resolve_rejects_a_malformed_id(signing_key: bytes, field: str, bad: str
     assert db.committed == 1
 
 
+def test_resolve_refuses_a_match_from_no_title_provider(signing_key: bytes) -> None:
+    db = FakeSession()
+    app, token = _make_app(signing_key, db)
+    job = _job(status=JobStatus.IDENTIFIED, meta={"identity": {"provider": "tmdb", "external_ids": {}}})
+    db.rows["jobs"] = [job]
+    with TestClient(app) as client:
+        for provider in ("nope", "musicbrainz", "thediscdb"):
+            r = client.post(
+                f"/api/jobs/{job.id}/resolve",
+                json={"title": "Kolchak", "match": {"provider": provider}},
+                headers=_auth(token),
+            )
+            assert r.status_code == 422, r.text
+            loc, msg = _error(r)
+            assert loc == ["body", "match", "provider"]
+            assert f"no title provider {provider}" in msg
+
+
+def test_resolve_names_every_bad_id(signing_key: bytes) -> None:
+    r, _ = _resolve(signing_key, {"tmdb": "abc", "imdb": "tt0071003", "nope": None})
+    assert r.status_code == 422, r.text
+    assert sorted(tuple(e["loc"]) for e in r.json()["detail"]) == [
+        ("body", "external_ids", "nope"),
+        ("body", "external_ids", "tmdb"),
+    ]
+
+
 def test_resolve_normalises_valid_ids(signing_key: bytes) -> None:
     r, _ = _resolve(
         signing_key,
@@ -73,7 +102,7 @@ def test_resolve_normalises_valid_ids(signing_key: bytes) -> None:
     )
     assert r.status_code == 200, r.text
     ids = r.json()["job"]["metadata_json"]["identity"]["external_ids"]
-    assert ids["imdb"] == "tt0071003" and ids["tvdb"] == "77170"
+    assert ids["imdb"] == "tt0071003" and ids["tvdb"] == "77170" and "tmdb" not in ids
     assert ids["musicbrainz_release"] == _MBID
 
 
@@ -104,7 +133,7 @@ def test_track_edit_rejects_a_malformed_imdb_id(signing_key: bytes) -> None:
 def test_lookup_rejects_a_malformed_imdb_id_without_calling_omdb(signing_key: bytes) -> None:
     route = respx.get("https://www.omdbapi.com/").mock(return_value=httpx.Response(200, json={"Response": "True"}))
     db = FakeSession()
-    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
+    _seed(db, search_provider_movie="omdb", provider_settings={"omdb": {"api_key": "k"}})
     app, token = _md_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/metadata/lookup", params={"imdb_id": "matrix"}, headers=_md_auth(token))
@@ -121,7 +150,7 @@ def test_lookup_normalises_the_imdb_id_it_sends(signing_key: bytes) -> None:
         return_value=httpx.Response(200, json={"Response": "True", "Title": "The Matrix", "Year": "1999"})
     )
     db = FakeSession()
-    _seed(db, search_provider_movie="omdb", omdb_api_key="k")
+    _seed(db, search_provider_movie="omdb", provider_settings={"omdb": {"api_key": "k"}})
     app, token = _md_app(signing_key, db)
     with TestClient(app) as c:
         r = c.get("/api/metadata/lookup", params={"imdb_id": " TT0133093 "}, headers=_md_auth(token))
@@ -164,7 +193,9 @@ def test_details_rejects_an_id_in_the_wrong_format_for_its_provider(
     provider: str, type_: str, bad: str, expected: str
 ) -> None:
     route = respx.route().mock(return_value=httpx.Response(200, json={}))
-    client, auth, _ = _details_client(tmdb_api_key="k", omdb_api_key="k", tvdb_api_key="k")
+    client, auth, _ = _details_client(
+        provider_settings={"tmdb": {"api_key": "k"}, "omdb": {"api_key": "k"}, "tvdb": {"api_key": "k"}}
+    )
     with client:
         r = client.get("/api/metadata/details", params={"provider": provider, "type": type_, "id": bad}, headers=auth)
     assert r.status_code == 422, r.text

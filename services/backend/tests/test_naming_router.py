@@ -19,6 +19,8 @@ from arm_common import (
     Job,
     MediaType,
     Session,
+    SessionApplication,
+    SessionApplicationStatus,
     Track,
     TranscodePreset,
     TranscodeTool,
@@ -172,6 +174,27 @@ def test_job_naming_preview_renders_filenames(signing_key: bytes) -> None:
     assert body["routed"] is True
 
 
+def test_job_naming_preview_names_with_a_session_applied_before_identify(signing_key: bytes) -> None:
+    """A session applied by hand and parked until the disc is identified is the one that will name the outputs,
+    though nothing routes it: the preview uses it."""
+    db = FakeSession()
+    _seed(db)
+    _seed_job(db)
+    db.rows["jobs"][0].pending_session_id = None
+    db.rows["session_applications"] = [
+        SessionApplication(
+            id="sap_1", session_id=_SES_ID, job_id=_JOB_ID_1, status=SessionApplicationStatus.WAITING_IDENTIFY
+        )
+    ]
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get(f"/api/jobs/{_JOB_ID_1}/naming-preview", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    assert r.json()["routed"] is True
+    assert r.json()["session_name"] == "Plex"
+    assert r.json()["items"][0]["output_path"] == "Iron Man (2008)/Iron Man.mkv"
+
+
 def test_job_naming_preview_session_id_overrides_effective_session(signing_key: bytes) -> None:
     """The Apply dialog previews the session the operator is choosing, not the
     job's pending/default one."""
@@ -194,6 +217,7 @@ def test_job_naming_preview_session_id_overrides_effective_session(signing_key: 
         r = client.get(f"/api/jobs/{_JOB_ID_1}/naming-preview", params={"session_id": "ses_flat"}, headers=_auth(token))
     assert r.status_code == 200, r.text
     assert r.json()["items"][0]["output_path"] == "flat/Iron Man.mkv"
+    assert r.json()["session_name"] == "Flat"
 
 
 def test_job_naming_preview_unknown_session_id_404(signing_key: bytes) -> None:
@@ -260,7 +284,13 @@ def test_job_naming_preview_no_session_is_unrouted_200(signing_key: bytes) -> No
     with TestClient(app) as client:
         r = client.get(f"/api/jobs/{_JOB_ID_2}/naming-preview", headers=_auth(token))
     assert r.status_code == 200, r.text
-    assert r.json() == {"routed": False, "job_output_dir": "", "job_output_name": "", "items": []}
+    assert r.json() == {
+        "routed": False,
+        "session_name": None,
+        "job_output_dir": "",
+        "job_output_name": "",
+        "items": [],
+    }
 
 
 def test_job_naming_preview_session_without_template_409_names_the_session(signing_key: bytes) -> None:
@@ -413,7 +443,7 @@ def test_naming_preview_split_and_job_fields(signing_key: bytes) -> None:
             status=JobStatus.IDENTIFIED,
             title="Battlestar",
             year=2004,
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]
@@ -799,7 +829,7 @@ def test_job_naming_preview_refuses_a_bonus_title_tidied_into_a_parent_segment(s
             disc_type=DiscType.BLURAY,
             status=JobStatus.IDENTIFIED,
             title="Show",
-            metadata_json={"season": "01"},
+            season=1,
             pending_session_id=_SES_ID_2,
         )
     ]
@@ -818,3 +848,63 @@ def test_job_naming_preview_refuses_a_bonus_title_tidied_into_a_parent_segment(s
         r = client.get(f"/api/jobs/{_JOB_ID_3}/naming-preview", headers=_auth(token))
     assert r.status_code == 422, r.text
     assert "media root" in r.json()["detail"]
+
+
+def test_variables_for_extras_scope_add_extra_title_for_movies_and_tv_only(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        main = client.get("/api/naming/variables", headers=_auth(token)).json()["variables"]
+        extra = client.get("/api/naming/variables", params={"scope": "extra"}, headers=_auth(token)).json()["variables"]
+    assert "extra_title" not in {v["token"] for v in main["movie"]}
+    assert set(extra) == {"movie", "tv"}
+    assert "extra_title" in {v["token"] for v in extra["movie"]}
+    assert "extra_title" in {v["token"] for v in extra["tv"]}
+
+
+def test_validate_and_preview_take_a_scope(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    body = {"template": "{title}/Other/{extra_title}.{ext}", "media_type": "movie", "has_transcode_preset": True}
+    with TestClient(app) as client:
+        assert client.post("/api/naming/validate", json=body, headers=_auth(token)).status_code == 422
+        assert (
+            client.post("/api/naming/validate", json={**body, "scope": "extra"}, headers=_auth(token)).status_code
+            == 200
+        )
+        preview = client.post("/api/naming/preview", json={**body, "scope": "extra"}, headers=_auth(token))
+    assert preview.json()["rendered"] == "Iron Man/Other/Theatrical Trailer.mkv"
+
+
+def test_extras_presets_serve_folders_and_suffix_for_both_variants(signing_key: bytes) -> None:
+    db = FakeSession()
+    _seed(db)
+    app, token = _make_app(signing_key, db)
+    with TestClient(app) as client:
+        r = client.get("/api/naming/extras-presets", headers=_auth(token))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    roles = {"trailer", "featurette", "deleted_scene", "behind_the_scenes", "interview", "short", "extra"}
+    assert set(body) == {"movie", "tv"}
+    for media in ("movie", "tv"):
+        for variant in ("transcode", "rip_only"):
+            assert set(body[media][variant]["folders"]) == roles
+            assert set(body[media][variant]["suffix"]) == roles
+    movie, tv = body["movie"], body["tv"]
+    assert movie["transcode"]["folders"]["trailer"] == (
+        "{title} ({year?})/Trailers/{extra_title} - {transcode_slug}.{ext}"
+    )
+    assert movie["transcode"]["suffix"]["trailer"] == (
+        "{title} ({year?})/{extra_title} - {transcode_slug}-trailer.{ext}"
+    )
+    assert movie["rip_only"]["suffix"]["deleted_scene"] == "{title} ({year?})/{extra_title}-deleted"
+    # A show's extras sit in the show folder, not in a season.
+    assert tv["transcode"]["folders"]["featurette"] == (
+        "{show} ({year?})/Featurettes/{extra_title} - {transcode_slug}.{ext}"
+    )
+    assert tv["transcode"]["suffix"]["featurette"] == (
+        "{show} ({year?})/{extra_title} - {transcode_slug}-featurette.{ext}"
+    )
+    assert tv["rip_only"]["folders"]["extra"] == "{show} ({year?})/Other/{extra_title}"

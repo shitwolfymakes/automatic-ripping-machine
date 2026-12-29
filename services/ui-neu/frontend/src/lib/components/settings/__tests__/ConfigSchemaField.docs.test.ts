@@ -25,22 +25,40 @@ describe('ConfigSchemaField docs link', () => {
 		renderComponent(ConfigSchemaField, {
 			props: {
 				field: f({
-					key: 'tmdb_api_key',
-					label: 'TMDb API key',
+					key: 'makemkv_key',
+					label: 'MakeMKV key',
 					signup_url: 'https://www.themoviedb.org/signup'
 				}),
 				value: ''
 			}
 		});
-		expect(docs('TMDb API key')).toHaveAttribute('href', 'https://developer.themoviedb.org/docs/getting-started');
-		expect(docs('TMDb API key')).toHaveAttribute('data-field-id', 'config.tmdb_api_key');
-		const input = screen.getByRole('textbox', { name: 'TMDb API key' });
+		expect(docs('MakeMKV key').getAttribute('href')).toContain('guide/makemkv');
+		expect(docs('MakeMKV key')).toHaveAttribute('data-field-id', 'config.makemkv_key');
+		const input = screen.getByRole('textbox', { name: 'MakeMKV key' });
 		expect(document.querySelector('label.field-label')).toHaveAttribute('for', input.id);
 		expect(screen.getByRole('link', { name: /Get a free key/ })).toHaveAttribute(
 			'href',
 			'https://www.themoviedb.org/signup'
 		);
 		expect(screen.getByText('Help')).toBeInTheDocument();
+	});
+
+	it("links a provider setting to the documentation its provider names, not the registry's", () => {
+		renderComponent(ConfigSchemaField, {
+			props: {
+				field: f({ key: 'provider_settings.tvdb.api_key', tier: 'secret', label: 'TVDb API key' }),
+				value: ''
+			}
+		});
+		expect(docs('TVDb API key')).toHaveAttribute('href', 'https://github.com/thetvdb/v4-api');
+		expect(docs('TVDb API key')).toHaveAttribute('data-field-id', 'config.provider_settings.tvdb.api_key');
+	});
+
+	it('shows no link for a provider setting without documentation', () => {
+		renderComponent(ConfigSchemaField, {
+			props: { field: f({ key: 'provider_settings.thediscdb.refreshed_at', label: 'Refreshed' }), value: '' }
+		});
+		expect(screen.queryByRole('link', { name: /^Docs for/ })).toBeNull();
 	});
 
 	it('shows no link for an opted-out field', () => {
@@ -76,10 +94,10 @@ describe('ConfigSchemaField docs link', () => {
 		expect(docs('Provider')).toBeInTheDocument();
 		cleanup();
 		renderComponent(ConfigSchemaField, {
-			props: { field: f({ key: 'omdb_api_key', tier: 'secret', label: 'OMDb key' }), value: '' }
+			props: { field: f({ key: 'makemkv_key', tier: 'secret', label: 'MakeMKV key' }), value: '' }
 		});
-		expect(document.getElementById('setting-control-omdb_api_key')).toBe(screen.getByLabelText('OMDb key'));
-		expect(docs('OMDb key')).toHaveAttribute('href', 'https://www.omdbapi.com/');
+		expect(document.getElementById('setting-control-makemkv_key')).toBe(screen.getByLabelText('MakeMKV key'));
+		expect(docs('MakeMKV key').getAttribute('href')).toContain('guide/makemkv');
 	});
 
 	it('captions a ranked list and a read-only value, each with its link', () => {

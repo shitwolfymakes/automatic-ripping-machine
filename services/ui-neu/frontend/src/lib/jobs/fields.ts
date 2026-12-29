@@ -1,9 +1,11 @@
 import type { JobView, RipInvocation, RipMethod } from '$lib/types/api.gen';
+import { providerIdLink } from '$lib/settings/provider-labels';
+import { metadataProviders } from '$lib/stores/metadata-providers.svelte';
 import { statusLabel } from '$lib/jobs/status-format';
 import { readJobMetadata, type JobMetadata } from '$lib/jobs/metadata';
-import { discTypeLabel } from '$lib/jobs/type';
+import { discTypeLabel, videoKindOf } from '$lib/jobs/type';
 import { isAwaitingIdentity, isInProgress, isLive } from '$lib/jobs/status-groups';
-import { parkedSessionLine } from '$lib/sessions/parked-session';
+import { parkedSessionNames } from '$lib/sessions/parked-session';
 import { driveLabel } from '$lib/drives/name';
 import type { DriveSummary } from '$lib/api/dashboard';
 
@@ -15,7 +17,6 @@ export interface MetadataField {
 	mono?: boolean;
 	link?: string;
 	isSelect?: boolean;
-	empty?: boolean;
 	/** The job field an admin edits in place in this cell. */
 	edit?: EditableJobField;
 	/** The CD music field an admin edits in place in this cell, as text. */
@@ -35,8 +36,6 @@ export function videoTypeLabel(vt: string | null | undefined): string {
 	if (!vt) return 'Unknown';
 	return VIDEO_TYPE_LABELS[vt.toLowerCase()] ?? vt;
 }
-
-const FIELD_GRID_WIDTH = 4;
 
 /** An in-place-editable number cell: shows the number or '-', edits from the number or ''. */
 function editableNumberField(label: string, edit: EditableJobField, value: number | null | undefined): MetadataField {
@@ -81,12 +80,12 @@ function stateLabel(job: JobView, parked: string | null): string {
 	return parked ? 'Waiting' : 'Waiting for session';
 }
 
-function stateFields(job: JobView, sessionNames?: Map<string, string>, transcodeEnabled = true): MetadataField[] {
+function stateFields(job: JobView, sessionNames?: Map<string, string>): MetadataField[] {
 	// A ripped job that is waiting for the operator is live (it can still change)
 	// but nothing is running, so it is neither "In progress" nor "Finished". A
 	// job with a parked session is not waiting for one: the Session row below
 	// names the session that is waiting.
-	const parked = parkedSessionLine(job, sessionNames ?? new Map(), transcodeEnabled);
+	const parked = parkedSessionNames(job, sessionNames ?? new Map());
 	const fields: MetadataField[] = [{ label: 'State', value: stateLabel(job, parked) }];
 	if (parked) fields.push({ label: 'Session', value: parked });
 	return fields;
@@ -111,25 +110,26 @@ function posterFields(job: JobView): MetadataField[] {
 	return [];
 }
 
+/** One cell per provider id the job has, in the provider list's order, labelled and linked as the list says. A CD
+ * shows only the ids of music providers; a disc only those of the others. */
 function externalIdFields(md: JobMetadata, discType: JobView['disc_type']): MetadataField[] {
-	const fields: MetadataField[] = [];
-	if (md.imdb_id && discType !== 'cd') {
-		fields.push({ label: 'IMDb', value: md.imdb_id, link: `https://www.imdb.com/title/${md.imdb_id}` });
-	}
-	if (md.tmdb_id) {
-		fields.push({ label: 'TMDB', value: md.tmdb_id, link: `https://www.themoviedb.org/movie/${md.tmdb_id}` });
-	}
-	if (md.tvdb_id) {
-		fields.push({ label: 'TVDB', value: md.tvdb_id, link: `https://www.thetvdb.com/dereferrer/series/${md.tvdb_id}` });
-	}
-	return fields;
+	const ids = md.external_ids ?? {};
+	const music = discType === 'cd';
+	return metadataProviders.list
+		.filter((p) => p.id_key && ids[p.id_key] && p.kinds.includes('music') === music)
+		.map((p) => {
+			const id = ids[p.id_key as string];
+			return { label: p.id_label ?? p.label, value: id, link: providerIdLink(p, id, ids) };
+		});
 }
 
 function metadataJsonFields(job: JobView, tv: boolean): MetadataField[] {
 	const md = readJobMetadata(job.metadata_json, job);
 	const fields: MetadataField[] = [];
-	if (md.video_type) {
-		fields.push({ label: 'Type', value: videoTypeLabel(md.video_type) });
+	// A video disc with no media type yet reads as a Movie, as the title bar's guest badge did.
+	const type = md.video_type ?? (videoKindOf(job.disc_type, job.media_type).isVideo ? 'movie' : null);
+	if (type) {
+		fields.push({ label: 'Type', value: videoTypeLabel(type) });
 	}
 	fields.push(...externalIdFields(md, job.disc_type));
 	if (tv || md.season) {
@@ -159,35 +159,53 @@ function metadataJsonFields(job: JobView, tv: boolean): MetadataField[] {
 	return fields;
 }
 
-/** Fill the last grid row with empty cells so the rows are always full. */
-function padToRow(fields: MetadataField[], width: number): MetadataField[] {
-	const remainder = fields.length % width;
-	if (remainder === 0) return fields;
-	const padding: MetadataField[] = Array.from({ length: width - remainder }, () => ({
-		label: '',
-		value: '',
-		empty: true
-	}));
-	return [...fields, ...padding];
-}
-
 // JobView exposes only a small set of fields. Richer metadata
-// (video_type, label, devpath, multi_title, crc_id, imdb_id, season,
+// (video_type, label, devpath, crc_id, imdb_id, season,
 // tvdb_id, artist/album, output paths, stop_time, job_length, …) is not carried
 // by JobView, so those fields are dropped here rather than synthesized.
 export function buildMetadataFields(
 	job: JobView,
 	drives?: Record<string, DriveSummary> | null,
-	sessionNames?: Map<string, string>,
-	transcodeEnabled = true
+	sessionNames?: Map<string, string>
 ): MetadataField[] {
 	const tv = job.media_type === 'tv';
-	const fields = [
+	return [
 		...baseFields(job, drives),
-		...stateFields(job, sessionNames, transcodeEnabled),
+		...stateFields(job, sessionNames),
 		...discPositionFields(job, tv),
 		...posterFields(job),
 		...metadataJsonFields(job, tv)
 	];
-	return padToRow(fields, FIELD_GRID_WIDTH);
+}
+
+export interface FactGroup {
+	key: 'disc' | 'job' | 'sources';
+	fields: MetadataField[];
+}
+
+const DISC_FACTS = new Set(['Disc Type', 'Drive', 'Tracks', 'Disc #', 'Disc total', 'Titles']);
+
+function groupOf(field: MetadataField): FactGroup['key'] {
+	if (field.link || field.label === 'Poster') return 'sources';
+	return DISC_FACTS.has(field.label) ? 'disc' : 'job';
+}
+
+/** The job page's facts in the design's three columns: the disc, the job, and where its identity came from
+ *  (provider ids and the poster). Same facts as buildMetadataFields, in its order; a column
+ *  with nothing in it is left out. */
+export function buildFactGroups(
+	job: JobView,
+	drives?: Record<string, DriveSummary> | null,
+	sessionNames?: Map<string, string>
+): FactGroup[] {
+	const fields = buildMetadataFields(job, drives, sessionNames);
+	const of = (key: FactGroup['key']) => fields.filter((f) => groupOf(f) === key);
+	// The design lists the provider ids before the poster.
+	const sources = of('sources').sort((a, b) => Number(a.label === 'Poster') - Number(b.label === 'Poster'));
+	const groups: FactGroup[] = [
+		{ key: 'disc', fields: of('disc') },
+		{ key: 'job', fields: of('job') },
+		{ key: 'sources', fields: sources }
+	];
+	return groups.filter((g) => g.fields.length > 0);
 }

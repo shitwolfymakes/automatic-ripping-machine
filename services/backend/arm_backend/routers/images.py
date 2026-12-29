@@ -13,7 +13,7 @@ from fastapi.responses import JSONResponse, Response
 from arm_backend import image_cache
 from arm_backend.auth import require_jwt, require_writer
 from arm_backend.config import settings
-from arm_backend.metadata.poster import COVERART_GROUP_FRONT_URL_TEMPLATE
+from arm_backend.metadata.providers.registry import image_host_suffixes, image_hosts, specs
 from arm_common import User
 
 logger = logging.getLogger("arm_backend.routers.images")
@@ -23,7 +23,7 @@ _NEGATIVE_TTL_SECONDS = 3600
 # The proxy is unauthenticated, so the negative cache must stay bounded: one
 # entry per distinct failing URL would otherwise grow for the process lifetime.
 _NEGATIVE_CACHE_MAX_ENTRIES = 1024
-_MAX_FETCH_BYTES = 2 * 1024 * 1024  # 2 MB — matches the cache cap; rejects oversized at fetch time
+_MAX_FETCH_BYTES = 2 * 1024 * 1024  # 2 MB — matches the cache cap; the default cap, and always the proxy's
 
 router = APIRouter(prefix="/api", tags=["images"])
 
@@ -50,33 +50,15 @@ def _sniff_image_type(content: bytes) -> str | None:
     return None
 
 
-_ALLOWED_IMAGE_HOSTS = {
-    "m.media-amazon.com",
-    "image.tmdb.org",
-    "images-na.ssl-images-amazon.com",
-    "coverartarchive.org",
-    "ia.media-imdb.com",
-    "static.tvmaze.com",  # TVmaze posters (checked 2026-10-16: direct 200, no redirect)
-    "artworks.thetvdb.com",  # TVDB posters (checked 2026-10-16: direct 200, no redirect)
-}
-
-# Suffix-matched hosts: a request/redirect host is allowed when it equals the
-# entry or ends with ".<entry>". Cover Art Archive 307s to archive.org, which
-# 302s to a per-request data-node subdomain (e.g. dn710304.ca.archive.org), so
-# the final host can't be exact-listed — match the apex + any subdomain.
-_ALLOWED_IMAGE_HOST_SUFFIXES = {
-    "archive.org",
-}
-
 # Cap redirect hops so a redirect loop can't hang or recurse.
 _MAX_REDIRECTS = 5
 
 
 def _allowed_image_hosts() -> frozenset[str]:
-    """Built-in allowlist plus any operator-added ARM_EXTRA_IMAGE_HOSTS.
+    """Every provider's image hosts plus any operator-added ARM_EXTRA_IMAGE_HOSTS.
 
-    Additive only — extras never remove a built-in (SSRF guard property)."""
-    return frozenset(_ALLOWED_IMAGE_HOSTS) | frozenset(settings.ARM_EXTRA_IMAGE_HOSTS)
+    Additive only — extras never remove a provider's host (SSRF guard property)."""
+    return image_hosts() | frozenset(settings.ARM_EXTRA_IMAGE_HOSTS)
 
 
 def _host_allowed(hostname: str | None) -> bool:
@@ -88,7 +70,7 @@ def _host_allowed(hostname: str | None) -> bool:
         return False
     if hostname in _allowed_image_hosts():
         return True
-    return any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in _ALLOWED_IMAGE_HOST_SUFFIXES)
+    return any(hostname == suffix or hostname.endswith(f".{suffix}") for suffix in image_host_suffixes())
 
 
 def _negative_cache_put(url: str, now: float) -> None:
@@ -132,8 +114,19 @@ def _split_fallback_group(url: str) -> tuple[str, str | None]:
     return clean_url, (fallback_group or None)
 
 
-class _ImageTooLarge(Exception):
-    """Raised by _read_capped_body when the body exceeds the size cap."""
+class ImageUnavailable(Exception):
+    """An image the guarded fetch could not provide; `detail` says why."""
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+        self.detail = detail
+
+
+class ImageTooLarge(ImageUnavailable):
+    """An image over the fetch's size cap; a smaller variant of it may still fit."""
+
+    def __init__(self) -> None:
+        super().__init__("Image too large")
 
 
 class _NotAnImage(Exception):
@@ -154,27 +147,31 @@ def _next_hop(fetch_url: str, resp: httpx.Response) -> str | None:
     return next_url
 
 
-async def _read_capped_body(resp: httpx.Response) -> bytes:
-    """Read the response body, raising _ImageTooLarge once it exceeds the size cap."""
+def _check_size(size: int, max_bytes: int | None) -> None:
+    """Raise ImageTooLarge when `size` bytes exceed `max_bytes`; None is no cap."""
+    if max_bytes is not None and size > max_bytes:
+        raise ImageTooLarge
+
+
+async def _read_capped_body(resp: httpx.Response, max_bytes: int | None) -> bytes:
+    """Read the response body, raising ImageTooLarge once it exceeds `max_bytes`."""
     chunks: list[bytes] = []
     total = 0
     async for chunk in resp.aiter_bytes():
         total += len(chunk)
-        if total > _MAX_FETCH_BYTES:
-            raise _ImageTooLarge
+        _check_size(total, max_bytes)
         chunks.append(chunk)
     return b"".join(chunks)
 
 
-async def _fetch_image(client: httpx.AsyncClient, start_url: str) -> tuple[bytes, str] | None:
+async def _fetch_image(client: httpx.AsyncClient, start_url: str, max_bytes: int | None) -> tuple[bytes, str] | None:
     """Fetch one image, following CAA redirects manually with a per-hop SSRF guard.
 
     Returns (content, content type read from the body) on success, or None when
     the chain terminates in a 404 (CAA returns 404 for entities with no art) or
     exhausts the redirect budget — both let the caller try a fallback. Raises
-    httpx.HTTPError for transport/other-status failures, _ImageTooLarge when
-    the body exceeds the cap and _NotAnImage when the body is not an image; the
-    caller maps those to a 404 response."""
+    httpx.HTTPError for transport/other-status failures, ImageTooLarge when
+    the body exceeds `max_bytes` and _NotAnImage when the body is not an image."""
     fetch_url = start_url
     for _ in range(_MAX_REDIRECTS + 1):
         async with client.stream("GET", fetch_url) as resp:
@@ -189,7 +186,7 @@ async def _fetch_image(client: httpx.AsyncClient, start_url: str) -> tuple[bytes
             if resp.status_code == 404:
                 return None
             resp.raise_for_status()
-            content = await _read_capped_body(resp)
+            content = await _read_capped_body(resp, max_bytes)
             media_type = _sniff_image_type(content)
             if media_type is None:
                 raise _NotAnImage
@@ -222,27 +219,23 @@ def _cached_image(safe_url: str) -> tuple[bytes, str] | None:
     return content, media_type
 
 
-def _group_cover_url(release_url: str, fallback_group: str) -> str:
-    """The release-group cover in the same size variant as `release_url` (`front-250` when it names none)."""
-    group_url = COVERART_GROUP_FRONT_URL_TEMPLATE.format(mbid=fallback_group)
-    size = urlparse(release_url).path.rsplit("/", 1)[-1]
-    if size.startswith("front-"):
-        group_url = f"{group_url.rsplit('/', 1)[0]}/{size}"
-    return group_url
+def _fallback_url(url: str, fallback_key: str) -> str | None:
+    """The image the provider serving `url` shows instead when it has none; None when no provider offers one."""
+    fallbacks = (s.image_fallback for s in specs() if s.image_fallback is not None)
+    return next((found for fallback in fallbacks if (found := fallback(url, fallback_key)) is not None), None)
 
 
 async def _fetch_with_fallback(
-    client: httpx.AsyncClient, safe_url: str, fallback_group: str | None
+    client: httpx.AsyncClient, safe_url: str, fallback_group: str | None, max_bytes: int | None
 ) -> tuple[bytes, str] | None:
-    """Fetch the image, falling back to the release-group cover when the release has none."""
-    fetched = await _fetch_image(client, safe_url)
-    # On a release-level 404, fall back to the album's release-group
-    # cover (Picard model) — re-validating the constructed host.
-    if fetched is None and fallback_group:
-        group_url = _group_cover_url(safe_url, fallback_group)
+    """Fetch the image, falling back to the provider's fallback image (a release's group cover) when it has none."""
+    fetched = await _fetch_image(client, safe_url, max_bytes)
+    # On a 404, fall back to the fallback image, re-validating the constructed host.
+    group_url = _fallback_url(safe_url, fallback_group) if fetched is None and fallback_group else None
+    if group_url is not None:
         gp = urlparse(group_url)
         if gp.scheme in ("http", "https") and _host_allowed(gp.hostname):
-            fetched = await _fetch_image(client, group_url)
+            fetched = await _fetch_image(client, group_url, max_bytes)
     return fetched
 
 
@@ -254,21 +247,32 @@ def _store_quietly(safe_url: str, content: bytes, safe_type: str) -> None:
         logger.warning("image cache write failed; serving uncached", exc_info=True)
 
 
-class ImageUnavailable(Exception):
-    """An image the guarded fetch could not provide; `detail` says why."""
+def _too_large_key(safe_url: str, max_bytes: int | None) -> str:
+    """The negative-cache key for `safe_url` found over `max_bytes`. Each cap
+    has its own, so a fetch allowed more is not refused by a smaller cap's
+    failure; it can't collide with a plain key, which starts with the scheme."""
+    return f"{max_bytes}>{safe_url}"
 
-    def __init__(self, detail: str) -> None:
-        super().__init__(detail)
-        self.detail = detail
+
+def _raise_if_negatively_cached(safe_url: str, max_bytes: int | None, now: float) -> None:
+    """Raise what a recent failed fetch of `safe_url` raised: `ImageTooLarge`
+    when it was too large for this same cap, so a caller can still try a
+    smaller variant; `ImageUnavailable` for any other failure."""
+    if _NEGATIVE_CACHE.get(_too_large_key(safe_url, max_bytes), 0.0) > now:
+        raise ImageTooLarge
+    if _NEGATIVE_CACHE.get(safe_url, 0.0) > now:
+        raise ImageUnavailable("Image unavailable")
 
 
-async def fetch_allowed_image(url: str) -> tuple[bytes, str]:
+async def fetch_allowed_image(url: str, max_bytes: int | None = _MAX_FETCH_BYTES) -> tuple[bytes, str]:
     """Fetch an external image through the allowlist, size cap, cache and
     negative cache, with the Cover Art Archive release-group fallback.
 
-    Returns (content, content type); raises `ImageUnavailable` with the
-    reason when the URL is refused or the image cannot be had. The one
-    fetch path for both the UI proxy and the transcoder's cover art.
+    `max_bytes` is the size cap (None for none): an image over it, fetched or
+    cached, raises `ImageTooLarge`. Returns (content, content type); raises
+    `ImageUnavailable` with the reason when the URL is refused or the image
+    cannot be had. The one fetch path for both the UI proxy and the
+    transcoder's cover art.
     """
     safe_url, fallback_group = _split_fallback_group(url)
     parsed = urlparse(safe_url)
@@ -279,22 +283,21 @@ async def fetch_allowed_image(url: str) -> tuple[bytes, str]:
 
     cached = _cached_image(safe_url)
     if cached is not None:
+        _check_size(len(cached[0]), max_bytes)
         return cached
 
     now = time.time()
-    neg_expiry = _NEGATIVE_CACHE.get(safe_url)
-    if neg_expiry is not None and neg_expiry > now:
-        raise ImageUnavailable("Image unavailable")
+    _raise_if_negatively_cached(safe_url, max_bytes, now)
 
     try:
         # Redirects are followed MANUALLY so every hop's host is re-validated
         # against the allowlist (no SSRF via redirect) — Cover Art Archive 307s
         # to archive.org then 302s to a per-request data-node subdomain.
         async with httpx.AsyncClient(timeout=10.0, follow_redirects=False) as client:
-            fetched = await _fetch_with_fallback(client, safe_url, fallback_group)
-    except _ImageTooLarge:
-        _negative_cache_put(safe_url, now)
-        raise ImageUnavailable("Image too large") from None
+            fetched = await _fetch_with_fallback(client, safe_url, fallback_group, max_bytes)
+    except ImageTooLarge:
+        _negative_cache_put(_too_large_key(safe_url, max_bytes), now)
+        raise
     except _NotAnImage:
         _negative_cache_put(safe_url, now)
         raise ImageUnavailable("Upstream body is not an image") from None

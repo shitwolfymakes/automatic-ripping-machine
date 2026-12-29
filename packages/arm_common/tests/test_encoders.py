@@ -9,12 +9,15 @@ from arm_common.encoders import (
     VENDOR_RANK,
     cpu_encoder_for,
     encoder_allowed_for_tool,
+    encoder_id_for_family,
     get_encoder,
     gpu_encoder_for,
     gpu_could_serve,
     gpu_encoders_for_vendor,
     gpu_is_eligible,
+    gpu_has_ten_bit,
     gpu_is_usable,
+    ten_bit_engine_encoder,
 )
 
 EXPECTED_IDS = [
@@ -125,3 +128,34 @@ def test_could_serve_ignores_probe_state() -> None:
     assert not gpu_could_serve(_gpu(enabled=False), get_encoder("any_h265"))
     assert not gpu_could_serve(unprobed, get_encoder("cpu_h265"))
     assert not gpu_could_serve(unprobed, get_encoder(PRESET_ENCODER_ID))
+
+
+def test_encoder_id_for_family():
+    assert encoder_id_for_family("x265") == "cpu_h265"
+    assert encoder_id_for_family("nvenc_h264") == "nvenc_h264"
+    assert encoder_id_for_family("qsv_h265") == "qsv_h265"
+    assert encoder_id_for_family("vce_h265") is None
+
+
+def test_ten_bit_variants_exist_in_the_schema(hb_raw):
+    names = {e["name"] for e in hb_raw["video_encoders"]}
+    variants = {ten_bit_engine_encoder(get_encoder(i)) for i in ("nvenc_h265", "nvenc_av1", "qsv_h265", "qsv_av1")}
+    assert variants <= names
+
+
+def test_no_ten_bit_probe_for_h264_or_vaapi():
+    assert ten_bit_engine_encoder(get_encoder("nvenc_h264")) is None
+    assert ten_bit_engine_encoder(get_encoder("vaapi_h265")) is None
+
+
+def test_ten_bit_only_kinds_are_not_usable_or_eligible() -> None:
+    gpu = _gpu(encoder_kinds=["h265_10"])
+    assert not gpu_is_usable(gpu)
+    assert not gpu_is_eligible(gpu, "h265_10")
+
+
+def test_gpu_has_ten_bit() -> None:
+    gpu = _gpu(encoder_kinds=["h265", "h265_10"])
+    assert gpu_has_ten_bit(gpu, "h265")
+    assert not gpu_has_ten_bit(gpu, "av1")
+    assert not gpu_has_ten_bit(_gpu(encoder_kinds=None), "h265")

@@ -9,9 +9,30 @@ class DiscType(StrEnum):
     UNKNOWN = "unknown"
 
 
+class DeinterlaceBehaviour(StrEnum):
+    AUTO = "auto"
+    ALWAYS = "always"
+    OFF = "off"
+
+
+class HwDecodeBehaviour(StrEnum):
+    AUTO = "auto"
+    OFF = "off"
+
+
+class TenBitBehaviour(StrEnum):
+    ALLOW_8BIT = "allow_8bit"
+    REQUIRE_10BIT = "require_10bit"
+
+
+class LanguageListsBehaviour(StrEnum):
+    FILL = "fill"
+    LEAVE = "leave"
+
+
 # Video discs: a miss parks in review with every title listed, and an
-# unidentified rip of one finishes plain ripped. Any other disc that misses
-# keeps the plain miss path.
+# unidentified rip of one finishes plain ripped, and a job's version policy
+# applies only to them. Any other disc that misses keeps the plain miss path.
 VIDEO_DISC_TYPES: frozenset[DiscType] = frozenset({DiscType.DVD, DiscType.BLURAY})
 
 
@@ -26,6 +47,12 @@ class ScanFailureReason(StrEnum):
     PROBE_TIMEOUT = "probe_timeout"
     MAKEMKV_EXPIRED = "makemkv_expired"
     MAKEMKV_ERROR = "makemkv_error"
+    # MakeMKV read the disc but listed no titles (the background title read of a structure scan).
+    NO_TITLES = "no_titles"
+    # A retried title read found the disc gone from the drive.
+    NO_DISC = "no_disc"
+    # A retried title read found the drive busy with another job's pipeline.
+    DRIVE_BUSY = "drive_busy"
 
 
 class DriveStatus(StrEnum):
@@ -194,8 +221,11 @@ class TrackStatus(StrEnum):
     IN_PROGRESS = "in_progress"
     DONE = "done"
     FAILED = "failed"
-    # Unticked at Start in a per-title rip: never read, so no file will exist.
+    # Unticked before a per-title rip reached it: never read, so no file will exist.
     SKIPPED = "skipped"
+    # Cancelled by the operator mid-rip: its run was killed, or its output discarded. Neither a rip nor a
+    # failure; the title is excluded from the rip's outcome and gets no transcode.
+    CANCELLED = "cancelled"
 
 
 class TrackKind(StrEnum):
@@ -208,7 +238,7 @@ class TrackKind(StrEnum):
 class RipMethod(StrEnum):
     """How a DVD/BD job picks its rip invocation: by the ticks at Start, or always one way."""
 
-    # Per title when Start leaves an eligible title unticked, else one pass over the whole disc.
+    # One pass over the whole disc when the ticked titles make up enough of it, else per title.
     AUTO = "auto"
     # Always one `makemkvcon mkv … all`.
     MKV_ALL = "mkv_all"
@@ -232,41 +262,66 @@ class TrackRole(StrEnum):
 
     MAIN = "main"
     EPISODE = "episode"
-    EXTRA = "extra"
     TRAILER = "trailer"
-    OTHER = "other"
+    FEATURETTE = "featurette"
+    DELETED_SCENE = "deleted_scene"
+    BEHIND_THE_SCENES = "behind_the_scenes"
+    INTERVIEW = "interview"
+    SHORT = "short"
+    # The generic extra: TheDiscDB `Extra` and any type it adds later.
+    EXTRA = "extra"
 
 
-class ExternalService(StrEnum):
-    """An external service the backend calls over HTTP. The value is the id
-    config, stored provider keys and attempt records use."""
-
-    TMDB = "tmdb"
-    OMDB = "omdb"
-    TVDB = "tvdb"
-    TVMAZE = "tvmaze"
-    MUSICBRAINZ = "musicbrainz"
-    ARM_SERVER = "arm_server"
-
-
-class IdentifyAttemptStep(StrEnum):
-    """The lookup an identify attempt belongs to."""
-
-    FINGERPRINT = "fingerprint"
-    DISC_ID = "disc_id"
-    TITLE = "title"
-    IMDB = "imdb"
+# The roles whose output is an extra: every role but MAIN and EPISODE. A movie session names each with its own
+# template (`sessions.extras_templates`).
+EXTRA_ROLES: tuple[TrackRole, ...] = (
+    TrackRole.TRAILER,
+    TrackRole.FEATURETTE,
+    TrackRole.DELETED_SCENE,
+    TrackRole.BEHIND_THE_SCENES,
+    TrackRole.INTERVIEW,
+    TrackRole.SHORT,
+    TrackRole.EXTRA,
+)
 
 
-class IdentifyAttemptOutcome(StrEnum):
-    """How one identify attempt ended."""
+class TitleClass(StrEnum):
+    """What the classifier (arm_common.title_classes) decides about one scanned
+    Blu-ray title."""
 
-    HIT = "hit"
-    MISS = "miss"
-    TIMEOUT = "timeout"
-    ERROR = "error"
-    NOT_CONFIGURED = "not_configured"
-    NO_SOURCES = "no_sources"
+    # Kept; unique, or the representative of a group.
+    PRIMARY = "primary"
+    # Kept; one of >= 2 distinct cuts of the feature.
+    EDITION = "edition"
+    # Same clip sequence as the kept title, or a raw .m2ts a playlist covers.
+    DUPLICATE = "duplicate"
+    # Same clip set as the kept title, different order.
+    DECOY = "decoy"
+    # The kept title's clips plus one or two short extras (disclaimer, intro).
+    VARIANT = "variant"
+    # Another angle of the kept title's playlist.
+    ANGLE = "angle"
+    # The kept title's clips minus one or two short ones (a copy without chapters).
+    SUBSET = "subset"
+    # The kept title's clips in the other dimension (the 2D twin of a 3D title, or the reverse).
+    VIEW = "view"
+    # One or two short clips played over and over.
+    LOOP = "loop"
+    # A title MakeMKV leaves out whose clips a kept title already plays.
+    REPEAT = "repeat"
+
+
+class KeptBy(StrEnum):
+    """Why a kept title won its group of titles that play the same feature."""
+
+    # It is the only one with a playlist name.
+    PLAYLIST_NAME = "playlist_name"
+    # TheDiscDB calls it the main movie.
+    THEDISCDB = "thediscdb"
+    # Nothing set it apart: the lowest-numbered title.
+    FIRST_LISTED = "first_listed"
+    # The operator made it the kept title.
+    OPERATOR = "operator"
 
 
 class MediaType(StrEnum):
@@ -275,6 +330,63 @@ class MediaType(StrEnum):
     MUSIC = "music"
     DATA = "data"
     ISO = "iso"
+
+
+class MusicTagField(StrEnum):
+    """What a music session writes into each encoded track: one value per
+    `MusicTags` field, then the embedded cover. Settings order."""
+
+    ARTIST = "artist"
+    ALBUM_ARTIST = "album_artist"
+    ALBUM = "album"
+    TITLE = "title"
+    TRACK_NUMBER = "track_number"
+    TRACK_TOTAL = "track_total"
+    DISC_NUMBER = "disc_number"
+    YEAR = "year"
+    GENRE = "genre"
+    MUSICBRAINZ_RELEASE_ID = "musicbrainz_release_id"
+    COVER = "cover"
+
+
+class MusicCoverSize(StrEnum):
+    """The Cover Art Archive front cover a music session embeds: a thumbnail
+    whose longest side is this many pixels, or the image as uploaded. The
+    archive sends the original when it is smaller than the size asked for."""
+
+    PX_250 = "250"
+    PX_500 = "500"
+    PX_1200 = "1200"
+    SOURCE = "source"
+
+
+class MusicCoverMaxSize(StrEnum):
+    """The largest cover file a music session embeds. A Cover Art Archive cover
+    over it gives way to the next smaller size; UNLIMITED embeds any size."""
+
+    KB_500 = "500kb"
+    MB_1 = "1mb"
+    MB_2 = "2mb"
+    MB_5 = "5mb"
+    MB_10 = "10mb"
+    UNLIMITED = "unlimited"
+
+
+class MusicGenreLimit(StrEnum):
+    """How many genres a music session writes into the genre tag, the most
+    voted first. UNLIMITED writes every genre the release has."""
+
+    G_1 = "1"
+    G_2 = "2"
+    G_3 = "3"
+    G_4 = "4"
+    G_5 = "5"
+    G_6 = "6"
+    G_7 = "7"
+    G_8 = "8"
+    G_9 = "9"
+    G_10 = "10"
+    UNLIMITED = "unlimited"
 
 
 # Encoding settings do not depend on whether a video is a film or an episode,
@@ -288,6 +400,34 @@ def transcode_preset_media_types(session_media_type: MediaType) -> frozenset[Med
     if session_media_type in VIDEO_MEDIA_TYPES:
         return VIDEO_MEDIA_TYPES
     return frozenset({session_media_type})
+
+
+class SessionReason(StrEnum):
+    """The routing rung that produced a job's session."""
+
+    PICKED = "picked"  # pending_session_id (card, manual trigger, whole-disc copy)
+    DRIVE_DEFAULT = "drive_default"
+    ROUTE = "route"  # session_routes (media_type, disc_type)
+    ROUTE_ANY_DISC = "route_any_disc"  # session_routes (media_type, NULL)
+    NONE = "none"
+
+
+class SessionNote(StrEnum):
+    """Why a routing rung was passed over."""
+
+    NO_DRIVE_DEFAULT = "no_drive_default"
+    VIRTUAL_DRIVE = "virtual_drive"  # an ISO rip's drive has no default
+    DRIVE_DEFAULT_INCOMPATIBLE = "drive_default_incompatible"
+    DRIVE_DEFAULT_MISSING = "drive_default_missing"
+    MEDIA_TYPE_UNKNOWN = "media_type_unknown"  # routes not consulted
+    NO_ROUTE = "no_route"
+
+
+class RipPresetReason(StrEnum):
+    """Where a job's rip preset comes from: its routed session, else the disc type's default."""
+
+    SESSION = "session"
+    DISC_TYPE_DEFAULT = "disc_type_default"
 
 
 class TrackSelection(StrEnum):
@@ -329,7 +469,7 @@ class MissMediaType(StrEnum):
 
 
 class MissTitlesKept(StrEnum):
-    """Which titles an unidentified disc keeps: every title, or what the routed
+    """Which titles an unidentified disc keeps: every film, or what the routed
     session's rip preset would keep."""
 
     ALL = "all"
@@ -357,6 +497,31 @@ class SessionApplicationStatus(StrEnum):
     DONE_PARTIAL = "done_partial"
     FAILED = "failed"
     CANCELLED = "cancelled"
+
+
+class ParkedReason(StrEnum):
+    """What holds a parked (WAITING_IDENTIFY) session application, and so what releases it."""
+
+    # Transcoding is switched off in Settings; switching it on redrains the application.
+    TRANSCODE_DISABLED = "transcode_disabled"
+    # No usable device verifies the session's pinned encoder; enabling or probing one redrains it.
+    ENCODER_UNAVAILABLE = "encoder_unavailable"
+    # Its HandBrake settings wait for a schema to check them against; storing one redrains it.
+    SCHEMA_PENDING = "schema_pending"
+    # Its profile requires 10-bit and no usable device verifies it; enabling or probing one redrains it.
+    TEN_BIT_UNAVAILABLE = "ten_bit_unavailable"
+    # Its output paths are already on disk or claimed by another live task; overwrite or remove them.
+    COLLISIONS = "collisions"
+    # The job is ripped but no track gives it an output: each is excluded or does not fit the session.
+    NO_OUTPUTS = "no_outputs"
+    # Its output path template cannot be filled for this job (a token with no value, say).
+    TEMPLATE = "template"
+    # The session's media type does not fit the job's.
+    MEDIA_MISMATCH = "media_mismatch"
+    # Its session, or the session's rip or transcode preset, was deleted.
+    SESSION_MISSING = "session_missing"
+    # It files a disc backup, and the job was ripped as titles: there is no backup track to file.
+    NO_BACKUP_TRACK = "no_backup_track"
 
 
 class TranscodeTaskStatus(StrEnum):

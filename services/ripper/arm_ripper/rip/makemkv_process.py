@@ -8,6 +8,7 @@ import contextlib
 import enum
 import logging
 import time
+from collections.abc import Mapping
 from typing import Any
 
 from arm_ripper.rip.makemkv_settle import (
@@ -190,9 +191,11 @@ async def run_makemkvcon(
     *,
     callbacks: RipCallbacks = _NO_CALLBACKS,
     eligible_source_indexes: list[int] | None = None,
+    first_output_number: int = 0,
     gate_disc_progress: bool = True,
     stop: asyncio.Event | None = None,
     watch: RunWatch | None = None,
+    env: Mapping[str, str] | None = None,
 ) -> str | None:
     """Run one makemkvcon invocation to completion, streaming its robot output
     into `state`. Returns None on a clean exit, else the error text: not on
@@ -203,12 +206,16 @@ async def run_makemkvcon(
     `watch` names the output the run should leave. When it allows ending on completion, a run that has said it is
     complete (MSG:5036/5037, or the save reaching 100 %), whose output is quiet and whose files are provably closed, is
     ended without waiting for it to exit, and that is no failure. Logs one INFO line about when the run completed.
-    Cancel-safe: a cancelled caller kills the subprocess before unwinding."""
+    Cancel-safe: a cancelled caller kills the subprocess before unwinding.
+
+    `first_output_number` is the `_tNN` number MakeMKV gives the first eligible title's file (see `stream_output`).
+    `env` is the run's environment (None: this process's)."""
     try:
         proc = await asyncio.create_subprocess_exec(
             *cmd,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            env=env,
         )
     except FileNotFoundError as e:
         return f"makemkvcon not on PATH: {e}"
@@ -220,6 +227,7 @@ async def run_makemkvcon(
             state,
             callbacks,
             eligible_source_indexes=eligible_source_indexes,
+            first_output_number=first_output_number,
             gate_disc_progress=gate_disc_progress,
         )
     )

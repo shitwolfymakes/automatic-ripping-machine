@@ -33,4 +33,23 @@ describe('StatusBadge', () => {
 		renderComponent(StatusBadge, { props: { status: 'complete' } });
 		expect(screen.getByText('Complete')).toBeInTheDocument();
 	});
+
+	it('the hero size uses the headline wording, the hero class and a spinning disc while work runs', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: 'ripping', size: 'hero' } });
+		const badge = screen.getByText('Ripping').closest('.badge')!;
+		expect(badge).toHaveClass('badge', 'badge-status', 'badge-hero');
+		expect(badge).toHaveAttribute('data-status', 'active');
+		expect(container.querySelector('.badge-hero-spin')).not.toBeNull();
+	});
+
+	it('the hero size shows no spinning disc once the work is done', () => {
+		const { container } = renderComponent(StatusBadge, { props: { status: 'awaiting_review', size: 'hero' } });
+		expect(screen.getByText('Waiting for review')).toBeInTheDocument();
+		expect(container.querySelector('.badge-hero-spin')).toBeNull();
+	});
+
+	it('the default size keeps the short label and no hero class', () => {
+		renderComponent(StatusBadge, { props: { status: 'awaiting_review' } });
+		expect(screen.getByText('Ready: review')).not.toHaveClass('badge-hero');
+	});
 });

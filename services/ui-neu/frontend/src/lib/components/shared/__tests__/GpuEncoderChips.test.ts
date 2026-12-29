@@ -42,4 +42,27 @@ describe('GpuEncoderChips', () => {
 		expect(screen.queryByText('Not tested')).not.toBeInTheDocument();
 		expect(screen.queryByText('Nothing verified')).not.toBeInTheDocument();
 	});
+
+	it('spells out a 10-bit encoder kind', () => {
+		renderComponent(GpuEncoderChips, {
+			props: { gpu: { ...gpu, probed_at: '2026-09-01T00:00:00Z', encoder_kinds: ['h265', 'h265_10'] } }
+		});
+		expect(screen.getByText('H265 available')).toBeInTheDocument();
+		expect(screen.getByText('H265 10-bit available')).toBeInTheDocument();
+	});
+
+	it.each([
+		['with encoders', ['h264']],
+		['with none verified', []]
+	])('says how long ago a GPU %s was tested', (_name, encoder_kinds) => {
+		// Results stay as they are across an update until the GPU is tested again.
+		const probed_at = new Date(Date.now() - 49 * 3_600_000).toISOString();
+		renderComponent(GpuEncoderChips, { props: { gpu: { ...gpu, probed_at, encoder_kinds } } });
+		expect(screen.getByTestId('gpu-tested')).toHaveTextContent('Tested 2d ago');
+	});
+
+	it('gives no test time for a GPU that was never probed', () => {
+		renderComponent(GpuEncoderChips, { props: { gpu } });
+		expect(screen.queryByTestId('gpu-tested')).not.toBeInTheDocument();
+	});
 });

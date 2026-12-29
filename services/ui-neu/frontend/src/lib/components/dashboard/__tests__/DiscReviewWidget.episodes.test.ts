@@ -151,7 +151,10 @@ describe('DiscReviewWidget episode matching', () => {
 	it('the episode status line opens the panel in place', async () => {
 		renderCard({
 			...TV,
-			metadata_json: { flags: {}, identity_claims: { sources: { episodes_tvmaze: { status: 'ok' } } } }
+			metadata_json: {
+				flags: {},
+				identity_claims: { sources: { 'placement:episode_runtime:tvmaze': { status: 'ok' } } }
+			}
 		} as Partial<JobView>);
 		const line = await screen.findByTestId('episode-status');
 		expect(line.querySelector('a')).toBeNull();
@@ -185,7 +188,10 @@ describe('DiscReviewWidget episode matching', () => {
 			episodes_unsure: true,
 			wait_start_time: new Date().toISOString(),
 			metadata_json: {
-				identity_claims: { sources: { episodes_tmdb: { status: 'ok', suggestion: true } }, unsure: true }
+				identity_claims: {
+					sources: { 'placement:episode_runtime:tmdb': { status: 'ok', suggestion: true } },
+					unsure: true
+				}
 			}
 		} as Partial<JobView>;
 		mockFetchJob.mockResolvedValue({

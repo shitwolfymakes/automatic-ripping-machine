@@ -55,7 +55,7 @@ def test_slim_carries_arm_owned_and_encoder_specific_keys(hb_schema):
     view = slim_view(hb_schema)
     assert view.arm_owned_keys == sorted(ARM_OWNED_KEYS)
     assert view.encoder_specific_keys == sorted(ENCODER_SPECIFIC_KEYS)
-    assert "VideoHWDecode" in view.arm_owned_keys
+    assert "VideoHWDecode" not in view.arm_owned_keys
     assert "VideoQualitySlider" in view.encoder_specific_keys
 
 
@@ -117,6 +117,6 @@ def test_slim_labels_only_for_allowed_values(hb_schema, monkeypatch):
 
 
 def test_slim_exposes_hidden_keys(hb_schema):
-    assert slim_view(hb_schema).hidden_keys == ["VideoScaler"]
+    assert slim_view(hb_schema).hidden_keys == ["VideoHWDecode", "VideoScaler"]
     assert _key(hb_schema, "VideoScaler").source is None
     assert _key(hb_schema, "VideoScaler").option_labels is None

@@ -2,8 +2,6 @@
 	// The active job row's expanded panel: the large poster, the title link and
 	// the job's facts in a table.
 	import type { JobView } from '$lib/types/api.gen';
-	import LiveProgressLine from '../../jobs/LiveProgressLine.svelte';
-	import type { LiveSample } from '$lib/live/feeds';
 	import StatusBadge from '../../shared/StatusBadge.svelte';
 	import DiscTypeIcon from '../../shared/DiscTypeIcon.svelte';
 	import PosterImage from '../../shared/PosterImage.svelte';
@@ -16,15 +14,9 @@
 		job: JobView;
 		/** The type pill's label and colours. */
 		typeConfig: VideoTypeConfig;
-		/** Whether the job is in progress, which gates the Progress cell. */
-		active: boolean;
-		/** The live sample the row's header shows, so both read the same progress. */
-		sample: LiveSample | null;
-		/** The progress bar's colour variable. */
-		colorVar: string | null;
 	}
 
-	let { job, typeConfig, active, sample, colorVar }: Props = $props();
+	let { job, typeConfig }: Props = $props();
 
 	// No tracks, or a total of 0, hides the count.
 	let tracksLabel = $derived(
@@ -86,16 +78,6 @@
 					<td class="job-active-row-detail-value">
 						{#if tracksLabel}
 							{tracksLabel}
-						{:else}
-							-
-						{/if}
-					</td>
-				</tr>
-				<tr>
-					<td class="job-active-row-detail-label">Progress</td>
-					<td class="job-active-row-detail-value" colspan="3">
-						{#if active && sample?.pct != null}
-							<LiveProgressLine {sample} {colorVar} />
 						{:else}
 							-
 						{/if}

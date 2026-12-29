@@ -16,6 +16,7 @@ from arm_backend.transcode_apply import (
     _build_track_ctx,
     _track_kinds_for_media,
     compute_outputs,
+    ResolvedTask,
     find_collisions,
     is_passthrough_preset,
     stat_exists,
@@ -38,6 +39,11 @@ from arm_common.enums import TrackKind
 from arm_common.models import Track, TranscodeTask
 
 from tests._fakes import FakeSession
+
+
+def _resolved(*paths: str) -> list[ResolvedTask]:
+    """One resolved task per path, for tracks trk_0, trk_1, ..."""
+    return [ResolvedTask(f"trk_{i}", path) for i, path in enumerate(paths)]
 
 
 def _job(meta: dict | None = None) -> Job:
@@ -90,12 +96,18 @@ def test_track_kinds_for_media_all_types() -> None:
 
 
 def test_build_track_ctx_reads_music_title_and_preset() -> None:
-    job = _job({"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"})
+    job = _job({"music": {"tracks": [{"title": "Opening Theme"}], "artist": "Band", "album": "LP"}})
     ctx = _build_track_ctx(job, _track(index=1), _tp())
     assert ctx["track_title"] == "Opening Theme"
     assert ctx["artist"] == "Band"
     assert ctx["transcode_slug"] == "plex-1080p"
     assert ctx["ext"] == "flac"
+
+
+def test_music_track_listing_ignores_a_top_level_tracks_key() -> None:
+    # The top-level listing is not read: the audio track falls back to its number.
+    job = _job({"tracks": [{"title": "Old"}]})
+    assert _build_track_ctx(job, _track(index=1), None)["track_title"] == "Track 01"
 
 
 def test_build_track_ctx_no_preset_blank_slug() -> None:
@@ -113,18 +125,18 @@ def test_build_track_ctx_no_preset_blank_slug() -> None:
 def test_build_track_ctx_untitled_audio_track_falls_back_to_its_number(tracks: list[object]) -> None:
     # A CD may be identified with tracks left untitled: the title is then
     # "Track NN", padded like {track}, so a required {track_title} still renders.
-    assert _build_track_ctx(_job({"tracks": tracks}), _track(index=1), None)["track_title"] == "Track 01"
-    assert _build_track_ctx(_job({"tracks": tracks}), _track(index=12), None)["track_title"] == "Track 12"
+    assert _build_track_ctx(_job({"music": {"tracks": tracks}}), _track(index=1), None)["track_title"] == "Track 01"
+    assert _build_track_ctx(_job({"music": {"tracks": tracks}}), _track(index=12), None)["track_title"] == "Track 12"
 
 
 def test_build_track_ctx_untitled_video_track_stays_blank() -> None:
-    ctx = _build_track_ctx(_job({"tracks": []}), _track(kind=TrackKind.VIDEO_TITLE), None)
+    ctx = _build_track_ctx(_job({"music": {"tracks": []}}), _track(kind=TrackKind.VIDEO_TITLE), None)
     assert (ctx["artist"], ctx["album"], ctx["track_title"]) == ("", "", "")
 
 
 @pytest.mark.parametrize(
     "meta",
-    [{}, {"music": {"artist": "", "album": "   "}}, {"artist": " / ", "album": None}],
+    [{}, {"music": {"artist": "", "album": "   "}}, {"music": {"artist": " / ", "album": None}}],
     ids=["absent", "blank", "sanitised-away"],
 )
 def test_build_track_ctx_blank_music_identity_falls_back_to_defaults(meta: dict) -> None:
@@ -163,7 +175,7 @@ def test_compute_outputs_no_relevant_tracks() -> None:
 
 
 def test_compute_outputs_resolves_path() -> None:
-    job = _job({"tracks": [{"title": "Song One"}]})
+    job = _job({"music": {"tracks": [{"title": "Song One"}]}})
     out = compute_outputs(job, [_track(index=1)], _session(), _tp())
     assert len(out) == 1
     assert out[0].output_path.endswith(".flac")
@@ -190,7 +202,7 @@ def test_compute_outputs_cd_with_untitled_tracks_applies_with_track_numbers() ->
 
 
 async def test_find_collisions_empty_paths() -> None:
-    assert await find_collisions(FakeSession(), [], Path("/media")) == []  # type: ignore[arg-type]
+    assert await find_collisions(FakeSession(), _resolved(), Path("/media"), job_id="job_applying") == []  # type: ignore[arg-type]
 
 
 async def test_find_collisions_existing_task(tmp_path: Path) -> None:
@@ -206,9 +218,10 @@ async def test_find_collisions_existing_task(tmp_path: Path) -> None:
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, ["a.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].reason == "existing_task"
     assert cols[0].existing_task_id == "txt_live"
+    assert cols[0].track_ids == ["trk_0"]
     # No session_applications row seeded for sap_1 — defensive: leaves None
     # rather than raising.
     assert cols[0].existing_job_id is None
@@ -240,7 +253,7 @@ async def test_find_collisions_existing_task_populates_job_id(tmp_path: Path) ->
             overwrite=False,
         )
     ]
-    cols = await find_collisions(db, ["a.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].existing_job_id == "job_owner"
 
 
@@ -258,7 +271,7 @@ async def test_find_collisions_existing_task_without_application_id(tmp_path: Pa
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, ["a.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert len(cols) == 1
     assert cols[0].reason == "existing_task"
     assert cols[0].existing_task_id == "txt_live"
@@ -267,16 +280,21 @@ async def test_find_collisions_existing_task_without_application_id(tmp_path: Pa
 
 async def test_find_collisions_on_disk(tmp_path: Path) -> None:
     (tmp_path / "b.flac").write_text("x")
-    cols = await find_collisions(FakeSession(), ["b.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(FakeSession(), _resolved("b.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert cols[0].reason == "on_disk"
+    assert cols[0].track_ids == ["trk_0"]
     assert cols[0].on_filesystem is True
     assert cols[0].existing_job_id is None
 
 
 async def test_find_collisions_duplicate_in_request(tmp_path: Path) -> None:
-    cols = await find_collisions(FakeSession(), ["dup.flac", "dup.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(
+        FakeSession(), _resolved("dup.flac", "x.flac", "dup.flac"), tmp_path, job_id="job_applying"
+    )  # type: ignore[arg-type]
     assert [c.reason for c in cols] == ["duplicate_in_request"]
     assert cols[0].existing_job_id is None
+    assert cols[0].track_ids == ["trk_0", "trk_2"]
+    assert cols[0].cause is None
 
 
 async def test_find_collisions_existing_task_then_duplicate(tmp_path: Path) -> None:
@@ -295,8 +313,9 @@ async def test_find_collisions_existing_task_then_duplicate(tmp_path: Path) -> N
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, ["c.flac", "c.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("c.flac", "c.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert [c.reason for c in cols] == ["existing_task"]
+    assert cols[0].track_ids == ["trk_0", "trk_1"]
 
 
 def test_stat_exists(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -413,7 +432,7 @@ async def test_find_collisions_skips_live_rows_without_output_path(tmp_path: Pat
             attempts=0,
         )
     ]
-    cols = await find_collisions(db, ["", "a.flac"], tmp_path)  # type: ignore[arg-type]
+    cols = await find_collisions(db, _resolved("", "a.flac"), tmp_path, job_id="job_applying")  # type: ignore[arg-type]
     assert not any(c.reason == "existing_task" for c in cols)
 
 
@@ -429,4 +448,4 @@ def test_stat_exists_refuses_a_path_resolving_outside_media_root(tmp_path: Path)
 
 async def test_find_collisions_refuses_a_path_outside_media_root(tmp_path: Path) -> None:
     with pytest.raises(TemplateValidationError, match="media root"):
-        await find_collisions(FakeSession(), ["../x.mkv"], tmp_path / "media")  # type: ignore[arg-type]
+        await find_collisions(FakeSession(), _resolved("../x.mkv"), tmp_path / "media", job_id="job_applying")  # type: ignore[arg-type]

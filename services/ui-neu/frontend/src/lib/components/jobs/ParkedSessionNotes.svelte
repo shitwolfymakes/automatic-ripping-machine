@@ -1,0 +1,138 @@
+<script lang="ts">
+	// One note per session parked on a job after the rip: what holds it, and
+	// what releases it (a Settings link, or for output collisions the colliding
+	// paths and a re-apply with overwrite, or one replacing an earlier rip of
+	// this disc that made them; a path two tracks share says why they share
+	// it). Every note can be withdrawn.
+	import { applySession, withdrawParkedSession } from '$lib/api/jobs';
+	import { splitDuplicates } from '$lib/sessions/apply-collisions';
+	import { parkedNotes, type ParkedNote } from '$lib/sessions/parked-session';
+	import { errorMessage } from '$lib/utils/errors';
+	import CollisionList from './CollisionList.svelte';
+	import DuplicateCollision from './DuplicateCollision.svelte';
+	import HoldingJobNotes from './HoldingJobNotes.svelte';
+	import type { ApplySessionResponse, JobView, TrackView } from '$lib/types/api.gen';
+
+	interface Props {
+		job: JobView;
+		/** The job's tracks, to name the ones that share a path. */
+		tracks?: Pick<TrackView, 'id' | 'index'>[];
+		/** Session id -> name. */
+		sessionNames: Map<string, string>;
+		/** Whether the viewer may apply sessions (shows the overwrite, replace and withdraw actions). */
+		canAct: boolean;
+		/** Called once a re-apply with overwrite (or replace) lands. */
+		onapplied: (resp: ApplySessionResponse) => void;
+		/** Called once a parked session is withdrawn, to refresh the job. */
+		onwithdrawn: () => void;
+	}
+
+	let { job, tracks = [], sessionNames, canAct, onapplied, onwithdrawn }: Props = $props();
+
+	const notes = $derived(parkedNotes(job, sessionNames));
+	let submitting = $state<string | null>(null);
+	// The note whose overwrite, replace or withdraw failed, and why.
+	let failed = $state<{ applicationId: string; message: string } | null>(null);
+
+	// Withdraw the parked session: it ends cancelled.
+	async function withdraw(note: ParkedNote): Promise<void> {
+		submitting = note.applicationId;
+		failed = null;
+		try {
+			await withdrawParkedSession(job.id, note.applicationId);
+			onwithdrawn();
+		} catch (e) {
+			failed = { applicationId: note.applicationId, message: errorMessage(e, 'Withdraw failed') };
+		} finally {
+			submitting = null;
+		}
+	}
+
+	// Re-apply with overwrite; `replaceJobIds` names the earlier rips whose output it replaces.
+	async function overwrite(note: ParkedNote, replaceJobIds?: string[]): Promise<void> {
+		submitting = note.applicationId;
+		failed = null;
+		try {
+			onapplied(
+				await applySession(job.id, {
+					session_id: note.sessionId,
+					overwrite: true,
+					...(replaceJobIds ? { replace_job_ids: replaceJobIds } : {})
+				})
+			);
+		} catch (e) {
+			failed = {
+				applicationId: note.applicationId,
+				message: errorMessage(e, replaceJobIds ? 'Replace failed' : 'Overwrite failed')
+			};
+		} finally {
+			submitting = null;
+		}
+	}
+</script>
+
+{#each notes as note (note.applicationId)}
+	{@const split = splitDuplicates(note.collisions)}
+	<div class="alert alert-warning" role="status" data-testid="parked-note">
+		<p class="alert-title">{note.title}</p>
+		{#if note.body}
+			<p class="alert-body">
+				{note.body}{#if note.link}
+					<a href={note.link.href} class="parked-session-note-link">{note.link.label}</a>.{/if}
+			</p>
+		{/if}
+		<HoldingJobNotes holders={note.holders} />
+		{#if split.others.length > 0}
+			<CollisionList collisions={split.others} />
+		{/if}
+		{#each split.duplicates as c (c.output_path)}
+			<DuplicateCollision collision={c} {tracks} />
+		{/each}
+		{#if canAct && failed?.applicationId === note.applicationId}
+			<p class="field-error" data-testid="parked-note-error">{failed.message}</p>
+		{/if}
+		{#if note.replaceJobIds && canAct}
+			{@const replaceJobIds = note.replaceJobIds}
+			<button
+				type="button"
+				data-testid="parked-note-replace"
+				disabled={submitting !== null}
+				onclick={() => overwrite(note, replaceJobIds)}
+				class="btn btn-danger btn-sm parked-session-note-action"
+			>
+				{submitting === note.applicationId ? 'Applying...' : "Replace the earlier rip's output"}
+			</button>
+		{/if}
+		{#if note.canOverwrite && canAct}
+			<button
+				type="button"
+				data-testid="parked-note-overwrite"
+				disabled={submitting !== null}
+				onclick={() => overwrite(note)}
+				class="btn btn-danger btn-sm parked-session-note-action"
+			>
+				{submitting === note.applicationId ? 'Applying...' : 'Apply and overwrite'}
+			</button>
+		{/if}
+		{#if canAct}
+			<button
+				type="button"
+				data-testid="parked-note-withdraw"
+				disabled={submitting !== null}
+				onclick={() => withdraw(note)}
+				class="btn btn-ghost btn-sm parked-session-note-action"
+			>
+				Withdraw
+			</button>
+		{/if}
+	</div>
+{/each}
+
+<style>
+	.parked-session-note-link {
+		text-decoration: underline;
+	}
+	.parked-session-note-action {
+		margin-top: 0.5rem;
+	}
+</style>

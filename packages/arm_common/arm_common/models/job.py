@@ -51,20 +51,29 @@ class Job(SQLModel, table=True):
         default=None,
         sa_column=Column(String, ForeignKey("sessions.id", ondelete="SET NULL"), nullable=True),
     )
-    # The rip method resolved for the job's drive when the job was created (the review screen shows it and Start
-    # uses it, whatever the settings say later), and the invocation Start chose from it and the ticks: written once.
+    # The rip method Start used and the invocation it chose from that and the ticks, written once. Until Start the
+    # method in force is the settings' own (`rip_snapshot.plan_rip`), unless the operator set this one for the disc
+    # (the `rip_method_overridden` flag).
     # NULL for a disc that is not a DVD/Blu-ray, and for `rip_invocation` before Start.
     rip_method: RipMethod | None = Field(default=None, sa_column=enum_column(RipMethod, "rip_method", nullable=True))
     rip_invocation: RipInvocation | None = Field(
         default=None, sa_column=enum_column(RipInvocation, "rip_invocation", nullable=True)
     )
+    # Config.rip_auto_full_disc_percent as Start used it (until then, when the job was created); NULL where rip_method is, and on a job from
+    # before the setting, which Auto rips title by title as soon as a title is unticked (as 100).
+    rip_auto_full_disc_percent: int | None = Field(default=None, sa_column=Column(Integer, nullable=True))
+    # One version of the film per set (True) or every version (False): taken from
+    # the job's session (`Session.tick_one_version`) at identify and whenever that
+    # session changes before Start, edited on the review card until the rip starts
+    # (which sets the `versions_overridden` flag). NULL for a job that is not a video disc.
+    tick_one_version: bool | None = Field(default=None, sa_column=Column(Boolean, nullable=True))
     # Multi-disc CD sets: which disc of the set this job ripped (1-based) and
     # the set size. Null = single-disc / unknown. Set at identify (resolve) or
     # corrected later via PATCH. No Postgres enum — plain nullable ints.
     disc_number: int | None = Field(sa_column=Column(Integer, nullable=True))
     disc_total: int | None = Field(sa_column=Column(Integer, nullable=True))
-    # Which identity source set season / disc_number / disc_total
-    # ({attribute: source_id}); see arm_backend.identity.resolver.
+    # Which identity source set each identity field ({claim field: source_id});
+    # see arm_backend.identify.resolve.apply.
     identity_provenance: dict[str, str] | None = Field(default=None, sa_column=Column(JSON, nullable=True))
     # Poster shown in the UI. `poster_url` is computed at identify time
     # (TMDB / OMDB / Cover Art Archive). `poster_url_manual` is a user

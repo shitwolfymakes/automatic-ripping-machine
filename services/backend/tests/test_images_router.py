@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 
 import httpx
 import pytest
@@ -9,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from arm_backend import image_cache
+from arm_backend.metadata.providers.musicbrainz import cover_art
 from arm_backend.routers import images as images_router
 
 # Bodies that open with each format's signature, as the proxy reads the type from the bytes.
@@ -186,7 +188,63 @@ def test_oversized_negative_cached(client, monkeypatch):
     url = "https://m.media-amazon.com/big2.jpg"
     r = client.get("/api/images/proxy", params={"url": url})
     assert r.status_code == 404
-    assert url in images_router._NEGATIVE_CACHE
+    # Under the cap it was too large for, not the bare URL: a larger cap may still fetch it.
+    assert list(images_router._NEGATIVE_CACHE) == [f"{2 * 1024 * 1024}>{url}"]
+    _patch_fetch(monkeypatch, raise_error=True)
+    r2 = client.get("/api/images/proxy", params={"url": url})
+    assert r2.status_code == 404
+    assert r2.json()["detail"] == "Image too large"
+
+
+# --- fetch_allowed_image's size cap ---
+
+_BIG_URL = "https://coverartarchive.org/release/rel-1/front"
+_THREE_MB = JPEG + b"x" * (3 * 1024 * 1024)
+
+
+def _fetch(url: str = _BIG_URL, **kw: object) -> tuple[bytes, str]:
+    return asyncio.run(images_router.fetch_allowed_image(url, **kw))  # type: ignore[arg-type]
+
+
+def test_the_default_cap_is_the_proxy_cap(client, monkeypatch):
+    _patch_fetch(monkeypatch, content=_THREE_MB, content_type="image/jpeg")
+    with pytest.raises(images_router.ImageTooLarge) as exc:
+        _fetch()
+    assert exc.value.detail == "Image too large"
+    assert isinstance(exc.value, images_router.ImageUnavailable)
+
+
+def test_a_larger_cap_fetches_what_the_default_refuses(client, monkeypatch):
+    _patch_fetch(monkeypatch, content=_THREE_MB, content_type="image/jpeg")
+    with pytest.raises(images_router.ImageTooLarge):
+        _fetch()
+    # The smaller cap's failure is cached for that cap alone.
+    assert _fetch(max_bytes=5 * 1024 * 1024) == (_THREE_MB, "image/jpeg")
+
+
+def test_no_cap_fetches_any_size(client, monkeypatch):
+    _patch_fetch(monkeypatch, content=_THREE_MB, content_type="image/jpeg")
+    assert _fetch(max_bytes=None) == (_THREE_MB, "image/jpeg")
+
+
+def test_a_too_large_fetch_stays_too_large_when_asked_again(client, monkeypatch):
+    _patch_fetch(monkeypatch, content=_THREE_MB, content_type="image/jpeg")
+    with pytest.raises(images_router.ImageTooLarge):
+        _fetch(max_bytes=1024 * 1024)
+    _patch_fetch(monkeypatch, raise_error=True)
+    # From the negative cache, as too large, so a caller still steps down to a smaller size.
+    with pytest.raises(images_router.ImageTooLarge):
+        _fetch(max_bytes=1024 * 1024)
+
+
+def test_a_cached_image_over_the_cap_is_too_large(client, monkeypatch):
+    monkeypatch.setattr(image_cache.settings, "ARM_IMAGE_CACHE_MAX_BYTES", 10 * 1024 * 1024)
+    _patch_fetch(monkeypatch, content=_THREE_MB, content_type="image/jpeg")
+    assert _fetch(max_bytes=None) == (_THREE_MB, "image/jpeg")
+    _patch_fetch(monkeypatch, raise_error=True)
+    with pytest.raises(images_router.ImageTooLarge):
+        _fetch(max_bytes=2 * 1024 * 1024)
+    assert _fetch(max_bytes=5 * 1024 * 1024) == (_THREE_MB, "image/jpeg")
 
 
 def test_endpoint_requires_no_auth(client, monkeypatch):
@@ -451,12 +509,24 @@ def test_group_fallback_keeps_the_requested_size(client, monkeypatch):
     assert requested[-1] == "https://coverartarchive.org/release-group/grp-1/front-500"
 
 
-def test_group_fallback_without_a_size_in_the_url_uses_the_thumbnail(client, monkeypatch):
+def test_group_fallback_keeps_the_original_size(client, monkeypatch):
+    # A session embedding the image as uploaded asks for `front`; the album-wide
+    # fallback must not drop to the thumbnail either.
     requested = _patch_fetch_recording(
         monkeypatch,
         {"/release/rel-1/": "404", "/release-group/grp-1/": ("image", JPEG + b"GROUPCOVER", "image/jpeg")},
     )
     url = "https://coverartarchive.org/release/rel-1/front?fallback_group=grp-1"
+    assert client.get("/api/images/proxy", params={"url": url}).status_code == 200
+    assert requested[-1] == "https://coverartarchive.org/release-group/grp-1/front"
+
+
+def test_group_fallback_without_a_size_in_the_url_uses_the_thumbnail(client, monkeypatch):
+    requested = _patch_fetch_recording(
+        monkeypatch,
+        {"/release/rel-1/": "404", "/release-group/grp-1/": ("image", JPEG + b"GROUPCOVER", "image/jpeg")},
+    )
+    url = "https://coverartarchive.org/release/rel-1/12345.jpg?fallback_group=grp-1"
     assert client.get("/api/images/proxy", params={"url": url}).status_code == 200
     assert requested[-1] == "https://coverartarchive.org/release-group/grp-1/front-250"
 
@@ -485,13 +555,29 @@ def test_release_404_and_group_404_returns_404(client, monkeypatch):
 def test_release_404_skips_group_fallback_on_non_allowlisted_host(client, monkeypatch):
     """A group URL template on a non-allowlisted host is never fetched; the proxy answers 404."""
     monkeypatch.setattr(
-        images_router, "COVERART_GROUP_FRONT_URL_TEMPLATE", "https://evil.example.com/release-group/{mbid}/front-250"
+        cover_art, "COVERART_GROUP_FRONT_URL_TEMPLATE", "https://evil.example.com/release-group/{mbid}/front-250"
     )
     requested = _patch_fetch_recording(monkeypatch, {"/release/rel-1/": "404"})
     r = client.get("/api/images/proxy", params={"url": f"{_RELEASE_URL}?fallback_group=grp-1"})
     assert r.status_code == 404
     assert r.json() == {"detail": "Image unavailable"}
     assert r.headers["cache-control"] == "public, max-age=3600"
+    assert requested == [_RELEASE_URL]
+
+
+def test_a_url_no_provider_falls_back_for_gets_no_fallback(client, monkeypatch):
+    url = "https://image.tmdb.org/t/p/w500/x.jpg"
+    requested = _patch_fetch_recording(monkeypatch, {"/t/p/": "404"})
+    r = client.get("/api/images/proxy", params={"url": f"{url}?fallback_group=grp-1"})
+    assert r.status_code == 404
+    assert requested == [url]
+
+
+def test_release_404_has_no_fallback_when_no_provider_offers_one(client, monkeypatch):
+    monkeypatch.setattr(images_router, "specs", lambda: ())
+    requested = _patch_fetch_recording(monkeypatch, {"/release/rel-1/": "404"})
+    r = client.get("/api/images/proxy", params={"url": f"{_RELEASE_URL}?fallback_group=grp-1"})
+    assert r.status_code == 404
     assert requested == [_RELEASE_URL]
 
 

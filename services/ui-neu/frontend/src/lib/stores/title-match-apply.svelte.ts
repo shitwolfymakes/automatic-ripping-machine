@@ -1,6 +1,6 @@
 // The title search's apply: the title guard, the three ways a match is applied,
 // and the feedback line tagged with the row and the result list it is for.
-import type { JobView, MetadataCandidate, ResolveResponse } from '$lib/types/api.gen';
+import type { JobView, ProviderRecordView, ResolveResponse } from '$lib/types/api.gen';
 import { resolveJob, updateJobTitle } from '$lib/api/jobs';
 import { titleMatchBody, titleResolveBody, type TitleApplyValues } from '$lib/jobs/resolve';
 import { isSeriesKind } from '$lib/match/match';
@@ -17,7 +17,7 @@ export interface TitleApplyPlan {
 	 */
 	job: () => JobView;
 	/** The match Use was clicked on. */
-	candidate: MetadataCandidate;
+	candidate: ProviderRecordView;
 	/** The values applied. */
 	values: TitleApplyValues;
 	/** The poster was typed while editing. */

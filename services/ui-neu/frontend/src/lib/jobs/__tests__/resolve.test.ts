@@ -91,7 +91,12 @@ describe('musicReleaseBody', () => {
 	it('trims the album as title and music.album, and the artist', () => {
 		const body = musicReleaseBody(fields(), []);
 		expect(body.title).toBe('Album');
-		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [] });
+		expect(body.music).toEqual({ artist: 'Artist', album: 'Album', tracks: [], genres: [] });
+	});
+
+	it("carries the release's genres for the genre tag", () => {
+		const body = musicReleaseBody(fields(), [], [{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
+		expect(body.music?.genres).toEqual([{ name: 'Art Rock', votes: 6 }, { name: 'Alternative Rock' }]);
 	});
 
 	it.each([
@@ -109,22 +114,22 @@ describe('musicReleaseBody', () => {
 		});
 	});
 
-	it('maps each track, with a missing position, length and disc number null', () => {
+	it('maps each track, with a missing position, length and disc number null and missing genres empty', () => {
 		const body = musicReleaseBody(fields(), [
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
 			{ title: 'Two' }
 		]);
 		expect(body.music?.tracks).toEqual([
-			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2 },
-			{ position: undefined, title: 'Two', length_ms: null, disc_number: null }
+			{ position: 1, title: 'One', length_ms: 1000, disc_number: 2, genres: [{ name: 'Dub', votes: 1 }] },
+			{ position: undefined, title: 'Two', length_ms: null, disc_number: null, genres: [] }
 		]);
 	});
 
 	it('keeps the keys in order', () => {
 		const body = musicReleaseBody(fields(), [{ position: 1, title: 'One' }]);
 		expect(Object.keys(body)).toEqual(['title', 'year', 'disc_number', 'disc_total', 'music']);
-		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks']);
-		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number']);
+		expect(Object.keys(body.music!)).toEqual(['artist', 'album', 'tracks', 'genres']);
+		expect(Object.keys(body.music!.tracks![0])).toEqual(['position', 'title', 'length_ms', 'disc_number', 'genres']);
 	});
 });
 
@@ -140,7 +145,8 @@ describe('titleMatchBody', () => {
 		const c = candidate({
 			external_ids: { imdb: 'tt0113277', tmdb: 949, tmdb_kind: 'movie', tvdb: 1, tvmaze: 2 },
 			poster_url: 'https://img/p.jpg',
-			facts
+			overview: 'A heist.',
+			extension: { kind: 'video', facts }
 		});
 		const body = titleMatchBody(c, values(), false);
 		expect(body).toEqual({
@@ -153,6 +159,7 @@ describe('titleMatchBody', () => {
 				poster_url: 'https://img/p.jpg',
 				poster_is_manual: false,
 				poster_url_manual: null,
+				overview: 'A heist.',
 				facts
 			}
 		});
@@ -163,18 +170,23 @@ describe('titleMatchBody', () => {
 			'poster_url',
 			'poster_is_manual',
 			'poster_url_manual',
+			'overview',
 			'facts'
 		]);
 	});
 
-	it('sends a null for each show id the match lacks', () => {
-		const body = titleMatchBody(candidate({ external_ids: { tmdb: 949 } }), values(), false);
-		expect(body.external_ids).toEqual({ imdb: null, tmdb: 949, tmdb_kind: null, tvdb: null, tvmaze: null });
+	it('sends the ids the match has', () => {
+		const body = titleMatchBody(candidate({ external_ids: { tmdb: '949', newprov: '7' } }), values(), false);
+		expect(body.external_ids).toEqual({ tmdb: '949', newprov: '7' });
 	});
 
-	it('sends every id null when external_ids is missing', () => {
+	it('names no provider for a match without one', () => {
+		expect(titleMatchBody(candidate({ provider: null }), values(), false).match?.provider).toBe('');
+	});
+
+	it('sends no ids when external_ids is missing', () => {
 		const body = titleMatchBody(candidate(), values(), false);
-		expect(body.external_ids).toEqual({ imdb: null, tmdb: null, tmdb_kind: null, tvdb: null, tvmaze: null });
+		expect(body.external_ids).toEqual({});
 	});
 
 	it('sends a null poster_url and null facts when the match lacks them', () => {
@@ -184,6 +196,7 @@ describe('titleMatchBody', () => {
 			poster_url: null,
 			poster_is_manual: false,
 			poster_url_manual: null,
+			overview: null,
 			facts: null
 		});
 	});

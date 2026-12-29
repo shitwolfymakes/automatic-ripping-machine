@@ -9,6 +9,7 @@ vi.mock('$lib/api/client', async (importOriginal) => ({
 
 import { apiFetch, apiFetchResponse, post } from '$lib/api/client';
 import {
+	acceptIdentitySuggestion,
 	fetchJobs,
 	fetchJobsPage,
 	fetchAllJobs,
@@ -25,7 +26,10 @@ import {
 	startWaitingJob,
 	pauseWaitingJob,
 	ripAgain,
-	retryTrackStage
+	retryTrackStage,
+	cancelTrackRip,
+	retryTitlesRead,
+	ripWholeDisc
 } from '../jobs';
 
 const mockApiFetch = vi.mocked(apiFetch);
@@ -160,6 +164,20 @@ describe('retryTrackStage', () => {
 	});
 });
 
+describe('retryTitlesRead', () => {
+	it('POSTs /api/jobs/{id}/titles/retry', async () => {
+		await retryTitlesRead('job_1');
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/titles/retry');
+	});
+});
+
+describe('ripWholeDisc', () => {
+	it.each(['data', 'iso'] as const)('POSTs /api/jobs/{id}/rip-whole-disc with copy_as %s', async (copyAs) => {
+		await ripWholeDisc('job_1', copyAs);
+		expect(mockPost).toHaveBeenCalledWith('/api/jobs/job_1/rip-whole-disc', { copy_as: copyAs });
+	});
+});
+
 describe('ripAgain', () => {
 	it('POSTs /api/jobs/{id}/rip-again', async () => {
 		await ripAgain('job_1');
@@ -247,5 +265,21 @@ describe('fetchAllJobs', () => {
 		const all = await fetchAllJobs();
 		expect(mockApiFetchResponse).toHaveBeenCalledTimes(2);
 		expect(all.total).toBe(500);
+	});
+});
+
+describe('cancelTrackRip', () => {
+	it('posts to the track cancel-rip URL', async () => {
+		await cancelTrackRip('job_1', 'trk_2');
+		expect(mockApiFetch).toHaveBeenCalledWith('/api/jobs/job_1/tracks/trk_2/cancel-rip', { method: 'POST' });
+	});
+});
+
+describe('acceptIdentitySuggestion', () => {
+	it('POSTs no body for a held match, and the picked row of a shortlist', async () => {
+		await acceptIdentitySuggestion('job_1');
+		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', undefined);
+		await acceptIdentitySuggestion('job_1', 1);
+		expect(mockPost).toHaveBeenLastCalledWith('/api/jobs/job_1/identity/accept', { alternative: 1 });
 	});
 });

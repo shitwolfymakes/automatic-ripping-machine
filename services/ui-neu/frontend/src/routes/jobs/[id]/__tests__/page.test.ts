@@ -1,10 +1,12 @@
 // Open arms the coverage tool reports that are Svelte's, not the page's: the
 // page title's `{detail?.job.title || 'Job Detail'}` compiles to
 // `(...) ?? ''`, and an `||` with a string fallback is never nullish.
+import { get } from 'svelte/store';
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { renderComponent, screen, cleanup, waitFor, fireEvent } from '$lib/testing/render';
+import { heldReport } from '$lib/__fixtures__/identify-report';
+import { renderComponent, screen, cleanup, waitFor, fireEvent, within } from '$lib/testing/render';
 import Page from '../+page.svelte';
-import { createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
+import { createDecision, createJob, createJobDetail, createTrack } from '$lib/__fixtures__/job';
 import type { IdentityView, JobView, TrackView } from '$lib/types/api.gen';
 
 // --- Mocks ---
@@ -44,7 +46,9 @@ vi.mock('$lib/api/jobs', () => ({
 				disc_type: 'bluray'
 			}),
 			tracks: [createTrack({ id: 'trk_1', source_ref: 'title_01.mkv', status: 'done' })],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		})
 	),
 	updateTrack: vi.fn(() => Promise.resolve()),
@@ -56,7 +60,11 @@ vi.mock('$lib/api/jobs', () => ({
 	applySession: vi.fn(() => Promise.resolve({ session_application: {}, tasks: [], collisions: [], idempotent: false })),
 	searchMusicMetadata: vi.fn(() => Promise.resolve({ candidates: [] })),
 	fetchMusicDetail: vi.fn(() => Promise.resolve({})),
-	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
+	setJobMediaType: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
+	patchJob: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' }))),
+	startWaitingJob: vi.fn(() => Promise.resolve()),
+	pauseWaitingJob: vi.fn(() => Promise.resolve()),
+	retryTitlesRead: vi.fn(() => Promise.resolve(createJob({ id: 'job_42' })))
 }));
 
 // The Match Episodes panel reads the job's identity on mount.
@@ -120,9 +128,18 @@ import {
 	fetchNamingPreview,
 	setJobMediaType,
 	acceptIdentitySuggestion,
-	resolveJob
+	applySession,
+	resolveJob,
+	patchJob,
+	startWaitingJob,
+	pauseWaitingJob,
+	retryTitlesRead
 } from '$lib/api/jobs';
 import * as authStore from '$lib/stores/auth';
+import { dashboard } from '$lib/stores/dashboard';
+import { bladeRunnerTracks } from '$lib/__fixtures__/version-sets';
+import { fetchJobLog } from '$lib/api/logs';
+import { wsClient } from '$lib/api/ws';
 import { fetchIdentity } from '$lib/api/identity';
 import { ApiError } from '$lib/api/client';
 const mockFetchJob = vi.mocked(fetchJob);
@@ -147,7 +164,7 @@ describe('Job detail page (v3)', () => {
 		const previewImpl = mockFetchNamingPreview.getMockImplementation();
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
-			mockFetchJob.mockResolvedValue(createJobDetail({ job: createJob({ id: 'job_42', status: 'ripping' }) }));
+			mockFetchJob.mockResolvedValue({ ...createJobDetail(), job: createJob({ id: 'job_42', status: 'ripping' }) });
 			mockFetchNamingPreview.mockResolvedValue({ routed: false, job_output_dir: '', job_output_name: '', items: [] });
 			renderComponent(Page);
 			await waitFor(() => expect(mockFetchNamingPreview).toHaveBeenCalledTimes(1));
@@ -174,23 +191,155 @@ describe('Job detail page (v3)', () => {
 	it('renders the year from the job', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('(2024)')).toBeInTheDocument();
+			const year = Array.from(document.querySelectorAll('.fact-columns-row > dt')).find(
+				(dt) => dt.textContent === 'Year'
+			);
+			expect(year?.nextElementSibling).toHaveTextContent('2024');
 		});
 	});
 
 	it('renders tracks from JobDetailView.tracks', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+			expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument();
 		});
-		// The table has Kind + Filename columns; assert on the Kind header.
-		expect(screen.getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument();
+		// The table has Category + Filename columns; assert on the Category header.
+		expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
 	});
 
-	it('renders the JobLogPanel with a link to the full job log', async () => {
+	it('the tab panel is the shared tab-panel container', async () => {
 		renderComponent(Page);
+		await screen.findByRole('tablist');
+		expect(screen.getByRole('tabpanel')).toHaveClass('tab-panel');
+	});
+
+	it('the tab strip and its panel sit in one tab-frame card, as in the design', async () => {
+		renderComponent(Page);
+		const strip = await screen.findByRole('tablist');
+		const frame = strip.parentElement!;
+		expect(frame).toHaveClass('tab-frame');
+		expect(screen.getByRole('tabpanel').parentElement).toBe(frame);
+	});
+
+	it('renders the JobLogPanel with a link to the full job log on the Log tab', async () => {
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Log' }));
+		const panel = screen.getByRole('tabpanel', { name: 'Log' });
+		expect(screen.getByRole('tablist').nextElementSibling).toBe(panel);
 		await waitFor(() => {
 			expect(screen.getByTestId('job-log-open')).toHaveAttribute('href', '/logs/job_42');
+		});
+	});
+
+	describe('the live log across tab switches', () => {
+		const logSubscriptions = () =>
+			vi.mocked(wsClient.subscribe).mock.calls.filter(([topic]) => topic === 'logs.job_42');
+
+		// A live job, so the Log panel subscribes to the stream.
+		const ripping = () => ({ ...createJobDetail(), job: createJob({ id: 'job_42', status: 'ripping' }) });
+		const fetchJobImpl = mockFetchJob.getMockImplementation()!;
+		afterEach(() => {
+			mockFetchJob.mockImplementation(fetchJobImpl);
+			vi.mocked(wsClient.subscribe).mockImplementation(() => vi.fn());
+		});
+
+		async function visit(name: string) {
+			await fireEvent.click(await screen.findByRole('tab', { name }));
+		}
+
+		it('opens the stream and fetches the log once over Disc, Log, Disc, Log', async () => {
+			mockFetchJob.mockResolvedValue(ripping());
+			renderComponent(Page);
+			await visit('Disc');
+			await visit('Log');
+			await waitFor(() => expect(logSubscriptions()).toHaveLength(1));
+			await visit('Disc');
+			await visit('Log');
+			expect(logSubscriptions()).toHaveLength(1);
+			expect(fetchJobLog).toHaveBeenCalledTimes(1);
+		});
+
+		it('keeps a visited log out of the accessibility tree while another tab shows', async () => {
+			renderComponent(Page);
+			await visit('Log');
+			const log = await screen.findByTestId('job-log-open');
+			await visit('Disc');
+			expect(screen.getByRole('tabpanel', { name: 'Disc' })).toContainElement(log);
+			expect(screen.queryByTestId('job-log-open')).toBe(log);
+			expect(log.closest('[hidden]')).not.toBeNull();
+			expect(screen.queryByRole('link', { name: 'Open full log' })).toBeNull();
+		});
+
+		it('does not fetch the log before the Log tab is visited', async () => {
+			renderComponent(Page);
+			await screen.findByRole('heading', { name: 'Test Movie' });
+			expect(fetchJobLog).not.toHaveBeenCalled();
+		});
+
+		it("swaps to the next job's log when client-side navigation changes the job id", async () => {
+			mockFetchJob.mockImplementation((id: string) =>
+				Promise.resolve({ ...createJobDetail(), job: createJob({ id, status: 'ripping' }) })
+			);
+			const stores = (await import('$app/stores')) as unknown as { __setPageId: (id: string) => void };
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_42', 200));
+			try {
+				stores.__setPageId('job_43');
+				await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_43', 200));
+				expect(wsClient.subscribe).toHaveBeenCalledWith('logs.job_43', expect.any(Function));
+			} finally {
+				stores.__setPageId('job_42');
+			}
+		});
+
+		it('scrolls a following log to the latest line when the Log tab shows again', async () => {
+			renderComponent(Page);
+			await visit('Log');
+			const view = await screen.findByTestId('job-log-view');
+			// jsdom has no layout: give the view a height, and drop the offset like a browser does once it is hidden.
+			Object.defineProperty(view, 'scrollHeight', { value: 1000, configurable: true });
+			Object.defineProperty(view, 'scrollTop', { value: 0, configurable: true, writable: true });
+			await visit('Disc');
+			view.scrollTop = 0;
+			await visit('Log');
+			expect(screen.getByTestId('job-log-view')).toBe(view);
+			expect(view.scrollTop).toBe(1000);
+		});
+
+		it("does not fetch the next job's log until its Log tab shows", async () => {
+			mockFetchJob.mockImplementation((id: string) =>
+				Promise.resolve({ ...createJobDetail(), job: createJob({ id, status: 'ripping' }) })
+			);
+			const stores = (await import('$app/stores')) as unknown as { __setPageId: (id: string) => void };
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_42', 200));
+			await visit('Disc');
+			try {
+				stores.__setPageId('job_43');
+				await waitFor(() => expect(mockFetchJob).toHaveBeenCalledWith('job_43'));
+				await screen.findByRole('tab', { name: 'Log' });
+				expect(fetchJobLog).not.toHaveBeenCalledWith('job_43', 200);
+				expect(wsClient.subscribe).not.toHaveBeenCalledWith('logs.job_43', expect.any(Function));
+				await visit('Log');
+				await waitFor(() => expect(fetchJobLog).toHaveBeenCalledWith('job_43', 200));
+			} finally {
+				stores.__setPageId('job_42');
+			}
+		});
+
+		it('closes the stream when the page unmounts', async () => {
+			const unsubscribe = vi.fn();
+			vi.mocked(wsClient.subscribe).mockReturnValue(unsubscribe);
+			mockFetchJob.mockResolvedValue(ripping());
+			renderComponent(Page);
+			await visit('Log');
+			await waitFor(() => expect(logSubscriptions()).toHaveLength(1));
+			await visit('Disc');
+			expect(unsubscribe).not.toHaveBeenCalled();
+			cleanup();
+			expect(unsubscribe).toHaveBeenCalled();
 		});
 	});
 
@@ -236,31 +385,98 @@ describe('Job detail page (v3)', () => {
 		});
 	});
 
-	it('shows the Match CD tab only for cd jobs', async () => {
+	it('shows the held note for a parked session whose output collides, and overwrites from it (#864)', async () => {
+		const collision = {
+			output_path: 'TV/Kolchak/S01D01T01.mkv',
+			existing_task_id: null,
+			on_filesystem: true,
+			reason: 'on_disk' as const,
+			existing_job_id: null
+		};
+		const held = createJob({
+			id: 'job_42',
+			title: 'Kolchak',
+			status: 'ripped',
+			parked_applications: [{ id: 'sap_1', session_id: 'ses_tv', reason: 'collisions', collisions: [collision] }]
+		});
+		mockFetchJob.mockResolvedValue({ job: held, tracks: [], fingerprints: [] } as never);
+		renderComponent(Page);
+		expect(await screen.findByTestId('parked-note')).toHaveTextContent('is held: its output already exists');
+		expect(screen.getByText('TV/Kolchak/S01D01T01.mkv')).toBeInTheDocument();
+		await fireEvent.click(screen.getByTestId('parked-note-overwrite'));
+		await waitFor(() => expect(applySession).toHaveBeenCalledWith('job_42', { session_id: 'ses_tv', overwrite: true }));
+		await waitFor(() => expect(screen.getByTestId('action-note')).toBeInTheDocument());
+		mockFetchJob.mockReset();
+	});
+
+	it('opens the music search from the Title tab on a cd job', async () => {
 		mockFetchJob.mockResolvedValueOnce({
 			job: createJob({ id: 'job_cd', disc_type: 'cd', status: 'ripped', title: 'Abbey Road' }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Match CD' })).toBeInTheDocument());
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
+		expect(screen.getByPlaceholderText('Album or title...')).toBeInTheDocument();
 	});
 
-	it('does not show the Match CD tab for video jobs', async () => {
-		renderComponent(Page);
-		await waitFor(() => {
-			expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument();
+	it('says a CD with no tracks and no song list has no tracks yet on the Disc tab', async () => {
+		mockFetchJob.mockResolvedValueOnce({
+			job: createJob({ id: 'job_cd', disc_type: 'cd', status: 'ripped', title: 'Abbey Road', metadata_json: {} }),
+			tracks: [],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
-		expect(screen.queryByRole('button', { name: 'Match CD' })).not.toBeInTheDocument();
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Disc' }));
+		expect(screen.getByText('No tracks yet.')).toBeInTheDocument();
+	});
+
+	it('opens the title search, not the music search, from the Title tab on a video job', async () => {
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
+		expect(screen.getByRole('combobox', { name: 'Search with' })).toBeInTheDocument();
+		expect(screen.queryByPlaceholderText('Album or title...')).not.toBeInTheDocument();
+	});
+
+	it("shows a video job's scanned titles on the Disc tab before it has tracks", async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({
+				id: 'job_42',
+				status: 'awaiting_review',
+				metadata_json: { scan_result: { titles: [{ index: 0, duration_seconds: 5400 }] } } as JobView['metadata_json']
+			}),
+			tracks: [],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		expect(await screen.findByText('Scanned titles (1)')).toBeInTheDocument();
+	});
+
+	it('notes on the Disc tab that MakeMKV is still reading its titles', async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({ id: 'job_42', status: 'awaiting_review' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'queued' })],
+			fingerprints: [],
+			titles_read: { state: 'pending' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		expect(await screen.findByTestId('titles-pending')).toBeInTheDocument();
 	});
 
 	it('excludes a track via the Rip checkbox', async () => {
 		renderComponent(Page);
 		await waitFor(() => {
-			expect(screen.getByText('Tracks (1)')).toBeInTheDocument();
+			expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument();
 		});
-		// Single track row → exactly one Rip checkbox, checked for a non-excluded track.
-		const checkbox = screen.getByRole('checkbox') as HTMLInputElement;
+		// The single track row's Rip checkbox, checked for a non-excluded track.
+		const checkbox = document.querySelector<HTMLInputElement>('td[data-label="Rip"] input[type="checkbox"]')!;
 		expect(checkbox.checked).toBe(true);
 		await fireEvent.click(checkbox);
 		await waitFor(() => {
@@ -281,7 +497,9 @@ describe('Job detail page (v3)', () => {
 			fingerprints: [
 				{ algo: 'crc64', value: 'ABCDEF0123456789' },
 				{ algo: 'matrix256', value: 'c0ffee' + 'ab'.repeat(29) }
-			]
+			],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({
 			routed: true,
@@ -300,21 +518,20 @@ describe('Job detail page (v3)', () => {
 
 		renderComponent(Page);
 
-		// Disc fingerprints section renders its populated row.
-		await waitFor(() => {
-			expect(screen.getByText('Disc fingerprints')).toBeInTheDocument();
-		});
-		expect(screen.getByText('ABCDEF0123456789')).toBeInTheDocument();
-		// matrix256 rides the same generic algo/value table as every other algo.
-		expect(screen.getByText('matrix256')).toBeInTheDocument();
-		expect(screen.getByText('c0ffee' + 'ab'.repeat(29))).toBeInTheDocument();
-
 		// Filename cell renders the naming-preview output_name.
-		expect(screen.getByText('01 Opening.flac')).toBeInTheDocument();
+		expect(await screen.findByText('01 Opening.flac')).toBeInTheDocument();
 
 		// The metadata_json Tracklist is a FALLBACK: with real track rows present
 		// it must NOT render (the Tracks table is authoritative), matching neu.
 		expect(screen.queryByText('Tracklist')).not.toBeInTheDocument();
+
+		// Disc fingerprints render their populated rows on the Metadata tab.
+		await fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }));
+		expect(screen.getByText('Disc fingerprints')).toBeInTheDocument();
+		expect(screen.getByText('ABCDEF0123456789')).toBeInTheDocument();
+		// matrix256 rides the same generic algo/value table as every other algo.
+		expect(screen.getByText('matrix256')).toBeInTheDocument();
+		expect(screen.getByText('c0ffee' + 'ab'.repeat(29))).toBeInTheDocument();
 	});
 
 	it('renders the fallback Tracklist when there are no track rows', async () => {
@@ -327,7 +544,9 @@ describe('Job detail page (v3)', () => {
 				metadata_json: { music: { tracks: [{ title: 'Opening', length_ms: 95000 }] } }
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 
 		renderComponent(Page);
@@ -339,7 +558,7 @@ describe('Job detail page (v3)', () => {
 		expect(screen.getByText('Opening')).toBeInTheDocument();
 	});
 
-	it('renders the Raw metadata as a collapsible JSON tree', async () => {
+	it('renders the Raw metadata open as a JSON tree on the Metadata tab', async () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({
 				id: 'job_42',
@@ -351,14 +570,14 @@ describe('Job detail page (v3)', () => {
 				}
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 
-		const toggle = await screen.findByRole('button', { name: 'Raw metadata' });
-		// Collapsed initially: the top-level keys are not yet shown.
-		expect(screen.queryByText('scan_result')).not.toBeInTheDocument();
-		await fireEvent.click(toggle);
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }));
+		expect(screen.getByRole('button', { name: 'Raw metadata' })).toHaveAttribute('aria-expanded', 'true');
 		await waitFor(() => {
 			// Top-level keys render as tree node names.
 			expect(screen.getByText('imdb_id')).toBeInTheDocument();
@@ -372,11 +591,14 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Bare', status: 'ripped', metadata_json: {} }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByRole('heading', { name: 'Bare' })).toBeInTheDocument());
+		await fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }));
 		expect(screen.queryByRole('button', { name: 'Raw metadata' })).not.toBeInTheDocument();
+		expect(screen.getByText('No metadata yet')).toBeInTheDocument();
 	});
 
 	it('renders a track poster thumbnail and IMDb link when present', async () => {
@@ -391,12 +613,14 @@ describe('Job detail page (v3)', () => {
 					poster_url: 'https://example.test/p.jpg'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		const imdb = screen.getByRole('link', { name: 'IMDb' });
-		expect(imdb.getAttribute('href')).toBe('https://www.imdb.com/title/tt5555555');
+		expect(imdb.getAttribute('href')).toBe('https://www.imdb.com/title/tt5555555/');
 		expect(
 			document.querySelector('img[src="/api/images/proxy?url=https%3A%2F%2Fexample.test%2Fp.jpg"]')
 		).not.toBeNull();
@@ -415,17 +639,19 @@ describe('Job detail page (v3)', () => {
 				}),
 				createTrack({ id: 'trk_2', status: 'done', transcode_status: 'done', transcode_fps: 45.67 })
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (2)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^2 titles on the disc/)).toBeInTheDocument());
 		// Only the running task shows a rate; the finished one keeps the badge alone.
 		expect(screen.getByTitle('Encoder frame rate')).toHaveTextContent('45.7 fps (avg 23.5)');
 	});
 
-	it('renders an Episode column only when a track is a series', async () => {
+	it('renders an Episode column on a TV disc', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped' }),
+			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [
 				createTrack({
 					id: 'trk_1',
@@ -435,7 +661,9 @@ describe('Job detail page (v3)', () => {
 					episode_name: 'The One With The Test'
 				})
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({ routed: true, job_output_dir: '', job_output_name: '', items: [] });
 		renderComponent(Page);
@@ -446,9 +674,11 @@ describe('Job detail page (v3)', () => {
 
 	it('the Episode column reads the generated name once a session names the track', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped' }),
+			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'episode', episode_number: 3, episode_name: 'Ep 3' })],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		mockFetchNamingPreview.mockResolvedValue({
 			routed: true,
@@ -473,10 +703,12 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done' })],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
@@ -484,36 +716,59 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
 			tracks: [createTrack({ id: 'trk_1', status: 'done', role: null })],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
 		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
 	});
 
-	it('omits the Episode column for a TV job whose only track is role main', async () => {
+	it('omits the Episode column on a movie disc, even for a track in the episode role', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
-			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'main' })],
-			fingerprints: []
+			job: createJob({ id: 'job_42', title: 'Film', status: 'ripped', media_type: 'movie' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'episode', episode_number: 3 })],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
-		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
 		expect(screen.queryByRole('columnheader', { name: 'Episode' })).not.toBeInTheDocument();
 	});
 
-	it('renders an edition badge when set', async () => {
+	it('keeps the Episode column on a TV disc whose only track is role main', async () => {
 		mockFetchJob.mockResolvedValue({
-			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
-			tracks: [createTrack({ id: 'trk_1', status: 'done', title: 'Feature', edition: "Director's Cut" })],
-			fingerprints: []
+			job: createJob({ id: 'job_42', title: 'Show', status: 'ripped', media_type: 'tv' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'done', role: 'main' })],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByText('Tracks (1)')).toBeInTheDocument());
-		expect(screen.getByText("Director's Cut")).toBeInTheDocument();
+		expect(screen.getByRole('columnheader', { name: 'Episode' })).toBeInTheDocument();
 	});
 
-	it('renders IMDb, Multi-Title, and Source badges in the title bar when present', async () => {
+	it('shows a set edition in the Edition column', async () => {
+		mockFetchJob.mockResolvedValue({
+			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped' }),
+			tracks: [createTrack({ id: 'trk_1', status: 'done', title: 'Feature', edition: "Director's Cut" })],
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
+		});
+		renderComponent(Page);
+		await waitFor(() => expect(screen.getByText(/^1 title on the disc/)).toBeInTheDocument());
+		expect(screen.getByRole('textbox', { name: 'Edition name' })).toHaveValue("Director's Cut");
+		expect(screen.getByRole('textbox', { name: 'Edition name' }).closest('td')).toHaveAttribute(
+			'data-label',
+			'Edition'
+		);
+	});
+
+	it('renders the IMDb badge in the title bar and no Multi-Title or Source badge', async () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({
 				id: 'job_42',
@@ -526,15 +781,17 @@ describe('Job detail page (v3)', () => {
 				}
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument());
 		// IMDb appears both as a grid link and a header pill — at least one link to the title page.
 		const imdbLinks = screen.getAllByRole('link', { name: 'IMDb' });
-		expect(imdbLinks.some((a) => a.getAttribute('href') === 'https://www.imdb.com/title/tt7777777')).toBe(true);
-		expect(screen.getByText('Multi-Title')).toBeInTheDocument();
-		expect(screen.getByText('ISO')).toBeInTheDocument();
+		expect(imdbLinks.some((a) => a.getAttribute('href') === 'https://www.imdb.com/title/tt7777777/')).toBe(true);
+		expect(screen.queryByText('Multi-Title')).not.toBeInTheDocument();
+		expect(screen.queryByText('ISO')).not.toBeInTheDocument();
 	});
 
 	it('omits header badges when metadata_json lacks them', async () => {
@@ -542,7 +799,9 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValue({
 			job: createJob({ id: 'job_42', title: 'Test Movie', status: 'ripped', disc_type: 'bluray', metadata_json: {} }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Test Movie' })).toBeInTheDocument());
@@ -561,7 +820,9 @@ describe('Job detail page (v3)', () => {
 				metadata_json: { imdb_id: 'tt0000000' }
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 		renderComponent(Page);
 		await waitFor(() => expect(screen.getByRole('heading', { name: 'Abbey Road' })).toBeInTheDocument());
@@ -580,12 +841,14 @@ describe('Job detail page (v3)', () => {
 			tracks: [
 				createTrack({ id: 'trk_1', source_ref: 'title_01.mkv', status: 'done', transcode_status: 'failed' } as any)
 			],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		} as any);
 		renderComponent(Page);
 		// "Transcode" is the column header; the track's Transcode cell renders the
 		// failed badge.
-		await waitFor(() => expect(screen.getByText('Transcode')).toBeInTheDocument());
+		await waitFor(() => expect(screen.getAllByText('Transcode').length).toBeGreaterThan(0));
 		expect(screen.getByText('Failed')).toBeInTheDocument();
 	});
 
@@ -593,7 +856,9 @@ describe('Job detail page (v3)', () => {
 		mockFetchJob.mockResolvedValueOnce({
 			job: createJob({ id: 'job_42', status: 'ripped' }),
 			tracks: [createTrack({ id: 'trk_2', source_ref: 'title_02.mkv', status: 'done', transcode_status: null } as any)],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		} as any);
 		renderComponent(Page);
 		// The track's Transcode cell shows a dash (no transcode task yet).
@@ -607,7 +872,9 @@ describe('Job detail page (v3)', () => {
 		const failed = (failure_reason: string | null) => ({
 			job: createJob({ id: 'job_42', status: 'failed', title: 'MY_DISC', disc_type: 'bluray', failure_reason }),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 
 		it('shows the reason in the shared alert inside the header', async () => {
@@ -645,22 +912,20 @@ describe('Job detail page (v3)', () => {
 				disc_type: 'bluray',
 				wait_start_time: null,
 				metadata_json: {
-					identity_suggestion: {
+					identify_report: heldReport({
 						provider: 'tmdb',
 						title: 'Iron Man',
 						year: 2008,
 						kind: 'movie',
-						poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg',
-						external_ids: {},
-						overview: null,
-						payload: {},
-						suggested_at: '2026-10-15T10:00:00Z'
-					},
+						poster_url: 'https://image.tmdb.org/t/p/w500/abc.jpg'
+					}),
 					flags: { unidentified: true }
 				} as never
 			}),
 			tracks: [],
-			fingerprints: []
+			fingerprints: [],
+			titles_read: { state: 'ready' as const },
+			decision: createDecision()
 		});
 
 		it('shows the banner in the header and Use this title reloads the job', async () => {
@@ -680,17 +945,17 @@ describe('Job detail page (v3)', () => {
 			}
 		});
 
-		it('accepting hands the resolve response on, so resumed sessions are announced', async () => {
+		it('accepting hands the resolve response on, so queued and held sessions are announced', async () => {
 			const original = mockFetchJob.getMockImplementation();
 			mockFetchJob.mockImplementation(() => Promise.resolve(held()));
 			vi.mocked(acceptIdentitySuggestion).mockResolvedValueOnce({
 				job: createJob({ id: 'job_42' }),
-				fan_out: [{}, {}]
+				fan_out: [{ status: 'queued' }, { status: 'waiting_identify', skipped_reason: 'no_outputs' }]
 			} as never);
 			try {
 				renderComponent(Page);
 				await fireEvent.click(await screen.findByRole('button', { name: 'Use this title' }));
-				expect(await screen.findByTestId('action-note')).toHaveTextContent('2 sessions resumed');
+				expect(await screen.findByTestId('action-note')).toHaveTextContent('1 session queued, 1 held');
 			} finally {
 				mockFetchJob.mockImplementation(original!);
 			}
@@ -730,34 +995,75 @@ describe('Job detail page (v3)', () => {
 			})
 		});
 
-		it('shows Match Episodes only for TV jobs', async () => {
+		const openTitle = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Title' }));
+		const openEpisodes = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Episodes' }));
+
+		it('offers an Episodes tab with episode matching for TV jobs', async () => {
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);
-			expect(await screen.findByRole('button', { name: 'Match Episodes' })).toBeInTheDocument();
+			await openEpisodes();
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 		});
 
-		it('puts the Movie | TV switch, as one control, right before Apply session', async () => {
+		it('puts the Movie | TV switch, as one control, first: then Start rip', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ status: 'awaiting_user_id' }));
 			renderComponent(Page);
-			const apply = await screen.findByTestId('apply-open');
+			const start = await screen.findByRole('button', { name: 'Start rip' });
 			const group = screen.getByRole('radiogroup', { name: 'Media type' });
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'Movie' }));
 			expect(group).toContainElement(screen.getByRole('radio', { name: 'TV' }));
 			const switchRoot = group.parentElement!;
-			expect(switchRoot.parentElement).toBe(apply.parentElement);
-			expect(switchRoot.nextElementSibling).toBe(apply);
+			expect(switchRoot.parentElement).toBe(start.parentElement);
+			expect(switchRoot.nextElementSibling).toBe(start);
+			expect(screen.queryByTestId('apply-open')).not.toBeInTheDocument();
 		});
 
-		it('starts with the Match Episodes panel closed', async () => {
+		it('opens Match Episodes from the apply dialog when tracks share a placement', async () => {
+			const { fetchSessions } = await import('$lib/api/sessions');
+			vi.mocked(fetchSessions).mockResolvedValue([{ id: 'ses_tv', name: 'TV HEVC', media_type: 'tv' } as never]);
+			vi.mocked(applySession).mockRejectedValueOnce(
+				new ApiError(409, 'Conflict', {
+					detail: {
+						collisions: [
+							{
+								output_path: 'TV/Show/Show - S01E01.mkv',
+								existing_task_id: null,
+								on_filesystem: false,
+								reason: 'duplicate_in_request',
+								track_ids: ['trk_1', 'trk_2'],
+								cause: { field: 'placement', source: 'manual', value: 'S01E01' }
+							}
+						]
+					}
+				})
+			);
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);
-			expect(await screen.findByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'false');
+			await fireEvent.click(await screen.findByTestId('apply-open'));
+			await waitFor(() => expect(screen.getByText(/TV HEVC/)).toBeInTheDocument());
+			await fireEvent.change(screen.getByTestId('apply-session-select'), { target: { value: 'ses_tv' } });
+			await fireEvent.click(screen.getByTestId('apply-session-apply'));
+
+			await fireEvent.click(await screen.findByTestId('apply-session-open-episodes'));
+
+			expect(screen.queryByTestId('apply-session-select')).toBeNull();
+			expect(screen.queryByTestId('duplicate-collision')).toBeNull();
+			expect(screen.getByRole('tab', { name: 'Episodes' })).toHaveAttribute('aria-selected', 'true');
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
+			vi.mocked(fetchSessions).mockResolvedValue([]);
+		});
+
+		it('starts on the Disc tab with episode matching closed', async () => {
+			mockFetchJob.mockResolvedValue(tvJob());
+			renderComponent(Page);
+			expect(await screen.findByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
+			expect(screen.queryByRole('region', { name: 'Match episodes' })).not.toBeInTheDocument();
 		});
 
 		it('has no Info tab: season, disc and total are set in place on the facts grid', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ status: 'identified', season: null, disc_number: 1, disc_total: null }));
 			renderComponent(Page);
-			await screen.findByRole('button', { name: 'Match Episodes' });
+			await screen.findByRole('tab', { name: 'Title' });
 			expect(screen.queryByRole('button', { name: 'Info' })).toBeNull();
 			expect(screen.getByTestId('fact-season')).toHaveTextContent('-');
 			expect(screen.getByTestId('fact-disc_number')).toHaveTextContent('1');
@@ -779,8 +1085,9 @@ describe('Job detail page (v3)', () => {
 			await waitFor(() =>
 				expect(resolveJob).toHaveBeenCalledWith('job_42', { title: 'Kolchak', year: 1974, season: 3 })
 			);
-			await fireEvent.click(screen.getByRole('button', { name: 'Match Episodes' }));
-			expect(await screen.findByText('Matching episodes...')).toBeInTheDocument();
+			await openEpisodes();
+			const panel = await screen.findByRole('region', { name: 'Match episodes' });
+			expect(await within(panel).findByText('Matching episodes...')).toBeInTheDocument();
 		});
 
 		it('does not start matching when a movie job year is set in place', async () => {
@@ -797,7 +1104,7 @@ describe('Job detail page (v3)', () => {
 			await fireEvent.input(input, { target: { value: '1999' } });
 			await fireEvent.keyDown(input, { key: 'Enter' });
 			await waitFor(() => expect(resolveJob).toHaveBeenCalled());
-			expect(screen.queryByRole('button', { name: 'Match Episodes' })).toBeNull();
+			expect(screen.queryByRole('region', { name: 'Match episodes' })).toBeNull();
 			expect(screen.queryByText('Matching episodes...')).not.toBeInTheDocument();
 		});
 
@@ -817,11 +1124,12 @@ describe('Job detail page (v3)', () => {
 			);
 		});
 
-		it('hides Match Episodes for a movie job', async () => {
+		it('offers no Episodes tab for a movie job', async () => {
 			mockFetchJob.mockResolvedValue(tvJob({ media_type: 'movie', has_series: false }));
 			renderComponent(Page);
-			await screen.findByRole('button', { name: /Poster/ });
-			expect(screen.queryByRole('button', { name: 'Match Episodes' })).not.toBeInTheDocument();
+			await openTitle();
+			expect(screen.getByRole('combobox', { name: 'Search with' })).toBeInTheDocument();
+			expect(screen.queryByRole('tab', { name: 'Episodes' })).not.toBeInTheDocument();
 		});
 
 		it('the header switch flips a movie to TV and opens episode matching', async () => {
@@ -833,8 +1141,9 @@ describe('Job detail page (v3)', () => {
 			await fireEvent.click(await screen.findByRole('radio', { name: 'TV' }));
 			expect(setJobMediaType).toHaveBeenCalledWith('job_42', 'tv');
 			await waitFor(() =>
-				expect(screen.getByRole('button', { name: 'Match Episodes' })).toHaveAttribute('aria-pressed', 'true')
+				expect(screen.getByRole('tab', { name: 'Episodes' })).toHaveAttribute('aria-selected', 'true')
 			);
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 		});
 
 		it('shows matching after the flip until job.identity_updated arrives for the job', async () => {
@@ -885,7 +1194,7 @@ describe('Job detail page (v3)', () => {
 			expect(await screen.findByRole('alert')).toHaveTextContent('409 Conflict');
 			expect(screen.getByRole('radio', { name: 'TV' })).toHaveAttribute('aria-checked', 'false');
 			expect(screen.getByRole('radio', { name: 'Movie' })).toHaveAttribute('aria-checked', 'true');
-			expect(screen.queryByRole('button', { name: 'Match Episodes' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('region', { name: 'Match episodes' })).not.toBeInTheDocument();
 		});
 
 		it('asks before switching a job with hand-set episodes to Movie', async () => {
@@ -918,14 +1227,17 @@ describe('Job detail page (v3)', () => {
 			await waitFor(() => expect(setJobMediaType).toHaveBeenCalledWith('job_42', 'movie'));
 		});
 
-		it('guests see the type as text, not a switch, and can still open Match Episodes', async () => {
+		it('guests see the type as text, not a switch, and can still open episode matching', async () => {
 			(authStore as unknown as { __setRole: (r: string | null) => void }).__setRole('guest');
 			mockFetchJob.mockResolvedValue(tvJob());
 			renderComponent(Page);
-			expect(await screen.findByRole('button', { name: 'Match Episodes' })).toBeInTheDocument();
+			await openEpisodes();
+			expect(screen.getByRole('region', { name: 'Match episodes' })).toBeInTheDocument();
 			expect(screen.queryByRole('radiogroup', { name: 'Media type' })).not.toBeInTheDocument();
-			expect(screen.getByTestId('media-type-text')).toHaveTextContent('TV');
-			expect(screen.getByTestId('media-type-text')).toHaveClass('badge');
+			const type = Array.from(document.querySelectorAll('.fact-columns-row > dt')).find(
+				(dt) => dt.textContent === 'Type'
+			);
+			expect(type?.nextElementSibling).toHaveTextContent('Series');
 		});
 	});
 });
@@ -940,7 +1252,7 @@ describe('Job detail page: no show id note', () => {
 			job: createJob({ id: 'job_42', status: 'ripped', title: 'Test Show', ...job })
 		});
 		renderComponent(Page);
-		await screen.findByRole('heading', { name: 'Test Show' });
+		await screen.findByRole('heading', { name: /^Test Show/ });
 	}
 
 	afterEach(() => {
@@ -980,7 +1292,7 @@ describe('Job detail page: CD identity', () => {
 	const auth = authStore as unknown as { __setRole: (r: string | null) => void };
 	const cdMeta = {
 		music: { artist: 'Lali', album: 'Two Windows', tracks: [{ title: 'A' }, { title: 'B' }] },
-		scan_result: { titles: [{}, {}] }
+		scan_result: { titles: [{ index: 0 }, { index: 1 }] }
 	} as unknown as JobView['metadata_json'];
 	const music = (change: object) => ({
 		artist: 'Lali',
@@ -1133,17 +1445,13 @@ describe('Job detail page: CD identity', () => {
 		const meta = {
 			scan_result: cdMeta.scan_result,
 			flags: { unidentified: true },
-			identity_suggestion: {
+			identify_report: heldReport({
 				provider: 'musicbrainz',
 				title: 'Two Windows',
 				year: 2020,
 				kind: 'music',
-				poster_url: null,
-				external_ids: {},
-				overview: null,
-				payload: {},
-				suggested_at: '2026-10-15T10:00:00Z'
-			}
+				poster_url: null
+			})
 		} as unknown as JobView['metadata_json'];
 		await renderCd({ status: 'awaiting_review', title: 'AUDIO_CD', year: null, metadata_json: meta });
 		expect(screen.getByTestId('identity-suggestion')).toBeInTheDocument();
@@ -1159,5 +1467,147 @@ describe('Job detail page: CD identity', () => {
 		renderComponent(Page);
 		await screen.findAllByText('AUDIO_CD');
 		expect(screen.queryByTestId('cd-unidentified-note')).not.toBeInTheDocument();
+	});
+});
+
+describe('Job detail page: review', () => {
+	const reviewJob = (job: Partial<JobView> = {}, detail: object = {}) => ({
+		...createJobDetail(),
+		job: createJob({
+			id: 'job_42',
+			disc_type: 'bluray',
+			status: 'awaiting_review',
+			title: 'Test Movie',
+			wait_start_time: new Date().toISOString(),
+			...job
+		}),
+		...detail
+	});
+
+	afterEach(() => {
+		cleanup();
+		vi.clearAllMocks();
+	});
+
+	it('shows the review countdown at awaiting_review', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		expect(await screen.findByText('Ready: Review & Start')).toBeInTheDocument();
+		expect(screen.getByTitle('Pause timer')).toBeInTheDocument();
+	});
+
+	it("pauses this disc's countdown", async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByTitle('Pause timer'));
+		await waitFor(() => expect(pauseWaitingJob).toHaveBeenCalledWith('job_42', true));
+	});
+
+	it('shows the previously ripped notice at review', async () => {
+		mockFetchJob.mockResolvedValue(
+			reviewJob(
+				{ metadata_json: { previously_ripped: { job_id: 'job_7' } } },
+				{
+					previous_rip: {
+						job_id: 'job_7',
+						title: 'Earlier Rip',
+						year: 2024,
+						status: 'completed',
+						ripped_at: null,
+						outputs_present: true
+					}
+				}
+			)
+		);
+		renderComponent(Page);
+		const notice = await screen.findByTestId('previously-ripped');
+		expect(notice).toHaveTextContent('Earlier Rip');
+		expect(screen.getByText('Already ripped: Rip again or Discard')).toBeInTheDocument();
+	});
+
+	it('Start rip calls startRip and reloads the job', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Start rip' }));
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
+		expect(resolveJob).toHaveBeenCalledWith('job_42', expect.objectContaining({ title: 'Test Movie' }));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(1));
+	});
+
+	// Settles every pending microtask and macrotask the action chained.
+	const settle = () => new Promise((r) => setTimeout(r, 0));
+
+	it('Start rip reloads the job once', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		const start = await screen.findByRole('button', { name: 'Start rip' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(start);
+		await waitFor(() => expect(startWaitingJob).toHaveBeenCalledWith('job_42'));
+		await settle();
+		expect(mockFetchJob.mock.calls.length - before).toBe(1);
+	});
+
+	it('Retry title read reloads the job once', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({}, { titles_read: { state: 'failed' } }));
+		renderComponent(Page);
+		const retry = await screen.findByRole('button', { name: 'Retry title read' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(retry);
+		await waitFor(() => expect(retryTitlesRead).toHaveBeenCalledWith('job_42'));
+		await settle();
+		expect(mockFetchJob.mock.calls.length - before).toBe(1);
+	});
+
+	it('Search again opens the Title tab', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob());
+		renderComponent(Page);
+		expect(await screen.findByRole('tab', { name: 'Disc' })).toHaveAttribute('aria-selected', 'true');
+		await fireEvent.click(await screen.findByRole('button', { name: 'Search again' }));
+		await waitFor(() => expect(screen.getByRole('tab', { name: 'Title' })).toHaveAttribute('aria-selected', 'true'));
+	});
+
+	it('the Versions switch saves the policy and reloads the job', async () => {
+		mockFetchJob.mockResolvedValue(reviewJob({}, { tracks: bladeRunnerTracks() }));
+		renderComponent(Page);
+		const group = await screen.findByRole('radiogroup', { name: 'Versions to rip' });
+		await settle();
+		const before = mockFetchJob.mock.calls.length;
+		await fireEvent.click(within(group).getByRole('radio', { name: 'Every version' }));
+		await waitFor(() => expect(patchJob).toHaveBeenCalledWith('job_42', { tick_one_version: false }));
+		await waitFor(() => expect(mockFetchJob.mock.calls.length).toBeGreaterThan(before));
+	});
+
+	it('a viewer who is not an admin sees the review facts and tables without the editors', async () => {
+		const auth = authStore as unknown as { __setRole: (r: string | null) => void };
+		auth.__setRole('guest');
+		try {
+			mockFetchJob.mockResolvedValue(reviewJob({ tick_one_version: true }, { tracks: bladeRunnerTracks() }));
+			renderComponent(Page);
+			const versions = await screen.findByTestId('versions-row');
+			expect(versions).toHaveTextContent('One per film');
+			expect(screen.getByTestId('session-row')).toBeInTheDocument();
+			expect(screen.getAllByRole('columnheader', { name: 'Category' }).length).toBeGreaterThan(0);
+			expect(screen.queryByRole('radiogroup', { name: 'Versions to rip' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Start rip' })).not.toBeInTheDocument();
+			expect(screen.queryByRole('button', { name: 'Change' })).not.toBeInTheDocument();
+			expect(screen.queryByTitle('Pause timer')).not.toBeInTheDocument();
+		} finally {
+			auth.__setRole('admin');
+		}
+	});
+
+	it("the countdown runs for the dashboard's review wait", async () => {
+		const original = get(dashboard).review_wait_seconds;
+		dashboard.update((d) => ({ ...d, review_wait_seconds: 300 }));
+		try {
+			mockFetchJob.mockResolvedValue(reviewJob());
+			renderComponent(Page);
+			expect(await screen.findByText(/^(5m 00s|4m 5\ds)$/)).toBeInTheDocument();
+		} finally {
+			dashboard.update((d) => ({ ...d, review_wait_seconds: original }));
+		}
 	});
 });

@@ -43,9 +43,6 @@ class Settings(BaseSettings):
     # volume here in compose.
     ARM_IMAGE_CACHE_PATH: str = "/data/cache/images"
 
-    # TheDiscDB snapshot index (built from the GitHub data tarball).
-    ARM_THEDISCDB_PATH: str = "/data/cache/thediscdb"
-
     # User-uploaded themes live here (bind-mounted via ./arm/themes:/data/themes).
     # Built-in themes are a frontend concern — tokens compiled into the UI, CSS
     # served as static assets — so the backend stores only user themes.
@@ -226,16 +223,10 @@ class Settings(BaseSettings):
     # hosts alike. Set only to force a specific gid (exotic device perms).
     ARM_RENDER_GID: str = ""
 
-    # --- Air-gap: external metadata API base URLs ---------------------------
-    # Default to the public endpoints; override to point at a mirror/proxy for
-    # air-gapped or regional deployments. No trailing-slash normalization — set
-    # them exactly as the client expects (matching the former module literals).
-    ARM_TMDB_BASE_URL: str = "https://api.themoviedb.org/3"
-    ARM_OMDB_BASE_URL: str = "https://www.omdbapi.com/"
-    ARM_TVDB_BASE_URL: str = "https://api4.thetvdb.com/v4"
-    ARM_TVMAZE_BASE_URL: str = "https://api.tvmaze.com"
-    ARM_MUSICBRAINZ_BASE_URL: str = "https://musicbrainz.org/ws/2"
-    ARM_ARMSERVER_BASE_URL: str = "https://1337server.pythonanywhere.com/api/v1/"
+    # The metadata providers' own environment variables (their API base URLs,
+    # for a mirror or proxy on air-gapped or regional deployments, and the
+    # TheDiscDB snapshot folder) are declared by each provider package's
+    # settings model (`env_setting`), not here.
 
     # Additional hostnames the image-proxy allowlist accepts, on TOP of
     # the built-in set (never replacing it — the allowlist is an SSRF guard).
@@ -322,6 +313,25 @@ def stages_copy(s: Settings) -> bool:
 def effective_staging_host_path(s: Settings) -> str:
     """The host path the transcoder mounts as /staging: the host-side spelling of `staging_root`."""
     return _staging_location(s, s.ARM_HOST_RAW_PATH, os.path.normpath(s.ARM_HOST_STAGING_PATH))
+
+
+def root_host_path(name: str, s: Settings) -> str | None:
+    """The host-side bind source of a container root, or None when it is unknown.
+
+    Staging's host path is reported only once the host raw path is set: without it the
+    transcoder is not wired and `effective_staging_host_path` would name `/.staging`."""
+    match name:
+        case "MEDIA_ROOT":
+            host = s.ARM_HOST_MEDIA_PATH
+        case "RAW_ROOT":
+            host = s.ARM_HOST_RAW_PATH
+        case "LOG_DIR":
+            host = s.ARM_HOST_LOGS_PATH
+        case "STAGING_ROOT":
+            host = effective_staging_host_path(s) if s.ARM_HOST_RAW_PATH else ""
+        case _:
+            host = ""
+    return host or None
 
 
 settings = Settings()  # type: ignore[call-arg]  # fields loaded from env by pydantic-settings

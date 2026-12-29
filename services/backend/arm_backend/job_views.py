@@ -1,5 +1,6 @@
 """Builds the job list and detail views, with their progress summaries and the batched lookups behind them."""
 
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -7,12 +8,33 @@ from typing import Literal
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
+from arm_backend.auto_session import load_transcode_preset
 from arm_backend.config import settings
+from arm_backend.identify.resolve.claims import preferred_titles
+from arm_backend.identify.resolve.ids import show_known
+from arm_backend.identify.resolve.precedence import MANUAL
+from arm_backend.job_failure import scan_failure_text
 from arm_backend.job_transcode_tasks import apps_and_tasks_for
+from arm_backend.rip_item_cancel import rip_cancellable
+from arm_backend.output_category import output_category
+from arm_backend.rip_preset_resolution import (
+    RipPresetUnavailable,
+    min_length_override_from_session,
+    resolve_min_length_override,
+    rip_preset_id_from_session,
+    rip_preset_reason_from_session,
+)
+from arm_backend.rip_snapshot import plan_rip, rip_plan_view
+from arm_backend.session_routing import SessionDecision, auto_apply_held_back, decide_session, routing_media_type
+from arm_backend.track_selection import backup_needs_bluray
+from arm_backend.title_map_service import stereo_3d_refs, stored_scan, titles_read_view, unrippable_refs
+from arm_backend.version_naming import version_names
 from arm_common import (
     DiscFingerprint,
     Job,
     JobStatus,
+    RipPreset,
+    Session,
     SessionApplication,
     SessionApplicationStatus,
     Track,
@@ -20,20 +42,35 @@ from arm_common import (
     TrackStatus,
     TranscodeTaskStatus,
 )
-from arm_common.enums import TERMINAL_JOB_STATUSES, transcode_task_blocks_job_delete
-from arm_common.models import TranscodeTask
+from arm_common.enums import PRE_RIP_JOB_STATUSES, TERMINAL_JOB_STATUSES, KeptBy, MediaType, TitleClass, TranscodeTool
+from arm_common.models import TranscodePreset, TranscodeTask
 from arm_common.path_containment import is_within
 from arm_common.schemas import (
+    AfterRipView,
+    AutomaticDecisionView,
+    DecisionWarning,
     DiscFingerprintView,
+    JobDecisionView,
     JobDetailView,
     JobView,
+    ParkedApplicationView,
+    ParkedDetail,
     PreviousRipView,
+    RipPlanView,
+    RipPresetDecisionView,
     RipProgressSummary,
+    SessionDecisionView,
     TrackStageView,
+    TitlesReadView,
     TrackView,
+    TranscodePresetDecisionView,
     TranscodeProgressSummary,
 )
 from arm_common.schemas.job_metadata import previously_ripped_job_id
+
+
+# Tracks a rip no longer reads: unticked before a per-title rip reached them, or cancelled by the operator.
+_NO_RIP_WORK = frozenset({TrackStatus.SKIPPED, TrackStatus.CANCELLED})
 
 
 def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
@@ -47,10 +84,11 @@ def _summarize_rip_progress(tracks: list[Track]) -> RipProgressSummary:
     `Track.index` of the row in `IN_PROGRESS`. The dispatcher transitions
     one track at a time, so at most one is `IN_PROGRESS` per job; if more
     than one ever appeared (e.g. mid-rewrite of the dispatcher) we'd pick
-    the lowest-index one as a sane default. SKIPPED tracks (unticked at Start of a
-    per-title rip, never read) are no rip work: they are left out of the total and the ordinals.
+    the lowest-index one as a sane default. SKIPPED tracks (unticked before a
+    per-title rip reached them, never read) and CANCELLED ones (dropped by the
+    operator mid-rip) are no rip work: they are left out of the total and the ordinals.
     """
-    sorted_tracks = sorted((t for t in tracks if t.status != TrackStatus.SKIPPED), key=lambda t: t.index)
+    sorted_tracks = sorted((t for t in tracks if t.status not in _NO_RIP_WORK), key=lambda t: t.index)
     done = sum(1 for t in sorted_tracks if t.status == TrackStatus.DONE)
     failed = sum(1 for t in sorted_tracks if t.status == TrackStatus.FAILED)
     current_track_id: str | None = None
@@ -89,12 +127,17 @@ def _session_app_is_terminal(sa: SessionApplicationStatus, task_count: int) -> b
     return task_count == 0 and sa != SessionApplicationStatus.WAITING_IDENTIFY
 
 
-def _parked_session_ids(sas: list[SessionApplication]) -> list[str]:
+def _parked_application_view(sa: SessionApplication) -> ParkedApplicationView:
+    detail = ParkedDetail.model_validate(sa.parked_detail or {})
+    return ParkedApplicationView(id=sa.id, session_id=sa.session_id, reason=sa.parked_reason, **dict(detail))
+
+
+def _parked_applications(sas: list[SessionApplication]) -> list[ParkedApplicationView]:
     parked = [sa for sa in sas if sa.status == SessionApplicationStatus.WAITING_IDENTIFY]
     # created_at is server-defaulted, so it can be None on unflushed/fake rows;
     # ULID ids break ties and order those rows by creation too.
     parked.sort(key=lambda sa: (sa.created_at is None, sa.created_at or datetime.min.replace(tzinfo=UTC), sa.id))
-    return [sa.session_id for sa in parked]
+    return [_parked_application_view(sa) for sa in parked]
 
 
 def _parked_apps_are_settled(job: Job) -> bool:
@@ -104,7 +147,7 @@ def _parked_apps_are_settled(job: Job) -> bool:
     (or an unidentified RIPPED_PARTIAL one's) parked application is still
     waiting for resolve to drain it, but it is waiting on identity, not
     transcoding, so it is settled for the rollup too;
-    `parked_session_ids` shows it as waiting."""
+    `parked_applications` shows it as waiting."""
     return job.status in TERMINAL_JOB_STATUSES
 
 
@@ -135,7 +178,7 @@ def _summarize_transcode_progress(
 
     `parked_settled` (see `_parked_apps_are_settled`): a WAITING_IDENTIFY
     application with no tasks is then not in flight, only parked (its reason
-    is shown through `parked_session_ids`), so it is left out of the rollup;
+    is shown through `parked_applications`), so it is left out of the rollup;
     otherwise a ripped job would read "Transcoding 0/0" forever. A CANCELLED
     application with no tasks (a withdrawn parked one) never transcoded
     anything, so it is always left out; otherwise it would read "done 0/0".
@@ -154,7 +197,9 @@ def _summarize_transcode_progress(
     tasks_done = sum(1 for t in tasks if t.status == TranscodeTaskStatus.DONE)
     tasks_failed = sum(1 for t in tasks if t.status == TranscodeTaskStatus.FAILED)
     tasks_cancelled = sum(1 for t in tasks if t.status == TranscodeTaskStatus.CANCELLED)
-    tasks_active = sum(1 for t in tasks if transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None))
+    tasks_cancellable = sum(
+        1 for t in tasks if t.status in (TranscodeTaskStatus.QUEUED, TranscodeTaskStatus.IN_PROGRESS)
+    )
     percent = (sum(t.progress_pct for t in tasks) / tasks_total) if tasks_total else 100.0
 
     state: Literal["transcoding", "done", "done_partial", "failed", "cancelled"]
@@ -178,7 +223,7 @@ def _summarize_transcode_progress(
         tasks_done=tasks_done,
         tasks_failed=tasks_failed,
         percent=round(percent, 1),
-        tasks_active=tasks_active,
+        tasks_cancellable=tasks_cancellable,
     )
 
 
@@ -207,6 +252,13 @@ async def _tracks_for_ripping(session: AsyncSession, jobs: list[Job]) -> dict[st
     return tracks_by_job
 
 
+def job_view(job: Job) -> JobView:
+    """The JobView of `job`, with whether its show is known (`show_known`)."""
+    view = JobView.model_validate(job)
+    view.has_series = show_known(job)
+    return view
+
+
 async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView]:
     """The JobView of each job, with its rip and transcode progress filled in."""
     tracks_by_job = await _tracks_for_ripping(session, jobs)
@@ -215,7 +267,7 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
 
     views: list[JobView] = []
     for j in jobs:
-        view = JobView.model_validate(j)
+        view = job_view(j)
         if j.status == JobStatus.RIPPING:
             view.rip_progress = _summarize_rip_progress(tracks_by_job.get(j.id, []))
         view.transcode_progress = _summarize_transcode_progress(
@@ -223,7 +275,7 @@ async def job_list_views(session: AsyncSession, jobs: list[Job]) -> list[JobView
             transcode_tasks_by_job.get(j.id, []),
             parked_settled=_parked_apps_are_settled(j),
         )
-        view.parked_session_ids = _parked_session_ids(sas_by_job.get(j.id, []))
+        view.parked_applications = _parked_applications(sas_by_job.get(j.id, []))
         views.append(view)
     return views
 
@@ -247,18 +299,87 @@ async def _stages_by_track(session: AsyncSession, job_id: str) -> dict[str, Trac
     return {row.track_id: row for row in rows}
 
 
-def _track_view(track: Track, latest_task: dict[str, TranscodeTask], stages: dict[str, TrackStage]) -> TrackView:
-    """The TrackView of a track, with its staging copy and the status and frame rate of its latest transcode task."""
+def decoy_groups(tracks: Sequence[Track]) -> dict[str, list[Track]]:
+    """The decoys of each kept title, by the kept title's ref: with the kept title, the group of playlists with
+    the same clips the classifier picked it from. Copies, repeats and alternates are not part of that pick."""
+    groups: dict[str, list[Track]] = {}
+    for t in tracks:
+        if t.title_class == TitleClass.DECOY and t.title_class_ref is not None:
+            groups.setdefault(t.title_class_ref, []).append(t)
+    return groups
+
+
+def kept_reason(track: Track, groups: dict[str, list[Track]], preferred: frozenset[str]) -> KeptBy | None:
+    """Why `track` won its group, in the order the classifier keeps one: the operator's choice, being the only
+    title of the group with a playlist name, being the only one TheDiscDB calls the main movie, else it was
+    listed first. None for a title that is not a kept title of a group of two or more (it has no decoys)."""
+    if track.title_class not in (TitleClass.PRIMARY, TitleClass.EDITION) or track.source_ref not in groups:
+        return None
+    if (track.identity_provenance or {}).get("title_class") == MANUAL:
+        return KeptBy.OPERATOR
+    members = [track, *groups[track.source_ref]]
+    named = [m for m in members if m.playlist_name]
+    if named == [track]:
+        return KeptBy.PLAYLIST_NAME
+    if [m for m in members if m.source_ref in preferred] == [track]:
+        return KeptBy.THEDISCDB
+    return KeptBy.FIRST_LISTED
+
+
+def kept_reasons(tracks: Sequence[Track], preferred: frozenset[str]) -> dict[str, KeptBy]:
+    """The reason of every kept title that has one, by track id."""
+    groups = decoy_groups(tracks)
+    reasons = ((t.id, kept_reason(t, groups, preferred)) for t in tracks)
+    return {track_id: reason for track_id, reason in reasons if reason is not None}
+
+
+def _track_view(
+    track: Track,
+    latest_task: dict[str, TranscodeTask],
+    stages: dict[str, TrackStage],
+    job_status: JobStatus | None = None,
+    media_type: MediaType | None = None,
+    stereo_3d: frozenset[str] = frozenset(),
+    unrippable: frozenset[str] = frozenset(),
+    version_name: str | None = None,
+    reason: KeptBy | None = None,
+) -> TrackView:
+    """The TrackView of a track, with its staging copy, the status and frame rate of its latest transcode task,
+    whether its rip can be cancelled, its output category on a job of `media_type`, the review facts of the
+    job's structure scan (the refs that play 3D and the refs MakeMKV cannot rip) and its name among the kept
+    versions of the film."""
     tv = TrackView.model_validate(track)
+    tv.version_name = version_name
+    tv.stereo_3d = track.source_ref in stereo_3d
+    tv.unrippable = track.source_ref in unrippable
+    tv.title_class_reason = reason
+    tv.can_cancel_rip = job_status is not None and rip_cancellable(job_status, track.status)
     stage = stages.get(track.id)
     if stage is not None:
         tv.stage = TrackStageView.model_validate(stage)
+    tv.category = output_category(track, media_type)
     task = latest_task.get(track.id)
     if task is not None:
         tv.transcode_status = task.status
         tv.transcode_fps = task.fps
         tv.transcode_avg_fps = task.avg_fps
     return tv
+
+
+def _titles_read(job: Job, tracks: Sequence[Track]) -> TitlesReadView:
+    """The job's title read state, with the sentence that explains a MakeMKV failure."""
+    read = titles_read_view(job, tracks)
+    if read.failure is not None:
+        read.message = scan_failure_text(read.failure)
+    return read
+
+
+async def _rip_plan(session: AsyncSession, job: Job, tracks: Sequence[Track]) -> RipPlanView | None:
+    """What Start would do with the job's ticks; None once it can no longer start, and for a disc with no rip method."""
+    if job.rip_method is None or job.status not in PRE_RIP_JOB_STATUSES:
+        return None
+    plan = await plan_rip(session, job, tracks, await resolve_min_length_override(session, job))
+    return None if plan is None else rip_plan_view(plan)
 
 
 async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
@@ -280,20 +401,138 @@ async def job_detail_view(session: AsyncSession, job: Job) -> JobDetailView:
     sas_by_job, tasks_by_job = await apps_and_tasks_for(session, [job.id])
     sas = sas_by_job.get(job.id, [])
     job_tasks = tasks_by_job.get(job.id, [])
-    job_view = JobView.model_validate(job)
-    job_view.transcode_progress = _summarize_transcode_progress(
+    detail_job = job_view(job)
+    detail_job.transcode_progress = _summarize_transcode_progress(
         sas,
         job_tasks,
         parked_settled=_parked_apps_are_settled(job),
     )
-    job_view.parked_session_ids = _parked_session_ids(sas)
+    detail_job.parked_applications = _parked_applications(sas)
+    detail_job.rip_plan = await _rip_plan(session, job, tracks)
     latest_task = _latest_task_by_track(job_tasks)
     stages = await _stages_by_track(session, job.id)
+    scan = stored_scan(job)
+    stereo_3d = frozenset() if scan is None else stereo_3d_refs(scan)
+    unrippable = frozenset() if scan is None else unrippable_refs(scan)
+    names = version_names(tracks, stereo_3d)
+    reasons = kept_reasons(tracks, preferred_titles(job))
     return JobDetailView(
-        job=job_view,
-        tracks=[_track_view(t, latest_task, stages) for t in tracks],
+        job=detail_job,
+        tracks=[
+            _track_view(
+                t,
+                latest_task,
+                stages,
+                job.status,
+                job.media_type,
+                stereo_3d,
+                unrippable,
+                names.get(t.id),
+                reasons.get(t.id),
+            )
+            for t in tracks
+        ],
+        titles_read=_titles_read(job, tracks),
         fingerprints=[DiscFingerprintView.model_validate(fp) for fp in fingerprints],
         previous_rip=await _previous_rip_view(session, job),
+        decision=await _job_decision_view(session, job),
+    )
+
+
+async def _load_session(db: AsyncSession, session_id: str | None) -> Session | None:
+    if session_id is None:
+        return None
+    return (await db.execute(select(Session).where(col(Session.id) == session_id))).scalar_one_or_none()
+
+
+def _session_decision_view(sess: Session | None, decision: SessionDecision) -> SessionDecisionView | None:
+    if sess is None:
+        return None
+    return SessionDecisionView(
+        id=sess.id,
+        name=sess.name,
+        media_type=sess.media_type,
+        reason=decision.reason,
+        notes=list(decision.notes),
+        is_builtin=sess.is_builtin,
+    )
+
+
+async def _automatic_view(
+    db: AsyncSession, job: Job, decision: SessionDecision, sess: Session | None
+) -> AutomaticDecisionView:
+    """What routing gives with the pick ignored; the routed decision itself when the job has no pick."""
+    if job.pending_session_id:
+        decision = await decide_session(db, job, ignore_pick=True)
+        sess = await _load_session(db, decision.session_id)
+    return AutomaticDecisionView(
+        id=sess.id if sess else None,
+        name=sess.name if sess else None,
+        reason=decision.reason,
+        notes=list(decision.notes),
+    )
+
+
+async def _governing_rip_preset(db: AsyncSession, job: Job, sess: Session | None) -> RipPreset | None:
+    """The rip preset row that governs the job's rip, None when none resolves."""
+    try:
+        preset_id = rip_preset_id_from_session(sess, job.disc_type)
+    except RipPresetUnavailable:
+        return None
+    return (await db.execute(select(RipPreset).where(col(RipPreset.id) == preset_id))).scalar_one_or_none()
+
+
+def _rip_preset_decision_view(preset: RipPreset | None, sess: Session | None) -> RipPresetDecisionView | None:
+    if preset is None:
+        return None
+    return RipPresetDecisionView(
+        id=preset.id,
+        name=preset.name,
+        reason=rip_preset_reason_from_session(sess),
+        track_selection=preset.track_selection,
+        output_mode=preset.output_mode,
+        min_length_seconds=min_length_override_from_session(sess),
+    )
+
+
+def _transcode_preset_decision_view(preset: TranscodePreset | None) -> TranscodePresetDecisionView | None:
+    if preset is None:
+        return None
+    return TranscodePresetDecisionView(
+        id=preset.id,
+        name=preset.name,
+        tool=preset.tool,
+        container=preset.container,
+        passthrough=preset.tool == TranscodeTool.NONE,
+    )
+
+
+def _decision_warnings(job: Job, sess: Session | None, rip_preset: RipPreset | None) -> list[DecisionWarning]:
+    warnings: list[DecisionWarning] = []
+    if sess is None:
+        warnings.append(DecisionWarning(code="no_session"))
+    if rip_preset is not None and backup_needs_bluray(rip_preset, job.disc_type):
+        warnings.append(DecisionWarning(code="needs_bluray"))
+    return warnings
+
+
+async def _job_decision_view(db: AsyncSession, job: Job) -> JobDecisionView:
+    """What routing decided for the job: session (and the Automatic alternative to a pick), the rip
+    preset and transcode preset it brings, whether rip-complete may queue it, and the warnings."""
+    decision = await decide_session(db, job)
+    sess = await _load_session(db, decision.session_id)
+    rip_preset = await _governing_rip_preset(db, job, sess)
+    transcode_preset = await load_transcode_preset(db, sess) if sess is not None else None
+    held_back = await auto_apply_held_back(db, job)
+    return JobDecisionView(
+        session=_session_decision_view(sess, decision),
+        automatic=await _automatic_view(db, job, decision, sess),
+        routing_media_type=routing_media_type(job),
+        disc_type=job.disc_type,
+        rip_preset=_rip_preset_decision_view(rip_preset, sess),
+        transcode_preset=_transcode_preset_decision_view(transcode_preset),
+        after_rip=AfterRipView(auto=held_back is None, held_back=held_back),
+        warnings=_decision_warnings(job, sess, rip_preset),
     )
 
 

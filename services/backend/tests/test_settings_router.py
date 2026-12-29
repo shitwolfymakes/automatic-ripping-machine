@@ -57,7 +57,8 @@ def test_schema_returns_grouped_fields():
     assert order.index("Identification") < order.index("Keys") < order.index("Ripping")
     all_fields = [f for g in r.json()["groups"] for f in g["fields"]]
     by_key = {f["key"]: f for f in all_fields}
-    assert by_key["omdb_api_key"]["tier"] == "secret"
+    assert by_key["makemkv_key"]["tier"] == "secret"
+    assert (by_key["provider_settings"]["group"], by_key["provider_settings"]["type"]) == ("Keys", "provider_settings")
     assert by_key["drive_scan_interval_seconds"]["group"] == "Drives"
     assert by_key["drive_detected_prune_days"]["group"] == "Drives"
     assert by_key["event_retention_days"]["group"] == "Notifications"
@@ -120,7 +121,7 @@ def test_schema_puts_auto_apply_in_the_defaults_group():
         ["movie", "tv"],
     )
     assert media["enum_labels"] == {"movie": "Movie", "tv": "TV"}
-    assert kept["enum_labels"] == {"all": "All titles", "preset": "Same as the rip preset"}
+    assert kept["enum_labels"] == {"all": "Every film", "preset": "Same as the rip preset"}
     assert media["help"] == (
         "The media type a DVD or Blu-ray that misses identification starts with. "
         "Flip it on the review screen before you start the rip."
@@ -131,8 +132,8 @@ def test_schema_puts_auto_apply_in_the_defaults_group():
         ["all", "preset"],
     )
     assert kept["help"] == (
-        "All keeps every title for you to review. Preset keeps what the routed session's rip preset would "
-        "(for example only the main feature)."
+        "All keeps every film for you to review (every edition, no duplicate or partial copies). "
+        "Preset keeps what the routed session's rip preset would (for example only the main feature)."
     )
     assert "auto_transcode_on_idle" not in [f["key"] for f in by_name["Transcoding"]["fields"]]
     assert order.index("Defaults") + 1 == order.index("Transcoding")
