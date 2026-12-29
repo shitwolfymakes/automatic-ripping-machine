@@ -38,7 +38,7 @@ from arm_backend.transcode_task_events import (
     announce_progress,
     announce_started,
 )
-from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC
+from arm_backend.ws.topics import TRANSCODE_EVENTS_TOPIC, transcode_progress_topic
 from arm_backend.stager import wake_active_stager
 from arm_backend.staging import (
     emit_stage_event,
@@ -596,7 +596,7 @@ async def _emit_progress(
     """Publish `transcode.progress.{task_id}`; a publish failure is logged, never raised."""
     try:
         await hub.emit(
-            topic=f"transcode.progress.{task_id}",
+            topic=transcode_progress_topic(task_id),
             event_type=_PROGRESS_EVENT,
             payload={"task_id": task_id, "progress_pct": pct, "eta_seconds": eta, "current_pass": None},
             persist=False,
