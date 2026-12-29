@@ -6,14 +6,15 @@
 
 	let { active, onselect }: Props = $props();
 
-	const tabs = ['all', 'queued', 'in_progress', 'done', 'failed'];
+	const tabs = ['all', 'queued', 'in_progress', 'done', 'failed', 'cancelled'];
 	// Pretty tab labels — `capitalize` alone leaves "in_progress" → "In_progress".
 	const TAB_LABELS: Record<string, string> = {
 		all: 'All',
 		queued: 'Queued',
 		in_progress: 'In Progress',
 		done: 'Done',
-		failed: 'Failed'
+		failed: 'Failed',
+		cancelled: 'Cancelled'
 	};
 </script>
 

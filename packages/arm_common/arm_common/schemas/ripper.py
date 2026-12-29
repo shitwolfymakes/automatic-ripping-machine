@@ -2,8 +2,16 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
-from arm_common.enums import DiscType, DriveMediaStatus, KeydbState, MakemkvKeyState, MakemkvSdfState, TrackStatus
-from arm_common.schemas.drives import DEFAULT_SCAN_TIMEOUT_SECONDS
+from arm_common.enums import (
+    DiscType,
+    DriveMediaStatus,
+    KeydbState,
+    MakemkvKeyState,
+    MakemkvSdfState,
+    ScanFailureReason,
+    TrackStatus,
+)
+from arm_common.schemas.drives import DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS, DEFAULT_SCAN_TIMEOUT_SECONDS
 
 
 class MakemkvKeyStatusReport(BaseModel):
@@ -104,6 +112,14 @@ class BdDiscMeta(BaseModel):
     language: str | None = None
 
 
+class ScanFailure(BaseModel):
+    """Why MakeMKV could not scan the disc: a typed reason, its detail line, and MakeMKV's last non-progress output."""
+
+    reason: ScanFailureReason
+    detail: str
+    output_tail: list[str] = Field(default_factory=list)
+
+
 class BdPlaylist(BaseModel):
     """One Blu-ray playlist (`BDMV/PLAYLIST/<name>.mpls`) as the ripper read it off the disc."""
 
@@ -134,6 +150,8 @@ class ScanResult(BaseModel):
     # never goes below it. None for a scan that did not use MakeMKV, or from
     # a ripper that predates the setting.
     min_title_length_seconds: int | None = None
+    # Set when MakeMKV could not scan the disc; the backend then fails the job with this as its reason.
+    failure: ScanFailure | None = None
     # Blu-ray playlists read from BDMV/PLAYLIST before makemkvcon ran; empty
     # on other media or when the read failed.
     playlists: list[BdPlaylist] = Field(default_factory=list)
@@ -160,7 +178,6 @@ class TrackUpdateRequest(BaseModel):
     status: TrackStatus
     output_path: str | None = None
     size_bytes: int | None = None
-    sha256: str | None = None
     duration_seconds: int | None = None
     last_error: str | None = None
 
@@ -203,3 +220,5 @@ class RipperConfigView(BaseModel):
     # This drive's MakeMKV scan timeout (its override, else the default).
     # Defaulted so older backends omitting it still validate.
     scan_timeout_seconds: int = DEFAULT_SCAN_TIMEOUT_SECONDS
+    # How long makemkvcon may print nothing before the scan gives up (the drive's override, else the default).
+    scan_idle_timeout_seconds: int = DEFAULT_SCAN_IDLE_TIMEOUT_SECONDS
