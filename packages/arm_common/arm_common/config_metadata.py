@@ -273,14 +273,27 @@ CONFIG_FIELD_META: list[ConfigFieldMeta] = [
         group="Ripping",
         tier="operator",
         label="Rip method",
-        help="Always full disc, the default, reads every title in one pass: unticked titles are still read, and only "
-        "the ticked ones are transcoded. Auto reads only the ticked titles when any title is unticked, by you or "
-        "the preset, and the whole disc in one pass when every title is ticked. Always per title reads each "
-        "ticked title in its own pass.",
+        help="Always full disc, the default, rips every title in one pass: unticked titles are ripped too, and only "
+        "the ticked ones are transcoded. Auto rips only the ticked titles when enough of the disc is unticked, by "
+        "you or the preset, and the whole disc in one pass otherwise. Always per title rips each ticked title in "
+        "its own pass. Disc images and folders use Auto in place of Always full disc, unless their drive has its "
+        "own method.",
         type="enum",
         editable=True,
         enum_values=["auto", "mkv_all", "per_title"],
         enum_labels={"auto": "Auto", "mkv_all": "Always full disc", "per_title": "Always per title"},
+    ),
+    ConfigFieldMeta(
+        key="rip_auto_full_disc_percent",
+        group="Ripping",
+        tier="operator",
+        label="Single vs Rip All Threshold",
+        help="When the ticked titles make up at least this share of the disc, by size, Auto rips the whole disc in "
+        "one pass and leaves the unticked titles out of the transcode. Below it, Auto rips only the ticked titles, "
+        "one at a time. 0 always rips the whole disc; 100 rips the whole disc only when every title is ticked. "
+        "Default 50%.",
+        type="int",
+        editable=True,
     ),
     ConfigFieldMeta(
         key="rip_end_on_completion_message",
