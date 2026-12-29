@@ -4,7 +4,7 @@ Free text, so a plain nullable VARCHAR (no enum). Jobs that failed before this
 column existed keep it NULL.
 
 Revision ID: 0053_job_failure_reason
-Revises: 0052_config_min_title_length
+Revises: 0056_rip_method
 Create Date: 2026-11-26
 """
 
@@ -14,7 +14,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0053_job_failure_reason"
-down_revision: Union[str, None] = "0052_config_min_title_length"
+down_revision: Union[str, None] = "0056_rip_method"
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

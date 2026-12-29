@@ -1,8 +1,8 @@
 import type { TrackView, ScanTitle, TrackRole, TitleClass } from '$lib/types/api.gen';
 import { featureLabel, sourceName, titleClassLabel, type RefIndex, type TitleClassLabel } from './title-class';
+import { extraRoleLabel } from './track-roles';
 import { trackSizeLabel } from '$lib/jobs/track-fields';
 import { formatBytes } from '$lib/utils/format';
-import { extraRoleLabel } from './track-roles';
 import { parseTitleRef } from './version-sets';
 
 // One row shape covering both review-card lifecycle stages. A row is editable iff
