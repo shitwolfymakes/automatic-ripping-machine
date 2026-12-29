@@ -78,6 +78,9 @@
       "page": "guide/configuring-arm",
       "section": "Identification"
     },
+    "config.event_retention_days": {
+      "none": "Explained by the help text under the field; no docs page covers event retention."
+    },
     "config.episode_sources": {
       "type": "internal",
       "page": "guide/configuring-arm",
