@@ -588,6 +588,7 @@ def test_cancel_abandons_and_retires(signing_key: bytes) -> None:
     assert job.status is JobStatus.ABANDONED
     types = {e["event_type"] for e in hub.events}
     assert {"job.abandoned", "rip.abandoned"} <= types
+    assert all(e["payload"]["eject"] is True for e in hub.events if e["event_type"] == "job.abandoned")
     assert drive.lifecycle is DriveLifecycle.RETIRED
     assert manager.removed == [drive.id]
 

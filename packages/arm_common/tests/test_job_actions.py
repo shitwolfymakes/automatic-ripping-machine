@@ -76,7 +76,7 @@ def test_job_whose_transcodes_finished_can_be_deleted() -> None:
 
 
 @pytest.mark.parametrize(
-    ("status", "holds_gpu", "blocks"),
+    ("status", "spawned", "blocks"),
     [
         (TranscodeTaskStatus.IN_PROGRESS, False, True),
         (TranscodeTaskStatus.IN_PROGRESS, True, True),
@@ -86,7 +86,7 @@ def test_job_whose_transcodes_finished_can_be_deleted() -> None:
         (TranscodeTaskStatus.FAILED, False, False),
     ],
 )
-def test_transcode_task_blocks_job_delete(status: TranscodeTaskStatus, holds_gpu: bool, blocks: bool) -> None:
-    """A queued task blocks only once a GPU is claimed for it (spawned); one
-    the dispatcher holds has nothing running."""
-    assert transcode_task_blocks_job_delete(status, holds_gpu=holds_gpu) is blocks
+def test_transcode_task_blocks_job_delete(status: TranscodeTaskStatus, spawned: bool, blocks: bool) -> None:
+    """A queued task blocks only once it is spawned (its pool set); one the
+    dispatcher holds has nothing running."""
+    assert transcode_task_blocks_job_delete(status, spawned=spawned) is blocks

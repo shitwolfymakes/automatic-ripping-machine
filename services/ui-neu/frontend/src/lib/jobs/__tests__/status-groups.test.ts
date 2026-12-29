@@ -49,6 +49,14 @@ describe('isLive', () => {
 	it.each(ALL)('raw status %s with no transcode', (s) => {
 		expect(isLive({ status: s, transcode_progress: null })).toBe(s !== 'abandoned' && s !== 'failed');
 	});
+	it('is no longer live once every transcode task was stopped', () => {
+		expect(
+			isLive({
+				status: 'ripped',
+				transcode_progress: { state: 'cancelled', tasks_total: 1, tasks_done: 0, tasks_failed: 0, percent: 0 }
+			})
+		).toBe(false);
+	});
 	it('stays live while a ripped job transcodes', () => {
 		expect(
 			isLive({

@@ -83,6 +83,8 @@ jobs:
       # Zero-infra unit test for the private TLS key copy, same seam.
       - name: Entrypoint TLS key suite
         run: bash services/_common/test-entrypoint-tls.sh
+      - name: Entrypoint MakeMKV dir suite
+        run: bash services/_common/test-entrypoint-makemkv.sh
       # Zero-infra assertions that the dev installer + compose template do not
       # enumerate drives.
       - name: setup-dev / compose template suite
@@ -102,9 +104,6 @@ jobs:
       # ARM_ENTRYPOINT_SOURCE_ONLY seam — no docker, no root, <1s.
       - name: Entrypoint render-access suite
         run: bash services/_common/test-entrypoint-render.sh
-      # Same seam: MakeMKV home ownership after a PUID/PGID remap.
-      - name: Entrypoint MakeMKV-home suite
-        run: bash services/_common/test-entrypoint-makemkv-home.sh
 
   test-python:
     name: test (python — pytest)
@@ -305,5 +304,6 @@ jobs:
           # Unset repo var/secret => empty values => official makemkv.com.
           build-args: |
             MAKEMKV_MIRROR_URL=${{ vars.MAKEMKV_MIRROR_URL }}
+            ARM_COMMIT=${{ github.event.pull_request.head.sha || github.sha }}
           secrets: |
             makemkv_mirror_password=${{ secrets.MAKEMKV_MIRROR_PASSWORD }}

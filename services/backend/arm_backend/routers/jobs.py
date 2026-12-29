@@ -1,6 +1,5 @@
 import logging
 from datetime import datetime, timedelta, timezone
-from itertools import chain
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -17,18 +16,21 @@ from arm_backend.auto_session import (
 )
 from arm_backend.config import settings, staging_root
 from arm_backend.db import get_session
+from arm_backend.identify_flow import pause_refuses_new_jobs
 from arm_backend.identity.apply import apply_identity_result, suggestion_to_result
 from arm_backend.identity.manual_edits import apply_manual_edits
 from arm_backend.identity.resolve_service import identity_snapshot, resolve_identity
 from arm_backend.identity.stage_runner import EpisodeStageRunner
 from arm_backend.job_abandon import abandon_job_transition
 from arm_backend.job_files import delete_job_files, remove_staging_dir
-from arm_backend.job_transcode_tasks import apps_and_tasks_for, gpu_claimed_queued_tasks
+from arm_backend.job_transcode_tasks import apps_and_tasks_for
 from arm_backend.job_views import job_detail_view, job_list_views
 from arm_backend.log_reader import per_job_log_path
 from arm_backend.metadata.identity_payload import external_ids_of
 from arm_backend.path_template import TemplateValidationError
 from arm_backend.routers._deps import get_hub, get_stage_runner
+from arm_backend.rip_preset_resolution import resolve_min_length_override
+from arm_backend.rip_snapshot import freeze_rip_plan
 from arm_backend.routers._params import JobIdParam, TrackIdParam
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_backend.stager import wake_active_stager
@@ -291,12 +293,13 @@ async def rip_start_review(
 
 async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
     """AWAITING_REVIEW -> RIPPING, plus the `rip.start` command that unblocks
-    the parked ripper. Commits. 422 when every track is excluded. Starting
-    a missed video disc with no held suggestion counts it as matched and
-    releases a blocked miss, so the `unidentified` flag and the blocked-miss
-    marker go and auto-apply runs once the rip finishes. Any other hold keeps
-    its flags: a suggestion started without accepting it is unconfirmed, and
-    a missed CD rips as the placeholder it is."""
+    the parked ripper. The rip method and the ticks pick the invocation here, and in a per-title rip the unticked
+    titles become SKIPPED: the ticks freeze at Start. Commits. 422 when every track is
+    excluded. Starting a missed video disc with no held suggestion counts it
+    as matched and releases a blocked miss, so the `unidentified` flag and the
+    blocked-miss marker go and auto-apply runs once the rip finishes. Any
+    other hold keeps its flags: a suggestion started without accepting it is
+    unconfirmed, and a missed CD rips as the placeholder it is."""
     tracks = list((await db.execute(select(Track).where(col(Track.job_id) == job.id))).scalars().all())
     if tracks and all(t.excluded for t in tracks):
         raise HTTPException(
@@ -304,6 +307,7 @@ async def _start_held_job(db: AsyncSession, hub: WSHub, job: Job) -> None:
             detail="at least one track must be kept (not excluded) to start the rip",
         )
 
+    await freeze_rip_plan(db, job, await resolve_min_length_override(db, job))
     job.status = JobStatus.RIPPING
     job.started_at = datetime.now(timezone.utc)
     if job.disc_type in VIDEO_DISC_TYPES and identity_suggestion_of(job.metadata_json) is None:
@@ -496,24 +500,22 @@ def _bulk_delete_candidates(
 
 async def _jobs_with_active_transcodes(db: AsyncSession, job_ids: Sequence[str]) -> set[str]:
     """The ids among `job_ids` with a task that `transcode_task_blocks_job_delete`:
-    in progress, or queued with a GPU claimed for it.
+    in progress, or queued and spawned (its pool set, in any pool).
 
     Such a job is not deleted: the cascade would remove the task under its
-    transcoder (whose final report then 404s, leaving a claimed GPU busy until
-    a restart) and `delete_raw` would remove the input it is reading. A queued
-    task without a GPU does not block, so the cascade never removes a task a
-    GPU row is claimed by.
+    transcoder (whose final report then 404s) and `delete_raw` would remove
+    the input it is reading. A queued task the dispatcher holds has no pool
+    and does not block.
 
     The tasks are read under their row locks, held until the delete commits.
-    A dispatcher tick spawning one of them holds its lock until the GPU claim
-    commits, so the check waits for it and the GPU lookup then sees the claim.
+    A dispatcher tick spawning one of them holds its lock until the task's
+    pool and device commit, so the check waits for it and then reads them.
     """
     _, tasks_by_job = await apps_and_tasks_for(db, job_ids, lock_tasks=True)
-    holding_gpu = await gpu_claimed_queued_tasks(db, chain.from_iterable(tasks_by_job.values()))
     return {
         job_id
         for job_id, tasks in tasks_by_job.items()
-        if any(transcode_task_blocks_job_delete(t.status, holds_gpu=t.id in holding_gpu) for t in tasks)
+        if any(transcode_task_blocks_job_delete(t.status, spawned=t.pool is not None) for t in tasks)
     }
 
 
@@ -574,7 +576,7 @@ async def delete_job(
     RIPPING) — caller must `POST /abandon` first if they want a job in
     flight gone. This keeps the active-rip cancel logic in one place.
     Likewise refuses a job with a running transcode (in progress, or queued
-    with a GPU claimed for it): its tasks are cancelled through
+    and spawned in any pool): its tasks are cancelled through
     `/api/transcodes/{id}`, which stops the container. A queued task the
     dispatcher holds does not block the delete.
 
@@ -684,7 +686,7 @@ async def manual_trigger(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"unknown drive_id: {req.drive_id}")
 
     cfg = (await db.execute(select(Config).where(col(Config.id) == CONFIG_SINGLETON_ID))).scalar_one_or_none()
-    if cfg is not None and cfg.ripping_paused:
+    if pause_refuses_new_jobs(cfg):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="ripping is paused; no new jobs accepted",

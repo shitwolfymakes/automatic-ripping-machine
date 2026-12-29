@@ -71,7 +71,6 @@ describe('TrackStageRow', () => {
 			bytesDone: 160,
 			bytesTotal: 200,
 			rateBps: 10,
-			phase: null,
 			trackId: 'trk_1'
 		});
 		renderRow(stageOf('copying'));
@@ -88,7 +87,6 @@ describe('TrackStageRow', () => {
 			bytesDone: pct,
 			bytesTotal: 100,
 			rateBps: null,
-			phase: null,
 			trackId: 'trk_hw'
 		});
 		const props = (stage: TrackStageView) => ({ jobId: 'job_1', trackId: 'trk_hw', stage, onretried: vi.fn() });
