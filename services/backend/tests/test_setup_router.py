@@ -353,7 +353,6 @@ def _session(sid: str, name: str, media_type, *, builtin: bool = True, tp: str |
 def test_disc_routes_resolve_routes_then_builtin_fallback(signing_key, admin_user, guest_user) -> None:
     from arm_common import (
         ContainerFormat,
-        IdentificationMode,
         MediaType,
         OutputMode,
         RipPreset,
@@ -370,7 +369,6 @@ def test_disc_routes_resolve_routes_then_builtin_fallback(signing_key, admin_use
             name="Main feature",
             media_type=MediaType.MOVIE,
             track_selection=TrackSelection.MAIN_FEATURE,
-            identification_mode=IdentificationMode.REQUIRED,
             output_mode=OutputMode.TRACKS,
         )
     ]

@@ -8,6 +8,7 @@ from typing import Any, Literal
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi import status as http_status
+from pydantic import TypeAdapter, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col, select
 
@@ -32,10 +33,13 @@ from arm_backend.metadata.sources import MUSICBRAINZ_USER_AGENT, OnlineSource, c
 from arm_backend.constants import CONFIG_SINGLETON_ID
 from arm_common import Config, User
 from arm_common.schemas import (
+    ImdbId,
     MetadataCandidate,
     MetadataReleaseDetail,
     MetadataReleaseTrack,
     MetadataSearchResponse,
+    MusicBrainzId,
+    NumericId,
 )
 
 logger = logging.getLogger("arm_backend.routers.metadata")
@@ -79,6 +83,27 @@ def _nearest_year_first(candidates: list[MetadataCandidate], year: int | None) -
     if year is None:
         return candidates
     return sorted(candidates, key=lambda c: (c.year is None, abs(c.year - year) if c.year is not None else 0))
+
+
+# Each provider's own id format: OMDb looks titles up by IMDb id, the rest by number.
+_PROVIDER_ID: dict[str, TypeAdapter[str]] = {
+    "omdb": TypeAdapter(ImdbId),
+    "tmdb": TypeAdapter(NumericId),
+    "tvmaze": TypeAdapter(NumericId),
+    "tvdb": TypeAdapter(NumericId),
+}
+
+
+def _provider_id(provider: SearchProvider, raw: str) -> str:
+    """`raw` in `provider`'s id format, normalised; a 422 naming `id` and the
+    expected format otherwise, before any provider is called."""
+    try:
+        return _PROVIDER_ID[provider].validate_python(raw)
+    except ValidationError as exc:
+        reason = exc.errors()[0]["ctx"]["error"]
+        raise HTTPException(
+            status_code=http_status.HTTP_422_UNPROCESSABLE_CONTENT, detail=f"id: {provider} id {reason}"
+        ) from exc
 
 
 # (provider, type, id) -> details response; errors are never cached.
@@ -186,13 +211,14 @@ async def search_metadata(
 async def match_details(
     request: Request,
     provider: SearchProvider,
-    provider_id: str = Query(alias="id", pattern=r"^[A-Za-z0-9]{1,32}$"),
+    raw_id: str = Query(alias="id"),
     type: SearchType = "movie",
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
 ) -> MetadataSearchResponse:
     """One title's full record for the match picker's detail pane. `id` is
     the provider's own id (TMDb id, IMDb id for OMDb, TVmaze id, TVDB id)."""
+    provider_id = _provider_id(provider, raw_id)
     cfg = await _config(db)
     source = _registry(request).get(provider)
     if source is None or type not in source.media_types:
@@ -221,7 +247,7 @@ async def match_details(
 @router.get("/lookup", response_model=MetadataSearchResponse)
 async def lookup_metadata(
     request: Request,
-    imdb_id: str | None = None,
+    imdb_id: ImdbId | None = None,
     crc64: str | None = None,
     _: User = Depends(require_jwt),
     db: AsyncSession = Depends(get_session),
@@ -290,7 +316,7 @@ async def search_music(
 
 @router.get("/music/{release_id}", response_model=MetadataReleaseDetail)
 async def music_release_detail(
-    release_id: str,
+    release_id: MusicBrainzId,
     request: Request,
     _: User = Depends(require_jwt),
 ) -> MetadataReleaseDetail:
