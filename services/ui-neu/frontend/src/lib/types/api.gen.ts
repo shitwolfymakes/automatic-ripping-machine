@@ -748,10 +748,6 @@ export type ConfigUpdateRequest = {
      */
     episode_auto_apply?: boolean | null;
     /**
-     * Episode Auto Pick Best
-     */
-    episode_auto_pick_best?: boolean | null;
-    /**
      * Ripping Paused
      */
     ripping_paused?: boolean | null;
@@ -810,10 +806,6 @@ export type ConfigUpdateRequest = {
      * Movie Auto Apply
      */
     movie_auto_apply?: boolean | null;
-    /**
-     * Movie Auto Pick Best
-     */
-    movie_auto_pick_best?: boolean | null;
     /**
      * Music Auto Apply
      */
@@ -952,10 +944,6 @@ export type ConfigView = {
      */
     episode_auto_apply: boolean;
     /**
-     * Episode Auto Pick Best
-     */
-    episode_auto_pick_best: boolean;
-    /**
      * Ripping Paused
      */
     ripping_paused: boolean;
@@ -1018,10 +1006,6 @@ export type ConfigView = {
      * Movie Auto Apply
      */
     movie_auto_apply: boolean;
-    /**
-     * Movie Auto Pick Best
-     */
-    movie_auto_pick_best: boolean;
     /**
      * Music Auto Apply
      */
